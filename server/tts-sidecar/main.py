@@ -10324,10 +10324,10 @@ ASR = WhisperEngine()
 def _make_speechbrain_proxies_walk_safe() -> None:
     """(#6427) speechbrain means to skip its lazy import when `inspect` is the
     caller, but tests for "/inspect.py", which a Windows path never matches. So
-    an `inspect.getmodule()` walk on another thread — a Coqui cold load's, while
-    the speaker import is still running and the disarm below has not happened —
-    died on the missing `k2`. An unresolved proxy has no `__file__`: say so
-    without importing anything. Never raises."""
+    an `inspect.getmodule()` walk on another thread — a Qwen or Coqui cold load's,
+    while the speaker import is still running and the disarm below has not
+    happened — died on the missing `k2`. An unresolved proxy has no `__file__`:
+    say so without importing anything. Never raises."""
     try:
         from speechbrain.utils.importutils import LazyModule
 
@@ -10402,8 +10402,8 @@ class SpeakerEngine:
 
     def _load_on(self, device: str):
         """Synchronous ECAPA load on a concrete device. Run via to_thread."""
-        # (#6427) Before the import below, which runs for seconds with the proxies
-        # already planted.
+        # (#6427) Before the import below: the proxies are already planted while
+        # the rest of it runs (0.17-0.46 s measured).
         _make_speechbrain_proxies_walk_safe()
         from speechbrain.inference.speaker import EncoderClassifier
         # (#1944) Disarm speechbrain's lazy-proxy modules immediately after

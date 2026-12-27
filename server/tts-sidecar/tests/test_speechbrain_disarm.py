@@ -19,6 +19,7 @@ below exists specifically to prove the precondition — that the bug is real —
 rather than assume it."""
 from __future__ import annotations
 
+import json
 import os
 import sys
 import types
@@ -154,24 +155,27 @@ def test_disarm_sweeps_multiple_proxies_including_the_deprecated_redirect_subcla
 
 def test_a_walk_during_the_speaker_import_does_not_resolve_a_proxy(monkeypatch):
     """(#6427) The disarm runs only once the speaker import has returned. Until
-    then a Coqui cold load on another thread can walk `sys.modules`; stand at
-    that point and probe a real proxy the way `inspect.getmodule()` does."""
+    then a Qwen or Coqui cold load on another thread can walk `sys.modules`; stand
+    inside the import statement and probe a real proxy the way
+    `inspect.getmodule()` does."""
     monkeypatch.setattr(LazyModule, "__getattr__", _UPSTREAM_GETATTR)
     monkeypatch.setenv("HF_HUB_CACHE", os.path.join(os.devnull, "hub"))
     fake = types.ModuleType("speechbrain.inference.speaker")
-    fake.EncoderClassifier = types.SimpleNamespace(from_hparams=lambda **k: object())
     monkeypatch.setitem(sys.modules, "speechbrain.inference.speaker", fake)
     proxy = LazyModule("fake.unresolvable", "fake_6427_missing", None)
     seen: list[object] = []
 
-    def probe_then_nothing() -> list[str]:
+    def probe_on_import(name: str) -> object:
+        # PEP 562: runs when `from ... import EncoderClassifier` looks the name up.
+        if name != "EncoderClassifier":
+            raise AttributeError(name)
         try:
             seen.append(hasattr(proxy, "__file__"))
         except ImportError as e:
             seen.append(e)
-        return []
+        return types.SimpleNamespace(from_hparams=lambda **k: object())
 
-    monkeypatch.setattr(main, "_disarm_speechbrain_lazy_modules", probe_then_nothing)
+    fake.__getattr__ = probe_on_import
 
     main.SpeakerEngine()._load_on("cpu")
 
@@ -179,3 +183,12 @@ def test_a_walk_during_the_speaker_import_does_not_resolve_a_proxy(monkeypatch):
     # Any other attribute still goes to the backing module, as upstream does.
     with pytest.raises(ImportError):
         proxy.anything
+
+
+def test_a_resolved_proxy_still_gives_its_modules_file(monkeypatch):
+    monkeypatch.setattr(LazyModule, "__getattr__", _UPSTREAM_GETATTR)
+    main._make_speechbrain_proxies_walk_safe()
+    proxy = LazyModule("fake.resolvable", "json", None)
+    assert proxy.dumps is json.dumps  # resolves it
+
+    assert proxy.__file__ == json.__file__
