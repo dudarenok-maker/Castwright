@@ -72,6 +72,8 @@ def test_spk_indexed_cuda_degrades_when_no_gpu(monkeypatch):
     mod_inf = types.ModuleType("speechbrain.inference")
     mod_spk = types.ModuleType("speechbrain.inference.speaker")
     mod_spk.EncoderClassifier = _FakeEnc
+    # #6342 — the loader reads the HF cache; never this machine's real one.
+    monkeypatch.setenv("HF_HUB_CACHE", os.path.join(os.devnull, "hub"))
     mod_inf.speaker = mod_spk
     mod_sb.inference = mod_inf
     monkeypatch.setitem(sys.modules, "speechbrain", mod_sb)

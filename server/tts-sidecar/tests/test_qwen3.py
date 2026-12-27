@@ -20,6 +20,7 @@ Load-bearing invariants pinned here:
 """
 from __future__ import annotations
 
+import dataclasses
 import os
 import pickle
 import sys
@@ -202,6 +203,8 @@ def fake_qwen_runtime(monkeypatch, tmp_path):
     fake_qwen = types.ModuleType("qwen_tts")
     fake_qwen.Qwen3TTSModel = _FakeQwenModel  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "qwen_tts", fake_qwen)
+    # #6342 — the loader reads the HF cache; never this machine's real one.
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hf-hub"))
 
     # Fake torch: save writes a marker file so os.path.isfile passes; load
     # returns a sentinel; cuda helpers are no-ops.
@@ -1022,6 +1025,58 @@ def test_synthesize_fails_fast_on_undesigned_voice(fake_qwen_runtime) -> None:
 
 # ── in-memory prompt cache + attn implementation (plan 112) ──────────────
 
+@dataclasses.dataclass
+class _PromptItem:
+    """Stand-in for qwen_tts's VoiceClonePromptItem: a non-tensor object
+    holding tensors, so the load has to remap storages inside it."""
+
+    ref_code: Any
+    ref_spk_embedding: Any
+
+
+@pytest.mark.parametrize(
+    "key,load", [("v1", "_load_voice_prompt"), ("v1__1.7b", "_load_voice_prompt_17b")]
+)
+@pytest.mark.parametrize("device", ["auto", "meta", "cpu", "cuda:3"])
+def test_voice_prompt_saved_on_an_absent_card_loads_onto_the_cpu(
+    monkeypatch, tmp_path, device, key, load
+) -> None:
+    """#6414 — a .pt written while the sidecar ran on a second card tags its
+    storages with that card, and torch.load without map_location tries to put
+    them back there. Real torch, no GPU: the save is made to claim cuda:7.
+    The load must not depend on the engine device: it is still "auto" on a
+    cold start, may pin a card that is gone, and "meta" catches a load that
+    follows it."""
+    torch = pytest.importorskip("torch")
+    monkeypatch.setenv("QWEN_VOICES_DIR", str(tmp_path))
+    engine = main.QwenEngine()
+    engine._device = device
+
+    base_pt, _ = engine._voice_paths("v1")
+    pt_path, _ = engine._voice_paths(key)
+    items = [_PromptItem(torch.zeros(4, 2), torch.zeros(8))]
+    with monkeypatch.context() as m:
+        m.setattr(torch.serialization, "location_tag", lambda _storage: "cuda:7")
+        if key == "v1":
+            torch.save(items, pt_path)
+        else:
+            with open(base_pt, "wb") as fh:
+                fh.write(b"base")  # only hashed: the derived file is a disk hit
+            torch.save(
+                {
+                    "format": main._PROMPT17_FORMAT,
+                    "base_sha256": main._file_sha256(base_pt),
+                    "prompt": items,
+                },
+                pt_path,
+            )
+
+    prompt, _lang, _hit = getattr(engine, load)("v1")
+
+    assert prompt[0].ref_code.device.type == "cpu"
+    assert prompt[0].ref_spk_embedding.device.type == "cpu"
+
+
 def _count_torch_loads(monkeypatch) -> dict[str, int]:
     """Wrap the fixture's fake torch.load so a test can assert how many disk
     reads happened. Returns a mutable counter dict."""
@@ -1287,6 +1342,107 @@ def test_load_falls_back_when_attn_kwarg_rejected(fake_qwen_runtime, monkeypatch
     # only drops the attention knob.
     assert "device_map" not in calls[0]
     assert "device_map" not in calls[1]
+
+
+# ── #6342 — load from the local snapshot folder when it is complete ───────
+
+# Written out here, not read from main, so a file dropped from the loader's
+# list turns a test red.
+_SNAPSHOT_FILES = (
+    "config.json",
+    "generation_config.json",
+    "merges.txt",
+    "model.safetensors",
+    "preprocessor_config.json",
+    "tokenizer_config.json",
+    "vocab.json",
+    "speech_tokenizer/config.json",
+    "speech_tokenizer/model.safetensors",
+    "speech_tokenizer/preprocessor_config.json",
+)
+
+
+def _make_snapshot(hub: Path, model_id: str, missing: str | None = None) -> str:
+    """Build a Hugging Face cache entry for `model_id` under `hub` and return
+    its snapshot folder."""
+    repo = hub / ("models--" + model_id.replace("/", "--"))
+    (repo / "refs").mkdir(parents=True)
+    (repo / "refs" / "main").write_text("abc123\n", encoding="utf-8")
+    snapshot = repo / "snapshots" / "abc123"
+    for name in _SNAPSHOT_FILES:
+        if name == missing:
+            continue
+        path = snapshot / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+    return os.path.join(str(repo), "snapshots", "abc123")
+
+
+def test_load_uses_local_snapshot_when_complete(
+    fake_qwen_runtime, monkeypatch, tmp_path
+) -> None:
+    engine = fake_qwen_runtime["engine"]
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    snapshot = _make_snapshot(tmp_path, engine.BASE_MODEL)
+    captured = _patch_from_pretrained(fake_qwen_runtime, monkeypatch)
+
+    engine._load_qwen_model(engine.BASE_MODEL)
+
+    assert captured["model_id"] == snapshot
+
+
+@pytest.mark.parametrize("missing", _SNAPSHOT_FILES)
+def test_load_uses_model_name_when_a_snapshot_file_is_missing(
+    fake_qwen_runtime, monkeypatch, tmp_path, missing
+) -> None:
+    engine = fake_qwen_runtime["engine"]
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    _make_snapshot(tmp_path, engine.BASE_MODEL, missing=missing)
+    captured = _patch_from_pretrained(fake_qwen_runtime, monkeypatch)
+
+    engine._load_qwen_model(engine.BASE_MODEL)
+
+    assert captured["model_id"] == engine.BASE_MODEL
+
+
+@pytest.mark.parametrize("ref", [None, "gone"], ids=["no-cache", "dangling-ref"])
+def test_load_uses_model_name_without_a_snapshot(
+    fake_qwen_runtime, monkeypatch, tmp_path, ref
+) -> None:
+    engine = fake_qwen_runtime["engine"]
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    if ref is not None:
+        refs = tmp_path / ("models--" + engine.BASE_MODEL.replace("/", "--")) / "refs"
+        refs.mkdir(parents=True)
+        (refs / "main").write_text(ref, encoding="utf-8")
+    captured = _patch_from_pretrained(fake_qwen_runtime, monkeypatch)
+
+    engine._load_qwen_model(engine.BASE_MODEL)
+
+    assert captured["model_id"] == engine.BASE_MODEL
+
+
+def test_load_attn_retry_uses_local_snapshot_too(
+    fake_qwen_runtime, monkeypatch, tmp_path
+) -> None:
+    engine = fake_qwen_runtime["engine"]
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    snapshot = _make_snapshot(tmp_path, engine.BASE_MODEL)
+    import qwen_tts
+
+    seen: list[str] = []
+
+    def picky(model_id, **kwargs):
+        seen.append(model_id)
+        if "attn_implementation" in kwargs:
+            raise ValueError("unexpected keyword argument 'attn_implementation'")
+        return _FakeQwenModel(model_id)
+
+    monkeypatch.setattr(qwen_tts.Qwen3TTSModel, "from_pretrained", picky)
+
+    engine._load_qwen_model(engine.BASE_MODEL)
+
+    assert seen == [snapshot, snapshot]
 
 
 def test_load_moves_inner_model_and_resyncs_device(fake_qwen_runtime, monkeypatch) -> None:
