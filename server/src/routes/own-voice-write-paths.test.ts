@@ -816,3 +816,78 @@ describe('a design of a row with a voice of its own (#6392)', () => {
     expect(sparrowRow().voiceUuid).toBe('own-uuid');
   });
 });
+
+/* Two books whose "wren" rows share an id; only the first has a uuid. */
+describe('a redesign and a same-id row in another book (#6409)', () => {
+  const kokoro = { overrideTtsVoices: { kokoro: { name: 'af_heart' } }, ttsEngine: 'kokoro' };
+  function twoBooks(other: Row = {}) {
+    writePt(KEY, 'WREN-VOICE');
+    writeBook('Book One', 1, [designed('wren', 'wren-uuid', { name: 'Wren' })]);
+    writeBook('Book Two', 2, [row('wren', { name: 'Wren', ...other })]);
+    return readRow('Book Two', 'wren');
+  }
+  const seriesPick = (name: string) =>
+    request(app)
+      .put('/api/voices/wren/override')
+      .send({ override: { engine: 'qwen', name }, scope: 'series', bookId: bookId('Book One') });
+  const redesigns: Record<string, () => PromiseLike<unknown>> = {
+    'single design': () =>
+      post('Book One', 'wren/design-voice/stream', {
+        persona: 'a bright voice',
+        sampleVoiceId: 'wren',
+        modelKey: QWEN_KEY,
+      }),
+    'the drawer save after a redesign': () => seriesPick(KEY),
+  };
+  const ways = Object.keys(redesigns);
+
+  it.each(ways)('%s: a voiceless row gets name and uuid together', async (way) => {
+    twoBooks();
+    await redesigns[way]();
+    const other = readRow('Book Two', 'wren');
+    expect(other.voiceUuid).toBe('wren-uuid');
+    expect(other.overrideTtsVoices.qwen.name).toBe(KEY);
+  });
+
+  it.each(ways)('%s: a row with a preset of its own is left alone', async (way) => {
+    const before = twoBooks(kokoro);
+    await redesigns[way]();
+    expect(readRow('Book Two', 'wren')).toEqual(before);
+  });
+
+  it.each(ways)('%s: a row with its own designed voice is left alone', async (way) => {
+    writePt('qwen-wren', 'LEGACY-VOICE');
+    const before = twoBooks({ ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-wren' } } });
+    await redesigns[way]();
+    expect(readRow('Book Two', 'wren')).toEqual(before);
+  });
+
+  it('a pick for that one row replaces the voice it had', async () => {
+    twoBooks(kokoro);
+    const res = await request(app)
+      .put('/api/voices/wren/override')
+      .send({ override: { engine: 'qwen', name: KEY }, scope: 'book', bookId: bookId('Book Two') });
+    expect(res.status).toBe(200);
+    expect(readRow('Book Two', 'wren')).toMatchObject({
+      voiceUuid: 'wren-uuid',
+      overrideTtsVoices: { qwen: { name: KEY } },
+    });
+  });
+
+  it('a name with no voice file behind it writes no uuid', async () => {
+    writeBook('Book One', 1, [row('wren', { name: 'Wren' })]);
+    writeBook('Book Two', 2, [row('wren', { name: 'Wren' })]);
+    await seriesPick('qwen-nobody');
+    expect(readRow('Book Two', 'wren')).not.toHaveProperty('voiceUuid');
+  });
+
+  it('a voice under the row id alone is written without a uuid', async () => {
+    writePt('qwen-wren', 'LEGACY-VOICE');
+    writeBook('Book One', 1, [row('wren', { name: 'Wren' })]);
+    writeBook('Book Two', 2, [row('wren', { name: 'Wren' })]);
+    await seriesPick('qwen-wren');
+    const other = readRow('Book Two', 'wren');
+    expect(other.overrideTtsVoices.qwen.name).toBe('qwen-wren');
+    expect(other).not.toHaveProperty('voiceUuid');
+  });
+});
