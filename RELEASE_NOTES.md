@@ -39,7 +39,7 @@
 - **A Qwen voice now loads after you change graphics cards.** A voice designed or cloned on one card could stop working if Castwright later ran on another, for example after unplugging an external card. You don't need to make the voice again. (#6414)
 - **A warning after assigning a voice no longer looks like a failure.** When the voice was assigned but Castwright has something to tell you about it, it now shows as an amber note, not a red error, and it is no longer hidden when another message about the same voice appears. (#6434)
 - **Qwen and Coqui XTTS no longer fail to load while the voice match check is loading for the first time (Windows).** A failed Qwen load could stay failed until the voice engine was restarted. (#6427)
-- **In Pinokio, Start is no longer offered while an Install or Update is still running,** so an Update can no longer be broken by starting the app half-way. (#6460)
+- **In Pinokio, Start is no longer offered while an Install, Update or Reset is still running,** so none of them can be broken by starting the app half-way. (#6460)
 
 # Castwright 1.18.0
 
