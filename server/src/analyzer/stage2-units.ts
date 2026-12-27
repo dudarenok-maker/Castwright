@@ -499,51 +499,107 @@ export function orderUnitEntries(
   return { ok: true, entries: [...reply.u].sort(([a], [b]) => a - b) };
 }
 
-/* Titles and epithets `isStopword` does not list: with its titles and articles, the
-   words that alone name nobody. */
-const TITLE_WORDS = new Set(
+/* Titles that stand before a name. */
+const HONORIFICS = new Set(
   (
-    'mister doctor reverend rev colonel general major lieutenant sergeant inspector saint st ' +
-    'duke duchess count countess baron old young little'
+    'm mr mister mrs ms miss mx dr doctor madame monsieur mademoiselle mme mlle signor signora ' +
+    'signorina herr frau fraulein senor senora senorita don dona sir lady lord dame master ' +
+    'mistress madam rev reverend father brother sister mother uncle aunt captain colonel ' +
+    'general major admiral lieutenant sergeant corporal inspector detective constable officer ' +
+    'commander commodore professor judge mayor bishop archdeacon vicar rector nurse count ' +
+    'countess duke duchess baron baroness prince princess king queen emperor saint st comrade'
+  ).split(' '),
+);
+/* Words that name nobody by themselves, with the honorifics and `isStopword`: relations,
+   roles, epithets, particles. */
+const OTHER_GENERIC_WORDS = new Set(
+  (
+    'husband wife son daughter parent baby friend cousin nephew niece grandfather grandmother ' +
+    'grandpa grandma granny gran mamma mama papa nanny mum mummy widow servant maid footman ' +
+    'butler waiter porter driver coachman clerk cook solicitor lawyer landlord keeper ' +
+    'policeman secretary president gentleman stranger unknown male female narrator old young ' +
+    'little elder junior senior late poor dear first second third fourth his her my their ' +
+    'of and van der den de la le du von y'
   ).split(' '),
 );
 /* Ids that are never read as some other member. */
 const FIXED_IDS = new Set(['narrator', 'unknown-male', 'unknown-female']);
+/* `'s`, or the bare apostrophe of a plural or a name in s. */
+const POSSESSIVE_RE = /['’]s(?![\p{L}\p{N}])|s['’](?=\s|$)/iu;
+const ARTICLES = new Set(['the', 'a', 'an']);
 
 const idWords = (text: string): string[] => unicodeKebab(text).split('-').filter(Boolean);
+/* A single letter of an alphabet is an initial; a single Han character can be a name. */
+const isGeneric = (word: string): boolean =>
+  /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]$/u.test(word) ||
+  isStopword(word) ||
+  HONORIFICS.has(word) ||
+  OTHER_GENERIC_WORDS.has(word);
+const withoutArticle = (words: string[]): string[] =>
+  words.length > 1 && ARTICLES.has(words[0]) ? words.slice(1) : words;
 
-/* The words of one of a member's forms. `Noah's mother` names the mother: the owner
-   before a possessive `s` is not one of her words. */
-const formWords = (form: string): Set<string> => {
-  const words = idWords(form);
-  return new Set(words.filter((_, i) => words[i + 1] !== 's'));
-};
+interface ReplyForm {
+  words: string[];
+  /* It says whose somebody is (a possessive, `of`): its words are another's. */
+  relational: boolean;
+}
+
+const sameWords = (a: string[], b: string[]): boolean =>
+  withoutArticle(a).join('-') === withoutArticle(b).join('-');
+const hasWords = (words: string[], form: string[]): boolean =>
+  words.every((word) => form.includes(word));
+
+/* Whether the shortened `words` may name the member one of whose forms is `form`. */
+function namesForm(words: string[], { words: form, relational }: ReplyForm): boolean {
+  if (sameWords(words, form)) return true;
+  /* A description matches whole only: one that is relational, starts with an article, or
+     ends in a relation, a role or a title. */
+  if (relational || ARTICLES.has(form[0]) || isGeneric(form.at(-1) ?? '')) return false;
+  if (!hasWords(words, form) || words.every(isGeneric)) return false;
+  /* The one name behind a title (`Mr. Weston`) is a family's: it takes a title to name it. */
+  const titled = HONORIFICS.has(form[0]) && form.filter((word) => !isGeneric(word)).length === 1;
+  return !titled || words.some((word) => HONORIFICS.has(word));
+}
+
+function replyForms(member: RosterEntry): ReplyForm[] {
+  const form = (words: string[], raw: string): ReplyForm => ({
+    words,
+    relational: POSSESSIVE_RE.test(raw) || words.includes('of'),
+  });
+  const named = [member.name, ...(member.aliases ?? [])].map((raw) => form(idWords(raw), raw));
+  if (member.id === 'narrator') return named;
+  const words = idWords(member.id);
+  const spelled = named.find((f) => f.words.join('-') === words.join('-'));
+  /* An id has lost its apostrophes: a lone `s` that no name or alias explains may be one. */
+  const id = spelled ?? { words, relational: words.includes('s') || words.includes('of') };
+  return [id, ...named];
+}
 
 /** #6489 — the reply with each shortened speaker id (`harriet` for `harriet-smith`)
-    read as the one roster member who has all its words in one form: the id, the name
-    or an alias. The narrator is reached by name or alias only. An exact id stands, and
-    so does one that fits nobody or several, or holds only titles and articles. This
-    reads a model reply against its own prompt's roster, before anything is saved; it
-    is not a matcher for stored cast ids (`buildCastResolver` is). */
+    read as the one roster member it names: a whole id, name or alias (a leading article
+    aside), or words of a personal name of theirs. No other member may have those words
+    in any form that is not relational. The narrator is reached by name or alias only. An
+    exact id stands, and so does one that names nobody or several. A wrong person is worse
+    than an unknown one.
+    This reads a model reply against its own prompt's roster, before anything is saved;
+    it is not a matcher for stored cast ids (`buildCastResolver` is). */
 export function resolveReplySpeakers(
   entries: Stage2UnitsOutput['u'],
   roster: readonly RosterEntry[],
 ): Stage2UnitsOutput['u'] {
   const ids = new Set(['narrator', ...roster.map((c) => c.id)]);
-  const members = roster.map((c) => ({
-    id: c.id,
-    forms: [...(c.id === 'narrator' ? [] : [c.id]), c.name, ...(c.aliases ?? [])].map(formWords),
-  }));
+  const members = roster.map((c) => ({ id: c.id, forms: replyForms(c) }));
   const resolve = (who: string): string => {
     if (ids.has(who) || FIXED_IDS.has(unicodeKebab(who))) return who;
     const words = idWords(who);
-    if (words.every((word) => isStopword(word) || TITLE_WORDS.has(word))) return who;
-    const fits = new Set(
-      members
-        .filter((m) => m.forms.some((form) => words.every((word) => form.has(word))))
-        .map((m) => m.id),
+    if (!words.length) return who;
+    const holders = members.filter((m) =>
+      m.forms.some(
+        (f) => sameWords(words, f.words) || (!f.relational && hasWords(words, f.words)),
+      ),
     );
-    return fits.size === 1 ? [...fits][0] : who;
+    const [only] = holders;
+    return holders.length === 1 && only.forms.some((f) => namesForm(words, f)) ? only.id : who;
   };
   return entries.map(([n, w, who, extras]): Stage2UnitsOutput['u'][number] => {
     if (!extras) return [n, w, resolve(who)];

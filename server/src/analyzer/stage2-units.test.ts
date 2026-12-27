@@ -887,6 +887,75 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
     expect(speakerOf('mother', cast)).toEqual(['mother', 1]);
   });
 
+  it.each([
+    ['sam', 'sam-brace-s-wife', "Sam Brace's Wife"],
+    ['therese', 'therese-de-vitre-s-father', "Thérèse De Vitré's Father"],
+    ['harriet', 'quill', "Harriet Smith's mother"],
+    ['smith', 'quill', "Harriet Smith's mother"],
+    ['harriet', 'quill', 'Friend of Harriet'],
+    ['james', 'quill', "James' wife"],
+    ['collins', 'mr-collins-father', 'Mr Collins Father'],
+    ['walter', 'quill', 'The Walter Cousin'],
+    ['walter', 'quill', 'Walter Cousin'], // ends in a relation
+    ['cheshire', 'quill', 'The Cheshire Cat'],
+    ['walter', 'sam-walter-s-hound', 'Hound'], // an id `-s-` no name or alias explains
+  ])('does not take %j for the %s, known as %j', (who, id, alias) => {
+    expect(speakerOf(who, [person(id, alias)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['madame', 'Madame Olenska'],
+    ['monsieur', 'Hercule Poirot'],
+    ['signora', 'Signora Bertolini'],
+    ['admiral', 'Admiral Crawford'],
+    ['brother', 'Brother Cadfael'],
+    ['sister', 'Sister Clodagh'],
+    ['nurse', 'Nurse Thingummy'],
+    ['husband', "Angela's Husband"],
+    ['male', 'Unknown male'],
+    ['unknown', 'Unknown male'],
+    ['van', 'Luther Van Dross'],
+    ['weston', 'Mr. Weston'], // a surname behind a title is shared by a family
+    ['stanfort', 'M. Stanfort'],
+    ['e', 'Mr. E.'],
+    ['k', 'Josef K'], // an initial
+  ])('leaves %j, which is no name of the member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['waiter', 'The Waiter'], // a whole alias, its article aside
+    ['the-waiter', 'The Waiter'],
+    ['admiral', 'Admiral'],
+    ['mr-weston', 'Mr. John Weston'],
+    ['frank', 'Mr. Frank Churchill'],
+    ['samuel', 'Samuel S. Smith'], // an initial, not a possessive
+  ])('reads %j as the one member known as %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
+  });
+
+  it('takes a middle initial for no possessive', () => {
+    const cast = [
+      person('samuel-s-smith', 'Samuel S. Smith'),
+      person('samuel-jones', 'Samuel Jones'),
+    ];
+    expect(speakerOf('samuel', cast)).toEqual(['samuel', 1]);
+  });
+
+  /* A form that cannot name its member by part still makes that part doubtful. */
+  it.each([
+    ['weston', person('mr-weston', 'Mr. Weston', 'Weston'), person('mrs-weston', 'Mrs. Weston')],
+    ['collins', person('mr-collins', 'Mr. Collins', 'Collins'), person('quill', 'Mr Collins Father')],
+    ['lady', person('quill', 'The Lady'), person('lady-otway', 'Lady Otway')],
+  ])('leaves %j, which two members have, though only one may match it', (who, a, b) => {
+    expect(speakerOf(who, [a, b])).toEqual([who, 1]);
+  });
+
+  it('reads a given name as its owner though a relative is also in the cast', () => {
+    const cast = [person('sam-brace', 'Sam Brace'), person('sam-brace-s-wife', "Sam Brace's Wife")];
+    expect(speakerOf('sam', cast)).toEqual(['sam-brace', 0]);
+  });
+
   it('resolves split.who too', () => {
     const u: Entry[] = [
       [1, 'Word0', 'harriet', { split: { start: 'said', who: 'noah' } }],
