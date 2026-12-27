@@ -22,7 +22,6 @@ that's fine. Read the license before redistributing audio you generate.
 from __future__ import annotations
 
 import asyncio
-import filecmp
 import functools
 import gc
 import hashlib
@@ -3496,13 +3495,16 @@ def _short_espeak_data_path() -> Optional[str]:
         "Check that the disk has free space, then try again."
     )
     try:
-        places = [p for p in _espeak_copy_places() if _espeak_can_open(p)]
+        candidates = _espeak_copy_places()
+        places = [p for p in candidates if _espeak_can_open(p)]
         if not places:
-            message = (
-                "Kokoro cannot start from this folder. Move Castwright to a folder "
-                "with a short path without accents or other special letters, then "
-                "start it again."
-            )
+            # With nowhere to look at all, moving Castwright would not help.
+            if candidates:
+                message = (
+                    "Kokoro cannot start from this folder. Move Castwright to a folder "
+                    "with a short path without accents or other special letters, then "
+                    "start it again."
+                )
             raise OSError(f"eSpeak can open neither {source} nor a folder for a copy")
         for target in places:
             try:
@@ -3521,12 +3523,18 @@ def _short_espeak_data_path() -> Optional[str]:
 
 def _espeak_copy_places() -> list[Path]:
     """Where a copy of eSpeak's data may go, in order of preference. ProgramData
-    is for a Windows home folder that eSpeak cannot open either."""
+    is for a Windows home folder that eSpeak cannot open either. Each account
+    has its own folder there, because one may not replace another's files."""
     version = importlib.metadata.version("espeakng-loader")
-    roots = [Path.home() / ".castwright"]
+    try:
+        home: Optional[Path] = Path.home()
+    except RuntimeError:
+        home = None
+    roots = [home / ".castwright" / "espeak"] if home else []
     if sys.platform == "win32" and os.environ.get("ProgramData"):
-        roots.append(Path(os.environ["ProgramData"]) / "Castwright")
-    return [(root / "espeak" / version / "espeak-ng-data").resolve() for root in roots]
+        account = hashlib.sha256(str(home or "").encode("utf-8")).hexdigest()[:12]
+        roots.append(Path(os.environ["ProgramData"]) / "Castwright" / "espeak" / account)
+    return [(root / version / "espeak-ng-data").resolve() for root in roots]
 
 
 def _is_espeak_copy(source: Path, target: Path) -> bool:
@@ -3534,8 +3542,10 @@ def _is_espeak_copy(source: Path, target: Path) -> bool:
     that a scanner removed or a power cut zeroed would end the process too."""
     files = [f for f in source.rglob("*") if f.is_file()]
     try:
+        # Read each time: `filecmp` remembers its answer by size and time, both
+        # of which a zeroed file and its repair can share.
         return bool(files) and all(
-            filecmp.cmp(f, target / f.relative_to(source), shallow=False) for f in files
+            f.read_bytes() == (target / f.relative_to(source)).read_bytes() for f in files
         )
     except OSError:
         return False

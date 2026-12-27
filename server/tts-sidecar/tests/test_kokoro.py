@@ -15,6 +15,7 @@ invariant; if you add a new language prefix, extend the assertions here.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import sys
 import types
@@ -2707,13 +2708,23 @@ class _EspeakBox:
         home.mkdir(exist_ok=True)
         self.monkeypatch.setenv("HOME", str(home))
         self.monkeypatch.setenv("USERPROFILE", str(home))
+        self.home = home
         self.copy = home / ".castwright" / "espeak" / "0.2.4" / "espeak-ng-data"
 
     def set_program_data(self, name: str) -> None:
-        self.monkeypatch.setenv("ProgramData", str(self.tmp / name))
-        self.shared_copy = (
-            self.tmp / name / "Castwright" / "espeak" / "0.2.4" / "espeak-ng-data"
-        )
+        self.program_data = self.tmp / name
+        for variable in ("ProgramData", "PROGRAMDATA"):  # one variable on Windows only
+            self.monkeypatch.setenv(variable, str(self.program_data))
+
+    @property
+    def shared_copy(self) -> Path:
+        """The current account's copy under ProgramData."""
+        return self.program_data_copy(str(self.home))
+
+    def program_data_copy(self, home: str) -> Path:
+        account = hashlib.sha256(home.encode("utf-8")).hexdigest()[:12]
+        espeak = self.program_data / "Castwright" / "espeak"
+        return espeak / account / "0.2.4" / "espeak-ng-data"
 
     def platform(self, name: str) -> None:
         """Only for a direct call of `_short_espeak_data_path`, not for a load."""
@@ -2847,6 +2858,75 @@ def test_espeak_damaged_copy_is_repaired(espeak_box, damage) -> None:
     assert main._short_espeak_data_path() == str(espeak_box.copy)
     assert _tree(espeak_box.copy) == _tree(espeak_box.source)
     assert os.listdir(espeak_box.copy.parent) == ["espeak-ng-data"]
+
+
+def test_espeak_repaired_copy_is_not_judged_by_size_and_time(espeak_box) -> None:
+    """A power cut can zero a file and leave its size and time, which the copy
+    of the source then has again."""
+    import shutil
+
+    espeak_box.install_data("d" * 70)
+    assert main._short_espeak_data_path() == str(espeak_box.copy)
+    phontab = espeak_box.copy / "phontab"
+    before = phontab.stat()
+    phontab.write_bytes(bytes(before.st_size))
+    os.utime(phontab, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    real_copytree = shutil.copytree
+    copies: list[str] = []
+
+    def copytree(src, dst, *args, **kwargs):
+        if Path(src) == espeak_box.source:
+            copies.append(dst)
+        return real_copytree(src, dst, *args, **kwargs)
+
+    espeak_box.monkeypatch.setattr(main.shutil, "copytree", copytree)
+    for _ in range(2):
+        assert main._short_espeak_data_path() == str(espeak_box.copy)
+    assert len(copies) == 1
+    assert _tree(espeak_box.copy) == _tree(espeak_box.source)
+
+
+def test_espeak_program_data_copy_is_per_account(espeak_box) -> None:
+    """One Windows account may not delete what another made under ProgramData."""
+    import shutil
+
+    espeak_box.platform("win32")
+    espeak_box.install_data("d" * 70)
+    espeak_box.set_home("Müller")
+    first = Path(main._short_espeak_data_path())
+    assert first == espeak_box.shared_copy
+    (first / "phontab").unlink()
+
+    real_rmtree = shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        if Path(path) == first:
+            raise PermissionError("Access is denied")
+        real_rmtree(path, *args, **kwargs)
+
+    espeak_box.monkeypatch.setattr(main.shutil, "rmtree", rmtree)
+    espeak_box.set_home("Jürgen")
+    second = Path(main._short_espeak_data_path())
+    assert second == espeak_box.shared_copy
+    assert second != first
+    assert _tree(second) == _tree(espeak_box.source)
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
+def test_espeak_unknown_home_folder(espeak_box, platform) -> None:
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+
+    espeak_box.platform(platform)
+    espeak_box.install_data("d" * 70)
+    espeak_box.monkeypatch.setattr(main.Path, "home", no_home)
+    if platform == "win32":
+        assert main._short_espeak_data_path() == str(espeak_box.program_data_copy(""))
+    else:
+        with pytest.raises(RuntimeError) as excinfo:
+            main._short_espeak_data_path()
+        assert str(excinfo.value) == _NOT_PREPARED
 
 
 def _fake_clock(monkeypatch) -> list[float]:

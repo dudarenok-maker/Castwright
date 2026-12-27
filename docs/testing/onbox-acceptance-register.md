@@ -65,7 +65,7 @@ A row another lane published to the live view has to be carried by every later p
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 16 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 11 |
+| — | **Blocked** (hardware absent) | 12 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
 **62 owed.** Oldest: **2026-06-01** (plan 161, row A11).
@@ -1227,7 +1227,7 @@ Not a hardware prerequisite: the blocker is a real-book fixture this repo's corp
 
 ## Blocked — hardware not available
 
-<!-- next-id: BLK113 -->
+<!-- next-id: BLK114 -->
 
 ### BLK101 · AMD GPU support Phase 2 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335))
 
@@ -1376,6 +1376,22 @@ A Mac install gets Transformers 5 and `huggingface_hub` 1.x through `base.txt`, 
 **Setup:** Blocked: no Mac available.
 
 **Criteria:** The bullets above; plan 315; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
+
+### BLK113 · Kokoro speaks from a long install path on a Mac ([#6394](https://github.com/dudarenok-maker/Castwright/issues/6394)) · **a Mac**
+
+eSpeak on macOS ends the voice engine on a data path over 160 characters. Kokoro now gives it a copy in the home folder, and that has never run with real eSpeak on macOS. The reporter of [#6394](https://github.com/dudarenok-maker/Castwright/issues/6394) was asked to try it in [#6399](https://github.com/dudarenok-maker/Castwright/issues/6399).
+
+**Owed:** Run real Kokoro from an install whose eSpeak data path (`espeakng_loader.get_data_path()`) is over 160 characters, on a Mac.
+
+- **Speech.** A sentence is spoken.
+- **Copy.** A copy appears in `~/.castwright/espeak/<version>`.
+- **Second start.** A second start speaks again and makes no new copy.
+
+**Proven so far:** Nothing on macOS.
+
+**Setup:** Blocked: no Mac available.
+
+**Criteria:** The bullets above; issue [#6394](https://github.com/dudarenok-maker/Castwright/issues/6394).
 
 ---
 
