@@ -1290,18 +1290,32 @@ async function isolateForKeep(
   /* The common case: nothing to move or carry. */
   if (confirmed && staged === expected && !borrowsVoiceLink(row, cast.characters)) return undefined;
   if (staged !== expected) {
+    /* A retry after an earlier Keep carried this preview and then failed: the carried one says so. */
+    const record = await readJson<{ carriedFrom?: string }>(qwenVoiceSidecarPath(expected)).catch(() => null);
+    if (
+      record?.carriedFrom === staged &&
+      !(await exists(qwenVoicePtPath(staged))) &&
+      (await exists(qwenVoicePtPath(expected)))
+    )
+      return expected;
     if (!(await keysAreIsolationCopies(bookDir, staged, row, bookId, characterId))) return undefined;
     /* Review pass 4 (🟠3) -- a retry after an earlier Keep carried the preview and then
        failed: it already sits under the name the row expects now. */
     if (!(await exists(qwenVoicePtPath(staged)))) return (await exists(qwenVoicePtPath(expected))) ? expected : undefined;
   }
   if (!(await exists(qwenVoicePtPath(staged)))) return undefined;
+  /* The two writes here that take no book-op of their own: a rename must not move the folder
+     between their read and their write. */
+  const inBook = (write: () => Promise<unknown>) =>
+    withBookOp(bookId, async (located) => {
+      if (resolve(located.bookDir) === resolve(bookDir)) await write();
+    });
   /* #6392 — a preview leaves a row on a voice another character holds; Keep moves it. */
-  await readRowForDesign(bookDir, characterId);
+  await inBook(() => readRowForDesign(bookDir, characterId));
   if (!confirmed) await isolateUnconfirmedRow(bookDir, characterId, staged);
   let after = await readRow();
   if (after && !after.voiceUuid && (!confirmed || row.voiceUuid)) {
-    await mintBookVoiceUuid(bookDir, characterId, true);
+    await inBook(() => mintBookVoiceUuid(bookDir, characterId, true));
     after = await readRow();
   }
   if (!after) return undefined;
@@ -1310,6 +1324,7 @@ async function isolateForKeep(
   await renameWithRetry(qwenVoicePtPath(staged), qwenVoicePtPath(next));
   await renameWithRetry(qwenVoiceSidecarPath(staged), qwenVoiceSidecarPath(next)).catch(() => {});
   await renameWithRetry(qwenVoiceWavPath(`${staged}__master`), qwenVoiceWavPath(`${next}__master`)).catch(() => {});
+  await notePreviewCarried(next, staged);
   return next;
 }
 
@@ -1323,6 +1338,17 @@ async function notePreviewRowMoved(from: string, to: string, bookId: string, cha
     if (manifest) await writeJsonAtomic(path, { ...manifest, rowMovedTo: to });
   } catch (e) {
     console.error('[qwen-voice] could not record the move in a waiting preview', e);
+  }
+}
+
+/* Best-effort: the carried preview's manifest names the id it was asked for under. */
+async function notePreviewCarried(id: string, from: string): Promise<void> {
+  const path = qwenVoiceSidecarPath(id);
+  try {
+    const manifest = await readJson<Record<string, unknown>>(path);
+    if (manifest) await writeJsonAtomic(path, { ...manifest, carriedFrom: from });
+  } catch (e) {
+    console.error('[qwen-voice] could not record the carry in a waiting preview', e);
   }
 }
 
@@ -2462,7 +2488,8 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       const rendered = await renderStaged();
       /* Before the uuid step: a key some other writer changed during the render
          (a link) would send the mint across the wrong link. */
-      const now = (await readJson<CastFile>(castJsonPath(p.bookDir)))?.characters?.find((c) => c.id === p.characterId);
+      const rows = (await readJson<CastFile>(castJsonPath(p.bookDir)))?.characters ?? [];
+      const now = rows.find((c) => c.id === p.characterId);
       if (!now) throw new CharacterGoneError();
       if (qwenStorageKey(now, p.characterId) !== watcher.key) throw new DesignVoiceChangedError();
       /* F8 (owner decision: "not until confirmed") — in a book whose cast is not
@@ -2480,6 +2507,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
          the isolation below, which would move the holder along by the shared link id. A preview
          moves at Keep. A link made under the render is not this design's to drop. */
       let current = now;
+      let movedFrom: string | undefined;
       if (!p.preview && now.voiceId) {
         if (now.voiceId !== watcher.linkId) throw new DesignVoiceChangedError();
         const moved = await readRowForDesign(p.bookDir, p.characterId, !!p.emotion);
@@ -2489,6 +2517,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
           watcher.key = qwenStorageKey(moved, p.characterId);
           watcher.linkId = moved.id;
           await notePreviewRowMoved(from, watcher.key, p.bookId, p.characterId);
+          movedFrom = from;
         }
       }
       /* Review pass 2 — a preview moves nothing (it lands on a `-preview` sibling), so
@@ -2496,8 +2525,9 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       if (!confirmed && !p.preview) await isolateUnconfirmedRow(p.bookDir, p.characterId);
       /* Review pass 3 (D) -- a preview in an unconfirmed book mints and separates
          nothing either: it stages under the row's current key, and Keep
-         (isolateForKeep) separates or mints and carries it. */
-      const stagedOnly = !confirmed && !!p.preview;
+         (isolateForKeep) separates or mints and carries it. So does a preview of a row
+         that borrows its link: the uuid step would move the rows on that link id. */
+      const stagedOnly = !!p.preview && (!confirmed || borrowsVoiceLink(now, rows));
       const step: UuidStep = stagedOnly
         ? { uuid: now.voiceUuid ?? undefined, separated: false }
         : p.emotion
@@ -2512,6 +2542,8 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
         if (current.voiceUuid) throw new DesignVoiceChangedError();
         watcher.key = `qwen-${uuid}`;
       }
+      /* A move that dropped her uuid gets its final key only here. */
+      if (movedFrom) await notePreviewRowMoved(movedFrom, watcher.key, p.bookId, p.characterId);
       const after = (await readJson<CastFile>(castJsonPath(p.bookDir)))?.characters?.find((c) => c.id === p.characterId);
       if (after && (after.voiceId ?? after.id) !== watcher.linkId) throw new DesignVoiceChangedError();
       let landed: Awaited<ReturnType<typeof landStagedDesign>>;

@@ -47,6 +47,27 @@ vi.mock('../workspace/cast-lock.js', async (importOriginal) => {
   };
 });
 
+/* Lets one test act between a read of the holders or of the book's stamp and the write after it. */
+const forkHook = vi.hoisted(() => ({ at: '', run: undefined as undefined | (() => Promise<void>) }));
+vi.mock('../workspace/voice-uuid-fork.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/voice-uuid-fork.js')>();
+  const hooked =
+    <A extends unknown[], R>(name: string, fn: (...args: A) => Promise<R>) =>
+    async (...args: A): Promise<R> => {
+      const out = await fn(...args);
+      if (forkHook.at === name) {
+        forkHook.at = '';
+        await forkHook.run!();
+      }
+      return out;
+    };
+  return {
+    ...actual,
+    scanVoiceHolders: hooked('scanVoiceHolders', actual.scanVoiceHolders),
+    readBookOwnStamp: hooked('readBookOwnStamp', actual.readBookOwnStamp),
+  };
+});
+
 const AUTHOR = 'Della Renwick';
 const SERIES = 'The Hollow Tide';
 const QWEN_KEY = 'qwen3-tts-0.6b';
@@ -1342,5 +1363,88 @@ describe('a design that overlaps other work (#6392)', () => {
     expect((await jsonDesign()).status).toBe(200);
     expect((await PATHS.copy.run('Book One')).status).toBe(200);
     expect((await keep(previewId)).status).toBe(400);
+  });
+
+  /* The move drops her uuid and the uuid step mints another: the preview records that one. */
+  it('Keep works on a preview of a My voices row made before a full design', async () => {
+    const before = start(libSlot);
+    const previewId = await preview();
+    expect((await jsonDesign()).status).toBe(200);
+    const res = await keep(previewId);
+    expect(res.status).toBe(200);
+    expect(res.body.voiceUuid).toBe(sparrowRow().voiceUuid);
+    expect(ptOf(sparrowRow())).toBe('STAGED-BY-SIDECAR');
+    expectWrenUntouched(before);
+  });
+
+  it.each([
+    ['a My voices row', libSlot, async () => {}],
+    [
+      'a full design in between',
+      {},
+      async () => {
+        await jsonDesign();
+        writeFileSync(qwenVoicePtPath(sparrowRow().overrideTtsVoices.qwen.name), 'LATER-DESIGN');
+      },
+    ],
+  ])('a Keep that fails after carrying the preview can be tried again: %s', async (_what, extra, between) => {
+    const before = start(extra);
+    const previewId = await preview();
+    await between();
+    lockFault.when = () => !existsSync(qwenVoicePtPath(previewId));
+    lockFault.armed = true;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await keep(previewId)).status).toBe(500);
+    error.mockRestore();
+    expect(lockFault.armed).toBe(false);
+    lockFault.when = undefined;
+    /* Another id is not the one that was carried. */
+    expect((await keep('qwen-nobody-preview-0000')).status).toBe(400);
+    expect((await keep(previewId)).status).toBe(200);
+    expect(ptOf(sparrowRow())).toBe('STAGED-BY-SIDECAR');
+    expectWrenUntouched(before);
+  });
+
+  it('a preview of a row whose link is borrowed writes no other row, marked Don\'t reuse or not', async () => {
+    world({ linked: true, mark: 'ownVoiceId', slot: true, here: true });
+    writeBook('Book Zero', 0, [designed('old', 'wren-uuid', { name: 'Elder Wren' })]);
+    writeBook('Book One', 1, [designed('wren', 'wren-uuid', { name: 'Wren' })]);
+    expect((await PATHS["Don't reuse"].run('Book One')).status).toBe(200);
+    const linked = await post('Book Two', 'link-prior', {
+      targetBookId: bookId('Book One'),
+      targetCharacterId: 'wren',
+      sourceCharacterId: 'wren-sparrow',
+    });
+    expect(linked.status).toBe(200);
+    expect((await PATHS['second rebaseline'].run('Book One')).status).toBe(200);
+    expect((await pick({ engine: 'kokoro', name: 'af_heart' })).status).toBe(200);
+    const others = () => readRows('Book Two').filter((r) => r.id !== 'wren-sparrow');
+    const before = { others: others(), row: sparrowRow() };
+    await preview();
+    expect(others()).toEqual(before.others);
+    expect(sparrowRow()).toEqual(before.row);
+  });
+
+  /* Each of Keep's two writes before the promote, with a rename asked for just ahead of it. */
+  it.each([
+    ['moving the row', 'scanVoiceHolders', {}],
+    ['minting her uuid', 'readBookOwnStamp', libSlot],
+  ])('a rename while Keep is %s does not bring the old folder back', async (_what, at, extra) => {
+    start(extra);
+    const previewId = await preview();
+    let renamed: Promise<{ status: number }> | undefined;
+    forkHook.at = at;
+    forkHook.run = async () => {
+      renamed = run(
+        request(app)
+          .put(`/api/books/${bookId('Book Two')}/state`)
+          .send({ slice: 'state', patch: { title: 'Book Two Renamed' } }),
+      );
+      await sleep(500);
+    };
+    await keep(previewId);
+    expect((await renamed!).status).toBe(200);
+    expect(existsSync(bookDir('Book Two'))).toBe(false);
+    expect(readRows('Book Two Renamed').map((r) => r.id)).toContain('wren-sparrow');
   });
 });
