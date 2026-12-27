@@ -86,7 +86,7 @@ vi.mock('../analyzer/stage2-quoted-speech.js', async (importOriginal) => {
   };
 });
 
-/* #6494 — a double's reply must use the cast on spoken lines, or it is refused. */
+/* #6494 — a double's reply must use the cast on spoken lines, or it gets a second opinion. */
 const speakerOf = (line: string, spoken: string): string => (/[“"]/.test(line) ? spoken : 'narrator');
 
 /** A full-text reply that covers any span: one sentence per paragraph, `spoken`

@@ -112,7 +112,7 @@ describe('attributeChapterStage2 — all dialogue given to the narrator', () => 
     expect(result.coverage.ok).toBe(true);
     expect(reasons).toEqual([]);
     expect(narratedLines()).toEqual([
-      '[analysis:narrated-dialogue] ch=1 10/10 spoken lines on the narrator; asked once more in full text, kept the second reply (uses-the-cast)',
+      '[analysis:narrated-dialogue] ch=1 10/10 spoken lines on the narrator; asked once more in full text, kept the second reply (more-cast-lines, 0 sentences outside the cast moved to the narrator)',
     ]);
   });
 
@@ -124,7 +124,69 @@ describe('attributeChapterStage2 — all dialogue given to the narrator', () => 
     /* The short reply's sentences are its units, not the double's long lines. */
     expect(result.sentences.length).toBeGreaterThan(10);
     expect(result.coverage).toMatchObject({ ok: true, issues: [] });
-    expect(narratedLines()).toEqual([expect.stringContaining('kept the first reply (both-narrated)')]);
+    expect(narratedLines()).toEqual([expect.stringContaining('kept the first reply (no-more-cast-lines, 0 sentences')]);
+  });
+
+  it('keeps the short reply when the long one names only people outside the cast', async () => {
+    const d = double('narrator', 'stranger');
+    const result = await run(d.analyzer, SPOKEN);
+    expect(speakers(result)).not.toContain('stranger');
+    expect(result.sentences.length).toBeGreaterThan(10);
+  });
+
+  it('keeps a long reply with no one outside the cast left in it', async () => {
+    const d = double('narrator', 'anna');
+    d.full.mockImplementation(async (...args) => {
+      const reply = await fullAs('anna')(...args);
+      reply.sentences[0].characterId = 'stranger';
+      return reply;
+    });
+    const result = await run(d.analyzer, SPOKEN);
+    expect(speakers(result).sort()).toEqual(['anna', 'narrator']);
+    expect(narratedLines()).toEqual([expect.stringContaining('1 sentences outside the cast')]);
+  });
+
+  it('keeps an honorific id that the run would repair later', async () => {
+    const d = double('narrator', 'narrator');
+    d.full
+      .mockImplementationOnce(fullAs('narrator'))
+      .mockImplementation(fullAs('奥杜万师傅'));
+    const result = await attributeChapterStage2({
+      analyzer: d.analyzer,
+      manuscriptId: 'm6494',
+      title: 'T',
+      stage1: {
+        characters: [CAST[0], { ...CAST[1], id: '奥杜万', name: '奥杜万' }],
+        chapters: [{ id: 1, title: 'One' }],
+      },
+      chapter: {
+        id: 1,
+        title: 'One',
+        body: Array.from({ length: 10 }, () => '奥杜万说：“我们明天一早就出发。”').join('\n'),
+      },
+      stageCall: { language: 'zh' } as StageCall,
+      analyzerEngine: 'local',
+      outputShapeOverride: 'full',
+    });
+    expect(d.full).toHaveBeenCalledTimes(2);
+    expect(speakers(result)).toContain('奥杜万师傅');
+  });
+
+  it('resets the streamed progress before the second call', async () => {
+    const d = double('narrator', 'anna');
+    const onStreamReset = vi.fn(() => expect(d.full).not.toHaveBeenCalled());
+    await attributeChapterStage2({
+      analyzer: d.analyzer,
+      manuscriptId: 'm6494',
+      title: 'T',
+      stage1: { characters: CAST, chapters: [{ id: 1, title: 'One' }] },
+      chapter: { id: 1, title: 'One', body: SPOKEN },
+      stageCall: { language: 'en' } as StageCall,
+      analyzerEngine: 'local',
+      outputShapeOverride: 'units',
+      onStreamReset,
+    });
+    expect(onStreamReset).toHaveBeenCalledTimes(1);
   });
 
   it('asks a long reply once more too', async () => {

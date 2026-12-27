@@ -59,15 +59,21 @@ The last variant is +1.16 points over the long format (95% interval +0.21 to +2.
 
 ## All dialogue given to the narrator (#6494)
 
-Now and then a reply gives every spoken line of a passage to `narrator`, in either format. The #2325 guard cannot see it where dialogue is quoted, because it needs a dash marker. A second measure now sits beside it (`server/src/analyzer/stage2-quoted-speech.ts`). It is not part of the coverage verdict: it buys one second opinion and can fail nothing. The dash guard, its numbers and its tests are unchanged.
+Now and then a reply gives every spoken line of a passage to `narrator`, in either format. The #2325 guard cannot see it where dialogue is quoted, because it needs a dash marker. A second measure now sits beside it (`server/src/analyzer/stage2-quoted-speech.ts`). It is not part of the coverage verdict: it buys one second opinion. The dash guard, its numbers and its tests are unchanged.
 
 **The measure.** The source text is read by the dialogue-structure parser. A speech span counts when its paragraph has a tag or has no narration, or when the text inside the marks ends like a sentence (a comma is not enough: American typography puts one inside a quoted title). A span goes to whoever speaks most of its letters in the reply; `narrator` and `char-narrator` are the narrator. **Breach: at least 8 such spans, and more than 90% of them on the narrator.** It is off for a language with no conventions table and for a cast of only the narrator.
 
 **What happens on a breach** (`runStage2ChapterChunked`, per section, and only for a reply the coverage check accepted):
 
-- The section is asked for once more, in the full format. That call has the usual coverage retries for real coverage failures.
-- The second reply is kept if it passes the coverage check and does not breach. Otherwise the first is kept: two narrated answers agree that it is narration, and a failed or failing second call (a timeout, say) costs nothing. After a short first reply this keeps the short one, which is what would have been kept without the check. A user abort still aborts.
-- Nothing is failed or flagged, there is no further repeat, and there is no check on the stitched chapter. One log line says which reply was kept and why (`[analysis:narrated-dialogue]`). A shadow record holds `narratedDialogue` for the units reply.
+- The section is asked for once more, in the full format: one analyzer call, with no coverage retries and no "re-analysing" line in the job log. The transport may repeat its request once (schema retry, `runner/stage-runner.ts`), and the local Ollama transport sets no time limit, so a call that hangs there holds the chapter until the run is stopped.
+- The second reply is kept only if all of these hold, else the first is:
+  - it passes the coverage check;
+  - it gives more of the clear spoken lines to people in the cast than the first;
+  - it places at least as many of those lines;
+  - it covers at least as much of the text.
+- In a kept second reply, each sentence whose speaker the run would later move to the narrator is put there at once (`remapCjkHonorificIds`, then `reconcileSentenceCharacterIds`, against the cast the prompt listed), so it adds nothing to the drift count. An id that only `cast.json` holds, or an `unknown-male` / `unknown-female` bucket not in that cast, is moved too.
+- In a chapter of several sections, later sections are called as if there had been no second reply. If the stitched chapter fails its check with a second reply in it (a reply that repeats the context before it, say), the first replies are put back.
+- A call that fails costs only its time, and a user abort still aborts. One log line says which reply was kept, why, and how many sentences were moved (`[analysis:narrated-dialogue]`). A shadow record holds `narratedDialogue` for the units reply.
 - A reply that fails any other check goes the existing way, re-split included.
 
 **Which text it reads.** The text the joiner ("Revision 2026-12-26", below) gives, so that speech running over a line end is counted:
@@ -98,12 +104,12 @@ Now and then a reply gives every spoken line of a passage to `narrator`, in eith
 
 **When it asks and need not.**
 
-- A scene between people who are not in the cast (R-17-11). Expect this in both formats, so the second reply is narrated too.
+- A scene between people who are not in the cast (R-17-11). The second reply is kept only for the lines it gives to someone in the cast.
 - Quoted titles or headlines standing one per line, titles with a full stop inside the marks, and lists opened with dashes. The saved replies are nearly all from novels, so how often this happens is not known.
 
-Each costs one full-format call per section (about 2 minutes) on each analysis, and changes nothing else.
+Each costs one full-format call per section (about 2 minutes) on each analysis.
 
-**Known misses.** Failures with fewer than 8 clear spans (seen at 5 and 7), a reply that names a speaker for a tenth of the lines or more, and a chapter whose sections are each under 8.
+**Known misses.** Failures with fewer than 8 clear spans (seen at 5 and 7), a reply that names a speaker for a tenth of the lines or more, a good second reply that has fewer words than the first (about 1 saved full reply in 16 has fewer than the short reply of the same passage), and a chapter whose sections are each under 8.
 
 ## Revision 2026-12-26: joining wrapped lines (#6301)
 

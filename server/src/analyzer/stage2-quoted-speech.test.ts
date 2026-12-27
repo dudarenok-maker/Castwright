@@ -80,6 +80,15 @@ describe('narratedQuotesShare', () => {
     expect(share(body, bare)).toEqual({ spans: 8, narrated: 8, pct: 100 });
   });
 
+  it('counts a line split evenly between the narrator and the cast as spoken by the cast', () => {
+    const body = repeat('“Go on”', 8);
+    const halves = body.split('\n').flatMap(() => [
+      { id: 1, chapterId: 1, characterId: 'narrator', text: '“Go' },
+      { id: 2, chapterId: 1, characterId: 'anna', text: 'on”' },
+    ]);
+    expect(share(body, halves)).toEqual({ spans: 8, narrated: 0, pct: 0 });
+  });
+
   it('leaves out a line the reply does not hold', () => {
     const body = repeat(EN, 10);
     expect(share(body, narrated(body).slice(0, 4)).spans).toBe(4);
@@ -112,58 +121,142 @@ describe('runStage2ChapterChunked — a second opinion', () => {
     sentences: reply(text.trim(), () => who).map((s) => ({ ...s, confidence: mark })),
   });
 
-  const run = async (o: {
-    first?: (sub: string) => ReturnType<typeof answer>;
-    second?: (sub: string) => Promise<ReturnType<typeof answer>>;
+  type Reply = ReturnType<typeof answer>;
+  type Options = {
+    first?: (sub: string) => Reply;
+    second?: (sub: string) => Promise<Reply>;
     text?: string;
     charBudget?: number;
-  }) => {
-    const first = vi.fn(async (sub: string) => (o.first ?? ((t) => answer(t, 'narrator', 1)))(sub));
-    const second = vi.fn(o.second ?? (async (sub: string) => answer(sub, 'anna', 2)));
-    const results: Array<[string, string]> = [];
+  } & Partial<Parameters<typeof runStage2ChapterChunked>[0]>;
+
+  const run = async ({ first: f, second: g, text, charBudget, ...rest }: Options) => {
+    const first = vi.fn(
+      async (sub: string, _preceding: string | null, _last: string | null, _seq: number | undefined) =>
+        (f ?? ((t) => answer(t, 'narrator', 1)))(sub),
+    );
+    const second = vi.fn(
+      async (sub: string, _preceding: string | null, _last: string | null, _seq: number) =>
+        (g ?? (async (t) => answer(t, 'anna', 2)))(sub),
+    );
+    const results: Array<[string, string, number]> = [];
     const onDeterministicSplit = vi.fn();
+    const onStitchedRevert = vi.fn();
     const secondOpinion: Stage2SecondOpinion = {
       conventions: conventionsFor('en')!,
       call: second,
-      onResult: (r) => results.push([r.kept, r.reason]),
+      /* The cast is the narrator and Anna. */
+      withoutOffCast: (sentences) =>
+        sentences.map((x) =>
+          ['narrator', 'anna'].includes(x.characterId) ? x : { ...x, characterId: 'narrator' },
+        ),
+      onResult: (r) => results.push([r.kept, r.reason, r.offCast]),
+      onStitchedRevert,
     };
     const out = await runStage2ChapterChunked({
-      body: o.text ?? body,
-      charBudget: o.charBudget ?? 100_000,
+      body: text ?? body,
+      charBudget: charBudget ?? 100_000,
       coverageRetries: 2,
       callForBody: first,
       secondOpinion,
       onDeterministicSplit,
+      ...rest,
     });
-    return { out, first, second, results, onDeterministicSplit };
+    return { out, first, second, results, onDeterministicSplit, onStitchedRevert };
   };
 
   const kept = (r: Awaited<ReturnType<typeof run>>) => [
     ...new Set(r.out.sentences.map((s) => s.confidence)),
   ];
 
-  it('keeps the second reply when it uses the cast', async () => {
+  it('keeps the second reply when it gives more lines to the cast', async () => {
     const r = await run({});
     expect(r.first).toHaveBeenCalledTimes(1);
     expect(r.second).toHaveBeenCalledTimes(1);
     expect(kept(r)).toEqual([2]);
     expect(r.out.coverage.ok).toBe(true);
-    expect(r.results).toEqual([['second', 'uses-the-cast']]);
+    expect(r.results).toEqual([['second', 'more-cast-lines', 0]]);
   });
 
-  it('keeps the first when both are narrated, with nothing flagged', async () => {
-    const r = await run({ second: async (sub) => answer(sub, 'narrator', 2) });
+  it.each([
+    ['is narrated too', 'narrator'],
+    ['names only people outside the cast', 'stranger'],
+  ])('keeps the first when the second %s', async (_name, who) => {
+    const r = await run({ second: async (sub) => answer(sub, who, 2) });
     expect(r.second).toHaveBeenCalledTimes(1);
     expect(kept(r)).toEqual([1]);
     expect(r.out.coverage).toMatchObject({ ok: true, issues: [] });
-    expect(r.results).toEqual([['first', 'both-narrated']]);
+    expect(r.results).toEqual([['first', 'no-more-cast-lines', 0]]);
+  });
+
+  it('puts the narrator on the lines of a kept reply that are outside the cast', async () => {
+    const r = await run({
+      second: async (sub) => ({
+        sentences: answer(sub, 'anna', 2).sentences.map((x, i) =>
+          i < 3 ? { ...x, characterId: 'stranger' } : x,
+        ),
+      }),
+    });
+    expect(r.out.sentences.map((x) => x.characterId)).toEqual([
+      ...Array(3).fill('narrator'),
+      ...Array(7).fill('anna'),
+    ]);
+    expect(r.results).toEqual([['second', 'more-cast-lines', 3]]);
+  });
+
+  it.each(['narrator', 'anna'])(
+    'keeps the first when the second, on the %s, has fewer of the spoken lines',
+    async (who) => {
+      const nine = repeat(EN, 9);
+      const r = await run({
+        text: nine,
+        second: async (sub) => ({ sentences: answer(sub, who, 2).sentences.slice(0, 7) }),
+      });
+      expect(kept(r)).toEqual([1]);
+      expect(r.out.sentences).toHaveLength(9);
+    },
+  );
+
+  it('keeps the first when the second drops spoken lines but not words', async () => {
+    const r = await run({
+      text: repeat(EN, 9),
+      second: async (sub) => {
+        const { sentences } = answer(sub, 'anna', 2);
+        const filler = { ...sentences[0], id: 99, characterId: 'narrator', text: 'So it went. '.repeat(6) };
+        return { sentences: [...sentences.slice(0, 7), filler] };
+      },
+    });
+    expect(r.results).toEqual([['first', 'fewer-lines', 0]]);
+  });
+
+  it('keeps the first when the second has less of the text', async () => {
+    const withNarration = `${body}\n${repeat('The lamp burned on in the empty room.', 4)}`;
+    const r = await run({
+      text: withNarration,
+      first: (t) => ({
+        sentences: answer(t, 'narrator', 1).sentences,
+      }),
+      second: async (sub) => ({ sentences: answer(sub, 'anna', 2).sentences.slice(0, 10) }),
+    });
+    expect(kept(r)).toEqual([1]);
+    expect(r.results).toEqual([['first', 'less-text', 0]]);
+  });
+
+  it('reports the coverage of the reply it keeps', async () => {
+    const r = await run({
+      second: async (sub) => {
+        const { sentences } = answer(sub, 'anna', 2);
+        return { sentences: [...sentences, { ...sentences[0], id: 99, text: 'She waited.' }] };
+      },
+    });
+    expect(kept(r)).toEqual([2]);
+    expect(r.out.coverage.coverageRatio).toBeGreaterThan(1);
   });
 
   it('keeps the first when the extra call throws', async () => {
     const r = await run({ second: () => Promise.reject(new Error('timed out')) });
     expect(r.second).toHaveBeenCalledTimes(1);
     expect(kept(r)).toEqual([1]);
-    expect(r.results).toEqual([['first', 'call-failed']]);
+    expect(r.results).toEqual([['first', 'call-failed', 0]]);
   });
 
   it('lets a user abort through', async () => {
@@ -172,11 +265,88 @@ describe('runStage2ChapterChunked — a second opinion', () => {
     ).rejects.toBeInstanceOf(AnalysisAbortedError);
   });
 
-  it('keeps the first when the second fails the coverage check', async () => {
-    const r = await run({ second: async () => ({ sentences: [] }) });
+  it('asks only once when the second fails the coverage check, and reports no retry', async () => {
+    const onRetry = vi.fn();
+    const r = await run({ second: async () => ({ sentences: [] }), onRetry });
+    expect(r.second).toHaveBeenCalledTimes(1);
+    expect(onRetry).not.toHaveBeenCalled();
     expect(kept(r)).toEqual([1]);
     expect(r.out.coverage.ok).toBe(true);
-    expect(r.results).toEqual([['first', 'second-failed-coverage']]);
+    expect(r.results).toEqual([['first', 'second-failed-coverage', 0]]);
+  });
+
+  it("holds the second reply to the chapter's own text", async () => {
+    const r = await run({
+      groundingTitle: 'One',
+      coverageThresholds: { minCoverageRatio: 0.6, maxCoverageRatio: 20, endingTailWords: 8, minDupRun: 99 },
+      second: async (sub) => {
+        const { sentences } = answer(sub, 'anna', 2);
+        const invented = Array.from({ length: 30 }, (_, i) => ({
+          ...sentences[0],
+          id: 100 + i,
+          text: `An invented remark numbered ${i} that the page never printed.`,
+        }));
+        return { sentences: [...invented, ...sentences] };
+      },
+    });
+    expect(r.results).toEqual([['first', 'second-failed-coverage', 0]]);
+  });
+
+  it('holds the second reply to the dash guard', async () => {
+    const dashed = `${body}\n${repeat('— We leave at dawn then.', 25)}`;
+    const answerDashed = (t: string, quoted: string, dash: string, mark: number) => ({
+      sentences: answer(t, quoted, mark).sentences.map((x) =>
+        x.text.startsWith('—') ? { ...x, characterId: dash } : x,
+      ),
+    });
+    const r = await run({
+      text: dashed,
+      dialogueOpen: /^—/,
+      first: (t) => answerDashed(t, 'narrator', 'anna', 1),
+      second: async (sub) => answerDashed(sub, 'anna', 'narrator', 2),
+    });
+    expect(r.results).toEqual([['first', 'second-failed-coverage', 0]]);
+  });
+
+  it('asks with the context of the first call, under its own call number', async () => {
+    const other = repeat('“We stay until noon,” said Anna.', 10);
+    const r = await run({
+      text: `${body}\n\n${other}`,
+      charBudget: 350,
+      first: (t) => answer(t, t.includes('dawn') ? 'anna' : 'narrator', 1),
+    });
+    expect(r.second).toHaveBeenCalledTimes(1);
+    const [sub, preceding, last, seq] = r.first.mock.calls[1];
+    expect(preceding).toContain('dawn');
+    expect(last).toBe('anna');
+    expect(r.second.mock.calls[0]).toEqual([sub, preceding, last, seq! + 1]);
+  });
+
+  it('calls a later section as it would without the second reply', async () => {
+    const r = await run({ text: `${body}\n\n${body}`, charBudget: 350 });
+    expect(r.first.mock.calls[1][2]).toBeNull();
+  });
+
+  it('goes back to the first replies when the stitched chapter fails with the second', async () => {
+    const half = (n: string) =>
+      [
+        ...Array.from({ length: 10 }, (_, i) => `“We leave at dawn,” said the ${n} Anna, counting ${i}.`),
+        `The ${n} lamp burned on beside the door.`,
+        `Nobody in the ${n} house was awake yet.`,
+      ].join('\n');
+    const text = `${half('first')}\n\n${half('second')}`;
+    const r = await run({
+      text,
+      charBudget: 650,
+      /* The second reply of the later section repeats the end of the one before it. */
+      second: async (sub) =>
+        answer(sub.includes('the second Anna') ? `${half('first').split('\n').slice(-6).join('\n')}\n${sub.trim()}` : sub, 'anna', 2),
+    });
+    expect(r.first).toHaveBeenCalledTimes(2);
+    expect(r.second).toHaveBeenCalledTimes(2);
+    expect(r.out.coverage).toMatchObject({ ok: true, issues: [] });
+    expect(kept(r)).toEqual([1]);
+    expect(r.onStitchedRevert).toHaveBeenCalledTimes(1);
   });
 
   it('makes no extra call for a reply that uses the cast', async () => {
@@ -218,6 +388,7 @@ describe('runStage2ChapterChunked — a second opinion', () => {
     expect(r.first).toHaveBeenCalledTimes(2);
     expect(r.second).toHaveBeenCalledTimes(2);
     expect(kept(r)).toEqual([2]);
+    expect(r.onStitchedRevert).not.toHaveBeenCalled();
   });
 
   it('does not judge sections together', async () => {

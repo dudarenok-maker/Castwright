@@ -288,8 +288,11 @@ export interface Stage2ChunkRunResult {
 }
 
 /** #6494 — the one extra call for a section whose accepted reply gave (nearly)
-    all of its clear dialogue to the narrator. The second reply is kept if it
-    passes the coverage check and does not do the same; else the first is. */
+    all of its clear dialogue to the narrator. The second reply is kept only if it
+    passes the coverage check, gives more of the clear spoken lines to people in
+    the cast than the first, places at least as many of those lines and covers at
+    least as much of the text; else the first is. "One call" is one analyzer
+    call: the transport may repeat its request once (schema retry). */
 export interface Stage2SecondOpinion {
   conventions: LanguageConventions;
   /** Attribute the span again, in the full format. */
@@ -299,11 +302,31 @@ export interface Stage2SecondOpinion {
     lastSpeakerId: string | null,
     callSeq: number,
   ) => Promise<{ sentences: SentenceOutput[] }>;
+  /** `sentences` with the narrator on each one the run would later move there
+      for naming no one in the cast. The others are returned as they are. */
+  withoutOffCast: (sentences: SentenceOutput[]) => SentenceOutput[];
   onResult?: (result: {
     share: NarratedQuotesShare;
     kept: 'first' | 'second';
-    reason: 'uses-the-cast' | 'both-narrated' | 'second-failed-coverage' | 'call-failed';
+    reason:
+      | 'more-cast-lines'
+      | 'no-more-cast-lines'
+      | 'fewer-lines'
+      | 'less-text'
+      | 'second-failed-coverage'
+      | 'call-failed';
+    /** Sentences of a kept second reply moved to the narrator. */
+    offCast: number;
   }) => void;
+  /** The stitched chapter failed its check with a second reply in it, and the
+      first replies were put back. */
+  onStitchedRevert?: () => void;
+}
+
+/** A section's sentences, and those its first reply gave (#6494). */
+interface SectionTake {
+  sentences: SentenceOutput[];
+  first: SentenceOutput[];
 }
 
 export interface Stage2ChunkRunOptions {
@@ -435,11 +458,18 @@ export async function runStage2ChapterChunked(
     if (!ask || !coverage.ok) return kept;
     const share = narratedQuotesShare(span, first, ask.conventions);
     if (!isNarratedQuotesBreach(share)) return kept;
+    const keepFirst = (
+      reason: Exclude<Parameters<NonNullable<typeof ask.onResult>>[0]['reason'], 'more-cast-lines'>,
+    ) => {
+      ask.onResult?.({ share, kept: 'first', reason, offCast: 0 });
+      return kept;
+    };
     let second;
     try {
       second = await runStage2WithCoverageGuard({
         body: span,
-        maxRetries: opts.coverageRetries,
+        /* One extra call, and no "re-analysing" report for a take that stands. */
+        maxRetries: 0,
         call: () => {
           callSeq += 1;
           return ask.call(span, preceding, lastSpeakerId, callSeq);
@@ -448,21 +478,27 @@ export async function runStage2ChapterChunked(
         dialogueOpen: opts.dialogueOpen,
         groundingTitle: opts.groundingTitle,
         groundingBody: opts.body,
-        onRetry: opts.onRetry,
       });
     } catch (err) {
       if (err instanceof AnalysisAbortedError) throw err;
-      ask.onResult?.({ share, kept: 'first', reason: 'call-failed' });
-      return kept;
+      return keepFirst('call-failed');
     }
-    const reason = !second.coverage.ok
-      ? 'second-failed-coverage'
-      : isNarratedQuotesBreach(narratedQuotesShare(span, second.result.sentences, ask.conventions))
-        ? 'both-narrated'
-        : 'uses-the-cast';
-    const useSecond = reason === 'uses-the-cast';
-    ask.onResult?.({ share, kept: useSecond ? 'second' : 'first', reason });
-    return useSecond ? { sentences: second.result.sentences, coverage: second.coverage } : kept;
+    if (!second.coverage.ok) return keepFirst('second-failed-coverage');
+    const sentences = ask.withoutOffCast(second.result.sentences);
+    const before = narratedQuotesShare(span, ask.withoutOffCast(first), ask.conventions);
+    const after = narratedQuotesShare(span, sentences, ask.conventions);
+    if (after.spans - after.narrated <= before.spans - before.narrated) {
+      return keepFirst('no-more-cast-lines');
+    }
+    if (after.spans < before.spans) return keepFirst('fewer-lines');
+    if (second.coverage.coverageRatio < coverage.coverageRatio) return keepFirst('less-text');
+    ask.onResult?.({
+      share,
+      kept: 'second',
+      reason: 'more-cast-lines',
+      offCast: sentences.filter((x, i) => x !== second.result.sentences[i]).length,
+    });
+    return { sentences, coverage: second.coverage };
   };
 
   /* Attribute one span, splitting it further if the model truncates on it. */
@@ -471,27 +507,30 @@ export async function runStage2ChapterChunked(
     depth: number,
     preceding: string | null,
     lastSpeakerId: string | null,
-  ): Promise<SentenceOutput[]> => {
+  ): Promise<SectionTake> => {
     /* A span with no attributable words (a lone "***" scene break isolated
        between two over-budget paragraphs) has nothing to attribute. Skip it:
        no model call, no sentences. Otherwise the model attributes the preceding
        context instead and the guard's zero-word source loops forever (2026-06-19
        Ночной дозор ch7). */
-    if (!hasAttributableContent(span)) return [];
+    if (!hasAttributableContent(span)) return { sentences: [], first: [] };
     /* Re-attribute this span as two smaller ones. The ONLY lever that can move
        a deterministic model failure is a different prompt, and halving the span
        is exactly that. Returns null when the span cannot be divided further. */
-    const splitAndRetry = async (): Promise<SentenceOutput[] | null> => {
+    const splitAndRetry = async (): Promise<SectionTake | null> => {
       const sub = splitSpanForRetry(span);
       if (sub.length <= 1) return null;
-      const out: SentenceOutput[] = [];
+      const out: SectionTake = { sentences: [], first: [] };
       let prev = preceding;
       let seed = lastSpeakerId;
       for (const piece of sub) {
         const part = await attributeSpan(piece, depth + 1, prev, seed);
-        out.push(...part);
+        out.sentences.push(...part.sentences);
+        out.first.push(...part.first);
         prev = tailParagraphs(piece, contextParagraphs);
-        seed = lastSpokenSpeaker(part, seed);
+        /* Seeded from the first replies, so that a second opinion changes no
+           later call. */
+        seed = lastSpokenSpeaker(part.first, seed);
       }
       return out;
     };
@@ -549,7 +588,7 @@ export async function runStage2ChapterChunked(
       guarded.result.sentences,
       guarded.coverage,
     );
-    return sentences;
+    return { sentences, first: guarded.result.sentences };
   };
 
   /* Run a pre-split chunk list and stitch the result back into the single-call
@@ -559,25 +598,35 @@ export async function runStage2ChapterChunked(
      `for (s of result.sentences) s.chapterId = ch.id`). */
   const runChunks = async (chunks: string[]): Promise<Stage2ChunkRunResult> => {
     const all: SentenceOutput[] = [];
+    const firsts: SentenceOutput[] = [];
     let preceding: string | null = null;
     let lastSpeakerId: string | null = null;
     for (let i = 0; i < chunks.length; i += 1) {
       opts.onChunk?.({ index: i, total: chunks.length, chars: chunks[i].length });
-      const sectionSentences = await attributeSpan(chunks[i], 0, preceding, lastSpeakerId);
-      opts.onSectionDone?.(i, sectionSentences.length);
-      all.push(...sectionSentences);
+      const section = await attributeSpan(chunks[i], 0, preceding, lastSpeakerId);
+      opts.onSectionDone?.(i, section.sentences.length);
+      all.push(...section.sentences);
+      firsts.push(...section.first);
       preceding = tailParagraphs(chunks[i], contextParagraphs);
-      lastSpeakerId = lastSpokenSpeaker(sectionSentences, lastSpeakerId);
+      lastSpeakerId = lastSpokenSpeaker(section.first, lastSpeakerId);
     }
-    const sentences = all.map((s, i) => ({ ...s, id: i + 1 }));
-    const coverage = validateStage2Coverage(
-      opts.body,
-      sentences,
-      opts.coverageThresholds,
-      opts.dialogueOpen,
-      opts.groundingTitle,
-    );
-    return { sentences, coverage, chunkCount: chunks.length };
+    const stitch = (taken: SentenceOutput[]): Stage2ChunkRunResult => {
+      const sentences = taken.map((s, i) => ({ ...s, id: i + 1 }));
+      const coverage = validateStage2Coverage(
+        opts.body,
+        sentences,
+        opts.coverageThresholds,
+        opts.dialogueOpen,
+        opts.groundingTitle,
+      );
+      return { sentences, coverage, chunkCount: chunks.length };
+    };
+    const result = stitch(all);
+    /* #6494 — a second reply can pass its own section and fail the chapter (it
+       repeated the context before it, say). */
+    if (result.coverage.ok || all.every((s, i) => s === firsts[i])) return result;
+    opts.secondOpinion?.onStitchedRevert?.();
+    return stitch(firsts);
   };
 
   const chunks = splitBodyIntoChunks(opts.body, opts.charBudget);

@@ -4199,9 +4199,23 @@ export async function attributeChapterStage2(opts: {
         opts.onStreamReset?.();
         return callForBody(subBody, preceding, lastSpeakerId, callSeq, true);
       },
-      onResult: ({ share, kept, reason }) =>
+      /* The same remap and demotion the run applies before its drift count. The
+         cast here is the one the prompt listed. */
+      withoutOffCast: (sentences) => {
+        const cast = new Set(['narrator', ...stage1.characters.map((c) => c.id)]);
+        const repaired = remapCjkHonorificIds(sentences, stage1.characters, cast, {
+          bookLanguage: opts.stageCall.language ?? '',
+        }).sentences;
+        const reconciled = reconcileSentenceCharacterIds(repaired, cast).sentences;
+        return sentences.map((s, i) => (reconciled[i] === repaired[i] ? s : reconciled[i]));
+      },
+      onResult: ({ share, kept, reason, offCast }) =>
         console.log(
-          `[analysis:narrated-dialogue] ch=${opts.chapter.id} ${share.narrated}/${share.spans} spoken lines on the narrator; asked once more in full text, kept the ${kept} reply (${reason})`,
+          `[analysis:narrated-dialogue] ch=${opts.chapter.id} ${share.narrated}/${share.spans} spoken lines on the narrator; asked once more in full text, kept the ${kept} reply (${reason}, ${offCast} sentences outside the cast moved to the narrator)`,
+        ),
+      onStitchedRevert: () =>
+        console.log(
+          `[analysis:narrated-dialogue] ch=${opts.chapter.id} the stitched chapter failed with a second reply in it; kept the first replies`,
         ),
     },
     callForBody,

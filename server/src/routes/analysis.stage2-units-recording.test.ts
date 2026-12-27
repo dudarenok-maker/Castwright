@@ -42,7 +42,7 @@ const STAGE1: Stage1Output = {
 type UnitsFn = NonNullable<Analyzer['runStage2ChapterUnits']>;
 
 /* Every line's first word: passes U1 to U5. `spoken` speaks the lines with a
-   quote mark; an all-narrator reply to dialogue is refused (#6494). */
+   quote mark; an all-narrator reply to dialogue gets a second opinion (#6494). */
 const narratorReply = (inputBody: string, spoken = 'narrator') => ({
   u: inputBody
     .split('\n')
