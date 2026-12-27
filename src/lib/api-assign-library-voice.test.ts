@@ -135,4 +135,25 @@ describe('api.assignLibraryVoice — wire contract', () => {
       api.assignLibraryVoice('lib-1', { bookId: 'book-1', characterId: 'char-1' }),
     ).rejects.toThrow(/^These books were left changed: Two\.$/);
   });
+
+  it('#4948: a question carries the list digest and whether the list changed', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            error: 'Changed.',
+            code: 'confirm_needed',
+            seriesDigest: 'd2',
+            listChanged: true,
+          }),
+          { status: 409 },
+        ),
+      ),
+    );
+
+    await expect(
+      api.assignLibraryVoice('lib-1', { bookId: 'book-1', characterId: 'char-1' }),
+    ).rejects.toMatchObject({ seriesDigest: 'd2', listChanged: true });
+  });
 });

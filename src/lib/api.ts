@@ -1096,6 +1096,7 @@ function buildSolwayBayMockState(): BookStateResponse {
       author: 'Marin Vale',
       series: 'Northern Coast Trilogy',
       seriesPosition: 1,
+      language: 'en',
       isStandalone: false,
       manuscriptFile: 'manuscript.epub',
       castConfirmed: true,
@@ -1151,6 +1152,7 @@ function buildNorthernStarMockState(): BookStateResponse {
       author: 'Marin Vale',
       series: 'Northern Coast Trilogy',
       seriesPosition: 2,
+      language: 'en',
       isStandalone: false,
       manuscriptFile: 'manuscript.epub',
       castConfirmed: true,
@@ -1205,6 +1207,7 @@ function buildCarricksCompassMockState(): BookStateResponse {
       author: 'Marin Vale',
       series: 'Northern Coast Trilogy',
       seriesPosition: 3,
+      language: 'en',
       isStandalone: false,
       manuscriptFile: 'manuscript.epub',
       castConfirmed: true,
@@ -1533,6 +1536,7 @@ export async function mockPutBookState(
 export function _resetMockBookStates(): void {
   MOCK_BOOK_STATES.clear();
   MOCK_EDIT_EPOCHS.clear();
+  MOCK_SEPARATED_UUIDS.clear();
   seedDefaultMockBookStates();
   // Coupled reset: sample overlay must clear whenever the state table does.
   _resetMockSample();
@@ -11095,12 +11099,14 @@ async function realAssignLibraryVoice(
      handling above. */
   if (res.status === 409) {
     const err = (await res.json().catch(() => ({}))) as Partial<AssignLibraryVoiceRefusal>;
-    const { code, needs, engine, seriesBooks } = err;
+    const { code, needs, engine, seriesBooks, seriesDigest, listChanged } = err;
     throw Object.assign(new Error(err.error || 'Voice library assign failed.'), {
       code,
       needs,
       engine,
       seriesBooks,
+      seriesDigest,
+      listChanged,
     });
   }
   if (!res.ok)
@@ -11621,9 +11627,12 @@ export function _mockAssignAdvisory(
 
 type MockSeriesBook = NonNullable<AssignLibraryVoiceRefusal['seriesBooks']>[number];
 
+/* The uuids "Only this book" made: a row on one is kept different on purpose. */
+const MOCK_SEPARATED_UUIDS = new Set<string>();
+
 /* #4948 — the mock's mirror of the route's confirming mode, over MOCK_BOOK_STATES.
    Approximations: "the same person" is a matching id or name, no row borrows
-   another's voice, and no voice file can be missing. */
+   another's voice, no voice file can be missing, and no state file can be damaged. */
 function _mockAssignConfirmed(
   entry: VoiceLibraryEntry,
   body: AssignLibraryVoiceBody,
@@ -11679,12 +11688,16 @@ function _mockAssignConfirmed(
     const keptApart = rows.some(
       (c) =>
         c.declinedVoiceFrom?.includes(body.bookId) ||
-        (!!row.voiceUuid && c.declinedVoiceUuids?.includes(row.voiceUuid)),
+        (!!row.voiceUuid && c.declinedVoiceUuids?.includes(row.voiceUuid)) ||
+        (!!c.voiceUuid &&
+          c.voiceUuid !== row.voiceUuid &&
+          !row.declinedVoiceUuids?.includes(c.voiceUuid) &&
+          MOCK_SEPARATED_UUIDS.has(c.voiceUuid)),
     );
     const plays = rows.every((c) => c.overrideTtsVoices?.[engineFor(c)]?.libraryUuid === uuid);
     const entryState: MockSeriesBook['state'] = !book.state.castConfirmed
       ? 'not_confirmed'
-      : (book.state.language ?? 'en') !== (state.language ?? 'en')
+      : !state.language || book.state.language !== state.language
         ? 'other_language'
         : keptApart
           ? 'kept_different'
@@ -11704,23 +11717,38 @@ function _mockAssignConfirmed(
 
   const all = confirm.series === 'all';
   const rewritten = all ? series.filter((s) => s.found.state === 'differs') : [];
+  const seriesDigest = JSON.stringify([
+    row.overrideTtsVoices,
+    series.map((s) => [s.found, s.rows.map((c) => c.overrideTtsVoices)]),
+  ]);
+  const listChanged =
+    confirm.seriesDigest !== undefined && confirm.seriesDigest !== seriesDigest;
+  const stale =
+    all && (listChanged || (confirm.seriesDigest === undefined && series.length > 0));
+  const answered: AssignLibraryVoiceConfirm = stale ? {} : confirm;
   const needs: NonNullable<AssignLibraryVoiceRefusal['needs']> = [];
   const hasVoice = replaces(row) !== null;
-  if ((hasVoice || rewritten.some((s) => s.found.replaces)) && !confirm.replace) {
+  if ((hasVoice || rewritten.some((s) => s.found.replaces)) && !answered.replace) {
     needs.push('replace');
   }
-  if ((needsSwitch(row) || rewritten.some((s) => s.found.switchEngine)) && !confirm.switchEngine) {
+  if ((needsSwitch(row) || rewritten.some((s) => s.found.switchEngine)) && !answered.switchEngine) {
     needs.push('switch_engine');
   }
-  if (confirm.series === undefined && series.some((s) => s.found.state === 'differs')) {
+  if (answered.series === undefined && series.some((s) => s.found.state === 'differs')) {
     needs.push('series');
   }
-  if (needs.length > 0) {
-    throw Object.assign(new Error('Confirm this assignment before it is made.'), {
+  if (stale || needs.length > 0) {
+    const message =
+      all && listChanged
+        ? 'The books changed while you were choosing, so nothing was assigned yet. Check the list again.'
+        : 'Confirm this assignment before it is made.';
+    throw Object.assign(new Error(message), {
       code: 'confirm_needed' as const,
       needs,
       engine: routedFor(row),
       seriesBooks: series.map((s) => s.found),
+      seriesDigest,
+      ...(all && listChanged ? { listChanged: true } : {}),
     });
   }
 
@@ -11752,10 +11780,20 @@ function _mockAssignConfirmed(
 
   let character = withVoice(row);
   if (confirm.series === 'book' && series.length > 0) {
-    const apart = series.filter((s) => s.found.state === 'differs').map((s) => s.found.bookId);
+    /* Later books are kept apart by the new uuid alone. */
+    const position = state.seriesPosition;
+    const apart = series
+      .filter((s) => {
+        const theirs = s.book.state.seriesPosition;
+        const later = position != null && theirs != null && theirs > position;
+        return s.found.state === 'differs' && !later;
+      })
+      .map((s) => s.found.bookId);
+    const voiceUuid = makeSecureUuid();
+    MOCK_SEPARATED_UUIDS.add(voiceUuid);
     character = {
       ...character,
-      voiceUuid: makeSecureUuid(),
+      voiceUuid,
       ...(row.voiceUuid
         ? { declinedVoiceUuids: [...(row.declinedVoiceUuids ?? []), row.voiceUuid] }
         : {}),
@@ -11766,13 +11804,26 @@ function _mockAssignConfirmed(
   }
   if (all) {
     const shared = { voiceId: row.voiceId ?? row.id, voiceUuid: row.voiceUuid ?? makeSecureUuid() };
-    character = { ...character, ...shared };
-    delete character.declinedVoiceFrom;
-    delete character.declinedVoiceUuids;
-    for (const s of series) {
-      if (s.found.state !== 'differs' && s.found.state !== 'same') continue;
+    const shares = series.filter(
+      (s) => s.found.state === 'differs' || s.found.state === 'same',
+    );
+    const books = new Set([body.bookId, ...shares.map((s) => s.found.bookId)]);
+    const uuids = new Set([row.voiceUuid, ...shares.flatMap((s) => s.rows.map((c) => c.voiceUuid))]);
+    /* Marks against what now shares the voice go, on every row written. */
+    const unmarked = (c: Character): Character => {
+      const next = { ...c };
+      const from = c.declinedVoiceFrom?.filter((id) => !books.has(id));
+      const voices = c.declinedVoiceUuids?.filter((u) => !uuids.has(u));
+      if (from?.length) next.declinedVoiceFrom = from;
+      else delete next.declinedVoiceFrom;
+      if (voices?.length) next.declinedVoiceUuids = voices;
+      else delete next.declinedVoiceUuids;
+      return next;
+    };
+    character = unmarked({ ...character, ...shared });
+    for (const s of shares) {
       save(s.book, s.rows.map((c) => c.id), (c) => ({
-        ...(s.found.state === 'differs' ? withVoice(c) : c),
+        ...unmarked(s.found.state === 'differs' ? withVoice(c) : c),
         ...shared,
       }));
     }
@@ -11795,9 +11846,11 @@ function _mockAssignConfirmed(
               bookId: found.bookId,
               title: found.title,
               outcome:
-                found.state === 'differs' || found.state === 'same'
+                found.state === 'differs'
                   ? ('assigned' as const)
-                  : ('left_alone' as const),
+                  : found.state === 'same'
+                    ? ('unchanged' as const)
+                    : ('left_alone' as const),
             })),
           ],
         }

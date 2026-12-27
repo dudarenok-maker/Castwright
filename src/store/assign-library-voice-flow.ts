@@ -25,7 +25,7 @@ export type AssignLibraryVoiceOutcome =
   | { kind: 'done'; warning?: string; books?: AssignLibraryVoiceResult['books'] }
   | ({ kind: 'confirm'; message: string } & Pick<
       AssignLibraryVoiceRefusal,
-      'needs' | 'engine' | 'seriesBooks'
+      'needs' | 'engine' | 'seriesBooks' | 'seriesDigest' | 'listChanged'
     >)
   | { kind: 'failed'; message: string };
 
@@ -54,9 +54,9 @@ export function assignLibraryVoiceFlow(args: {
       });
     } catch (err) {
       const refusal = err as Error & Partial<AssignLibraryVoiceRefusal>;
-      const { message, needs, engine: routed, seriesBooks } = refusal;
+      const { message, needs, engine: routed, seriesBooks, seriesDigest, listChanged } = refusal;
       if (refusal.code !== 'confirm_needed') return { kind: 'failed', message };
-      return { kind: 'confirm', message, needs, engine: routed, seriesBooks };
+      return { kind: 'confirm', message, needs, engine: routed, seriesBooks, seriesDigest, listChanged };
     }
 
     await dispatch(fetchVoiceLibrary());
@@ -81,18 +81,24 @@ function mirrorAssignedRows(
   bookId: string,
   rows: Character[],
   engine: TtsEngine,
+  /* False when the rows sound as they did. */
+  audioChanged = true,
 ): (dispatch: AppDispatch, getState: () => RootState) => Promise<void> {
   return async (dispatch) => {
     for (const row of rows) {
       dispatch(castActions.mirrorCopiedVoice({ characterId: row.id, row }));
-      dispatch(markRenderedChaptersStale(row.id, row.name));
+      if (audioChanged) dispatch(markRenderedChaptersStale(row.id, row.name));
     }
     await dispatch(refreshVoiceCards(bookId, engine));
   };
 }
 
-/* "All books" also wrote a book this tab holds that is not the picked one. The
-   answer does not name its rows, so read them: they carry the picked row's uuid. */
+const voiceOf = (c?: Character) =>
+  JSON.stringify([c?.ttsEngine ?? null, c?.voiceUuid ?? null, c?.overrideTtsVoices ?? null]);
+
+/* The write reached a book this tab holds that is not the picked one. The answer
+   does not name its rows, so read them: written rows carry the picked row's uuid,
+   and a row that only follows it is a linked one whose voice reads differently. */
 function mirrorHeldSeriesRows(
   answer: AssignLibraryVoiceResult,
   engine: TtsEngine,
@@ -100,17 +106,22 @@ function mirrorHeldSeriesRows(
   return async (dispatch, getState) => {
     const held = getState().loadedBook.loadedBookId;
     const uuid = answer.character?.voiceUuid;
-    if (!held || !uuid) return;
-    if (!answer.books?.some((b) => b.bookId === held && b.outcome === 'assigned')) return;
+    const outcome = answer.books?.find((b) => b.bookId === held)?.outcome;
+    if (!held || !outcome || outcome === 'left_alone') return;
     let rows: Character[];
     try {
       const read = await api.getBookState(held);
-      rows = read?.cast?.characters.filter((c) => c.voiceUuid === uuid) ?? [];
+      const shown = getState().cast.characters;
+      rows = (read?.cast?.characters ?? []).filter((c) =>
+        outcome === 'follows'
+          ? !!c.matchedFrom && voiceOf(c) !== voiceOf(shown.find((s) => s.id === c.id))
+          : !!uuid && c.voiceUuid === uuid,
+      );
     } catch (err) {
       console.error('[voices] could not read the cast after assign', err);
       return;
     }
     if (rows.length === 0 || !selectHoldsBook(getState(), held)) return;
-    await dispatch(mirrorAssignedRows(held, rows, engine));
+    await dispatch(mirrorAssignedRows(held, rows, engine, outcome !== 'unchanged'));
   };
 }

@@ -30,6 +30,10 @@ interface Question {
   seriesBooks: SeriesBook[];
   /** What earlier questions already answered. */
   answered: AssignLibraryVoiceConfirm;
+  /** Names this list: an "All books" answer sends it back. */
+  seriesDigest?: string;
+  /** Set when the last answer was for a list that is out of date. */
+  notice?: string;
 }
 
 const BLOCKED_BOOK: Partial<Record<LibraryBookStatus, string>> = {
@@ -130,13 +134,14 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
     panelRef.current?.focus();
   }, [book, question, done]);
 
+  /* Nothing closes or leaves the step while a write may be running: its answer is shown. */
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !busy) onClose();
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, busy]);
 
   /* The server's list says only that a clone would be replaced; its name is read
      from that book's cast. Without it the line still says "a cloned voice". */
@@ -196,7 +201,6 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
 
   async function assign(target: Character, confirm: AssignLibraryVoiceConfirm) {
     if (!book || busy) return;
-    const mine = generation.current;
     setRow(target);
     setBusy(true);
     setError(null);
@@ -214,15 +218,19 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
       console.error('[voices] assign failed', err);
       outcome = { kind: 'failed' as const, message: "The voice couldn't be assigned. Try again." };
     }
-    if (mine !== generation.current) return;
     setBusy(false);
     if (outcome.kind === 'failed') return setError(outcome.message);
     if (outcome.kind === 'done') return setDone({ warning: outcome.warning });
     setChoice(null);
+    const needs = outcome.needs ?? [];
+    /* A list that changed is answered again from the start. */
+    const again: AssignLibraryVoiceConfirm = needs.includes('series') ? {} : { series: 'all' };
     setQuestion({
-      needs: outcome.needs ?? [],
+      needs,
       seriesBooks: outcome.seriesBooks ?? [],
-      answered: confirm,
+      answered: outcome.listChanged ? again : confirm,
+      seriesDigest: outcome.seriesDigest,
+      notice: outcome.listChanged ? outcome.message : undefined,
     });
   }
 
@@ -241,6 +249,7 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
     if (question.needs.includes('switch_engine') || rewritten.some((b) => b.switchEngine)) {
       next.switchEngine = true;
     }
+    if (next.series === 'all') next.seriesDigest = question.seriesDigest;
     void assign(row, next);
   }
 
@@ -368,7 +377,7 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
 
   return (
     <>
-      <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
+      <div onClick={busy ? undefined : onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div
         className="fixed inset-0 z-50 grid sm:place-items-center sm:p-6 pointer-events-none"
         role="dialog"
@@ -391,8 +400,9 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
             <button
               type="button"
               onClick={onClose}
+              disabled={busy}
               aria-label="Close"
-              className="p-2 rounded-full hover:bg-ink/5 text-ink/60 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 grid place-items-center"
+              className="p-2 rounded-full hover:bg-ink/5 disabled:opacity-50 text-ink/60 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 grid place-items-center"
             >
               <IconClose className="w-4 h-4" />
             </button>
@@ -413,11 +423,21 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
 
           <div className="px-6 py-4 border-t border-ink/10 flex items-center justify-end gap-3">
             {book && !done && (
-              <button type="button" onClick={back} className={`${PLAIN_BUTTON} mr-auto`}>
+              <button
+                type="button"
+                onClick={back}
+                disabled={busy}
+                className={`${PLAIN_BUTTON} disabled:opacity-50 mr-auto`}
+              >
                 Back
               </button>
             )}
-            <button type="button" onClick={onClose} className={PLAIN_BUTTON}>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={busy}
+              className={`${PLAIN_BUTTON} disabled:opacity-50`}
+            >
               {done ? 'Done' : 'Cancel'}
             </button>
             {question && !done && (
@@ -486,7 +506,8 @@ function QuestionBody({
   const changes = seriesBooks.filter(
     (b) => b.state === 'differs' && (b.replaces || b.switchEngine),
   );
-  const leftAlone = seriesBooks.filter((b) => LEFT_ALONE[b.state]);
+  /* A book that borrows the voice follows it, so it is not left as it is. */
+  const leftAlone = seriesBooks.filter((b) => LEFT_ALONE[b.state] && !b.borrows);
 
   const replacedIn = (b: SeriesBook) => {
     if (b.replaces === 'clone') return `replaces ${cloneNames[b.bookId] ?? 'a cloned voice'}`;
@@ -496,6 +517,11 @@ function QuestionBody({
 
   return (
     <div data-testid="assign-question" className="space-y-3 text-sm text-ink/80">
+      {question.notice && (
+        <p data-testid="assign-list-changed" role="alert" className="font-medium">
+          {question.notice}
+        </p>
+      )}
       <p className="font-semibold text-ink">
         Before {entry.name} is assigned to {row.name} in {book.title}:
       </p>

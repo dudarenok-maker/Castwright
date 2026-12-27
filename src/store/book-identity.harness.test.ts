@@ -72,6 +72,7 @@ import {
   type StageSliceHarness,
 } from '../test/stage-slice-harness';
 import { declineMatchFlow } from './decline-match-flow';
+import { assignLibraryVoiceFlow } from './assign-library-voice-flow';
 import { refreshEmotionVariants } from './emotion-variants-refresh';
 import { rehydrateCastAfterAnalysis } from './cast-gate';
 import { castDesignMiddleware } from './cast-design-stream-middleware';
@@ -266,6 +267,21 @@ const libraryEntry = (voiceUuid: string) => ({
 /* ── Writers driven through their exported thunk or middleware ──────────── */
 
 const thunkRows: Row[] = [
+  {
+    writer: 'store/assign-library-voice-flow.ts assignLibraryVoiceFlow (cast)',
+    start: async (h, book) => {
+      apiFn('listVoiceLibrary').mockImplementation(() => Promise.resolve({ voices: [] }));
+      const answer = pend('assignLibraryVoice');
+      void h.store.dispatch(
+        assignLibraryVoiceFlow({ entry: libraryEntry('lib2'), bookId: book, characterId: 'wren' }),
+      );
+      await called('assignLibraryVoice');
+      const overrideTtsVoices = { qwen: { name: 'qwen-lib2', libraryUuid: 'lib2' } };
+      return () =>
+        answer({ updated: 1, written: ['qwen'], character: { ...bookCast(book)[1], overrideTtsVoices } });
+    },
+    lands: (h) => expect(row(h, 'wren').overrideTtsVoices?.qwen?.libraryUuid).toBe('lib2'),
+  },
   {
     writer: 'store/decline-match-flow.ts declineMatchFlow (cast)',
     start: async (h) => {

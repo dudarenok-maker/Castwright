@@ -70,8 +70,18 @@ describe('mockAssignLibraryVoice with confirm', () => {
     expect(await read('ns')).toEqual(zed({ voiceUuid: 'zed-uuid-2' }));
   });
 
+  const assignAll = async () => {
+    const listed = await assign({}).catch((e: { seriesDigest?: string }) => e.seriesDigest);
+    return assign({
+      replace: true,
+      switchEngine: true,
+      series: 'all',
+      seriesDigest: listed as string,
+    });
+  };
+
   it('writes every differing book for "all", and reports each', async () => {
-    const res = await assign({ replace: true, switchEngine: true, series: 'all' });
+    const res = await assignAll();
     expect(res.books?.map((b) => [b.bookId, b.outcome])).toEqual([
       ['sb', 'assigned'],
       ['ns', 'assigned'],
@@ -91,5 +101,59 @@ describe('mockAssignLibraryVoice with confirm', () => {
   it('leaves the book alone without confirm, as before', async () => {
     await mockAssignLibraryVoice(VOICE, { bookId: 'sb', characterId: 'zed' });
     expect(await read('sb')).toEqual(zed());
+  });
+
+  it('asks again when "all" comes without the digest, or with an old one', async () => {
+    const all = { replace: true, switchEngine: true, series: 'all' } as const;
+    await expect(assign(all)).rejects.toMatchObject({
+      needs: ['replace', 'switch_engine', 'series'],
+    });
+    await expect(assign({ ...all, seriesDigest: 'old' })).rejects.toMatchObject({
+      listChanged: true,
+    });
+    expect(await read('sb')).toEqual(zed());
+  });
+
+  it('keeps a later book apart by the new uuid alone, without a mark on it', async () => {
+    /* 'sb' is first in the series and 'ns' second, so 'ns' is later. */
+    await assign({ replace: true, switchEngine: true, series: 'book' });
+    expect((await read('sb')).declinedVoiceFrom).toBeUndefined();
+  });
+
+  it('says a book on a separated voice is kept different', async () => {
+    await assign({ replace: true, switchEngine: true, series: 'book' });
+    await expect(
+      mockAssignLibraryVoice(VOICE, { bookId: 'ns', characterId: 'zed', confirm: {} }),
+    ).rejects.toMatchObject({ seriesBooks: [{ bookId: 'sb', state: 'kept_different' }] });
+  });
+
+  it('counts a book with no stated language as another language', async () => {
+    const state = (await mockGetBookState('ns'))!.state;
+    const language = state.language;
+    delete state.language;
+    try {
+      await expect(assign({})).rejects.toMatchObject({
+        seriesBooks: [{ bookId: 'ns', state: 'other_language' }],
+      });
+    } finally {
+      state.language = language;
+    }
+  });
+
+  it('takes the marks against the books written off every row for "all"', async () => {
+    await seed('cc', zed({ voiceUuid: 'zed-uuid-3', declinedVoiceUuids: ['zed-uuid-2', 'gone'] }));
+    await assignAll();
+    expect((await read('cc')).declinedVoiceUuids).toEqual(['gone']);
+  });
+
+  it('reports a book that already had the voice as unchanged', async () => {
+    await mockAssignLibraryVoice(VOICE, {
+      bookId: 'ns',
+      characterId: 'zed',
+      confirm: { replace: true, switchEngine: true, series: 'book' },
+    });
+    await seed('ns', zed({ ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: `qwen-${VOICE}`, libraryUuid: VOICE } } }));
+    const res = await assignAll();
+    expect(res.books?.[1]).toMatchObject({ bookId: 'ns', outcome: 'unchanged' });
   });
 });

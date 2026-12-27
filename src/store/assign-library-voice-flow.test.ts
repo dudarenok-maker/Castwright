@@ -290,5 +290,67 @@ describe('assignLibraryVoiceFlow', () => {
       expect(log).toHaveBeenCalled();
       log.mockRestore();
     });
+
+    it('mirrors a book that already had the voice without calling its audio stale', async () => {
+      assignLibraryVoice.mockResolvedValue({
+        ...allAnswer,
+        books: [allAnswer.books[0], { bookId: 'b2', title: 'Two', outcome: 'unchanged' }],
+      });
+      const store = makeStore('b2', 'robert');
+      getBookState.mockResolvedValue({ cast: { characters: [theirs] } });
+      await run(store, { series: 'all' });
+      expect(row(store).voiceUuid).toBe('u1');
+      expect(store.getState().ui.staleAudio).toBeNull();
+    });
+  });
+
+  it('refreshes a held book whose linked row follows the picked one', async () => {
+    assignLibraryVoice.mockResolvedValue({
+      ...answer,
+      books: [
+        { bookId: 'b1', title: 'One', outcome: 'assigned' },
+        { bookId: 'b2', title: 'Two', outcome: 'follows' },
+      ],
+    });
+    const link = { bookId: 'b1', characterId: 'bob' };
+    getBookState.mockResolvedValue({
+      cast: {
+        characters: [{ ...before, id: 'robert', matchedFrom: link, overrideTtsVoices: after.overrideTtsVoices }],
+      },
+    });
+    const store = makeStore('b2', 'robert');
+    await run(store, { series: 'book' });
+    expect(row(store).overrideTtsVoices).toEqual(after.overrideTtsVoices);
+    expect(store.getState().ui.staleAudio?.chapterIds).toEqual([1]);
+  });
+
+  it('leaves a held row that follows nothing alone', async () => {
+    assignLibraryVoice.mockResolvedValue({
+      ...answer,
+      books: [{ bookId: 'b2', title: 'Two', outcome: 'follows' }],
+    });
+    getBookState.mockResolvedValue({
+      cast: { characters: [{ ...before, id: 'robert', overrideTtsVoices: after.overrideTtsVoices }] },
+    });
+    const store = makeStore('b2', 'robert');
+    await run(store, { series: 'book' });
+    expect(row(store).overrideTtsVoices).toBeUndefined();
+    expect(store.getState().ui.staleAudio).toBeNull();
+  });
+
+  it('hands back the list digest of a question, and that the list changed', async () => {
+    assignLibraryVoice.mockRejectedValue(
+      Object.assign(new Error('Changed.'), {
+        code: 'confirm_needed',
+        needs: ['series'],
+        seriesDigest: 'd2',
+        listChanged: true,
+      }),
+    );
+    await expect(run(makeStore())).resolves.toMatchObject({
+      kind: 'confirm',
+      seriesDigest: 'd2',
+      listChanged: true,
+    });
   });
 });

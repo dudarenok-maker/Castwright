@@ -429,6 +429,78 @@ describe('the question', () => {
     expect(sentConfirm(2)).toEqual({ series: 'book', replace: true });
   });
 
+  const askWith = (needs: string[], extra: Record<string, unknown>, books = [other('b2', 'Two')]) =>
+    Object.assign(ask(needs, books), extra);
+
+  it('sends the list digest back with "all", and not with "only this book"', async () => {
+    assignLibraryVoice.mockRejectedValueOnce(askWith(['series'], { seriesDigest: 'd1' }));
+    open();
+    await toQuestion();
+    fireEvent.click(screen.getByTestId('assign-series-all'));
+    fireEvent.click(confirmButton());
+    await screen.findByTestId('assign-done');
+    expect(sentConfirm(1)).toEqual({ series: 'all', seriesDigest: 'd1' });
+  });
+
+  it('shows a changed list, waits for a new choice and sends the new digest', async () => {
+    assignLibraryVoice
+      .mockRejectedValueOnce(askWith(['series'], { seriesDigest: 'd1' }))
+      .mockRejectedValueOnce(
+        Object.assign(askWith(['replace', 'series'], { seriesDigest: 'd2', listChanged: true }, [
+          other('b2', 'Two', { replaces: 'designed' }),
+        ]), {
+          message: 'The books changed while you were choosing.',
+        }),
+      );
+    open();
+    await toQuestion();
+    fireEvent.click(screen.getByTestId('assign-series-all'));
+    fireEvent.click(confirmButton());
+    expect(await screen.findByTestId('assign-list-changed')).toHaveTextContent(
+      'The books changed while you were choosing.',
+    );
+    for (const radio of screen.getAllByRole('radio')) expect(radio).not.toBeChecked();
+    expect(confirmButton()).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByTestId('assign-all-changes')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('assign-series-all'));
+    fireEvent.click(confirmButton());
+    await screen.findByTestId('assign-done');
+    expect(sentConfirm(2)).toEqual({ series: 'all', replace: true, seriesDigest: 'd2' });
+  });
+
+  it('keeps "all" when the changed list has nothing left to choose', async () => {
+    assignLibraryVoice
+      .mockRejectedValueOnce(askWith(['series'], { seriesDigest: 'd1' }))
+      .mockRejectedValueOnce(askWith([], { seriesDigest: 'd2', listChanged: true }, []));
+    open();
+    await toQuestion();
+    fireEvent.click(screen.getByTestId('assign-series-all'));
+    fireEvent.click(confirmButton());
+    await screen.findByTestId('assign-list-changed');
+    fireEvent.click(confirmButton());
+    await screen.findByTestId('assign-done');
+    expect(sentConfirm(2)).toEqual({ series: 'all', seriesDigest: 'd2' });
+  });
+
+  it('does not list a book that borrows the voice as left alone', async () => {
+    assignLibraryVoice.mockRejectedValueOnce(
+      ask(
+        ['series'],
+        [
+          other('b2', 'Two'),
+          other('b3', 'Three', { state: 'not_confirmed', borrows: true }),
+          other('b4', 'Four', { state: 'kept_different' }),
+        ],
+      ),
+    );
+    open();
+    await toQuestion();
+    fireEvent.click(screen.getByTestId('assign-series-all'));
+    expect(screen.getByTestId('assign-left-alone')).not.toHaveTextContent('Three');
+    expect(screen.getByTestId('assign-left-alone')).toHaveTextContent('Four');
+    expect(screen.getByTestId('assign-borrowers')).toHaveTextContent('Three');
+  });
+
   it('uses no internal words', async () => {
     assignLibraryVoice.mockRejectedValueOnce(
       ask(['replace', 'switch_engine', 'series'], [other('b2', 'Two', { borrows: true })]),
@@ -441,30 +513,26 @@ describe('the question', () => {
 });
 
 describe('a late answer', () => {
-  const moveToSecondBook = async () => {
+  it.each<[string, () => void]>([
+    ['Back', () => fireEvent.click(screen.getByRole('button', { name: 'Back' }))],
+    ['Escape', () => fireEvent.keyDown(window, { key: 'Escape' })],
+    ['Cancel', () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))],
+    ['Close', () => fireEvent.click(screen.getByRole('button', { name: 'Close' }))],
+    [
+      'the backdrop',
+      () => fireEvent.click(screen.getByRole('dialog').previousElementSibling as Element),
+    ],
+  ])('keeps the dialog while the write runs, so %s cannot hide its result', async (_how, leave) => {
+    const answer = deferred<unknown>();
+    assignLibraryVoice.mockReturnValue(answer.promise);
+    const { onClose } = open();
     await pickBook();
     await pickCharacter();
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    await pickBook('b2');
-    await screen.findByTestId('assign-character-bob');
-  };
-
-  it.each([
-    ['a question', (d: ReturnType<typeof deferred>) => d.reject(ask(['replace']))],
-    ['a success', (d: ReturnType<typeof deferred>) => d.resolve(done)],
-    ['a refusal', (d: ReturnType<typeof deferred>) => d.reject(new Error('Old refusal.'))],
-  ])('changes nothing when %s arrives for the book that was left', async (_label, settle) => {
-    const first = deferred<unknown>();
-    assignLibraryVoice.mockReturnValueOnce(first.promise).mockReturnValue(new Promise(() => {}));
-    open();
-    await moveToSecondBook();
-    /* The same character id again, so a stale answer would have somewhere to land. */
-    await pickCharacter();
-    await act(async () => settle(first));
-    expect(screen.queryByTestId('assign-question')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('assign-done')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('assign-error')).not.toBeInTheDocument();
+    leave();
+    expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByTestId('assign-character-bob')).toBeInTheDocument();
+    await act(async () => answer.resolve(done));
+    expect(screen.getByTestId('assign-done')).toHaveTextContent('is now the voice of Bob');
   });
 
   it('ignores the cast of a book that was left', async () => {
