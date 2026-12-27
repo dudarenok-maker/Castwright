@@ -13478,6 +13478,13 @@ export interface operations {
                          * @enum {string}
                          */
                         series?: "book" | "all";
+                        /**
+                         * @description The `seriesDigest` of the `confirm_needed` answer whose list `series`
+                         *     `all` answers. Without it, or when the listed books or the voices to be
+                         *     replaced have changed since, nothing is written and every question is
+                         *     asked again.
+                         */
+                        seriesDigest?: string;
                     };
                 };
             };
@@ -13493,12 +13500,18 @@ export interface operations {
                         updated: number;
                         /** @description The row as written. Only with `confirm`. */
                         character?: components["schemas"]["Character"];
-                        /** @description One entry per book, the picked one first, for `confirm.series` `all`. */
+                        /**
+                         * @description The picked book first. With `confirm.series` `all`, one entry per book:
+                         *     `assigned` got the voice, `unchanged` already had it, `follows` is not
+                         *     written but borrows the voice from the picked character, `left_alone` is
+                         *     as before. With `book`, only when later books borrow the voice: the
+                         *     picked book and those, as `follows`.
+                         */
                         books?: {
                             bookId: string;
                             title: string;
                             /** @enum {string} */
-                            outcome: "assigned" | "left_alone";
+                            outcome: "assigned" | "unchanged" | "follows" | "left_alone";
                         }[];
                         /**
                          * @description The engine slots this assign actually PERSISTED (fs-38 Wave 3c).
@@ -13577,12 +13590,16 @@ export interface operations {
              *     in full; safe to repeat). The engine refusal below then does not apply: the server
              *     asks to switch instead.
              *
+             *     With `confirm`, and no `code`: a `state.json` that cannot be read, with no
+             *     usable backup, in a folder the series uses refuses the request and names the
+             *     folder relative to the library. One in any other folder is passed over.
+             *
              *     With `confirm.series` `all` the whole request is refused, naming the book,
              *     when any book of the plan has a running analysis or design (`book_busy`), a
              *     cast that cannot be read (`scan_blind`), no book id, or a clone that cannot
              *     be made ready there; `code: book_repaired_reload` for a repaired book not
              *     reloaded yet; and, with no `code`, when the series changed while the voice
-             *     was being assigned (try again).
+             *     was being assigned (try again) or a book of the plan is gone.
              *
              *     The entry's consent has been revoked, or (cloned entries only) the
              *     character would route to an engine that isn't clone-capable — cloned
@@ -13612,6 +13629,10 @@ export interface operations {
                          * @enum {string}
                          */
                         engine?: "kokoro" | "qwen" | "coqui" | "gemini" | "piper";
+                        /** @description With `confirm_needed`: names this list. Send it back as `confirm.seriesDigest`. */
+                        seriesDigest?: string;
+                        /** @description With `confirm_needed`: the list `confirm.seriesDigest` named is out of date. */
+                        listChanged?: boolean;
                         /** @description The other books of the series that hold the same person, one entry per book. */
                         seriesBooks?: {
                             bookId: string;

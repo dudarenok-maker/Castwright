@@ -20,8 +20,8 @@
    own cast without double-counting it. */
 
 import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { BOOKS_ROOT, castJsonPath, ensureWorkspace, stateJsonPath } from './paths.js';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { BOOKS_ROOT, bookDirByDisplay, castJsonPath, ensureWorkspace, stateJsonPath } from './paths.js';
 import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError } from './scan-blind.js';
 import type { BookStateJson } from './scan.js';
 import { readJson } from './state-io.js';
@@ -123,18 +123,51 @@ export interface SeriesBook {
   characters: FullCastCharacter[];
 }
 
+/** A state.json that does not parse, with no usable backup, where the series' books are.
+    `folder` is relative to the library, so it is safe to send. */
+export class DamagedStateError extends Error {
+  readonly folder: string;
+
+  constructor(bookDir: string, cause: unknown) {
+    const folder = relative(BOOKS_ROOT, bookDir).split(sep).join('/');
+    super(`damaged state.json in ${folder}`, { cause });
+    this.name = 'DamagedStateError';
+    this.folder = folder;
+  }
+}
+
+/* The author and series folder of a book folder. */
+const seriesFolderOf = (bookDir: string): string => dirname(resolve(bookDir)).toLowerCase();
+
 /* #4948 — every book of a series with its whole cast, unconfirmed ones included, for a
    walk whose answer decides a write: a folder that cannot be listed, or a cast that
-   cannot be read, throws `ScanBlindError` (never "nobody there"). */
-export async function scanSeriesBooksStrict(author: string, series: string): Promise<SeriesBook[]> {
+   cannot be read, throws `ScanBlindError` (never "nobody there"). A damaged state.json
+   says nothing about its series, so its folder decides: it throws `DamagedStateError`
+   when that is a folder this series uses, and is passed over anywhere else. */
+export async function scanSeriesBooksStrict(
+  author: string,
+  series: string,
+  pickedBookDir: string,
+): Promise<SeriesBook[]> {
   ensureWorkspace();
   const assertNoMove = beginMoveGuard();
   const out: SeriesBook[] = [];
+  const damaged: Array<{ bookDir: string; cause: unknown }> = [];
+  const seriesFolders = new Set(
+    [pickedBookDir, bookDirByDisplay(author, series, 'book')].map(seriesFolderOf),
+  );
   for (const authorName of listDirsStrict(BOOKS_ROOT)) {
     for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
-        const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        let state: BookStateJson | null;
+        try {
+          state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        } catch (e) {
+          if (!(e instanceof SyntaxError)) throw e;
+          damaged.push({ bookDir, cause: e });
+          continue;
+        }
         if (!state) {
           assertBookDirStillThere(bookDir);
           continue;
@@ -146,10 +179,13 @@ export async function scanSeriesBooksStrict(author: string, series: string): Pro
         } catch (e) {
           throw new ScanBlindError(`cannot read the cast in ${bookDir}`, { cause: e, bookTitle: state.title });
         }
+        seriesFolders.add(seriesFolderOf(bookDir));
         out.push({ bookDir, state, characters: (cast?.characters ?? []).filter((c) => !!c.id) });
       }
     }
   }
   assertNoMove();
+  const blocking = damaged.find((d) => seriesFolders.has(seriesFolderOf(d.bookDir)));
+  if (blocking) throw new DamagedStateError(blocking.bookDir, blocking.cause);
   return out;
 }

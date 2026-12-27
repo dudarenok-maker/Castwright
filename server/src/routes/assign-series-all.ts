@@ -1,6 +1,7 @@
 /* #4948 (plan 312) — "All books in the series": the plan made before the locks, the row
    each book gets, and a write that lands in every planned book or in none. */
 
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { nanoid } from 'nanoid';
 import type { TtsEngine } from '../tts/index.js';
@@ -32,6 +33,13 @@ type Row = BorrowableRow & {
 export const seriesFingerprint = (pickedRow: unknown, series: SeriesBooks): string =>
   JSON.stringify([pickedRow, series.books]);
 
+/** What the question showed: the listed books and the voices "all" would replace. An answer
+    for "all" has to name it. `pickedHeld` is `heldVoices` of the picked row. */
+export const seriesDigest = (pickedHeld: unknown, series: SeriesBooks): string =>
+  createHash('sha256')
+    .update(JSON.stringify([pickedHeld, series.books.map((b) => [b.entry, b.rows.map((r) => [r.id, r.state, r.held])])]))
+    .digest('hex');
+
 /** The books "all" writes. The others are left alone. */
 export const writtenBooks = (series: SeriesBooks) =>
   series.books.filter((b) => b.entry.state === 'differs' || b.entry.state === 'same');
@@ -54,19 +62,25 @@ export function onSharedVoice<T extends Row>(row: T, to: { voiceId: string; voic
   return next;
 }
 
-/** The picked row without the "Don't reuse" marks against what is about to share its voice. */
-export function withoutMarksFor<T extends Row>(row: T, series: SeriesBooks): T {
+/** Takes off a row the "Don't reuse" marks against what is about to share its voice: the
+    picked book and voice, and every book and voice written with it. */
+export function marksRemover(series: SeriesBooks, picked: { bookId: string; voiceUuid?: string }) {
   const written = writtenBooks(series);
-  const bookIds = new Set(written.map((b) => b.entry.bookId));
-  const uuids = new Set(written.flatMap((b) => b.rows.map((r) => (r.stored as Row).voiceUuid)));
-  const next: T = { ...row };
-  const from = row.declinedVoiceFrom?.filter((id) => !bookIds.has(id));
-  const voices = row.declinedVoiceUuids?.filter((u) => !uuids.has(u));
-  if (from?.length) next.declinedVoiceFrom = from;
-  else delete next.declinedVoiceFrom;
-  if (voices?.length) next.declinedVoiceUuids = voices;
-  else delete next.declinedVoiceUuids;
-  return next;
+  const bookIds = new Set([picked.bookId, ...written.map((b) => b.entry.bookId)]);
+  const uuids = new Set([
+    picked.voiceUuid,
+    ...written.flatMap((b) => b.rows.map((r) => (r.stored as Row).voiceUuid)),
+  ]);
+  return <T extends Row>(row: T): T => {
+    const next: T = { ...row };
+    const from = row.declinedVoiceFrom?.filter((id) => !bookIds.has(id));
+    const voices = row.declinedVoiceUuids?.filter((u) => !uuids.has(u));
+    if (from?.length) next.declinedVoiceFrom = from;
+    else delete next.declinedVoiceFrom;
+    if (voices?.length) next.declinedVoiceUuids = voices;
+    else delete next.declinedVoiceUuids;
+    return next;
+  };
 }
 
 export interface CastWrite {
@@ -80,6 +94,7 @@ export async function seriesCastWrites<T extends Row>(
   series: SeriesBooks,
   to: { voiceId: string; voiceUuid: string },
   withVoice: (row: T, engine: TtsEngine) => T,
+  withoutMarks: (row: T) => T,
 ): Promise<CastWrite[]> {
   return Promise.all(
     writtenBooks(series).map(async ({ entry, bookDir, rows }) => {
@@ -88,12 +103,12 @@ export async function seriesCastWrites<T extends Row>(
       const live = await withoutDeadSlots(cast.characters);
       const characters = cast.characters.map((stored, i) => {
         const planned = rows.find((r) => r.id === stored.id);
-        if (planned?.state === 'same') return onSharedVoice(stored, to);
+        if (planned?.state === 'same') return onSharedVoice(withoutMarks(stored), to);
         if (planned?.state !== 'differs') return stored;
         let base = normaliseCastCharacter(live[i] as unknown as CastCharacter) as unknown as T;
         /* #6243 — a borrowed link goes, as before any write of the row's own voice. */
         if (borrowsVoiceLink(asRejoining(stored), cast.characters)) base = withoutVoiceLink(base);
-        return onSharedVoice(withVoice(base, planned.engine), to);
+        return onSharedVoice(withVoice(withoutMarks(base), planned.engine), to);
       });
       return { title: entry.title, bookDir, cast: { ...cast, characters } };
     }),

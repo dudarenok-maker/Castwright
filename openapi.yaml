@@ -4148,6 +4148,13 @@ paths:
                         every book listed `differs` (a `same` row gets the shared ids only;
                         `kept_different`, `not_confirmed` and `other_language` books are left
                         alone), all of them or none.
+                    seriesDigest:
+                      type: string
+                      description: |
+                        The `seriesDigest` of the `confirm_needed` answer whose list `series`
+                        `all` answers. Without it, or when the listed books or the voices to be
+                        replaced have changed since, nothing is written and every question is
+                        asked again.
       responses:
         '200':
           description: Character's overrideTtsVoices slot(s) updated
@@ -4164,14 +4171,19 @@ paths:
                     description: The row as written. Only with `confirm`.
                   books:
                     type: array
-                    description: One entry per book, the picked one first, for `confirm.series` `all`.
+                    description: |
+                      The picked book first. With `confirm.series` `all`, one entry per book:
+                      `assigned` got the voice, `unchanged` already had it, `follows` is not
+                      written but borrows the voice from the picked character, `left_alone` is
+                      as before. With `book`, only when later books borrow the voice: the
+                      picked book and those, as `follows`.
                     items:
                       type: object
                       required: [bookId, title, outcome]
                       properties:
                         bookId: { type: string }
                         title: { type: string }
-                        outcome: { type: string, enum: [assigned, left_alone] }
+                        outcome: { type: string, enum: [assigned, unchanged, follows, left_alone] }
                   written:
                     type: array
                     items: { type: string, enum: [qwen, coqui] }
@@ -4240,12 +4252,16 @@ paths:
             in full; safe to repeat). The engine refusal below then does not apply: the server
             asks to switch instead.
 
+            With `confirm`, and no `code`: a `state.json` that cannot be read, with no
+            usable backup, in a folder the series uses refuses the request and names the
+            folder relative to the library. One in any other folder is passed over.
+
             With `confirm.series` `all` the whole request is refused, naming the book,
             when any book of the plan has a running analysis or design (`book_busy`), a
             cast that cannot be read (`scan_blind`), no book id, or a clone that cannot
             be made ready there; `code: book_repaired_reload` for a repaired book not
             reloaded yet; and, with no `code`, when the series changed while the voice
-            was being assigned (try again).
+            was being assigned (try again) or a book of the plan is gone.
 
             The entry's consent has been revoked, or (cloned entries only) the
             character would route to an engine that isn't clone-capable — cloned
@@ -4274,6 +4290,12 @@ paths:
                     type: string
                     enum: [kokoro, qwen, coqui, gemini, piper]
                     description: The engine the character renders on now.
+                  seriesDigest:
+                    type: string
+                    description: "With `confirm_needed`: names this list. Send it back as `confirm.seriesDigest`."
+                  listChanged:
+                    type: boolean
+                    description: "With `confirm_needed`: the list `confirm.seriesDigest` named is out of date."
                   seriesBooks:
                     type: array
                     description: The other books of the series that hold the same person, one entry per book.

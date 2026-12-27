@@ -83,14 +83,16 @@ import {
 import { resolveVoiceForCopy } from '../tts/resolve-voice-for-copy.js';
 import { castIdentityBusyRefusal } from './book-state.js';
 import { normaliseCastCharacter } from './voices.js';
-import { findSeriesBooks, type SeriesBooks } from './assign-series-books.js';
+import { findSeriesBooks, heldVoices, type SeriesBooks } from './assign-series-books.js';
+import { DamagedStateError } from '../workspace/series-full-cast-scan.js';
 import {
   onSharedVoice,
   SERIES_CHANGED_MESSAGE,
   seriesCastWrites,
+  seriesDigest,
   seriesFingerprint,
   sharedIdentity,
-  withoutMarksFor,
+  marksRemover,
   writeAllOrNone,
   writtenBooks,
 } from './assign-series-all.js';
@@ -1712,7 +1714,9 @@ function advisoryMessage(block: CloneAssignBlock, engine: CloneEngine, voiceName
    `overrideTtsVoices` (sibling engine slots + the rest of each merged slot
    survive), and writes back atomically. `character.voiceUuid` is not
    touched — that field is the srv-43 identity key, not something an assign
-   should alias — except by "Only this book", which mints a fresh one.
+   should alias — except by the two series answers (#4948): "Only this book"
+   mints a fresh one, and "All books" writes one uuid to every row it writes,
+   the picked one included.
 
    #1981 — the cast.json read-modify-write window (`readJson` ->
    `nextCharacters` -> `writeJsonAtomic`) is wrapped in `withCastLock`, and
@@ -1810,7 +1814,9 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
       if (!bookId || !characterId) {
         return res.status(400).json({ error: '`bookId` and `characterId` are required.' });
       }
-      let confirm: { replace?: unknown; switchEngine?: unknown; series?: unknown } | undefined;
+      let confirm:
+        | { replace?: unknown; switchEngine?: unknown; series?: unknown; seriesDigest?: unknown }
+        | undefined;
       if (body.confirm !== undefined) {
         if (typeof body.confirm !== 'object' || body.confirm === null || Array.isArray(body.confirm)) {
           return res.status(400).json({ error: '`confirm` must be an object.' });
@@ -1842,7 +1848,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
 
       /* "All books": which books to lock is planned lock-free, and decided again inside. */
       const all = confirm?.series === 'all';
-      let planned: { fingerprint: string; bookIds: string[] } | undefined;
+      let planned: { fingerprint: string; books: Array<{ bookId: string; title: string }> } | undefined;
       if (all) {
         const peek = await peekBook(bookId);
         if (!peek) return res.status(404).json({ error: `No book "${bookId}".` });
@@ -1859,9 +1865,10 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
             }
             planned = {
               fingerprint: seriesFingerprint(picked, found),
-              bookIds: found.seriesBooks.map((b) => b.bookId),
+              books: found.seriesBooks,
             };
-            if (await refuseUnreadRepairedBooks(planned.bookIds, req, res)) return;
+            const ids = planned.books.map((b) => b.bookId);
+            if (await refuseUnreadRepairedBooks(ids, req, res)) return;
           }
         } catch (e) {
           if (!(e instanceof ScanBlindError) || !e.bookTitle) throw e;
@@ -1873,7 +1880,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
         }
       }
 
-      const assignOutcome = await withBookOps([bookId, ...(planned?.bookIds ?? [])], async (locked) => {
+      const assignOutcome = await withBookOps([bookId, ...(planned?.books.map((b) => b.bookId) ?? [])], async (locked) => {
       const located = locked.find((b) => b.bookId === bookId)!;
       if (confirm) {
         /* Under book-op, so no job can register between this check and the write.
@@ -2180,20 +2187,33 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           /* "All books" also replaces and switches in the books it rewrites. */
           const rewritten = all ? series.seriesBooks.filter((b) => b.state === 'differs') : [];
           const asksSeries = series.seriesBooks.some((b) => b.state === 'differs' || b.borrows);
+          const digest = seriesDigest(heldVoices(base, await resolveVoiceForCopy(base)), series);
+          /* "All books" only answers the list it was shown. Without that list, or after it
+             changed, every question is asked again. */
+          const listChanged = confirm.seriesDigest !== undefined && confirm.seriesDigest !== digest;
+          const stale =
+            all && (listChanged || (confirm.seriesDigest === undefined && series.seriesBooks.length > 0));
+          const answered: typeof confirm = stale ? {} : confirm;
           const needs = [
-            ...((hasVoice || rewritten.some((b) => b.replaces)) && confirm.replace !== true ? ['replace'] : []),
-            ...((needsSwitch || rewritten.some((b) => b.switchEngine)) && confirm.switchEngine !== true
+            ...((hasVoice || rewritten.some((b) => b.replaces)) && answered.replace !== true ? ['replace'] : []),
+            ...((needsSwitch || rewritten.some((b) => b.switchEngine)) && answered.switchEngine !== true
               ? ['switch_engine']
               : []),
-            ...(asksSeries && confirm.series === undefined ? ['series'] : []),
+            ...(asksSeries && answered.series === undefined ? ['series'] : []),
           ];
-          if (needs.length > 0) {
+          if (stale || needs.length > 0) {
+            const who = character.name ?? characterId;
             return res.status(409).json({
-              error: `Confirm the change before "${entry.name}" is assigned to "${character.name ?? characterId}".`,
+              error:
+                all && listChanged
+                  ? `The books changed while you were choosing, so "${entry.name}" was not assigned to "${who}" yet. Check the list again.`
+                  : `Confirm the change before "${entry.name}" is assigned to "${who}".`,
               code: 'confirm_needed',
               needs,
               engine: routed,
               seriesBooks: series.seriesBooks,
+              seriesDigest: digest,
+              ...(all && listChanged ? { listChanged: true } : {}),
             });
           }
           /* Every other row must be able to play a clone on the engine it would use. */
@@ -2262,14 +2282,23 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
         };
 
         const nextCharacters: AssignRow[] = [...characters];
-        let books: Array<{ bookId: string; title: string; outcome: 'assigned' | 'left_alone' }> | undefined;
+        /* What the write means for a screen that holds another book of the series: `assigned`
+           got the voice, `unchanged` had it, `follows` borrows it from the picked row without
+           being written. */
+        let books:
+          | Array<{ bookId: string; title: string; outcome: 'assigned' | 'unchanged' | 'follows' | 'left_alone' }>
+          | undefined;
         if (all && series) {
           const identity = await sharedIdentity(character, characters);
-          let own = withoutMarksFor(base, series);
+          const withoutMarks = marksRemover(series, { bookId, voiceUuid: character.voiceUuid });
+          let own = withoutMarks(base);
           if (borrowsVoiceLink(asRejoining(character), characters)) own = withoutVoiceLink(own);
           nextCharacters[charIndex] = onSharedVoice(voiced(own, own, engine), identity);
-          const others = await seriesCastWrites<AssignRow>(series, identity, (from, to) =>
-            voiced(from, from, to as typeof engine),
+          const others = await seriesCastWrites<AssignRow>(
+            series,
+            identity,
+            (from, to) => voiced(from, from, to as typeof engine),
+            withoutMarks,
           );
           await writeAllOrNone(
             [
@@ -2288,7 +2317,13 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
               bookId: b.bookId,
               title: b.title,
               outcome:
-                b.state === 'differs' || b.state === 'same' ? ('assigned' as const) : ('left_alone' as const),
+                b.state === 'differs'
+                  ? ('assigned' as const)
+                  : b.state === 'same'
+                    ? ('unchanged' as const)
+                    : b.borrows
+                      ? ('follows' as const)
+                      : ('left_alone' as const),
             })),
           ];
         } else {
@@ -2301,6 +2336,13 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           } catch (e) {
             if (separatedUuid) await forgetSeparatedVoice(separatedUuid);
             throw e;
+          }
+          const followers = series?.seriesBooks.filter((b) => b.borrows) ?? [];
+          if (followers.length > 0) {
+            books = [
+              { bookId, title: located.state.title, outcome: 'assigned' },
+              ...followers.map((b) => ({ bookId: b.bookId, title: b.title, outcome: 'follows' as const })),
+            ];
           }
         }
 
@@ -2332,11 +2374,28 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
         });
       });
       });
-      if (assignOutcome === BOOK_GONE) return res.status(404).json({ error: `No book "${bookId}".` });
+      if (assignOutcome === BOOK_GONE) {
+        /* "All books" holds several: name the one that went, when it is not the picked one. */
+        if (planned && (await peekBook(bookId))) {
+          for (const other of planned.books) {
+            if (await peekBook(other.bookId)) continue;
+            return res.status(409).json({
+              error: `"${other.title}" is no longer in your library, so the voice was not assigned in any book. Please try again.`,
+            });
+          }
+        }
+        return res.status(404).json({ error: `No book "${bookId}".` });
+      }
       return assignOutcome;
     });
   } catch (e) {
     if (refuseIfScanBlind(e, res)) return;
+    if (e instanceof DamagedStateError) {
+      console.error('[voice-library] assign refused', e);
+      return res.status(409).json({
+        error: `The state file of the book in the folder "${e.folder}" is damaged, so the voice was not assigned. Repair or re-import that book, then try again.`,
+      });
+    }
     console.error('[voice-library] assign failed', e);
     /* #2260 FINAL ROUND (B2) — this route is TWO locks deep
        (`library-voice:<uuid>` → `withCastLock(bookDir)`), and since #2260 either

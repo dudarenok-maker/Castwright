@@ -33,11 +33,29 @@ export interface SeriesBooks {
 export interface SeriesBookRows {
   entry: SeriesBookEntry;
   bookDir: string;
-  rows: Array<{ id: string; state: SeriesBookEntry['state']; engine: TtsEngine; stored: unknown }>;
+  rows: Array<{
+    id: string;
+    state: SeriesBookEntry['state'];
+    engine: TtsEngine;
+    stored: unknown;
+    /** `heldVoices` of the row. */
+    held: unknown;
+  }>;
 }
 
 type Row = ChainRow & CastCharacter;
-type Facts = Pick<SeriesBookEntry, 'replaces' | 'switchEngine'> & { plays: boolean; engine: TtsEngine };
+type Facts = Pick<SeriesBookEntry, 'replaces' | 'switchEngine'> & {
+  plays: boolean;
+  engine: TtsEngine;
+  held: unknown;
+};
+
+/* Which voices an answer would replace on a row, by identity: its Qwen voice (its own, or
+   the one its link gives it) and its Coqui slot. `copy` is `resolveVoiceForCopy(row)`. */
+export function heldVoices(row: CastCharacter, copy: Awaited<ReturnType<typeof resolveVoiceForCopy<CastCharacter>>>) {
+  const qwen = (copy.kind === 'voice' ? copy.row : row).overrideTtsVoices?.qwen;
+  return [copy.kind, ...[qwen, row.overrideTtsVoices?.coqui].map((s) => [s?.name ?? null, s?.libraryUuid ?? null])];
+}
 
 /* What the row plays now, and what writing `voiceUuid` on it would replace. `row` has its
    dead slots left out. */
@@ -58,7 +76,8 @@ async function voiceFacts(
     plays = held?.libraryUuid === voiceUuid;
   }
   const engine: TtsEngine = switchEngine ? 'qwen' : routed;
-  if (plays) return { plays, switchEngine, engine, replaces: null };
+  const held = heldVoices(row, copy);
+  if (plays) return { plays, switchEngine, engine, held, replaces: null };
 
   const found = new Set<SeriesBookEntry['replaces']>();
   if (slots?.qwen?.libraryUuid !== voiceUuid && copy.kind !== 'none') {
@@ -73,7 +92,7 @@ async function voiceFacts(
     found.add(coqui.provenance === 'cloned' ? 'clone' : 'my_voice');
   }
   const replaces = (['clone', 'my_voice', 'designed'] as const).find((k) => found.has(k)) ?? null;
-  return { plays, switchEngine, engine, replaces };
+  return { plays, switchEngine, engine, held, replaces };
 }
 
 export async function findSeriesBooks(a: {
@@ -90,7 +109,7 @@ export async function findSeriesBooks(a: {
   const none: SeriesBooks = { seriesBooks: [], declineBooks: [], books: [] };
   if (a.state.isStandalone === true) return none;
   const pickedDir = resolve(a.bookDir);
-  const others = (await scanSeriesBooksStrict(a.state.author, a.state.series)).filter(
+  const others = (await scanSeriesBooksStrict(a.state.author, a.state.series, a.bookDir)).filter(
     (b) => resolve(b.bookDir) !== pickedDir && b.state.bookId !== a.bookId,
   );
   if (others.length === 0) return none;
@@ -158,7 +177,7 @@ export async function findSeriesBooks(a: {
     out.books.push({
       entry,
       bookDir: book.bookDir,
-      rows: judged.map((j) => ({ id: j.id, state: j.state, engine: j.engine, stored: j.stored })),
+      rows: judged.map((j) => ({ id: j.id, state: j.state, engine: j.engine, stored: j.stored, held: j.held })),
     });
     const theirPosition = book.state.seriesPosition;
     const later = position != null && theirPosition != null && theirPosition > position;
