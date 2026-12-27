@@ -2400,6 +2400,58 @@ describe('a moved row and the rows that follow her by link (#6429)', () => {
     expect(ptOf(sparrowRow())).toBe('ZERO-VOICE');
   });
 
+  it('a declined row leaves a marked holder in another book on its file', async () => {
+    world({ linked: false, mark: 'ownVoiceId', slot: true, here: true });
+    const onZero = { voiceUuid: 'zero-uuid', overrideTtsVoices: { qwen: { name: 'qwen-zero-uuid' } } };
+    writeBook(
+      'Book Two',
+      2,
+      readRows('Book Two').map((r) =>
+        r.id === 'wren' ? { ...r, ...onZero, declinedVoiceFrom: [bookId('Book Zero')] } : r,
+      ),
+    );
+    writeBook('Book Three', 3, [designed('holder', 'zero-uuid', { ownVoiceId: 'holder', voiceId: 'holder' })]);
+    const res = await post('Book Two', 'wren/design-voice', {
+      modelKey: QWEN_KEY,
+      sampleVoiceId: 'wren',
+    });
+    expect(res.status).toBe(200);
+    expect(readRow('Book Three', 'holder').voiceUuid).toBe('zero-uuid');
+    expect(readPt('qwen-zero-uuid')).toBe('ZERO-VOICE');
+  });
+
+  it('a declined row with a follower of her own still leaves a marked holder of her book behind', async () => {
+    world({ linked: false, mark: 'ownVoiceId', slot: true, here: true });
+    const onZero = { voiceUuid: 'zero-uuid', overrideTtsVoices: { qwen: { name: 'qwen-zero-uuid' } } };
+    writeBook(
+      'Book Two',
+      2,
+      readRows('Book Two').map((r) =>
+        r.id === 'wren'
+          ? { ...r, ...onZero, voiceId: 'wren', ownVoiceId: 'wren', declinedVoiceFrom: [bookId('Book Zero')] }
+          : r.id === 'wren-sparrow'
+            ? { ...r, ...onZero }
+            : r,
+      ),
+    );
+    writeBook('Book Three', 3, [
+      row('wren', {
+        name: 'Wren',
+        voiceId: 'wren',
+        ttsEngine: 'qwen',
+        ...onZero,
+        matchedFrom: { bookId: bookId('Book Two'), characterId: 'wren', bookTitle: 'Book Two' },
+      }),
+    ]);
+    const res = await post('Book Two', 'wren/design-voice', {
+      modelKey: QWEN_KEY,
+      sampleVoiceId: 'wren',
+    });
+    expect(res.status).toBe(200);
+    expect(sparrowRow().voiceUuid).not.toBe(readRow('Book Two', 'wren').voiceUuid);
+    expect(ptOf(sparrowRow())).toBe('ZERO-VOICE');
+  });
+
   it('a follower design with nobody else on the voice is written in place', async () => {
     await start();
     writeBook('Book One', 1, []);
@@ -2514,7 +2566,7 @@ describe('a moved row and the rows that follow her by link (#6429)', () => {
     /* The way out it names works. */
     renameSync(bookDir('Book Two'), join(workspaceRoot, 'out-of-the-library'));
     expect((await wrenDesign()).status).toBe(200);
-    rmSync(join(workspaceRoot, 'out-of-the-library'), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'out-of-the-library'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it.each([
@@ -2953,7 +3005,11 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
     expect(readPt(`qwen-${wren.voiceUuid}__angry`)).toBe('WREN-ANGRY');
     /* A book that is not confirmed writes only its own rows: her followers there are the
        open owner decision ("not until confirmed"). */
-    if (!c.confirmed) return;
+    if (!c.confirmed) {
+      /* A follower that leaves does not move the row it follows. */
+      if (c.by === 'Three') expect(readRow('Book Two', SPARROW).voiceUuid).toBe('wren-uuid');
+      return;
+    }
     expect(uuids.size).toBe(1);
     const file = c.route === 'a variant' ? '__angry' : c.route === 'the full-cast job' ? '__sad' : '';
     for (const r of group()) expect(readPt(`qwen-${r.voiceUuid}${file}`)).toBe('STAGED-BY-SIDECAR');
