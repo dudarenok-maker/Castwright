@@ -571,6 +571,20 @@ function ortMarkerVersion(sitePackages) {
   return null;
 }
 
+/** Install the CPU build if nothing loads, and say which way it ended. */
+function settleOnCpu(python, spawn) {
+  const run = (args) => spawn(python, args, { stdio: 'inherit', windowsHide: true }).status === 0;
+  const onCpu = fallBackToCpuOrt({
+    runPip: (args) => run(['-m', 'pip', ...args]),
+    ortLoads: () => run(ORT_LOAD_CHECK),
+  });
+  process.stdout.write(
+    onCpu
+      ? '[install-ort] Kokoro can run on the CPU.\n'
+      : '[install-ort] Kokoro cannot run on the CPU: no ONNX Runtime loads.\n',
+  );
+}
+
 /** Run a swap plan's pip steps with `python`; returns 0 on success, else the
  *  failing step's exit code - AFTER deleting the marker and falling back to the
  *  CPU build if nothing loads. The code stays non-zero either way: the person
@@ -589,19 +603,29 @@ export function runOrtSwapSteps(python, venvDir, plan, spawn = spawnSync) {
     if (code !== 0) {
       process.stderr.write(`[install-ort] FAIL: pip ${step.join(' ')} exited ${code}.\n`);
       applyOrtMarkerDelete(venvDir, plan);
-      const run = (args) => spawn(python, args, { stdio: 'inherit', windowsHide: true }).status === 0;
-      const onCpu = fallBackToCpuOrt({
-        runPip: (args) => run(['-m', 'pip', ...args]),
-        ortLoads: () => run(ORT_LOAD_CHECK),
-      });
-      process.stdout.write(
-        onCpu
-          ? '[install-ort] Kokoro can run on the CPU.\n'
-          : '[install-ort] Kokoro cannot run on the CPU: no ONNX Runtime loads.\n',
-      );
+      settleOnCpu(python, spawn);
       return code;
     }
   }
+  return 0;
+}
+
+/** The command line's swap; returns its exit code. On a runtime older than the
+ *  app no swap step runs and the marker is left alone, as in the server's
+ *  restoreOrtRuntime: CUDA 13's libraries would stop its PyTorch from loading
+ *  (#6319). `spawn` is injectable. */
+export function runOrtCliSwap(python, venvDir, plan, spawn = spawnSync) {
+  if (!ortSwapFitsRuntime(venvDir)) {
+    settleOnCpu(python, spawn);
+    process.stderr.write(
+      '[install-ort] The voice engine runtime is older than the app. Rebuild it in the Model Manager to use the graphics card.\n',
+    );
+    return 1;
+  }
+  const code = runOrtSwapSteps(python, venvDir, plan, spawn);
+  if (code !== 0) return code;
+  applyOrtMarkerWrite(venvDir, plan);
+  process.stdout.write(`[install-ort] ${plan.ortPackage} in place.\n`);
   return 0;
 }
 
@@ -625,9 +649,5 @@ if (isDirectlyInvoked(import.meta.url)) {
     applyOrtMarkerDelete(venvDir, plan);
     process.exit(0);
   }
-  const code = runOrtSwapSteps(python, venvDir, plan);
-  if (code !== 0) process.exit(code);
-  applyOrtMarkerWrite(venvDir, plan);
-  process.stdout.write(`[install-ort] ${plan.ortPackage} in place.\n`);
-  process.exit(0);
+  process.exit(runOrtCliSwap(python, venvDir, plan));
 }

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { planOrtSwap, extraRuntimeSteps, ortRepairSteps, runOrtSwapSteps, writeOrtMarker, isOurMarker, fallBackToCpuOrt, ortSwapComplete, kokoroCpuReason, applyOrtMarkerDelete, ortSwapFitsRuntime, ORT_CPU_STEP, ORT_LOAD_CHECK } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { planOrtSwap, extraRuntimeSteps, ortRepairSteps, runOrtSwapSteps, writeOrtMarker, isOurMarker, fallBackToCpuOrt, ortSwapComplete, kokoroCpuReason, applyOrtMarkerDelete, ortSwapFitsRuntime, runOrtCliSwap, ORT_CPU_STEP, ORT_LOAD_CHECK } from '../../tts-sidecar/scripts/install-ort.mjs';
 import { fakeOrtVenv, addTorch, NVIDIA_DISTS } from './test-support/fake-ort-venv.js';
 
 describe('planOrtSwap', () => {
@@ -452,5 +452,60 @@ describe('a runtime older than the app (#6319)', () => {
   ] as const)('kokoroCpuReason with torch %s and %s-owned files is %s', (torch, owner, reason) => {
     const venvDir = venvWith(torch, { owner, nvidia: [] });
     expect(kokoroCpuReason({ venvDir, profile: 'nvidia', platform: 'win32', arch: 'x64' })).toBe(reason);
+  });
+
+  /* The command line the restore-failure text names: run by hand (#6319). */
+  function runCli(torch: string, loads: (check: number) => boolean) {
+    const venv = venvWith(torch);
+    const sp = join(venv, 'Lib', 'site-packages');
+    writeOrtMarker(sp, '1.32.0');
+    const calls: string[][] = [];
+    let checks = 0;
+    const spawn = (_py: string, args: string[]) => {
+      calls.push(args);
+      return { status: args[0] === '-c' && !loads(++checks) ? 1 : 0 };
+    };
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const code = runOrtCliSwap('python', venv, planOrtSwap('nvidia', 'win32'), spawn);
+      const text = [...out.mock.calls, ...err.mock.calls].map((c) => String(c[0])).join('');
+      const marked = readdirSync(sp).some(
+        (d) => /^onnxruntime-\d.*\.dist-info$/.test(d) && isOurMarker(join(sp, d)),
+      );
+      return { code, calls, text, marked };
+    } finally {
+      out.mockRestore();
+      err.mockRestore();
+    }
+  }
+  const OUTDATED =
+    'The voice engine runtime is older than the app. Rebuild it in the Model Manager to use the graphics card.';
+
+  it('the command line on a runtime that does not fit: no swap step, marker kept, exit 1', () => {
+    const run = runCli('2.11.0+cu128', () => true);
+    expect(run.code).toBe(1);
+    expect(run.calls).toEqual([ORT_LOAD_CHECK]);
+    expect(run.marked).toBe(true);
+    expect(run.text).toContain(OUTDATED);
+  });
+
+  it('the command line on a runtime that does not fit installs the CPU build when nothing loads', () => {
+    const run = runCli('2.11.0+cu128', (check) => check > 1);
+    expect(run.code).toBe(1);
+    expect(run.calls).toEqual([ORT_LOAD_CHECK, ['-m', 'pip', ...ORT_CPU_STEP], ORT_LOAD_CHECK]);
+    expect(run.marked).toBe(true);
+    expect(run.text).toContain(OUTDATED);
+    expect(run.text).toContain('Kokoro can run on the CPU');
+  });
+
+  it('the command line on a runtime that fits runs the swap, writes the marker and exits 0', () => {
+    const run = runCli('2.14.1+cu132', () => true);
+    expect(run.code).toBe(0);
+    expect(run.calls).toEqual(
+      planOrtSwap('nvidia', 'win32').steps.map((step: string[]) => ['-m', 'pip', ...step]),
+    );
+    expect(run.marked).toBe(true);
+    expect(run.text).not.toContain(OUTDATED);
   });
 });

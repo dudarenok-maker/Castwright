@@ -893,14 +893,18 @@ describe('boot updates the runtime after an image update (#433)', () => {
     const bootstrap = new VenvBootstrap({
       repoRoot: root,
       findPythonFn: () => (opts.noPython ? null : { cmd: 'python3.12', args: [] }),
-      spawnFn: () => {
-        order.push(sup.parked() === UPDATING ? 'update (parked)' : 'update');
-        opts.onBootstrap?.();
+      spawnFn: (_cmd, args) => {
+        /* The driver check (#6319) passes and is not a bootstrap. */
+        const check = args.includes('--check');
+        if (!check) {
+          order.push(sup.parked() === UPDATING ? 'update (parked)' : 'update');
+          opts.onBootstrap?.();
+        }
         const child = Object.assign(new EventEmitter(), {
           stdout: new EventEmitter(),
           stderr: new EventEmitter(),
         });
-        queueMicrotask(() => child.emit('close', opts.exitCode ?? 0));
+        queueMicrotask(() => child.emit('close', check ? 0 : (opts.exitCode ?? 0)));
         return child as never;
       },
       getSupervisorFn: () => sup,

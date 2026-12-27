@@ -107,6 +107,8 @@ describe.each(cards)('$name install card — polling (#433)', (card) => {
         return Promise.resolve(json({ installed: false, state: 'not-installed', version: null }));
       }
       if (url.endsWith('/api/config')) return Promise.resolve(json({ values: {} }));
+      /* The Whisper card reads this on mount (#6319); it is not a job poll. */
+      if (url.endsWith('/api/sidecar/health')) return Promise.resolve(json({}));
       if (init?.method === 'POST') return Promise.resolve(json(running, 202));
       polls(init);
       return (answers.length > 1 ? answers.shift()! : answers[0]!)();

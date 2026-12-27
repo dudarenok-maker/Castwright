@@ -9679,6 +9679,13 @@ const mockFfmpegMissingInContainer: BlockerDiagnosis = {
   action: { kind: 'ffmpeg-install', label: 'Install ffmpeg' },
 };
 
+/** As the server's setup-readiness route derives it from the config (#6319). */
+function mockSpeechCheckMode(): SetupReadiness['speechCheck']['mode'] {
+  if (!MOCK_CONFIG_VALUES['qa.asr.enabled']?.effective) return 'off';
+  const device = String(MOCK_CONFIG_VALUES['qa.asr.device']?.effective ?? '');
+  return device.trim().toLowerCase().startsWith('cuda') ? 'gpu' : 'cpu';
+}
+
 export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
   if (window.location.hash.includes('setup=notready')) {
     sessionStorage.setItem('mock-setup-readiness', 'notready');
@@ -9708,14 +9715,14 @@ export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
           analyzer: mockBlocker('fail'),
         },
         info: { gpu: 'CPU — no GPU detected', vramTotalMb: null },
-        speechCheck: { mode: 'off', library: 'not-needed' },
+        speechCheck: { mode: mockSpeechCheckMode(), library: 'not-needed' },
       }
     : {
         ready: true,
         completedAt: '2026-06-12T00:00:00.000Z',
         blockers: { sidecar: mockBlocker('pass'), ffmpeg: mockBlocker('pass'), tts: mockBlocker('pass'), analyzer: mockBlocker('pass') },
         info: { gpu: 'cuda · 1.2 / 8.0 GB reserved', vramTotalMb: 8192 },
-        speechCheck: { mode: 'off', library: 'missing' },
+        speechCheck: { mode: mockSpeechCheckMode(), library: 'missing' },
       };
 }
 
