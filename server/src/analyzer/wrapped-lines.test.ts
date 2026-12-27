@@ -393,3 +393,31 @@ describe('breaksAreWraps', () => {
     expect(breaksAreWraps(Array(12).fill(full).join('\n\n'))).toBe(false);
   });
 });
+
+describe('joinWrappedLines: a misprinted closing mark (#6388)', () => {
+  it.each(['“', '‘'])('takes no wrap for the line end: %s set apart there still opens', (mark) => {
+    const close = mark === '“' ? '”' : '’';
+    const first = `He let out a low whistle and read it. ${mark}`;
+    const rest = `Observe the teachings hidden here today.${close}`;
+    expect(after(`${first}\n${rest}`)).toEqual([`${first} ${rest}`]);
+  });
+
+  it('sees the closing mark of an opening one several lines on', () => {
+    const said = [
+      '“He would end it by saying to the whole room—“',
+      'Nobody would sail before the harbour',
+      'was clear of ice, and there it ended.”',
+    ];
+    expect(after(said.join('\n'))).toEqual([said.join(' ')]);
+  });
+
+  it.each([
+    '‘I have waited long enough.‘ Marta rose.',
+    '“I have waited long enough.“ Marta rose.',
+  ])('ends the quotation at it: %s', (line) => {
+    expect(after(`${line}\nThe tide had turned again by then and it\nwas late.`)).toEqual([
+      line,
+      'The tide had turned again by then and it was late.',
+    ]);
+  });
+});

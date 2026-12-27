@@ -677,7 +677,7 @@ function BackupRestoreSection() {
            kept book still holds, so its next open reads it in full. Marked on a
            rejection too: a restore that landed but lost its response has an
            unknown outcome. */
-        dispatch(bookMetaActions.markNeedsFullRead({ bookId }));
+        dispatch(bookMetaActions.markNeedsFullRead({ bookId, libraryReread: true }));
       }
       setStatus(`Restored from ${file}.`);
       /* srv-2 (#424) — a restore overwrites state.json, so the library's

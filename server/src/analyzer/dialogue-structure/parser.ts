@@ -119,9 +119,12 @@ export function parseChapterStructure(
   const straightSingle =
     opts?.straightSingle ?? (conv.language === 'en' && usesStraightSingleQuotes(text));
   const mayHoldUnread = conv.language === 'en' && mayHoldUnreadStraightSingle(text);
+  /* The two tests above read the marks as printed, as every other reader of the chapter
+     does; the lines are scanned with misprinted closers put right (#6388). */
+  const scanned = conv.language === 'en' ? repairMisprintedClosers(text) : text;
   let offset = 0;
   // Callers pass \n-normalized text; offsets below are absolute into that body.
-  for (const line of text.split('\n')) {
+  for (const line of scanned.split('\n')) {
     const start = offset;
     offset += line.length + 1; // +1 for the split '\n'
     const trimmed = line.trim();
@@ -282,6 +285,31 @@ export function isRealCloser(line: string, k: number, closer: string, openers: S
   if ((before === undefined || /[\s([{]/u.test(before)) && isSpacedLetter(after)) return false;
   if (before !== undefined && openers.has(before) && isSpacedLetter(after)) return false;
   return true;
+}
+
+/* #6388 — a curly opening mark where only a closing one can stand: behind punctuation
+   and before white space (`standard-‘ She`), or set apart at the line end (`you. ‘`). */
+const MISPRINTED_CLOSER_RE =
+  /(?<=[,.!?…—–;:\-*_])[‘“](?=\s|$)|(?<=[,.!?…—–;:\-*_]\s+)[‘“](?=\s*$)/gu;
+const CLOSER_OPENERS = new Set(['“', '"', '‘']);
+
+/** #6388 — English text with each such mark written as its closing partner, unless a
+    real closing one follows on the line: then it opens a quotation (`—“ sweeps.”`).
+    One character for one, so offsets stay. For reading only, never stored. */
+export function repairMisprintedClosers(text: string): string {
+  return text
+    .split('\n')
+    .map((line) =>
+      line.replace(MISPRINTED_CLOSER_RE, (mark, at: number) => {
+        const closer = mark === '‘' ? '’' : '”';
+        for (let i = at + 1; i < line.length; i++) {
+          if (line[i] === mark) break;
+          if (line[i] === closer && isRealCloser(line, i, closer, CLOSER_OPENERS)) return mark;
+        }
+        return closer;
+      }),
+    )
+    .join('\n');
 }
 
 /** Find non-overlapping quoted runs for any of the language's quote pairs,
