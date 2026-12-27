@@ -74,6 +74,10 @@ describe('dark-mode CSS overrides (styles.css)', () => {
        — Tailwind compiles them separately from the bare `.bg-amber-50` rule. */
     { selector: '.bg-amber-50', label: 'amber-50 status fill' },
     { selector: '.bg-amber-50\\/60', label: 'amber-50 /60 (drift banner base)' },
+    /* The /50 (status popover section) and /70 (advisory boxes with
+       `text-amber-900`) alphas are their own selectors too. */
+    { selector: '.bg-amber-50\\/50', label: 'amber-50 /50 (status popover section)' },
+    { selector: '.bg-amber-50\\/70', label: 'amber-50 /70 (advisory boxes)' },
     { selector: '.bg-amber-100', label: 'amber-100 icon bubble' },
     { selector: '.hover\\:bg-amber-50:hover', label: 'amber-50 hover (drift banner)' },
     { selector: '.text-amber-700', label: 'amber-700 status text' },
