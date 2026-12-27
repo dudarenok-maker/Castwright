@@ -69,6 +69,10 @@ def _install_fake_tts_torch(monkeypatch, tts_cls: Any) -> None:
     monkeypatch.setitem(sys.modules, "TTS", fake_tts)
     monkeypatch.setitem(sys.modules, "TTS.api", fake_tts_api)
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    # (#6427) The real one imports `transformers` (about 4 s when it is the first
+    # in the process), inside the 5 s the tests give the loader to reach
+    # construction. It has nothing to prepare for a fake TTS.
+    monkeypatch.setattr(main, "prepare_coqui_import", lambda: None)
 
 
 def _disable_deepspeed_and_half(monkeypatch) -> None:
