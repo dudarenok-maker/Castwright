@@ -24,6 +24,7 @@ import {
   normaliseSpeakerId,
   orderUnitEntries,
   rehydrateUnitsStage2,
+  applyReviewMarks,
   SH_RUN_LENGTH,
   splitUnitSentences,
   UNIT_LANGUAGES,
@@ -653,8 +654,6 @@ describe('rehydrateUnitsStage2 splits', () => {
     );
 
   it.each([
-    ['in the barn', 'split-not-found'],
-    ['...', 'split-not-found'],
     ['ran', 'split-ambiguous'],
   ])('rejects the split start %s as %s', (start, reason) => {
     const result = withStart(start);
@@ -688,18 +687,48 @@ describe('rehydrateUnitsStage2 a split that splits nothing (#6490)', () => {
     ]);
   });
 
-  it.each([
-    ['ran', 'split-ambiguous'],
-    ['Alpha ran and', 'split-not-found'],
-  ])('still reads the start %s as %s only when it starts no line', (start, outcome) => {
-    const result = withSplit(start);
-    expect(result.ok ? 'split-not-found' : result.reason).toBe(outcome);
+  it('still rejects a start that is twice in the line', () => {
+    expect(rejected(withSplit('ran')).reason).toBe('split-ambiguous');
   });
 
   it('still rejects a drifted reply that carries such a split', () => {
     const many = synthetic(10);
     const u = many.reply.map((entry, i): Entry => [entry[0], `Word${(i + 1) % 10}`, 'a']);
     u[0] = [1, 'Word1', 'a', { split: { start: 'Word0', who: 'b' } }];
+    expect(rejected(rebuild(many.body, many.units, u)).reason).toBe('shifted');
+  });
+});
+
+describe('rehydrateUnitsStage2 a split found nowhere (#6490)', () => {
+  const lost = { split: { start: 'in the sea', who: 'b' } };
+  const withLost = (count: number, at: number[]) => {
+    const set = synthetic(count);
+    const u = set.reply.map((entry, i): Entry => (at.includes(i) ? [i + 1, entry[1], 'a', lost] : entry));
+    return rebuild(set.body, set.units, u);
+  };
+
+  it('keeps the line whole with its own speaker, and marks it for review', () => {
+    const result = accepted(withLost(10, [3]));
+    expect(result.splits).toBe(0);
+    expect(result.sentences[3]).toMatchObject({ characterId: 'a', text: 'Word3 was said.' });
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([result.sentences[3]]);
+
+    applyReviewMarks(result.sentences);
+    expect(result.sentences[3].confidence).toBe(0.5);
+    expect(result.sentences[2].confidence).toBe(0.9);
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
+  });
+
+  it('accepts as many as 5% of the lines and rejects one more', () => {
+    expect(accepted(withLost(40, [3, 9])).sentences).toHaveLength(40);
+    expect(rejected(withLost(40, [3, 9, 20]))).toMatchObject({ reason: 'split-not-found' });
+    expect(rejected(withLost(10, [3, 5]))).toMatchObject({ reason: 'split-not-found' });
+  });
+
+  it('still rejects a drifted reply that carries one', () => {
+    const many = synthetic(10);
+    const u = many.reply.map((entry, i): Entry => [entry[0], `Word${(i + 1) % 10}`, 'a']);
+    u[4] = [5, 'Word5', 'a', lost];
     expect(rejected(rebuild(many.body, many.units, u)).reason).toBe('shifted');
   });
 });

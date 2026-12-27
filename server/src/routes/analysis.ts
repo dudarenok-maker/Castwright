@@ -262,6 +262,7 @@ import {
   buildStage2Units,
   renderUnitLines,
   rehydrateUnitsStage2,
+  applyReviewMarks,
   resolveReplySpeakers,
   orderUnitEntries,
   classifyEchoes,
@@ -4303,6 +4304,10 @@ export async function attributeChapterStage2(opts: {
     result.sentences = applyNarratorDefault(result.sentences, conventions);
     if (opts.onStages) { detSnapshot = structuredClone(result.sentences); detReasons = []; }
   }
+
+  /* #6490 — the structure engine above derives its own confidence. The snapshots
+     were cloned with the mark too. */
+  for (const list of [result.sentences, rawSnapshot, detSnapshot]) applyReviewMarks(list ?? []);
 
   /* #1679 — read-only scene-break display flags, computed once on the FINAL
      post-attribution sentences. Placed here (after BOTH the conventions and

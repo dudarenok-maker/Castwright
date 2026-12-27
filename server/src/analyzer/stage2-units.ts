@@ -397,6 +397,23 @@ export function mapFullSpeakersOntoUnits(
   return { speakers, mixedUnits };
 }
 
+/* #6490 — below the UI's low-confidence line (0.75). */
+const REVIEW_CONFIDENCE = 0.5;
+
+/** A rebuilt sentence a person should check. The mark travels with the sentence
+    until `applyReviewMarks`. */
+export type ReviewSentence = SentenceOutput & { review?: true };
+
+/** Lowers the confidence of the marked sentences and drops the mark. It runs
+    after the structure engine, which sets a confidence of its own. */
+export function applyReviewMarks(sentences: ReviewSentence[]): void {
+  for (const sentence of sentences) {
+    if (!sentence.review) continue;
+    sentence.confidence = Math.min(sentence.confidence ?? 1, REVIEW_CONFIDENCE);
+    delete sentence.review;
+  }
+}
+
 export type UnitsRejectReason =
   | 'unit-numbers'
   | 'empty-speaker'
@@ -635,6 +652,8 @@ export function rehydrateUnitsStage2(
   }
 
   const cuts: Array<number | undefined> = [];
+  /* The units whose split was dropped as found nowhere. */
+  const lost = new Set<number>();
   for (const [i, [, , who, extras]] of entries.entries()) {
     if (!extras?.split) continue;
     const { start } = extras.split;
@@ -650,6 +669,10 @@ export function rehydrateUnitsStage2(
       cut === 'split-not-found' &&
       (startsAt(body, units[i], start) || (next !== undefined && startsAt(body, next, start)));
     if (atALineStart) continue;
+    if (cut === 'split-not-found' && lost.size < echoStrayLimit(units.length)) {
+      lost.add(i);
+      continue;
+    }
     return reject(cut, `unit ${units[i].id} ${JSON.stringify(start)}`);
   }
 
@@ -666,13 +689,14 @@ export function rehydrateUnitsStage2(
     return reject('shifted', `evidence: offset ${evRun.offset} from unit ${evRun.atUnit}`);
   }
 
-  const sentences: SentenceOutput[] = [];
+  const sentences: ReviewSentence[] = [];
   let serverStampedEmotions = 0;
   const add = (
     from: number,
     to: number,
     characterId: string,
     given: { e?: SentenceOutput['emotion']; c?: number } = {},
+    review = false,
   ): void => {
     const slice = body.slice(from, to);
     const { emotion } = extractInlineEmotion(slice, given.e);
@@ -686,11 +710,12 @@ export function rehydrateUnitsStage2(
       text,
       confidence: given.c ?? DEFAULT_CONFIDENCE,
       ...(emotion ? { emotion } : {}),
+      ...(review ? { review: true as const } : {}),
     });
   };
   for (const [i, [, , who, extras]] of entries.entries()) {
     const cut = cuts[i];
-    add(units[i].start, cut ?? units[i].end, who, extras);
+    add(units[i].start, cut ?? units[i].end, who, extras, lost.has(i));
     if (cut !== undefined) add(cut, units[i].end, extras!.split!.who, extras!.split);
   }
   return {

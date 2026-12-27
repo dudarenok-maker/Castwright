@@ -538,6 +538,25 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(fallbackLines()).toEqual([]);
   });
 
+  it('keeps a split found nowhere for review, with no full-text call (#6490)', async () => {
+    const double = unitsDouble(async (_m, _c, _p, call) => ({
+      u: goodReply(call.inputBody!).u.map(([n, w]) => [
+        n,
+        w,
+        'wren',
+        ...(n === 2 ? [{ split: { start: 'no such words here', who: 'pell' } }] : []),
+      ]) as Array<[number, string, string]>,
+    }));
+    const result = await run(double.analyzer);
+
+    const text = extractInlineEmotion(cutTags(BODY.slice(UNITS[1].start, UNITS[1].end))).text;
+    const marked = result.sentences.find((s) => s.text === text)!;
+    expect(marked.confidence).toBeLessThan(0.75);
+    expect(marked).not.toHaveProperty('review');
+    expect(double.full).not.toHaveBeenCalled();
+    expect(fallbackLines()).toEqual([]);
+  });
+
   it('sends the numbered lines as the prompt body and as `inputBody`', async () => {
     const double = unitsDouble();
     await run(double.analyzer);
