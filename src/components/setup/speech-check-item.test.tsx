@@ -259,6 +259,33 @@ describe('SpeechCheckItem', () => {
     },
   );
 
+  it('drops a library download that fails after the switch to the CPU', async () => {
+    let jobStatus = 'installing';
+    const stub = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url !== '/api/whisper/install/j1') return stub(url, init);
+      const body = {
+        id: 'j1',
+        status: jobStatus,
+        libraryStep: jobStatus === 'error' ? 'failed' : 'running',
+        step: null,
+        error: jobStatus === 'error' ? 'x' : null,
+      };
+      return { ok: true, status: 200, json: async () => body } as Response;
+    });
+    await renderItem('missing');
+    await userEvent.click(screen.getByRole('radio', { name: GPU }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    await screen.findByTestId('whisper-install-job');
+    await userEvent.click(screen.getByRole('radio', { name: CPU }));
+    await waitFor(() => expect(screen.getByRole('radio', { name: CPU })).toBeChecked());
+    jobStatus = 'error';
+    expect(
+      await screen.findByTestId('whisper-install-ready', undefined, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('whisper-install-error')).not.toBeInTheDocument();
+  });
+
   it('tells the wizard about a saved choice, and not about a refused one', async () => {
     const onSaved = vi.fn();
     await renderItem('missing', { onSaved });

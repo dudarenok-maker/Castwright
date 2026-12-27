@@ -66,9 +66,12 @@ export function WhisperInstall({
     }
   }, []);
 
+  /* A new choice starts the card over; a running download is still followed. */
   useEffect(() => {
+    setError(null);
+    setJob((j) => (j?.status === 'installed' || j?.status === 'error' ? null : j));
     void doDetect();
-  }, [doDetect]);
+  }, [rereadKey, doDetect]);
 
   useEffect(() => {
     /* PR #2008 review (m1): this card used to hard-code "the `base` model",
@@ -88,7 +91,7 @@ export function WhisperInstall({
         const effective = body.values?.['qa.asr.model']?.effective;
         if (typeof effective === 'string' && effective.trim()) setAsrModel(effective);
         const device = body.values?.['qa.asr.device']?.effective;
-        if (typeof device === 'string') setWantsGpu(device.startsWith('cuda'));
+        if (typeof device === 'string') setWantsGpu(device.trim().toLowerCase().startsWith('cuda'));
         setAsrEnabled(body.values?.['qa.asr.enabled']?.effective === true);
       })
       .catch(() => {});

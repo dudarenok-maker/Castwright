@@ -249,6 +249,13 @@ describe('WhisperInstall — the graphics card library (#6319)', () => {
     expect(posts()).toHaveLength(1);
   });
 
+  it('reads the device whatever its case, as the server does', async () => {
+    server({ installed: true, gpuLibrary: 'missing' });
+    chooseDevice('CUDA:1');
+    render(<WhisperInstall />);
+    expect(await screen.findByTestId('whisper-install-library-missing')).toBeInTheDocument();
+  });
+
   it('missing with the CPU chosen stays the installed view', async () => {
     server({ installed: true, gpuLibrary: 'missing' });
     chooseDevice('cpu');
@@ -328,4 +335,48 @@ describe('WhisperInstall — the graphics card library (#6319)', () => {
       expect(screen.queryByTestId('whisper-install-library-missing')).not.toBeInTheDocument();
     },
   );
+
+  /* A download from the app-wide Whisper line, or a change of the choice, is
+     seen only through a new rereadKey. */
+  it('a new rereadKey detects again: a library downloaded elsewhere is found', async () => {
+    const detect = { installed: true, gpuLibrary: 'missing' };
+    server(detect);
+    chooseDevice('cuda');
+    const { rerender } = render(<WhisperInstall rereadKey="a" />);
+    await screen.findByTestId('whisper-install-library-missing');
+    detect.gpuLibrary = 'present';
+    rerender(<WhisperInstall rereadKey="b" />);
+    expect(await screen.findByTestId('whisper-install-ready')).toBeInTheDocument();
+  });
+
+  it('a new rereadKey drops an ended job', async () => {
+    const detect = { installed: true, gpuLibrary: 'missing' };
+    server(detect, { status: 'error', libraryStep: 'failed', error: 'x' });
+    chooseDevice('cuda');
+    const { rerender } = render(<WhisperInstall rereadKey="a" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    await screen.findByTestId('whisper-install-error');
+    detect.gpuLibrary = 'present';
+    rerender(<WhisperInstall rereadKey="b" />);
+    expect(await screen.findByTestId('whisper-install-ready')).toBeInTheDocument();
+    expect(screen.queryByTestId('whisper-install-error')).not.toBeInTheDocument();
+  });
+
+  it('a new rereadKey clears a start error', async () => {
+    server({ installed: true, gpuLibrary: 'missing' });
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? Promise.resolve(jsonResponse({}, { status: 409 }))
+        : answer(url, init),
+    );
+    chooseDevice('cuda');
+    const { rerender } = render(<WhisperInstall rereadKey="a" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    await screen.findByText('start failed: HTTP 409');
+    rerender(<WhisperInstall rereadKey="b" />);
+    await waitFor(() =>
+      expect(screen.queryByText('start failed: HTTP 409')).not.toBeInTheDocument(),
+    );
+  });
 });

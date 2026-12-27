@@ -551,6 +551,13 @@ export function SetupRoute() {
     return () => clearInterval(timer);
   }, [engineStarting, refetch]);
 
+  /* #6319 — Whisper's library can also be downloaded from the app-wide line. */
+  const whisperLine =
+    useOutletContext<LayoutContext | undefined>()?.ttsLifecycle?.sidecarHealth?.whisperGpu?.status;
+  useEffect(() => {
+    if (whisperLine === 'installed') void refetch();
+  }, [whisperLine, refetch]);
+
   const mode: 'guided' | 'checklist' = readiness?.completedAt ? 'checklist' : 'guided';
 
   const onFinish = async () => {
