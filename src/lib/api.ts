@@ -11104,9 +11104,7 @@ async function realAssignLibraryVoice(
     });
   }
   if (!res.ok)
-    throw new Error(
-      `Voice library assign failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+    throw new Error((await failureSentence(res)) ?? `Voice library assign failed (${res.status}).`);
   return res.json();
 }
 

@@ -120,4 +120,19 @@ describe('api.assignLibraryVoice — wire contract', () => {
       api.assignLibraryVoice('lib-1', { bookId: 'book-1', characterId: 'char-1' }),
     ).rejects.toThrow('Voice library assign failed.');
   });
+
+  it('#4948: any other refusal keeps the plain server sentence, not the raw JSON', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: 'These books were left changed: Two.' }), {
+          status: 500,
+        }),
+      ),
+    );
+
+    await expect(
+      api.assignLibraryVoice('lib-1', { bookId: 'book-1', characterId: 'char-1' }),
+    ).rejects.toThrow(/^These books were left changed: Two\.$/);
+  });
 });
