@@ -9,7 +9,7 @@ import { dirname } from 'node:path';
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { getManuscript, getOrHydrateManuscript } from '../store/manuscripts.js';
-import type { ManuscriptFormat, ManuscriptRecord } from '../store/manuscripts.js';
+import type { ManuscriptRecord } from '../store/manuscripts.js';
 import { safeBookId } from '../util/safe-id.js';
 import { runStage1ChapterChunked, resolveStage1ChunkCharBudget, stage1WindowShortfall, stage1CastTrimmed, trimStage1CastToFit, renderSeriesPriorBlock, type Stage1Recency } from '../analyzer/stage1-chunk.js';
 import { resolveCapacity, warmCapacityFor, type EngineCapacity } from '../analyzer/capacity.js';
@@ -262,6 +262,7 @@ import {
   buildStage2Units,
   renderUnitLines,
   rehydrateUnitsStage2,
+  resolveReplySpeakers,
   orderUnitEntries,
   classifyEchoes,
   compareUnitsWithFull,
@@ -275,9 +276,8 @@ import {
   resolveStage2Shape,
   type Stage2ShapeLatch,
 } from '../analyzer/stage2-output-shape.js';
-import { hasWrappedLines, structureText } from '../analyzer/wrapped-lines.js';
+import { hasWrappedLines, joinWrappedLines, structureText } from '../analyzer/wrapped-lines.js';
 import { usesStraightSingleQuotes } from '../analyzer/dialogue-structure/straight-single.js';
-import { joinForUnits } from '../analyzer/stage2-wrapped.js';
 import { buildNameIndex } from '../analyzer/dialogue-structure/name-matcher.js';
 import { parseChapterStructure, type ParseChapterOptions } from '../analyzer/dialogue-structure/parser.js';
 import { resolveWindows, type WindowRoster } from '../analyzer/dialogue-structure/windows.js';
@@ -3742,7 +3742,7 @@ async function runShadowCall(c: {
   callSeq: number | undefined;
   body: string;
   units: Stage2Unit[];
-  rosterIds: ReadonlySet<string>;
+  roster: Stage1Output['characters'];
   unitLines: string;
   analyzer: Analyzer;
   unitsPrompt: string;
@@ -3792,7 +3792,7 @@ async function runShadowCall(c: {
           quiet(c.unitLines, 'units'),
         ),
       );
-      rebuilt = rehydrateUnitsStage2(c.body, c.chapterId, c.units, reply, c.rosterIds);
+      rebuilt = rehydrateUnitsStage2(c.body, c.chapterId, c.units, reply, c.roster);
       verdict = rebuilt.ok ? 'accepted' : rebuilt.reason;
       detail = rebuilt.ok ? null : rebuilt.detail;
     } catch (err) {
@@ -3834,7 +3834,7 @@ async function runShadowCall(c: {
     try {
       /* Null when U1 failed: an entry's place then says nothing about its unit. */
       const ordered = reply ? orderUnitEntries(c.units.length, reply) : null;
-      const entries = ordered?.ok ? ordered.entries : null;
+      const entries = ordered?.ok ? resolveReplySpeakers(ordered.entries, c.roster) : null;
       const echoClasses = entries
         ? classifyEchoes(c.body, c.units, entries.map(([, w]) => w))
         : null;
@@ -3945,10 +3945,6 @@ export async function attributeChapterStage2(opts: {
      the units gate is not consulted, whatever the knob says. 'units' (#6180, no
      app caller): skips the knob and the language list only. */
   outputShapeOverride?: 'full' | 'units';
-  /* #6301 — where the text came from: a chapter with line breaks inside its paragraphs
-     gets the short format only from a source the join rule is good enough for. Omitted:
-     such a chapter runs full text. */
-  manuscriptFormat?: ManuscriptFormat;
   /* #6180 — told why a units reply was rejected, with the fallback log line. */
   onUnitsFallback?: (reason: string) => void;
   /* #2254 — internal test/measurement seam for 1A, NOT a setting: no registry
@@ -4036,7 +4032,11 @@ export async function attributeChapterStage2(opts: {
     opts.analyzer.runStage2ChapterUnits &&
     (await resolveShape()) !== 'full'
   ) {
-    const joined = joinForUnits(chapter.body, fpConventions, opts.manuscriptFormat);
+    /* The rule was measured on English only. */
+    const joined =
+      fpConventions.language === 'en'
+        ? joinWrappedLines(chapter.body, fpConventions)
+        : { reason: 'language' };
     if ('text' in joined) {
       chapter = { ...chapter, body: joined.text };
       wrapped = false;
@@ -4101,9 +4101,6 @@ export async function attributeChapterStage2(opts: {
     }
     const units = buildStage2Units(subBody, stage1.characters, fpConventions, straightSingle);
     if (units.length === 0) return fullText();
-    /* The ids of the roster this call's prompt lists (U2). */
-    const rosterIds = new Set(['narrator', ...stage1.characters.map((c) => c.id)]);
-
     if (shape === 'shadow') {
       const shadowLines = renderUnitLines(subBody, units);
       return runShadowCall({
@@ -4112,7 +4109,7 @@ export async function attributeChapterStage2(opts: {
         callSeq,
         body: subBody,
         units,
-        rosterIds,
+        roster: stage1.characters,
         unitLines: shadowLines,
         analyzer: opts.analyzer,
         unitsPrompt: buildPrompt(shadowLines),
@@ -4162,7 +4159,7 @@ export async function attributeChapterStage2(opts: {
       if (!(err instanceof AnalyzerInvalidOutputError)) throw err;
       return fallBack('invalid-output');
     }
-    const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply, rosterIds);
+    const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply, stage1.characters);
     return rebuilt.ok ? { sentences: rebuilt.sentences } : fallBack(rebuilt.reason);
   };
   const result = await runStage2ChapterChunked({
@@ -8728,7 +8725,6 @@ async function runMainAnalyzerJobBody(
         // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
         capacity: resolveCapacity(serving),
         analyzerEngine: serving.engine,
-        manuscriptFormat: recordRef.format,
         structureBudget,
         stage2ShapeLatch,
         escalationAnalyzer,
@@ -11344,7 +11340,6 @@ async function runSubsetAnalyzerJobBody(
           // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
           capacity: resolveCapacity(serving),
           analyzerEngine: serving.engine,
-          manuscriptFormat: record.format,
           structureBudget,
           stage2ShapeLatch,
           escalationAnalyzer,

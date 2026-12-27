@@ -488,6 +488,23 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(fallbackLines()).toEqual([]);
   });
 
+  it('accepts a reply full of shortened names, with no fallback (#6489)', async () => {
+    const short = (i: number) => (i % 2 ? 'hollis' : 'sparrow');
+    const double = unitsDouble(async (_m, _c, _p, call) => ({
+      u: goodReply(call.inputBody!).u.map(([n, w], i) => [n, w, short(i)]),
+    }));
+    const result = await run(double.analyzer);
+
+    /* The structure engine may move a tagged line to the tag's own speaker afterwards. */
+    const spoke = new Set(result.sentences.map((s) => s.characterId));
+    expect([...spoke]).toEqual(expect.arrayContaining(['pell', 'wren']));
+    expect([...spoke].filter((id) => !STAGE1.characters.some((c) => c.id === id))).toEqual(
+      spoke.has('narrator') ? ['narrator'] : [],
+    );
+    expect(double.full).not.toHaveBeenCalled();
+    expect(fallbackLines()).toEqual([]);
+  });
+
   it('sends the numbered lines as the prompt body and as `inputBody`', async () => {
     const double = unitsDouble();
     await run(double.analyzer);
@@ -793,33 +810,32 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(skipLines()).toEqual([]);
   });
 
-  /* A body with line breaks inside its paragraphs: a unit would end at each. No source is
-     named, so it is not joined (#6301). */
-  const WRAPPED_BODY = Array(4)
-    .fill('She had never once thought about how in the world she\nwas going to get out again.')
-    .join('\n\n');
+  /* A body with line breaks inside its paragraphs: a unit would end at each. One of them
+     is a short line, so the width says nothing and the lines are not joined (#6301). */
+  const WRAPPED_BODY = [
+    ...Array(4).fill('She had never once thought about how in the world she\nwas going to get out again.'),
+    'He said\nnothing at all that anyone on the quay could make out.',
+  ].join('\n\n');
   const wrappedChapter = { id: 7, title: 'Seven', body: WRAPPED_BODY };
   const wrappedLine = (id: number) =>
-    `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=${id} (source)`;
+    `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=${id} (uneven-width)`;
 
-  it('runs every chapter of a parsed PDF as full text', async () => {
+  it('gives the chapters of a parsed PDF the short format, on their joined lines', async () => {
     const pdf = await parsePdf(
       readFileSync(
         new URL('../parsers/__fixtures__/gutenberg-alice-bare-numeral.pdf', import.meta.url),
       ),
       { fileName: 'alice.pdf', extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION },
     );
+    const chapters = pdf.chapters.slice(0, 4);
     const double = unitsDouble();
-    for (const chapter of pdf.chapters.slice(0, 4)) {
-      await run(
-        double.analyzer,
-        { id: chapter.id, title: chapter.title, body: chapter.body },
-        { manuscriptFormat: pdf.format },
-      );
+    for (const chapter of chapters) {
+      await run(double.analyzer, { id: chapter.id, title: chapter.title, body: chapter.body });
     }
 
-    expect(double.units).not.toHaveBeenCalled();
-    expect(skipLines()).toEqual(pdf.chapters.slice(0, 4).map((c) => wrappedLine(c.id)));
+    expect(double.units).toHaveBeenCalled();
+    expect(double.full).not.toHaveBeenCalled();
+    expect(skipLines()).toEqual([]);
   });
 
   it('runs a hard-wrapped text body as full text, logging once though it is chunked', async () => {
@@ -989,7 +1005,7 @@ describe('attributeChapterStage2 — output shape with the knob unset (default)'
   });
 });
 
-/* #6301 (plan 298, "Joining wrapped lines"): a hard-wrapped plain-text chapter runs the
+/* #6301 (plan 298, "Joining wrapped lines"): a hard-wrapped chapter runs the
    short format on its joined text. */
 describe('attributeChapterStage2 — a chapter with its wrapped lines joined', () => {
   const en = conventionsFor('en')!;
@@ -1006,7 +1022,6 @@ describe('attributeChapterStage2 — a chapter with its wrapped lines joined', (
   })();
   const JOINED = (joinWrappedLines(WRAPPED, en) as { text: string }).text;
   const chapter = (body: string) => ({ ...CHAPTER, body });
-  const TXT = { manuscriptFormat: 'plaintext' } as const;
   const joinedLine = '[analysis:stage2-units] joined wrapped lines ch=1';
 
   let log: MockInstance<typeof console.log>;
@@ -1022,7 +1037,7 @@ describe('attributeChapterStage2 — a chapter with its wrapped lines joined', (
     expect(hasWrappedLines(WRAPPED)).toBe(true);
     const intact = await run(unitsDouble().analyzer, chapter(INTACT));
     const double = unitsDouble();
-    const result = await run(double.analyzer, chapter(WRAPPED), TXT);
+    const result = await run(double.analyzer, chapter(WRAPPED));
 
     expect(double.units).toHaveBeenCalledTimes(1);
     expect(double.full).not.toHaveBeenCalled();
@@ -1042,7 +1057,7 @@ describe('attributeChapterStage2 — a chapter with its wrapped lines joined', (
       '* * *',
       'Morning came slowly.',
     ].join('\n\n');
-    const { sentences } = await run(unitsDouble().analyzer, chapter(body), TXT);
+    const { sentences } = await run(unitsDouble().analyzer, chapter(body));
 
     expect(sentences.filter((s) => s.sceneBreakBefore).at(-1)!.text).toBe('Morning came slowly.');
   });
@@ -1054,7 +1069,7 @@ describe('attributeChapterStage2 — a chapter with its wrapped lines joined', (
     const right: UnitsFn = async (_m, _c, _p, call) => ({
       u: goodReply(call.inputBody!).u.map(([n, w], i) => [n, w, joinedUnits[i].evidence ?? 'narrator']),
     });
-    const { sentences } = await run(unitsDouble(right).analyzer, chapter(WRAPPED), TXT);
+    const { sentences } = await run(unitsDouble(right).analyzer, chapter(WRAPPED));
 
     expect(speech.length).toBeGreaterThan(3);
     expect(speech.map((i) => sentences[i].characterId)).toEqual(speech.map((i) => joinedUnits[i].evidence));
@@ -1111,7 +1126,7 @@ describe('attributeChapterStage2 — a chapter with its wrapped lines joined', (
       const calls = [double.units, double.full].map((f) => f.mock.calls.map(([, , p, c]) => [p, c.inputBody]));
       return { calls, sentences: result.sentences };
     };
-    const got = await go(WRAPPED, TXT);
+    const got = await go(WRAPPED, {});
     const expected = await go(JOINED, {});
 
     expect(expected.calls[0].length).toBeGreaterThan(0);
@@ -1125,7 +1140,6 @@ describe('attributeChapterStage2 — a chapter with its wrapped lines joined', (
     const plain = unitsDouble();
     const expected = await run(plain.analyzer, chapter(body), {
       ...options,
-      manuscriptFormat: undefined,
       outputShapeOverride: 'full',
     });
     expect(double.units).not.toHaveBeenCalled();
@@ -1140,14 +1154,8 @@ describe('attributeChapterStage2 — a chapter with its wrapped lines joined', (
   const paragraphs = INTACT.split('\n\n');
   const verse = Array.from({ length: 40 }, (_, i) => `The ${i} lamps along the quay\nBurned low above the water\nAnd nobody was there`);
   it.each<[string, string, SeamOptions]>([
-    ['uneven-width', wrapLines(INTACT, [72, 72, 40, 72, 68]), TXT],
-    ['no-blank-lines', wrapLines(INTACT, [72], '\n'), TXT],
-    ['verse', [...paragraphs.slice(0, 6).map((p) => wrapLines(p)), ...verse].join('\n\n'), TXT],
-    ['source', WRAPPED, { manuscriptFormat: 'pdf' }],
-    ['source', WRAPPED, { manuscriptFormat: 'markdown' }],
-    ['source', WRAPPED, { manuscriptFormat: 'epub' }],
-    ['source', WRAPPED, { manuscriptFormat: 'mobi' }],
-    ['source', WRAPPED, {}],
+    ['uneven-width', wrapLines(INTACT, [72, 72, 40, 72, 68]), {}],
+    ['verse', [...paragraphs.slice(0, 6).map((p) => wrapLines(p)), ...verse].join('\n\n'), {}],
   ])('sends the present long prompt when the chapter is not joined: %s (%#)', async (reason, body, options) => {
     await stayedLong(body, options);
     expect(lines('skipped:')).toEqual([
@@ -1163,7 +1171,7 @@ describe('attributeChapterStage2 — a chapter with its wrapped lines joined', (
     ['the structure engine is off', {}, { STRUCTURE_ENGINE: 'false' }],
   ])('sends the present long prompt, unjoined, when %s', async (_name, options, env) => {
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
-    await stayedLong(WRAPPED, { ...TXT, ...options });
+    await stayedLong(WRAPPED, options);
     expect(lines('line breaks inside paragraphs')).toEqual([]);
   });
 
@@ -1174,21 +1182,21 @@ describe('attributeChapterStage2 — a chapter with its wrapped lines joined', (
       defaultText: 't',
       isForked: true,
     } as Awaited<ReturnType<typeof readPrompt>>);
-    await stayedLong(WRAPPED, TXT);
+    await stayedLong(WRAPPED, {});
   });
 
   it('sends the present long prompt, unjoined, to an analyzer without the units method', async () => {
     const full = vi.fn<Analyzer['runStage2Chapter']>(async (_m, _c, _p, call) => ({
       sentences: paragraphSentences(call.inputBody!),
     }));
-    await run(baseDouble(full), chapter(WRAPPED), TXT);
+    await run(baseDouble(full), chapter(WRAPPED));
 
     expect(full.mock.calls[0][3].inputBody).toBe(WRAPPED);
   });
 
-  it('leaves a plain-text chapter without wrapped lines as it is', async () => {
+  it('leaves a chapter without wrapped lines as it is', async () => {
     const double = unitsDouble();
-    await run(double.analyzer, CHAPTER, TXT);
+    await run(double.analyzer, CHAPTER);
 
     expect(double.units.mock.calls[0][3].inputBody).toBe(renderUnitLines(BODY, UNITS));
     expect(lines('wrapped lines')).toEqual([]);
