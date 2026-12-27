@@ -20,7 +20,7 @@ test.describe('manuscript view — scene divider (#1679)', () => {
   test('flat render: divider shows above the segment following a scene break', async ({
     page,
   }) => {
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     await expect(page.getByRole('heading', { name: /^Chapters$/, level: 2 })).toBeVisible({
       timeout: 15_000,
     });
@@ -74,7 +74,7 @@ test.describe('manuscript view — scene divider (#1679)', () => {
   test('virtualized render: divider shows inside the windowed >=60-segment view', async ({
     page,
   }) => {
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     await expect(page.getByRole('heading', { name: /^Chapters$/, level: 2 })).toBeVisible({
       timeout: 15_000,
     });

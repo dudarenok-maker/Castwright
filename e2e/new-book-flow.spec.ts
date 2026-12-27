@@ -97,7 +97,7 @@ test.describe('new book flow', () => {
 
     /* Step 7: confirm-cast view — click the primary CTA. fe-46 lands
        confirmCast on the Cast view first ({ kind: 'ready', view: 'cast',
-       currentChapterId: 3, ... }); "Continue to manuscript" then advances
+       currentChapterId: null, ... }); "Continue to manuscript" then advances
        to #/books/:bookId/manuscript. */
     await expect(
       page.getByRole('button', { name: /Confirm cast and design voices/i }),

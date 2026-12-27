@@ -187,7 +187,7 @@ test.describe('visual baselines', () => {
   });
 
   test('ready (manuscript)', async ({ page }) => {
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     /* Per-chapter h1 ("Chapter N — Title") is the hydration signal that
        works at ALL viewports (the desktop-only h2 "Chapters" sidebar
        lives inside a closed <Drawer> at <lg width). */
@@ -382,7 +382,7 @@ test.describe('visual baselines (dark theme)', () => {
   });
 
   test('ready (manuscript, dark)', async ({ page }) => {
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     await expect(page.getByRole('heading', { name: /^Chapter \d+/i, level: 1 })).toBeVisible({
       timeout: 10_000,
     });

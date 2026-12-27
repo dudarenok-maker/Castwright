@@ -274,11 +274,13 @@ describe('GenerationView — scrolls to a chapter only when the URL names one (#
     });
   });
   afterEach(() => vi.restoreAllMocks());
-  function renderAt(entry: string, stageChapterId: number) {
+  /* null = the address names no chapter, which is what `openBook` stores. */
+  function renderAt(entry: string, stageChapterId: number | null) {
     const store = makeStore();
     store.dispatch(chaptersSlice.actions.setChapters(chs));
     store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
-    store.dispatch(uiSlice.actions.setCurrentChapterId(stageChapterId));
+    if (stageChapterId != null)
+      store.dispatch(uiSlice.actions.setCurrentChapterId(stageChapterId));
     render(
       <Provider store={store}>
         <HostedGenerationView
@@ -297,8 +299,8 @@ describe('GenerationView — scrolls to a chapter only when the URL names one (#
       </Provider>,
     );
   }
-  it('does not scroll on a plain load (stage defaults to chapter 3, URL names none)', () => {
-    renderAt('/books/b1/generate', 3);
+  it('does not scroll on a plain load (no chapter named)', () => {
+    renderAt('/books/b1/generate', null);
     expect(scrollSpy).not.toHaveBeenCalled();
   });
   it('scrolls to the named chapter on ?chapter=5', () => {
@@ -307,15 +309,13 @@ describe('GenerationView — scrolls to a chapter only when the URL names one (#
     expect(scrollSpy.mock.contexts[0]).toBe(document.getElementById('chapter-5'));
   });
   /* Mounts the view in a MemoryRouter whose navigate() the test can call, to
-     edit the URL in place while Generate stays mounted (since #4212 the stage
-     carries `chapterExplicit` and `stageToHash` keeps `?chapter=3` for it, so
-     a cold `?chapter=3` link survives Layout's sync and scrolls like any
-     other chapter). */
-  function renderMounted(entry: string, stageChapterId: number) {
+     edit the URL in place while Generate stays mounted. */
+  function renderMounted(entry: string, stageChapterId: number | null) {
     const store = makeStore();
     store.dispatch(chaptersSlice.actions.setChapters(chs));
     store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
-    store.dispatch(uiSlice.actions.setCurrentChapterId(stageChapterId));
+    if (stageChapterId != null)
+      store.dispatch(uiSlice.actions.setCurrentChapterId(stageChapterId));
     let navigateTo: (to: string) => void = () => {};
     function NavGrab() {
       const navigate = useNavigate();
@@ -352,10 +352,13 @@ describe('GenerationView — scrolls to a chapter only when the URL names one (#
     );
     return { store, navigateTo: (to: string) => act(() => navigateTo(to)) };
   }
-  it('scrolls when ?chapter=3 is set in place on a mounted view (the default id, but named in the URL)', () => {
-    const { navigateTo } = renderMounted('/books/b1/generate', 3);
+  it('scrolls when ?chapter=3 is set in place on a mounted view', () => {
+    const { store, navigateTo } = renderMounted('/books/b1/generate', null);
     expect(scrollSpy).not.toHaveBeenCalled();
     navigateTo('/books/b1/generate?chapter=3');
+    act(() => {
+      store.dispatch(uiSlice.actions.setCurrentChapterId(3));
+    });
     expect(scrollSpy).toHaveBeenCalledTimes(1);
     expect(scrollSpy.mock.contexts[0]).toBe(document.getElementById('chapter-3'));
   });
@@ -456,14 +459,22 @@ describe('GenerationView — scrolls to a chapter only when the URL names one (#
     expect(scrollSpy.mock.contexts[0]).toBe(document.getElementById('chapter-5'));
     expect(scrollSpy.mock.contexts[1]).toBe(document.getElementById('chapter-5'));
   });
-  it('does not scroll to chapter 3 when a mounted ?chapter=5 is edited in place to a malformed value', () => {
+  it('does not scroll when a mounted ?chapter=5 is edited in place to a malformed value', () => {
     const { store, navigateTo } = renderMounted('/books/b1/generate?chapter=5', 5);
     expect(scrollSpy).toHaveBeenCalledTimes(1);
     scrollSpy.mockClear();
     navigateTo('/books/b1/generate?chapter=abc');
-    /* ReadyRoute reads a non-numeric ?chapter= as absent and falls back to 3. */
+    /* ReadyRoute reads a non-numeric ?chapter= as none named (null). */
     act(() => {
-      store.dispatch(uiSlice.actions.setCurrentChapterId(3));
+      store.dispatch(
+        uiSlice.actions.hydrateFromUrl({
+          kind: 'ready',
+          bookId: 'b1',
+          view: 'generate',
+          currentChapterId: null,
+          openProfileId: null,
+        }),
+      );
     });
     expect(scrollSpy).not.toHaveBeenCalled();
   });

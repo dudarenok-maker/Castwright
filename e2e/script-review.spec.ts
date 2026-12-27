@@ -56,9 +56,9 @@ test.describe('fs-58 — script-review per-chapter accept flow', () => {
        SB is the fixture with 18 done chapters, populated by buildSolwayBayMockState.
        The manuscript slice uses initialSentences (chapterId: 3 for id:1) because
        SB's manuscriptEdits is null.
-       READY_DEFAULTS seeds currentChapterId = 3, so the "per-chapter" review
+       The URL names chapter 3, so the "per-chapter" review
        targets chapter 3. */
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
 
     /* Wait for the manuscript view to hydrate — the chapter heading (h1) for
        chapter 3 is our hydration signal. */
@@ -150,7 +150,7 @@ test.describe('fs-58 — script-review per-chapter accept flow', () => {
      (c) chapter 3 is stale (boundary_move after audioRenderedAt) in Generate */
 test.describe('fs-58 Unit B — reattribute + flag_nonstory accept flow', () => {
   test('Unit B: accept off-roster reattribute + flag_nonstory (fs-58)', async ({ page }) => {
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
 
     await expect(page.getByRole('heading', { name: /^Chapter \d+/i, level: 1 })).toBeVisible({
       timeout: 10_000,
@@ -249,7 +249,7 @@ test.describe('fs-63 — off-roster auto-voice nudge', () => {
   test('Qwen project: off-roster create surfaces a Design-now nudge that kicks design', async ({
     page,
   }) => {
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     await expect(page.getByRole('heading', { name: /^Chapter \d+/i, level: 1 })).toBeVisible({
       timeout: 10_000,
     });
