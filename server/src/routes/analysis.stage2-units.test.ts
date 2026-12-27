@@ -522,6 +522,22 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(fallbackLines()).toEqual([]);
   });
 
+  it('ignores a split at a line’s own start, with no full-text call (#6490)', async () => {
+    const double = unitsDouble(async (_m, _c, _p, call) => ({
+      u: goodReply(call.inputBody!).u.map(([n, w, who]) => [
+        n,
+        w,
+        who,
+        ...(n === 1 ? [{ split: { start: w, who: 'wren' } }] : []),
+      ]) as Array<[number, string, string]>,
+    }));
+    const result = await run(double.analyzer);
+
+    expect(result.sentences).toHaveLength(UNITS.length);
+    expect(double.full).not.toHaveBeenCalled();
+    expect(fallbackLines()).toEqual([]);
+  });
+
   it('sends the numbered lines as the prompt body and as `inputBody`', async () => {
     const double = unitsDouble();
     await run(double.analyzer);

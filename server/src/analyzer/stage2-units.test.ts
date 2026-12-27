@@ -654,7 +654,6 @@ describe('rehydrateUnitsStage2 splits', () => {
 
   it.each([
     ['in the barn', 'split-not-found'],
-    ['Alpha ran', 'split-not-found'],
     ['...', 'split-not-found'],
     ['ran', 'split-ambiguous'],
   ])('rejects the split start %s as %s', (start, reason) => {
@@ -662,6 +661,46 @@ describe('rehydrateUnitsStage2 splits', () => {
     expect(result.reason).toBe(reason);
     expect(result.evRun).not.toBeNull();
     expect(result.echo).toEqual({ own: 2, neighbour: 0, stray: 0 });
+  });
+});
+
+describe('rehydrateUnitsStage2 a split that splits nothing (#6490)', () => {
+  const { body, units } = lineUnits(['Alpha ran and ran home.', 'Bravo hid in the barn.']);
+  const withSplit = (start: string, who = 'b', echo = 'Alpha') =>
+    rebuild(body, units, [
+      [1, echo, 'a', { split: { start, who } }],
+      [2, 'Bravo', 'a'],
+    ]);
+
+  it.each([
+    ['its own line starts there', 'Alpha ran', 'b'],
+    ['the next line starts there', 'Bravo hid', 'b'],
+    ['the next line starts there, in other case', 'bravo', 'b'],
+    ['it runs from its own start into the next line', 'Alpha ran and ran home. Bravo', 'b'],
+    ['both speakers are the same and the start is nowhere', 'in the sea', 'a'],
+    ['both speakers are the same and the start is twice', 'ran', 'a'],
+  ])('ignores the split when %s, and keeps the line’s own speaker', (_name, start, who) => {
+    const result = accepted(withSplit(start, who));
+    expect(result.splits).toBe(0);
+    expect(result.sentences.map((s) => [s.characterId, s.text])).toEqual([
+      ['a', 'Alpha ran and ran home.'],
+      ['a', 'Bravo hid in the barn.'],
+    ]);
+  });
+
+  it.each([
+    ['ran', 'split-ambiguous'],
+    ['Alpha ran and', 'split-not-found'],
+  ])('still reads the start %s as %s only when it starts no line', (start, outcome) => {
+    const result = withSplit(start);
+    expect(result.ok ? 'split-not-found' : result.reason).toBe(outcome);
+  });
+
+  it('still rejects a drifted reply that carries such a split', () => {
+    const many = synthetic(10);
+    const u = many.reply.map((entry, i): Entry => [entry[0], `Word${(i + 1) % 10}`, 'a']);
+    u[0] = [1, 'Word1', 'a', { split: { start: 'Word0', who: 'b' } }];
+    expect(rejected(rebuild(many.body, many.units, u)).reason).toBe('shifted');
   });
 });
 

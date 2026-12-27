@@ -475,6 +475,15 @@ function locateSplit(
   return splitCut(body, unit.start + kept[tokens[found[0]].index], unit.start);
 }
 
+/** #6490 — whether a split's `start` is how `unit` itself starts, or runs on from there. */
+function startsAt(body: string, unit: Stage2Unit, start: string): boolean {
+  const words = (text: string) =>
+    (cutTags(text).match(WORD_TOKEN_RE) ?? []).map((word) => wordKey(word).toLowerCase());
+  const wanted = words(start);
+  const have = words(body.slice(unit.start, unit.end));
+  return wanted.length > 0 && wanted.slice(0, have.length).every((word, k) => word === have[k]);
+}
+
 /* How many numbers of each kind a `unit-numbers` detail lists. */
 const LISTED_NUMBERS = 5;
 
@@ -626,13 +635,22 @@ export function rehydrateUnitsStage2(
   }
 
   const cuts: Array<number | undefined> = [];
-  for (const [i, [, , , extras]] of entries.entries()) {
+  for (const [i, [, , who, extras]] of entries.entries()) {
     if (!extras?.split) continue;
-    const cut = locateSplit(body, units[i], extras.split.start);
-    if (typeof cut !== 'number') {
-      return reject(cut, `unit ${units[i].id} ${JSON.stringify(extras.split.start)}`);
+    const { start } = extras.split;
+    const cut = locateSplit(body, units[i], start);
+    if (typeof cut === 'number') {
+      cuts[i] = cut;
+      continue;
     }
-    cuts[i] = cut;
+    /* #6490 — a split that splits nothing: the line keeps its own speaker. */
+    if (normaliseSpeakerId(who) === normaliseSpeakerId(extras.split.who)) continue;
+    const next = units[i + 1];
+    const atALineStart =
+      cut === 'split-not-found' &&
+      (startsAt(body, units[i], start) || (next !== undefined && startsAt(body, next, start)));
+    if (atALineStart) continue;
+    return reject(cut, `unit ${units[i].id} ${JSON.stringify(start)}`);
   }
 
   const pair = classes.findIndex((c, i) => c === 'neighbour' && classes[i + 1] === 'neighbour');
