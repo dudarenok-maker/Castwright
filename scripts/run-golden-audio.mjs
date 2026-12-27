@@ -131,12 +131,27 @@ export const CONTENTION_UNKNOWN_MESSAGE =
   '[contention] GPU utilization could not be read (nvidia-smi missing, errored, ' +
   'or gave no parseable line) — contention during this bless is unknown, not ruled out.';
 
+function rowsForVisibleDevices(stdout, visibleDevices) {
+  if (!/^\s*\d+(\s*,\s*\d+)*\s*$/.test(visibleDevices ?? '')) return stdout;
+  const indices = new Set(visibleDevices.split(',').map(Number));
+  return stdout
+    .split(/\r?\n/)
+    .filter((line) => line.trim())
+    .filter((_, index) => indices.has(index))
+    .join('\n');
+}
+
 // Pure: given raw nvidia-smi stdout, returns the message to print, or null
 // when the GPU was successfully read AND is under threshold (the one case
 // with nothing to say). Split out from `warnIfGpuBusyForBless` so the
 // decision logic is testable without spawning a real `nvidia-smi`.
-export function gpuBusyWarningFor(stdout) {
-  const util = maxNvidiaSmiUtil(stdout);
+//
+// #6437: when `visibleDevices` (CUDA_VISIBLE_DEVICES) is a list of integer
+// indices, only those cards count — a card the bless cannot use is not
+// contention. nvidia-smi prints one row per card in index order, so a row's
+// position is its index. Any other value (unset, UUIDs, MIG ids) means all cards.
+export function gpuBusyWarningFor(stdout, visibleDevices) {
+  const util = maxNvidiaSmiUtil(rowsForVisibleDevices(stdout, visibleDevices));
   if (util === null) return CONTENTION_UNKNOWN_MESSAGE;
   if (util < GPU_BUSY_THRESHOLD) return null;
   return (
@@ -157,7 +172,10 @@ function warnIfGpuBusyForBless() {
   // the same pure function as an empty read, rather than duplicating the
   // "unknown" decision here — one code path, already covered by the tests on
   // `gpuBusyWarningFor` itself.
-  const warning = gpuBusyWarningFor(r.error || r.status !== 0 ? '' : r.stdout);
+  const warning = gpuBusyWarningFor(
+    r.error || r.status !== 0 ? '' : r.stdout,
+    process.env.CUDA_VISIBLE_DEVICES,
+  );
   if (warning) console.log(warning);
 }
 

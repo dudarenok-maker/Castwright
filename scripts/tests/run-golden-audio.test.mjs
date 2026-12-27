@@ -255,6 +255,33 @@ test('gpuBusyWarningFor stays silent when every GPU is under threshold', () => {
   assert.equal(gpuBusyWarningFor('3\n12\n'), null);
 });
 
+// #6437: a bless pinned with CUDA_VISIBLE_DEVICES must not warn about a card it
+// cannot use. Card 0 idle, card 1 busy.
+test('gpuBusyWarningFor ignores a busy card outside CUDA_VISIBLE_DEVICES', () => {
+  assert.equal(gpuBusyWarningFor('0\n93\n', '0'), null);
+});
+
+test('gpuBusyWarningFor considers every card when CUDA_VISIBLE_DEVICES is unset or empty', () => {
+  assert.match(gpuBusyWarningFor('0\n93\n', undefined), /~93% util/);
+  assert.match(gpuBusyWarningFor('0\n93\n', ''), /~93% util/);
+});
+
+test('gpuBusyWarningFor warns when a card named by CUDA_VISIBLE_DEVICES is busy', () => {
+  assert.match(gpuBusyWarningFor('0\n93\n', '1'), /~93% util/);
+  assert.match(gpuBusyWarningFor('0\n93\n', '1,0'), /~93% util/);
+});
+
+test('gpuBusyWarningFor falls back to all cards on a non-integer CUDA_VISIBLE_DEVICES', () => {
+  for (const value of ['GPU-73e7270e', 'MIG-GPU-73e7270e/1/0', '0,GPU-73e7270e', '-1']) {
+    assert.match(gpuBusyWarningFor('0\n93\n', value), /~93% util/, value);
+  }
+});
+
+test('gpuBusyWarningFor reports CONTENTION_UNKNOWN when no listed card has a readable row', () => {
+  assert.equal(gpuBusyWarningFor('N/A\n93\n', '0'), CONTENTION_UNKNOWN_MESSAGE);
+  assert.equal(gpuBusyWarningFor('0\n93\n', '5'), CONTENTION_UNKNOWN_MESSAGE);
+});
+
 // #2036 review round 2, finding R4: an absent/unparseable probe used to
 // return `null` here — indistinguishable at the console from "checked, GPU
 // idle". On a `--bless` run that permanently re-records thresholds, "I could
