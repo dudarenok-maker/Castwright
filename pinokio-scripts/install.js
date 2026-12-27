@@ -12,6 +12,11 @@
 // pinokio-scripts/env instead of <app>/env (see docs/features/archive/218-pinokio-installer.md).
 const APP_ROOT = '..';
 const CONDA = { path: 'env', python: '3.12' }; // conda env created at <app>/env (relative to APP_ROOT)
+// Pinokio decodes `when` just before the step runs, so it sees the release that
+// resolve-release.js checked out. Both paths are tried: exists() resolves against
+// "the current execution folder", and this script sits one level below the app root.
+const HAS_RETRY_HELPER =
+  "exists('lib/npm-ci-retry.js') || exists('pinokio-scripts/lib/npm-ci-retry.js')";
 
 module.exports = {
   run: [
@@ -53,11 +58,35 @@ module.exports = {
       params: { path: APP_ROOT, conda: CONDA, message: 'node pinokio-scripts/lib/resolve-release.js' },
     },
     // 3. Node deps — --include=dev so Vite (a devDependency) installs for the build.
+    //    The helper retries a brief Windows file lock (#6460). The bare `npm ci`
+    //    fallbacks exist for releases before v1.19.0, which do not ship it.
     {
+      when: `{{${HAS_RETRY_HELPER}}}`,
+      method: 'shell.run',
+      params: {
+        path: APP_ROOT,
+        conda: CONDA,
+        env: { NODE_ENV: '' },
+        message: 'node pinokio-scripts/lib/npm-ci-retry.js',
+      },
+    },
+    {
+      when: `{{!(${HAS_RETRY_HELPER})}}`,
       method: 'shell.run',
       params: { path: APP_ROOT, conda: CONDA, env: { NODE_ENV: '' }, message: 'npm ci --include=dev' },
     },
     {
+      when: `{{${HAS_RETRY_HELPER}}}`,
+      method: 'shell.run',
+      params: {
+        path: APP_ROOT,
+        conda: CONDA,
+        env: { NODE_ENV: '' },
+        message: 'node pinokio-scripts/lib/npm-ci-retry.js --prefix server',
+      },
+    },
+    {
+      when: `{{!(${HAS_RETRY_HELPER})}}`,
       method: 'shell.run',
       params: {
         path: APP_ROOT,

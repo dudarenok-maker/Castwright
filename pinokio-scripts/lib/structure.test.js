@@ -114,3 +114,56 @@ test('install and update fetch the cover fonts after the build, best-effort (#40
     assert.equal(steps[fonts].conda.path, '../env');
   }
 });
+
+// #6460 — both npm ci steps go through the lock-retry helper. install.js keeps a
+// guarded bare `npm ci` because a fresh install runs main's install.js against the
+// latest published release, which may not ship the helper yet.
+const HELPER = 'node pinokio-scripts/lib/npm-ci-retry.js';
+const NPM_CI_PAIRS = [
+  [HELPER, 'npm ci --include=dev'],
+  [`${HELPER} --prefix server`, 'npm --prefix server ci --include=dev'],
+];
+const HELPER_EXISTS =
+  "exists('lib/npm-ci-retry.js') || exists('pinokio-scripts/lib/npm-ci-retry.js')";
+const scriptSteps = (name) => require(path.join(LAUNCHER_DIR, `${name}.js`)).run;
+const bareNpmCi = (step) => /\bnpm\b.*\bci\b/.test(step.params.message) && !step.params.message.startsWith('node ');
+
+test('update.js runs both npm ci steps through the retry helper (#6460)', () => {
+  const steps = scriptSteps('update');
+  for (const [helper] of NPM_CI_PAIRS) {
+    const step = steps.find((s) => s.params.message === helper);
+    assert.ok(step, `update.js: no "${helper}" step`);
+    assert.equal(step.when, undefined);
+    assert.equal(step.params.path, '..');
+    assert.deepEqual(step.params.env, { NODE_ENV: '' });
+  }
+  assert.deepEqual(steps.filter(bareNpmCi).map((s) => s.params.message), [], 'update.js runs a bare npm ci');
+});
+
+test('install.js runs the retry helper when the checked-out release has it (#6460)', () => {
+  const steps = scriptSteps('install');
+  for (const [helper] of NPM_CI_PAIRS) {
+    const step = steps.find((s) => s.params.message === helper);
+    assert.ok(step, `install.js: no "${helper}" step`);
+    assert.equal(step.when, `{{${HELPER_EXISTS}}}`);
+    assert.equal(step.params.path, '..');
+    assert.deepEqual(step.params.env, { NODE_ENV: '' });
+  }
+});
+
+test('install.js falls back to bare npm ci, under the negated condition, next to each helper step (#6460)', () => {
+  const steps = scriptSteps('install');
+  for (const [helper, fallback] of NPM_CI_PAIRS) {
+    const at = steps.findIndex((s) => s.params.message === helper);
+    const step = steps[at + 1];
+    assert.ok(at >= 0 && step, `install.js: no step after "${helper}"`);
+    assert.equal(step.params.message, fallback);
+    assert.equal(step.when, `{{!(${HELPER_EXISTS})}}`);
+    assert.deepEqual(step.params, { ...steps[at].params, message: fallback });
+  }
+  assert.deepEqual(
+    steps.filter(bareNpmCi).map((s) => s.params.message),
+    NPM_CI_PAIRS.map(([, fallback]) => fallback),
+    'install.js has a bare npm ci outside the guarded fallbacks',
+  );
+});
