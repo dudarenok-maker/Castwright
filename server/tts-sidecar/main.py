@@ -86,6 +86,13 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 # `setdefault` so an operator override (server/.env) wins.
 os.environ.setdefault("ONEDNN_PRIMITIVE_CACHE_CAPACITY", "64")
 
+# #6319 -- torch 2.14 on Linux sends some matmuls (torch/_native, e.g.
+# bmm_outer_product) through Triton kernels that compile C at run time, so
+# without a C compiler (our Docker image, many desktops) every Qwen generation
+# fails with "Failed to find C compiler". torch reads this once, at
+# `import torch`; `setdefault` so an operator override wins.
+os.environ.setdefault("TORCH_DISABLE_NATIVE_JIT", "1")
+
 # Exposed as module constants so the logging-format regression test can
 # assert on the intended format directly, instead of fishing the formatter
 # off `logging.getLogger().handlers[0]` — pytest's caplog plugin installs
