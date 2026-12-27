@@ -1305,10 +1305,13 @@ async function isolateForKeep(
   const confirmed = await bookCastConfirmedOrRetry(bookDir);
   if (typeof body.sampleVoiceId !== 'string' || !body.sampleVoiceId.trim() || !isTtsModelKey(body.modelKey)) return undefined;
   const readRow = async () => (await readJson<CastFile>(castJsonPath(bookDir)))?.characters?.find((c) => c.id === characterId);
-  const row = await readRow();
-  if (!row) return undefined;
+  const cast = await readJson<CastFile>(castJsonPath(bookDir));
+  const row = cast?.characters?.find((c) => c.id === characterId);
+  if (!cast || !row) return undefined;
   const staged = body.previewVoiceId;
   const expected = previewVoiceIdFor(qwenStorageKey(row, characterId), bookId, characterId);
+  /* The common case: nothing to move or carry. */
+  if (confirmed && staged === expected && !borrowsVoiceLink(row, cast.characters)) return undefined;
   if (staged !== expected) {
     if (!(await keysAreIsolationCopies(bookDir, staged, row, bookId, characterId))) return undefined;
     /* Review pass 4 (🟠3) -- a retry after an earlier Keep carried the preview and then
