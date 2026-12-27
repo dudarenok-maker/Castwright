@@ -4,6 +4,30 @@ This is the register's change log up to 2026-11-28, moved out of [the register](
 
 From 2026-12-11 each on-box run's discharges are recorded in a section below, newest first; nothing else is logged here. A discharge's full observations stay in the run sheet, the results folder or the issue, and the pull request carries the rest.
 
+## Rows discharged and moved on 2026-12-27 (owner decisions)
+
+Recorded on 2026-12-27 by Claude (Opus 5.5) on the repo owner's instruction. Blocked 11 → 10, group E 16 → 13, owed 62 → 59.
+
+### E1, Pinokio installer on macOS, the Node pin, Windows native Stop and the mid-life upgrade (#822)
+
+Discharged on the owner's confirmation (2026-12-27) that every owed item was carried out by the community: a clean macOS Install and Start, `node --version` in the conda env reporting 24.16 or newer and below 25, Windows native Stop reaping the TTS sidecar, and the two-Update upgrade from a pre-pin release. Plan 218 is now `stable` and archived; #822 was already closed on 2026-12-08.
+
+### BLK105 → E130, the Pinokio `"ffmpeg>=6"` constraint (#1877)
+
+BLK105 was filed as Blocked on "a Pinokio install, which this box does not have", but the owner's box has a working Pinokio install (`C:\pinokio\api\castwright-a18-check`), so it was first moved to group E as E130 and then discharged the same day, the owner directing that the install's current state count as both the install and the update case. Evidence from that install. **Install:** `env\conda-meta\history` shows the 2026-12-24 16:15 install step running `conda install -y -c conda-forge ffmpeg>=6 mkcert nodejs=24`, which solved to conda-forge ffmpeg 9.0.2; `ffmpeg -version` reports 9.0.2. (The 2026-09-08 env creation was a by-hand run that used a bare `ffmpeg` spec, although `install.js` already carried the constraint.) **Update:** Pinokio's log `logs\api\pinokio-scripts\update.js\1798089683362` shows the 16:21 Update, on v1.18.0, running `conda install -y -c conda-forge "ffmpeg>=6" "nodejs>=24.16.0,<25"`, and conda answering "All requested packages already installed." (a no-change solve writes no conda history entry).
+
+### E117, the Windows Node loopback-crash guard's Pinokio and in-app-upgrade bullets (#4443)
+
+The refusal bullet was proven on 2026-12-12 (`onbox-2026-12-12/E117.md`). The remaining bullets (the conda-environment message, two-Update convergence, the held-back in-app upgrade and the by-hand refusal's log folder) were confirmed cleared by the owner on 2026-12-27; no evidence from this box is cited for them. Plan 294 is now `stable` and archived.
+
+### E128, designed covers on real installs (#4013)
+
+Confirmed cleared by the owner on 2026-12-27; no evidence from this box is cited (the box's Pinokio install never ran a font step: its 2026-12-24 Install used the older `install.js` and its Update stopped before that step). Plan 302 is now `stable` and archived.
+
+### Found in passing
+
+The Pinokio Update on 2026-12-24 (16:21) failed at `npm ci --include=dev` with `EBUSY: resource busy or locked, rmdir … node_modules\@humanwhocodes`, leaving the root `node_modules` part-removed; filed as #6460.
+
 ## Rows discharged by the 2026-12-14 on-box sitting
 
 Run 2026-12-14 to 2026-12-15 on `main` @ a0308f05 by Claude (Opus 5.5) for the repo owner, on scratch-workspace copies only. The full notes and evidence are in [`onbox-2026-12-14/`](onbox-2026-12-14/README.md).
@@ -292,7 +316,7 @@ The owner reviewed these 13 entries during the cleanup and ruled each one not wo
 >
 > **Previous change: 2026-11-21 (#1393), 91 → 92.** Row **A134** (since removed from the register) (the generation path keeps only the Qwen tiers a book's unfinished chapters will use: a pure-1.7B run drops a silent 0.6B character's tier, a mixed-tier book unloads neither early, and the missing-artifact co-residency outcome is recorded) added. Group A 54 → 55. `next-id` bumped A134 → A135 in the same change (relative to `main`, whose `next-id` for group A is A134 after #4533 and #4535). Row is owed; not run here.
 >
-> **Previous change: 2026-11-21 (#4443, PR #4535), 90 → 91.** Row **E117** (the Windows Node loopback-crash guard: the refusal on an affected Node, the Pinokio "run Update again" message, two-Update convergence, and the in-app upgrade's held-back card plus `logs/upgrade-restart.log`) added. Group E 17 → 18. `next-id` bumped E117 → E118 in the same change. Row **E1** amended: the Pinokio pin is now `nodejs>=24.16.0,<25` and the expected Node after the second Update is 24.16.0 or newer below 25. Row is owed; not run here.
+> **Previous change: 2026-11-21 (#4443, PR #4535), 90 → 91.** Row **E117** (the Windows Node loopback-crash guard: the refusal on an affected Node, the Pinokio "run Update again" message, two-Update convergence, and the in-app upgrade's held-back card plus `logs/upgrade-restart.log`) added. Group E 17 → 18. `next-id` bumped E117 → E118 in the same change. Row **E1** (since removed from the register) amended: the Pinokio pin is now `nodejs>=24.16.0,<25` and the expected Node after the second Update is 24.16.0 or newer below 25. Row is owed; not run here.
 >
 > **Previous change: 2026-11-21 (#4533), 89 → 90.** Row **A133** (the capacity-denied eviction lever keeps the Qwen models another live voice design or variant mint is using: a Coqui preview denied capacity during a mint leaves the 1.7B, and during a design leaves the 0.6B and VoiceDesign) added. Group A 53 → 54. `next-id` bumped A133 → A134 in the same change. Row is owed; not run here.
 >

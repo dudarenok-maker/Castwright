@@ -329,7 +329,7 @@ last, alone, since it deliberately crashes the sidecar twice.
 > are already DISCHARGED (register.md:1152-1184, pasted command output) —
 > **not re-run here.** Item 2's audible half and item 4 remain STILL OWED. (Since then: item 4 was discharged 2026-09-08, per register A18; only item 2 remains.)
 > **Item 4 (Pinokio `import torchcodec` check) is explicitly batched with row
-> E1 in `onbox-sitting-device-browser.md`, which already owns the Pinokio
+> E1 (discharged 2026-12-27) in `onbox-sitting-device-browser.md`, which already owns the Pinokio
 > box — not run in this sitting.** Only item 2 runs here, on the same
 > static-FFmpeg box confirmed in Preconditions, same Coqui residency as A31.
 

@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 // ES module. This test uses require(), via createRequire, to reproduce
 // Pinokio's actual loading mechanism rather than dynamic import() (which
 // would mask a "genuine ESM under require()" regression). See
-// docs/features/218-pinokio-installer.md.
+// docs/features/archive/218-pinokio-installer.md.
 const require = createRequire(import.meta.url);
 
 test('pinokio.js require()s cleanly and matches Pinokio\'s expected shape', () => {

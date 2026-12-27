@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="272" data-publish-id="3922024b84e7"></div>
+  <div hidden data-published-as="275" data-publish-id="ba99250ef805"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,9 +201,9 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">63</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">59</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
-    <div class="stat"><div class="n blk">11</div><div class="l">Blocked</div></div>
+    <div class="stat"><div class="n blk">10</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
     <div class="stat"><div class="n">6</div><div class="l">Still owed in A1 (of 60)</div></div>
     <div class="stat"><div class="n">06-01</div><div class="l">Oldest debt</div></div>
@@ -218,7 +218,7 @@
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->7<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->16<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->13<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -1065,24 +1065,9 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">16 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">13 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
-    <details class="item">
-      <summary><span class="num">E1</span><span class="iname">ops-16 Pinokio installer</span><span class="risk">macOS untouched</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>The Pinokio installer scripts talk to the real Pinokio runtime, which no automated test reaches. Windows has been exercised on-box since the merge. macOS has had no on-box exercise on any axis.</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li>On a clean macOS machine with Pinokio, run a fresh Install and then Start. Install (conda venv, API spelling) and Start must both complete end to end.</li>
-          <li>On a machine with Pinokio, after a fresh Install, run <code>node --version</code> from a <code>shell.run</code> step (or the Pinokio terminal with the conda env active). It must report 24.16.0 or newer and below 25, not Pinokio&#39;s bundled Node. Conda envs prepend to PATH, so the pinned Node should shadow the bundled one, but that is unverified. Then confirm Install &#8594; Start still completes end to end on that machine (the pin adds a package to the conda env; a bad channel or solve would surface here, not in any local test).</li>
-          <li>On Windows, confirm the native Stop action actually reaps the TTS sidecar.</li>
-          <li>Mid-life upgrade: take an install from a pre-pin release and Update once. The old <code>update.js</code> runs, so reporting the bundled Node version after this first Update is the correct, expected result, not a defect. Update a second time: <code>node --version</code> must now report 24.16.0 or newer and below 25, and <code>node_modules</code> must still work across the Node major swap.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> PR #821 merged 2026-06-15. Windows on-box testing since then found and fixed real Pinokio-runtime bugs (#1458, #1484, #1508, #1528 closed 2026-07-08 to 2026-07-11; #1513 fixed the <code>server/.env</code> load path). The Node pin itself is pinned by <code>pinokio-scripts/lib/node-pin.test.js</code>.</p>
-        <p class="src">A clean macOS machine with Pinokio, plus a short Windows follow-up &#183; 20&#8211;40 min for the macOS install alone &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/822">#822</a> (open), PR <a href="https://github.com/dudarenok-maker/Castwright/pull/821">#821</a>, escalated by <a href="https://github.com/dudarenok-maker/Castwright/issues/1859">#1859</a> &#183; criteria in <code>docs/features/218-pinokio-installer.md</code>, &#8220;On-box manual acceptance (Windows + macOS)&#8221;, open-verification items 1 (native Stop), 2 (Node pin), 3 and 4 (venv from conda, API spelling)</p>
-      </div>
-    </details>
     <details class="item">
       <summary><span class="num">E3</span><span class="iname">Pair from castwright.local (plan 256)</span><span class="risk low">Same session as E2</span><span class="chev">›</span></summary>
       <div class="body">
@@ -1135,21 +1120,6 @@
         <p><strong>Setup:</strong> No GPU; a real workspace (a copied book folder is enough), a running server and, for most bullets, a browser. A decision is owed from the owner: on 2026-11-26 and again on 2026-12-11 (<code>onbox-2026-12-11/E116/unreadable-no-repair-observation.txt</code>), while the gate file was unreadable, <code>repairEpoch</code> was <code>null</code> and a DELETE with no epoch on the repaired book was not refused (204, folder removed). The row does not say the gate must hold then, so this was recorded as an observation, not a failure.</p>
         <p><strong>Criteria:</strong> The bullets above; plan [<code>288-book-op-lock.md</code>](../features/288-book-op-lock.md), &quot;Repair of existing duplicate bookIds (#3713)&quot;. Issue <a href="https://github.com/dudarenok-maker/Castwright/issues/3713">#3713</a>.</p>
         <p class="src"><a href="https://github.com/dudarenok-maker/Castwright/pull/4004">PR #4004</a> &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/3713">#3713</a></p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">E117</span><span class="iname">Windows Node loopback-crash guard: the refusal, the Pinokio "run Update again" message, two-Update convergence and <code>logs/node-refused.log</code></span><span class="risk">a Windows box; no GPU needed</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>The automated tests pin the range list, the message text and the log write against injected versions and paths. They cannot start a real affected Node, see Pinokio's conda environment shadow PATH, or see the in-app upgrade's hidden restart. Plan 294 holds the affected-release table. The Pinokio pin itself is E1's job; this row is the refusal. (<a href="https://github.com/dudarenok-maker/Castwright/issues/4443">#4443</a>, PR <a href="https://github.com/dudarenok-maker/Castwright/pull/4535">#4535</a>)</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-        <li><strong>The conda-environment message.</strong> On a Pinokio install whose conda env holds an affected Node, press Start. The message says the Node comes from Pinokio&#39;s environment and tells you to run Update in Pinokio again. It does not point at nodejs.org.</li>
-        <li><strong>Two-Update convergence.</strong> From a pre-pin release on an affected conda Node, run Update once and then Start: expect the refusal above (the first Update runs the old <code>update.js</code>; see E1). Run Update a second time: <code>node --version</code> in a Pinokio shell reports 24.16.0 or newer below 25, and Start now works. Record the Node version after each Update.</li>
-        <li><strong>A held-back in-app upgrade.</strong> From an install on an affected Node, use &quot;Upgrade &amp; restart&quot; in the app to move to a release carrying the guard. The app must come back on the previous release rather than staying on the &quot;app is restarting&quot; page: <code>.current-version</code> names the previous release again, and the upgrade card shows &quot;Upgrade to vX was held back and you are still running vY&quot; with the Node to install. The reason is shown only in the browser tab left on the &quot;app is restarting&quot; screen, so keep the upgrading tab open and read it there; a reloaded or new tab shows only the previous version. No <code>node-refused.log</code> is expected on this path. Then install Node v24.16.0 or newer and upgrade again: it switches and starts the new release. With a further release available while the held-back one is still on disk, press Upgrade again on the same Node: it must roll back to the original release, never to the held-back one.</li>
-        <li><strong>Where a by-hand refusal is logged: re-run on the next on-box sitting.</strong> On 2026-12-12 a by-hand <code>npm run start:prod</code> inside <code>releases\v1.16.0</code>, with <code>APP_LOG_DIR</code> unset, wrote <code>node-refused.log</code> to the release folder&#39;s own <code>logs</code>, not the install root&#39;s, because the guard&#39;s default was the folder it ran from. <a href="https://github.com/dudarenok-maker/Castwright/issues/5784">#5784</a> was decided as option (a), the row is right and the code is fixed (PR #5832): <code>defaultLogDir</code> in <code>scripts/lib/node-runtime-guard.mjs</code> now resolves the install root. Expected: the same by-hand run writes <code>&lt;install&gt;\logs\node-refused.log</code> and nothing in the release folder. Re-run it with <code>&lt;install&gt;\logs</code> present and absent.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> On 2026-12-12 (<code>main</code> @ d6e0dd2f and a real v1.16.0 install, Node v24.15.0 portable, sha256 checked against nodejs.org), the refusal bullet passed: <code>npm run start:prod</code> exited 1 with <code>Castwright can&#39;t start on Node v24.15.0 on Windows: that Node release has a known networking crash (libuv#5106). Install Node v24.16.0 or newer from https://nodejs.org and start Castwright again.</code>, and under <code>npm start</code> the server&#39;s own guard wrote the same message to <code>logs\server.err.log</code>. Neither exited 0xC0000409. On Node v24.22.3 both started as before. On the install, <code>node &lt;install&gt;\launch.mjs</code> on the affected Node wrote <code>&lt;install&gt;\logs\node-refused.log</code> (one timestamped line), with <code>logs\</code> present and with it absent, and so did <code>APP_LOG_DIR=&lt;install&gt;\logs</code>. Evidence: <code>onbox-2026-12-12/E117.md</code>. Found in passing: <code>npm start</code> waits on hard-coded ports, so in a port-slot worktree it always ends <code>[FAIL]</code> (<a href="https://github.com/dudarenok-maker/Castwright/issues/5785">#5785</a>).</p>
-        <p><strong>Setup:</strong> A Windows box with an affected Node (and, for the second and third bullets, Pinokio with a pre-pin install); no GPU.</p>
       </div>
     </details>
     <details class="item">
@@ -1275,23 +1245,6 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">E128</span><span class="iname">Designed covers render on real installs, with the CJK fonts fetched by the server</span><span class="risk">a Windows machine or VM with network and a non-ASCII versioned install path, and a Pinokio install; no GPU needed</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>CI proves layout and rendering on ubuntu, macOS and Windows from committed font subsets, and downloads nothing. It does not show the real font download into a versioned install, a non-ASCII install path, the server&#39;s memory use, or a Pinokio install. (<a href="https://github.com/dudarenok-maker/Castwright/issues/4013">#4013</a>)</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-        <li><strong>Upgrade.</strong> After an in-app upgrade into this release, on a versioned install whose path contains non-ASCII characters (for example a user profile folder named <code>Тест</code>), <code>&lt;install&gt;/models/fonts/</code> holds the four Noto files within a few minutes of the first start, and their sha256s match <code>cjk-manifest.json</code>.</li>
-        <li><strong>Three scripts.</strong> Importing <code>server/src/__fixtures__/the-coalfall-commission.zh.md</code> with cover search finding nothing shows a designed cover in Chinese type on the details screen; a <code>ja</code> import shows one in Japanese type; an English book&#39;s designed cover renders on the same install.</li>
-        <li><strong>Fonts missing.</strong> With the fonts directory emptied and the network blocked, start the server and import the <code>zh</code> fixture: the tile says the Chinese cover fonts are still downloading. Unblock the network and press <code>Try again</code> after the 5-minute window: the Chinese designed cover appears without a restart.</li>
-        <li><strong>Memory.</strong> After rendering <code>en</code>, <code>zh</code> and <code>ja</code> covers, the server&#39;s resident memory is within 200 MB of what it was before the first render (Task Manager or <code>Get-Process</code>).</li>
-        <li><strong>Pinokio.</strong> A Pinokio install and a Pinokio update both run the font step; with the network blocked, both still complete.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> Not yet run.</p>
-        <p><strong>Setup:</strong> A Windows machine or VM with network, a versioned install at a non-ASCII path, and a Pinokio install on any box; no GPU.</p>
-        <p><strong>Criteria:</strong> The bullets above; plan 302, section &quot;On-box acceptance&quot;; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/4013">#4013</a>.</p>
-      </div>
-    </details>
-    <details class="item">
       <summary><span class="num">E129</span><span class="iname">The published Docker image runs on a native Linux host with an NVIDIA GPU</span><span class="risk">a native Linux host with an NVIDIA GPU, Docker Engine 28+, Docker Compose 2.24.4+ and the NVIDIA Container Toolkit; a phone</span><span class="chev">›</span></summary>
       <div class="body">
         <p>The plan&#39;s checks ran on Docker Desktop on Windows, which reaches the GPU another way. They do not show what a native Linux host gives the app&#39;s user, the published image, or a phone on the LAN file. The image holds no voice engine runtime, ffmpeg, voice or analysis model: the setup wizard downloads them. (<a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>)</p>
@@ -1310,7 +1263,6 @@
         <p><strong>Criteria:</strong> The bullets above; plan 307, section &quot;Task 14 - Acceptance register&quot;; plan 306, section &quot;Task 9 - Acceptance register&quot;; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>.</p>
       </div>
     </details>
-
   </section>
 
   <!-- G -->
@@ -1352,7 +1304,7 @@
 
   <section class="group is-blocked" id="blocked">
     <header>
-      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">11 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">10 rows</span></h3>
     </header>
     <details class="item">
       <summary><span class="num">BLK101</span><span class="iname">AMD GPU support Phase 2</span><span class="risk">Dormant, not broken</span><span class="chev">›</span></summary>
@@ -1389,19 +1341,6 @@
         </ul>
         <p><b>Why this box cannot reach it.</b> No Docker, no WSL, no container runtime, and the only other <code>ffmpeg.exe</code> present is the same <code>8.1.1-full_build-www.gyan.dev</code> binary already on PATH. A portable ffmpeg prepended to PATH for one command was rejected by the owner (2026-08-21): the row means a different environment, not a different binary on the same one.</p>
         <p class="src"><a href="https://github.com/dudarenok-maker/Castwright/issues/1880">#1880</a> · plan 272</p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">BLK105</span><span class="iname">ops-35 ffmpeg floor — below-floor + Re-check walkthrough</span><span class="risk">Pinokio install and update owed</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>The ffmpeg floor has been run against a real old ffmpeg on Windows; the Pinokio constraint has not been run on a real conda env.</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li>The Pinokio <code>"ffmpeg&gt;=6"</code> constraint holds on a real conda env, on install and on update.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> On 2026-11-29, with a portable ffmpeg 4.4.1 first on PATH for the test and server shells, the preflight exited 1 with the Windows upgrade command, the wizard showed the amber card with readiness <code>ready: true</code> / ffmpeg <code>warn</code>, the Admin row and dot stayed amber, and Re-check turned the wizard green without a server restart (an in-place <code>ffmpeg.exe</code> swap; the dot and row followed on their own 30 s poll) (<code>onbox-batch-3-results/BLK105/</code>).</p>
-        <p><strong>Setup:</strong> Blocked on a Pinokio install, which this box does not have.</p>
-        <p class="src"><a href="https://github.com/dudarenok-maker/Castwright/issues/1877">#1877</a> · plan 269</p>
       </div>
     </details>
     <details class="item">
