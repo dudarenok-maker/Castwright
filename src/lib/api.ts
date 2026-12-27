@@ -629,6 +629,8 @@ export interface PromoteQwenVoiceArgs {
 export interface PromoteQwenVoiceResponse {
   /** The committed (stable) voiceId. */
   voiceId: string;
+  /** #6429 — the voices of the book's rows: Keep may have moved other rows. */
+  castVoices?: CastVoice[];
   /** URL of the audition cached under the committed id. */
   url: string;
   /** srv-43 — immutable per-voice identity returned by the promote route.
@@ -2583,8 +2585,8 @@ async function realPromoteQwenVoice(
   }
   /* srv-43: voiceUuid is now in the promote response so the drawer can
      stamp the in-memory voice and /sample resolves the uuid-keyed cache. */
-  const data = (await res.json()) as { voiceId?: string; url?: string; voiceUuid?: string };
-  return { voiceId: data.voiceId ?? '', url: data.url ?? '', voiceUuid: data.voiceUuid };
+  const data = (await res.json()) as { voiceId?: string; url?: string; voiceUuid?: string; castVoices?: CastVoice[] };
+  return { voiceId: data.voiceId ?? '', url: data.url ?? '', voiceUuid: data.voiceUuid, castVoices: data.castVoices };
 }
 
 async function realDiscardQwenPreview(
@@ -7229,7 +7231,7 @@ export interface CastDesignCallbacks {
   onHeartbeat?: (e: { characterId: string }) => void;
   /** A character was designed + persisted; `voiceId` is the bespoke qwen name.
       srv-43: `voiceUuid` is present when the single-design SSE path emits it. */
-  onCharacterDesigned?: (e: { characterId: string; voiceId: string; voiceUuid?: string; separated?: boolean }) => void;
+  onCharacterDesigned?: (e: { characterId: string; voiceId: string; voiceUuid?: string; separated?: boolean; castVoices?: CastVoice[] }) => void;
   /** fe-32 — a designed emotion VARIANT was persisted (bulk job). */
   onVariantDesigned?: (e: { characterId: string; emotion: Emotion; voiceId: string; viaFallback?: boolean; fallbackReason?: 'not-installed' | 'corrupt'; castVoices?: CastVoice[] }) => void;
   /** A character was skipped (already had a Qwen voice when its turn came). */
@@ -7389,6 +7391,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
             voiceId: e.voiceId,
             voiceUuid: e.voiceUuid,
             separated: e.separated,
+            ...(e.castVoices ? { castVoices: e.castVoices } : {}),
           });
         break;
       case 'preview_ready':
@@ -7421,7 +7424,11 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
         break;
       case 'character_designed':
         if (typeof e.characterId === 'string' && typeof e.voiceId === 'string')
-          cb.onCharacterDesigned?.({ characterId: e.characterId, voiceId: e.voiceId });
+          cb.onCharacterDesigned?.({
+            characterId: e.characterId,
+            voiceId: e.voiceId,
+            ...(e.castVoices ? { castVoices: e.castVoices } : {}),
+          });
         break;
       case 'variant_designed':
         if (
