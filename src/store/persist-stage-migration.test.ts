@@ -3,30 +3,36 @@
    apart). Restoring it through the real store must read it that way once. */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { uiActions } from './ui-slice';
 
 afterEach(() => {
   localStorage.clear();
   vi.resetModules();
 });
 
+const base = { kind: 'ready', bookId: 'b1', view: 'manuscript', openProfileId: null } as const;
+
+/* A fresh copy of the app's store, as after a page load. */
+async function boot() {
+  vi.resetModules();
+  const app = await import('./index');
+  await vi.waitFor(() => expect(app.persistor.getState().bootstrapped).toBe(true));
+  return app;
+}
+
 async function restore(version: number, saved: Record<string, unknown>) {
-  const stage = { kind: 'ready', bookId: 'b1', view: 'manuscript', openProfileId: null, ...saved };
   localStorage.setItem(
     'persist:ui',
     JSON.stringify({
-      stage: JSON.stringify(stage),
+      stage: JSON.stringify({ ...base, ...saved }),
       _persist: JSON.stringify({ version, rehydrated: true }),
     }),
   );
-  vi.resetModules();
-  const { store, persistor } = await import('./index');
-  await vi.waitFor(() => expect(persistor.getState().bootstrapped).toBe(true));
+  const { store, persistor } = await boot();
   /* Drain this store's own write, so it cannot land on the next case's blob. */
   await persistor.flush();
   return store.getState().ui.stage;
 }
-
-const base = { kind: 'ready', bookId: 'b1', view: 'manuscript', openProfileId: null };
 
 describe('restoring a saved ready stage (#6488)', () => {
   it.each([
@@ -39,6 +45,11 @@ describe('restoring a saved ready stage (#6488)', () => {
   });
 
   it('keeps a chapter 3 saved by this version', async () => {
-    expect(await restore(4, { currentChapterId: 3 })).toEqual({ ...base, currentChapterId: 3 });
+    const first = await boot();
+    first.store.dispatch(uiActions.hydrateFromUrl({ ...base, currentChapterId: 3 }));
+    await first.persistor.flush();
+    const { store, persistor } = await boot();
+    await persistor.flush();
+    expect(store.getState().ui.stage).toEqual({ ...base, currentChapterId: 3 });
   });
 });

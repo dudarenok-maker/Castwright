@@ -78,8 +78,8 @@ test.describe('Task 4 / fs-15 — finishing last chapter auto-clears Continue-li
 
     /* 3. Navigate to Solway Bay's listen view, landing on chapter 18 ("Light
           Returning") — the final chapter (18 of 18, all chapters state=done).
-          The URL grammar for a non-default chapter is ?chapter=18.
-          See src/lib/router.ts stageToHash — the default chapter is 3. */
+          The URL names a chapter with ?chapter=18.
+          See src/lib/router.ts stageToHash. */
     await page.goto('/#/books/sb/listen?chapter=18');
     await waitForListenViewReady(page, /Solway Bay/i);
 
