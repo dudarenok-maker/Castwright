@@ -50,6 +50,7 @@ import { queueActions, type QueueState } from './queue-slice';
 import { completeQueueEntry, setQueuePaused, startQueueEntry } from './queue-thunks';
 import { selectAnalysisRunningForBook } from './analysis-substage-selectors';
 import { notificationsActions } from './notifications-slice';
+import { savedTitleOf } from './persistence-middleware';
 import { uiActions, type UiState } from './ui-slice';
 import type { AppDispatch, RootState } from './index';
 import type { StreamRunner } from './generation-stream-runner';
@@ -223,13 +224,15 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
                    streak so a Resume doesn't immediately re-trip on the same
                    already-counted failures. */
                 failureStreakByBook.delete(bookId);
+                const title =
+                  savedTitleOf(storeApi.getState() as unknown as RootState, bookId) ?? bookId;
                 void dispatch(setQueuePaused(true)).catch(() => {
                   /* Best-effort — the toast still surfaces the problem. */
                 });
                 dispatch(
                   notificationsActions.pushToast({
                     kind: 'error',
-                    message: `Paused the queue — book "${bookId}" failed ${CONSECUTIVE_FAILURE_THRESHOLD} times in a row: ${failure.reason}`,
+                    message: `Paused the queue — book "${title}" failed ${CONSECUTIVE_FAILURE_THRESHOLD} times in a row: ${failure.reason}`,
                     dedupeKey: `queue-failure-breaker:${bookId}`,
                   }),
                 );

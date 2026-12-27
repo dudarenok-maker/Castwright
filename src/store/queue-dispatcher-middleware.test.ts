@@ -18,10 +18,11 @@ import { revisionsSlice } from './revisions-slice';
 import { uiSlice } from './ui-slice';
 import { accountSlice } from './account-slice';
 import { notificationsSlice } from './notifications-slice';
+import { librarySlice, libraryActions } from './library-slice';
 import { queueDispatcherMiddleware } from './queue-dispatcher-middleware';
 import { createStreamRunner, type StreamRunner } from './generation-stream-runner';
 import { setLanguageGuardHandler } from '../lib/language-guard-bus';
-import type { GenerationTick } from '../lib/types';
+import type { GenerationTick, LibraryBook } from '../lib/types';
 
 const streamGenerationMock = vi.fn();
 const cancelStreamMock = vi.fn();
@@ -128,6 +129,7 @@ function makeStore(generationWorkers = 1, extraMiddleware: Middleware[] = []) {
       revisions: revisionsSlice.reducer,
       account: accountSlice.reducer,
       notifications: notificationsSlice.reducer,
+      library: librarySlice.reducer,
     },
     preloadedState: {
       account: { ...accountSlice.getInitialState(), generationWorkers },
@@ -708,8 +710,34 @@ describe('queue-dispatcher-middleware (queue-sole concurrency)', () => {
       );
       expect(tripped).toBeDefined();
       expect(tripped!.kind).toBe('error');
-      expect(tripped!.message).toContain('book-A');
+      /* #6424 -- no title known for this book, so the id is the fallback. */
+      expect(tripped!.message).toContain('book "book-A" failed');
       expect(tripped!.message).toContain('sidecar 500');
+    });
+
+    it('#6424: the breaker toast names the book by its title, not its id', async () => {
+      const store = makeStore(1);
+      const bookId = 'castwright__standalones__the-coalfall-commission';
+      store.dispatch(
+        libraryActions.addBook({ bookId, title: 'The Coalfall Commission' } as LibraryBook),
+      );
+      seed(store, [entry({ id: 'a3', bookId, chapterId: 3 })]);
+      await flushMicro();
+
+      for (let i = 0; i < 3; i++) {
+        failStream(bookId, 3, 'sidecar 500');
+        await flushMicro();
+        if (i < 2) {
+          requeue(store, 'a3');
+          await flushMicro();
+        }
+      }
+
+      const tripped = toasts(store).find((t) =>
+        t.dedupeKey?.startsWith('queue-failure-breaker'),
+      );
+      expect(tripped!.message).toContain('book "The Coalfall Commission" failed');
+      expect(tripped!.message).not.toContain(bookId);
     });
 
     it('#1263: voice-not-designed failures never trip the breaker, even 3 identical in a row', async () => {

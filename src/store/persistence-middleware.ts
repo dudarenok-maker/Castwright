@@ -317,7 +317,7 @@ const PERSIST_RULES: Record<
    unsaved (`saved` already carries the new, unsaved title then); `saved` is only
    seeded by a full read, so a fresh book on analysing/confirm falls back to its
    library entry. */
-function savedTitleOf(s: PersistableRootState, bookId: string): string | undefined {
+export function savedTitleOf(s: PersistableRootState, bookId: string): string | undefined {
   return (
     s.bookMeta?.lastCommitted?.[bookId]?.saved?.title ??
     s.bookMeta?.saved?.[bookId]?.title ??
