@@ -432,7 +432,79 @@ describe('the question', () => {
   const askWith = (needs: string[], extra: Record<string, unknown>, books = [other('b2', 'Two')]) =>
     Object.assign(ask(needs, books), extra);
 
-  it('sends the list digest back with "all", and not with "only this book"', async () => {
+  /* What the server says of the PICKED row: the other books' needs are not its own. */
+  const pickedRow = (extra: Record<string, unknown> = {}) => ({
+    hasVoice: false,
+    switchEngine: false,
+    overrideTtsVoices: {},
+    ...extra,
+  });
+
+  it('says nothing about a voice or a switch the picked character does not need', async () => {
+    assignLibraryVoice.mockRejectedValueOnce(
+      askWith(['replace', 'switch_engine', 'series'], { picked: pickedRow() }),
+    );
+    open();
+    const question = await toQuestion();
+    expect(question).not.toHaveTextContent('already has');
+    expect(question).not.toHaveTextContent('switch Bob to Qwen');
+  });
+
+  it("names the picked character's voice as the server read it", async () => {
+    const gran = { qwen: { libraryUuid: 'lib-gran', provenance: 'cloned' } };
+    assignLibraryVoice.mockRejectedValueOnce(
+      askWith(['replace'], { picked: pickedRow({ hasVoice: true, overrideTtsVoices: gran }) }, []),
+    );
+    open();
+    expect(await toQuestion()).toHaveTextContent('Bob already has the cloned voice “Gran”');
+  });
+
+  it.each([['book'], ['none']])(
+    'sends the list digest back with an answer for "%s", and does not turn it into "all"',
+    async (which) => {
+      const needs = which === 'book' ? ['series'] : ['replace'];
+      assignLibraryVoice
+        .mockRejectedValueOnce(askWith(needs, { seriesDigest: 'd1' }))
+        .mockRejectedValueOnce(askWith(['replace'], { seriesDigest: 'd2', listChanged: true }));
+      open();
+      await toQuestion();
+      if (which === 'book') fireEvent.click(screen.getByTestId('assign-series-book'));
+      fireEvent.click(confirmButton());
+      await screen.findByTestId('assign-list-changed');
+      expect(sentConfirm(1)).toEqual(
+        which === 'book' ? { series: 'book', seriesDigest: 'd1' } : { replace: true, seriesDigest: 'd1' },
+      );
+      fireEvent.click(confirmButton());
+      await screen.findByTestId('assign-done');
+      expect(sentConfirm(2)).toEqual({ replace: true, seriesDigest: 'd2' });
+    },
+  );
+
+  it('says that it is assigning while the write runs', async () => {
+    let finish: (v: unknown) => void = () => {};
+    assignLibraryVoice
+      .mockRejectedValueOnce(ask(['replace']))
+      .mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    open();
+    await toQuestion();
+    fireEvent.click(confirmButton());
+    await waitFor(() => expect(confirmButton()).toHaveAccessibleName('Assigning…'));
+    await act(async () => finish(done));
+  });
+
+  it('says so on the character row too, when there is nothing to ask', async () => {
+    let finish: (v: unknown) => void = () => {};
+    assignLibraryVoice.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    open();
+    await pickBook();
+    await pickCharacter();
+    await waitFor(() =>
+      expect(screen.getByTestId('assign-character-bob')).toHaveTextContent('Assigning…'),
+    );
+    await act(async () => finish(done));
+  });
+
+  it('sends the list digest back with "all"', async () => {
     assignLibraryVoice.mockRejectedValueOnce(askWith(['series'], { seriesDigest: 'd1' }));
     open();
     await toQuestion();

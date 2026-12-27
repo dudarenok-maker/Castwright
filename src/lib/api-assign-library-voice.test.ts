@@ -146,6 +146,7 @@ describe('api.assignLibraryVoice — wire contract', () => {
             code: 'confirm_needed',
             seriesDigest: 'd2',
             listChanged: true,
+            picked: { hasVoice: true, switchEngine: false },
           }),
           { status: 409 },
         ),
@@ -154,6 +155,10 @@ describe('api.assignLibraryVoice — wire contract', () => {
 
     await expect(
       api.assignLibraryVoice('lib-1', { bookId: 'book-1', characterId: 'char-1' }),
-    ).rejects.toMatchObject({ seriesDigest: 'd2', listChanged: true });
+    ).rejects.toMatchObject({
+      seriesDigest: 'd2',
+      listChanged: true,
+      picked: { hasVoice: true, switchEngine: false },
+    });
   });
 });

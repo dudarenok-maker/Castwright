@@ -11099,7 +11099,7 @@ async function realAssignLibraryVoice(
      handling above. */
   if (res.status === 409) {
     const err = (await res.json().catch(() => ({}))) as Partial<AssignLibraryVoiceRefusal>;
-    const { code, needs, engine, seriesBooks, seriesDigest, listChanged } = err;
+    const { code, needs, engine, seriesBooks, seriesDigest, listChanged, picked } = err;
     throw Object.assign(new Error(err.error || 'Voice library assign failed.'), {
       code,
       needs,
@@ -11107,6 +11107,7 @@ async function realAssignLibraryVoice(
       seriesBooks,
       seriesDigest,
       listChanged,
+      picked,
     });
   }
   if (!res.ok)
@@ -11717,14 +11718,15 @@ function _mockAssignConfirmed(
 
   const all = confirm.series === 'all';
   const rewritten = all ? series.filter((s) => s.found.state === 'differs') : [];
-  const seriesDigest = JSON.stringify([
-    row.overrideTtsVoices,
+  /* As the route's digest: the picked row's voices, then the list (JSON has no line break). */
+  const pickedPart = JSON.stringify(row.overrideTtsVoices ?? null);
+  const seriesDigest = `${pickedPart}\n${JSON.stringify(
     series.map((s) => [s.found, s.rows.map((c) => c.overrideTtsVoices)]),
-  ]);
-  const listChanged =
-    confirm.seriesDigest !== undefined && confirm.seriesDigest !== seriesDigest;
-  const stale =
-    all && (listChanged || (confirm.seriesDigest === undefined && series.length > 0));
+  )}`;
+  const sent = confirm.seriesDigest;
+  const rowChanged = sent !== undefined && sent.split('\n')[0] !== pickedPart;
+  const listChanged = rowChanged || (all && sent !== undefined && sent !== seriesDigest);
+  const stale = listChanged || (all && sent === undefined && series.length > 0);
   const answered: AssignLibraryVoiceConfirm = stale ? {} : confirm;
   const needs: NonNullable<AssignLibraryVoiceRefusal['needs']> = [];
   const hasVoice = replaces(row) !== null;
@@ -11738,8 +11740,9 @@ function _mockAssignConfirmed(
     needs.push('series');
   }
   if (stale || needs.length > 0) {
-    const message =
-      all && listChanged
+    const message = rowChanged
+      ? `"${row.name}" changed voice while you were choosing, so nothing was assigned yet. Check it again.`
+      : listChanged
         ? 'The books changed while you were choosing, so nothing was assigned yet. Check the list again.'
         : 'Confirm this assignment before it is made.';
     throw Object.assign(new Error(message), {
@@ -11748,7 +11751,12 @@ function _mockAssignConfirmed(
       engine: routedFor(row),
       seriesBooks: series.map((s) => s.found),
       seriesDigest,
-      ...(all && listChanged ? { listChanged: true } : {}),
+      picked: {
+        hasVoice,
+        switchEngine: needsSwitch(row),
+        overrideTtsVoices: row.overrideTtsVoices ?? {},
+      },
+      ...(listChanged ? { listChanged: true } : {}),
     });
   }
 

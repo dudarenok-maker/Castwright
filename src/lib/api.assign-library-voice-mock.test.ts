@@ -114,6 +114,23 @@ describe('mockAssignLibraryVoice with confirm', () => {
     expect(await read('sb')).toEqual(zed());
   });
 
+  it('says what the picked row holds, and asks "book" again when it took another voice', async () => {
+    const answer = { replace: true, switchEngine: true, series: 'book' } as const;
+    const asked = (await assign({}).catch((e: unknown) => e)) as { seriesDigest: string; picked: unknown };
+    expect(asked.picked).toEqual({
+      hasVoice: true,
+      switchEngine: true,
+      overrideTtsVoices: zed().overrideTtsVoices,
+    });
+    const later = zed({ overrideTtsVoices: { qwen: { name: 'qwen-later' } } });
+    await seed('sb', later);
+    await expect(assign({ ...answer, seriesDigest: asked.seriesDigest })).rejects.toMatchObject({
+      listChanged: true,
+      message: expect.stringContaining('changed voice while you were choosing'),
+    });
+    expect(await read('sb')).toEqual(later);
+  });
+
   it('keeps a later book apart by the new uuid alone, without a mark on it', async () => {
     /* 'sb' is first in the series and 'ns' second, so 'ns' is later. */
     await assign({ replace: true, switchEngine: true, series: 'book' });

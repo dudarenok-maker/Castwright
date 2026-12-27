@@ -148,6 +148,7 @@ describe('assignLibraryVoiceFlow', () => {
         needs: ['replace', 'series'],
         engine: 'kokoro',
         seriesBooks,
+        picked: { hasVoice: true, switchEngine: false },
       }),
     );
     const store = makeStore();
@@ -157,6 +158,7 @@ describe('assignLibraryVoiceFlow', () => {
       needs: ['replace', 'series'],
       engine: 'kokoro',
       seriesBooks,
+      picked: { hasVoice: true, switchEngine: false },
     });
     expect(row(store)).toEqual(before);
     expect(listVoiceLibrary).not.toHaveBeenCalled();
@@ -289,6 +291,24 @@ describe('assignLibraryVoiceFlow', () => {
       expect(row(store)).toEqual(before);
       expect(log).toHaveBeenCalled();
       log.mockRestore();
+    });
+
+    it('calls only the row whose voice changed stale, not one that already had it', async () => {
+      assignLibraryVoice.mockResolvedValue(allAnswer);
+      const store = makeStore('b2', 'robert');
+      /* 'x' already played this voice: the write gave it the shared ids only. */
+      const same = { ...after, id: 'x', name: 'Bobby', voiceUuid: 'u_old' };
+      store.dispatch(castActions.setCharacters([{ ...before, id: 'robert' }, same]));
+      getBookState.mockResolvedValue({
+        cast: { characters: [theirs, { ...same, voiceUuid: after.voiceUuid }] },
+      });
+      await run(store, { series: 'all' });
+      expect(store.getState().cast.characters[1].voiceUuid).toBe(after.voiceUuid);
+      expect(store.getState().ui.staleAudio).toEqual({
+        characterId: 'robert',
+        characterName: 'Robert',
+        chapterIds: [1],
+      });
     });
 
     it('mirrors a book that already had the voice without calling its audio stale', async () => {

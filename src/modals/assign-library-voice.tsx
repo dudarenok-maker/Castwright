@@ -30,8 +30,10 @@ interface Question {
   seriesBooks: SeriesBook[];
   /** What earlier questions already answered. */
   answered: AssignLibraryVoiceConfirm;
-  /** Names this list: an "All books" answer sends it back. */
+  /** Names what was asked: every answer sends it back. */
   seriesDigest?: string;
+  /** The picked row as the server read it for this question. */
+  picked?: AssignLibraryVoiceRefusal['picked'];
   /** Set when the last answer was for a list that is out of date. */
   notice?: string;
 }
@@ -65,7 +67,11 @@ function listOf(words: string[]): string {
 }
 
 /** The voice a row holds that is not this one, in a listener's words. */
-function heldVoice(row: Character, uuid: string, voices: VoiceLibraryEntry[]): string | null {
+function heldVoice(
+  row: Pick<Character, 'overrideTtsVoices'>,
+  uuid: string,
+  voices: VoiceLibraryEntry[],
+): string | null {
   const { qwen, coqui } = row.overrideTtsVoices ?? {};
   /* Only a My voice in the Coqui slot counts as one the route would replace. */
   const slots = [qwen, coqui?.libraryUuid ? coqui : undefined];
@@ -224,12 +230,14 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
     setChoice(null);
     const needs = outcome.needs ?? [];
     /* A list that changed is answered again from the start. */
-    const again: AssignLibraryVoiceConfirm = needs.includes('series') ? {} : { series: 'all' };
+    const again: AssignLibraryVoiceConfirm =
+      needs.includes('series') || confirm.series !== 'all' ? {} : { series: 'all' };
     setQuestion({
       needs,
       seriesBooks: outcome.seriesBooks ?? [],
       answered: outcome.listChanged ? again : confirm,
       seriesDigest: outcome.seriesDigest,
+      picked: outcome.picked,
       notice: outcome.listChanged ? outcome.message : undefined,
     });
   }
@@ -249,7 +257,7 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
     if (question.needs.includes('switch_engine') || rewritten.some((b) => b.switchEngine)) {
       next.switchEngine = true;
     }
-    if (next.series === 'all') next.seriesDigest = question.seriesDigest;
+    if (question.seriesDigest) next.seriesDigest = question.seriesDigest;
     void assign(row, next);
   }
 
@@ -276,7 +284,7 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
         choice={choice}
         onChoice={setChoice}
         effective={effective}
-        held={heldVoice(row, entry.voiceUuid, voices)}
+        held={heldVoice(question.picked ?? row, entry.voiceUuid, voices)}
         cloneNames={cloneNames}
       />
     );
@@ -315,7 +323,12 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
               >
                 <span className="font-semibold truncate">{c.name}</span>
                 {uses && <span className="text-[11px] shrink-0">Already uses this voice</span>}
-                {busy && row?.id === c.id && <IconSpinner className="w-4 h-4 shrink-0" />}
+                {busy && row?.id === c.id && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] shrink-0">
+                    <IconSpinner className="w-4 h-4" />
+                    Assigning…
+                  </span>
+                )}
               </button>
             );
           })}
@@ -451,7 +464,7 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
                 }`}
               >
                 {busy && <IconSpinner className="w-4 h-4" />}
-                Assign voice
+                {busy ? 'Assigning…' : 'Assign voice'}
               </button>
             )}
           </div>
@@ -491,9 +504,8 @@ function QuestionBody({
   held: string | null;
   cloneNames: Record<string, string>;
 }) {
-  const { needs, seriesBooks, answered } = question;
+  const { needs, seriesBooks, picked } = question;
   const cloned = entry.provenance === 'cloned';
-  const fromOthers = answered.series === 'all';
   /* A later book that borrows a designed voice follows it, so "only this book"
      does not make the character differ from it. */
   const differing = seriesBooks
@@ -525,12 +537,12 @@ function QuestionBody({
       <p className="font-semibold text-ink">
         Before {entry.name} is assigned to {row.name} in {book.title}:
       </p>
-      {needs.includes('replace') && (held || !fromOthers) && (
+      {needs.includes('replace') && picked?.hasVoice !== false && (
         <p>
           {row.name} already has {held ?? 'a voice'}. It will be replaced.
         </p>
       )}
-      {needs.includes('switch_engine') && !fromOthers && (
+      {needs.includes('switch_engine') && picked?.switchEngine !== false && (
         <p>
           The voice engine {row.name} is on now can&rsquo;t play this voice. Castwright will switch{' '}
           {row.name} to Qwen.
