@@ -9,9 +9,10 @@
      npx tsx server/scripts/stage2-format-matrix.ts status
      npx tsx server/scripts/stage2-format-matrix.ts simulate
      npx tsx server/scripts/stage2-format-matrix.ts cards --engine <local|gemini>
-         --lang <de|es|fr|zh|ja|contemporary>
+         --lang <de|es|fr|zh|ja|contemporary> [--half first|rest]
      npx tsx server/scripts/stage2-format-matrix.ts cards --reader-test
      npx tsx server/scripts/stage2-format-matrix.ts score --answers <card set folder>
+     npx tsx server/scripts/stage2-format-matrix.ts halfway
      npx tsx server/scripts/stage2-format-matrix.ts report
 
    `sample` builds the English and contemporary passages from the books under the
@@ -20,8 +21,13 @@
    writes `manifest.json` and prints the tag and language tables. It calls no
    model.
    `simulate` prints how often the decision rule answers on, off and undecided
-   on simulated data; it reads no file and calls no model.
-   `cards`, `score` and `report` read the saved results and call no model.
+   on simulated data, on the whole sample and over the two halfway checks; it
+   reads no file and calls no model.
+   `cards`, `score`, `halfway` and `report` read the saved results and call no
+   model.
+   `cards --half` makes the set `<engine>-<lang>` from the first half, or
+   `<engine>-<lang>-rest` from the rest. `halfway` applies the rule to each first
+   half and writes `halfway.json`, once.
    `cards` writes batches of 40 under `<corpus>/cards/<set>/` and their key under
    `<corpus>/cards/keys/`. A reader's answers go into the set folder as
    `reader<1|2|3>-batch-N.json`, mapping a card number to A, B, neither or
@@ -50,9 +56,10 @@ const USAGE =
   '       stage2-format-matrix.ts rosters [--group pilot] --max-minutes <m> [--half first|rest]\n' +
   '       stage2-format-matrix.ts status\n' +
   '       stage2-format-matrix.ts simulate\n' +
-  '       stage2-format-matrix.ts cards --engine <local|gemini> --lang <language|contemporary>\n' +
+  '       stage2-format-matrix.ts cards --engine <local|gemini> --lang <language|contemporary> [--half first|rest]\n' +
   '       stage2-format-matrix.ts cards --reader-test\n' +
   '       stage2-format-matrix.ts score --answers <card set folder>\n' +
+  '       stage2-format-matrix.ts halfway\n' +
   '       stage2-format-matrix.ts report';
 
 const src = fileURLToPath(new URL('../src/', import.meta.url));
@@ -91,11 +98,16 @@ type Passage = import('../src/analyzer/attribution-eval/format-matrix/runner.js'
 
 if (positionals[0] === 'simulate') {
   const { simulate } = await import('../src/analyzer/attribution-eval/format-matrix/decide.js');
-  console.log('sample | compact worse by | swap rate | on | off | undecided');
+  console.log(
+    'sample | compact worse by | swap rate | whole sample: on | off | undecided | ' +
+      'two checks: on | off | undecided | settled by the first',
+  );
   for (const r of simulate()) {
     console.log(
       `${r.sample} | ${r.worse} | ${r.swapRate ? `1 in ${Math.round(1 / r.swapRate)}` : '0'} | ` +
-        `${r.on.toFixed(0)}% | ${r.off.toFixed(0)}% | ${r.undecided.toFixed(0)}%`,
+        [r.on, r.off, r.undecided, r.halfway!.on, r.halfway!.off, r.halfway!.undecided, r.halfway!.first]
+          .map((n) => `${n.toFixed(1)}%`)
+          .join(' | '),
     );
   }
   process.exit(0);
@@ -270,6 +282,10 @@ async function scoring() {
 async function makeCards(): Promise<number> {
   const { cards, report, resultsOf, labels } = await scoring();
   const source = { readPassage, readRoster };
+  if (values.half !== undefined && (!HALF || values['reader-test'])) {
+    console.error(USAGE);
+    return 1;
+  }
   let set: import('../src/analyzer/attribution-eval/format-matrix/cards.js').CardSet;
   if (values['reader-test']) {
     const english = report.passagesOf(lists.manifest, 'en');
@@ -306,17 +322,42 @@ async function makeCards(): Promise<number> {
       console.error(USAGE);
       return 1;
     }
-    const planned = report.passagesOf(lists.manifest, lang);
-    const collected = cards.collectDisagreements({
-      planned,
-      results: resultsOf(engine),
-      ...source,
-    });
-    if (!collected.speechWords) {
-      console.error(`[format-matrix] no passage of ${lang} is finished on ${engine}`);
-      return 1;
+    if (HALF) {
+      const { halfCards } = await import(
+        '../src/analyzer/attribution-eval/format-matrix/halfway.js'
+      );
+      const made = halfCards(
+        { manifest: lists.manifest, results: resultsOf(engine), ...source },
+        engine,
+        lang,
+        HALF,
+      );
+      if (made.kind === 'off') {
+        console.log(
+          `[format-matrix] ${engine} ${lang}: off by row ${made.row} on the first half, no cards`,
+        );
+        return 0;
+      }
+      if (made.kind === 'unfinished') {
+        console.error(
+          `[format-matrix] no passage of ${lang}, ${HALF} half, is finished on ${engine}`,
+        );
+        return 1;
+      }
+      set = made.set;
+    } else {
+      const planned = report.passagesOf(lists.manifest, lang);
+      const collected = cards.collectDisagreements({
+        planned,
+        results: resultsOf(engine),
+        ...source,
+      });
+      if (!collected.speechWords) {
+        console.error(`[format-matrix] no passage of ${lang} is finished on ${engine}`);
+        return 1;
+      }
+      set = cards.buildCardSet(report.setName(engine, lang), collected, planned, source);
     }
-    set = cards.buildCardSet(report.setName(engine, lang), collected, planned, source);
   }
   const batches = cards.writeCardSet(cardsDir, set);
   console.log(
@@ -373,8 +414,32 @@ async function printReport(): Promise<number> {
       cards: read,
       readerTest: test ? cards.judgeReaderTest(test.key, test.verdicts) : null,
       simulation: simulate(),
+      halfway: readHalfway(),
     }),
   );
+  return 0;
+}
+
+async function checkAtHalfway(): Promise<number> {
+  const { cards, resultsOf, labels, read } = await scoring();
+  const { writeHalfway } = await import(
+    '../src/analyzer/attribution-eval/format-matrix/halfway.js'
+  );
+  const path = join(values.lists, 'halfway.json');
+  const lines = writeHalfway(path, () => {
+    const test = read('reader-test');
+    return {
+      manifest: lists.manifest,
+      results: { local: resultsOf('local'), gemini: resultsOf('gemini') },
+      readPassage,
+      readRoster,
+      labels,
+      cards: read,
+      readerTest: test ? cards.judgeReaderTest(test.key, test.verdicts) : null,
+    };
+  });
+  for (const line of lines) console.log(`[format-matrix] ${line}`);
+  console.log(`[format-matrix] wrote ${path}`);
   return 0;
 }
 
@@ -513,6 +578,7 @@ const COMMANDS: Record<string, () => Promise<number>> = {
   rosters: makeRosterFiles,
   cards: makeCards,
   score: scoreAnswers,
+  halfway: checkAtHalfway,
   report: printReport,
 };
 

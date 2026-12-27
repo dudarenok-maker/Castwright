@@ -14,7 +14,14 @@ import {
   type ReaderTestResult,
 } from './cards.js';
 import { decide, type Decision, type SimulationRow } from './decide.js';
-import type { Engine, Passage, ResultLine } from './runner.js';
+import {
+  rosterPassages,
+  type Engine,
+  type Half,
+  type Halfway,
+  type Passage,
+  type ResultLine,
+} from './runner.js';
 import {
   measure,
   speakersOf,
@@ -38,6 +45,8 @@ export interface ReportInput extends CardSource {
   cards: (set: string) => { key: CardKey; verdicts: Map<number, Answer> } | null;
   readerTest: ReaderTestResult | null;
   simulation: SimulationRow[];
+  /** `halfway.json`, once the halfway check is in. */
+  halfway?: Halfway;
   draws?: number;
 }
 
@@ -53,7 +62,25 @@ export function passagesOf(manifest: Passage[], lang: string): Passage[] {
   return manifest.filter((p) => p.group === 'other' && p.language === lang);
 }
 
-const signed = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(2)}`;
+/** One half of a group of the report. */
+export function halfPassages(manifest: Passage[], lang: string, half: Half): Passage[] {
+  const first = new Set(rosterPassages(manifest, 'first').map((p) => p.id));
+  return passagesOf(manifest, lang).filter((p) => first.has(p.id) === (half === 'first'));
+}
+
+/** The card set of one half: the first keeps the plain name. */
+export const halfSetName = (engine: Engine, lang: string, half: Half) =>
+  half === 'first' ? setName(engine, lang) : `${setName(engine, lang)}-rest`;
+
+/** The score of passages whose cards are not read: every row of the rule but the
+    accuracy ones can still be applied. */
+export const unread: NonNullable<MeasureInput['score']> = () => ({
+  total: 1,
+  full: { right: 0, located: 1 },
+  compact: { right: 0, located: 1 },
+});
+
+export const signed = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(2)}`;
 const percent = (n: number) => `${n.toFixed(2)}%`;
 const counts = (record: Record<string, number>) =>
   Object.entries(record)
@@ -63,8 +90,8 @@ const counts = (record: Record<string, number>) =>
 
 /* Speech words of each passage, with the card verdicts in place of labels: only
    words a reader judged count for either format, scaled up to all the cards. */
-function verdictScores(
-  input: ReportInput,
+export function verdictScores(
+  input: CardSource,
   planned: Passage[],
   results: ResultLine[],
   read: { key: CardKey; verdicts: Map<number, Answer> },
@@ -198,7 +225,12 @@ function section(
   results: ResultLine[],
   lang: string,
 ): Section | null {
-  const planned = passagesOf(input.manifest, lang);
+  /* What the halfway check answered; a settled language ends at its first half. */
+  const halfway = input.halfway?.[engine]?.[lang];
+  const settled = halfway === 'undecided' ? undefined : halfway;
+  const planned = settled
+    ? halfPassages(input.manifest, lang, 'first')
+    : passagesOf(input.manifest, lang);
   if (!planned.length) return null;
   const labelled = lang === 'en';
   const byId = new Map(planned.map((p) => [p.id, p]));
@@ -212,18 +244,31 @@ function section(
     .map((p) => p.id)
     .filter((id) => done.has(`${id} full 1`) && done.has(`${id} units 1`));
 
-  const read = labelled || !finishedIds.length ? null : input.cards(setName(engine, lang));
+  /* A language run in both halves has a card set for each, and each set's
+     verdicts are scaled within that set. */
+  const parts =
+    halfway === 'undecided'
+      ? (['first', 'rest'] as const).map((half) => ({
+          label: ` (${half === 'first' ? 'first half' : 'rest'})`,
+          set: halfSetName(engine, lang, half),
+          passages: halfPassages(input.manifest, lang, half),
+        }))
+      : [{ label: '', set: setName(engine, lang), passages: planned }];
+  const sets = labelled
+    ? []
+    : parts
+        .filter((part) => part.passages.some((p) => finishedIds.includes(p.id)))
+        .map((part) => ({ ...part, read: input.cards(part.set) }));
+  const read = sets.length && sets.every((s) => s.read) ? sets : null;
   const scored = labelled || read !== null;
-  const score: MeasureInput['score'] = labelled
-    ? undefined
-    : read
-      ? verdictScores(input, planned, results, read)
-      : /* Not read: every row but the accuracy ones can still be reported. */
-        () => ({
-          total: 1,
-          full: { right: 0, located: 1 },
-          compact: { right: 0, located: 1 },
-        });
+  let score: MeasureInput['score'] = labelled ? undefined : unread;
+  if (read) {
+    const scorers = read.map((s) => ({
+      ids: new Set(s.passages.map((p) => p.id)),
+      of: verdictScores(input, s.passages, results, s.read!),
+    }));
+    score = (p) => scorers.find((s) => s.ids.has(p.id))!.of(p);
+  }
   const measured = (passages: Passage[], draws?: number) =>
     measure({
       planned: passages,
@@ -240,6 +285,7 @@ function section(
   let outcome: string = decision.outcome;
   let row = String(decision.row);
   if (lang === 'contemporary') [outcome, row] = ['beside English', '—'];
+  else if (settled) [outcome, row] = [`${settled}, settled at halfway`, '—'];
   else if (!labelled && !unfinished && !input.readerTest?.passed) {
     [outcome, row] = ['not decided', '—'];
   } else if (!scored && !unfinished) [outcome, row] = ['not read yet', '—'];
@@ -308,7 +354,10 @@ function section(
       ? `Accuracy, unlocated words counted wrong: full ${percent(m.accuracy.counted.full)}, compact ${percent(m.accuracy.counted.compact)}, score ${scoreText}\n` +
         `Accuracy, unlocated words left out: full ${percent(m.accuracy.located.full)}, compact ${percent(m.accuracy.located.compact)}, score ${signed(m.accuracy.located.score)}`
       : `Accuracy, from the reading cards: score ${scoreText} (readers' error rate ${readerError}, which pulls it towards 0)`;
-  const cardCounts = read ? scoreCards(read.key, read.verdicts) : null;
+  const cardLines = (read ?? []).map((s) => {
+    const c = scoreCards(s.read!.key, s.read!.verdicts);
+    return `Cards${s.label}: ${c.cards} of ${c.total} disagreements: compact right ${c.compactRight}, full right ${c.fullRight}, neither ${c.neither}, unclear ${c.unclear}`;
+  });
   const repeat = labelled ? secondPass(input, planned, done) : null;
 
   return {
@@ -318,13 +367,10 @@ function section(
       '',
       `## ${engine} ${lang}`,
       '',
+      ...(settled ? ['Settled at halfway: the figures are those of the first half.'] : []),
       accuracy,
       `95% interval: ${intervalText}`,
-      ...(cardCounts
-        ? [
-            `Cards: ${cardCounts.cards} of ${cardCounts.total} disagreements: compact right ${cardCounts.compactRight}, full right ${cardCounts.fullRight}, neither ${cardCounts.neither}, unclear ${cardCounts.unclear}`,
-          ]
-        : []),
+      ...cardLines,
       `Fallbacks: ${fellBack(m)} short calls: ${counts(m.fallbacks)}`,
       `Wall time: full ${wall('full')} s, compact ${wall('units')} s`,
       `Output tokens: full ${output('full')}, compact ${output('units')} (${(100 * m.tokenRatio).toFixed(1)}%); calls that reported none: ${m.callsWithoutTokens}`,
@@ -332,7 +378,9 @@ function section(
       `Lost speakers (named by one format in a passage, not by the other): by compact ${lost.compact}, by full ${lost.full}`,
       `Failed arms: full ${m.failed.full} passages (tries: ${counts(m.failures.full)}), compact ${m.failed.compact} passages (tries: ${counts(m.failures.compact)})`,
       ...(repeat ? [repeat] : []),
-      ...(lang === 'contemporary' || !scored ? [] : [settles(m, decision)].filter(Boolean)),
+      ...(lang === 'contemporary' || !scored || settled
+        ? []
+        : [settles(m, decision)].filter(Boolean)),
       ...(tags.length ? ['', 'By tag:', ...table('tag', tags, true)] : []),
       ...(books.length ? ['', 'By book:', ...table('book', books, false)] : []),
     ],

@@ -80,6 +80,21 @@ describe('simulate', () => {
     expect(simulate({ trials: 40, draws: 200 })).toEqual(rows);
   });
 
+  it('plays both checks on the same samples', () => {
+    for (const r of rows) {
+      const two = r.halfway!;
+      expect(two.on + two.off + two.undecided).toBeCloseTo(100, 10);
+      /* What neither half nor whole settles is undecided over both checks too. */
+      expect(two.undecided).toBeLessThanOrEqual(r.undecided);
+    }
+    for (const r of rows.filter((x) => x.worse === 0 && x.swapRate === 0)) {
+      expect(r.halfway).toEqual({ on: 100, off: 0, undecided: 0, first: 100 });
+    }
+    /* A second chance to end on: more often than on the whole sample alone. */
+    expect(rows.some((r) => r.worse === 2 && r.halfway!.on > r.on)).toBe(true);
+    expect(rows.some((r) => r.halfway!.first > 0 && r.halfway!.first < 100)).toBe(true);
+  });
+
   it('switches off more often for a worse format', () => {
     const at = (worse: number) =>
       rows.find((r) => r.sample === 'English' && r.worse === worse && r.swapRate === 1 / 30)!;

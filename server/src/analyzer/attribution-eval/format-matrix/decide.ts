@@ -50,71 +50,100 @@ const MEAN_SHARE = SPEAKERS.reduce((sum, n) => sum + 1 / n, 0) / SPEAKERS.length
 const SPEECH_WORDS = 360;
 const LONG_SPEECH_WORDS = 860;
 
-export interface SimulationRow {
-  sample: string;
-  /** How many points compact is worse by. */
-  worse: number;
-  swapRate: number;
-  /** Percent of the trials. */
+/** Percent of the trials. */
+export interface Shares {
   on: number;
   off: number;
   undecided: number;
 }
 
-/** How often `decide()` answers on, off and undecided on accuracy noise alone:
-    the other rows are given values that meet their bars. */
+export interface SimulationRow extends Shares {
+  sample: string;
+  /** How many points compact is worse by. */
+  worse: number;
+  swapRate: number;
+  /** Both checks together: the rule on the first half, then, where that is
+      undecided, the same rule on the whole sample. `first` is the percent the
+      first check settled. */
+  halfway?: Shares & { first: number };
+}
+
+/* The passages of one trial, and the accuracy they give each format. */
+function drawPassages(
+  random: () => number,
+  passages: number,
+  books: number,
+  swapRate: number,
+  worse: number,
+): PassageScore[] {
+  const compactRate = Math.min(1, swapRate + worse / (100 * MEAN_SHARE));
+  const arm = (total: number, share: number, rate: number) => ({
+    right: random() < rate ? total * (1 - share) : total,
+    located: total,
+  });
+  return Array.from({ length: passages }, (_, i) => {
+    const total = i % 4 === 3 ? LONG_SPEECH_WORDS : SPEECH_WORDS;
+    const share = 1 / SPEAKERS[Math.floor(random() * SPEAKERS.length)];
+    const full = arm(total, share, swapRate);
+    const compact = arm(total, share, compactRate);
+    return { passageId: String(i).padStart(3, '0'), bookId: String(i % books), total, full, compact };
+  });
+}
+
+/* The rule's answer on simulated passages: every row but the accuracy ones met. */
+function outcomeOf(scores: PassageScore[], draws: number, seed: number): Outcome {
+  let diff = 0;
+  let words = 0;
+  for (const p of scores) {
+    diff += p.compact.right - p.full.right;
+    words += p.total;
+  }
+  return decide({
+    planned: scores.length,
+    finished: scores.length,
+    accuracy: { counted: { score: (100 * diff) / words } },
+    interval: bootstrap(scores, draws, seed),
+    shortCalls: scores.length,
+    fallbacks: {},
+    tokenRatio: 0,
+    lost: { full: 0, compact: 0 },
+    failed: { full: 0, compact: 0 },
+  }).outcome;
+}
+
+/** How often `decide()` answers on, off and undecided on accuracy noise alone
+    (the other rows are given values that meet their bars), on the whole sample
+    and over the two checks of the halfway design. */
 export function simulate({ trials = 1000, draws = 2000, seed = 308 } = {}): SimulationRow[] {
   const rows: SimulationRow[] = [];
   for (const { sample, passages, books } of SAMPLES) {
     for (const worse of WORSE) {
       for (const swapRate of SWAP_RATES) {
         const random = seeded(seed);
-        const compactRate = Math.min(1, swapRate + worse / (100 * MEAN_SHARE));
-        const arm = (total: number, share: number, rate: number) => ({
-          right: random() < rate ? total * (1 - share) : total,
-          located: total,
-        });
-        const counts: Record<Outcome, number> = { on: 0, off: 0, undecided: 0 };
+        const whole: Record<Outcome, number> = { on: 0, off: 0, undecided: 0 };
+        const both: Record<Outcome, number> = { on: 0, off: 0, undecided: 0 };
+        let settled = 0;
         for (let t = 0; t < trials; t++) {
-          const scores: PassageScore[] = [];
-          let diff = 0;
-          let words = 0;
-          for (let i = 0; i < passages; i++) {
-            const total = i % 4 === 3 ? LONG_SPEECH_WORDS : SPEECH_WORDS;
-            const share = 1 / SPEAKERS[Math.floor(random() * SPEAKERS.length)];
-            const full = arm(total, share, swapRate);
-            const compact = arm(total, share, compactRate);
-            diff += compact.right - full.right;
-            words += total;
-            scores.push({
-              passageId: String(i).padStart(3, '0'),
-              bookId: String(i % books),
-              total,
-              full,
-              compact,
-            });
-          }
-          const { outcome } = decide({
-            planned: passages,
-            finished: passages,
-            accuracy: { counted: { score: (100 * diff) / words } },
-            interval: bootstrap(scores, draws, seed + t),
-            shortCalls: passages,
-            fallbacks: {},
-            tokenRatio: 0,
-            lost: { full: 0, compact: 0 },
-            failed: { full: 0, compact: 0 },
-          });
-          counts[outcome]++;
+          const scores = drawPassages(random, passages, books, swapRate, worse);
+          const all = outcomeOf(scores, draws, seed + t);
+          /* Books take turns, so the first half of the list holds every book. */
+          const half = outcomeOf(scores.slice(0, passages / 2), draws, seed + t);
+          whole[all]++;
+          both[half === 'undecided' ? all : half]++;
+          if (half !== 'undecided') settled++;
         }
         const percent = (n: number) => (100 * n) / trials;
+        const shares = (c: Record<Outcome, number>) => ({
+          on: percent(c.on),
+          off: percent(c.off),
+          undecided: percent(c.undecided),
+        });
         rows.push({
           sample,
           worse,
           swapRate,
-          on: percent(counts.on),
-          off: percent(counts.off),
-          undecided: percent(counts.undecided),
+          ...shares(whole),
+          halfway: { ...shares(both), first: percent(settled) },
         });
       }
     }

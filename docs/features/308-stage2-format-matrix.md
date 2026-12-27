@@ -63,7 +63,7 @@ German, Spanish, French, Chinese and Japanese, from the Gutenberg texts in `C:\C
 - **Russian.** Plan 298 already found that the parser misses 60% of Russian speech/tag seams, which alone would mis-voice about 1% of words. None of the 9 Russian texts here is usable fiction. It needs the parser fix first, then its own run with this tooling. It stays on `full`.
 - **Dutch, Italian, Portuguese, Finnish.** They have no dialogue table, so the short format cannot run. They stay on `full`.
 
-**Rosters.** English: from `character_info.csv`. Others: production's stage 1 on the local model, on the sampled chapters only, frozen and used by both engines and formats. A book has one roster, and every book has a passage in the first half, so it is made from the book's first-half chapters and its other passages use it as it is.
+**Rosters.** English: from `character_info.csv`. Others: production's stage 1 on the local model, on the sampled chapters only, frozen and used by both engines and formats. A book has one roster, made from all its sampled chapters at once, not from the first half only.
 
 ## Scoring
 
@@ -88,7 +88,37 @@ The model's `full` reply retypes the text; about 0.4% (local) and 2.4% (Gemini) 
 Test less where the evidence is already clear: run half of each sample, check, and run the other half only where the answer is still open. When this was decided no accuracy figure of any scored run had been looked at.
 
 - Each engine and language runs its **first half** (30 of 60; for Gemini English 60 of 120), is scored, and gets the rule. **on** or **off** settles it. **undecided** runs the rest, and the rule is then applied to the whole sample. Local English is not halved: it had already run in full. The 20 contemporary passages all belong to the first half and still decide nothing.
-- At the halfway check only, row 7's bar is stricter if the simulation needs it: the loosest of −1.5, −1.25, −1.0, −0.75 and −0.5 for which, over both checks together, a format 2 points worse ends **on** in at most 2% of runs and an equal one ends **off** in at most 2%, at every simulated swap rate. The figure is fixed before any halved sample is scored. All other bars stay.
+- **Owner's decision 2026-12-26:** two-way halving stays, so a language may be settled **on** or **off** at halfway. The check uses the normal rule with the normal bars, row 7 at −1.5 included. There is no condition on how often a worse format may end on: the owner accepted that, when the short format is really 2 points worse, a language other than English ends **on** in up to 14.4% of simulated runs, against 5.0% for the rule on the whole sample with no halving. When this was decided no accuracy figure of any scored run had been looked at.
+
+  The simulation of both checks (`simulate`: 1,000 runs each, 2,000 bootstrap draws, seed 308, 120 passages and 18 books for English, 60 and 10 for another language), in percent **on / off / undecided**:
+
+  | sample | compact worse by | swap rate | whole sample only | two checks (settled by the first) |
+  |---|---|---|---|---|
+  | English | 0 | 0 | 100 / 0 / 0 | 100 / 0 / 0 (100) |
+  | English | 0 | 1 in 60 | 64.3 / 0.5 / 35.2 | 74.5 / 0.4 / 25.1 (59.3) |
+  | English | 0 | 1 in 30 | 40.6 / 1.1 / 58.3 | 52 / 1.4 / 46.6 (38.1) |
+  | English | 0 | 1 in 15 | 19.7 / 0.9 / 79.4 | 25.7 / 1.4 / 72.9 (17.8) |
+  | English | 1 | 0 | 17.4 / 26.7 / 55.9 | 33.1 / 24.8 / 42.1 (31) |
+  | English | 1 | 1 in 60 | 9.2 / 17.7 / 73.1 | 18.4 / 19.5 / 62.1 (22.1) |
+  | English | 1 | 1 in 30 | 8.4 / 12.3 / 79.3 | 13.2 / 15 / 71.8 (14.6) |
+  | English | 1 | 1 in 15 | 4.2 / 7 / 88.8 | 6.6 / 10.9 / 82.5 (10.1) |
+  | English | 2 | 0 | 1.6 / 84.6 / 13.8 | 5.2 / 82.7 / 12.1 (36.9) |
+  | English | 2 | 1 in 60 | 1.1 / 47.8 / 51.1 | 3.1 / 52.8 / 44.1 (28.5) |
+  | English | 2 | 1 in 30 | 0.4 / 33.4 / 66.2 | 1.8 / 39.2 / 59 (22.1) |
+  | English | 2 | 1 in 15 | 0.4 / 19.6 / 80 | 1.1 / 25.6 / 73.3 (14.9) |
+  | Other language | 0 | 0 | 100 / 0 / 0 | 100 / 0 / 0 (100) |
+  | Other language | 0 | 1 in 60 | 57.6 / 0.1 / 42.3 | 72.9 / 0.1 / 27 (61.9) |
+  | Other language | 0 | 1 in 30 | 35.1 / 0.3 / 64.6 | 50.6 / 0.3 / 49.1 (39.8) |
+  | Other language | 0 | 1 in 15 | 16.5 / 1.2 / 82.3 | 27.1 / 1.6 / 71.3 (20.4) |
+  | Other language | 1 | 0 | 26.4 / 3.3 / 70.3 | 42.8 / 3.3 / 53.9 (35.5) |
+  | Other language | 1 | 1 in 60 | 13 / 5.6 / 81.4 | 26.3 / 5.6 / 68.1 (22.3) |
+  | Other language | 1 | 1 in 30 | 8.7 / 5.2 / 86.1 | 19.5 / 6 / 74.5 (16.7) |
+  | Other language | 1 | 1 in 15 | 3.8 / 5.4 / 90.8 | 10.4 / 6.8 / 82.8 (10.8) |
+  | Other language | 2 | 0 | 5 / 28.5 / 66.5 | 14.4 / 28.2 / 57.4 (15.9) |
+  | Other language | 2 | 1 in 60 | 2.3 / 24.1 / 73.6 | 9 / 25 / 66 (13.7) |
+  | Other language | 2 | 1 in 30 | 1.5 / 19.2 / 79.3 | 6.7 / 21.3 / 72 (11.8) |
+  | Other language | 2 | 1 in 15 | 0.3 / 13.2 / 86.5 | 4 / 16.6 / 79.4 (11.2) |
+
 - Rows 3 to 6 need no reading. If one of them already says **off** at halfway, no cards are made for that language.
 - The second pass over ten English passages is dropped for Gemini. It was reported, never scored.
 - The outcomes of the halfway check are kept in `halfway.json` beside the manifest and are not looked at again.
@@ -123,7 +153,7 @@ Lost speakers and weak styles do not decide anything on their own: a good format
 
 So a wrong **off** or a wrong **on** is rare, and **undecided** is common. For English, undecided means the short format stays on.
 
-The bars may be changed until the first scored run, with the owner's agreement; not after. The one exception is row 7's bar at the halfway check, fixed before any halved sample is scored.
+The bars may be changed until the first scored run, with the owner's agreement; not after.
 
 ## Revision 2026-12-26: the short format was fixed (#6294)
 
@@ -163,7 +193,7 @@ All on branch `feat/server-6180-format-matrix`. Code in `server/src/analyzer/att
 6. **Scorer and `decide()`.** *Tests:* each row of the rule alone and their order; a reproducible bootstrap; the simulation. *Mutations:* each row removed; resample passages instead of books.
 7. **Cards and report.** *Tests:* a card never names a format; the key is a separate file; the scaling. *Mutation:* always put compact first.
 8. **Sample.** Choose the books, tag, cut, commit the manifest. No passage may trip `hasWrappedLines` (`stage2-output-shape.ts`): the app would give it `full` in both arms. Two tickets: English and contemporary English, then the other languages. Over all labelled English passages together, the parser's speech share must be within 5 points of the labels' share.
-9. **Rosters** for the passages without labels: three tickets, after the reader test, of the first half.
+9. **Rosters** for the passages without labels: three tickets, after the reader test, for all sampled chapters.
 10. **Pilot.** Two passages per language on both engines, never scored, with rosters made for those chapters only. Swapping two characters' lines must lower accuracy by the expected amount; `full` against itself must score 0. Prints the time estimate and the rule's simulated error rates.
 11. **Local English:** three tickets.
 12. **Reader test.**
@@ -178,7 +208,7 @@ All on branch `feat/server-6180-format-matrix`. Code in `server/src/analyzer/att
 
 - **A measuring ticket is "take the next 60 minutes of work"** (the lane kills a run after 90), not a fixed shard. It runs the next unfinished passages of its group, posts progress and hands on. If its group is already finished it says so and passes on, so spare tickets cost nothing. If the last ticket of a group ends with work left, it files one more like itself before handing on. A ticket that did no work never files another: it reports why, with the quota reset time if that is the reason, and blocks.
 - **Halves.** `run` and `rosters` take `--half first|rest`; without it they take everything. The halves come from the manifest alone: in each of en, de, es, fr, zh and ja, books in a seeded order, one passage from each in turn, until half is reached, with the share of long passages within 10 points of the group's. Each passage keeps the order of formats it has in the whole manifest. `rest` takes only the languages `halfway.json` lists as undecided for that engine (`rosters`: for either), and stops if the file is missing.
-- **Time.** From the saved records, a full call takes about 144 s and a short one 22 s. The local passages make about 27 hours if every half runs, and about 18 if every language settles at halfway, plus fallbacks, plus the rosters (5 to 7 hours for all passages, less for the first half). The pilot replaces this figure.
+- **Time.** From the saved records, a full call takes about 144 s and a short one 22 s. The local passages make about 27 hours if every half runs, and about 18 if every language settles at halfway, plus fallbacks, plus the rosters (5 to 7 hours, for all passages at once). The pilot replaces this figure.
 - **Gemini** allows 500 requests a day on the default model. The first halves need about 600 to 700, so two quota days. The rest of every language left undecided adds at most about as many again. A daily limit ends the ticket cleanly.
 - **Graphics card.** Local runs start their own Ollama on `127.0.0.1:11435`, pinned to the 5070 Ti, and stop it by process id. If the card is in use, wait up to 30 minutes, then report. If `nvidia-smi` says the GPU is lost, block the ticket at once: only a reboot brings it back. It dropped out twice on 2026-12-24.
 - Nothing reads or writes the owner's workspace or `~/.castwright`: set `USER_SETTINGS_FILE` and `WORKSPACE_DIR` to scratch paths.
