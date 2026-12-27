@@ -24,6 +24,9 @@ module.exports = {
     // property. start.js does local.set({ url }).
     const local = info.local('pinokio-scripts/start.js');
     const url = (local && local.url) || null;
-    return buildMenu({ installed, running, url });
+    const installing = info.running('pinokio-scripts/install.js');
+    const updating = info.running('pinokio-scripts/update.js');
+    const resetting = info.running('pinokio-scripts/reset.js');
+    return buildMenu({ installed, running, url, installing, updating, resetting });
   },
 };
