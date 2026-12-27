@@ -3,6 +3,7 @@
 **What's new in 1.19.0**
 
 - **When a chapter fails because the voice engine keeps restarting or the graphics card runs out of memory, a message now pops up with what to do about it and a link to help.** (#6420)
+- **When Castwright pauses the queue because the voice engine keeps restarting, it now tells you, and why.** (#6420)
 - **Kokoro no longer stops the voice engine when Castwright is in a folder with a long path, and it now works when your Windows user name or folder has accents or other special letters.** (#6394)
 - **A short book's Manuscript page no longer opens empty.** (#6398)
 - **The Manuscript page now opens on the first chapter that isn't excluded, not on chapter 3.** (#6488)

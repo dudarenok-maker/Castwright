@@ -30,6 +30,7 @@ import { chaptersActions, previewChapterComplete } from './chapters-slice';
 import { changeLogActions } from './change-log-slice';
 import { notificationsActions } from './notifications-slice';
 import { retryQueueEntry } from './queue-thunks';
+import { queueActions } from './queue-slice';
 import { refreshChapterAfterPendingTake } from './chapter-take-refresh';
 import { isTakeDetailsPending } from '../lib/take-details-pending';
 import type { ActiveStreamSnapshot, ChaptersState } from './chapters-slice';
@@ -593,6 +594,18 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
           kind: 'error',
           message: ev.errorReason ?? 'Generation halted.',
           dedupeKey: 'generation-stream',
+        }),
+      );
+    } else if (ev.type === 'queue_paused') {
+      /* #6420 -- the queue pause is workspace-wide, so any book. Mark it in the store before the
+         `idle` that follows, or the dispatcher claims the next chapter first. */
+      dispatch(queueActions.markPaused());
+      dispatch(
+        notificationsActions.pushToast({
+          kind: 'error',
+          message:
+            'Queue paused — the voice engine kept restarting while rendering a chapter. Restart the voice engine, then resume the queue.',
+          dedupeKey: 'queue-paused-by-server',
         }),
       );
     } else if (ev.type === 'warning' && ev.message) {

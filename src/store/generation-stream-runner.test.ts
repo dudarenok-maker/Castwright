@@ -15,6 +15,7 @@ import { chaptersSlice } from './chapters-slice';
 import { changeLogSlice } from './change-log-slice';
 import { revisionsSlice } from './revisions-slice';
 import { notificationsSlice } from './notifications-slice';
+import { queueSlice } from './queue-slice';
 import { createStreamRunner, type StreamRunner } from './generation-stream-runner';
 import { loadedBookSlice } from './loaded-book-slice';
 import { holdChapterRows } from './loaded-book-slice.test-helpers';
@@ -60,6 +61,7 @@ function makeStore() {
       revisions: revisionsSlice.reducer,
       notifications: notificationsSlice.reducer,
       loadedBook: loadedBookSlice.reducer,
+      queue: queueSlice.reducer,
     },
   });
 }
@@ -486,6 +488,29 @@ describe('generation-stream-runner (queue-sole concurrency)', () => {
       onTickFor('b1', 3)(failed('recycle-storm', 'Restart the voice engine.'));
       expect(store.getState().notifications.toasts).toHaveLength(1);
     });
+  });
+
+  describe('the queue_paused tick (#6420)', () => {
+    const pausedTick = { type: 'queue_paused', errorCode: 'recycle-storm' } as GenerationTick;
+
+    it.each(['b1', 'other-book'])(
+      'marks the queue paused and toasts why, with the rows of %s loaded',
+      (loaded) => {
+        const { store, runner } = makeRunner();
+        holdChapterRows(store, loaded);
+        runner.open('b1', 'qwen3-tts-0.6b', { chapterIds: [3], force: true }, { chapterId: 3 });
+        onTickFor('b1', 3)(pausedTick);
+        expect(store.getState().queue.paused).toBe(true);
+        const toasts = store.getState().notifications.toasts;
+        expect(toasts).toHaveLength(1);
+        expect(toasts[0]).toMatchObject({
+          kind: 'error',
+          message:
+            'Queue paused — the voice engine kept restarting while rendering a chapter. Restart the voice engine, then resume the queue.',
+          dedupeKey: 'queue-paused-by-server',
+        });
+      },
+    );
   });
 
   it('refreshes the viewed book’s snapshot from rows on a progress tick', () => {

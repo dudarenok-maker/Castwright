@@ -37,6 +37,8 @@ vi.mock('../lib/api', () => ({
 
 let queueEntries: QueueEntry[] = [];
 let fetchMock: ReturnType<typeof vi.fn>;
+/* The pause flag every mock queue snapshot carries, as the server's would. */
+let serverPaused = false;
 
 function jsonResp(body: unknown, status = 200) {
   return {
@@ -49,6 +51,7 @@ function jsonResp(body: unknown, status = 200) {
 
 beforeEach(() => {
   queueEntries = [];
+  serverPaused = false;
   streamGenerationMock.mockClear();
   cancelMock.mockClear();
   fetchMock = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
@@ -75,12 +78,12 @@ beforeEach(() => {
       const id = u.split('/').pop();
       queueEntries = queueEntries.filter((e) => e.id !== id);
     }
-    return jsonResp({ entries: queueEntries, paused: false });
+    return jsonResp({ entries: queueEntries, paused: serverPaused });
   });
   vi.stubGlobal('fetch', fetchMock);
 });
 
-function makeStore() {
+function makeStore(generationWorkers = 2) {
   let runner: StreamRunner | null = null;
   const getRunner = (): StreamRunner => runner!;
   const store = configureStore({
@@ -98,7 +101,7 @@ function makeStore() {
       notifications: notificationsSlice.reducer,
     },
     preloadedState: {
-      account: { ...accountSlice.getInitialState(), generationWorkers: 2 },
+      account: { ...accountSlice.getInitialState(), generationWorkers },
     },
     middleware: (gd) =>
       gd({ serializableCheck: false }).concat(
@@ -173,5 +176,44 @@ describe('queue-driven generation integration (plan 111)', () => {
     expect(queueEntries).toHaveLength(0);
     expect(streamGenerationMock).toHaveBeenCalledTimes(2);
     expect(store.getState().chapters.activeStreams).toEqual({});
+  });
+
+  it('a queue_paused tick stops the next queued chapter from opening (#6420)', async () => {
+    const { store } = makeStore(1);
+    store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
+    holdChapterRows(store, 'b1');
+    store.dispatch(chaptersSlice.actions.setChapters([ch(1), ch(2)]));
+    queueEntries = [1, 2].map(
+      (chapterId, order) =>
+        ({
+          id: `e${chapterId}`,
+          bookId: 'b1',
+          chapterId,
+          scope: 'this',
+          addedAt: '2026-12-28T00:00:00.000Z',
+          status: 'queued',
+          order,
+        }) as QueueEntry,
+    );
+    store.dispatch(queueSlice.actions.setSnapshot({ entries: queueEntries, paused: false }));
+    await flush();
+    expect(streamGenerationMock).toHaveBeenCalledTimes(1);
+
+    const first = streamGenerationMock.mock.calls[0][0] as {
+      onTick: (e: GenerationTick) => void;
+    };
+    first.onTick({
+      type: 'chapter_failed',
+      chapterId: 1,
+      errorReason: 'The voice engine keeps restarting.',
+      errorCode: 'recycle-storm',
+    } as GenerationTick);
+    /* The server has written the pause before it sends the tick. */
+    serverPaused = true;
+    first.onTick({ type: 'queue_paused', errorCode: 'recycle-storm' } as GenerationTick);
+    first.onTick({ type: 'idle' } as GenerationTick);
+    await flush();
+
+    expect(streamGenerationMock.mock.calls.map((c) => (c[0] as { chapterIds: number[] }).chapterIds)).toEqual([[1]]);
   });
 });

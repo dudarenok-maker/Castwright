@@ -87,6 +87,10 @@ export const queueSlice = createSlice({
       s.recycling = a.payload.recycling ?? false;
       s.loaded = true;
     },
+    /** The server has already paused (`queue_paused` tick); the next snapshot confirms it. */
+    markPaused: (s) => {
+      s.paused = true;
+    },
     /** Mark the queue as not-yet-loaded — used when the slice is reset
         (e.g. workspace switch in future multi-workspace mode). */
     reset: () => initialState,
