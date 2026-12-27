@@ -272,6 +272,23 @@ describe('srv-17c in-worker recovery after a mid-synth sidecar death', () => {
     });
   }, 10_000);
 
+  it('a voice that cannot load fails the chapter by name, with no recycle and no queue pause (#6423)', async () => {
+    const { VoiceLoadFailedError } = await import('../tts/tts-errors.js');
+    synthesiseImpl = async () => {
+      const err = new VoiceLoadFailedError('qwen-v1');
+      err.characterNames.push('Maerin');
+      throw err;
+    };
+
+    const body = await runChapter();
+
+    expect(body).toContain('"type":"chapter_failed"');
+    expect(body).toContain('"errorCode":"voice-load-failed"');
+    expect(body).toContain('The voice for Maerin (qwen-v1) could not be loaded.');
+    expect(forceSidecarRecycleMock).not.toHaveBeenCalled();
+    expect((await readQueueFile(queuePath)).paused).toBe(false);
+  }, 10_000);
+
   it('does NOT recover a non-transient error — surfaces immediately', async () => {
     synthesiseImpl = async () => {
       throw new Error('index out of range in self'); // XTTS tensor — fatal, not transient
