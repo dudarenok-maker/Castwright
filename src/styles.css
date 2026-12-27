@@ -591,6 +591,13 @@
   color: #fde68a;
 }
 
+/* The mini-player bar is `bg-ink`, which turns cream in dark mode, so its
+   `text-amber-300` issue buttons need amber-800 there. Scoped to those buttons:
+   amber-300 elsewhere sits on the dark canvas and stays light. */
+[data-theme='dark'] .mini-player-issue-button {
+  color: #92400e;
+}
+
 /* Borders. The Books library uses border-rose-200 / border-ink/15 as
    the card outline; under dark mode those pale outlines disappear
    into the canvas. Lift the ink-tinted ones to a higher alpha;

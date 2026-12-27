@@ -190,4 +190,17 @@ describe('dark-mode CSS overrides (styles.css)', () => {
     if (value) expect(darkValue(selector)).toBe(value);
     else expect(darkValue(selector)).toBeDefined();
   });
+
+  /* The player bar is `bg-ink`, which turns cream in dark mode, so its amber
+     issue buttons need a DARK amber there. Scoped to the buttons: `text-amber-300`
+     elsewhere sits on the dark canvas and must stay light. */
+  it('darkens the mini-player issue buttons under [data-theme=\'dark\']', () => {
+    const color = rules
+      .filter((r) => r.selectors.includes(`[data-theme='dark'] .mini-player-issue-button`))
+      .flatMap((r) => r.declarations)
+      .filter((d) => d.name === 'color')
+      .at(-1)?.value;
+    expect(color).toBe('#92400e');
+    expect(darkValue('.text-amber-300')).toBeUndefined();
+  });
 });
