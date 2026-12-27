@@ -319,8 +319,8 @@ export function planOrtSwap(profile, platform) {
       // recorded - which by now are the GPU wheel's - and the SAME
       // `--force-reinstall --no-deps` install runs again to lay them back.
       // `--force-reinstall` also defeats the "already satisfied at a skewed
-      // cached version" no-op a plain install hits (overlay pulls 1.27.0, cached
-      // onnxruntime-gpu is 1.26.0). `--no-deps` keeps the overlay's
+      // cached version" no-op a plain install hits (the overlay pulls a newer
+      // onnxruntime than the cached onnxruntime-gpu). `--no-deps` keeps the overlay's
       // numpy/protobuf/etc. pins untouched.
       ['install', '--force-reinstall', '--no-deps', constrainForInstall(ortPackage)],
       ['uninstall', '-y', 'onnxruntime'],

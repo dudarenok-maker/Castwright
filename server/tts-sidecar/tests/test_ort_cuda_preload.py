@@ -1,4 +1,4 @@
-"""#2600 (PR #2617 review finding 1) — installing `nvidia-cudnn-cu12` lands the
+"""#2600 (PR #2617 review finding 1) — installing `nvidia-cudnn-cu13` lands the
 cuDNN DLLs on disk but does not make them findable by onnxruntime's CUDA
 execution provider on Windows (no `.pth`, no importable module, and the
 onnxruntime-gpu wheel never touches the DLL search path itself). The fix is

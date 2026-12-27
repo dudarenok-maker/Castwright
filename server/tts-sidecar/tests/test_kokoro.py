@@ -2800,6 +2800,19 @@ def test_an_unreadable_card_is_treated_as_supported(
     assert main._cuda_verification_state["verified"] is True
 
 
+@pytest.mark.parametrize("cuda_version", ["12.8", "unreadable"])
+def test_a_cuda_12_onnx_runtime_keeps_an_older_card(cuda_box, monkeypatch, cuda_version) -> None:
+    """The torch arch floor says nothing about ONNX Runtime for CUDA 12, which
+    runs on these cards: a runtime that was not updated keeps them."""
+    monkeypatch.setattr(sys.modules["onnxruntime"], "cuda_version", cuda_version)
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch((6, 1), _ARCH_LIST, []))
+
+    main.KokoroEngine()._ensure_loaded("v1")
+
+    assert cuda_box == [_CUDA_AND_CPU]
+    assert main._cuda_verification_state == {"verified": True, "detail": None}
+
+
 # ── eSpeak data path (#6394) ─────────────────────────────────────────────
 #
 # eSpeak calls exit() on a data path it cannot open: one too long for its fixed

@@ -3858,13 +3858,18 @@ class KokoroEngine(Engine):
 
     @staticmethod
     def _card_is_unsupported(device: Optional[str]) -> bool:
-        """#6319: True when this PyTorch has no code for the chosen card (its
-        capability is below the lowest `sm_` entry of the arch list). No torch,
-        no list or any error means "supported": only a readable answer may move
+        """#6319: True when ONNX Runtime is built for CUDA 13 or newer and this
+        PyTorch has no code for the chosen card (its capability is below the
+        lowest `sm_` entry of the arch list). ONNX Runtime for CUDA 12, on a
+        runtime that was not updated, still runs on such a card. No torch, no
+        list or any error means "supported": only a readable answer may move
         Kokoro off the card."""
         try:
+            import onnxruntime as rt  # type: ignore
             import torch  # type: ignore
 
+            if int(rt.cuda_version.split(".")[0]) < 13:
+                return False
             _, index = _parse_device(device)
             major, minor = torch.cuda.get_device_capability(index or 0)
             floor = min(
