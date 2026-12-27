@@ -8,11 +8,11 @@ owner: null
 # Assign a My voices card to a character
 
 > Status: active
-> Key files: `server/src/routes/voice-library.ts`, `server/src/routes/voices.ts`, `server/src/workspace/series-voice-group.ts` (new), `server/src/routes/qwen-voice.ts`, `src/store/assign-library-voice-flow.ts` (new), `src/modals/assign-library-voice.tsx` (new), `src/components/voices/my-voices-section.tsx`, `src/components/voices/voice-library-card.tsx`, `src/lib/api.ts`
+> Key files: `server/src/routes/voice-library.ts`, `server/src/routes/voices.ts`, `server/src/workspace/series-voice-group.ts` (new), `server/src/routes/assign-series-books.ts` (new), `server/src/routes/assign-series-all.ts` (new), `server/src/routes/qwen-voice.ts`, `src/store/assign-library-voice-flow.ts` (new), `src/modals/assign-library-voice.tsx` (new), `src/components/voices/my-voices-section.tsx`, `src/components/voices/voice-library-card.tsx`, `src/lib/api.ts`
 > URL surface: `#/voices`, My voices
-> OpenAPI ops: `POST /api/voice-library/{voiceUuid}/assign` (new optional request field, new optional response field, new 409 code)
+> OpenAPI ops: `POST /api/voice-library/{voiceUuid}/assign` (new optional request field, new optional response fields, new 409 codes)
 
-Issue [#4948](https://github.com/dudarenok-maker/Castwright/issues/4948). The Assign button on a My voices card does nothing today.
+Issue [#4948](https://github.com/dudarenok-maker/Castwright/issues/4948). Before this plan the Assign button on a My voices card did nothing.
 
 ## Benefit / Rationale
 
@@ -51,12 +51,12 @@ Issue [#4948](https://github.com/dudarenok-maker/Castwright/issues/4948). The As
 
 - **Without `confirm`** nothing changes: the profile drawer and the Cast side panel keep today's answers and writes.
 - **With `confirm`**:
-  1. First inside `withBookOp`: `castIdentityBusyRefusal(bookId)` (409 `book_busy`).
+  1. First inside `withBookOp`: `castIdentityBusyRefusal(bookId)` or a running cast design (409 `book_busy`). A `confirm` that is not an object answers 400.
   2. `routed` = `resolveCharacterEngine(row, engine of modelKey or the account default)`, as today. `needsSwitch` = `routed` is not a clone engine, or it is `coqui` and no Coqui slot would be written. `engine` = `qwen` when `needsSwitch`, else `routed`. For every provenance.
   3. Today's readiness checks and warnings, for `engine`. A block refuses before anything is asked. A designed or imported voice whose Qwen file is missing: 409 `voice_files_missing`.
   4. `row` = `normaliseCastCharacter` of the row after `withoutDeadSlots`. `hasVoice` = (the Qwen slot does not hold this uuid AND `resolveVoiceForCopy(row).kind !== 'none'`) OR (a Coqui slot will be written AND the Coqui slot holds another My voice).
-  5. `seriesBooks` (Task 3; an empty list before it), one entry per other book of the series that holds the same person:
-     `{ bookId, title, state, replaces, switchEngine, borrows }`.
+  5. `seriesBooks`, one entry per other book of the series that holds the same person:
+     `{ bookId, title, state, replaces, switchEngine, borrows }`. When several rows of a book match, the state is `differs` if any row differs, else `kept_different`, else the rest, and `borrows` is true if any row borrows. A book at the same series position as the picked one counts as not later.
      - `state`, the first that fits:
        1. `not_confirmed`: the cast is not confirmed;
        2. `other_language`: the book's language differs from the picked book's (`resolveBookLanguageForBookId`; `null` counts as another language);
@@ -83,26 +83,26 @@ One helper, `series-voice-group.ts`, taken out of `voice-override-linked.ts` (`i
 - "Don't reuse" in either direction, or a separated uuid (`declineApart`): `apart`.
 - Same key by `voiceLinkId(row, rows)`, a shared name or alias as in the rebaseline, or joined through `matchedFrom`, directly or through a chain, in either direction, with retired ids resolved as `chainFollowers` does: `in`.
 
-`scanSeriesFullCharactersForBookId` finds the rows. A folder that cannot be listed gives the retryable `scan_blind` 409 (`refuseIfScanBlind`), never an empty list. Books without a confirmed cast come from a list of their own. The answer is decided again on the fresh rows inside the locks.
+`scanSeriesBooksStrict` finds the rows, in one walk over confirmed and unconfirmed books. A folder that cannot be listed or a cast that cannot be read gives the retryable `scan_blind` 409, never an empty list. A row is `apart` only once it matches as the same person. The answer is decided again on the fresh rows inside the locks.
 
 ## Only this book (`series: 'book'`)
 
 The picked row is separated, in the same write as step 7:
 
 - a fresh `voiceUuid`, recorded with `recordSeparatedVoice(uuid)` (no second argument: only the empty record means "Don't reuse") before the cast write and forgotten again if that write fails. The My voice slots name the library voice, so no voice file is copied;
-- the old `voiceUuid` goes into `declinedVoiceUuids`, and into `declinedVoiceFrom` goes the book of every `differs` entry that does not borrow from this row and is not later in the series (lower or unknown position), through `withDeclineMark`. `voiceState` is set after `withDeclineMark`, which can write `generated`. Later books are kept apart by the separated uuid alone: a mark on one would split the voice again at its next design, so the character could not keep the new voice from here on;
-- `sharedVoiceId` is dropped once #6310 is on `main`.
+- the old `voiceUuid` goes into `declinedVoiceUuids`, and into `declinedVoiceFrom` goes the book of every `differs` entry that does not borrow from this row and is not later in the series (lower, equal or unknown position), through `withDeclineMark`. `voiceState` is set after `withDeclineMark`, which can write `generated`. Later books are kept apart by the separated uuid alone: a mark on one would split the voice again at its next design, so the character could not keep the new voice from here on;
+- `sharedVoiceId` is left as it was.
 
 These fields already survive saves, re-analysis and reparse.
 
 **The separation must hold for every series voice write (Task 2).** Today a row with a library slot is exempt from it, and a clone in one book blocks a design in the others:
 
-- `applyOverrideToCastFiles` and its clone scans get an origin `{ bookDir, characterId }` from the design jobs, the drawer's Save and the pick. Rows apart from the origin are skipped by the write and by the scans, for every engine and for a clear. A row with no Qwen slot whose link chain leads to a row that is apart from the origin counts as apart too. From an origin that is separated, rows that moved with it still follow.
+- `applyOverrideToCastFiles` and its clone scans get an origin `{ bookDir, characterId }` from the design jobs, the drawer's Save and the pick. Rows apart from the origin are skipped by the write and by the scans, for every engine and for a clear, and by the first-design share and the series uuid mint in `qwen-voice.ts`. A write does not read the origin row's own decline mark: a row is apart when it declined the origin, or one of the two voices is a recorded "Don't reuse" uuid that the other is not on. A row with no Qwen slot whose link chain leads to a row that is apart from the origin counts as apart too; the chain stops at the origin. From an origin that is separated, rows that moved with it still follow.
 - The same rule applies to the checks that run before the write: `single-design.ts`; the three in `cast-design.ts` (the batched `findClonedVoiceIdsAmongMatches` cannot take one origin, so a character it flags is checked again with `hasClonedSlotAmongMatches` and its own origin); both in the override route of `voices.ts`; `seriesClonedOnRowsVoice` and its callers in `qwen-voice.ts`. The badge in `book-state.ts` stays as it is.
 - For the override route the origin is the row of the request's `bookId` whose `voiceLinkId` equals the request's voice id (scope `book`: whose `id` equals it), whatever the scope.
-- When `applyOverrideToCastFiles` replaces a My voice slot with a `qwen-<uuid>` name, it writes that uuid as the row's `voiceUuid` in the same write. Today the name is written alone and the row plays a missing or an old file.
+- When `applyOverrideToCastFiles` replaces a My voice slot with a `qwen-<uuid>` name, it writes that uuid as the row's `voiceUuid` in the same write (a name that is the row's own `voiceId` key removes `voiceUuid` instead). Without it the row plays a missing or an old file.
 - `hydrateCharacterVoice` (done by #6304, PR #6318): a row that takes a Qwen slot from its source also takes the source's `voiceUuid`, over a leftover one of its own, unless that slot is a library slot. A uuid that names a voice designed for the row itself is not a leftover and stands. When the source has no `voiceUuid`, a leftover one is dropped only if both rows are on the same voice id. Otherwise a later book that borrows the voice goes back to the old one at the next design.
-- `persistEmotionVariant` skips rows apart from the origin, and every other row whose Qwen slot is a My voice. A variant on a row whose Qwen slot is a My voice is refused with a sentence, as for clones: today it makes a slot whose file does not exist.
+- `persistEmotionVariant` skips rows apart from the origin, and every other row whose Qwen slot is a My voice. A variant on a row whose Qwen slot is a My voice is refused with a sentence, as for clones: it would make a slot whose file does not exist.
 - **Defect fixed with it:** the drawer's Save sends the name of the slot it already has (`qwen-<libraryUuid>`), and the write strips `libraryUuid` and `provenance` from a designed slot, so the character falls back to its old voice. Both are kept when the name written is the slot's own `qwen-<libraryUuid>`.
 - A write with no origin behaves as today. On the override route that is only a request without `bookId`.
 
@@ -112,18 +112,18 @@ The picked row and every `seriesBooks` entry with `state: 'differs'` get the voi
 
 - **Written on each row:** step 7, with its own `engine`; and the picked row's `voiceLinkId`, one `voiceUuid`, and `sharedVoiceId` by the rule of #6310's rebaseline, so that a later design reaches every row. The one `voiceUuid` is the picked row's, or a fresh one when it has none or is separated.
 - **On the picked row** `declinedVoiceFrom` and `declinedVoiceUuids` lose the books and voices of the rows written. Links stay.
-- **Left alone:** `kept_different`, `not_confirmed`, `other_language`, for clones too. The dialog names them before the user confirms. `same` rows get the shared ids only.
+- **Left alone:** `kept_different`, `not_confirmed`, `other_language`, for clones too. The dialog names them before the user confirms. `same` rows get the shared ids only. In the picked book only the picked row is written.
 - **Locks:** `library-voice`, `withBookOps` over all the books, `withCastLocks` over all of them. The set is planned lock-free and decided again inside; a set that changed fails with a retry sentence.
-- **Refused as a whole, naming the book:** a book with a running analysis or design, a cast that cannot be read, a repaired book not read yet (`refuseUnreadRepairedBooks` for every id), a book folder with no id.
+- **Refused as a whole, naming the book:** a book with a running analysis or design, a cast that cannot be read, a repaired book not read yet (`refuseUnreadRepairedBooks` for every id), a book folder with no id, a clone that cannot be made ready on the engine of a row to be written.
 - **A failed write** restores the casts already written, as `separateVoiceLocked` and `rollBack` in `qwen-voice.ts` do. If a restore fails too, the error names the books that were left changed.
 - The answer adds `books: [{ bookId, title, outcome: 'assigned' | 'left_alone' }]`. The browser mirrors only the row of the book it holds.
 
 ## The browser
 
-- `realAssignLibraryVoice` keeps the message of a 409 and adds `code`, `needs`, `engine`, `seriesBooks` to the error.
-- `assignLibraryVoiceFlow({ entry, bookId, characterId, confirm })` sends `modelKey: ui.ttsModelKey`, read when Assign is pressed. It saves queued cast changes first when this tab holds a book, and returns `done` (with the warning), `confirm` (with the server's fields) or `failed` (with a message). On success it refreshes the library; if the tab still holds a book that was written it also mirrors that row with `mirrorCopiedVoice`, marks generated chapters stale and refreshes the voice cards, with the helpers of `src/store/assign-voice-shared.ts`. For "all", the row of a held book that is not the picked one is read again with `api.getBookState`. It never saves the row itself.
-- The question is one step: the facts, the choice when `series` is asked, and one confirm button that sends every answer at once. With "all" chosen it lists the voices that would be replaced per book, clones by name.
-- The dialog re-reads the library when it opens and shows loading, failed and empty states. It reads the chosen book's cast with `api.getBookState` and handles `null` and a failed read. The labels in the list are hints; the server decides.
+- `realAssignLibraryVoice` keeps the message of a 409 and adds `code`, `needs`, `engine`, `seriesBooks` to the error. Any other refusal shows the server's sentence.
+- `assignLibraryVoiceFlow({ entry, bookId, characterId, confirm })` sends `modelKey: ui.ttsModelKey`, read when Assign is pressed, and always sends `confirm` (`{}` when there is no answer yet), so the card never writes unasked. It saves queued cast changes first when this tab holds a book, and returns `done` (with the warning), `confirm` (with the server's fields) or `failed` (with a message). On success it refreshes the library; if the tab still holds a book that was written it also mirrors that row with `mirrorCopiedVoice`, marks generated chapters stale and refreshes the voice cards, with the helpers of `src/store/assign-voice-shared.ts`. For "all", the row of a held book that is not the picked one is read again with `api.getBookState`. It never saves the row itself.
+- The question is one step: the facts, the choice when `series` is asked, and one confirm button that sends every answer at once. With "all" chosen it lists the voices that would be replaced per book, clones by name (read from that book's cast; otherwise "a cloned voice"), and the books left alone. A later book that borrows a designed voice is named in the borrow warning only, because it follows the new voice.
+- The dialog re-reads the book library when it opens and shows loading, failed and empty states. It reads the chosen book's cast with `api.getBookState` and handles `null` and a failed read. The labels in the list are hints; the server decides.
 - The mock writes `MOCK_BOOK_STATES`, as `mockCopyVoice` does, and answers `confirm_needed`, `character` and `books`.
 
 ## Invariants to preserve
@@ -138,10 +138,10 @@ The picked row and every `seriesBooks` entry with `state: 'differs'` get the voi
 
 ## Tasks
 
-1. Server: the contract in `openapi.yaml` and the types; `confirm` with `replace` and `switchEngine`; the write. Any `series` value answers 400 until its own step. Starts now.
-2. Server: the shared group helper, taken out with no change for the rebaseline, with the decliner uuids read once before the walk; a separation holds for every series voice write; the Save, variant and uuid defects. Needs PR #6299 on `main`.
-3. Server: `seriesBooks` and `series: 'book'`, on that helper. `series: 'all'` still answers 400.
-4. Server: `series: 'all'`. Needs #6309 to #6311 on `main`.
+1. Server: the contract in `openapi.yaml` and the types; `confirm` with `replace` and `switchEngine`; the write.
+2. Server: the shared group helper, taken out with no change for the rebaseline, with the decliner uuids read once before the walk; a separation holds for every series voice write; the Save, variant and uuid defects.
+3. Server: `seriesBooks` and `series: 'book'`, on that helper.
+4. Server: `series: 'all'`.
 5. Browser: api types, mock, `assignLibraryVoiceFlow`.
 6. Browser: the dialog, the button, the hint.
 7. E2e at the three viewports, wiki, help topic, release notes, `INDEX.md`, on-box register row.
@@ -155,13 +155,13 @@ The picked row and every `seriesBooks` entry with `state: 'differs'` get the voi
 
 ### Automated coverage
 
-- Server, through the real routes and a temporary workspace: `voice-library.test.ts` (the contract, "only this book", "all books"), `voices.test.ts`, `qwen-voice.test.ts`, `single-design` and `cast-design` tests (the separation), `voice-override-linked.test.ts` unchanged.
+- Server, through the real routes and a temporary workspace: `voice-library.test.ts` (the contract, "only this book", "all books"), `voices.test.ts`, `qwen-voice.test.ts`, `single-design` and `cast-design` tests and `voices.series-separation.test.ts` (the separation).
 - Browser: `assign-library-voice-flow.test.ts`, the dialog's and `my-voices-section`'s tests, and the mock's tests.
-- E2e: `e2e/responsive/my-voices-assign.spec.ts` at the phone, tablet and desktop viewports.
+- E2e: `e2e/responsive/my-voices-assign.spec.ts` at the phone, tablet and desktop viewports: a character with no voice, a Kokoro character switched with the question, "Only this book" and "All books" checked in the Cast views, and a disabled book with its reason.
 
 ### Manual acceptance walkthrough
 
-On the box, recorded in the on-box register: a Kokoro character is switched to Qwen from a card and a chapter is rendered in the new voice; in a two-book series, "Only this book" followed by a new design in the other book leaves the first book's voice as it was.
+On the box, row A150 of the on-box register: a Kokoro character is switched to Qwen from a card and a chapter is rendered in the new voice; in a two-book series, "Only this book" followed by a new design in the other book leaves the first book's voice as it was.
 
 ## Ship notes
 

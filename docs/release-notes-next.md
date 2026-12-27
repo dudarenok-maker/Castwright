@@ -34,6 +34,10 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 
 ## ✨ Headline features
 
+### Assign from a My voices card (new)
+
+- **The card's Assign button picks a book and a character (#4948).** `POST /api/voice-library/{voiceUuid}/assign` takes an optional `confirm`: it answers 409 `confirm_needed` before replacing a voice or moving the character to Qwen, and writes voice, `ttsEngine` and `voiceState` together. In a series, `confirm.series` is `all` (every book that differs, or none) or `book` (kept as a "Don't reuse" separation). Calls without `confirm` answer and write as before. Fixed with it: a separation now holds for every series voice write, including rows with a My voice, and a clone in one book no longer blocks a design in another; a design over a My voice slot now records that voice's uuid, so the character plays it; the drawer's Save keeps a My voice slot's `libraryUuid` and provenance; an emotion variant on a My voice slot is refused instead of naming a file that does not exist. A refused assign that is not a 409 now shows the server's sentence.
+
 ### Voice design without a Gemini key (new)
 
 - **A keyless install designs voices with no setting change (#6222).** `analyzer.personaGeneration.engine` gains `auto` ("Automatic"), now the default: Gemini when a Gemini key resolves, otherwise the default analysis model (Ollama or an OpenAI-compatible endpoint). Installs with a key, and any engine chosen in Advanced settings, behave as before. `PERSONA_GEN_ENGINE=gemini` from the environment with no key counts as `auto`, and **Clean up** offers to remove that line. There is no fallback to another model: when Ollama is the writer and is not running, the design job stops and says Ollama cannot be reached. Setup, Model Manager and each design start point name the writer, which the server reports as `personaWriter`.
