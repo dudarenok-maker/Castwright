@@ -84,7 +84,12 @@ function rewriteQuoteSpans(
 ): string {
   // Where each straight single quotation opens, and where it closes.
   const singles = new Map<number, number>();
-  if (extractorVersion >= 10 && usesStraightSingleQuotes(text)) {
+  // Version 10 read no single marks in a text holding a curly or angle opening mark.
+  if (
+    extractorVersion >= 10 &&
+    (extractorVersion >= 11 || !/[“‘«]/u.test(text)) &&
+    usesStraightSingleQuotes(text)
+  ) {
     let lineStart = 0;
     for (const line of text.split('\n')) {
       for (const run of straightSingleRuns(line)) {
