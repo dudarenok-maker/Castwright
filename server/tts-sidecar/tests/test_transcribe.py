@@ -17,9 +17,11 @@ Pins the load-bearing srv-31 invariants:
 """
 from __future__ import annotations
 
+import gc
 import sys
 import threading
 import types
+import weakref
 from pathlib import Path
 from typing import Any, Optional
 
@@ -437,6 +439,46 @@ def test_load_goes_by_name_when_the_folder_gives_the_wrong_mel_count(
     assert (first.model_name, second.model_name) == (folder, "large-v3")
     assert second.kwargs.get("revision") == revision
     assert engine._model is second
+
+
+def test_the_reload_keeps_the_card_and_never_holds_two_models(
+    fake_whisper_module, monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setenv("ASR_MODEL", "large-v3")
+    monkeypatch.delenv("ASR_MODEL_REVISION", raising=False)
+    monkeypatch.delenv("ASR_COMPUTE_TYPE", raising=False)
+    _fake_lookup(monkeypatch, tmp_path)
+    engine = main.WhisperEngine()
+    loads: list[dict[str, Any]] = []
+    models: list[weakref.ref] = []
+
+    class _Watched:
+        # Unlike `_FakeMelModel`, keeps no strong reference to itself.
+        def __init__(self, model_name: str, **kw: Any) -> None:
+            gc.collect()
+            loads.append(
+                {
+                    "kwargs": kw,
+                    "published": engine._model is not None,
+                    "earlier_alive": any(m() is not None for m in models),
+                }
+            )
+            models.append(weakref.ref(self))
+            self.model = types.SimpleNamespace(n_mels=128)
+            self.feature_extractor = types.SimpleNamespace(
+                mel_filters=np.zeros((128 if model_name == "large-v3" else 80, 201))
+            )
+
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _Watched)
+
+    engine._ensure_loaded(device="cuda:1")
+
+    first, second = loads
+    card = {"device": "cuda", "device_index": 1, "compute_type": "int8_float16"}
+    assert first["kwargs"] == card
+    assert second["kwargs"] == card
+    assert not second["published"], "the short model was published before the check"
+    assert not second["earlier_alive"], "two models were in memory at once"
 
 
 def test_load_stays_on_the_folder_when_the_mel_counts_match(
