@@ -2946,6 +2946,22 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
     expect(screen.queryByTestId('profile-drawer-my-voices-error')).toBeNull();
   });
 
+  it('#6508 shows no note and no error after an assign with no decline and no warning', async () => {
+    assignLibraryVoice.mockResolvedValue({ updated: 1, written: ['qwen', 'coqui'] });
+    const coquiChar: Character = { ...baseChar, ttsEngine: 'coqui' };
+    const { store } = renderDrawer(coquiChar, { bookId: 'book-1', myVoices: myVoicesFixture });
+    store.dispatch(castActions.setCharacters([coquiChar]));
+
+    fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1'));
+
+    /* The assign has to have finished, or the absence checks prove nothing. */
+    await waitFor(() =>
+      expect(store.getState().cast.characters[0].overrideTtsVoices?.coqui?.libraryUuid).toBe('lib1'),
+    );
+    expect(screen.queryByTestId('profile-drawer-my-voices-notice')).toBeNull();
+    expect(screen.queryByTestId('profile-drawer-my-voices-error')).toBeNull();
+  });
+
   it('#6434 removing the assigned voice clears its warning note', async () => {
     assignLibraryVoice.mockResolvedValue({
       updated: 1,

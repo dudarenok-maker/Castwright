@@ -1036,6 +1036,40 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     expect(screen.queryByTestId('voice-library-my-voices-error')).toBeNull();
   });
 
+  it('#6508 shows no note and no error after an assign with no decline and no warning', async () => {
+    assignLibraryVoiceMock.mockResolvedValue({ updated: 1, written: ['qwen', 'coqui'] });
+    /* Keeps the "My voices" group, and so the note's slot, mounted after the refetch. */
+    listVoiceLibraryMock.mockResolvedValue({ voices: [entry] });
+    const coquiChar: Character = { ...marlow, id: 'coqui-char', ttsEngine: 'coqui' };
+    const store = configureStore({
+      reducer: { loadedBook: heldBook('b1'), voiceLibrary: voiceLibrarySlice.reducer, cast: castSlice.reducer },
+      preloadedState: {
+        voiceLibrary: { ...voiceLibrarySlice.getInitialState(), entries: [entry] },
+      },
+    });
+    store.dispatch(castActions.setCharacters([coquiChar]));
+    rtlRender(
+      <VoiceLibraryPanel
+        {...noopProps}
+        bookId="b1"
+        characters={[coquiChar]}
+        ttsModelKey="coqui-xtts-v2"
+      />,
+      { wrapper: ({ children }) => <Provider store={store}>{children}</Provider> },
+    );
+
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-coqui-char'));
+
+    /* The assign has to have finished, or the absence checks prove nothing. */
+    await waitFor(() =>
+      expect(store.getState().cast.characters[0].overrideTtsVoices?.coqui?.libraryUuid).toBe('lib1'),
+    );
+    expect(screen.queryByTestId('voice-library-my-voices-notice')).toBeNull();
+    expect(screen.queryByTestId('voice-library-my-voices-error')).toBeNull();
+    expect(screen.getByTestId('my-voices-panel-assign-lib1')).toBeInTheDocument();
+  });
+
   /* #1953 — the server assigns successfully (200) but flags a designed
      voice's baked language mismatch as a non-fatal `warning`. Mirrors
      profile-drawer.test.tsx's equivalent test for this panel's own assign
