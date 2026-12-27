@@ -1,6 +1,6 @@
 /* #6283 -- every write path over a row carrying a shared-voice mark, with and without a link to
    an earlier book. The expected outcomes are those of main, except where noted. */
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -1914,4 +1914,155 @@ describe('Keep and another preview id on a row with no base file (#6429)', () =>
     expect((await keep(id('qwen-wren-sparrow'))).status).toBe(200);
     expect(readPt('qwen-own-uuid')).toBe('EARLIER');
   });
+});
+
+describe('a Save of a My voices name and the entry it names (#6456)', () => {
+  const LIB = 'qwen-lib-1';
+  const libSlotOf = (provenance: string) => ({ name: LIB, libraryUuid: 'lib-1', provenance });
+  const consent = {
+    personName: 'Della',
+    relationship: 'self',
+    permittedUse: 'personal',
+    attestedAt: new Date().toISOString(),
+    attestedBy: 'Della',
+  };
+  const badRow = () => designed('wren', 'lib-1');
+
+  async function entry(extra: Row = {}) {
+    await writeEntry({
+      voiceUuid: 'lib-1',
+      name: 'Library Wren',
+      provenance: 'designed',
+      tags: [],
+      pinned: false,
+      engines: { qwen: { status: 'ready' } },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      ...extra,
+    });
+    writePt(LIB, 'LIB-VOICE');
+  }
+  afterEach(() => {
+    rmSync(join(workspaceRoot, 'voice-library'), { recursive: true, force: true });
+  });
+  const save = (t: string, name = LIB, scope = 'series') =>
+    request(app)
+      .put('/api/voices/wren/override')
+      .send({ override: { engine: 'qwen', name }, scope, bookId: bookId(t) });
+  const design = (t: string, body: Row = {}) =>
+    post(t, 'wren/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'wren', ...body });
+  const wrenIn = (t: string) => readRow(t, 'wren');
+
+  async function assignedAndSaved(other: Row = row('wren')) {
+    await entry();
+    writeBook('Book One', 1, [row('wren')]);
+    writeBook('Book Two', 2, [other]);
+    const assigned = await request(app)
+      .post('/api/voice-library/lib-1/assign')
+      .send({ bookId: bookId('Book One'), characterId: 'wren' });
+    expect(assigned.status).toBe(200);
+    expect((await save('Book One')).status).toBe(204);
+  }
+
+  it('gives a row with no voice the whole My voice slot and no uuid', async () => {
+    await assignedAndSaved();
+    for (const t of ['Book One', 'Book Two']) {
+      expect(wrenIn(t).overrideTtsVoices.qwen).toEqual(libSlotOf('designed'));
+      expect(wrenIn(t)).not.toHaveProperty('voiceUuid');
+    }
+  });
+
+  it.each(['base', 'angry'])(
+    'a %s design in the other book leaves the library file as it was',
+    async (kind) => {
+      await assignedAndSaved();
+      await design('Book Two', kind === 'base' ? {} : { emotion: kind });
+      expect(readPt(LIB)).toBe('LIB-VOICE');
+      expect(existsSync(qwenVoicePtPath(`${LIB}__angry`))).toBe(false);
+    },
+  );
+
+  it('a book-scoped pick on a row with a preset writes the whole slot and no uuid', async () => {
+    await entry();
+    writeBook('Book Two', 2, [
+      row('wren', { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'af_heart' } } }),
+    ]);
+    expect((await save('Book Two', LIB, 'book')).status).toBeLessThan(300);
+    expect(wrenIn('Book Two').overrideTtsVoices.qwen).toEqual(libSlotOf('designed'));
+    expect(wrenIn('Book Two')).not.toHaveProperty('voiceUuid');
+  });
+
+  it('leaves a row with a voice of its own alone when met by voice id', async () => {
+    const own = row('wren', {
+      ttsEngine: 'kokoro',
+      overrideTtsVoices: { kokoro: { name: 'af_heart' } },
+    });
+    await assignedAndSaved(own);
+    expect(wrenIn('Book Two')).toEqual(own);
+  });
+
+  it.each(['design', 'angry', 'Keep'])(
+    'a row already holding the entry uuid: its next %s writes a copy of its own',
+    async (way) => {
+      await entry();
+      writeBook('Book Two', 2, [badRow()]);
+      if (way === 'Keep') {
+        const preview = await design('Book Two', { preview: true });
+        expect(preview.status).toBe(200);
+        const kept = await post('Book Two', 'wren/promote-voice', {
+          previewVoiceId: preview.body.voiceId,
+          sampleVoiceId: 'wren',
+          modelKey: QWEN_KEY,
+        });
+        expect(kept.status).toBe(200);
+      } else {
+        expect((await design('Book Two', way === 'design' ? {} : { emotion: way })).status).toBe(200);
+      }
+      expect(readPt(LIB)).toBe('LIB-VOICE');
+      expect(existsSync(qwenVoicePtPath(`${LIB}__angry`))).toBe(false);
+      const after = wrenIn('Book Two');
+      expect(after.voiceUuid).toBeTruthy();
+      expect(after.voiceUuid).not.toBe('lib-1');
+      if (way === 'angry') expect(readPt(`qwen-${after.voiceUuid}`)).toBe('LIB-VOICE');
+    },
+  );
+
+  it('a series row holding the entry uuid keeps its link through the move', async () => {
+    await entry();
+    const link = { voiceId: 'series-wren', sharedVoiceId: 'series-wren' };
+    writeBook('Book Two', 2, [{ ...badRow(), ...link }]);
+    expect((await design('Book Two')).status).toBe(200);
+    expect(readPt(LIB)).toBe('LIB-VOICE');
+    expect(wrenIn('Book Two')).toMatchObject(link);
+    expect(wrenIn('Book Two').voiceUuid).not.toBe('lib-1');
+  });
+
+  it('does not hand a cloned voice to another row', async () => {
+    await entry({ provenance: 'cloned', consent });
+    writeBook('Book Two', 2, [row('wren')]);
+    expect((await save('Book Two')).status).toBe(404); // nothing to write
+    expect(wrenIn('Book Two')).toEqual(row('wren'));
+  });
+
+  it('leaves a row alone when the entry cannot be read', async () => {
+    await entry();
+    writeFileSync(join(workspaceRoot, 'voice-library', 'lib-1', 'voice.json'), '{');
+    writeBook('Book Two', 2, [row('wren')]);
+    expect((await save('Book Two')).status).toBe(404); // nothing to write
+    expect(wrenIn('Book Two')).toEqual(row('wren'));
+  });
+
+  it.each(['cloned', 'unreadable'])(
+    'a row already holding the uuid of a %s entry copies nothing and is refused',
+    async (kind) => {
+      await entry(kind === 'cloned' ? { provenance: 'cloned', consent } : {});
+      if (kind === 'unreadable')
+        writeFileSync(join(workspaceRoot, 'voice-library', 'lib-1', 'voice.json'), '{');
+      writeBook('Book Two', 2, [badRow()]);
+      const before = voiceFiles();
+      expect((await design('Book Two')).status).toBe(500);
+      expect(voiceFiles()).toEqual(before);
+      expect(wrenIn('Book Two')).toEqual(badRow());
+    },
+  );
 });

@@ -51,6 +51,7 @@ import {
   qwenVoicesDir,
 } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
+import { isCloneEntry, isLibraryVoiceUuid, readEntry } from '../workspace/voice-library.js';
 import { renameWithRetry, RENAME_RETRY_DELAYS_MS, RETRYABLE_CODES } from '../workspace/atomic-rename.js';
 import { withCastLock, withCastLocks } from '../workspace/cast-lock.js';
 import {
@@ -611,6 +612,8 @@ async function voiceUuidHeldByAnother(
     `deferShared`: a design has no result yet. A row on a uuid another character holds is then
     answered without its link and cast.json is left as it is; the landing calls again, which moves
     it (#6392).
+    A row whose `voiceUuid` is a My voices entry's (#6456) moves the same way, its link kept: the
+    file under it is the entry's. A clone's is never copied, so that design is refused.
     `holding`: another character's landing is about to write the key this row renders (#6429). The
     row moves only if it still does, without a second look at who else holds it, and a design or
     preview of its own follows it. */
@@ -629,27 +632,35 @@ export async function readRowForDesign(
       variant &&
       !!(row as BorrowableRow | undefined)?.matchedFrom?.bookId &&
       (!hasSlot(row!) || slotOnLinkFile(row!));
-    const repair =
+    const borrowed =
       !!row &&
-      !damagedClone &&
       !linkedVoice &&
       borrowsVoiceLink(row, cast!.characters) &&
       (!holding || rendersOwnFrom(row, holding.key));
-    return { cast, row, repair };
+    const onEntry = !holding && isLibraryVoiceUuid(row?.voiceUuid);
+    return { cast, row, borrowed, repair: !!row && !damagedClone && (borrowed || onEntry), onEntry };
   };
   const peek = await read();
   if (!peek.repair) return peek.row;
   return withCastLock(bookDir, async () => {
-    const { cast, row, repair } = await read();
+    const { cast, row, borrowed, repair, onEntry } = await read();
     if (!cast || !row || !repair) return row;
-    let next = withoutVoiceLink(row);
+    let next: CastCharacter = borrowed ? withoutVoiceLink(row) : { ...row };
     /* #6283 — a link to an earlier book stays; only the shared id goes. */
     const { matchedFrom, matchFactors, voiceState } = row as CastCharacter & BorrowableRow;
     if (matchedFrom?.bookId) next = { ...next, ...{ matchedFrom, matchFactors, voiceState } };
     let copy: VoiceCopy | undefined;
     const shared =
-      hasSlot(row) && (!!holding || (await voiceUuidHeldByAnother(bookDir, cast.characters, row)));
+      hasSlot(row) && (onEntry || !!holding || (await voiceUuidHeldByAnother(bookDir, cast.characters, row)));
     if (shared && deferShared) return next;
+    if (onEntry && shared && !row.overrideTtsVoices?.qwen?.libraryUuid) {
+      const entry = await readEntry(row.voiceUuid!);
+      if (!entry || isCloneEntry(entry)) {
+        throw new RetryableForkError(
+          "This character's voice is a My voices file that cannot be copied, so nothing was saved over it. Assign the character a voice again.",
+        );
+      }
+    }
     if (!hasSlot(row) || (shared && row.overrideTtsVoices?.qwen?.libraryUuid)) delete next.voiceUuid;
     else if (shared || slotOnLinkFile(row)) {
       const slot = normaliseCastCharacter(row).overrideTtsVoices!.qwen!;
@@ -1382,7 +1393,8 @@ async function isolateForKeep(
   const staged = body.previewVoiceId;
   const expected = previewVoiceIdFor(qwenStorageKey(row, characterId), bookId, characterId);
   /* The common case: nothing to move or carry. */
-  if (confirmed && staged === expected && !borrowsVoiceLink(row, cast.characters)) return undefined;
+  if (confirmed && staged === expected && !borrowsVoiceLink(row, cast.characters) && !isLibraryVoiceUuid(row.voiceUuid))
+    return undefined;
   if (staged !== expected) {
     /* A retry after an earlier Keep carried this preview and then failed: the carried one says so. */
     const record = await readJson<{ carriedFrom?: string }>(qwenVoiceSidecarPath(expected)).catch(() => null);
@@ -2627,14 +2639,15 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
          moves at Keep. A link made under the render is not this design's to drop. */
       let current = now;
       let movedFrom: string | undefined;
-      if (!p.preview && now.voiceId) {
-        if (now.voiceId !== watcher.linkId) throw new DesignVoiceChangedError();
+      const onEntry = isLibraryVoiceUuid(now.voiceUuid);
+      if (!p.preview && (now.voiceId || onEntry)) {
+        if (now.voiceId && now.voiceId !== watcher.linkId) throw new DesignVoiceChangedError();
         const moved = await readRowForDesign(p.bookDir, p.characterId, !!p.emotion);
-        if (moved && !moved.voiceId) {
+        if (moved && (onEntry ? moved.voiceUuid !== now.voiceUuid : !moved.voiceId)) {
           const from = watcher.key;
           current = moved;
           watcher.key = qwenStorageKey(moved, p.characterId);
-          watcher.linkId = moved.id;
+          watcher.linkId = moved.voiceId ?? moved.id;
           await notePreviewRowMoved(from, watcher.key, p.bookId, p.characterId);
           movedFrom = from;
         }

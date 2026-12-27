@@ -40,6 +40,7 @@ import {
   voicesMetaPath,
 } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
+import { isCloneEntry, isLibraryVoiceUuid, readEntry } from '../workspace/voice-library.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
@@ -1349,6 +1350,11 @@ export async function applyOverrideToCastFiles(
   /* #6409 -- is there a voice file under that name? Then a row with no uuid can only play it with
      the uuid: the render reads `qwen-<voiceUuid ?? voiceId>`, not the name. */
   const designedFile = !!designedUuid && existsSync(qwenVoicePtPath(override!.name));
+  /* #6456 -- `qwen-<uuid>` may name a My voices entry. Its uuid is never a row's `voiceUuid`: a row
+     takes the entry's whole slot instead, or nothing when the entry is a clone or cannot be read. */
+  const libraryName = isLibraryVoiceUuid(designedUuid);
+  const entry = libraryName ? await readEntry(designedUuid!) : null;
+  const handedOn = entry && !isCloneEntry(entry) ? entry : undefined;
   if (await hasClonedSlotAmongMatches(voiceId, seriesFilter, otherThanEngine, onlyBook, separatedUuid)) {
     return {
       updated: 0,
@@ -1418,6 +1424,9 @@ export async function applyOverrideToCastFiles(
         return original; // unchanged — dirty=true still fires (harmless idempotent rewrite)
       }
       const normalised = normaliseCastCharacter(original);
+      const heldSlot = libraryName ? normalised.overrideTtsVoices?.qwen : undefined;
+      const holdsEntry = !!heldSlot && heldSlot.libraryUuid === designedUuid;
+      if (libraryName && !holdsEntry && !handedOn) return original;
       const replacement: CastCharacter = { ...normalised };
       if (override === null) {
         delete replacement.overrideTtsVoices;
@@ -1468,10 +1477,18 @@ export async function applyOverrideToCastFiles(
       delete replacement.overrideTtsVoice;
       /* #6409 -- a row with no uuid takes a name other than its own key's only with the uuid. Met
          by voice id, a row with a voice of its own is left alone. */
-      if (designedFile && !original.voiceUuid && override!.name !== qwenStorageKey(original, original.id)) {
+      if (designedFile && !holdsEntry && !original.voiceUuid && override!.name !== qwenStorageKey(original, original.id)) {
         const hasVoice = !!original.overrideTtsVoice || Object.keys(original.overrideTtsVoices ?? {}).length > 0;
         if (hasVoice && typeof onlyBook !== 'object') return original;
-        replacement.voiceUuid = designedUuid;
+        if (!libraryName) replacement.voiceUuid = designedUuid;
+      }
+      if (libraryName) {
+        const qwen = replacement.overrideTtsVoices!.qwen!;
+        replacement.overrideTtsVoices!.qwen = {
+          ...qwen,
+          libraryUuid: designedUuid,
+          provenance: holdsEntry ? heldSlot!.provenance : handedOn!.provenance,
+        };
       }
       /* #6283 — a voice chosen for one row by its own id is that row's: a later
          write to the shared id must not overwrite it. */
