@@ -317,14 +317,14 @@ const PERSIST_RULES: Record<
    unsaved (`saved` already carries the new, unsaved title then); `saved` is only
    seeded by a full read, so a fresh book on analysing/confirm falls back to its
    library entry. While the book is marked `needsFullRead` both `bookMeta` copies
-   may predate disk (a Library Edit rename), so only the library entry counts. */
+   may predate disk (a Library Edit rename), so the library entry goes first: it
+   follows every title this tab learns (library-slice `extraReducers`), so it is
+   no older than `bookMeta`. With no entry, `bookMeta` is all there is. */
 export function savedTitleOf(s: PersistableRootState, bookId: string): string | undefined {
-  const meta = s.bookMeta?.needsFullRead?.[bookId] ? undefined : s.bookMeta;
-  return (
-    meta?.lastCommitted?.[bookId]?.saved?.title ??
-    meta?.saved?.[bookId]?.title ??
-    s.library?.books?.find((b) => b.bookId === bookId)?.title
-  );
+  const meta =
+    s.bookMeta?.lastCommitted?.[bookId]?.saved?.title ?? s.bookMeta?.saved?.[bookId]?.title;
+  const library = s.library?.books?.find((b) => b.bookId === bookId)?.title;
+  return s.bookMeta?.needsFullRead?.[bookId] ? (library ?? meta) : (meta ?? library);
 }
 
 /* Rules whose patch is keyed by the book itself, not by the loaded slices.

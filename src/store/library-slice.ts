@@ -6,6 +6,7 @@
 
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import type { ActiveAnalysisSummary, LibraryBook, LibraryResponse } from '../lib/types';
+import { bookMetaActions } from './book-meta-slice';
 
 export interface LibraryState {
   loaded: boolean;
@@ -45,6 +46,11 @@ function flattenAuthors(authors: LibraryResponse['authors']): LibraryBook[] {
   const out: LibraryBook[] = [];
   for (const a of authors) for (const s of a.series) for (const b of s.books) out.push(b);
   return out;
+}
+
+/** Every copy of one book's entry: the flat list and the `authors` tree. */
+function entriesOf(s: LibraryState, bookId: string): LibraryBook[] {
+  return [...s.books, ...flattenAuthors(s.authors)].filter((b) => b.bookId === bookId);
 }
 
 /** Book ids sharing a series with `bookId`, per the already-loaded library
@@ -95,8 +101,7 @@ export const librarySlice = createSlice({
     /** Point one book at a new cover URL (its `?v=` changed server-side). */
     setCoverUrl: {
       reducer: (s, a: PayloadAction<{ bookId: string; url: string | null }>) => {
-        const all = [...s.books, ...flattenAuthors(s.authors)];
-        for (const b of all) if (b.bookId === a.payload.bookId) b.coverImageUrl = a.payload.url ?? undefined;
+        for (const b of entriesOf(s, a.payload.bookId)) b.coverImageUrl = a.payload.url ?? undefined;
       },
       prepare: (bookId: string, url: string | null) => ({ payload: { bookId, url } }),
     },
@@ -109,6 +114,24 @@ export const librarySlice = createSlice({
       for (const snap of a.payload) next[snap.bookId] = snap;
       s.pausedSnapshots = next;
     },
+  },
+  /* #6424 — the library is re-read only at mount and on the Library screen, so
+     each entry's title follows what this tab learns from disk in between: a
+     title save that landed, and a full read of the book. `savedTitleOf` relies
+     on it for a book marked `needsFullRead`. */
+  extraReducers: (builder) => {
+    builder
+      .addCase(bookMetaActions.commitFieldsLanded, (s, a) => {
+        const { title } = a.payload.landed;
+        if (title === undefined) return;
+        for (const b of entriesOf(s, a.payload.bookId)) b.title = title;
+      })
+      .addCase(bookMetaActions.hydrateFromBookState, (s, a) => {
+        const { bookId, state, keepDraft, landedFields } = a.payload;
+        /* The read predates a title save that landed after it was issued. */
+        if (keepDraft && landedFields?.includes('title')) return;
+        for (const b of entriesOf(s, bookId)) b.title = state.title;
+      });
   },
 });
 

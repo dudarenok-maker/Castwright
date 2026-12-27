@@ -23,11 +23,12 @@ import {
 import { castSlice, castActions } from './cast-slice';
 import { changeLogSlice } from './change-log-slice';
 import { createBookStateDisk } from '../test/book-state-disk';
-import type { Character, SliceRevision } from '../lib/types';
+import type { Character, LibraryBook, SliceRevision } from '../lib/types';
 import { manuscriptSlice, manuscriptActions } from './manuscript-slice';
 import { uiSlice } from './ui-slice';
 import { notificationsSlice } from './notifications-slice';
 import { bookMetaSlice, bookMetaActions, selectEffectiveMeta } from './book-meta-slice';
+import { librarySlice, libraryActions } from './library-slice';
 
 function makeStore(state: Record<string, unknown>) {
   return {
@@ -1502,6 +1503,113 @@ describe('savedTitleOf and a stale bookMeta copy (#6424)', () => {
 
   it('keeps the bookMeta title when the book is not marked', () => {
     expect(savedTitleOf(state({}), 'book-1')).toBe('Old Title');
+  });
+
+  it('falls back to bookMeta while marked when the library has no entry', () => {
+    const s = baseState({
+      bookMeta: {
+        draft: null,
+        saved: { 'book-1': { title: 'Old Title' } },
+        needsFullRead: { 'book-1': 1 },
+      },
+      library: { books: [] },
+    }) as never;
+    expect(savedTitleOf(s, 'book-1')).toBe('Old Title');
+  });
+});
+
+/* #6424 — a mark does not mean the library is newer: the stale refusal and
+   Layout's re-mark do not re-read it. So the library entry has to follow every
+   title this tab learns. */
+describe('the library title follows the titles this tab learns (#6424)', () => {
+  const entry = { bookId: 'book-1', title: 'Old Title' } as LibraryBook;
+  const read = {
+    bookId: 'book-1',
+    state: { title: 'Old Title', author: 'Marin Vale', series: '' },
+  };
+  function setup() {
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        manuscript: manuscriptSlice.reducer,
+        changeLog: changeLogSlice.reducer,
+        bookMeta: bookMetaSlice.reducer,
+        library: librarySlice.reducer,
+        notifications: notificationsSlice.reducer,
+      },
+      middleware: (getDefault) =>
+        getDefault({ serializableCheck: false }).concat(persistenceMiddleware),
+    });
+    store.dispatch(
+      libraryActions.hydrate({
+        authors: [{ name: 'Marin Vale', series: [{ name: '', books: [{ ...entry }] }] }],
+      }),
+    );
+    store.dispatch(bookMetaActions.hydrateFromBookState(read));
+    return store;
+  }
+  const rename = (store: ReturnType<typeof setup>) => {
+    store.dispatch(bookMetaActions.setDraftField({ field: 'title', value: 'New Title' }));
+    store.dispatch(bookMetaActions.commitDraft({ bookId: 'book-1' }));
+  };
+  const land = (store: ReturnType<typeof setup>) =>
+    store.dispatch(
+      bookMetaActions.commitFieldsLanded({
+        bookId: 'book-1',
+        landed: { title: 'New Title' },
+        settled: ['title'],
+      }),
+    );
+  const libraryTitles = (store: ReturnType<typeof setup>) => {
+    const { books, authors } = store.getState().library;
+    return [books[0].title, authors[0].series[0].books[0].title];
+  };
+
+  it('names a landed rename while the book is marked by a writer that re-reads no library', () => {
+    const store = setup();
+    rename(store);
+    land(store);
+    store.dispatch(bookMetaActions.markNeedsFullRead({ bookId: 'book-1', refused: [] }));
+    expect(savedTitleOf(store.getState() as never, 'book-1')).toBe('New Title');
+  });
+
+  it('updates the library title when a title save lands', async () => {
+    const store = setup();
+    store.dispatch(uiSlice.actions.openBook({ id: 'book-1', status: 'complete' }));
+    rename(store);
+    expect(libraryTitles(store)).toEqual(['Old Title', 'Old Title']);
+    await advance(500);
+    expect(putBookState).toHaveBeenCalledWith('book-1', {
+      slice: 'state',
+      patch: { title: 'New Title' },
+    });
+    expect(libraryTitles(store)).toEqual(['New Title', 'New Title']);
+  });
+
+  it('takes the title of a full read', () => {
+    const store = setup();
+    store.dispatch(
+      bookMetaActions.hydrateFromBookState({
+        ...read,
+        state: { ...read.state, title: 'Disk Title' },
+      }),
+    );
+    expect(libraryTitles(store)).toEqual(['Disk Title', 'Disk Title']);
+  });
+
+  it('keeps a landed title over a full read issued before it landed', () => {
+    const store = setup();
+    rename(store);
+    land(store);
+    store.dispatch(
+      bookMetaActions.hydrateFromBookState({
+        ...read,
+        keepDraft: true,
+        landedFields: ['title'],
+      }),
+    );
+    expect(libraryTitles(store)).toEqual(['New Title', 'New Title']);
   });
 });
 
