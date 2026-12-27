@@ -24,6 +24,8 @@ import types
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 SIDECAR_ROOT = Path(__file__).resolve().parent.parent
 if str(SIDECAR_ROOT) not in sys.path:
     sys.path.insert(0, str(SIDECAR_ROOT))
@@ -125,6 +127,66 @@ def test_preload_that_loads_nothing_is_reported_as_failed(monkeypatch, caplog) -
         r.levelno == logging.WARNING and "DLL failed to load" in r.message
         for r in caplog.records
     ), "a real load failure must log at WARNING, not INFO"
+
+
+def _ort_132(tmp_path, calls: list) -> types.ModuleType:
+    """onnxruntime 1.32: preload_dlls() prints nothing for a cuDNN, cuFFT or
+    nvrtc DLL that does not load."""
+    init = tmp_path / "onnxruntime" / "__init__.py"
+    names = ["cublas64_13.dll", "cufft64_12.dll", "libnvrtc.so.13", "cudnn64_9.dll"]
+    return _module_with(
+        "onnxruntime",
+        preload_dlls=lambda **kwargs: None,
+        __version__="1.32.0",
+        cuda_version="13.2",
+        __file__=str(init),
+        _get_nvidia_dll_paths=lambda is_windows: [("nvidia", "x", n) for n in names],
+    )
+
+
+@pytest.mark.parametrize("broken", ["cudnn64_9.dll", "cufft64_12.dll", "libnvrtc.so.13"])
+def test_preload_reports_a_dll_onnxruntime_calls_optional(
+    monkeypatch, caplog, tmp_path, broken
+) -> None:
+    tried: list[str] = []
+
+    def _cdll(path, *args, **kwargs):
+        tried.append(Path(path).name)
+        if Path(path).name == broken:
+            raise OSError("not found")
+
+    monkeypatch.setattr(main.ctypes, "CDLL", _cdll)
+    monkeypatch.setitem(sys.modules, "onnxruntime", _ort_132(tmp_path, tried))
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        result = main._preload_ort_cuda_dlls()
+
+    assert result == "failed"
+    assert any(f"Failed to load {broken}: not found" in r.message for r in caplog.records)
+    assert "cublas64_13.dll" not in tried, "onnxruntime reports this one itself"
+
+
+def test_preload_does_not_report_an_optional_dll_that_loads_by_name(
+    monkeypatch, caplog, tmp_path
+) -> None:
+    """A DLL missing under nvidia/ but found on the default search path is what
+    onnxruntime itself accepts."""
+    bundled = tmp_path / "nvidia" / "x" / "cudnn64_9.dll"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_bytes(b"not a library")
+
+    def _cdll(path, *args, **kwargs):
+        if str(path) == str(bundled):
+            raise OSError("bad image")
+
+    monkeypatch.setattr(main.ctypes, "CDLL", _cdll)
+    monkeypatch.setitem(sys.modules, "onnxruntime", _ort_132(tmp_path, []))
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        result = main._preload_ort_cuda_dlls()
+
+    assert result == "preloaded"
+    assert not any("Failed to load" in r.message for r in caplog.records)
 
 
 def test_preload_missing_symbol_degrades_to_noop(monkeypatch, caplog) -> None:
@@ -273,6 +335,8 @@ def test_preload_success_with_zero_nvidia_provenance_is_not_claimed(
             ("nvidia", "cudnn", "bin", "cudnn64_9.dll"),
             ("nvidia", "cublas", "bin", "cublas64_12.dll"),
         ]
+
+    monkeypatch.setattr(main.ctypes, "CDLL", lambda *a, **k: None)
 
     fake_onnxruntime_dir = tmp_path / "site-packages" / "onnxruntime"
     fake_onnxruntime_dir.mkdir(parents=True)

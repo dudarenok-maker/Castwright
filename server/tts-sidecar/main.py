@@ -169,6 +169,44 @@ def _measure_nvidia_dll_provenance(onnxruntime) -> Optional[tuple]:
         return None
 
 
+def _optional_dll_load_failures(onnxruntime) -> list[str]:
+    """ONNX Runtime 1.32's `preload_dlls()` prints nothing when a cuDNN, cuFFT
+    or nvrtc DLL fails to load (it calls them optional). Load those the way it
+    does -- the full path under `nvidia/`, then the bare name -- and return a
+    "Failed to load" line for each that neither way finds. Empty when this
+    build or platform has nothing to check.
+    """
+    get_paths = getattr(onnxruntime, "_get_nvidia_dll_paths", None)
+    ort_file = getattr(onnxruntime, "__file__", None)
+    if (
+        not getattr(onnxruntime, "cuda_version", None)
+        or get_paths is None
+        or not ort_file
+        or not sys.platform.startswith(("win32", "linux"))
+    ):
+        return []
+    site_packages = os.path.dirname(os.path.dirname(os.path.abspath(ort_file)))
+    try:
+        dll_paths = get_paths(sys.platform == "win32")
+    except Exception:
+        return []
+    failures = []
+    for parts in dll_paths:
+        name = parts[-1]
+        if not any(kind in name for kind in ("cudnn", "cufft", "nvrtc")):
+            continue
+        full = os.path.join(site_packages, *parts)
+        for candidate in [full, name] if os.path.isfile(full) else [name]:
+            try:
+                ctypes.CDLL(candidate)
+                break
+            except OSError as e:
+                error = e
+        else:
+            failures.append(f"Failed to load {name}: {error}")
+    return failures
+
+
 def _add_nvidia_dll_dirs_to_path() -> list[str]:
     """Castwright#2752-followup / register row A28 (discharged 2026-08-31 on-box run):
     `onnxruntime.preload_dlls()` (below) only preloads the FIXED set of DLLs
@@ -383,7 +421,7 @@ def _preload_ort_cuda_dlls() -> str:
     to close it. Both substrings are still in 1.32; re-check this coupling by
     hand whenever that constant (`install-ort.mjs`) is bumped. 1.32 is built for
     CUDA 13 and prints no "Failed to load" line for a cuDNN, cuFFT or nvrtc DLL,
-    so this guard does not see those fail.
+    so `_optional_dll_load_failures` adds those lines.
 
     Returns a status string for tests; not part of any external contract.
     """
@@ -414,6 +452,8 @@ def _preload_ort_cuda_dlls() -> str:
         )
         return "failed"
     output = buf.getvalue()
+    if "Skip loading" not in output:
+        output += "".join(f"{line}\n" for line in _optional_dll_load_failures(onnxruntime))
     for line in output.splitlines():
         if line.strip():
             log.info("[ort-preload] %s", line)
