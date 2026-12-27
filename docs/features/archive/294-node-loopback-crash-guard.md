@@ -1,6 +1,6 @@
 ---
-status: active
-shipped: null
+status: stable
+shipped: 2026-11-21
 owner: null
 ---
 
@@ -110,13 +110,17 @@ Owned by the later steps: #4492 (a version-range unit test with a mutation) and 
 
 1. On a Windows box running Node 24.15.0, `npm start` in `server/` refuses with the version message (after #4492).
 2. On Node 24.16.0 or newer it starts.
-3. The Pinokio "run Update again" message, two-Update convergence, the in-app upgrade being held back (the previous release relaunched, the reason shown on the upgrade card) and `logs/node-refused.log` can only be proven on a real Windows box: on-box register row E117 owns them. Not run at PR time.
+3. The Pinokio "run Update again" message, two-Update convergence, the in-app upgrade being held back (the previous release relaunched, the reason shown on the upgrade card) and `logs/node-refused.log` can only be proven on a real Windows box: on-box register row E117 owned them (discharged 2026-12-27 on the owner's confirmation). Not run at PR time.
 
 ## Pending steps
 
 - [x] #4492 - the start-up guard, reading the range list above.
 - [x] #4493 - Pinokio and `engines`: `nodejs>=24.16.0,<25` in `pinokio-scripts/install.js:43` and `pinokio-scripts/update.js:42`, and the `engines` floor.
 - [x] #4495 - docs and release notes (`INSTALL.md`, the wiki mirror, `.nvmrc`).
-- [ ] #4494 - the final `[verify]` child, which opens the PR.
+- [x] #4494 - the final `[verify]` child, which opens the PR.
 
 Out of scope: the thread-pool teardown crash (the "Separate finding" in the #4443 comment).
+
+## Ship notes
+
+Merged 2026-11-21 via PR #4535 (merge commit `8efa2156b`), closing #4443. The refusal bullet was proven on-box on 2026-12-12 (`docs/testing/onbox-2026-12-12/E117.md`); the remaining Pinokio and in-app upgrade bullets of register row E117 were confirmed cleared by the repo owner on 2026-12-27 and the row discharged. Plan flipped to `stable` and archived.

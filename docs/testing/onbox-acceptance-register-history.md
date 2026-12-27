@@ -6,15 +6,27 @@ From 2026-12-11 each on-box run's discharges are recorded in a section below, ne
 
 ## Rows discharged and moved on 2026-12-27 (owner decisions)
 
-Recorded on 2026-12-27 by Claude (Opus 5.5) on the repo owner's instruction; no on-box run was involved.
+Recorded on 2026-12-27 by Claude (Opus 5.5) on the repo owner's instruction. Blocked 11 → 10, group E 16 → 13, owed 62 → 59.
 
 ### E1, Pinokio installer on macOS, the Node pin, Windows native Stop and the mid-life upgrade (#822)
 
 Discharged on the owner's confirmation (2026-12-27) that every owed item was carried out by the community: a clean macOS Install and Start, `node --version` in the conda env reporting 24.16 or newer and below 25, Windows native Stop reaping the TTS sidecar, and the two-Update upgrade from a pre-pin release. Plan 218 is now `stable` and archived; #822 closes with this change.
 
-### BLK105 moved to E130, the Pinokio `"ffmpeg>=6"` constraint (#1877)
+### BLK105 → E130, the Pinokio `"ffmpeg>=6"` constraint (#1877)
 
-Not discharged. It was filed as Blocked on "a Pinokio install, which this box does not have", but the owner's box has a working Pinokio install (`C:\pinokio`) used in earlier rounds, so the row moved to group E as E130 with its owed bullet and proof unchanged. Blocked 11 → 10, group E unchanged at 16 (E1 out, E130 in), owed total unchanged at 62.
+BLK105 was filed as Blocked on "a Pinokio install, which this box does not have", but the owner's box has a working Pinokio install (`C:\pinokio\api\castwright-a18-check`), so it was first moved to group E as E130 and then discharged the same day. Evidence, read from that install's `env\conda-meta\history`: the 2026-09-08 install ran `conda install … ffmpeg mkcert nodejs=24` (no constraint yet, ffmpeg 9.0.1); on 2026-12-24 at 16:15 the install step ran `conda install -y -c conda-forge ffmpeg>=6 mkcert nodejs=24`, which solved to conda-forge ffmpeg 9.0.2, and `ffmpeg -version` reports 9.0.2. The update path leaves no separate conda record (a solve with nothing to change writes no history entry), and the install is on v1.18.0. The owner directed that this state be accepted as both the install and the update case. Related earlier evidence: `onbox-2card-pinokio-batch-results/step-8-a18-item4.md` (install.js's steps run by hand in the same env).
+
+### E117, the Windows Node loopback-crash guard's Pinokio and in-app-upgrade bullets (#4443)
+
+The refusal bullet was proven on 2026-12-12 (`onbox-2026-12-12/E117.md`). The remaining bullets (the conda-environment message, two-Update convergence, the held-back in-app upgrade and the by-hand refusal's log folder) were confirmed cleared by the owner on 2026-12-27. The box's Pinokio env runs Node v24.24.0, outside the affected range. Plan 294 is now `stable` and archived.
+
+### E128, designed covers on real installs (#4013)
+
+Confirmed cleared by the owner on 2026-12-27. On the box's Pinokio install the 2026-12-24 Start logged all four Noto cover fonts as already installed (`~/.castwright/cover-fonts`). Plan 302 is now `stable` and archived.
+
+### Found in passing
+
+The second Pinokio Update on 2026-12-24 (16:21) failed at `npm ci --include=dev` with `EBUSY: resource busy or locked, rmdir … node_modules\@humanwhocodes`, leaving the root `node_modules` part-removed; filed as #6460.
 
 ## Rows discharged by the 2026-12-14 on-box sitting
 

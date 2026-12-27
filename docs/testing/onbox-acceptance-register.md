@@ -62,13 +62,13 @@ A row another lane published to the live view has to be carried by every later p
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 16 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 13 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 10 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**62 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -992,23 +992,6 @@ The automated tests pin the ranking, the repair, the write gate and the banner a
 
 **Criteria:** The bullets above; plan [`288-book-op-lock.md`](../features/288-book-op-lock.md), "Repair of existing duplicate bookIds (#3713)". Issue [#3713](https://github.com/dudarenok-maker/Castwright/issues/3713).
 
-### E117 · Windows Node loopback-crash guard: the refusal, the Pinokio "run Update again" message, two-Update convergence and `logs/node-refused.log` ([#4443](https://github.com/dudarenok-maker/Castwright/issues/4443), PR [#4535](https://github.com/dudarenok-maker/Castwright/pull/4535)) · **a Windows box; no GPU needed**
-
-The automated tests pin the range list, the message text and the log write against injected versions and paths. They cannot start a real affected Node, see Pinokio's conda environment shadow PATH, or see the in-app upgrade's hidden restart. Plan [`294-node-loopback-crash-guard.md`](../features/294-node-loopback-crash-guard.md) holds the affected-release table. The Pinokio pin itself is E1's job; this row is the refusal.
-
-**Owed:**
-
-- **The conda-environment message.** On a Pinokio install whose conda env holds an affected Node, press Start. The message says the Node comes from Pinokio's environment and tells you to run Update in Pinokio again. It does not point at nodejs.org.
-- **Two-Update convergence.** From a pre-pin release on an affected conda Node, run Update once and then Start: expect the refusal above (the first Update runs the old `update.js`; see E1). Run Update a second time: `node --version` in a Pinokio shell reports 24.16.0 or newer below 25, and Start now works. Record the Node version after each Update.
-- **A held-back in-app upgrade.** From an install on an affected Node, use "Upgrade & restart" in the app to move to a release carrying the guard. The app must come back on the previous release rather than staying on the "app is restarting" page: `.current-version` names the previous release again, and the upgrade card shows "Upgrade to vX was held back and you are still running vY" with the Node to install. The reason is shown only in the browser tab left on the "app is restarting" screen, so keep the upgrading tab open and read it there; a reloaded or new tab shows only the previous version. No `node-refused.log` is expected on this path. Then install Node v24.16.0 or newer and upgrade again: it switches and starts the new release. With a further release available while the held-back one is still on disk, press Upgrade again on the same Node: it must roll back to the original release, never to the held-back one.
-- **Where a by-hand refusal is logged: re-run on the next on-box sitting.** On 2026-12-12 a by-hand `npm run start:prod` inside `releases\v1.16.0`, with `APP_LOG_DIR` unset, wrote `node-refused.log` to the release folder's own `logs`, not the install root's, because the guard's default was the folder it ran from. [#5784](https://github.com/dudarenok-maker/Castwright/issues/5784) was decided as option (a), the row is right and the code is fixed (PR #5832): `defaultLogDir` in `scripts/lib/node-runtime-guard.mjs` now resolves the install root. Expected: the same by-hand run writes `<install>\logs\node-refused.log` and nothing in the release folder. Re-run it with `<install>\logs` present and absent.
-
-**Proven so far:** On 2026-12-12 (`main` @ d6e0dd2f and a real v1.16.0 install, Node v24.15.0 portable, sha256 checked against nodejs.org), the refusal bullet passed: `npm run start:prod` exited 1 with `Castwright can't start on Node v24.15.0 on Windows: that Node release has a known networking crash (libuv#5106). Install Node v24.16.0 or newer from https://nodejs.org and start Castwright again.`, and under `npm start` the server's own guard wrote the same message to `logs\server.err.log`. Neither exited 0xC0000409. On Node v24.22.3 both started as before. On the install, `node <install>\launch.mjs` on the affected Node wrote `<install>\logs\node-refused.log` (one timestamped line), with `logs\` present and with it absent, and so did `APP_LOG_DIR=<install>\logs`. Evidence: `onbox-2026-12-12/E117.md`. Found in passing: `npm start` waits on hard-coded ports, so in a port-slot worktree it always ends `[FAIL]` ([#5785](https://github.com/dudarenok-maker/Castwright/issues/5785)).
-
-**Setup:** A Windows box with an affected Node (and, for the second and third bullets, Pinokio with a pre-pin install); no GPU.
-
-**Criteria:** The bullets above; plan [`294-node-loopback-crash-guard.md`](../features/294-node-loopback-crash-guard.md), "Manual acceptance walkthrough". Issue [#4443](https://github.com/dudarenok-maker/Castwright/issues/4443), pull request [#4535](https://github.com/dudarenok-maker/Castwright/pull/4535).
-
 ### E119 · The companion's idle and out-of-band saves never win a resume sync ([#4650](https://github.com/dudarenok-maker/Castwright/issues/4650)) · **a real Android phone; no GPU needed**
 
 `PlayerController` stamps `listenedAt` (the resume-sync last-write-wins key) only when the engine was playing since the previous save, and a played save is stamped with the last time audio was actually playing. The automated tests drive a fake engine. Nothing automated proves the behaviour of the real `JustAudioEngine` (`playing` and the position stream) or of the audio session's own auto-pause on a headset unplug or Bluetooth disconnect.
@@ -1137,24 +1120,6 @@ The companion's pairing (the token, and the pinned CA PEM saved under a second k
 
 **Criteria:** The bullets above; evidence doc [`android-secure-storage-10-to-11.md`](android-secure-storage-10-to-11.md); issue [#4726](https://github.com/dudarenok-maker/Castwright/issues/4726).
 
-### E128 · Designed covers render on real installs, with the CJK fonts fetched by the server ([#4013](https://github.com/dudarenok-maker/Castwright/issues/4013)) · **a Windows machine or VM with network and a non-ASCII versioned install path, and a Pinokio install; no GPU needed**
-
-CI proves layout and rendering on ubuntu, macOS and Windows from committed font subsets, and downloads nothing. It does not show the real font download into a versioned install, a non-ASCII install path, the server's memory use, or a Pinokio install.
-
-**Owed:**
-
-- **Upgrade.** After an in-app upgrade into this release, on a versioned install whose path contains non-ASCII characters (for example a user profile folder named `Тест`), `<install>/models/fonts/` holds the four Noto files within a few minutes of the first start, and their sha256s match `cjk-manifest.json`.
-- **Three scripts.** Importing `server/src/__fixtures__/the-coalfall-commission.zh.md` with cover search finding nothing shows a designed cover in Chinese type on the details screen; a `ja` import shows one in Japanese type; an English book's designed cover renders on the same install.
-- **Fonts missing.** With the fonts directory emptied and the network blocked, start the server and import the `zh` fixture: the tile says the Chinese cover fonts are still downloading. Unblock the network and press `Try again` after the 5-minute window: the Chinese designed cover appears without a restart.
-- **Memory.** After rendering `en`, `zh` and `ja` covers, the server's resident memory is within 200 MB of what it was before the first render (Task Manager or `Get-Process`).
-- **Pinokio.** A Pinokio install and a Pinokio update both run the font step; with the network blocked, both still complete.
-
-**Proven so far:** Not yet run.
-
-**Setup:** A Windows machine or VM with network, a versioned install at a non-ASCII path, and a Pinokio install on any box; no GPU.
-
-**Criteria:** The bullets above; plan [302, section "On-box acceptance"](../features/302-cover-before-analysis.md); issue [#4013](https://github.com/dudarenok-maker/Castwright/issues/4013).
-
 ### E129 · The published Docker image runs on a native Linux host with an NVIDIA GPU ([#433](https://github.com/dudarenok-maker/Castwright/issues/433)) · **a native Linux host with an NVIDIA GPU, Docker Engine 28+, Docker Compose 2.24.4+ and the NVIDIA Container Toolkit; a phone**
 
 The plan's checks ran on Docker Desktop on Windows, which reaches the GPU another way. They do not show what a native Linux host gives the app's user, the published image, or a phone on the LAN file. The image holds no voice engine runtime, ffmpeg, voice or analysis model: the setup wizard downloads them.
@@ -1174,20 +1139,6 @@ The plan's checks ran on Docker Desktop on Windows, which reaches the GPU anothe
 **Setup:** A native Linux host with an NVIDIA GPU, the NVIDIA Container Toolkit and about 16 GB free for the runtime install, the image published by the first release that carries it, and a phone on the same network.
 
 **Criteria:** The bullets above; plan [307, section "Task 14 - Acceptance register"](../features/307-docker-lean-image.md); plan [306, section "Task 9 - Acceptance register"](../features/306-docker-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
-
-### E130 · ops-35 ffmpeg floor — the Pinokio `"ffmpeg>=6"` constraint on a real conda env ([#1877](https://github.com/dudarenok-maker/Castwright/issues/1877), plan [269](../features/269-ffmpeg-version-floor.md)) · **a Pinokio install; no GPU**
-
-The ffmpeg floor has been run against a real old ffmpeg on Windows; the Pinokio constraint has not been run on a real conda env.
-
-**Owed:**
-
-- The Pinokio `"ffmpeg>=6"` constraint holds on a real conda env, on install and on update.
-
-**Proven so far:** On 2026-11-29, with a portable ffmpeg 4.4.1 first on PATH for the test and server shells, the preflight exited 1 with the Windows upgrade command, the wizard showed the amber card with readiness `ready: true` / ffmpeg `warn`, the Admin row and dot stayed amber, and Re-check turned the wizard green without a server restart (an in-place `ffmpeg.exe` swap; the dot and row followed on their own 30 s poll) (`onbox-batch-3-results/BLK105/`).
-
-**Setup:** A Pinokio install; no GPU. The owner's box has one (`C:\pinokio`), exercised in earlier rounds. This row was BLK105 until 2026-12-27, when the owner pointed out that the Pinokio install it waited for was already there, so it was moved out of Blocked (owner, 2026-12-27).
-
-**Criteria:** Plan [269](../features/269-ffmpeg-version-floor.md). Issue [#1877](https://github.com/dudarenok-maker/Castwright/issues/1877) (closed).
 
 ## Group G — GitHub Actions itself
 
