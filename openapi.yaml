@@ -9391,6 +9391,12 @@ components:
         cast rows with the same values. An absent field means the row has none.
       properties:
         id: { type: string }
+        voiceId:
+          type: string
+          nullable: true
+          description: |
+            #6429 — the row's linked id. Null when it has none, for example after
+            a design dropped a borrowed one.
         ttsEngine: { $ref: '#/components/schemas/Character/properties/ttsEngine' }
         overrideTtsVoices: { $ref: '#/components/schemas/Character/properties/overrideTtsVoices' }
         voiceUuid: { $ref: '#/components/schemas/Character/properties/voiceUuid' }

@@ -410,8 +410,7 @@ export const hasOwnMark = (row: CastRow): boolean =>
    read of the library; `copiedFrom` answers the record a move leaves on its copy, which is
    how a follower moved before its group's move stopped is still found. `leaving`: the writer is
    about to leave its key (a "Don't reuse" separation, an unconfirmed book's isolation), so its
-   own group is not asked for, only the others; a holder group never includes the writer.
-   Read-only. */
+   own group is not asked for, only the others. Read-only. */
 export async function planVoiceGroups(
   bookDir: string,
   writerId: string,
@@ -500,10 +499,7 @@ export async function planVoiceGroups(
       const group = await groupOf((await rootOf({ book, row }))!);
       /* A leaving writer takes its own followers with it, or leaves the row it follows. */
       if (leaving && has(group, selfDir, writerId)) continue;
-      holders.push({
-        ...group,
-        members: group.members.filter((m) => rowKey(m.dir, m.characterId) !== rowKey(selfDir, writerId)),
-      });
+      holders.push(group);
     }
   }
   return { holders };

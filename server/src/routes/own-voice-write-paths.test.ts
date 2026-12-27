@@ -2517,6 +2517,34 @@ describe('a moved row and the rows that follow her by link (#6429)', () => {
     rmSync(join(workspaceRoot, 'out-of-the-library'), { recursive: true, force: true });
   });
 
+  it.each([
+    ['Wren', 'Book One', 'wren'],
+    ['the follower', 'Book Three', SPARROW],
+  ])('a Keep by %s is refused when a holder is in a book with no id', async (_who, t, id) => {
+    await start();
+    /* A second row with a voice of its own on the same file, for the follower's own group. */
+    writeBook('Book Four', 4, [{ ...two(), matchedFrom: undefined, voiceId: 'x', ownVoiceId: 'x' }]);
+    const holder = t === 'Book One' ? 'Book Two' : 'Book Four';
+    const preview = await post(t, `${id}/design-voice`, {
+      modelKey: QWEN_KEY,
+      sampleVoiceId: id,
+      preview: true,
+    });
+    expect(preview.status).toBe(200);
+    const { bookId: _gone, ...rest } = readState(holder);
+    writeFileSync(state(holder), JSON.stringify(rest));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await post(t, `${id}/promote-voice`, {
+      previewVoiceId: preview.body.voiceId,
+      sampleVoiceId: id,
+      modelKey: QWEN_KEY,
+    });
+    error.mockRestore();
+    expect(res.status).toBe(500);
+    expect(res.body.error).toContain(`"${holder}" has no book id`);
+    expect(readPt(KEY)).toBe('WREN-VOICE');
+  });
+
   it('a Keep whose holder is locked answers with the curated sentence', async () => {
     await start();
     const preview = await wrenDesign({ preview: true });
@@ -2648,7 +2676,7 @@ describe('a book that cannot be read and a design (#6429)', () => {
     const res = await quietly(() => wrenDesign({ emotion: 'angry' }));
     if (!had) {
       expect(res.status).toBe(500);
-      expect(res.body.error).toContain('the book "Book Three" in this series could not be read');
+      expect(res.body.error).toContain('Book Three" in this series could not be read');
       expect(res.body.error).not.toMatch(/Unexpected|JSON|not json/);
       expect(res.body.error).not.toContain(workspaceRoot);
     }

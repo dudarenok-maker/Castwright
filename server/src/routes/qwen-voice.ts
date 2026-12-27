@@ -226,6 +226,23 @@ const EMOTION_INSTRUCT: Record<Exclude<Emotion, 'neutral'>, string> = {
 export type PersistEmotionVariantOutcome = 'applied' | 'skippedClone' | 'notFound';
 
 export async function persistEmotionVariant(
+  ...args: Parameters<typeof writeEmotionVariant>
+): Promise<PersistEmotionVariantOutcome> {
+  try {
+    return await writeEmotionVariant(...args);
+  } catch (e) {
+    /* #6429 -- a book that broke under the walk: its parse message stays in the log. */
+    if (!(e instanceof SyntaxError)) throw e;
+    console.error('[persistEmotionVariant] a book could not be read', e);
+    const book = await unreadableSeriesBook(args[0], () => true);
+    throw new RetryableForkError(
+      `The mood was designed but not added: ${book ? `the book "${book}" in this series` : 'a book file'} could not be read. ` +
+        "Repair that book's files, or move its folder out of the library, then design the mood again.",
+    );
+  }
+}
+
+async function writeEmotionVariant(
   bookDir: string,
   characterId: string,
   emotion: Exclude<Emotion, 'neutral'>,
@@ -850,6 +867,8 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
     }
   }
   let written = false;
+  /* A row ended up on the copy. One found by an earlier move (`movedTo`) has a no-op undo. */
+  let adopted = false;
   try {
     for (const m of [...followers].reverse().concat(root)) {
       const stepped = await withBookOp(m.bookId, async ({ bookDir }) =>
@@ -863,6 +882,7 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
           cast.characters[cast.characters.indexOf(row)] = next;
           await writeJsonAtomic(castJsonPath(bookDir), cast);
           written = true;
+          adopted ||= next.voiceUuid === copy?.voiceUuid;
           await followMovedHolder({ key: group.key, bookId: m.bookId }, next);
         }),
       );
@@ -872,6 +892,8 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
     if (!written) await copy?.undo();
     throw e;
   }
+  /* The key is this call's own mint, so no other row or book can be on it. */
+  if (!adopted) await copy?.undo();
 }
 
 /* #6429 -- what a failed move answers: its own sentence, or a fixed one. */

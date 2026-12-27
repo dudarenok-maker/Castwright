@@ -154,8 +154,10 @@ export async function castVoicesAfterWrite(bookDir: string, held?: unknown) {
     if (!Array.isArray(rows)) return undefined;
     const shown = await castAsRendered(rows, undefined, held as CastCharacter[] | undefined);
     return shown.map(
-      ({ id, ttsEngine, overrideTtsVoices, voiceUuid, voiceStyle, overrideTtsVoice, borrowedVoice }) => ({
+      ({ id, voiceId, ttsEngine, overrideTtsVoices, voiceUuid, voiceStyle, overrideTtsVoice, borrowedVoice }) => ({
         id,
+        /* #6429 -- null, not absent: a route can drop a borrowed id, and the page must too. */
+        voiceId: voiceId ?? null,
         ttsEngine,
         overrideTtsVoices,
         voiceUuid,

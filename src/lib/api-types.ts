@@ -6362,6 +6362,11 @@ export interface components {
          */
         CastVoice: {
             id: string;
+            /**
+             * @description #6429 — the row's linked id. Null when it has none, for example after
+             *     a design dropped a borrowed one.
+             */
+            voiceId?: string | null;
             ttsEngine?: components["schemas"]["Character"]["ttsEngine"];
             overrideTtsVoices?: components["schemas"]["Character"]["overrideTtsVoices"];
             voiceUuid?: components["schemas"]["Character"]["voiceUuid"];
