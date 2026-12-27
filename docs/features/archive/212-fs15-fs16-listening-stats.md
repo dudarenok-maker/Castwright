@@ -45,7 +45,7 @@ Issues: [#462 (fs-15)](https://github.com/dudarenok-maker/AudioBook-Generator/is
 2. Slot upsert is **`max()`**, not blind overwrite (`server/src/workspace/listen-stats.ts`) — protects against out-of-order delivery (S2).
 3. The web accumulator is **wall-clock from an injected clock**, never media `currentTime` (`src/lib/listen-stats-reporter.ts`) — keeps hours rate/seek-independent (C2/D2).
 4. Streak / last-7 / "today" are computed **client-side** against the viewer's local date (`src/lib/listen-stats-math.ts`); the server only ships raw `byDay` (C1). `StatsView` takes an injectable `today` prop for deterministic tests (PL2).
-5. The rail's continue-listening navigation uses `hydrateFromUrl({ kind:'ready', bookId, view:'listen', currentChapterId })` — NOT `openBook` (which would clobber the saved chapter to the default 3).
+5. The rail's continue-listening navigation uses `hydrateFromUrl({ kind:'ready', bookId, view:'listen', currentChapterId })` — NOT `openBook` (which would clobber the saved chapter with none, #6488).
 6. `#/stats` round-trips via `stageToHash` + the `StatsRoute`/`useHydrateStage` registration in `src/routes/index.tsx` (there is no `parseHash`).
 7. Every colour in the rail + stats view binds a **brand-palette token** (zero hex/`rgb`/`hsl` literals); single magenta accent on the focal/peak datum; Lora + General Sans.
 

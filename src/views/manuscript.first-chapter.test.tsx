@@ -1,6 +1,5 @@
-/* #6398 — the Manuscript follows the chapter it shows. The route names chapter
-   3 when the address names none, so a book without a chapter 3 used to open
-   with a heading and no text under it. */
+/* #6398 — the Manuscript follows the chapter it shows, which the address may
+   not have (a chapter the book lacks) or may not name at all (#6488, null). */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
@@ -109,7 +108,11 @@ function selectAndAssignToHalloran(id: number, length?: number) {
   fireEvent.mouseDown(within(popover).getByRole('button', { name: /Halloran/ }));
 }
 
-function renderView(chapters: Chapter[], requested: number, fixture = sentencesFor) {
+function renderView(
+  chapters: Chapter[],
+  requested: number | null,
+  fixture = sentencesFor,
+) {
   const sentences = fixture(chapters);
   const store = configureStore({
     reducer: {
@@ -214,7 +217,20 @@ describe('ManuscriptView — a requested chapter the book lacks (#6398)', () => 
     expect(screen.getByText('Body of chapter 1.')).toBeInTheDocument();
   });
 
-  it('still opens on chapter 3 when the book has one', () => {
+  it('opens on the first chapter when none is named', () => {
+    renderView([chapter(1), chapter(2), chapter(3)], null);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Chapter 1');
+    expect(screen.getByText('Body of chapter 1.')).toBeInTheDocument();
+    expect(screen.queryByText('Body of chapter 3.')).toBeNull();
+  });
+
+  it('opens on the next chapter when none is named and the first is excluded', () => {
+    renderView([chapter(1, { excluded: true }), chapter(2), chapter(3)], null);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Chapter 2');
+    expect(screen.getByText('Body of chapter 2.')).toBeInTheDocument();
+  });
+
+  it('opens on a named chapter 3', () => {
     renderView([chapter(1), chapter(2), chapter(3)], 3);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Chapter 3');
     expect(screen.getByText('Body of chapter 3.')).toBeInTheDocument();

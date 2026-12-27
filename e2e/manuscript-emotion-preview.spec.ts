@@ -10,7 +10,7 @@
  * Pairs with docs/features/179-fe31-emotion-chip-preview.md. */
 
 import { test, expect } from '@playwright/test';
-import { goToConfirm, confirmCastAndReachManuscript } from './helpers';
+import { goToConfirm, confirmCastAndReachManuscript, openChapter3 } from './helpers';
 
 interface ManuscriptStore {
   getState: () => {
@@ -36,6 +36,7 @@ test.describe('manuscript chip — emotion variant preview', () => {
 
     await goToConfirm(page);
     await confirmCastAndReachManuscript(page);
+    await openChapter3(page);
 
     /* Wait for the manuscript slice to hydrate, then flip the first dialogue
        (non-narrator) sentence's character to a Qwen voice with an `angry`
