@@ -42,3 +42,26 @@ test('installed + running, url not captured yet → Terminal (primary), Stop —
   assert.ok(!items.some((i) => i.text === 'Open Web UI'), 'must not show Open Web UI before url is captured');
   assert.ok(!items.some((i) => i.href == null), 'no menu item may have a null href');
 });
+
+const installingMenu = [{ default: true, icon: 'fa-solid fa-terminal', text: 'Installing…', href: 'pinokio-scripts/install.js' }];
+const updatingMenu = [{ default: true, icon: 'fa-solid fa-terminal', text: 'Updating…', href: 'pinokio-scripts/update.js' }];
+
+test('installing → only the Installing… terminal', () => {
+  assert.deepEqual(buildMenu({ installed: false, running: false, url: null, installing: true }), installingMenu);
+});
+
+test('updating → only the Updating… terminal', () => {
+  assert.deepEqual(buildMenu({ installed: false, running: false, url: null, updating: true }), updatingMenu);
+});
+
+test('installing while installed and running → still only Installing…', () => {
+  assert.deepEqual(buildMenu({ installed: true, running: true, url: 'http://localhost:8080', installing: true }), installingMenu);
+});
+
+test('updating while installed and stopped → no Start, Update or Reset', () => {
+  assert.deepEqual(buildMenu({ installed: true, running: false, url: null, updating: true }), updatingMenu);
+});
+
+test('installing and updating → Installing… wins', () => {
+  assert.deepEqual(buildMenu({ installed: true, running: false, url: null, installing: true, updating: true }), installingMenu);
+});

@@ -33,3 +33,23 @@ test('pinokio.js menu() delegates to buildMenu with derived state', async () => 
     ['Start', 'Update', 'Reset'],
   );
 });
+
+for (const [script, text] of [
+  ['pinokio-scripts/update.js', 'Updating…'],
+  ['pinokio-scripts/install.js', 'Installing…'],
+]) {
+  test(`pinokio.js menu() shows ${text} while ${script} runs`, async () => {
+    delete require.cache[require.resolve('../../pinokio.js')];
+    const config = require('../../pinokio.js');
+    const info = {
+      exists: () => true,
+      running: (path) => path === script,
+      local: () => null,
+    };
+    const items = await config.menu({}, info);
+    assert.deepEqual(
+      items.map((i) => i.text),
+      [text],
+    );
+  });
+}
