@@ -1866,6 +1866,20 @@ describe('parser — #6388 a curly opening mark printed where only a closing one
     expect(repairMisprintedClosers(line)).toBe(line);
   });
 
+  it.each([...',.!?…—–;:-*_'])('takes a mark behind %s for a closing one', (behind) => {
+    expect(repairMisprintedClosers(`‘Wait${behind}‘ She left.`)).toBe(`‘Wait${behind}’ She left.`);
+    expect(repairMisprintedClosers(`‘Wait${behind}  ‘`)).toBe(`‘Wait${behind}  ’`);
+  });
+
+  it.each(['“’Twas late”', '"’Twas late"'])(
+    'takes no dropped letter behind a double mark for the closing one: %s',
+    (quoted) => {
+      expect(repairMisprintedClosers(`‘We were told-‘ She read ${quoted} aloud.`)).toBe(
+        `‘We were told-’ She read ${quoted} aloud.`,
+      );
+    },
+  );
+
   it('replaces one character with one, so that offsets stay', () => {
     const body = 'One.\n‘It is standard-‘ She shrugged.\n“Stop—“ He ran.';
     expect(repairMisprintedClosers(body)).toBe(
