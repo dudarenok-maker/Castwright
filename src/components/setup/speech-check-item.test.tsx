@@ -1,0 +1,195 @@
+/* #6319 — the wizard's Speech check item. The Whisper card is rendered for real
+   (its fetch is stubbed), so "choosing does not start a download" is checked
+   against the request the card's own button makes. */
+
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { api, type SetupReadiness } from '../../lib/api';
+import type { ConfigResponse, ConfigValues } from '../../lib/types';
+import { SpeechCheckItem } from './speech-check-item';
+
+type Library = SetupReadiness['speechCheck']['library'];
+
+const OFF = /^off$/i;
+const CPU = /^on the cpu$/i;
+const GPU = /^on the graphics card/i;
+
+let values: ConfigValues;
+let fetchCalls: string[];
+let putConfig: MockInstance<typeof api.putConfig>;
+let restart: MockInstance<typeof api.restartSidecar>;
+
+function knob(key: string, effective: string | boolean, locked = false) {
+  return { key, effective, locked, source: locked ? ('env' as const) : ('default' as const), overridden: false };
+}
+
+function seed(enabled: boolean, device: string, locked: { enabled?: boolean; device?: boolean } = {}) {
+  values = {
+    'qa.asr.enabled': knob('qa.asr.enabled', enabled, locked.enabled),
+    'qa.asr.device': knob('qa.asr.device', device, locked.device),
+  };
+}
+
+beforeEach(() => {
+  seed(false, 'cpu');
+  fetchCalls = [];
+  vi.spyOn(api, 'getConfig').mockImplementation(async () => ({ values }) as unknown as ConfigResponse);
+  vi.spyOn(api, 'getSidecarHealth').mockResolvedValue({
+    status: 'reachable',
+  } as unknown as Awaited<ReturnType<typeof api.getSidecarHealth>>);
+  putConfig = vi.spyOn(api, 'putConfig').mockImplementation(async (patch) => {
+    const next = { ...values };
+    for (const [key, value] of Object.entries(patch)) {
+      next[key] = { ...next[key], effective: value as string | boolean };
+    }
+    values = next;
+    return { ok: true, applied: Object.keys(patch), values };
+  });
+  restart = vi.spyOn(api, 'restartSidecar').mockResolvedValue({ ok: true });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      fetchCalls.push(`${init?.method ?? 'GET'} ${url}`);
+      const body =
+        url === '/api/whisper/detect'
+          ? { state: 'ready', installed: true, gpuLibrary: 'missing' }
+          : { id: 'j1', status: 'installing', step: null, error: null, startedAt: 0, updatedAt: 0 };
+      return { ok: true, status: 200, json: async () => body } as Response;
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function renderItem(library: Library = 'missing') {
+  render(<SpeechCheckItem library={library} />);
+  await waitFor(() => expect(screen.getByRole('radio', { name: OFF })).toBeEnabled());
+}
+
+const installs = () => fetchCalls.filter((c) => c === 'POST /api/whisper/install');
+
+describe('SpeechCheckItem', () => {
+  it('shows the title and what the check does', async () => {
+    await renderItem();
+    expect(screen.getByText('Speech check (optional)')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Castwright can listen to each rendered line and record it again when the words are wrong.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: OFF })).toBeChecked();
+  });
+
+  it.each<Library>(['not-needed', 'unsupported'])(
+    'does not offer the graphics card when the library is %s',
+    async (library) => {
+      await renderItem(library);
+      expect(screen.getByRole('radio', { name: CPU })).toBeInTheDocument();
+      expect(screen.queryByRole('radio', { name: GPU })).not.toBeInTheDocument();
+    },
+  );
+
+  it('says the size of the download before the choice when the library is missing', async () => {
+    await renderItem('missing');
+    expect(
+      screen.getByRole('radio', {
+        name: 'On the graphics card (faster; needs an extra download of about 600 MB)',
+      }),
+    ).not.toBeChecked();
+  });
+
+  it('leaves the size out when the library is present', async () => {
+    await renderItem('present');
+    expect(screen.getByRole('radio', { name: 'On the graphics card (faster)' })).not.toBeChecked();
+  });
+
+  it('Off sends only qa.asr.enabled: false and does not restart the engine', async () => {
+    seed(true, 'cuda:1');
+    await renderItem();
+    await userEvent.click(screen.getByRole('radio', { name: OFF }));
+    expect(putConfig.mock.calls).toEqual([[{ 'qa.asr.enabled': false }]]);
+    await waitFor(() => expect(screen.getByRole('radio', { name: OFF })).toBeChecked());
+    expect(restart).not.toHaveBeenCalled();
+    expect(screen.queryByTestId(/^whisper-install-/)).not.toBeInTheDocument();
+  });
+
+  it('On the CPU from off with the CPU set sends only qa.asr.enabled: true', async () => {
+    await renderItem();
+    await userEvent.click(screen.getByRole('radio', { name: CPU }));
+    expect(putConfig.mock.calls).toEqual([[{ 'qa.asr.enabled': true }]]);
+    expect(restart).not.toHaveBeenCalled();
+    expect(await screen.findByTestId('whisper-install-ready')).toBeInTheDocument();
+  });
+
+  it('keeps cuda:1 when the graphics card is chosen again', async () => {
+    seed(false, 'cuda:1');
+    await renderItem();
+    await userEvent.click(screen.getByRole('radio', { name: GPU }));
+    expect(putConfig.mock.calls).toEqual([[{ 'qa.asr.enabled': true }]]);
+    expect(restart).not.toHaveBeenCalled();
+    expect(values['qa.asr.device'].effective).toBe('cuda:1');
+  });
+
+  it('On the CPU from the graphics card sends the device and restarts the engine', async () => {
+    seed(true, 'cuda:1');
+    await renderItem();
+    await userEvent.click(screen.getByRole('radio', { name: CPU }));
+    expect(putConfig.mock.calls).toEqual([[{ 'qa.asr.enabled': true, 'qa.asr.device': 'cpu' }]]);
+    await waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+  });
+
+  it('choosing the graphics card saves and restarts, but only the card button downloads', async () => {
+    const installWhisper = vi.spyOn(api, 'installWhisper');
+    await renderItem();
+    await userEvent.click(screen.getByRole('radio', { name: GPU }));
+    expect(putConfig.mock.calls).toEqual([[{ 'qa.asr.enabled': true, 'qa.asr.device': 'cuda' }]]);
+    await waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+    const download = await screen.findByRole('button', { name: 'Download' });
+    expect(installs()).toEqual([]);
+    expect(installWhisper).not.toHaveBeenCalled();
+    await userEvent.click(download);
+    expect(installs()).toHaveLength(1);
+  });
+
+  it('says the change waits for a restart when the restart is refused', async () => {
+    restart.mockRejectedValue(new Error('No active supervisor'));
+    await renderItem();
+    await userEvent.click(screen.getByRole('radio', { name: GPU }));
+    expect(await screen.findByText('This applies when the voice engine restarts.')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: GPU })).toBeChecked();
+  });
+
+  it("shows the server's sentence when the save is refused, and keeps the choice", async () => {
+    putConfig.mockRejectedValue(
+      new Error('Config update failed (400): {"error":"qa.asr.device: not supported here"}'),
+    );
+    await renderItem();
+    await userEvent.click(screen.getByRole('radio', { name: GPU }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('qa.asr.device: not supported here');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Config update failed');
+    expect(screen.getByRole('radio', { name: OFF })).toBeChecked();
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  it('shows a device fixed in .env as fixed, and only blocks the choice that changes it', async () => {
+    seed(false, 'cpu', { device: true });
+    await renderItem();
+    expect(screen.getByText('set in .env')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: GPU })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: CPU })).toBeEnabled();
+  });
+
+  it('does not send an enabled switch that .env fixes on', async () => {
+    seed(true, 'cpu', { enabled: true });
+    render(<SpeechCheckItem library="missing" />);
+    await waitFor(() => expect(screen.getByRole('radio', { name: GPU })).toBeEnabled());
+    expect(screen.getByText('set in .env')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: OFF })).toBeDisabled();
+    await userEvent.click(screen.getByRole('radio', { name: GPU }));
+    expect(putConfig.mock.calls).toEqual([[{ 'qa.asr.device': 'cuda' }]]);
+  });
+});

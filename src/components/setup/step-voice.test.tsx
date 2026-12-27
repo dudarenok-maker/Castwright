@@ -403,6 +403,20 @@ describe('StepVoice — card not checked yet (#6264)', () => {
   });
 });
 
+/* #6319 — the Voice step carries the optional Speech check item. */
+describe('StepVoice — Speech check', () => {
+  it('shows the item and passes it the machine library state', async () => {
+    vi.spyOn(api, 'getModelsStatus').mockResolvedValue(modelsStatus());
+    renderStepVoice({
+      readiness: { ...allPassReadiness, speechCheck: { mode: 'off', library: 'missing' } },
+    });
+    expect(await screen.findByText('Speech check (optional)')).toBeInTheDocument();
+    expect(
+      screen.getByRole('radio', { name: /needs an extra download of about 600 MB/ }),
+    ).toBeInTheDocument();
+  });
+});
+
 /* #6170 — the wizard passes the reason to both cards. */
 describe('StepVoice — Kokoro on the CPU', () => {
   it.each(['no-build', 'not-installed', null] as const)('tells both cards about %s', async (reason) => {

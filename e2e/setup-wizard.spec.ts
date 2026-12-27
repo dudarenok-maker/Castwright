@@ -128,6 +128,34 @@ test('re-entry opens on the summary board and drills into the wizard', async ({ 
   await expect(page.getByTestId('setup-summary-board')).toBeVisible();
 });
 
+/* #6319 — the default mock readiness has the Whisper library missing. The card
+   reads /api/whisper/detect with a raw fetch, so it is stubbed here. */
+test('Voice step: the graphics card speech check offers the download and does not start it', async ({
+  page,
+}) => {
+  let installs = 0;
+  await page.route('**/api/whisper/detect', (r) =>
+    r.fulfill({ json: { state: 'ready', installed: true, gpuLibrary: 'missing' } }),
+  );
+  await page.route('**/api/whisper/install', (r) => {
+    installs += 1;
+    return r.abort();
+  });
+  await page.goto('/#/setup');
+  await page.getByTestId('setup-summary-row-speechCheck').click();
+  await expect(page.getByText(/step 4 of 8/i)).toBeVisible();
+
+  const item = page.getByTestId('speech-check-item');
+  const gpu = item.getByRole('radio', { name: /on the graphics card/i });
+  await gpu.click();
+  await expect(gpu).toBeChecked();
+  await expect(item.getByRole('button', { name: 'Download', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: /^next$/i }).click();
+  await expect(page.getByText(/step 5 of 8/i)).toBeVisible();
+  expect(installs).toBe(0);
+});
+
 test('Analysis step (step 3) exposes the Ollama pull list, Gemini card, and bridge line', async ({
   page,
 }) => {
