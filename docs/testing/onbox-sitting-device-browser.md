@@ -11,7 +11,7 @@
 > mapping from the old numbers this file was originally written against):
 > E6 and E8 were discharged 2026-09-06 and E7 2026-09-08, all removed from
 > the register; their steps below are kept for the historical run record.
-> Feature plans: [`218-pinokio-installer.md`](../features/218-pinokio-installer.md) (E1),
+> Feature plans: [`218-pinokio-installer.md`](../features/archive/218-pinokio-installer.md) (E1, closed 2026-12-27),
 > [`250-lan-https-default.md`](../features/250-lan-https-default.md) (E2),
 > [`256-lan-pair-from-friendly-hostname.md`](../features/256-lan-pair-from-friendly-hostname.md) (E3),
 > [#1795](https://github.com/dudarenok-maker/Castwright/pull/1795) (E5),

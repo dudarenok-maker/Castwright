@@ -65,7 +65,7 @@ A row another lane published to the live view has to be carried by every later p
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 16 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 11 |
+| — | **Blocked** (hardware absent) | 10 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
 **62 owed.** Oldest: **2026-06-01** (plan 161, row A11).
@@ -930,26 +930,9 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E130 -->
+<!-- next-id: E131 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
-
-### E1 · ops-16 Pinokio installer ([#822](https://github.com/dudarenok-maker/Castwright/issues/822)) · **macOS is the gap**
-
-The Pinokio installer scripts talk to the real Pinokio runtime, which no automated test reaches. Windows has been exercised on-box since the merge. macOS has had no on-box exercise on any axis.
-
-**Owed:**
-
-- On a clean macOS machine with Pinokio, run a fresh Install and then Start. Install (conda venv, API spelling) and Start must both complete end to end.
-- On a machine with Pinokio, after a fresh Install, run `node --version` from a `shell.run` step (or the Pinokio terminal with the conda env active). It must report 24.16.0 or newer and below 25, not Pinokio's bundled Node. Conda envs prepend to PATH, so the pinned Node should shadow the bundled one, but that is unverified. Then confirm Install → Start still completes end to end on that machine (the pin adds a package to the conda env; a bad channel or solve would surface here, not in any local test).
-- On Windows, confirm the native Stop action actually reaps the TTS sidecar.
-- Mid-life upgrade: take an install from a pre-pin release and Update once. The old `update.js` runs, so reporting the bundled Node version after this first Update is the correct, expected result, not a defect. Update a second time: `node --version` must now report 24.16.0 or newer and below 25, and `node_modules` must still work across the Node major swap.
-
-**Proven so far:** PR #821 merged 2026-06-15. Windows on-box testing since then found and fixed real Pinokio-runtime bugs (#1458, #1484, #1508, #1528 closed 2026-07-08 to 2026-07-11; #1513 fixed the `server/.env` load path, confirmed in `pinokio-scripts/start.js`). The Node pin itself (`nodejs>=24.16.0,<25` in `install.js` and `update.js`) is pinned by `pinokio-scripts/lib/node-pin.test.js`.
-
-**Setup:** A clean macOS machine with Pinokio for the macOS items (20 to 40 minutes for the install alone), plus a short Windows follow-up. The release notes for 1.15.0 deliberately do not claim the Node pin is confirmed on-box. Issue #822 is open.
-
-**Criteria:** `docs/features/218-pinokio-installer.md`, section "On-box manual acceptance (Windows + macOS)": open-verification item 1 (native Stop reaps the sidecar), item 2 (the Node pin and the one-Update lag), items 3 and 4 (venv from conda, API spelling). Issue [#822](https://github.com/dudarenok-maker/Castwright/issues/822), PR [#821](https://github.com/dudarenok-maker/Castwright/pull/821), escalation [#1859](https://github.com/dudarenok-maker/Castwright/issues/1859).
 
 ### E3 · Pair from `castwright.local` (plan 256)
 
@@ -1192,6 +1175,20 @@ The plan's checks ran on Docker Desktop on Windows, which reaches the GPU anothe
 
 **Criteria:** The bullets above; plan [307, section "Task 14 - Acceptance register"](../features/307-docker-lean-image.md); plan [306, section "Task 9 - Acceptance register"](../features/306-docker-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
 
+### E130 · ops-35 ffmpeg floor — the Pinokio `"ffmpeg>=6"` constraint on a real conda env ([#1877](https://github.com/dudarenok-maker/Castwright/issues/1877), plan [269](../features/269-ffmpeg-version-floor.md)) · **a Pinokio install; no GPU**
+
+The ffmpeg floor has been run against a real old ffmpeg on Windows; the Pinokio constraint has not been run on a real conda env.
+
+**Owed:**
+
+- The Pinokio `"ffmpeg>=6"` constraint holds on a real conda env, on install and on update.
+
+**Proven so far:** On 2026-11-29, with a portable ffmpeg 4.4.1 first on PATH for the test and server shells, the preflight exited 1 with the Windows upgrade command, the wizard showed the amber card with readiness `ready: true` / ffmpeg `warn`, the Admin row and dot stayed amber, and Re-check turned the wizard green without a server restart (an in-place `ffmpeg.exe` swap; the dot and row followed on their own 30 s poll) (`onbox-batch-3-results/BLK105/`).
+
+**Setup:** A Pinokio install; no GPU. The owner's box has one (`C:\pinokio`), exercised in earlier rounds. This row was BLK105 until 2026-12-27, when the owner pointed out that the Pinokio install it waited for was already there, so it was moved out of Blocked (owner, 2026-12-27).
+
+**Criteria:** Plan [269](../features/269-ffmpeg-version-floor.md). Issue [#1877](https://github.com/dudarenok-maker/Castwright/issues/1877) (closed).
+
 ## Group G — GitHub Actions itself
 
 <!-- next-id: G101 -->
@@ -1269,20 +1266,6 @@ The cross-build half of the ops-36 design is dormant: whether the hard assertion
 **Setup:** Blocked. This box has no Docker, no WSL and no container runtime, and its only other `ffmpeg.exe` (the WinGet package) is the same gyan.dev build already on PATH. The tier is outside `verify.yml`, so CI never runs it. The owner ruled on 2026-08-21 that a portable ffmpeg prepended to PATH for one command does not satisfy the row: it means a different environment, not a different binary on the same one.
 
 **Criteria:** [`onbox-wave3-results/step-7-e7-e8.md`](onbox-wave3-results/step-7-e7-e8.md). Issue [#1880](https://github.com/dudarenok-maker/Castwright/issues/1880) (closed), plan [272](../features/272-golden-assembly-comparison.md).
-
-### BLK105 · ops-35 ffmpeg floor — below-floor + Re-check walkthrough ([#1877](https://github.com/dudarenok-maker/Castwright/issues/1877), plan [269](../features/269-ffmpeg-version-floor.md))
-
-The ffmpeg floor has been run against a real old ffmpeg on Windows; the Pinokio constraint has not been run on a real conda env.
-
-**Owed:**
-
-- The Pinokio `"ffmpeg>=6"` constraint holds on a real conda env, on install and on update.
-
-**Proven so far:** On 2026-11-29, with a portable ffmpeg 4.4.1 first on PATH for the test and server shells, the preflight exited 1 with the Windows upgrade command, the wizard showed the amber card with readiness `ready: true` / ffmpeg `warn`, the Admin row and dot stayed amber, and Re-check turned the wizard green without a server restart (an in-place `ffmpeg.exe` swap; the dot and row followed on their own 30 s poll) (`onbox-batch-3-results/BLK105/`).
-
-**Setup:** Blocked on a Pinokio install, which this box does not have.
-
-**Criteria:** Plan [269](../features/269-ffmpeg-version-floor.md). Issue [#1877](https://github.com/dudarenok-maker/Castwright/issues/1877) (closed).
 
 ### BLK106 · ROCm/AMD admitted device-key normalisation — real GPU engine load, pinned/resident, and idle-eviction ([#2813](https://github.com/dudarenok-maker/Castwright/issues/2813), branch `fix/sidecar-rocm-device-normalisation`, PR review passes 1–2)
 

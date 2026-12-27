@@ -4,6 +4,18 @@ This is the register's change log up to 2026-11-28, moved out of [the register](
 
 From 2026-12-11 each on-box run's discharges are recorded in a section below, newest first; nothing else is logged here. A discharge's full observations stay in the run sheet, the results folder or the issue, and the pull request carries the rest.
 
+## Rows discharged and moved on 2026-12-27 (owner decisions)
+
+Recorded on 2026-12-27 by Claude (Opus 5.5) on the repo owner's instruction; no on-box run was involved.
+
+### E1, Pinokio installer on macOS, the Node pin, Windows native Stop and the mid-life upgrade (#822)
+
+Discharged on the owner's confirmation (2026-12-27) that every owed item was carried out by the community: a clean macOS Install and Start, `node --version` in the conda env reporting 24.16 or newer and below 25, Windows native Stop reaping the TTS sidecar, and the two-Update upgrade from a pre-pin release. Plan 218 is now `stable` and archived; #822 closes with this change.
+
+### BLK105 moved to E130, the Pinokio `"ffmpeg>=6"` constraint (#1877)
+
+Not discharged. It was filed as Blocked on "a Pinokio install, which this box does not have", but the owner's box has a working Pinokio install (`C:\pinokio`) used in earlier rounds, so the row moved to group E as E130 with its owed bullet and proof unchanged. Blocked 11 → 10, group E unchanged at 16 (E1 out, E130 in), owed total unchanged at 62.
+
 ## Rows discharged by the 2026-12-14 on-box sitting
 
 Run 2026-12-14 to 2026-12-15 on `main` @ a0308f05 by Claude (Opus 5.5) for the repo owner, on scratch-workspace copies only. The full notes and evidence are in [`onbox-2026-12-14/`](onbox-2026-12-14/README.md).
@@ -292,7 +304,7 @@ The owner reviewed these 13 entries during the cleanup and ruled each one not wo
 >
 > **Previous change: 2026-11-21 (#1393), 91 → 92.** Row **A134** (since removed from the register) (the generation path keeps only the Qwen tiers a book's unfinished chapters will use: a pure-1.7B run drops a silent 0.6B character's tier, a mixed-tier book unloads neither early, and the missing-artifact co-residency outcome is recorded) added. Group A 54 → 55. `next-id` bumped A134 → A135 in the same change (relative to `main`, whose `next-id` for group A is A134 after #4533 and #4535). Row is owed; not run here.
 >
-> **Previous change: 2026-11-21 (#4443, PR #4535), 90 → 91.** Row **E117** (the Windows Node loopback-crash guard: the refusal on an affected Node, the Pinokio "run Update again" message, two-Update convergence, and the in-app upgrade's held-back card plus `logs/upgrade-restart.log`) added. Group E 17 → 18. `next-id` bumped E117 → E118 in the same change. Row **E1** amended: the Pinokio pin is now `nodejs>=24.16.0,<25` and the expected Node after the second Update is 24.16.0 or newer below 25. Row is owed; not run here.
+> **Previous change: 2026-11-21 (#4443, PR #4535), 90 → 91.** Row **E117** (the Windows Node loopback-crash guard: the refusal on an affected Node, the Pinokio "run Update again" message, two-Update convergence, and the in-app upgrade's held-back card plus `logs/upgrade-restart.log`) added. Group E 17 → 18. `next-id` bumped E117 → E118 in the same change. Row **E1** (since removed from the register) amended: the Pinokio pin is now `nodejs>=24.16.0,<25` and the expected Node after the second Update is 24.16.0 or newer below 25. Row is owed; not run here.
 >
 > **Previous change: 2026-11-21 (#4533), 89 → 90.** Row **A133** (the capacity-denied eviction lever keeps the Qwen models another live voice design or variant mint is using: a Coqui preview denied capacity during a mint leaves the 1.7B, and during a design leaves the 0.6B and VoiceDesign) added. Group A 53 → 54. `next-id` bumped A133 → A134 in the same change. Row is owed; not run here.
 >

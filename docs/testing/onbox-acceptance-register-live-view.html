@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="272" data-publish-id="3922024b84e7"></div>
+  <div hidden data-published-as="273" data-publish-id="4e2f4ee0aa72"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -203,7 +203,7 @@
     <!-- BEGIN GENERATED:strip -->
     <div class="stat"><div class="n owed">62</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
-    <div class="stat"><div class="n blk">11</div><div class="l">Blocked</div></div>
+    <div class="stat"><div class="n blk">10</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
     <div class="stat"><div class="n">6</div><div class="l">Still owed in A1 (of 60)</div></div>
     <div class="stat"><div class="n">06-01</div><div class="l">Oldest debt</div></div>
@@ -1055,21 +1055,6 @@
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
-      <summary><span class="num">E1</span><span class="iname">ops-16 Pinokio installer</span><span class="risk">macOS untouched</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>The Pinokio installer scripts talk to the real Pinokio runtime, which no automated test reaches. Windows has been exercised on-box since the merge. macOS has had no on-box exercise on any axis.</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li>On a clean macOS machine with Pinokio, run a fresh Install and then Start. Install (conda venv, API spelling) and Start must both complete end to end.</li>
-          <li>On a machine with Pinokio, after a fresh Install, run <code>node --version</code> from a <code>shell.run</code> step (or the Pinokio terminal with the conda env active). It must report 24.16.0 or newer and below 25, not Pinokio&#39;s bundled Node. Conda envs prepend to PATH, so the pinned Node should shadow the bundled one, but that is unverified. Then confirm Install &#8594; Start still completes end to end on that machine (the pin adds a package to the conda env; a bad channel or solve would surface here, not in any local test).</li>
-          <li>On Windows, confirm the native Stop action actually reaps the TTS sidecar.</li>
-          <li>Mid-life upgrade: take an install from a pre-pin release and Update once. The old <code>update.js</code> runs, so reporting the bundled Node version after this first Update is the correct, expected result, not a defect. Update a second time: <code>node --version</code> must now report 24.16.0 or newer and below 25, and <code>node_modules</code> must still work across the Node major swap.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> PR #821 merged 2026-06-15. Windows on-box testing since then found and fixed real Pinokio-runtime bugs (#1458, #1484, #1508, #1528 closed 2026-07-08 to 2026-07-11; #1513 fixed the <code>server/.env</code> load path). The Node pin itself is pinned by <code>pinokio-scripts/lib/node-pin.test.js</code>.</p>
-        <p class="src">A clean macOS machine with Pinokio, plus a short Windows follow-up &#183; 20&#8211;40 min for the macOS install alone &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/822">#822</a> (open), PR <a href="https://github.com/dudarenok-maker/Castwright/pull/821">#821</a>, escalated by <a href="https://github.com/dudarenok-maker/Castwright/issues/1859">#1859</a> &#183; criteria in <code>docs/features/218-pinokio-installer.md</code>, &#8220;On-box manual acceptance (Windows + macOS)&#8221;, open-verification items 1 (native Stop), 2 (Node pin), 3 and 4 (venv from conda, API spelling)</p>
-      </div>
-    </details>
-    <details class="item">
       <summary><span class="num">E3</span><span class="iname">Pair from castwright.local (plan 256)</span><span class="risk low">Same session as E2</span><span class="chev">›</span></summary>
       <div class="body">
         <p>Pairing from the friendly hostname depends on how a real phone resolves and trusts <code>castwright.local</code>, and on a status-code question that needs an owner decision.</p>
@@ -1296,7 +1281,19 @@
         <p><strong>Criteria:</strong> The bullets above; plan 307, section &quot;Task 14 - Acceptance register&quot;; plan 306, section &quot;Task 9 - Acceptance register&quot;; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>.</p>
       </div>
     </details>
-
+    <details class="item">
+      <summary><span class="num">E130</span><span class="iname">ops-35 ffmpeg floor — the Pinokio <code>"ffmpeg&gt;=6"</code> constraint on a real conda env</span><span class="risk">a Pinokio install; no GPU</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>The ffmpeg floor has been run against a real old ffmpeg on Windows; the Pinokio constraint has not been run on a real conda env.</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li>The Pinokio <code>"ffmpeg&gt;=6"</code> constraint holds on a real conda env, on install and on update.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> On 2026-11-29, with a portable ffmpeg 4.4.1 first on PATH for the test and server shells, the preflight exited 1 with the Windows upgrade command, the wizard showed the amber card with readiness <code>ready: true</code> / ffmpeg <code>warn</code>, the Admin row and dot stayed amber, and Re-check turned the wizard green without a server restart (an in-place <code>ffmpeg.exe</code> swap; the dot and row followed on their own 30 s poll) (<code>onbox-batch-3-results/BLK105/</code>).</p>
+        <p><strong>Setup:</strong> A Pinokio install; no GPU. The owner's box has one (<code>C:\pinokio</code>), exercised in earlier rounds. This row was BLK105 until 2026-12-27, when the owner pointed out that the Pinokio install it waited for was already there, so it was moved out of Blocked (owner, 2026-12-27).</p>
+        <p class="src"><a href="https://github.com/dudarenok-maker/Castwright/issues/1877">#1877</a> · plan 269</p>
+      </div>
+    </details>
   </section>
 
   <!-- G -->
@@ -1338,7 +1335,7 @@
 
   <section class="group is-blocked" id="blocked">
     <header>
-      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">11 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">10 rows</span></h3>
     </header>
     <details class="item">
       <summary><span class="num">BLK101</span><span class="iname">AMD GPU support Phase 2</span><span class="risk">Dormant, not broken</span><span class="chev">›</span></summary>
@@ -1375,19 +1372,6 @@
         </ul>
         <p><b>Why this box cannot reach it.</b> No Docker, no WSL, no container runtime, and the only other <code>ffmpeg.exe</code> present is the same <code>8.1.1-full_build-www.gyan.dev</code> binary already on PATH. A portable ffmpeg prepended to PATH for one command was rejected by the owner (2026-08-21): the row means a different environment, not a different binary on the same one.</p>
         <p class="src"><a href="https://github.com/dudarenok-maker/Castwright/issues/1880">#1880</a> · plan 272</p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">BLK105</span><span class="iname">ops-35 ffmpeg floor — below-floor + Re-check walkthrough</span><span class="risk">Pinokio install and update owed</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>The ffmpeg floor has been run against a real old ffmpeg on Windows; the Pinokio constraint has not been run on a real conda env.</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li>The Pinokio <code>"ffmpeg&gt;=6"</code> constraint holds on a real conda env, on install and on update.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> On 2026-11-29, with a portable ffmpeg 4.4.1 first on PATH for the test and server shells, the preflight exited 1 with the Windows upgrade command, the wizard showed the amber card with readiness <code>ready: true</code> / ffmpeg <code>warn</code>, the Admin row and dot stayed amber, and Re-check turned the wizard green without a server restart (an in-place <code>ffmpeg.exe</code> swap; the dot and row followed on their own 30 s poll) (<code>onbox-batch-3-results/BLK105/</code>).</p>
-        <p><strong>Setup:</strong> Blocked on a Pinokio install, which this box does not have.</p>
-        <p class="src"><a href="https://github.com/dudarenok-maker/Castwright/issues/1877">#1877</a> · plan 269</p>
       </div>
     </details>
     <details class="item">

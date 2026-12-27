@@ -1,5 +1,5 @@
 ---
-status: active
+status: stable
 shipped: 2026-06-15
 owner: null
 ---
@@ -63,3 +63,5 @@ When #822 confirms (Windows + macOS), apply any Pinokio-API-spelling fixes it su
 flip this plan to `stable`, and `git mv` it to `docs/features/archive/`.
 
 Source spec: `docs/superpowers/specs/2026-06-15-pinokio-installer-design.md`; plan: `docs/superpowers/plans/2026-06-15-pinokio-installer.md`.
+
+**Accepted 2026-12-27.** The repo owner confirmed that the remaining on-box acceptance (register row E1, now discharged and removed from the register: a clean macOS Install and Start, the conda Node pin reporting 24.16+ and below 25, Windows native Stop reaping the TTS sidecar, and the two-Update mid-life upgrade) was carried out by the community, and asked for the row to be closed. Open verifications 1 to 4 above are covered by that. #822 closes with this. Plan flipped to `stable` and archived.
