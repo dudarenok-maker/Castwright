@@ -520,6 +520,20 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
           }),
         );
       }
+      /* #6420 -- recycle-storm and vram-spill need the user to act, so they toast
+         with the "What to do:" line and help link, in any book. */
+      if (ev.errorCode === 'recycle-storm' || ev.errorCode === 'vram-spill') {
+        dispatch(
+          notificationsActions.pushToast({
+            kind: 'error',
+            message: `Chapter ${ev.chapterId} failed — ${ev.errorReason ?? 'Synthesis failed.'}`,
+            dedupeKey: `${ev.errorCode}:${bookId}:${ev.chapterId}`,
+            ...(ev.remediation
+              ? { remediation: { text: ev.remediation, errorCode: ev.errorCode } }
+              : {}),
+          }),
+        );
+      }
       /* Language-unset is deterministic and book-wide: N concurrent workers
          of the same book can each hit it independently, so route through a
          per-book, TTL-bounded suppression map rather than opening the guard

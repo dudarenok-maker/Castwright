@@ -431,6 +431,63 @@ describe('generation-stream-runner (queue-sole concurrency)', () => {
     expect(store.getState().notifications.toasts).toHaveLength(0);
   });
 
+  describe('recycle-storm and vram-spill toasts (#6420)', () => {
+    const failed = (errorCode: string, remediation?: string): GenerationTick =>
+      ({
+        type: 'chapter_failed',
+        chapterId: 3,
+        errorReason: 'The voice engine keeps restarting.',
+        errorCode,
+        ...(remediation ? { remediation } : {}),
+      }) as unknown as GenerationTick;
+
+    const openChapter3 = () => {
+      const made = makeRunner();
+      made.runner.open('b1', 'qwen3-tts-0.6b', { chapterIds: [3], force: true }, { chapterId: 3 });
+      return made;
+    };
+
+    it.each(['recycle-storm', 'vram-spill'])('toasts a %s failure with its remediation', (code) => {
+      const { store } = openChapter3();
+      onTickFor('b1', 3)(failed(code, 'Restart the voice engine.'));
+      const toasts = store.getState().notifications.toasts;
+      expect(toasts).toHaveLength(1);
+      expect(toasts[0]).toMatchObject({
+        kind: 'error',
+        message: 'Chapter 3 failed — The voice engine keeps restarting.',
+        dedupeKey: `${code}:b1:3`,
+        remediation: { text: 'Restart the voice engine.', errorCode: code },
+      });
+    });
+
+    it('omits remediation when the tick has none', () => {
+      const { store } = openChapter3();
+      onTickFor('b1', 3)(failed('vram-spill'));
+      expect(store.getState().notifications.toasts).toHaveLength(1);
+      expect(store.getState().notifications.toasts[0].remediation).toBeUndefined();
+    });
+
+    it('does not toast another failure code that carries a remediation', () => {
+      const { store } = openChapter3();
+      onTickFor('b1', 3)(failed('synth-timeout', 'Retry the chapter.'));
+      expect(store.getState().notifications.toasts).toHaveLength(0);
+    });
+
+    it('keeps one toast when the same tick arrives twice', () => {
+      const { store } = openChapter3();
+      onTickFor('b1', 3)(failed('recycle-storm', 'Restart the voice engine.'));
+      onTickFor('b1', 3)(failed('recycle-storm', 'Restart the voice engine.'));
+      expect(store.getState().notifications.toasts).toHaveLength(1);
+    });
+
+    it('toasts for a book whose rows are not loaded', () => {
+      const { store } = openChapter3();
+      holdChapterRows(store, 'other-book');
+      onTickFor('b1', 3)(failed('recycle-storm', 'Restart the voice engine.'));
+      expect(store.getState().notifications.toasts).toHaveLength(1);
+    });
+  });
+
   it('refreshes the viewed book’s snapshot from rows on a progress tick', () => {
     const { store, runner } = makeRunner();
     holdChapterRows(store, 'b1');
