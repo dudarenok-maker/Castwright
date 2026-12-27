@@ -463,3 +463,23 @@ describe('joinWrappedLines: headings, lists and tables', () => {
     ]);
   });
 });
+
+/* #6301 — a row of stars or dashes is an omission or a scene break, not a list. */
+describe('joinWrappedLines: marks that are no list', () => {
+  it.each(['* * *', '- - -'])('reads %s before a word as text, not as a list item', (marks) => {
+    expect(
+      after(`“I had only one rule in all my years.\n${marks} It was not one that I kept.”`),
+    ).toEqual([`“I had only one rule in all my years. ${marks} It was not one that I kept.”`]);
+  });
+
+  it.each(['* * *', '- - -', '- *'])('turns no list on after a row of %s', (row) => {
+    expect(
+      after(`${P1}\n${row}\nThe harbour master had only one rule\n- and it was not one that he kept.`),
+    ).toEqual([flat(P1), row, 'The harbour master had only one rule - and it was not one that he kept.']);
+  });
+
+  it('joins a list item with a hanging indent', () => {
+    const body = [...BASE, '- every cask the master had counted and\n  written down.', P1].join('\n');
+    expect((join(body) as string[])[3]).toBe('- every cask the master had counted and written down.');
+  });
+});

@@ -1,7 +1,7 @@
 # On-box sitting pack — Qwen VoiceDesign, bulk cast design & audition (A4, A6, A7, A11, A20)
 
 > **Sitting pack** for wave 2 of `#2435`, step 3 of the `#2453` chain. Covers
-> register rows **A4, A6 (discharged 2026-12-04 (#4926), removed from the register), A7, A11, A20** — the rows a human has to
+> register rows **A4, A6 (discharged 2026-12-04 (#4926), removed from the register), A7, A11, A20 (discharged 2026-12-27 (#6436), removed from the register)** — the rows a human has to
 > **listen to**: Qwen VoiceDesign persona/A/B audition, bulk cast design, the
 > emotion-chip manuscript preview, cross-engine audition fidelity, and the
 > golden-audio bless guards. (Two rows this sitting pack originally covered —
@@ -276,9 +276,9 @@ runs last, after everything else is evicted.
     its Stop button is — not a generic "free VRAM" message.
     - Result:
 
-### A20 · Golden-audio bless guards + `_make_kokoro` against a real engine (PR #2032) — steps 15–18
+### A20 (discharged 2026-12-27 (#6436), removed from the register) · Golden-audio bless guards + `_make_kokoro` against a real engine (PR #2032) — steps 15–18
 
-> **Criteria source:** row A20 (the `### A20 ·` heading) in [`onbox-acceptance-register.md`](onbox-acceptance-register.md#group-a--the-gpu-box)
+> **Criteria source:** row A20 (the `### A20 ·` heading; discharged 2026-12-27, removed from the register) in [`onbox-acceptance-register.md`](onbox-acceptance-register.md#group-a--the-gpu-box)
 > (full procedure already spelled out there — cited, not
 > restated in full, except where a step needs the exact command). Re-resolved
 > 2026-08-20: `gh pr view 2032` →
