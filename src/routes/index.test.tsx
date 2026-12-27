@@ -1303,6 +1303,7 @@ describe('BooksRoute — re-parse wipes stale redux state', () => {
         putBookStateMock.mockResolvedValue(undefined);
         deleteBookMock.mockResolvedValue(undefined);
         await runWipe(store, deleteBookMock, cases[2].trigger);
+        expect(store.getState().bookMeta.libraryAhead?.b1).toBe(true);
         await reopenAndFlush(store);
         expect(putBookStateMock).toHaveBeenCalledTimes(4);
       });
@@ -1916,6 +1917,8 @@ describe('BooksRoute — edit book metadata from the card menu', () => {
     );
     /* Library refetch must NOT have fired on the failure path. */
     expect(getLibraryMock).not.toHaveBeenCalled();
+    /* #6424 — the writer re-reads the library, so it goes first for titles. */
+    expect(Object.values(store.getState().bookMeta.libraryAhead ?? {})).toEqual([true]);
   });
 });
 

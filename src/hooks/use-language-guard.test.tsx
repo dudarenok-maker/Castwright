@@ -300,6 +300,10 @@ describe('useLanguageGuard', () => {
     vi.mocked(api.putBookState).mockResolvedValue({ revision: {} });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(marks()).toBe(2));
+    expect(
+      (store.getState() as { bookMeta: { libraryAhead?: Record<string, true> } }).bookMeta
+        .libraryAhead?.b_marlow,
+    ).toBe(true);
   });
 
   it('accumulates and fires all retries when a multi-chapter batch guards multiple times (F8 regression)', async () => {

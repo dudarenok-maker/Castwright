@@ -173,7 +173,8 @@ def run_smoke() -> None:
             flush=True,
         )
         sys.exit(1)
-    prompt_items = torch.load(str(VOICE_PT), weights_only=False)
+    # map_location: the .pt tags its tensors with the card it was written on (#6414).
+    prompt_items = torch.load(str(VOICE_PT), map_location=device, weights_only=False)
     # The .pt stores a list[VoiceClonePromptItem] (length 1 per design_voice).
     if not isinstance(prompt_items, list):
         prompt_items = [prompt_items]

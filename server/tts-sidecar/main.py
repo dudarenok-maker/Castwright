@@ -1925,6 +1925,55 @@ def _record_whisper_import_result(ok: bool) -> None:
     _WHISPER_IMPORT_OK = ok
 
 
+_XTTS_MODEL_ID = "tts_models/multilingual/multi-dataset/xtts_v2"
+# Every file an XTTS v2 load reads, plus the version marker coqui-tts checks.
+_XTTS_LOAD_FILES = (
+    "config.json",
+    "model.pth",
+    "vocab.json",
+    "speakers_xtts.pth",
+    "hash.md5",
+)
+
+
+def _local_xtts_dir(tts_class: Any, model_id: str) -> Optional[str]:
+    """The folder coqui-tts would load XTTS v2 from, when every file a load
+    needs is in it and it is the version this coqui-tts expects; otherwise
+    None."""
+    if model_id != _XTTS_MODEL_ID:
+        return None
+    try:
+        from TTS.utils.manage import ModelManager  # type: ignore
+
+        manager = ModelManager(
+            models_file=tts_class.get_models_file_path(), progress_bar=False
+        )
+        folder = os.path.join(manager.output_prefix, model_id.replace("/", "--"))
+        if not all(os.path.isfile(os.path.join(folder, f)) for f in _XTTS_LOAD_FILES):
+            return None
+        entry = manager.models_dict["tts_models"]["multilingual"]["multi-dataset"]
+        with open(os.path.join(folder, "hash.md5"), encoding="utf-8") as fh:
+            return folder if fh.read() == entry["xtts_v2"]["model_hash"] else None
+    except Exception:
+        return None
+
+
+def _load_coqui_tts(tts_class: Any, model_id: str) -> Any:
+    """`TTS(model_id)`, without the network when the model is complete on disk:
+    by name, XTTS compares its config.json with the online copy at each load,
+    which stalls on a connection that hangs (#6342)."""
+    folder = _local_xtts_dir(tts_class, model_id)
+    if folder is None:
+        return tts_class(model_id)
+    from TTS.utils.synthesizer import Synthesizer  # type: ignore
+
+    # The two things `TTS(model_id)` sets for a model that loads from a folder.
+    tts = tts_class()
+    tts.synthesizer = Synthesizer(model_dir=folder)
+    tts.model_name = model_id
+    return tts
+
+
 class CoquiEngine(Engine):
     """Coqui XTTS v2 via the `TTS` package. The model is loaded once on first
     call. XTTS speaks ~24 kHz; we down/up nothing — emit at native rate and
@@ -2261,7 +2310,7 @@ class CoquiEngine(Engine):
                 model_id, device, want_half, want_deepspeed,
             )
 
-            tts = TTS(model_id)
+            tts = _load_coqui_tts(TTS, model_id)
 
             # DeepSpeed inference engine. Wires in BEFORE `.to(device)` because
             # init_gpt_for_inference rebuilds the GPT module against the deepspeed
@@ -7545,6 +7594,9 @@ class QwenEngine(Engine):
         # `low_cpu_mem_usage`, so no load kwarg guards against it; the retry loop
         # below recovers it in-process.
         common = {"dtype": torch.bfloat16}
+        # Given a model name and no network, the library retries each optional
+        # file the model does not have before it uses the cached ones (#6342).
+        model_source = _local_hf_snapshot(model_id, _QWEN_SNAPSHOT_FILES)
         # Reclaim-on-failure (side-11 / 2026-05-31): a load that raises AFTER it
         # has materialised weights — most commonly `inner.to(device)` hitting a
         # CUDA OOM partway through the move when the card is already pressured —
@@ -7570,7 +7622,7 @@ class QwenEngine(Engine):
                 try:
                     with _suppress_code_predictor_log():
                         model = Qwen3TTSModel.from_pretrained(
-                            model_id, attn_implementation=attn_impl, **common
+                            model_source, attn_implementation=attn_impl, **common
                         )
                 except (ValueError, TypeError) as e:
                     # Only an old transformers/qwen_tts build that doesn't know the
@@ -7582,7 +7634,7 @@ class QwenEngine(Engine):
                         attn_impl, e,
                     )
                     with _suppress_code_predictor_log():
-                        model = Qwen3TTSModel.from_pretrained(model_id, **common)
+                        model = Qwen3TTSModel.from_pretrained(model_source, **common)
                 # Move the inner nn.Module to the device and resync the wrapper's cached
                 # device (the wrapper has no `.to()` — see docstring point 1).
                 inner = getattr(model, "model", None)
@@ -9166,7 +9218,11 @@ class QwenEngine(Engine):
         # (not a plain tensor), which PyTorch 2.6+'s default safe-unpickler
         # rejects. Safe here — WE wrote this file in design_voice (trusted),
         # it's not untrusted input.
-        prompt = torch.load(pt_path, weights_only=False)
+        # map_location="cpu": the .pt tags its tensors with the card it was
+        # written on, which may not be visible now (#6414). Not the engine's
+        # device: that is still "auto" on a cold start, or may pin an absent
+        # card. Every consumer moves the tensors to its model's device.
+        prompt = torch.load(pt_path, map_location="cpu", weights_only=False)
         with self._cache_lock:
             self._prompt_cache[voice] = (prompt, lang)
             self._prompt_cache_sig[voice] = sig
@@ -9239,7 +9295,9 @@ class QwenEngine(Engine):
         # (its evict failed) or a pre-#4040 one falls through to re-derive.
         if base_sha is not None and os.path.isfile(pt_path):
             try:
-                saved = torch.load(pt_path, weights_only=False)
+                # map_location="cpu" for the same reason as the 0.6B load in
+                # _load_voice_prompt (#6414).
+                saved = torch.load(pt_path, map_location="cpu", weights_only=False)
             except FileNotFoundError:
                 # Evicted (redesign / mint-variant / /qwen/evict-voice, all of
                 # which call _evict_17b_prompt) between the isfile check above
@@ -9943,10 +10001,9 @@ class WhisperEngine:
         # #2047 — optional HuggingFace revision pin for the resolved weights
         # repo (e.g. faster-whisper's "base" -> Systran/faster-whisper-base).
         # Unset by default: production ASR compares a fresh transcript against
-        # the MANUSCRIPT text at a real (non-zero) WER tolerance, so an
-        # upstream checkpoint move is harmless there — a pin has upgrade-path
-        # consequences (stale weights never auto-refresh) production doesn't
-        # need to pay for. The golden content-drift gate is the one consumer
+        # the MANUSCRIPT text at a real (non-zero) WER tolerance, so which
+        # upstream checkpoint it has is harmless there, and production doesn't
+        # need a pin. The golden content-drift gate is the one consumer
         # that DOES need this: it diffs against a RECORDED transcript at
         # tolerance 0 (#1911/#2004), so an unpinned revision is a silent input
         # to that gate — `tests/golden/test_golden_regression.py`'s
@@ -10036,12 +10093,31 @@ class WhisperEngine:
         # weights failures are converted: an import, inference, out-of-memory,
         # device or compute-type failure must never be reported as a model that
         # cannot load. Those re-raise unchanged and keep the retried 500.
+        # A connection that hangs stalls a load by name even with the model on
+        # disk (#6342). A folder is already at its revision.
+        source = _local_whisper_snapshot(self._model_name, self._model_revision)
+        revision = self._model_revision if source == self._model_name else None
         try:
-            self._model = WhisperModel(
-                self._model_name,
-                **({"revision": self._model_revision} if self._model_revision else {}),
+            model = WhisperModel(
+                source,
+                **({"revision": revision} if revision else {}),
                 **_ct2_kwargs(dev, self._compute_type(dev)),
             )
+            # A folder we chose can lack preprocessor_config.json, which `base`
+            # never has but `large-v3` needs; by name it is downloaded.
+            if source != self._model_name and _whisper_mel_mismatch(model):
+                log.warning(
+                    "Whisper model=%s is incomplete on disk -- loading it by name.",
+                    self._model_name,
+                )
+                model = None  # free the first one before loading again
+                pinned = self._model_revision
+                model = WhisperModel(
+                    self._model_name,
+                    **({"revision": pinned} if pinned else {}),
+                    **_ct2_kwargs(dev, self._compute_type(dev)),
+                )
+            self._model = model
         except Exception as e:
             if not _ASR_MODEL_FAILURE_RE.search(f"{e}"):  # exc-text-safe: pattern match only
                 raise
@@ -10245,6 +10321,26 @@ class WhisperEngine:
 ASR = WhisperEngine()
 
 
+def _make_speechbrain_proxies_walk_safe() -> None:
+    """(#6427) speechbrain means to skip its lazy import when `inspect` is the
+    caller, but tests for "/inspect.py", which a Windows path never matches. So
+    an `inspect.getmodule()` walk on another thread — a Qwen or Coqui cold load's,
+    while the speaker import is still running and the disarm below has not
+    happened — died on the missing `k2`. An unresolved proxy has no `__file__`:
+    say so without importing anything. Never raises."""
+    try:
+        from speechbrain.utils.importutils import LazyModule
+
+        def __getattr__(self, attr):
+            if attr == "__file__" and self.lazy_module is None:
+                raise AttributeError(attr)
+            return getattr(self.ensure_module(1), attr)  # as upstream
+
+        LazyModule.__getattr__ = __getattr__
+    except Exception:
+        log.debug("Could not make speechbrain's lazy proxies walk-safe.", exc_info=True)
+
+
 def _disarm_speechbrain_lazy_modules() -> list[str]:
     """(#1944) speechbrain 1.1.0 leaves several lazy-proxy modules in
     `sys.modules` after an ECAPA import — deprecated-path redirects and
@@ -10306,6 +10402,9 @@ class SpeakerEngine:
 
     def _load_on(self, device: str):
         """Synchronous ECAPA load on a concrete device. Run via to_thread."""
+        # (#6427) Before the import below: the proxies are already planted while
+        # the rest of it runs (0.17-0.46 s measured).
+        _make_speechbrain_proxies_walk_safe()
         from speechbrain.inference.speaker import EncoderClassifier
         # (#1944) Disarm speechbrain's lazy-proxy modules immediately after
         # this import plants them — see _disarm_speechbrain_lazy_modules's
@@ -10318,9 +10417,15 @@ class SpeakerEngine:
                 "Disarmed %d speechbrain lazy-proxy module(s) after ECAPA import (#1944): %s",
                 len(evicted), ", ".join(sorted(evicted)),
             )
+        # A connection that hangs stalls a load by name even with the model on
+        # disk (#6342). The override is needed because hyperparams.yaml points
+        # `pretrained_path` back at the online name.
+        source = _local_hf_snapshot(_SPK_REPO, _SPK_SNAPSHOT_FILES)
+        local = {} if source == _SPK_REPO else {"overrides": {"pretrained_path": source}}
         return EncoderClassifier.from_hparams(
-            source="speechbrain/spkrec-ecapa-voxceleb",
+            source=source,
             run_opts={"device": device},
+            **local,
         )
 
     async def ensure_loaded(self, device: Optional[str] = None):
@@ -12112,6 +12217,81 @@ def _qwen_hub_cache_dir() -> str:
         return os.path.join(home, "hub")
     base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
     return os.path.join(base, "huggingface", "hub")
+
+
+# Every file a Qwen3TTSModel load reads.
+_QWEN_SNAPSHOT_FILES = (
+    "config.json",
+    "generation_config.json",
+    "merges.txt",
+    "model.safetensors",
+    "preprocessor_config.json",
+    "tokenizer_config.json",
+    "vocab.json",
+    "speech_tokenizer/config.json",
+    "speech_tokenizer/model.safetensors",
+    "speech_tokenizer/preprocessor_config.json",
+)
+
+
+# Every file an ECAPA speaker-model load reads.
+_SPK_REPO = "speechbrain/spkrec-ecapa-voxceleb"
+_SPK_SNAPSHOT_FILES = (
+    "hyperparams.yaml",
+    "embedding_model.ckpt",
+    "mean_var_norm_emb.ckpt",
+    "classifier.ckpt",
+    "label_encoder.txt",
+)
+
+
+def _local_hf_snapshot(repo_id: str, files: tuple) -> str:
+    """The cached snapshot folder of `repo_id` when every one of `files` is in
+    it; otherwise `repo_id` unchanged, so the library downloads what is
+    missing."""
+    repo_dir = os.path.join(
+        _qwen_hub_cache_dir(), "models--" + repo_id.replace("/", "--")
+    )
+    try:
+        with open(os.path.join(repo_dir, "refs", "main"), encoding="utf-8") as fh:
+            snapshot = os.path.join(repo_dir, "snapshots", fh.read().strip())
+        if all(os.path.isfile(os.path.join(snapshot, name)) for name in files):
+            return snapshot
+    except OSError:
+        pass
+    return repo_id
+
+
+def _whisper_mel_mismatch(model: Any) -> bool:
+    """True if a loaded WhisperModel computes a different number of mel bins
+    from the one its network takes."""
+    try:
+        return model.model.n_mels != model.feature_extractor.mel_filters.shape[0]
+    except AttributeError:
+        return False
+
+
+def _local_whisper_snapshot(name: str, revision: Optional[str]) -> str:
+    """The cached folder faster-whisper would load `name` from, when every file
+    a load needs is in it; otherwise `name` unchanged."""
+    if os.path.isdir(name):
+        return name
+    try:
+        from faster_whisper import download_model  # type: ignore
+
+        folder = download_model(
+            name,
+            local_files_only=True,
+            **({"revision": revision} if revision else {}),
+        )
+        present = {e.name for e in os.scandir(folder) if e.is_file()}
+        if {"config.json", "model.bin", "tokenizer.json"} <= present and any(
+            f.startswith("vocabulary.") for f in present
+        ):
+            return folder
+    except Exception:
+        pass
+    return name
 
 
 _QWEN_WEIGHT_SUFFIXES = (".safetensors", ".bin", ".gguf", ".pt")

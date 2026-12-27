@@ -206,7 +206,9 @@ export function useLanguageGuard(): LanguageGuardResult {
             /* Plan 289 (D7) — a direct write the persistence middleware never
                sees, so the book is re-read in full. Marked on a rejection too: a
                PUT that landed but lost its response has an unknown outcome. */
-            dispatch(bookMetaActions.markNeedsFullRead({ bookId: book.bookId }));
+            dispatch(
+              bookMetaActions.markNeedsFullRead({ bookId: book.bookId, libraryReread: true }),
+            );
           }
           const fresh = await api.getLibrary().catch(() => null);
           if (fresh) dispatch(libraryActions.hydrate(fresh));

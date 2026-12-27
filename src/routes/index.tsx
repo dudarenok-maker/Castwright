@@ -182,7 +182,7 @@ export function BooksRoute() {
            its id, and a bundle import touches none of them, so a re-import's
            next open would read only its revisions and show (and write back)
            the deleted book. Mark it so that open reads it in full. */
-        dispatch(bookMetaActions.markNeedsFullRead({ bookId: b.bookId }));
+        dispatch(bookMetaActions.markNeedsFullRead({ bookId: b.bookId, libraryReread: true }));
         /* #3841 — the slices may still hold the deleted book. A bundle re-import
            keeps both its ids, so its reopen would read only revisions and show
            (and write back) the deleted roster. Resetting them makes that reopen
@@ -206,7 +206,7 @@ export function BooksRoute() {
              is open) reads it in full rather than keeping the old details. Marked
              on a rejection too: a PUT that landed but lost its response has an
              unknown outcome, and an extra full read is cheap. */
-          dispatch(bookMetaActions.markNeedsFullRead({ bookId: b.bookId }));
+          dispatch(bookMetaActions.markNeedsFullRead({ bookId: b.bookId, libraryReread: true }));
         }
         const res = await api.getLibrary().catch(() => null);
         if (res) dispatch(libraryActions.hydrate(res));
