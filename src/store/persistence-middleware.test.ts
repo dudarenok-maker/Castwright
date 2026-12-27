@@ -1491,26 +1491,26 @@ describe('a given-up save toast names the last-saved title (#3421 S2)', () => {
 /* A Library Edit rename marks the book `needsFullRead` and reloads the library,
    but leaves this session's `bookMeta.saved` copy at the old title. */
 describe('savedTitleOf and a stale bookMeta copy (#6424)', () => {
-  const state = (needsFullRead: Record<string, number>) =>
+  const state = (libraryAhead: Record<string, true>) =>
     baseState({
-      bookMeta: { draft: null, saved: { 'book-1': { title: 'Old Title' } }, needsFullRead },
+      bookMeta: { draft: null, saved: { 'book-1': { title: 'Old Title' } }, libraryAhead },
       library: { books: [{ bookId: 'book-1', title: 'New Title' }] },
     }) as never;
 
-  it('takes the library title while the book is marked for a full read', () => {
-    expect(savedTitleOf(state({ 'book-1': 1 }), 'book-1')).toBe('New Title');
+  it('takes the library title while the library is ahead of bookMeta', () => {
+    expect(savedTitleOf(state({ 'book-1': true }), 'book-1')).toBe('New Title');
   });
 
-  it('keeps the bookMeta title when the book is not marked', () => {
+  it('keeps the bookMeta title otherwise', () => {
     expect(savedTitleOf(state({}), 'book-1')).toBe('Old Title');
   });
 
-  it('falls back to bookMeta while marked when the library has no entry', () => {
+  it('falls back to bookMeta while the library is ahead but has no entry', () => {
     const s = baseState({
       bookMeta: {
         draft: null,
         saved: { 'book-1': { title: 'Old Title' } },
-        needsFullRead: { 'book-1': 1 },
+        libraryAhead: { 'book-1': true },
       },
       library: { books: [] },
     }) as never;
@@ -1572,6 +1572,55 @@ describe('the library title follows the titles this tab learns (#6424)', () => {
     land(store);
     store.dispatch(bookMetaActions.markNeedsFullRead({ bookId: 'book-1', refused: [] }));
     expect(savedTitleOf(store.getState() as never, 'book-1')).toBe('New Title');
+  });
+
+  const oldLibraryRead = () =>
+    libraryActions.hydrate({
+      authors: [{ name: 'Marin Vale', series: [{ name: '', books: [{ ...entry }] }] }],
+    });
+
+  it('keeps a landed rename when an older library read answers late, then a save is refused', () => {
+    const store = setup();
+    rename(store);
+    land(store);
+    store.dispatch(oldLibraryRead());
+    store.dispatch(bookMetaActions.markNeedsFullRead({ bookId: 'book-1', refused: [] }));
+    expect(savedTitleOf(store.getState() as never, 'book-1')).toBe('New Title');
+  });
+
+  it('keeps preferring the library after a re-mark, until a full read reaches bookMeta', () => {
+    const store = setup();
+    store.dispatch(
+      bookMetaActions.markNeedsFullRead({ bookId: 'book-1', libraryReread: true }),
+    );
+    store.dispatch(
+      libraryActions.hydrate({
+        authors: [
+          { name: 'Marin Vale', series: [{ name: '', books: [{ ...entry, title: 'New Title' }] }] },
+        ],
+      }),
+    );
+    /* Layout can clear a mark, re-mark and return without hydrating the read. */
+    store.dispatch(bookMetaActions.clearNeedsFullRead({ bookId: 'book-1', upTo: 1 }));
+    store.dispatch(bookMetaActions.markNeedsFullRead({ bookId: 'book-1' }));
+    expect(savedTitleOf(store.getState() as never, 'book-1')).toBe('New Title');
+
+    store.dispatch(bookMetaActions.hydrateFromBookState(read));
+    expect(store.getState().bookMeta.libraryAhead?.['book-1']).toBeUndefined();
+  });
+
+  it('leaves the library title alone when a blank title lands', () => {
+    const store = setup();
+    store.dispatch(bookMetaActions.setDraftField({ field: 'title', value: '  ' }));
+    store.dispatch(bookMetaActions.commitDraft({ bookId: 'book-1' }));
+    store.dispatch(
+      bookMetaActions.commitFieldsLanded({
+        bookId: 'book-1',
+        landed: { title: '  ' },
+        settled: ['title'],
+      }),
+    );
+    expect(libraryTitles(store)).toEqual(['Old Title', 'Old Title']);
   });
 
   it('updates the library title when a title save lands', async () => {

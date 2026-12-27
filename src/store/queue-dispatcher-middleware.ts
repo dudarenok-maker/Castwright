@@ -225,7 +225,7 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
                    already-counted failures. */
                 failureStreakByBook.delete(bookId);
                 const title =
-                  savedTitleOf(storeApi.getState() as unknown as RootState, bookId) ?? bookId;
+                  savedTitleOf(storeApi.getState() as unknown as RootState, bookId) || bookId;
                 void dispatch(setQueuePaused(true)).catch(() => {
                   /* Best-effort — the toast still surfaces the problem. */
                 });

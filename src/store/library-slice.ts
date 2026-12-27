@@ -117,13 +117,13 @@ export const librarySlice = createSlice({
   },
   /* #6424 — the library is re-read only at mount and on the Library screen, so
      each entry's title follows what this tab learns from disk in between: a
-     title save that landed, and a full read of the book. `savedTitleOf` relies
-     on it for a book marked `needsFullRead`. */
+     title save that landed, and a full read of the book. */
   extraReducers: (builder) => {
     builder
       .addCase(bookMetaActions.commitFieldsLanded, (s, a) => {
         const { title } = a.payload.landed;
-        if (title === undefined) return;
+        /* A blank title is not stored: the server keeps the old one. */
+        if (!title?.trim()) return;
         for (const b of entriesOf(s, a.payload.bookId)) b.title = title;
       })
       .addCase(bookMetaActions.hydrateFromBookState, (s, a) => {

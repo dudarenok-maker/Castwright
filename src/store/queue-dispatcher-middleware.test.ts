@@ -740,6 +740,27 @@ describe('queue-dispatcher-middleware (queue-sole concurrency)', () => {
       expect(tripped!.message).not.toContain(bookId);
     });
 
+    it('#6424: the breaker toast names the id when the known title is blank', async () => {
+      const store = makeStore(1);
+      store.dispatch(libraryActions.addBook({ bookId: 'book-A', title: '' } as LibraryBook));
+      seed(store, [entry({ id: 'a3', bookId: 'book-A', chapterId: 3 })]);
+      await flushMicro();
+
+      for (let i = 0; i < 3; i++) {
+        failStream('book-A', 3, 'sidecar 500');
+        await flushMicro();
+        if (i < 2) {
+          requeue(store, 'a3');
+          await flushMicro();
+        }
+      }
+
+      const tripped = toasts(store).find((t) =>
+        t.dedupeKey?.startsWith('queue-failure-breaker'),
+      );
+      expect(tripped!.message).toContain('book "book-A" failed');
+    });
+
     it('#1263: voice-not-designed failures never trip the breaker, even 3 identical in a row', async () => {
       /* This is a deterministic per-book cast-config issue, not the
          "something's systemically wrong" signal the breaker exists to
