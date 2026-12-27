@@ -10,7 +10,12 @@ export const TORCHAUDIO_VERSION = '2.11.1';
 export const TORCH_CUDA_BUILD = 'cu132';
 export const TORCH_CUDA_INDEX = 'https://download.pytorch.org/whl/cu132';
 
-/** cuDNN first. All six are exact pins: they are what torch 2.14.1+cu132 uses. */
+/** cuDNN first. All six are exact pins: they are what torch 2.14.1+cu132 uses.
+ *  cuDNN must EQUAL the version torch was built with: with another one Kokoro's
+ *  first line fails with CUDNN_STATUS_SUBLIBRARY_VERSION_MISMATCH and ONNX
+ *  Runtime moves it to the CPU. On a torch bump read the versions from the Linux
+ *  +cu132 wheel: cuDNN from its `Requires-Dist`, the others from the
+ *  `cuda-toolkit` version it names. */
 export const NVIDIA_CUDA_PACKAGES = [
   'nvidia-cudnn-cu13==9.24.0.43',
   'nvidia-cublas==13.4.1.3',

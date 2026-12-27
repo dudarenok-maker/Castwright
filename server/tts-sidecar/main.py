@@ -296,7 +296,7 @@ def _add_nvidia_dll_dirs_to_path() -> list[str]:
 
 
 def _preload_ort_cuda_dlls() -> str:
-    """#2600 (review finding 1, PR #2617): installing `nvidia-cudnn-cu12` (see
+    """#2600 (review finding 1, PR #2617): installing `nvidia-cudnn-cu13` (see
     install-ort.mjs's `extraRuntimeSteps`) lands the cuDNN DLLs on disk but does
     NOT make them findable — on Windows, `<venv>/Lib/site-packages/nvidia/cudnn/bin`
     is never added to the process DLL search path by anything in the
@@ -322,7 +322,7 @@ def _preload_ort_cuda_dlls() -> str:
     own `preload_dlls()` source (`onnxruntime/__init__.py`) in the live sidecar
     venv: when `directory` is truthy it joins ONLY THE BASENAME of each DLL's
     relative path under that directory, discarding the `nvidia/<pkg>/bin/`
-    components entirely — so the ~1.30 GB `extraRuntimeSteps` installs under
+    components entirely — so what `extraRuntimeSteps` installs under
     `site-packages/nvidia/...` is never even looked at; on this box that path
     resolved 11 of 12 DLLs from `<torch>/lib` and 0 from `nvidia/`, which is the
     same "torch/lib, not the installed cuDNN" shape register row A28 (now
@@ -355,8 +355,10 @@ def _preload_ort_cuda_dlls() -> str:
     onnxruntime release that rewords its per-DLL failure message would fall
     through every branch below and report `preloaded` again with nothing
     having loaded, the exact #2600 symptom reopened inside the guard written
-    to close it. Unreachable at the pinned version; re-check this coupling by
-    hand whenever that constant (`install-ort.mjs`) is bumped.
+    to close it. Both substrings are still in 1.32; re-check this coupling by
+    hand whenever that constant (`install-ort.mjs`) is bumped. 1.32 is built for
+    CUDA 13 and prints no "Failed to load" line for a cuDNN, cuFFT or nvrtc DLL,
+    so this guard does not see those fail.
 
     Returns a status string for tests; not part of any external contract.
     """

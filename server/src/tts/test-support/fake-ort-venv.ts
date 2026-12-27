@@ -5,10 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export const NVIDIA_DISTS = [
-  'nvidia_cudnn_cu12',
-  'nvidia_cublas_cu12',
-  'nvidia_cufft_cu12',
-  'nvidia_cuda_runtime_cu12',
+  'nvidia_cudnn_cu13',
+  'nvidia_cublas',
+  'nvidia_cufft',
+  'nvidia_cuda_runtime',
+  'nvidia_cuda_nvrtc',
+  'nvidia_nvjitlink',
 ];
 
 function addDist(sitePackages: string, name: string, version: string): void {
@@ -44,9 +46,9 @@ export function fakeOrtVenv({
   const pkg = owner === 'gpu' ? 'onnxruntime-gpu' : 'onnxruntime';
   writeFileSync(join(capi, 'build_and_package_info.py'), `package_name = '${pkg}'\n`);
   if (owner === 'gpu') {
-    addDist(sp, 'onnxruntime_gpu', '1.26.0');
+    addDist(sp, 'onnxruntime_gpu', '1.32.0');
     for (const name of nvidia) addDist(sp, name, '1.0.0');
   }
-  if (owner === 'plain' || plainDist) addDist(sp, 'onnxruntime', '1.26.0');
+  if (owner === 'plain' || plainDist) addDist(sp, 'onnxruntime', '1.32.0');
   return venv;
 }

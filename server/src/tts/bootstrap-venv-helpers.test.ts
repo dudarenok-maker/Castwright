@@ -93,28 +93,24 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
     // so onnxruntime-gpu unambiguously owns the shared onnxruntime/ namespace.
     expect(joined[1]).toMatch(/install -r .*nvidia-cuda\.txt/);
     // INSTALL BEFORE UNINSTALL (#5771): GPU wheel first, then the plain uninstall, then the same install again.
-    expect(joined[2]).toBe('install --force-reinstall --no-deps onnxruntime-gpu>=1.26,<1.27');
+    expect(joined[2]).toBe('install --force-reinstall --no-deps onnxruntime-gpu>=1.32,<1.33');
     // side-28: the install step now carries an explicit version constraint (see
     // install-ort.mjs's ONNXRUNTIME_GPU_CONSTRAINT) so the runtime isn't whatever
     // happened to be latest on PyPI on install date.
     expect(joined[3]).toBe('uninstall -y onnxruntime');
-    expect(joined[4]).toBe('install --force-reinstall --no-deps onnxruntime-gpu>=1.26,<1.27');
-    // #2600: a final, separate cuDNN(+cublas+cufft+cuda-runtime) install —
-    // deliberately WITHOUT --no-deps (see install-ort.mjs's extraRuntimeSteps)
-    // so onnxruntime-gpu's CUDAExecutionProvider can actually construct an
-    // InferenceSession instead of silently falling back to CPU. cublas is
-    // pinned alongside cuDNN (review finding M2) rather than left to resolve
-    // unpinned. Pass 2 review (N4/N6, PR #2617): cublas is `~=12.8.0`, not
-    // `~=12.9` — floor-plus-cap on the 12.8.x line torch cu128 bundles,
-    // matching install-ort.mjs's own corrected comment — and nvrtc is
-    // dropped entirely (onnxruntime's own DLL list never looks for it on
-    // Windows). cuDNN tightened to `~=9.19.0` and cufft/cuda-runtime added
-    // 2026-08-31 (register row A28, discharged/on-box confirmed) — see
-    // install-ort.mjs's own comment on NVIDIA_CUDNN_CONSTRAINT for the real
-    // torch-breaking regression an unpinned `~=9.0` caused on real hardware.
-    expect(joined[5]).toBe(
-      'install nvidia-cudnn-cu12~=9.19.0 nvidia-cublas-cu12~=12.8.0 nvidia-cufft-cu12~=11.3.3 nvidia-cuda-runtime-cu12~=12.8.0',
-    );
+    expect(joined[4]).toBe('install --force-reinstall --no-deps onnxruntime-gpu>=1.32,<1.33');
+    // #2600: a final, separate install of the libraries, without --no-deps, so the
+    // CUDA execution provider can build a session. The same six exact pins as the
+    // torch pre-install (#6319).
+    expect(pip.calls[5]).toEqual([
+      'install',
+      'nvidia-cudnn-cu13==9.24.0.43',
+      'nvidia-cublas==13.4.1.3',
+      'nvidia-cufft==12.2.0.57',
+      'nvidia-cuda-runtime==13.2.86',
+      'nvidia-cuda-nvrtc==13.2.86',
+      'nvidia-nvjitlink==13.2.86',
+    ]);
     expect(pip.calls).toHaveLength(6);
   });
 
@@ -128,7 +124,7 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
   // Pass 3 review finding N8 (PR #2617): the cuDNN step is named distinctly from
   // the ORT swap steps.
   it('nvidia: a failed cuDNN step (#2600) is fatal when nothing loads, and named correctly', () => {
-    const pip = fakePip(['nvidia-cudnn-cu12']); // only the cuDNN step fails
+    const pip = fakePip(['install nvidia-cudnn-cu13']); // only the cuDNN step fails
     expect(() =>
       installForProfile('/py', 'nvidia', pip.run, 'win32', null, undefined, loadsNothing),
     ).toThrow(/cuDNN\/cublas runtime install failed/);

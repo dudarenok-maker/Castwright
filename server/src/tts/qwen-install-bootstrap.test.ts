@@ -363,7 +363,7 @@ describe('QwenInstallBootstrap', () => {
         holdSidecarFn: recordingHold(calls),
         restoreOrtFn: async () => {
           calls.push('ort');
-          throw new Error('pip install --force-reinstall --no-deps onnxruntime-gpu>=1.26,<1.27 exited with code 1. network down');
+          throw new Error('pip install --force-reinstall --no-deps onnxruntime-gpu>=1.32,<1.33 exited with code 1. network down');
         },
         generationActiveFn: () => false,
       });
@@ -424,8 +424,8 @@ describe('QwenInstallBootstrap', () => {
           spawned.push({ cmd, args: [...args] });
           if (args.includes('--force-reinstall')) {
             // The GPU wheel landing, as the real pip step would.
-            mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true });
-            writeFileSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info', 'METADATA'), 'Version: 1.26.0\n');
+            mkdirSync(join(sp, 'onnxruntime_gpu-1.32.0.dist-info'), { recursive: true });
+            writeFileSync(join(sp, 'onnxruntime_gpu-1.32.0.dist-info', 'METADATA'), 'Version: 1.32.0\n');
           }
           return makeFakeChild(0) as never;
         },
@@ -445,7 +445,7 @@ describe('QwenInstallBootstrap', () => {
         ['-m', 'pip', 'install'],
       ]);
       expect(spawned[1].args).toContain('--force-reinstall');
-      expect(existsSync(join(sp, 'onnxruntime-1.26.0.dist-info', 'INSTALLER'))).toBe(true); // marker written last
+      expect(existsSync(join(sp, 'onnxruntime-1.32.0.dist-info', 'INSTALLER'))).toBe(true); // marker written last
     });
 
     it('cpu-stamped venv: no pip after the installer (plain onnxruntime is correct there)', async () => {

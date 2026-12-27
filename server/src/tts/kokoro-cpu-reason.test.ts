@@ -54,10 +54,16 @@ describe('readKokoroCpuReason', () => {
     expect(readKokoroCpuReason('/repo')).toBe('not-installed');
   });
 
-  it("says 'no-build' on an arch with no GPU build", () => {
+  it("says 'no-build' on a platform with no GPU wheel", () => {
+    runtime();
+    host('win32', 'arm64');
+    expect(readKokoroCpuReason('/repo')).toBe('no-build');
+  });
+
+  it("says 'not-installed' on Linux on ARM, which has a wheel (#6319)", () => {
     runtime();
     host('linux', 'arm64');
-    expect(readKokoroCpuReason('/repo')).toBe('no-build');
+    expect(readKokoroCpuReason('/repo')).toBe('not-installed');
   });
 
   it('is null when the GPU support is complete', () => {
