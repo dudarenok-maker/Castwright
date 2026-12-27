@@ -571,6 +571,13 @@ describe('a stray curly or angle mark (#6389)', () => {
     expect(usesStraightSingleQuotes(closedLater)).toBe(true);
   });
 
+  it('skips every closed pair, also after a mark whose partner stood lines further on', () => {
+    const inside = "I wrote 'Go,' and 'Stay,' and 'Run,' there";
+    const [curly, angled] = [`“${inside},” she said.`, `«${inside},» she said.`];
+    const body = chapter(stray('“'), stray('«'), angled, curly, angled, curly);
+    expect(mayHoldUnreadStraightSingle(body)).toBe(false);
+  });
+
   it('looks for no partner of a ‘', () => {
     const inline = Array<string>(3).fill("A ‘ mark. 'Good night,' said Bliss. »");
     expect(mayHoldUnreadStraightSingle(chapter(...inline))).toBe(true);

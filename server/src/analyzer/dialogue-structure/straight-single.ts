@@ -101,6 +101,18 @@ function countMarks(body: string): { marks: number; doubles: number } {
   let doubles = 0;
   let opens = 0;
   let closes = 0;
+  /* Where each glyph searched for stands next. It is looked for again only once passed,
+     so that a very long line with many marks is read once, not once per mark. */
+  const found = new Map<string, number>();
+  const nextAt = (glyph: string, from: number): number => {
+    let at = found.get(glyph) ?? -1;
+    if (at < from) {
+      at = body.indexOf(glyph, from);
+      if (at < 0) at = body.length;
+      found.set(glyph, at);
+    }
+    return at;
+  };
   for (let i = 0; i < body.length; i++) {
     const c = body[i];
     if (c === '“' || c === '‘' || c === '«') {
@@ -108,10 +120,8 @@ function countMarks(body: string): { marks: number; doubles: number } {
       /* What a `“…”` or `«…»` closed on its line nests is not counted. An unclosed one
          hides nothing. */
       if (c !== '‘') {
-        const newline = body.indexOf('\n', i);
-        const line = body.slice(i, newline < 0 ? body.length : newline);
-        const close = line.indexOf(c === '“' ? '”' : '»');
-        if (close > 0) i += close;
+        const close = nextAt(c === '“' ? '”' : '»', i);
+        if (close < nextAt('\n', i)) i = close;
       }
     } else if (c === '"') {
       if ((i === 0 || /[\s([{—–-]/u.test(body[i - 1])) && /\S/u.test(body[i + 1] ?? '')) {
