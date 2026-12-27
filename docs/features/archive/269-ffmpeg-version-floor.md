@@ -1,6 +1,6 @@
 ---
-status: active
-shipped: null
+status: stable
+shipped: 2026-07-27
 owner: null
 ---
 
@@ -22,11 +22,11 @@ owner: null
 > diagnostics board (`#/admin`)
 > OpenAPI ops: none — `/api/setup/readiness` is not described in `openapi.yaml`
 
-Source spec: [`docs/superpowers/specs/2026-07-27-ffmpeg-version-floor-design.md`](../superpowers/specs/2026-07-27-ffmpeg-version-floor-design.md)
-Implementation plan: [`docs/superpowers/plans/2026-07-27-ffmpeg-version-floor.md`](../superpowers/plans/2026-07-27-ffmpeg-version-floor.md)
+Source spec: [`docs/superpowers/specs/2026-07-27-ffmpeg-version-floor-design.md`](../../superpowers/specs/2026-07-27-ffmpeg-version-floor-design.md)
+Implementation plan: [`docs/superpowers/plans/2026-07-27-ffmpeg-version-floor.md`](../../superpowers/plans/2026-07-27-ffmpeg-version-floor.md)
 Related: [`218-pinokio-installer.md`](218-pinokio-installer.md) (the conda env this
-constrains), [`archive/185-golden-audio-regression.md`](archive/185-golden-audio-regression.md) (the
-deferred drift half) · [`272-golden-assembly-comparison.md`](272-golden-assembly-comparison.md)
+constrains), [`archive/185-golden-audio-regression.md`](185-golden-audio-regression.md) (the
+deferred drift half) · [`272-golden-assembly-comparison.md`](../272-golden-assembly-comparison.md)
 (the follow-up that built the drift comparison) · ops-35 · [#1877](https://github.com/dudarenok-maker/Castwright/issues/1877)
 
 ## Benefit / Rationale
@@ -214,15 +214,7 @@ Requires a box where ffmpeg can be swapped — see the on-box register row.
 **Shipped 2026-07-27** in [#1881](https://github.com/dudarenok-maker/Castwright/pull/1881),
 merge commit `c7ceee9b`.
 
-`status:` stays **`active`**, not `stable` — the plan does **not** move to
-`archive/` yet, because its on-box acceptance
-(the [ops-35 ffmpeg-floor blocked row](../testing/onbox-acceptance-register.md))
-is still owed.
-Every assertion this plan ships drives a **mocked `spawnSync`**; no test has
-met a real ffmpeg binary of any version. Per the Before-shipping checklist, a
-row comes out only when the acceptance was actually run on the box, or the repo
-owner confirms it was exercised for real — "tests pass, so it's presumably
-fine" never removes it.
+`status:` was **`active`** until 2026-12-27 because its on-box acceptance (register row BLK105, later E130: the Pinokio `"ffmpeg>=6"` constraint on a real conda env) was owed; every assertion this plan ships drives a mocked `spawnSync`. The real-ffmpeg walkthrough ran on 2026-11-29 (a portable ffmpeg 4.4.1 below the floor, then Re-check turning the wizard green). The Pinokio half was discharged on 2026-12-27 from the owner's Pinokio install: its install step ran `conda install … ffmpeg>=6 …` and solved to conda-forge ffmpeg 9.0.2, and its Update ran `conda install -y -c conda-forge "ffmpeg>=6" "nodejs>=24.16.0,<25"`, which answered "All requested packages already installed." (`onbox-acceptance-register-history.md`). Plan flipped to `stable` and archived.
 
 Post-merge steps completed: `npm run wiki:sync` ran 2026-07-28 (0 added, 48
 changed, 0 removed) and the published

@@ -9,7 +9,7 @@
 // currently running script's OWN directory (pinokio-scripts/), not the app root, so
 // every step needs an explicit `path: '..'` to reach it. Confirmed on-box
 // 2026-07-11: without it, conda's relative env path resolved to
-// pinokio-scripts/env instead of <app>/env (see docs/features/218-pinokio-installer.md).
+// pinokio-scripts/env instead of <app>/env (see docs/features/archive/218-pinokio-installer.md).
 const APP_ROOT = '..';
 const CONDA = { path: 'env', python: '3.12' }; // conda env created at <app>/env (relative to APP_ROOT)
 
