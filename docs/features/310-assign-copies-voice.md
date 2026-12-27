@@ -484,7 +484,8 @@ A series rebaseline can put two rows of one person on one `voiceId`. Two server-
 - Which rows an alias edit takes off a share (`rowsLeavingShare`, `server/src/routes/cast-aliases.ts`): the alias taken off a row ties it to every row that carries it, so a row on the share that was tied that way, the row losing the alias included, leaves unless another name still ties it to the source or to the row with the id. Rows in other books of the series are written too, under `withBookOps` and `withCastLocks`; a book that cannot be read is passed over, and writing a repaired book without the repair epoch refuses the whole edit (`book_repaired_reload`). The route answers `leftShare`, the ids in the open book, and the store mirrors those.
 - The profile drawer reads the borrowing state live, so an assign or a removal inside an open drawer counts at once. Saving a row on a shared voice with its Qwen voice unchanged writes nothing to the series.
 - A row rebaselined before #6283 has no mark until the next rebaseline.
-- Not covered: a design through a row that left the share can write over the shared voice file (#6392).
+- A design of a row that left the share writes a voice of its own (#6392). `readRowForDesign` copies her base and variants to a new `voiceUuid` when another character holds the one she has (a library slot only loses the uuid, as it renders from its own file). A row still on the share is not borrowing, so a design there changes both.
+- Not covered: an emotion variant on a linked row that renders the linked voice is still added to that voice, so it can replace the linked character's variant of the same emotion.
 
 ## Test plan
 

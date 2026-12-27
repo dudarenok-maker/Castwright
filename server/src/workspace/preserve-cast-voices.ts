@@ -86,6 +86,15 @@ export function preserveDesignedVoicesOnCastWrite<T extends { id: string }>(
       }
       merged.voiceUuid = old.voiceUuid;
     }
+    /* #6392 — a design moved the row onto a copy of its voice, variants included, and the open
+       page dropped them with the old uuid. A variant is removed by its own route, which writes
+       disk first, so a slot that only lost them keeps disk's. */
+    type Slot = { name?: string; variants?: unknown };
+    const oldSlot = (old.overrideTtsVoices as { qwen?: Slot } | undefined)?.qwen;
+    const slots = merged.overrideTtsVoices as { qwen?: Slot } | undefined;
+    if (oldSlot?.variants && slots?.qwen && !slots.qwen.variants && slots.qwen.name === oldSlot.name) {
+      merged.overrideTtsVoices = { ...slots, qwen: { ...slots.qwen, variants: oldSlot.variants } };
+    }
     return merged as T;
   });
 }

@@ -1,7 +1,7 @@
 /* #6283 -- every write path over a row carrying a shared-voice mark, with and without a link to
    an earlier book. The expected outcomes are those of main, except where noted. */
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { EXPECTED } from './own-voice-write-paths.expected.js';
@@ -134,6 +134,7 @@ beforeAll(async () => {
   const { castLinkPriorRouter } = await import('./cast-link-prior.js');
   const { castAliasesRouter } = await import('./cast-aliases.js');
   const { voiceLibraryRouter } = await import('./voice-library.js');
+  const { bookStateRouter } = await import('./book-state.js');
   ({ writeEntry } = await import('../workspace/voice-library.js'));
   ({ makeBookId, qwenVoicePtPath } = await import('../workspace/paths.js'));
   app = express();
@@ -147,6 +148,7 @@ beforeAll(async () => {
     castDeclineVoiceLinkRouter,
     castLinkPriorRouter,
     castAliasesRouter,
+    bookStateRouter,
   ])
     app.use('/api/books', router);
   app.use('/api/voices', voicesRouter);
@@ -684,5 +686,133 @@ describe('an alias edit and the other books of the series (#6283)', () => {
     writeBook('Book Two', 2, [row('wren-sparrow', { name: 'Wren Sparrow', aliases: ['Wren'], ...on })]);
     await gate.registerRepairedBook(bookId('Book Two'), null);
     expect((await edit(path)).status).toBe(200);
+  });
+});
+
+/* A row with a voice of its own that still renders from the file of the row it left. */
+const ptOf = (r: Row) => readPt(`qwen-${r.voiceUuid}`);
+const ownRows = [true, false].flatMap((linked) => [true, false].map((here) => ({ linked, here })));
+const jsonDesign = (extra: Row = {}) =>
+  design('wren-sparrow/design-voice', { sampleVoiceId: 'wren-sparrow', ...extra });
+const sparrowRow = () => readRow('Book Two', 'wren-sparrow');
+
+describe('a design of a row with a voice of its own (#6392)', () => {
+  function own(shape: { linked: boolean; here: boolean }, extra: Row = {}) {
+    world({ ...shape, mark: 'ownVoiceId', slot: true }, extra);
+    writePt(`${KEY}__angry`, 'WREN-ANGRY');
+    const holder = shape.here ? 'Book Two' : 'Book One';
+    return { holder, holderBefore: readRow(holder, 'wren') };
+  }
+  function expectWrenUntouched({ holder, holderBefore }: ReturnType<typeof own>) {
+    expect(readRow(holder, 'wren')).toEqual(holderBefore);
+    expect(readPt(KEY)).toBe('WREN-VOICE');
+    expect(readPt(`${KEY}__angry`)).toBe('WREN-ANGRY');
+  }
+
+  it.each(ownRows.flatMap((s) => ['single design', 'JSON design'].map((path) => ({ ...s, path }))))(
+    '$path (linked $linked, holder here $here) gets its own uuid and file',
+    async ({ path, ...shape }) => {
+      const before = own(shape);
+      expect((await PATHS[path].run(before.holder)).status).toBe(200);
+      expectWrenUntouched(before);
+      expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
+      expect(ptOf(sparrowRow())).not.toBe('WREN-VOICE');
+    },
+  );
+
+  it.each(ownRows)('%o: the full-cast job moves her to a copy of her voice', async (shape) => {
+    const before = own(shape);
+    await PATHS['full-cast job'].run(before.holder);
+    expectWrenUntouched(before);
+    expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
+    expect(ptOf(sparrowRow())).toBe('WREN-VOICE');
+  });
+
+  it.each(ownRows)('%o: variant after variant stays on her own base', async (shape) => {
+    const before = own(shape, {
+      overrideTtsVoices: { qwen: { name: KEY, variants: { angry: { name: `${KEY}__angry` } } } },
+    });
+    expect((await variant('sad')).status).toBe(200);
+    const uuid = sparrowRow().voiceUuid;
+    expect(uuid).not.toBe('wren-uuid');
+    expect(ptOf(sparrowRow())).toBe('WREN-VOICE');
+    expect(readPt(`qwen-${uuid}__angry`)).toBe('WREN-ANGRY');
+
+    expect((await variant('angry')).status).toBe(200);
+    expect(sparrowRow().voiceUuid).toBe(uuid);
+    expect(ptOf(sparrowRow())).toBe('WREN-VOICE');
+    expect(variantNames(sparrowRow()).sort()).toEqual(['angry', 'sad']);
+    expectWrenUntouched(before);
+  });
+
+  it.each(ownRows)('%o: a variant and then a full design leave Wren alone', async (shape) => {
+    const before = own(shape);
+    expect((await variant('angry')).status).toBe(200);
+    expect((await jsonDesign()).status).toBe(200);
+    expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
+    expectWrenUntouched(before);
+  });
+
+  it('a preview leaves her on a copy of her voice', async () => {
+    const before = own({ linked: false, here: false });
+    expect((await jsonDesign({ preview: true })).status).toBe(200);
+    expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
+    expect(ptOf(sparrowRow())).toBe('WREN-VOICE');
+    expectWrenUntouched(before);
+  });
+
+  it('a row from before the marks, its slot on the holder uuid, is moved off it', async () => {
+    const before = own({ linked: false, here: true }, { ownVoiceId: undefined });
+    expect((await jsonDesign()).status).toBe(200);
+    expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
+    expectWrenUntouched(before);
+  });
+
+  it('a library voice slot over the shared uuid does not write the shared file', async () => {
+    const before = own({ linked: false, here: false }, libSlot);
+    expect((await PATHS['single design'].run(before.holder)).status).toBe(200);
+    expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
+    expectWrenUntouched(before);
+  });
+
+  it('a preview keeps her library voice and takes only the shared uuid off it', async () => {
+    own({ linked: false, here: false }, libSlot);
+    expect((await jsonDesign({ preview: true })).status).toBe(200);
+    expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
+    expect(sparrowRow().overrideTtsVoices.qwen.libraryUuid).toBe('lib-1');
+  });
+
+  it('a shared uuid with no file to copy is still given up', async () => {
+    own({ linked: false, here: false });
+    rmSync(qwenVoicePtPath(KEY));
+    expect((await jsonDesign()).status).toBe(200);
+    expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
+    expect(existsSync(qwenVoicePtPath(KEY))).toBe(false);
+  });
+
+  it('a uuid that a book with an unreadable cast may hold is not written', async () => {
+    writePt('qwen-own-uuid', 'OWN-VOICE');
+    own({ linked: false, here: false }, {
+      voiceUuid: 'own-uuid',
+      overrideTtsVoices: { qwen: { name: 'qwen-own-uuid' } },
+    });
+    writeBook('Book Three', 3, []);
+    for (const file of ['cast.json', 'state.json'])
+      writeFileSync(join(bookDir('Book Three'), '.audiobook', file), '{ not json');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect((await jsonDesign()).status).toBe(200);
+    warn.mockRestore();
+    expect(sparrowRow().voiceUuid).not.toBe('own-uuid');
+    expect(readPt('qwen-own-uuid')).toBe('OWN-VOICE');
+  });
+
+  it('a row whose uuid is its own keeps it', async () => {
+    writePt('qwen-own-uuid', 'OWN-VOICE');
+    own({ linked: false, here: false }, {
+      voiceUuid: 'own-uuid',
+      overrideTtsVoices: { qwen: { name: 'qwen-own-uuid' } },
+    });
+    expect((await jsonDesign()).status).toBe(200);
+    expect(sparrowRow().voiceUuid).toBe('own-uuid');
   });
 });

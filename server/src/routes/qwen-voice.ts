@@ -105,6 +105,7 @@ import {
   namedQwenVoices,
   scanVoiceHolders,
   voiceHeldBy,
+  holdsUuid,
   type VoiceScan,
   mustSeparateOnDecline,
   mustSeparateOnDesign,
@@ -580,11 +581,27 @@ export async function mintVoiceCopy(sourceKey: string, withVariants: boolean): P
   };
 }
 
+/* #6392 — does another character render the base file a design of this row would write? A row
+   that follows this one by its link is the same character, so it does not count. */
+async function voiceUuidHeldByAnother(
+  bookDir: string,
+  rows: CastCharacter[],
+  row: CastCharacter,
+): Promise<boolean> {
+  const uuid = row.voiceUuid;
+  if (!uuid) return false;
+  if (rows.some((o) => o.id !== row.id && o.voiceUuid === uuid)) return true;
+  const scan = await scanVoiceHolders(bookDir, row, holdsUuid(uuid));
+  return scan.heldElsewhere || !!scan.unreadableMayHold;
+}
+
 /** Read the row a design is about to start from. A borrowed link (#6243) is dropped from cast.json
     first, so nothing the design does reaches the character it names:
     - with no Qwen slot the `voiceUuid` goes too: an older design can have stamped the source's;
     - with a slot and no uuid the row renders from the file under the borrowed id, so it gets a copy
-      of that voice, or loses the slot when there is no such file.
+      of that voice, or loses the slot when there is no such file;
+    - with a slot on a uuid another character holds (#6392), likewise; a library slot renders from
+      its own file, so only its `voiceUuid` goes.
     A `variant` is added to the voice a row renders, so it leaves a row linked to an earlier book
     that renders the linked voice (no slot, or one on the link's file) as it is (#6283). */
 export async function readRowForDesign(
@@ -614,8 +631,9 @@ export async function readRowForDesign(
     const { matchedFrom, matchFactors, voiceState } = row as CastCharacter & BorrowableRow;
     if (matchedFrom?.bookId) next = { ...next, ...{ matchedFrom, matchFactors, voiceState } };
     let copy: VoiceCopy | undefined;
-    if (!hasSlot(row)) delete next.voiceUuid;
-    else if (slotOnLinkFile(row)) {
+    const shared = hasSlot(row) && (await voiceUuidHeldByAnother(bookDir, cast.characters, row));
+    if (!hasSlot(row) || (shared && row.overrideTtsVoices?.qwen?.libraryUuid)) delete next.voiceUuid;
+    else if (shared || slotOnLinkFile(row)) {
       const slot = normaliseCastCharacter(row).overrideTtsVoices!.qwen!;
       try {
         copy = await mintVoiceCopy(qwenStorageKey(row, row.id), !!slot.variants);
@@ -623,6 +641,7 @@ export async function readRowForDesign(
         if (!(e instanceof VoiceFilesMissingError)) throw e;
       }
       next = withoutQwenSlot(next);
+      delete next.voiceUuid;
       if (copy) {
         const { key, voiceUuid } = copy;
         const kept = copy.emotions.filter((e) => slot.variants?.[e as Exclude<Emotion, 'neutral'>]);
