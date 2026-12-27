@@ -224,10 +224,21 @@ def _add_nvidia_dll_dirs_to_path() -> list[str]:
             e,
         )
         return []
-    candidates = [
-        os.path.join(nvidia_root, pkg_name, "bin") for pkg_name in pkg_names
-    ]
-    candidates = [d for d in candidates if os.path.isdir(d)]
+    candidates = []
+    for pkg_name in pkg_names:
+        bin_dir = os.path.join(nvidia_root, pkg_name, "bin")
+        if not os.path.isdir(bin_dir):
+            continue
+        candidates.append(bin_dir)
+        # #6319: the CUDA 13 packages share one `nvidia/cu<digits>` folder and
+        # keep their DLLs one level down, in `bin/<arch>`.
+        if re.fullmatch(r"cu\d+", pkg_name):
+            try:
+                arch_dirs = [os.path.join(bin_dir, a) for a in sorted(os.listdir(bin_dir))]
+            except OSError as e:
+                log.warning("[ort-preload] failed to list %s (%s)", bin_dir, e)
+                continue
+            candidates.extend(d for d in arch_dirs if os.path.isdir(d))
     if not candidates:
         return []
     # Idempotence (found via a real regression, not speculatively): the docstring's
@@ -3498,6 +3509,9 @@ class KokoroEngine(Engine):
         # already maps a falsy value to "auto", which is exactly what routes
         # `_engine_actual_card` into its reconcile-or-"unknown" path.
         self._resolved_device: Optional[str] = None
+        # #6319: whether the loaded session was built with the CUDA provider,
+        # so a rendered line knows to check that it is still there.
+        self._built_with_cuda: bool = False
 
     @staticmethod
     def _resolve_ort_providers() -> list[str]:
@@ -3647,6 +3661,47 @@ class KokoroEngine(Engine):
                 "verified": False,
                 "detail": detail,
             }
+
+    @staticmethod
+    def _card_is_unsupported(device: Optional[str]) -> bool:
+        """#6319: True when this PyTorch has no code for the chosen card (its
+        capability is below the lowest `sm_` entry of the arch list). No torch,
+        no list or any error means "supported": only a readable answer may move
+        Kokoro off the card."""
+        try:
+            import torch  # type: ignore
+
+            _, index = _parse_device(device)
+            major, minor = torch.cuda.get_device_capability(index or 0)
+            floor = min(
+                int(m.group(1))
+                for m in (re.match(r"sm_(\d+)", a) for a in torch.cuda.get_arch_list())
+                if m
+            )
+            return major * 10 + minor < floor
+        except Exception:
+            return False
+
+    def _recheck_cuda_after_line(self) -> None:
+        """#6319: ONNX Runtime drops CUDAExecutionProvider from a session it
+        moves to the CPU, so the answer is read again after a real line. Only
+        ever lowers the state; a read error changes nothing."""
+        global _cuda_verification_state
+        if not self._built_with_cuda:
+            return
+        try:
+            providers = list(self._kokoro.sess.get_providers())
+        except Exception:
+            return
+        # Still listed leaves the state alone (never back to True); already
+        # False was reported once, so one warning per load.
+        if "CUDAExecutionProvider" in providers:
+            return
+        if _cuda_verification_state["verified"] is False:
+            return
+        detail = "Kokoro was moved to the CPU while rendering."
+        log.warning("%s", detail)
+        _cuda_verification_state = {"verified": False, "detail": detail}
 
     def _ensure_loaded(self, model: str, device: Optional[str] = None) -> None:
         global _cuda_verification_state
@@ -3799,6 +3854,18 @@ class KokoroEngine(Engine):
         else:
             build_providers, provider_options = providers, None
 
+        # #6319: a card this PyTorch has no code for is not tried. `intent_device`
+        # above stays "cuda", so the CPU landing is reported as a fallback.
+        unsupported_card = (
+            "CUDAExecutionProvider" in build_providers
+            and self._card_is_unsupported(resolved_device)
+        )
+        if unsupported_card:
+            build_providers, provider_options = ["CPUExecutionProvider"], None
+            detail = "This graphics card is not supported by this version of CUDA."
+            log.warning("Kokoro: %s", detail)
+            _cuda_verification_state = {"verified": False, "detail": detail}
+
         if build_providers and hasattr(Kokoro, "from_session"):
             log.debug("Creating ONNX session with providers=%s", build_providers)
             import onnxruntime as rt  # type: ignore
@@ -3807,7 +3874,10 @@ class KokoroEngine(Engine):
                 session_kwargs["provider_options"] = provider_options
             session = rt.InferenceSession(self._model_path, **session_kwargs)
             kokoro = Kokoro.from_session(session, self._voices_path)
-            self._cuda_selftest_or_warn(session, build_providers)
+            # An unsupported card already has its answer; the self-test would
+            # overwrite it with "CUDA was not requested".
+            if not unsupported_card:
+                self._cuda_selftest_or_warn(session, build_providers)
             # NOTE: _cuda_verification_state is published here, but self._kokoro
             # is not set until line 3530, creating a narrow window where the state
             # reflects a verdict for a load that hasn't fully completed yet. A
@@ -3892,6 +3962,7 @@ class KokoroEngine(Engine):
             kokoro = self._directml_selftest_or_fallback(Kokoro, kokoro)
 
         self._kokoro = kokoro
+        self._built_with_cuda = "CUDAExecutionProvider" in build_providers
         # Publish the admitted device ONLY on success (#2631 review B2) --
         # everything above this line can raise, and a raise must leave
         # `self._device` untouched so `unload()`'s `self._kokoro is None`
@@ -3959,6 +4030,7 @@ class KokoroEngine(Engine):
         # __init__ avoids reintroducing a value that reads as a real
         # placement if that gate is ever loosened.
         self._resolved_device = None
+        self._built_with_cuda = False
         global _cuda_verification_state
         # Clear CUDA verification state to avoid stale reads across unload/reload
         # cycles (#2719). The next load's _ensure_loaded will re-run the self-test
@@ -4022,6 +4094,7 @@ class KokoroEngine(Engine):
                 (gen_ms / audio_ms if audio_ms > 0 else 0.0),
             )
             pcm = _float_audio_to_int16_le(audio)
+            self._recheck_cuda_after_line()
             return SynthResult(
                 pcm=pcm,
                 sample_rate=int(sample_rate),

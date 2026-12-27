@@ -2611,3 +2611,189 @@ def test_cuda_verification_state_isolation_across_tests(
     # the sentinel. Then cuda_state_with_sentinel's cleanup runs and
     # asserts the sentinel was restored. If isolation is broken, that
     # assertion will fail.
+
+
+# --- #6319 task 5: report where Kokoro really ran ---------------------------
+
+_CPU_ONLY = ["CPUExecutionProvider"]
+_CUDA_AND_CPU = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+_MOVED_DETAIL = "Kokoro was moved to the CPU while rendering."
+_UNSUPPORTED_DETAIL = "This graphics card is not supported by this version of CUDA."
+
+
+class _ProviderSession:
+    """An ORT session whose provider list a test can change between lines,
+    the way ONNX Runtime drops CUDA when it moves a session to the CPU."""
+
+    def __init__(self, providers: list[str]) -> None:
+        self.providers = list(providers)
+        self.error: Optional[Exception] = None
+
+    def get_providers(self) -> list[str]:
+        if self.error is not None:
+            raise self.error
+        return list(self.providers)
+
+
+class _SessionKokoro(_FakeKokoro):
+    """_FakeKokoro that keeps the session it was built from, as the real
+    kokoro-onnx does on `.sess`."""
+
+    @classmethod
+    def from_session(cls, session, voices_path, espeak_config=None, vocab_config=None):
+        instance = super().from_session(session, voices_path)
+        instance.sess = session
+        return instance
+
+
+@pytest.fixture
+def cuda_box(monkeypatch, fake_weight_files, isolated_cuda_verification_state):
+    """An onnxruntime that offers CUDA, with no torch unless a test adds one.
+    Yields the list of provider lists each InferenceSession was built with."""
+    fake_mod = types.ModuleType("kokoro_onnx")
+    fake_mod.Kokoro = _SessionKokoro  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "kokoro_onnx", fake_mod)
+    built: list[list[str]] = []
+
+    def _build(path, providers, **kwargs):
+        built.append(list(providers))
+        return _ProviderSession(providers)
+
+    fake_ort = types.ModuleType("onnxruntime")
+    fake_ort.InferenceSession = _build  # type: ignore[attr-defined]
+    fake_ort.get_available_providers = lambda: list(_CUDA_AND_CPU)  # type: ignore[attr-defined]
+    fake_ort.cuda_version = "13.0"  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "onnxruntime", fake_ort)
+    monkeypatch.setitem(sys.modules, "torch", None)  # import torch -> ImportError
+    monkeypatch.delenv("KOKORO_DEVICE", raising=False)
+    monkeypatch.delenv("KOKORO_ORT_PROVIDERS", raising=False)
+    yield built
+
+
+def _moved_warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if _MOVED_DETAIL in r.getMessage()]
+
+
+def test_a_line_that_loses_cuda_is_reported_once(cuda_box, caplog) -> None:
+    import logging
+
+    engine = main.KokoroEngine()
+    engine._ensure_loaded("v1")
+    assert main._cuda_verification_state["verified"] is True
+    engine._kokoro.sess.providers = list(_CPU_ONLY)
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        engine.synthesize("v1", "af_heart", "one")
+        engine.synthesize("v1", "af_heart", "two")
+
+    assert main._cuda_verification_state == {"verified": False, "detail": _MOVED_DETAIL}
+    assert len(_moved_warnings(caplog)) == 1
+
+
+def test_a_line_that_keeps_cuda_stays_verified(cuda_box, caplog) -> None:
+    engine = main.KokoroEngine()
+    engine.synthesize("v1", "af_heart", "one")
+
+    assert main._cuda_verification_state == {"verified": True, "detail": None}
+    assert _moved_warnings(caplog) == []
+
+
+def test_cuda_still_listed_after_a_line_never_sets_the_state_back_to_true(cuda_box) -> None:
+    engine = main.KokoroEngine()
+    engine._ensure_loaded("v1")
+    main._cuda_verification_state = {"verified": False, "detail": "earlier verdict"}
+
+    engine.synthesize("v1", "af_heart", "one")
+
+    assert main._cuda_verification_state == {"verified": False, "detail": "earlier verdict"}
+
+
+def test_an_error_reading_providers_after_a_line_changes_nothing(cuda_box) -> None:
+    engine = main.KokoroEngine()
+    engine._ensure_loaded("v1")
+    engine._kokoro.sess.error = RuntimeError("drift")
+
+    result = engine.synthesize("v1", "af_heart", "one")
+
+    assert result.pcm
+    assert main._cuda_verification_state == {"verified": True, "detail": None}
+
+
+def test_a_session_built_without_cuda_is_not_checked_after_a_line(cuda_box) -> None:
+    engine = main.KokoroEngine()
+    engine._ensure_loaded("v1", device="cpu")
+
+    engine.synthesize("v1", "af_heart", "one")
+
+    assert main._cuda_verification_state["verified"] is None
+
+
+def _fake_torch(capability, arch_list, asked: list) -> types.ModuleType:
+    def _capability(index):
+        asked.append(index)
+        if isinstance(capability, Exception):
+            raise capability
+        return capability
+
+    torch = types.ModuleType("torch")
+    torch.cuda = types.SimpleNamespace(  # type: ignore[attr-defined]
+        get_device_capability=_capability,
+        get_arch_list=lambda: list(arch_list),
+    )
+    return torch
+
+
+# Out of order, with a suffixed and a non-`sm_` entry, so "first item" or a
+# string comparison would give the wrong floor.
+_ARCH_LIST = ["sm_120", "sm_80", "sm_75", "sm_90a", "compute_37"]
+
+
+@pytest.mark.parametrize(
+    "capability, supported", [((6, 1), False), ((7, 5), True), ((12, 0), True)]
+)
+def test_a_card_below_the_torch_arch_floor_loads_on_the_cpu(
+    cuda_box, monkeypatch, capability, supported
+) -> None:
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch(capability, _ARCH_LIST, []))
+    engine = main.KokoroEngine()
+
+    engine.synthesize("v1", "af_heart", "one")
+
+    if supported:
+        assert cuda_box == [_CUDA_AND_CPU]
+        assert main._cuda_verification_state == {"verified": True, "detail": None}
+    else:
+        assert cuda_box == [_CPU_ONLY]
+        assert main._cuda_verification_state == {
+            "verified": False,
+            "detail": _UNSUPPORTED_DETAIL,
+        }
+        # The card was asked for and is not used: /health must say so.
+        assert engine._device == "cuda"
+        assert engine._resolved_device == "cpu"
+
+
+def test_the_capability_check_reads_the_pinned_card(cuda_box, monkeypatch) -> None:
+    asked: list = []
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch((6, 1), _ARCH_LIST, asked))
+
+    main.KokoroEngine()._ensure_loaded("v1", device="cuda:1")
+
+    assert asked == [1]
+    assert cuda_box == [_CPU_ONLY]
+
+
+@pytest.mark.parametrize(
+    "capability, arch_list",
+    [((6, 1), []), (RuntimeError("no driver"), _ARCH_LIST)],
+    ids=["no-arch-list", "capability-raises"],
+)
+def test_an_unreadable_card_is_treated_as_supported(
+    cuda_box, monkeypatch, capability, arch_list
+) -> None:
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch(capability, arch_list, []))
+
+    main.KokoroEngine()._ensure_loaded("v1")
+
+    assert cuda_box == [_CUDA_AND_CPU]
+    assert main._cuda_verification_state["verified"] is True
