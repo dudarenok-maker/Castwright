@@ -8,6 +8,7 @@ import { locateSentenceRanges } from './dialogue-structure/aligner.js';
 import { buildNameIndex } from './dialogue-structure/name-matcher.js';
 import { parseChapterStructure } from './dialogue-structure/parser.js';
 import type { LanguageConventions, SpanEvidence } from './dialogue-structure/types.js';
+import { structureText } from './wrapped-lines.js';
 
 /* Calibrated on the saved replies of #6180 and #6301 (plan 298, "All dialogue
    given to the narrator"): at 8 spans or more, the replies known to have failed
@@ -55,7 +56,8 @@ export function narratedQuotesShare(
   sentences: ReadonlyArray<{ text: string; characterId?: string }>,
   conventions: LanguageConventions,
 ): NarratedQuotesShare {
-  const text = body.replace(TAG_RE, '');
+  /* With wrapped lines joined, so that speech running over a line end is found (#6303). */
+  const text = structureText(body, conventions).body.replace(TAG_RE, '');
   const spoken = clearSpokenSpans(text, conventions);
   const speaker = new Array<string | undefined>(text.length);
   if (spoken.length) {

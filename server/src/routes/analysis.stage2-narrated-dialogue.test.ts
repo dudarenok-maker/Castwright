@@ -4,10 +4,22 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Analyzer, StageCall } from '../analyzer/index.js';
 import type { SentenceOutput, Stage1Output } from '../handoff/schemas.js';
 import { cutTags, WORD_TOKEN_RE } from '../analyzer/stage2-compact.js';
+import { hasWrappedLines } from '../analyzer/wrapped-lines.js';
+import { wrapLines } from '../test-utils/wrap-lines.js';
 import { attributeChapterStage2, selectStage2FailureCode } from './analysis.js';
 
 const SPOKEN = Array.from({ length: 10 }, () => '“We leave at dawn,” said Anna.').join('\n');
 const NARRATION = Array.from({ length: 10 }, () => 'The “sitting” lasted two hours.').join('\n');
+
+/* Ten spoken paragraphs of a few lines each, every quotation running over a line end. No
+   two alike, so that the joiner takes none of their lines for a page header. */
+const INTACT = ['quarry', 'harbour', 'mill', 'chapel', 'orchard', 'ferry', 'tannery', 'market', 'bridge', 'granary']
+  .map(
+    (place) =>
+      `“We leave for the ${place} at dawn, and nobody is to tell the warden before every cart has been loaded and roped down,” said Anna by the ${place} gate.`,
+  )
+  .join('\n\n');
+const WRAPPED = wrapLines(INTACT);
 
 const CAST = [
   { id: 'narrator', name: 'Narrator', role: 'narrator', color: 'ink' },
@@ -109,6 +121,40 @@ describe('attributeChapterStage2 — all dialogue given to the narrator', () => 
     expect(result.sentences.length).toBeGreaterThan(0);
     expect(result.coverage.ok).toBe(false);
     expect(selectStage2FailureCode(result.coverage)).toBe('attribution-collapse');
+  });
+
+  it.each([
+    ['asks a short reply of a chapter with wrapped lines again in full text', 'narrator', 1],
+    ['makes no extra call for a good short reply of a chapter with wrapped lines', 'anna', 0],
+  ])('%s', async (_name, who, fullCalls) => {
+    expect(hasWrappedLines(WRAPPED)).toBe(true);
+    const d = double(who, 'anna');
+    const result = await run(d.analyzer, WRAPPED);
+    expect(d.units).toHaveBeenCalledTimes(1);
+    expect(d.full).toHaveBeenCalledTimes(fullCalls);
+    expect(reasons).toEqual(fullCalls ? ['narrated-dialogue'] : []);
+    /* Both formats, and the check, read the joined text. */
+    for (const [, , , call] of [...d.units.mock.calls, ...d.full.mock.calls]) {
+      expect(hasWrappedLines(call.inputBody!.replace(/^\d+: /gm, ''))).toBe(false);
+    }
+    expect(result.coverage.ok).toBe(true);
+  });
+
+  it('counts speech over a line end when a chapter with wrapped lines runs full text', async () => {
+    const d = double('narrator', 'narrator');
+    const result = await attributeChapterStage2({
+      analyzer: d.analyzer,
+      manuscriptId: 'm6494',
+      title: 'T',
+      stage1: { characters: CAST, chapters: [{ id: 1, title: 'One' }] },
+      chapter: { id: 1, title: 'One', body: WRAPPED },
+      stageCall: { language: 'en' } as StageCall,
+      analyzerEngine: 'local',
+      outputShapeOverride: 'full',
+    });
+    expect(d.units).not.toHaveBeenCalled();
+    expect(result.coverage.narratedQuotes).toMatchObject({ spans: 10, narrated: 10 });
+    expect(result.coverage.ok).toBe(false);
   });
 
   it('accepts an all-narrator reply when the cast is only the narrator', async () => {
