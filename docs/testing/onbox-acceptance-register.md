@@ -1107,7 +1107,7 @@ The plan's checks ran on Docker Desktop on Windows, which reaches the GPU anothe
 
 **Criteria:** The bullets above; plan [307, section "Task 14 - Acceptance register"](../features/307-docker-lean-image.md); plan [306, section "Task 9 - Acceptance register"](../features/306-docker-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
 
-### E131 · Pinokio Update guard: no Start while Install or Update runs, and npm ci rides out a brief file lock ([#6460](https://github.com/dudarenok-maker/Castwright/issues/6460)) · **a Windows box with Pinokio; no GPU needed**
+### E131 · Pinokio Update guard: no Start while Install, Update or Reset runs, and npm ci rides out a brief file lock ([#6460](https://github.com/dudarenok-maker/Castwright/issues/6460)) · **a Windows box with Pinokio; no GPU needed**
 
 The menu guard and the retry are unit-tested with fake Pinokio accessors and a fake `npm`; neither test sees a real Pinokio menu or a real Windows lock.
 
@@ -1116,9 +1116,9 @@ The menu guard and the retry are unit-tested with fake Pinokio accessors and a f
 - **Menu during Update.** On a Pinokio install of a release carrying #6460, press Update. While it runs, the Castwright menu shows only "Updating…" (the Update's terminal): no Start, Update or Reset. After it ends, Start, Update and Reset come back.
 - **Menu during Install.** On a fresh Pinokio install, while Install runs, the menu shows only "Installing…".
 - **Menu during Reset.** On an install of a release carrying #6460, press Reset. Until it finishes the menu shows only "Resetting…" (or "Installing…" once Reset hands over to Install): never Start, Update or Reset.
-- **A fresh Install runs the expected npm ci step and completes.** In the Install terminal, record which step ran for each of the root and `server/` installs: the helper (`node pinokio-scripts/lib/npm-ci-retry.js`) or the bare fallback (`npm ci --include=dev`, `npm --prefix server ci --include=dev`), and that the Install completed. Before a release carrying #6460 is published, a fresh Install checks out v1.18.0, which has no helper and no menu guard: expect the fallback, and the helper and "Installing…" bullets need a published release that carries #6460, where the helper is expected.
+- **A fresh Install runs the expected npm ci step and completes.** In the Install terminal, record which step ran for each of the root and `server/` installs: the helper (`node pinokio-scripts/lib/npm-ci-retry.js --retry-action Install`, with `--prefix server` for `server/`) or the bare fallback (`npm ci --include=dev`, `npm --prefix server ci --include=dev`), and that the Install completed. Before a release carrying #6460 is published, a fresh Install checks out v1.18.0, which has no helper and no menu guard: expect the fallback, and the helper and "Installing…" bullets need a published release that carries #6460, where the helper is expected.
 - **A brief lock is retried.** During an Update, hold one file under `node_modules` open without sharing (for example, in PowerShell, `$f=[IO.File]::Open('<app>\node_modules\<any package>\package.json','Open','Read','None')`, then `$f.Close()` about 5 seconds later). The terminal shows `[npm-ci-retry] npm ci hit a Windows file lock (EBUSY)` or `(EPERM)` with a retry line, and the Update completes.
-- **A lock that stays is reported.** Hold the file for the whole Update: after the last attempt the terminal shows the "still hit a file lock … run Update again" line and the Update stops; release the file, run Update again, and it completes.
+- **A lock that stays is reported.** Hold the file for the whole Update: after the last attempt the terminal shows the "still hit a file lock … run Update again" line and the Update stops; release the file, run Update again, and it completes. During an Install, including the one a Reset starts, the final line reads "run Install again, or Reset if the menu shows Start instead", so after a Reset it names Reset as well.
 
 **Proven so far:** Not yet run.
 
