@@ -9970,6 +9970,21 @@ class AsrModelLoadError(RuntimeError):
     message so the route's CUDA-poison pattern match still sees it."""
 
 
+class AsrDeviceChanged(RuntimeError):
+    """#6319 — the model under `_infer_lock` is not on the device the route
+    decided on (another request loaded or dropped it in between). Internal:
+    `/transcribe` decides once more."""
+
+
+# #6319 — CTranslate2's error for a cuBLAS 12 it cannot load. Matched BEFORE
+# `_CUDA_POISON_RE`, whose `cublas` would call it a broken CUDA context.
+_CUBLAS_LOAD_RE = re.compile(r"is not found or cannot be loaded")
+
+
+def _is_cpu_device(device: str) -> bool:
+    return _parse_device(_normalise_rocm_device_key(device))[0] == "cpu"
+
+
 # #6319 — CTranslate2 is built for CUDA 12, so Whisper on the card needs cuBLAS 12
 # beside the CUDA 13 libraries. `cublas` links against `cublasLt`: that one first.
 def _site_packages_dir() -> str:
@@ -10044,6 +10059,9 @@ class WhisperEngine:
 
     def __init__(self) -> None:
         self._model: Any = None
+        # #6319 — id(model) -> the device it was loaded on. Per model, because
+        # cold loads take no lock, so `self._device` can belong to another one.
+        self._model_devices: dict[int, str] = {}
         self._loading: bool = False
         # Serialises concurrent cold loads (mirrors the synth engines' pattern).
         self._load_lock: asyncio.Lock = asyncio.Lock()
@@ -10120,9 +10138,41 @@ class WhisperEngine:
     def device_for_request(self) -> str:
         """The device the next transcription runs on: the loaded model's, else
         the requested one, or "cpu" when the card cannot be used."""
-        if self._model is not None:
-            return self._device
+        model = self._model
+        if model is not None:
+            return self._model_device(model)
         return "cpu" if self.gpu_ready() is False else self._requested_device
+
+    def _model_device(self, model: Any) -> str:
+        """The device `model` was loaded on."""
+        return self._model_devices.get(id(model), self._device)
+
+    def mark_gpu_library_failed(self) -> None:
+        """cuBLAS failed in use: CPU until the voice engine restarts."""
+        self._gpu_library_failed = True
+        self._gpu_health = False
+
+    def _is_stale_model(self) -> bool:
+        """Whether the loaded model has to go before the next decision: on the
+        card after the library failed, or a CPU fallback that is idle now that
+        the card can be used."""
+        model = self._model
+        if model is None or not self._requests_cuda():
+            return False
+        if not _is_cpu_device(self._model_device(model)):
+            return self._gpu_library_failed
+        return not self._in_flight.busy and self.gpu_ready() is True
+
+    def drop_stale_model(self) -> None:
+        """Unload a stale model, so the next load is on the right device.
+        Blocking — call it off the event loop, without `_infer_lock`."""
+        if not self._is_stale_model():
+            return
+        with self._infer_lock:
+            # Asked again: a transcription may have started while this waited.
+            dropped = self._is_stale_model() and self._drop_model_locked()
+        if dropped:
+            self._reclaim_after_drop()
 
     def _compute_type(self, device: Optional[str] = None) -> str:
         """int8 on CPU (fast, tiny); int8_float16 on GPU (small VRAM, fast).
@@ -10209,11 +10259,13 @@ class WhisperEngine:
         # device or compute-type failure must never be reported as a model that
         # cannot load. Those re-raise unchanged and keep the retried 500.
         try:
-            self._model = WhisperModel(
+            model = WhisperModel(
                 self._model_name,
                 **({"revision": self._model_revision} if self._model_revision else {}),
                 **_ct2_kwargs(dev, self._compute_type(dev)),
             )
+            self._model_devices[id(model)] = dev  # before the model is visible
+            self._model = model
         except Exception as e:
             if not _ASR_MODEL_FAILURE_RE.search(f"{e}"):  # exc-text-safe: pattern match only
                 raise
@@ -10265,7 +10317,9 @@ class WhisperEngine:
 
         `device` (#1730 gap 2) threads an admitted card straight into the cold
         load, so nothing reads the shared `self._device` across the unlocked
-        route→load gap; `None` is the pre-admission path.
+        route→load gap; `None` is the pre-admission path. A given device that
+        the loaded model does not match (CPU against card) raises
+        `AsrDeviceChanged` (#6319).
 
         Plan 273 T7: the re-ensure below runs BEFORE `_infer_lock` is
         acquired, not inside it. `_ensure_loaded` constructs `WhisperModel(...)`,
@@ -10291,6 +10345,16 @@ class WhisperEngine:
                 self._ensure_loaded(device=device)
                 with self._infer_lock:
                     model = self._model
+                    if device is not None:
+                        # #6319 — never run a card model without admission, nor a
+                        # CPU model under a card booking. A model dropped for the
+                        # failed library is the same change of device.
+                        if model is None:
+                            changed = self._gpu_library_failed and not _is_cpu_device(device)
+                        else:
+                            changed = _is_cpu_device(self._model_device(model)) != _is_cpu_device(device)
+                        if changed:
+                            raise AsrDeviceChanged("Whisper ASR changed device; decide again.")
                     if model is None:
                         # An explicit unload() (or, in principle, an
                         # idle-evict) can still win the narrow gap between
@@ -10348,6 +10412,7 @@ class WhisperEngine:
         """
         if self._model is None:
             return False
+        self._model_devices.pop(id(self._model), None)
         self._model = None
         # Restore the env pref (mirrors CoquiEngine/#1730 gap-3, KokoroEngine/#2631
         # S4): `_ensure_loaded` overwrote `self._device` with the resolved card
@@ -14313,44 +14378,66 @@ async def transcribe(req: Request) -> Response:
     global _inflight_synth
     _inflight_synth += 1
     try:
-        # Capacity-aware placement (task 4, vram-aware-placement plan): only
-        # when ASR is GPU-configured (ASR_DEVICE=cuda/rocm) — the cpu-default
-        # path (zero VRAM) never touches _placement, flag-on or off. A no-fit
-        # probe 503s before the (possibly cold) load ever runs.
-        # #6319: asked off the event loop — the first call loads libraries.
-        device = await asyncio.to_thread(ASR.device_for_request)
-        on_gpu = _parse_device(device)[0] in ("cuda", "rocm")
-        if on_gpu and _capacity_admission_enabled():
-            async with _placement.reservation(
-                "asr", ASR._model_name, {},
-                cpu_capable=False, heavy=False,
-                pinned=_engine_env_pin("asr"),
-                foreign=_foreign_policy(req),
-            ) as adm:
-                if "noCapacity" in adm:
-                    return _no_capacity(adm)
-                # Thread the admitted card as a param (#1730 gap 2) — the load
-                # honours it under the lock; nothing pre-mutates the shared
-                # ASR._device across the unlocked gap.
-                result = await asyncio.to_thread(
-                    ASR.transcribe, pcm, sample_rate, language, word_timestamps,
-                    adm["device"],
-                )
-        else:
-            # #6319: a CPU fallback names the device, so the load does not go
-            # back to the requested card.
-            fallback = not on_gpu and _parse_device(ASR._requested_device)[0] in ("cuda", "rocm")
-            result = await asyncio.to_thread(
-                ASR.transcribe, pcm, sample_rate, language, word_timestamps,
-                "cpu" if fallback else None,
-            )
+        # #6319: a change of device (another request loaded the model between
+        # the decision and the lock) and a cuBLAS load error each decide once
+        # more, from the start.
+        device_changed = library_failed = False
+        while True:
+            try:
+                # Off the event loop: an unload reclaims, and the first
+                # `device_for_request` loads libraries.
+                await asyncio.to_thread(ASR.drop_stale_model)
+                # Capacity-aware placement (task 4, vram-aware-placement plan): only
+                # when ASR is GPU-configured (ASR_DEVICE=cuda/rocm) — the cpu-default
+                # path (zero VRAM) never touches _placement, flag-on or off. A no-fit
+                # probe 503s before the (possibly cold) load ever runs.
+                # #6319: asked off the event loop — the first call loads libraries.
+                device = await asyncio.to_thread(ASR.device_for_request)
+                on_gpu = _parse_device(device)[0] in ("cuda", "rocm")
+                if on_gpu and _capacity_admission_enabled():
+                    async with _placement.reservation(
+                        "asr", ASR._model_name, {},
+                        cpu_capable=False, heavy=False,
+                        pinned=_engine_env_pin("asr"),
+                        foreign=_foreign_policy(req),
+                    ) as adm:
+                        if "noCapacity" in adm:
+                            return _no_capacity(adm)
+                        # Thread the admitted card as a param (#1730 gap 2) — the load
+                        # honours it under the lock; nothing pre-mutates the shared
+                        # ASR._device across the unlocked gap.
+                        result = await asyncio.to_thread(
+                            ASR.transcribe, pcm, sample_rate, language, word_timestamps,
+                            adm["device"],
+                        )
+                else:
+                    # #6319: a CPU fallback names the device, so the load does not go
+                    # back to the requested card.
+                    fallback = not on_gpu and _parse_device(ASR._requested_device)[0] in ("cuda", "rocm")
+                    result = await asyncio.to_thread(
+                        ASR.transcribe, pcm, sample_rate, language, word_timestamps,
+                        "cpu" if fallback else None,
+                    )
+                break
+            except AsrDeviceChanged:
+                if device_changed:
+                    raise
+                device_changed = True
+            except Exception as e:
+                if library_failed or not _CUBLAS_LOAD_RE.search(f"{e}"):  # exc-text-safe: pattern match only
+                    raise
+                library_failed = True
+                log.warning("Whisper: cuBLAS 12 failed in use; using the CPU until restart.", exc_info=True)
+                ASR.mark_gpu_library_failed()
     except Exception as e:
         # Internal-only — CUDA-poison detection + server-side log, never a body.
         err_str = f"{e}"  # exc-text-safe: err_str is used only for pattern matching (_CUDA_POISON_RE.search) and logging; the response body is hardcoded
         log.exception("transcribe failed (sample_rate=%d bytes=%d)", sample_rate, len(pcm))
         # Same CUDA-poison fence as /synthesize — a device-side assert here
         # corrupts the shared context just the same.
-        if _CUDA_POISON_RE.search(err_str):
+        # #6319 — a cuBLAS load error that survived the CPU retry is still not a
+        # broken CUDA context.
+        if not _CUBLAS_LOAD_RE.search(err_str) and _CUDA_POISON_RE.search(err_str):
             _mark_cuda_poisoned(err_str)
             return JSONResponse({"detail": "Internal error.", "poisoned": True}, status_code=503)
         # #2131 — a model whose name or weights cannot load is permanent, not a

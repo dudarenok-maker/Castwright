@@ -1179,3 +1179,111 @@ def test_transcribe_asks_for_the_device_off_the_event_loop(gpu_client, monkeypat
     monkeypatch.setattr(engine, "gpu_ready", _spy)
     assert _post_transcribe(client).status_code == 200
     assert on_loop and not any(on_loop)
+
+
+# ── Whisper changes its device while the engine runs (#6319) ─────────────
+
+_CUBLAS_MISSING = "Library cublas64_12.dll is not found or cannot be loaded"
+
+
+def _fail_on_the_card(monkeypatch, model_cls: Any, message: str, where: str) -> None:
+    """Make a model on the card raise `message`, at construction or in use."""
+    real_init, real_transcribe = model_cls.__init__, model_cls.transcribe
+
+    def _init(self: Any, *args: Any, **kwargs: Any) -> None:
+        real_init(self, *args, **kwargs)
+        if where == "load" and self.device == "cuda":
+            raise RuntimeError(message)
+
+    def _transcribe(self: Any, audio: Any, **kw: Any):
+        if where == "transcribe" and self.device == "cuda":
+            raise RuntimeError(message)
+        return real_transcribe(self, audio, **kw)
+
+    monkeypatch.setattr(model_cls, "__init__", _init)
+    monkeypatch.setattr(model_cls, "transcribe", _transcribe)
+
+
+@pytest.fixture
+def no_poison_exit(monkeypatch):
+    monkeypatch.setattr(main, "_schedule_poison_exit", lambda: None)
+    main._reset_poison_for_test()
+    yield
+    main._reset_poison_for_test()
+
+
+@pytest.mark.parametrize("where", ["load", "transcribe"])
+def test_a_cublas_load_error_redoes_the_clip_on_the_cpu(
+    gpu_client, gpu_host, fake_whisper_module, monkeypatch, no_poison_exit, where
+) -> None:
+    client, engine = gpu_client
+    gpu_host.install_package()
+    _fail_on_the_card(monkeypatch, fake_whisper_module, _CUBLAS_MISSING, where)
+    r = _post_transcribe(client)
+    assert r.status_code == 200
+    assert r.json()["text"] == "Hello world."
+    assert [m.device for m in fake_whisper_module.instances] == ["cuda", "cpu"]
+    assert engine._model.compute_type == "int8"
+    health = client.get("/health").json()
+    assert health["asr_gpu_ready"] is False
+    assert health["poisoned"] is False
+    # Whisper stays on the CPU until the voice engine restarts.
+    assert _post_transcribe(client).status_code == 200
+    assert [m.device for m in fake_whisper_module.instances] == ["cuda", "cpu"]
+
+
+def test_a_cublas_load_error_never_poisons_even_when_it_repeats(
+    gpu_client, gpu_host, fake_whisper_module, monkeypatch, no_poison_exit
+) -> None:
+    client, _engine = gpu_client
+    gpu_host.install_package()
+    calls: list[str] = []
+
+    def _always(self: Any, audio: Any, **kw: Any):
+        calls.append(self.device)
+        raise RuntimeError(_CUBLAS_MISSING)
+
+    monkeypatch.setattr(fake_whisper_module, "transcribe", _always)
+    r = _post_transcribe(client)
+    assert r.status_code == 500
+    assert r.json() == {"detail": "Internal error."}
+    assert calls == ["cuda", "cpu"]
+
+
+def test_a_real_cuda_error_on_the_card_still_poisons(
+    gpu_client, gpu_host, fake_whisper_module, monkeypatch, no_poison_exit
+) -> None:
+    client, _engine = gpu_client
+    gpu_host.install_package()
+    _fail_on_the_card(monkeypatch, fake_whisper_module, "CUDA error: unknown error", "transcribe")
+    r = _post_transcribe(client)
+    assert r.status_code == 503
+    assert r.json()["poisoned"] is True
+    assert [m.device for m in fake_whisper_module.instances] == ["cuda"]
+
+
+@pytest.mark.parametrize("given", ["cuda", "cuda:0", "rocm:0", None])
+def test_any_card_name_matches_a_model_on_the_card(gpu_host, fake_whisper_module, given) -> None:
+    engine = main.WhisperEngine()
+    engine._ensure_loaded(device="cuda")
+    assert engine.transcribe(_pcm(), 24000, device=given)["text"] == "Hello world."
+
+
+@pytest.mark.parametrize("loaded,given", [("cpu", "cuda:0"), ("cuda", "cpu")])
+def test_a_model_on_the_other_device_is_not_used(gpu_host, fake_whisper_module, loaded, given) -> None:
+    engine = main.WhisperEngine()
+    engine._ensure_loaded(device=loaded)
+    with pytest.raises(main.AsrDeviceChanged):
+        engine.transcribe(_pcm(), 24000, device=given)
+    assert fake_whisper_module.instances[-1].transcribe_calls == []
+
+
+def test_a_model_dropped_for_the_failed_library_asks_for_a_new_decision(
+    gpu_host, fake_whisper_module, monkeypatch
+) -> None:
+    """A second clip waiting on the card while the first one's failure unloads it."""
+    engine = main.WhisperEngine()
+    engine._gpu_library_failed = True
+    monkeypatch.setattr(engine, "_ensure_loaded", lambda device=None: None)
+    with pytest.raises(main.AsrDeviceChanged):
+        engine.transcribe(_pcm(), 24000, device="cuda")
