@@ -377,17 +377,19 @@ On the five chapters that fit in one call (541 units), after the structure engin
 
 - An exact id stands.
 - A member is named by a **whole** id, name or alias (a leading article aside: `waiter` for `The Waiter`), or by **part** of a personal name of theirs: all the words in one form, at least one of which is not a title, relation or role.
-- A form is no personal name, so it matches whole only, when it says whose somebody is (`Sam Brace's Wife`, `James' wife`, `Friend of Harriet`, an id with a lone `s` that no name or alias explains), starts with an article, or ends in a relation, role or title (`Mr Collins Father`). A middle initial S is not a possessive.
+- A form is no personal name, so it matches whole only, when it says whose somebody is (`Sam Brace's Wife`, `James' wife`, `Friend of Harriet`), starts with an article, or ends in a relation, role or title (`Mr Collins Father`). A middle initial S is not a possessive.
 - The one name behind a title needs a title: `weston` is not `Mr. Weston`, while `mr-weston` is.
-- The word lists are English, with the commonest French, German, Italian and Spanish titles.
-- Another member who has all the words in any form that is not relational makes them ambiguous, though that form could not match. Nobody, or more than one member: unchanged, and counted unknown.
+- The word lists (titles, relations, roles) cover English and some French, German, Italian and Spanish titles.
+- Another member who has all the words in any form makes them ambiguous, though that form could not match: `anne` with Anne of Cleves and Anne Boleyn in the cast, or `sam` with Sam Brace and Sam Brace's Wife, stays unknown. Nobody, or more than one member: unchanged, and counted unknown.
 - The narrator is reached through its name or an alias, not its id. `narrator`, `unknown-male` and `unknown-female` are never read as someone else.
 
 This reads a model reply against its own prompt's roster, before anything is saved. It is not a matcher for stored cast ids (`buildCastResolver`). The long format still gives an unknown id to the narrator.
 
-Replayed offline on the saved replies of the format test (#6180): of 13 replies rejected `unknown-speaker`, 8 are now accepted, 1 fails `split-not-found`, and 4 still name people who are not in the cast. **7 of the 8 accepted are Gemini replies, where the short format is off**; on the local model it is 1 of 2 rejected replies. 193 names in 12 replies change (181 of them Gemini's); the 144 with a label are all right.
+**Known limit: a title the cast does not list is trusted.** With George Knightley and Mr. John Knightley in the cast, `mr-knightley` is read as John, the only one whose name holds both words.
 
-Every shortened form of every cast member of that test's 23 English rosters (3,050 forms) was also tried. With the member in the cast, 829 read as that member, 2,198 stay unknown and 23 read as someone else: all 23 are a description's owner read as the owner (`sam` as Sam Brace, not as "Sam Brace's wife"). With the member **removed** from the cast, 154 forms read as someone else, mostly a family or given name that the one member left really has (`weston`, `emily`). The rule cannot tell those apart; the other languages' rosters show the same (266 of 1,780, nearly all family names).
+Replayed offline on the saved replies of the format test (#6180): of 13 replies rejected `unknown-speaker`, 8 are now accepted, 1 fails `split-not-found`, and 4 still name people who are not in the cast. **7 of the 8 accepted are Gemini replies, where the short format is off**; on the local model it is 1 of 2 rejected replies. 190 names in 11 replies change (178 of them Gemini's); the 141 with a label are all right.
+
+Every shortened form of every cast member of that test's 23 English rosters (3,050 forms) was also tried. With the member in the cast, 815 read as that member, 2,235 stay unknown and none reads as someone else. With the member **removed** from the cast, 141 forms read as someone else, mostly a family or given name that the one member left really has (`weston`, `emily`). The rule cannot tell those apart; the other languages' rosters show the same (266 of 1,780, nearly all family names).
 
 **U5, widened.** `classifyEchoes` returns `own` when any of these holds, tested before `neighbour`:
 1. the normalised echo equals the unit's normalised first word (today's rule);
