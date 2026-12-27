@@ -5,6 +5,7 @@
 - **Kokoro no longer stops the voice engine when Castwright is in a folder with a long path, and it now works when your Windows user name or folder has accents or other special letters.** (#6394)
 - **A damaged voice file now fails its chapter straight away.** If one character's voice file can't be loaded, Castwright tells you whose voice to design or clone again, instead of restarting the voice engine for minutes and pausing the queue. (#6423)
 - **A stopped voice engine is reported straight away.** When the voice engine has stopped trying to restart, a chapter now fails at once and says the engine is not running, instead of waiting about 11 minutes and blaming a restart loop. (#6426)
+- **If the voice engine has stopped for good, Castwright now says so at the top of the screen, with a button to restart it.** (#6426)
 - **A short book's Manuscript page no longer opens empty.** (#6398)
 - **The Manuscript page now opens on the first chapter that isn't excluded, not on chapter 3.** (#6488)
 - **Amber notes are readable again in dark mode.** Several warning boxes, on screens such as Cast and Generate, showed light text on a pale cream background. They now have a dark background. Faded amber text on other notes and install panels is brighter, and amber buttons stay readable when you point at them. The previous and next issue buttons on the player bar now show up in dark mode too. (#6443)

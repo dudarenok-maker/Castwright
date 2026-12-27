@@ -2491,11 +2491,13 @@ export function Layout() {
           error silently reverted the pill to idle. Gated on the same flag as
           the pill itself, so notices from a book-less Load also surface.
           Server-reported conditions (Coqui extras, a Whisper model that cannot
-          load, #2131) mount it on their own. */}
+          load, #2131, a voice engine that is down, #6426) mount it on their own. */}
       {(showTtsControls ||
+        ttsLifecycle.sidecarHealth?.ttsDown ||
         ttsLifecycle.sidecarHealth?.coquiExtras ||
         ttsLifecycle.asr.loadFailureToShow) && (
         <TtsNoticeBanner
+          ttsDown={ttsLifecycle.sidecarHealth?.ttsDown}
           evictionNotice={ttsLifecycle.evictionNotice}
           loadErrorNotice={ttsLifecycle.loadErrorNotice}
           tripNotice={ttsLifecycle.tripNotice}

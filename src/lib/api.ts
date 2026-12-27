@@ -7759,6 +7759,8 @@ export interface SidecarHealth {
      SudachiPy). Present only when it ran; also on `unreachable` replies, since
      it runs before the sidecar is spawned. */
   coquiExtras?: { status: 'installing' | 'installed' | 'failed'; message: string };
+  /* #6426 — the server stopped trying to restart the unreachable voice engine. */
+  ttsDown?: boolean;
   /* Load-state surface added when the sidecar grew /load + /unload endpoints
      (see server/tts-sidecar/main.py). Older sidecars don't ship these, so
      the proxy defaults them to `false` / `null` and the UI can treat them

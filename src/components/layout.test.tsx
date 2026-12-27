@@ -7698,3 +7698,35 @@ describe('Layout mounts the banner for a Whisper model load failure (#2131)', ()
     expect(screen.queryByText(/basee-layout-2131/)).not.toBeInTheDocument();
   });
 });
+
+describe('Layout — the voice-engine-down banner needs no TTS controls (#6426)', () => {
+  afterEach(() => {
+    vi.mocked(api.getSidecarHealth).mockImplementation(async () => ({
+      status: 'unreachable',
+      url: '(test)',
+    }));
+  });
+
+  it('mounts on a book-less view with a cloud default engine when ttsDown is true', async () => {
+    vi.mocked(api.getSidecarHealth).mockImplementation(async () => ({
+      status: 'unreachable',
+      url: '(test)',
+      ttsDown: true,
+    }));
+    const store = makeStore();
+    store.dispatch(accountSlice.actions.setDefaultTtsModelKey('gemini-3.1-flash'));
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<Layout />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    expect(await screen.findByRole('button', { name: 'Restart voice engine' })).toBeInTheDocument();
+    expect(screen.queryByText('Voice engines loaded:')).not.toBeInTheDocument();
+  });
+});

@@ -5,8 +5,9 @@
    nowhere to render, so the pill just reverted to idle with no explanation. */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { TtsNoticeBanner } from './tts-notice-banner';
+import { api } from '../lib/api';
 import type { EngineLifecycle } from '../lib/use-tts-lifecycle';
 
 function makeReadyLifecycle(): EngineLifecycle {
@@ -362,5 +363,58 @@ describe('TtsNoticeBanner', () => {
       /* min-w-0 lets the flex item shrink below the unbroken name's width. */
       expect(screen.getByText((t) => t.includes(long))).toHaveClass('break-words', 'min-w-0');
     });
+  });
+});
+
+describe('TtsNoticeBanner — voice engine down (#6426)', () => {
+  const LINE = 'The voice engine is down: it stopped trying to restart, so chapters will fail.';
+  const props = {
+    evictionNotice: null,
+    loadErrorNotice: null,
+    tripNotice: null,
+    onDismiss: vi.fn(),
+  };
+  const restartButton = () => screen.getByRole('button', { name: 'Restart voice engine' });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows the down line, not dismissable, only with ttsDown', () => {
+    const { container, rerender } = render(<TtsNoticeBanner {...props} />);
+    expect(container).toBeEmptyDOMElement();
+    rerender(<TtsNoticeBanner {...props} ttsDown />);
+    expect(screen.getByRole('alert')).toHaveTextContent(LINE);
+    expect(screen.getAllByRole('button')).toEqual([restartButton()]);
+  });
+
+  it('restarts once, disabled while in flight, then says it restarted', async () => {
+    let finish!: (v: { ok: boolean }) => void;
+    const restart = vi.spyOn(api, 'restartSidecar').mockImplementation(
+      () => new Promise<{ ok: boolean }>((r) => (finish = r)),
+    );
+    render(<TtsNoticeBanner {...props} ttsDown />);
+    fireEvent.click(restartButton());
+    expect(restart).toHaveBeenCalledTimes(1);
+    expect(restartButton()).toBeDisabled();
+    await act(async () => finish({ ok: true }));
+    expect(screen.getByText('Voice engine restarted.')).toBeInTheDocument();
+  });
+
+  it('shows the thrown message when the restart fails, and lets the user retry', async () => {
+    vi.spyOn(api, 'restartSidecar').mockRejectedValue(new Error('A restart is already running.'));
+    render(<TtsNoticeBanner {...props} ttsDown />);
+    fireEvent.click(restartButton());
+    expect(await screen.findByText('A restart is already running.')).toBeInTheDocument();
+    expect(restartButton()).toBeEnabled();
+    expect(screen.queryByText('Voice engine restarted.')).not.toBeInTheDocument();
+  });
+
+  it('forgets the last outcome once ttsDown clears, so a later outage starts clean', async () => {
+    vi.spyOn(api, 'restartSidecar').mockResolvedValue({ ok: true });
+    const { rerender } = render(<TtsNoticeBanner {...props} ttsDown />);
+    fireEvent.click(restartButton());
+    await screen.findByText('Voice engine restarted.');
+    rerender(<TtsNoticeBanner {...props} />);
+    rerender(<TtsNoticeBanner {...props} ttsDown />);
+    expect(screen.queryByText('Voice engine restarted.')).not.toBeInTheDocument();
   });
 });

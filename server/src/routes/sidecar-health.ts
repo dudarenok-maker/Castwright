@@ -23,7 +23,11 @@ import {
 import { detectCoquiInstallStateOnDisk, coquiWeightsPresent } from '../tts/coqui-install-detect.js';
 import { setLastKnownCoquiVersion } from '../tts/coqui-version-state.js';
 import { asrEnabled } from '../tts/segment-asr-qa.js';
-import { getActiveSupervisor, SidecarHoldRefusedError } from '../tts/sidecar-supervisor.js';
+import {
+  getActiveSupervisor,
+  isTtsGivenUp,
+  SidecarHoldRefusedError,
+} from '../tts/sidecar-supervisor.js';
 import { getCoquiExtrasNotice } from '../tts/coqui-extras-autoinstall.js';
 import { setLastKnownVram } from '../gpu/vram-state.js';
 import {
@@ -612,7 +616,11 @@ sidecarHealthRouter.get('/health', async (_req: Request, res: Response) => {
      (not in probeSidecarHealth, which /api/diagnostics reuses) and is attached
      to unreachable replies too: the install runs BEFORE the sidecar is up. */
   const coquiExtras = getCoquiExtrasNotice();
-  res.json({ ...(await probeSidecarHealth()), ...(coquiExtras ? { coquiExtras } : {}) });
+  const health = await probeSidecarHealth();
+  /* #6426 — tell the UI the supervisor has stopped trying, so it can say so before a render is
+     started. Only while unreachable: a sidecar that answers is usable whatever the supervisor says. */
+  const ttsDown = health.status === 'unreachable' && isTtsGivenUp(getActiveSupervisor());
+  res.json({ ...health, ...(coquiExtras ? { coquiExtras } : {}), ...(ttsDown ? { ttsDown } : {}) });
 });
 
 /* POST /api/sidecar/load — proxies to the sidecar's /load endpoint with a
