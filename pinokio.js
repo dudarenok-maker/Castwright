@@ -7,7 +7,7 @@
 // kernel loads app scripts via a plain synchronous `require(filepath)`
 // (pinokiocomputer/pinokiod kernel/loader.js `requireJS`), which cannot load
 // an ES module. The root package.json is "type": "commonjs" for exactly this
-// reason — see docs/features/218-pinokio-installer.md.
+// reason — see docs/features/archive/218-pinokio-installer.md.
 const buildMenu = require('./pinokio-scripts/lib/menu.js');
 
 module.exports = {
