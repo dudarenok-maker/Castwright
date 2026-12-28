@@ -127,6 +127,7 @@ import {
 import { nanoid } from 'nanoid';
 import {
   clearCopiedFrom,
+  clearCopiedFor,
   readBaseRev,
   readCopyRecord,
   recordCopiedFrom,
@@ -900,6 +901,11 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
   }
   /* The key is this call's own mint, so no other row or book can be on it. */
   if (!adopted) await copy?.undo();
+  /* Every member is written. A move that threw keeps the record, for the next write. */
+  else if (copy)
+    await clearCopiedFor(copy.key).catch((e) =>
+      console.error('[qwen-voice] could not close the copy record of a finished move', e),
+    );
 }
 
 /* #6429 -- what a failed move answers: its own sentence, or a fixed one. */
