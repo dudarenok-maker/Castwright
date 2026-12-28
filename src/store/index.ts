@@ -124,12 +124,22 @@ export const MANUSCRIPT_PERSIST_WHITELIST: ReadonlyArray<keyof ManuscriptState> 
    selectedModelExplicit). The migrate below strips it from existing v2
    blobs so a value stuck from before the fix (e.g. qwen3.5:4b) clears on
    upgrade WITHOUT resetting the still-persisted stage / TTS / theme keys. */
-const UI_PERSIST_VERSION = 3;
+/* v4 — #6488: a `ready` stage saved earlier stored chapter 3 for "none named"
+   too; see `dropDefaultChapter`. */
+const UI_PERSIST_VERSION = 4;
 const MANUSCRIPT_PERSIST_VERSION = 1;
 
 /* fe-2 — the whole settings slice persists device-local (every field is a
    per-browser preference). Bump when the shape changes incompatibly. */
 const SETTINGS_PERSIST_VERSION = 1;
+
+/* Before v4, chapter 3 meant "chapter 3" only with a true `chapterExplicit`
+   (#4212); without it no chapter was named, which is now null. */
+function dropDefaultChapter(stage: Record<string, unknown> | undefined) {
+  if (stage?.kind !== 'ready') return;
+  if (stage.currentChapterId === 3 && stage.chapterExplicit !== true) stage.currentChapterId = null;
+  delete stage.chapterExplicit;
+}
 
 const uiPersistConfig: PersistConfig<UiState> = {
   key: 'ui',
@@ -138,7 +148,9 @@ const uiPersistConfig: PersistConfig<UiState> = {
   /* Cast to mutable to satisfy redux-persist's PersistConfig (it widens
      to string[] internally). */
   whitelist: UI_PERSIST_WHITELIST as unknown as string[],
-  /* v2→v3: strip the no-longer-persisted analyzer-model override from any
+  /* Runs on every load, so the v4 step is gated on the blob's own version: a
+     chapter 3 saved by v4 is a chapter the user picked.
+     v2→v3: strip the no-longer-persisted analyzer-model override from any
      existing blob so a pre-fix stuck value (e.g. qwen3.5:4b silently
      shadowing the saved Gemini default) is cleared on first load after the
      upgrade. Returning the same blob minus those two keys preserves the
@@ -148,6 +160,8 @@ const uiPersistConfig: PersistConfig<UiState> = {
       const s = state as Record<string, unknown>;
       delete s.selectedModel;
       delete s.selectedModelExplicit;
+      if ((state._persist?.version ?? 0) < 4)
+        dropDefaultChapter(s.stage as Record<string, unknown> | undefined);
     }
     return Promise.resolve(state);
   },

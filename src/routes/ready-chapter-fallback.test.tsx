@@ -1,5 +1,5 @@
-/* #4199: a plain `#/books/<id>/generate` URL (no `?chapter=`) hydrates the
-   default chapter 3; a malformed or absent param must not change that. */
+/* #6488: a `#/books/<id>/<view>` URL with no `?chapter=` names no chapter
+   (null); a malformed value counts as none. */
 
 import { Suspense } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -93,77 +93,57 @@ function renderAt(entry: string) {
   return Object.assign(store, { hydrations });
 }
 
-describe('ReadyRoute chapter fallback', () => {
+describe('ReadyRoute chapter from the URL', () => {
   it.each([
-    ['/books/chain-b2/generate', 3],
-    ['/books/chain-b2/generate?chapter=abc', 3],
-    ['/books/chain-b2/generate?chapter=8', 8],
-  ])('%s hydrates currentChapterId %i', async (entry, expected) => {
+    ['/books/chain-b2/generate', null, ''],
+    ['/books/chain-b2/generate?chapter=abc', null, ''],
+    ['/books/chain-b2/generate?chapter=3', 3, '?chapter=3'],
+    ['/books/chain-b2/generate?chapter=8', 8, '?chapter=8'],
+  ])('%s hydrates currentChapterId %s and round-trips', async (entry, expected, query) => {
     const store = renderAt(entry);
     await waitFor(() => {
       const stage = store.getState().ui.stage;
       expect(stage.kind).toBe('ready');
       expect(stage.kind === 'ready' && stage.currentChapterId).toBe(expected);
     });
-  });
-
-  /* #4212: chapterExplicit follows the URL and round-trips through stageToHash. */
-  it.each([
-    ['/books/chain-b2/generate?chapter=3', 3, true, '?chapter=3'],
-    ['/books/chain-b2/generate', 3, false, ''],
-    ['/books/chain-b2/generate?chapter=abc', 3, false, ''],
-    ['/books/chain-b2/generate?chapter=8', 8, true, '?chapter=8'],
-  ])('%s hydrates chapterExplicit and round-trips', async (entry, id, explicit, query) => {
-    const store = renderAt(entry);
-    await waitFor(() => {
-      const stage = store.getState().ui.stage;
-      expect(stage.kind === 'ready' && stage.currentChapterId).toBe(id);
-      expect(stage.kind === 'ready' && stage.chapterExplicit).toBe(explicit);
-    });
     expect(stageToHash(store.getState().ui.stage)).toBe(`#/books/chain-b2/generate${query}`);
   });
 
   describe('stale persisted stage in the singleton store', () => {
-    const seed = (extra: { chapterExplicit?: boolean }) =>
+    const seed = (currentChapterId: number | null) =>
       singleton.dispatch(
         uiActions.hydrateFromUrl({
           kind: 'ready',
           bookId: 'chain-b2',
           view: 'generate',
-          currentChapterId: 3,
+          currentChapterId,
           openProfileId: null,
-          ...extra,
         }),
       );
     afterEach(() => singleton.dispatch(uiActions.hydrateFromUrl({ kind: 'books' })));
 
-    it('explicit persisted stage + plain URL hydrates chapterExplicit false', async () => {
-      seed({ chapterExplicit: true });
-      const store = renderAt('/books/chain-b2/generate');
+    it.each([
+      [3, '/books/chain-b2/generate', null],
+      [null, '/books/chain-b2/generate?chapter=3', 3],
+    ])('persisted chapter %s + %s hydrates %s', async (persisted, entry, expected) => {
+      seed(persisted);
+      const store = renderAt(entry);
       await waitFor(() => expect(store.hydrations).toHaveLength(1));
       const stage = store.getState().ui.stage;
-      expect(stage.kind === 'ready' && stage.chapterExplicit).toBe(false);
-    });
-
-    it('pre-#4212 persisted stage (no key) + ?chapter=3 hydrates chapterExplicit true', async () => {
-      seed({});
-      const store = renderAt('/books/chain-b2/generate?chapter=3');
-      await waitFor(() => expect(store.hydrations).toHaveLength(1));
-      const stage = store.getState().ui.stage;
-      expect(stage.kind === 'ready' && stage.chapterExplicit).toBe(true);
+      expect(stage.kind === 'ready' && stage.currentChapterId).toBe(expected);
     });
   });
 
-  it('re-render in place between plain and ?chapter=3 (same id) makes the flag follow', async () => {
+  it('re-render in place between plain and ?chapter=3 makes the chapter follow', async () => {
     const store = renderAt('/books/chain-b2/generate');
-    const flag = () => {
+    const chapter = () => {
       const stage = store.getState().ui.stage;
-      return stage.kind === 'ready' ? stage.chapterExplicit : undefined;
+      return stage.kind === 'ready' ? stage.currentChapterId : undefined;
     };
-    await waitFor(() => expect(flag()).toBe(false));
+    await waitFor(() => expect(chapter()).toBeNull());
     act(() => nav.go('/books/chain-b2/generate?chapter=3'));
-    await waitFor(() => expect(flag()).toBe(true));
+    await waitFor(() => expect(chapter()).toBe(3));
     act(() => nav.go('/books/chain-b2/generate'));
-    await waitFor(() => expect(flag()).toBe(false));
+    await waitFor(() => expect(chapter()).toBeNull());
   });
 });

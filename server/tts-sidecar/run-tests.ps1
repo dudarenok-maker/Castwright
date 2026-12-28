@@ -22,7 +22,8 @@ if (-not (Test-Path $venvPython)) {
     Write-Host "      Bootstrap once to enable this block in the gate:"
     Write-Host "        cd server\tts-sidecar"
     Write-Host "        py -3.12 -m venv .venv"
-    Write-Host "        .\.venv\Scripts\python.exe -m pip install -r requirements.txt"
+    Write-Host "        .\.venv\Scripts\python.exe -m pip install -r requirements\manual.txt"
+    Write-Host "        # Without an NVIDIA card, use requirements/cpu.txt instead."
     Write-Host "        .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt   # pytest + httpx (tests)"
     Write-Host ""
     exit 0

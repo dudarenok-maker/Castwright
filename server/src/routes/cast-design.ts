@@ -61,6 +61,7 @@ import {
   readRowForDesign,
   resolveVariantPersona,
   seriesClonedOnRowsVoice,
+  nameUnreadableSeriesBook,
 } from './qwen-voice.js';
 import { sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
 import {
@@ -460,7 +461,14 @@ async function runDesignJob(
      book alone, decided once per job. */
   const scanSeries = castConfirmed ? seriesFilter : undefined;
   const seriesClonedVoiceIds = scanSeries
-    ? await findClonedVoiceIdsAmongMatches(scanSeries)
+    ? await findClonedVoiceIdsAmongMatches(scanSeries).catch(async (e) => {
+        for (const { characterId, emotion } of tasks) {
+          await nameUnreadableSeriesBook({ bookId: job.bookId, bookDir: job.bookDir, characterId, emotion }, e).catch((named) => {
+            if (named !== e) throw named;
+          });
+        }
+        throw e;
+      })
     : null;
   /* #4074 -- a row on a "Don't reuse"-separated uuid counts only the clones on rows of that
      uuid (seriesClonedOnRowsVoice), which the precomputed per-voiceId set cannot answer. */
@@ -809,7 +817,8 @@ async function runDesignJob(
               });
             } else {
               job.done += 1;
-              broadcast(job, { type: 'character_designed', characterId, voiceId });
+              const castVoices = await castVoicesAfterWrite(job.bookDir); // #6429 — moved rows too
+              broadcast(job, { type: 'character_designed', characterId, voiceId, castVoices });
             }
           } else {
             /* Variant path — record the slot and propagate it across the

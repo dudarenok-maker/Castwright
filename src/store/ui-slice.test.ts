@@ -74,7 +74,7 @@ describe('uiSlice — openBook status→stage routing', () => {
       kind: 'ready',
       bookId: 'ns',
       view: 'listen',
-      currentChapterId: 3,
+      currentChapterId: null,
       openProfileId: null,
     });
   });
@@ -142,7 +142,7 @@ describe('uiSlice — stage transition guards', () => {
       kind: 'ready',
       bookId: 'ns',
       view: 'cast',
-      currentChapterId: 3,
+      currentChapterId: null,
     });
 
     const fromAnalysing = uiSlice.reducer(
@@ -216,46 +216,30 @@ describe('uiSlice — hydrateFromUrl + stageToHash round-trip', () => {
   });
 });
 
-describe('uiSlice — #4212 chapterExplicit', () => {
-  it('openBook and confirmCast build a ready stage with chapterExplicit false', () => {
+describe('uiSlice — #6488 the chapter in a ready stage', () => {
+  it('openBook and confirmCast build a ready stage naming no chapter', () => {
     const opened = uiSlice.reducer(
       baseState({ kind: 'books' }),
       uiActions.openBook({ id: 'ns', status: 'complete' }),
     );
-    expect(opened.stage).toMatchObject({ kind: 'ready', chapterExplicit: false });
+    expect(opened.stage).toMatchObject({ kind: 'ready', currentChapterId: null });
     const confirmed = uiSlice.reducer(
       baseState({ kind: 'confirm', bookId: 'ns', openProfileId: null }),
       uiActions.confirmCast(),
     );
-    expect(confirmed.stage).toMatchObject({ kind: 'ready', chapterExplicit: false });
+    expect(confirmed.stage).toMatchObject({ kind: 'ready', currentChapterId: null });
   });
 
-  it('setCurrentChapterId clears chapterExplicit and sets the id', () => {
-    const start = baseState({
-      kind: 'ready',
-      bookId: 'ns',
-      view: 'generate',
-      currentChapterId: 3,
-      chapterExplicit: true,
-      openProfileId: null,
-    });
-    const next = uiSlice.reducer(start, uiActions.setCurrentChapterId(3));
-    expect(next.stage).toMatchObject({ currentChapterId: 3, chapterExplicit: false });
-    const moved = uiSlice.reducer(start, uiActions.setCurrentChapterId(6));
-    expect(moved.stage).toMatchObject({ currentChapterId: 6, chapterExplicit: false });
-  });
-
-  it('hydrateFromUrl stores chapterExplicit true unstripped', () => {
+  it.each([3, 6])('setCurrentChapterId(%i) sets the id and nothing else', (id) => {
     const stage: Stage = {
       kind: 'ready',
       bookId: 'ns',
-      view: 'generate',
-      currentChapterId: 3,
-      chapterExplicit: true,
+      view: 'manuscript',
+      currentChapterId: null,
       openProfileId: null,
     };
-    const next = uiSlice.reducer(baseState({ kind: 'books' }), uiActions.hydrateFromUrl(stage));
-    expect(next.stage).toEqual(stage);
+    const next = uiSlice.reducer(baseState(stage), uiActions.setCurrentChapterId(id));
+    expect(next.stage).toEqual({ ...stage, currentChapterId: id });
   });
 });
 

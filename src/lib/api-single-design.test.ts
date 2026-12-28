@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.stubEnv('VITE_USE_MOCKS', 'true');
 
 // Must be a dynamic import AFTER stubEnv so the module sees the stubbed env.
-const { api } = await import('./api');
+const { api, readCastDesignStream } = await import('./api');
 
 describe('mock single design', () => {
   it('emits phase events then designed for a first design', async () => {
@@ -31,5 +31,15 @@ describe('mock single design', () => {
       { onPreviewReady: (e) => (ready = e), onPhase: () => {}, onIdle: () => {} },
     );
     expect(ready).toMatchObject({ previewVoiceId: 'qwen-c1-preview' });
+  });
+});
+
+describe('readCastDesignStream (#6429)', () => {
+  it.each(['designed', 'character_designed'])('hands on the voices a %s event carries', async (type) => {
+    const castVoices = [{ id: 'sparrow', voiceUuid: 'copy' }];
+    const onCharacterDesigned = vi.fn();
+    const event = { type, characterId: 'wren', voiceId: 'qwen-wren', castVoices };
+    await readCastDesignStream(new Response(`data: ${JSON.stringify(event)}\n\n`), { onCharacterDesigned });
+    expect(onCharacterDesigned).toHaveBeenCalledWith(expect.objectContaining({ castVoices }));
   });
 });

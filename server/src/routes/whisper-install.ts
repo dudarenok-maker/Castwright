@@ -3,7 +3,8 @@
    without a terminal:
 
      GET  /api/whisper/detect             — install-state probe (no job)
-     POST /api/whisper/install            — kick off install-whisper.mjs (202 + job)
+     POST /api/whisper/install            — kick off the install job (202 + job);
+                                            409 while the runtime is being worked on
      GET  /api/whisper/install/:id        — poll job progress
      POST /api/whisper/install/:id/recheck — re-probe install-state
 
@@ -15,7 +16,12 @@ import type { Request, Response } from '../http.js';
 import { jobForClient } from '../lan-paths.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WhisperInstallBootstrap } from '../tts/whisper-install-bootstrap.js';
+import { registerWhisperInstall, WhisperInstallBootstrap } from '../tts/whisper-install-bootstrap.js';
+import {
+  getRunningVenvBootstrapJob,
+  isBootInRuntime,
+  RUNTIME_BUSY_MESSAGE,
+} from '../tts/venv-bootstrap.js';
 
 export const whisperInstallRouter = Router();
 
@@ -24,13 +30,16 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '
 
 const defaultBootstrap = new WhisperInstallBootstrap({ repoRoot: REPO_ROOT });
 let bootstrap: WhisperInstallBootstrap = defaultBootstrap;
+registerWhisperInstall(defaultBootstrap);
 
 /** Test injection — swap in a stubbed bootstrap (offline, no spawn). */
 export function setWhisperInstallBootstrap(b: WhisperInstallBootstrap): void {
   bootstrap = b;
+  registerWhisperInstall(b);
 }
 export function _resetWhisperInstallBootstrap(): void {
   bootstrap = defaultBootstrap;
+  registerWhisperInstall(defaultBootstrap);
 }
 
 whisperInstallRouter.get('/detect', async (_req: Request, res: Response) => {
@@ -38,6 +47,11 @@ whisperInstallRouter.get('/detect', async (_req: Request, res: Response) => {
 });
 
 whisperInstallRouter.post('/install', (req: Request, res: Response) => {
+  /* A job that is already running is handed back; a new one would pip into a
+     runtime that is being changed. */
+  if (!bootstrap.getRunningJob() && (getRunningVenvBootstrapJob() || isBootInRuntime())) {
+    return res.status(409).json({ error: RUNTIME_BUSY_MESSAGE });
+  }
   const job = bootstrap.start();
   return res.status(202).json(jobForClient(req, job));
 });

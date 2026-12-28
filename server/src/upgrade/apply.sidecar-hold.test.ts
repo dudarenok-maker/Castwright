@@ -54,7 +54,7 @@ function harness(profile: 'nvidia' | 'cpu') {
     }),
   };
   const steps = createApplySteps({ venvDir: '/venv', log: () => {} }, deps);
-  // nvidia's torch pre-install reads the candidate overlay's pins, so the release
+  // cpu on linux's torch pre-install reads the candidate overlay's pins, so the release
   // dir must really hold one.
   const rel = mkdtempSync(join(tmpdir(), 'hold-rel-'));
   mkdirSync(join(rel, 'server', 'tts-sidecar', 'requirements'), { recursive: true });
@@ -63,8 +63,8 @@ function harness(profile: 'nvidia' | 'cpu') {
   return { calls, steps, deps, rel };
 }
 
-/** nvidia everywhere and cpu on linux pre-install torch from an index, reading
- *  the pins from the candidate overlay, so the release dir must hold both. */
+/** cpu on linux pre-installs torch from an index, reading
+ *  the pins from the candidate overlay; the release dir holds both overlays. */
 function writeTorchPins(rel: string): void {
   const dir = join(rel, 'server', 'tts-sidecar', 'requirements');
   mkdirSync(dir, { recursive: true });

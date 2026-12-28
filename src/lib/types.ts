@@ -294,7 +294,7 @@ export interface AppInfo {
   cudaVerified?: boolean | null;
   cudaVerificationDetail?: string | null;
   /* #6170 — why Kokoro runs on the CPU; null when it does not, absent on an older server. */
-  kokoroCpuReason?: 'no-build' | 'not-installed' | null;
+  kokoroCpuReason?: 'no-build' | 'not-installed' | 'not-working' | null;
   /* fe-27 — in-app update notifier. Server-sourced (cached GitHub-Releases
      check, non-blocking). updateAvailable is null while the check is cold or
      the source is unreachable; absent on an older server. */
@@ -1119,12 +1119,10 @@ export type Stage =
       kind: 'ready';
       bookId: string;
       view: View;
-      currentChapterId: number;
+      /** #6488 — null when no chapter is named; the Manuscript then shows the first
+       *  chapter that is not excluded. */
+      currentChapterId: number | null;
       openProfileId: string | null;
-      /** #4212 — true only when the chapter was named by a numeric `?chapter=` in the URL,
-       *  so `stageToHash` keeps `?chapter=3`. Absent means false (stages persisted before
-       *  #4212 have no key). */
-      chapterExplicit?: boolean;
     }
   | { kind: 'voices' }
   | { kind: 'changelog' }

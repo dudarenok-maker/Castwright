@@ -36,7 +36,7 @@ Renders the manuscript a chapter at a time, sentence-by-sentence, with each sent
 
 Run `npm run dev:mock`, navigate to `#/books/<id>/manuscript`.
 
-1. **Land on the view** → sentences for `currentChapterId` (default 3) render; each carries a coloured left-border indicating the speaker.
+1. **Land on the view** → sentences for `currentChapterId` render (when the URL names none, the first chapter that is not excluded, #6488); each carries a coloured left-border indicating the speaker.
 2. **Hover a sentence with low confidence** → tooltip / badge surfaces "low confidence" or a numeric score.
 3. **Click a sentence** → inline dropdown lists characters; pick a new speaker → colour updates immediately (optimistic).
 4. **Mock mode: reload the page** → reassignment is lost (mock does not persist). This is documented behavior; do not assert otherwise.

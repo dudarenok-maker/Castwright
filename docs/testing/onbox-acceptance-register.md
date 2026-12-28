@@ -58,22 +58,22 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 37 |
-| **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 39 |
+| **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 13 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 10 |
+| — | **Blocked** (hardware absent) | 14 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**63 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A150 -->
+<!-- next-id: A155 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -88,12 +88,12 @@ Voice cloning (ingest, consent, Qwen and Coqui clones, the resolver that refuses
 
 **Owed (6 of the 60 tests in the run sheet; the sheet's §7.1 result lines are the per-test record):**
 
-- **B-03, the audition sounds like the person (by ear).** Play the source clip F-1, then the wizard audition, then the library card's sample (`POST /:uuid/sample`, a fresh synth off the `.pt`). Ask a second listener, blind, if one is available. The audition must be clearly the same speaker (timbre, pitch range, accent), not a stock Qwen or Kokoro voice, with no fragments of the reference transcript spoken. Record the verdict: same speaker, arguably same, or clearly different. The ear kit is staged and complete at `C:\fixtures\fs38\_EARCHECK\LISTEN-fs38-wave12.md` and awaits the owner's verdict.
+- **B-03, the audition sounds like the person (by ear).** Play the source clip F-1, then the wizard audition, then the library card's sample (`POST /:uuid/sample`, a fresh synth off the `.pt`). Ask a second listener, blind, if one is available. The audition must be clearly the same speaker (timbre, pitch range, accent), not a stock Qwen or Kokoro voice, with no fragments of the reference transcript spoken. Record the verdict: same speaker, arguably same, or clearly different. The ear kit is staged and complete at `C:\Claude\Projects\castwright-listening-checks\register-A1-B03-and-E06__fs-38-voice-cloning__clone-sounds-like-person\LISTEN-fs38-wave12.md` and awaits the owner's verdict.
 - **B-05, fidelity-unavailable is advisory.** Make `/embed` fail transiently while `/qwen/clone-voice` still works (fill the GPU with a large render on the same card so `/embed` admission returns 503, then clone), then run the wizard to Save with F-1. The clone must still succeed with 200, the entry and `.pt` must exist, `sampleMeta.qualityChecks` must be `{ cloneFidelityUnavailable: true }` with no `cloneCosine`, and there must be no orphaned `.pt` and no leaked `_candidates\` directory. There is no config knob to fail `/embed` on its own, because the embed client shares `getResolvedSidecarUrl()` with the clone path, so this may be impossible to set up; if so, mark it blocked and rely on `voice-library.test.ts`. Marked blocked on 2026-12-27: there is still no way to fail `/embed` alone without also breaking the clone.
-- **B-11 (iii), listen to the clone on Coqui (by ear).** The API and UI halves of B-11 passed on 2026-12-27. Still owed: play `C:\Claude\Projects\castwright-workspace-onbox-1227\_listen\A1-B11-wren-coqui-clone-ch3.mp3` (chapter 3, Wren rendered on Coqui from the clone after the case (iii) assignment) and say whether her lines are audibly the cloned voice ([#1933](https://github.com/dudarenok-maker/Castwright/issues/1933)).
+- **B-11 (iii), listen to the clone on Coqui (by ear).** The API and UI halves of B-11 passed on 2026-12-27. Still owed: play `C:\Claude\Projects\castwright-listening-checks\register-A1-B11iii__issue-1933__wren-clone-on-coqui\A1-B11-wren-coqui-clone-ch3.mp3` (chapter 3, Wren rendered on Coqui from the clone after the case (iii) assignment) and say whether her lines are audibly the cloned voice ([#1933](https://github.com/dudarenok-maker/Castwright/issues/1933)).
 - **C-13, engine-unavailable contrast.** With Qwen healthy and the book routed to Qwen, stop the sidecar and generate: the failure reason must read `(engine-unavailable)` with the `Re-enable Qwen or restore the missing voice(s)` remedy, visibly different from the `(wrong-engine)` message. Not reproduced on 2026-12-27 (old sidecar packages (Transformers 4), rig commit `ff23cbe59`): with the sidecar port blocked the supervisor gave up (`TTS is DOWN`), but generation still waited out recoveries and failed as `recycle-storm` after about 11 minutes. Blocked on [#6426](https://github.com/dudarenok-maker/Castwright/issues/6426); re-run once it is fixed.
-- **D-02, spot-listen (by ear).** The full-book render passed its other criteria on 2026-12-27. Still owed: play `C:\Claude\Projects\castwright-workspace-onbox-1227\_listen\A1-D02-wren-clone-ch3-ch4.mp3` (all 13 Wren lines of chapters 3 and 4, the whole book apart from two excluded title pages) and confirm the character sounds identical throughout. The export step was not run.
-- **E-06, designed voice on a Coqui book (by ear).** Generate a chapter for a character with a designed Qwen voice and no Coqui artifact, on a Coqui-routed book. This triggers the lazy derive from the retained calibration clip. Listen to the result against the stock Coqui catalogue voice it replaces and record better, worse or about the same, plus any artifacting. It is a recorded verdict, not a pass or fail. The ear kit is staged at `C:\fixtures\fs38\_EARCHECK\LISTEN-fs38-wave12.md`, but its Coqui-derive half could not be produced on 2026-09-06 for lack of GPU memory.
+- **D-02, spot-listen (by ear).** The full-book render passed its other criteria on 2026-12-27. Still owed: play `C:\Claude\Projects\castwright-listening-checks\register-A1-D02__fs-38-voice-cloning__wren-same-voice-whole-book\A1-D02-wren-clone-ch3-ch4.mp3` (all 13 Wren lines of chapters 3 and 4, the whole book apart from two excluded title pages) and confirm the character sounds identical throughout. The export step was not run.
+- **E-06, designed voice on a Coqui book (by ear).** Generate a chapter for a character with a designed Qwen voice and no Coqui artifact, on a Coqui-routed book. This triggers the lazy derive from the retained calibration clip. Listen to the result against the stock Coqui catalogue voice it replaces and record better, worse or about the same, plus any artifacting. It is a recorded verdict, not a pass or fail. The ear kit is staged at `C:\Claude\Projects\castwright-listening-checks\register-A1-B03-and-E06__fs-38-voice-cloning__clone-sounds-like-person\LISTEN-fs38-wave12.md`, but its Coqui-derive half could not be produced on 2026-09-06 for lack of GPU memory.
 
 **Also owed, not counted in the 8:**
 
@@ -172,30 +172,13 @@ Before the fix a cloned Qwen voice rendered every book as English. Unit and pyte
 
 ---
 
-### A20 · Golden-audio bless guards don't rubber-stamp an honest bless, and `_make_kokoro` exercises a real engine (PR [#2032](https://github.com/dudarenok-maker/Castwright/pull/2032), closes [#1995](https://github.com/dudarenok-maker/Castwright/issues/1995), [#2003](https://github.com/dudarenok-maker/Castwright/issues/2003), [#1987](https://github.com/dudarenok-maker/Castwright/issues/1987)) · **Kokoro weights present; single 8 GB card is enough**
-
-The bless guards in `server/tts-sidecar/tests/golden/compare.py` are proven only against synthetic fixtures. The thing no fixture shows is a guard that blocks honest work: a routine, uncontended `--bless` that should complete but demands a `GOLDEN_REBLESS_*` flag.
-
-**Owed:**
-
-- On a quiet box (check `nvidia-smi` first; the bless contention warning must print nothing), run `npm run test:golden-audio -- --bless --sidecar-only` with none of `GOLDEN_REBLESS_CONTENT=1`, `GOLDEN_REBLESS_THRESHOLDS=1` or `GOLDEN_REBLESS_MEASUREMENTS=1` set. It must complete and write `kokoro-baseline.json` and `instruct-baseline.json`. `kokoro-baseline.json`'s `transcript`/`text_edits`, `instruct-baseline.json`'s `tolerances` block, and `instruct-baseline.json`'s `identity` and `loudness_dbfs` figures must all stay byte-identical (since #2060/D4 a within-epsilon noise move is accepted without a flag but no longer rewrites the reference), apart from a Whisper comma-style transcript change in `kokoro-baseline.json`, which real hardware writes through without a flag and is semantically unchanged; `blessed_at`-adjacent housekeeping fields may move. The console must print the `[golden-bless] identity moved within epsilon ... (noise -- reference unchanged) -- ...` echo and the `[golden-bless] loudness_dbfs moved ...` echo whenever this run's raw measurement differs at all from the committed figure. The echo is the falsifiable signal: a byte-identical block with no echo only means the measurement landed exactly on the committed figure, so do not read bare byte-identical output as proof the guard ran. To see the echo, pass `-s` through to pytest, because `run-golden-tests.ps1` runs `-q -rs`, which hides stdout on a pass. Run 2026-12-10: **FAIL** ([#5517](https://github.com/dudarenok-maker/Castwright/issues/5517)). The unflagged bless refused on `loudness_dbfs` (every emotion 0.64 to 3.43 dB louder than the committed figures, against an epsilon of 0.4), and `instruct-baseline.json` was not written.
-- PR [#5155](https://github.com/dudarenok-maker/Castwright/pull/5155) runs the instruct golden in its own pytest process so Whisper is not loaded beside it; on 2026-12-10 the `rtf_max` refusal did not recur (`onbox-batch-3-results/A20/bless-2026-12-10.txt`), so the split looks effective, but that run did not print the instruct `rtf`. The margin is narrow: the isolated instruct golden read rtf 0.666 and 0.613 (instruct golden alone, 2 runs, `onbox-batch-3-results/A20/throughput-suite.txt` alone-1 and alone-2, in #5007's 2026-12-04 diagnosis) against the 0.6667 point where `rtf_max` leaves the 1.0 floor, so a run at 0.67 or above still refuses; the full-suite runs with Whisper read 0.778 and 0.826 (`throughput-suite.txt` full-1 and full-2), and the unflagged bless that failed read 0.800 to 0.833 (derived from `rtf_max` 1.25, `bless-console.txt`). On the next A20 run, record the instruct `rtf` and whether the bless completes; a refusal on `tolerances.rtf_max` means the split did not fix it, so record the rtf, reopen or file a follow-up, and keep this row open.
-
-**Proven so far:** On 2026-09-06: the routine `kokoro-baseline.json` re-bless completed with no flag, writing through a Whisper comma diff; the forced refusals both passed with byte-identical reverts (a nulled `transcript` refused, and `identity.cosine.angry` +0.05 refused naming `GOLDEN_REBLESS_MEASUREMENTS` rather than `GOLDEN_REBLESS_THRESHOLDS`); truncating `kokoro-v1.0.onnx` in place (first 1024 bytes) made all three Kokoro golden tests FAIL, not SKIP, and the weights were restored and SHA-256-verified (renaming the file away gave a SKIP, which is the wrong repro shape). The #2066 per-leaf `identity.cosine.<emotion>` deltas are recorded: `angry` +0.0052 on 2026-09-06 (above `IDENTITY_COSINE_EPSILON` 0.005), and every leaf 0.0014 or less on 2026-09-21. On 2026-09-21 a run with both `GOLDEN_REBLESS_THRESHOLDS=1` and `GOLDEN_REBLESS_MEASUREMENTS=1` printed the accept-path `identity` echo with the `identity` block unchanged. Evidence: `docs/testing/onbox-mechanical-batch2-results/step-1-kokoro-fallback.md` (2026-09-06), `docs/testing/onbox-mechanical-batch1-results/a20-accept-echo-2026-09-21.md` and the `a20-accept-echo-2026-09-21/` folder beside it. Narrowed, not discharged, by owner decision in [#3402](https://github.com/dudarenok-maker/Castwright/pull/3402) (merged). On 2026-12-04 the throughput level shift was diagnosed: it is not a synth-code regression (the blessing commit's sidecar in the same venv is no faster); the largest part is the Whisper content check that joined the suite after the blessing, which makes the passage about 20 to 30 percent slower per step. Without Whisper rtf read 0.58 to 0.67, still above 0.5089; that remainder is unexplained (`onbox-batch-3-results/A20/`). On 2026-12-10, on a quiet box, the unflagged bless did not refuse on `tolerances.rtf_max` (the [#5007](https://github.com/dudarenok-maker/Castwright/issues/5007) failure, now addressed by PR #5155's process split). `kokoro-baseline.json` took only the Whisper comma change and the Whisper/ctranslate2 version metadata fields, and was restored. The run refused on `loudness_dbfs` instead ([#5517](https://github.com/dudarenok-maker/Castwright/issues/5517)). onnxruntime's CUDA execution provider failed to load (`cudnn64_9.dll` missing), so Kokoro ran on the CPU. Evidence: `onbox-batch-3-results/A20/bless-2026-12-10.txt`, `bless-2026-12-10.tail.txt` and `kokoro-baseline-2026-12-10.diff`.
-
-**Setup:** Kokoro weights at `server/tts-sidecar/voices/kokoro/kokoro-v1.0.onnx` and `voices-v1.0.bin`, sidecar venv bootstrapped. A single 8 GB card is enough; CUDA is not required. When pinning the bless to one card on a multi-GPU box, set `CUDA_DEVICE_ORDER=PCI_BUS_ID` alongside `CUDA_VISIBLE_DEVICES`, so the contention warning judges the right card. No concurrent GPU work during the run. Contention does not explain the `rtf_max` refusal (2026-09-06 refused on a confirmed-idle box); the 2026-09-21 box was contended by sibling agents, which is why its echo run needed both flags. Revert any baseline file the run writes before committing. Under an hour if the bless completes. **2026-12-04: bullet FAIL, [#5007](https://github.com/dudarenok-maker/Castwright/issues/5007).** On a quiet box the unflagged bless refused on `tolerances.rtf_max` (1.0 to 1.25, measured batched rtf 0.800 to 0.833) and `instruct-baseline.json` was not written; `kokoro-baseline.json` was written with the expected comma change and restored. **2026-12-10: bullet FAIL again, [#5517](https://github.com/dudarenok-maker/Castwright/issues/5517)**, on a different guard (`loudness_dbfs`). 2026-12-27, on-box session (Claude, owner-run box) (new sidecar packages (Transformers 5 venv), commit `13e7a84fb`): **bullet FAIL, [#6436](https://github.com/dudarenok-maker/Castwright/issues/6436)**. The unflagged bless refused on `tolerances.rtf_max` (1.0 to 1.3; the run prints no measured rtf, derived about 0.84 to 0.87), and `instruct-baseline.json` was not written; the `loudness_dbfs` guard was not reached. `kokoro-baseline.json` took only the Whisper comma change and version metadata, and was reverted. The contention warning came from card 1, not card 0, which the run used ([#6437](https://github.com/dudarenok-maker/Castwright/issues/6437)). Evidence: `C:\Claude\Projects\castwright-workspace-onbox-1227\_evidence\A20\`.
-
-**Criteria:** this row. PR [#2032](https://github.com/dudarenok-maker/Castwright/pull/2032)'s mutation-verification table is the synthetic half of the evidence. Issues [#1995](https://github.com/dudarenok-maker/Castwright/issues/1995), [#2003](https://github.com/dudarenok-maker/Castwright/issues/2003) and [#1987](https://github.com/dudarenok-maker/Castwright/issues/1987) are closed.
-
----
-
 ### A21 · Cast-time clone-readiness gate — the fixes actually fix ([#1980](https://github.com/dudarenok-maker/Castwright/issues/1980), plan [276](../features/archive/276-cast-time-derivability-warning.md)) · **single 8 GB card + a real cloned voice**
 
 The gate's verdict is heavily tested, but no automated layer derives an artifact or synthesises a line, so none proves that the "Add transcript" and "Retry derive" buttons repair the render. The mock-mode e2e cannot reach `derive-failed` at all.
 
 **Owed:**
 
-- The ear-check (owner): listen to `C:\Claude\Projects\castwright-workspace-onbox-1227\_listen\A21-aria-lines-qwen-clone.mp3` beside the source clip `C:\Claude\Projects\castwright-workspace-onbox-1227\_listen\A21-source-clip.wav` and confirm the `aria` lines sound like the clone.
+- The ear-check (owner): listen to `C:\Claude\Projects\castwright-listening-checks\register-A21__issue-3360__aria-lines-sound-like-clone\A21-aria-lines-qwen-clone.mp3` beside the source clip `C:\Claude\Projects\castwright-listening-checks\register-A21__issue-3360__aria-lines-sound-like-clone\A21-source-clip.wav` and confirm the `aria` lines sound like the clone.
 
 **Proven so far:** Passed 2026-09-06 against a real HTTPS server, sidecar and throwaway book: the assign-time advisory with the exact #1933 wording, **Add transcript** followed by a render whose `characterSnapshots.aria.resolvedVoiceName` was the clone's own key (`qwen-01e278d6-...`), a forced `derive-failed` stamp plus **Retry derive** re-evaluating to `no-transcript`, and the Coqui control showing no gate. No product defects found. Evidence: run sheet sections 3 to 7. On 2026-12-27, on-box session (Claude, owner-run box), on old sidecar packages (Transformers 4), rig commit `ff23cbe59`: the book was re-rendered and the `aria` segments name the clone; the ear verdict is not given yet.
 
@@ -702,22 +685,6 @@ The A144 run (2026-12-14, [#5578 comment 7689458120](https://github.com/dudareno
 
 **Criteria:** This row. Clears when the five bullets are recorded with the log lines they produced. Issue [#5578](https://github.com/dudarenok-maker/Castwright/issues/5578).
 
-### A145 · Golden-audio instruct bless completes unflagged with the pinned probe voice ([#5517](https://github.com/dudarenok-maker/Castwright/issues/5517)) · **a GPU box with the Qwen 1.7B-Base weights and the sidecar venv; one card runs it, but the refusal and the epsilon calibration were on different cards; quiet GPU (nothing else generating)**
-
-The instruct golden's probe voice is now pinned under `server/tts-sidecar/tests/golden/probe-voice/` instead of read from the demo samples, and `LOUDNESS_DBFS_EPSILON` is recalibrated from the measured run-to-run spread (3.0 dB, was 0.4). The automated tests prove the pinned files and the `compare.py` epsilon with fakes; `test_probe_voice_dir_is_inside_golden_and_not_samples` proves the golden reads its probe from `tests/golden/probe-voice/`, not the demo samples, so editing a demo sample cannot move it and no bullet below observes that. They cannot show an unflagged instruct bless completing on the real GPU box. Earlier acceptance for the same bless machinery is row A20.
-
-**Owed:**
-
-- **The instruct golden passes on merged `main`.** Run `npm run test:golden-audio:sidecar` (no `--bless`). It must PASS: every emotion's loudness within +/-4.0 dB of the committed `loudness_dbfs`, identity within tolerance, `rtf` under `rtf_max`. Record the five per-emotion mean loudness figures and the instruct `rtf`.
-- **An unflagged bless completes.** Run `npm run test:golden-audio -- --bless --sidecar-only -s` with NO `GOLDEN_REBLESS_*` flag. It must complete without refusing on `loudness_dbfs` (the pinned June voice should land near the committed baseline; the epsilon is now 3.0; an honest bless of unchanged code still refuses about 13% of the time across the five emotions, so re-run once before treating a refusal as a regression). If `instruct-baseline.json` is rewritten, or if it still refuses, record the per-emotion diffs and which guard refused; do not force it through with a flag without reporting. A noise-sized accepted move leaves the committed reference unchanged by design ([#2060](https://github.com/dudarenok-maker/Castwright/issues/2060)).
-- **Versions recorded.** Record the torch, qwen-tts and NVIDIA driver versions (`pip show torch qwen-tts` in `server\tts-sidecar\.venv`, the `nvidia-smi` header) in the run notes and, if a bless wrote the baseline, in `instruct-baseline.json`'s `metadata.notes` / `box` fields in a follow-up commit.
-
-**Proven so far:** On 2026-12-10 (a single RTX 4070, per [#5517](https://github.com/dudarenok-maker/Castwright/issues/5517)'s body) the unflagged bless refused on `loudness_dbfs`: excited 3.43, angry 3.06, neutral 1.58, whisper 1.44 and sad 0.64 dB louder than committed (evidence: `docs/testing/onbox-batch-3-results/A20/bless-2026-12-10.txt`; the log names no card, and the torch and qwen-tts versions were not recorded for that run: `RESULT.md` and `preflight.txt` in that folder describe the 2026-12-04 run, not this one). On 2026-12-14 a different card, an RTX 5070 Ti, measured the run-to-run sd (n=12 per commit, up to 1.12 dB per emotion) and bisected the refusal to `5fafb5bc` rewriting the probe voice (main's code with the June voice read neutral -20.88, excited -20.77 and angry -15.95 against committed neutral -21.16, excited -20.96 and angry -17.3). That 5070 Ti work is not committed as evidence: the sd table is in the `compare.py` comment and the PR #5912 body, and the bisect readings are in neither. So the 3.0 dB epsilon was calibrated on a different card from the one that refused, and the 4070's own noise is unmeasured. Nothing of the pinned-voice run itself.
-
-**Setup:** A GPU box with the Qwen 1.7B-Base weights and the sidecar venv, a quiet GPU (nothing else generating), on `main` after the chain's PR (`Closes #5517`) has merged.
-
-**Criteria:** Parent issue [#5517](https://github.com/dudarenok-maker/Castwright/issues/5517) and `server/tts-sidecar/tests/golden/`, plus row A20. No per-feature run sheet exists; the criteria live in this row. Clears when each bullet is recorded with the figures and versions it produced.
-
 ### A147 · A voice assigned on the Cast page renders as a separate copy of the source voice ([#6243](https://github.com/dudarenok-maker/Castwright/issues/6243)) · **the GPU box, a real Qwen sidecar, a real Qwen book with a designed voice that has an emotion variant**
 
 Assign now copies the voice: a new route writes new voice files for the target character and names them `qwen-<uuid>`. The automated tests prove the route, the row and the file copy with fixtures and no engine. Only the real box shows that the copied files load, that a chapter renders with them without a fallback question, that they sound like the source, and that a later design of the source leaves the copy alone.
@@ -758,7 +725,7 @@ Users update with their old release's updater, so nothing can be fixed for them 
 
 - **From v1.18.0 with Coqui installed.** The update finishes, the log has no import error, and `pip list` shows `qwen-tts-hf` but not `qwen-tts` after the first start.
 - **Both engines in that install, in one session.** A chapter on Qwen with voices designed on v1.18, a line on Coqui, then a new Qwen voice. Restart and do Coqui first, then Qwen.
-- **The same update from v1.16.0.** Its updater runs pip while the voice engine is running, which can fail on Windows whatever this change does (#5770, fixed in v1.17). If it fails that way, the old release must stay current, and the update must work with the voice engine stopped. Record what the failed attempt left behind (`pip list`) and whether Qwen still loads on v1.16 at that point.
+- **The same update from v1.16.0.** On an NVIDIA machine (#6319) it stops at pip, `pip list` is unchanged except for our `onnxruntime` marker, v1.16 stays current and Qwen still loads there; then the update through v1.18.0 works. On other machines: its updater runs pip while the voice engine is running, which can fail on Windows whatever this change does (#5770, fixed in v1.17). If it fails that way, the old release must stay current, and the update must work with the voice engine stopped. Record what the failed attempt left behind (`pip list`) and whether Qwen still loads on v1.16 at that point.
 - **Held back after pip has run.** Hold the update back, look at what v1.18 shows, then update again. Qwen and Coqui both work.
 
 **Proven so far:** The trial ran the old updater's pip command on a copy of a v1.18 runtime, and Qwen loaded (plan 315, "Trial"). The update itself has not been tried from any old release.
@@ -767,9 +734,68 @@ Users update with their old release's updater, so nothing can be fixed for them 
 
 **Criteria:** Plan 315, "Manual acceptance" 1 to 4; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
 
+### A150 · Updating an installed release to CUDA 13 works, and a stopped update is repaired ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box, real installed v1.18.0 and v1.16.0 releases, network**
+
+Users update with their old release's updater, so nothing can be fixed for them afterwards.
+
+**Owed:**
+
+- **The update from v1.16.0.** It stops at pip and v1.16.0 keeps running. Then update it through v1.18.0.
+
+**Proven so far:** On 2026-12-28 the real updater took a v1.18.0 install to 1.19.0 with every engine on the card, using 7.12 GB of extra disk at most, and it finished after an update stopped three times in a row, and after one killed in the middle of installing ([evidence](onbox-2026-12-28/6319-cuda13.md)).
+
+**Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
+
+**Criteria:** Plan 313, "Manual acceptance walkthrough", step 7; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+
+### A151 · Whisper gets its graphics card library after a rebuild, a fresh install and a failed download ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box, a throwaway voice engine runtime, network**
+
+Whisper on the graphics card needs one CUDA 12 library that a new runtime does not have.
+
+**Owed:**
+
+- **A blocked download.** The notice offers **Try again**, a chapter with the speech check on completes, and Whisper is on the CPU.
+- **A fresh install.** Choose the graphics card in the wizard's Speech check, and transcribe at least one chapter on the GPU with any CUDA toolkit hidden from `PATH`.
+
+**Proven so far:** On 2026-12-28, after a rebuild with no CUDA toolkit in reach, the library installed without a click and Whisper moved from the CPU to the card in the same voice engine process ([evidence](onbox-2026-12-28/6319-cuda13.md)).
+
+**Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
+
+**Criteria:** Plan 313, "Manual acceptance walkthrough", steps 3 and 4; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+
+### A152 · Kokoro, Qwen and Coqui sound right on CUDA 13 on both cards ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the 2-card boot (RTX 4070 and RTX 5070 Ti)**
+
+The trial ran on one RTX 4070 only.
+
+**Owed:**
+
+- **The second card.** The same Kokoro and Qwen lines on the RTX 5070 Ti.
+- **Golden audio.** `npm run test:golden-audio` for Kokoro, Qwen and Coqui on the finished branch.
+
+**Proven so far:** Golden-audio tests passed on a copy of an updated runtime in the trial, before the branch was finished.
+
+**Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
+
+**Criteria:** Plan 313, "Manual acceptance walkthrough", steps 5 and 9; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+
+### A154 · CPU installs and the manual commands work on the new versions ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box**
+
+CI builds the runtime but renders nothing with it.
+
+**Owed:**
+
+- **A CPU install.** With `ACCELERATOR=cpu`, a fresh install renders with Kokoro, and with Coqui after its opt-in install.
+- **The manual commands.** Run the commands from `INSTALL.md` in an empty folder.
+
+**Proven so far:** On 2026-12-28 the NVIDIA container ran Kokoro, Qwen and Whisper on the card, and the manual Linux run with ACCELERATOR=nvidia was green ([evidence](onbox-2026-12-28/6319-cuda13.md)).
+
+**Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
+
+**Criteria:** Plan 313, "Manual acceptance walkthrough", steps 8 and 10; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+
 ## Group B — local Ollama analyzer only
 
-<!-- next-id: B114 -->
+<!-- next-id: B115 -->
 
 A real Ollama daemon and a long (about 110,000 characters) chapter. No TTS engine resident. B1 has a CPU-only sub-case, the only check here that wants the analyzer off the GPU.
 
@@ -883,12 +909,27 @@ The numbered-units shape for stage 2 (`analyzer.stage2.outputShape`, default `co
 - `compact` on the same chapters. Record wall clock per chapter, the count of `fallback` lines, and the narrator share against a run with the knob at `full`. Run the walkthrough's steps 2 to 4.
 - Endpoint leg: `shadow` then `compact` on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.
 - Read the speech units that differ between units and fullA, up to 50, picked by script, the two answers in random order (reported to the owner, not a bar).
-- Gate legs, each after clearing the handoff directory (the first three passed in run 1; the gate code has changed since, so run all five; the fourth and fifth, for the wrapped-lines gate, are new and have not been run): with the knob at `compact`, a Russian chapter logs `skipped: language=ru engine=local` once and writes no `stagec2-ch*` file; with `prompt.sentenceAttribution` forked, the fork skip line appears once and no `stagec2-ch*` file is written; with `analyzer.structure.enabled` off, `skipped: analyzer.structure.enabled is off` appears once and no `stagec2-ch*` file is written; with the knob at `compact`, one prose chapter of an English PDF logs `skipped: line breaks inside paragraphs ch=<id> (source)` once and writes no `stagec2-ch*` file; with the knob at `compact`, one prose chapter of an English hard-wrapped `.txt` with blank lines between its paragraphs logs `joined wrapped lines ch=<id>` once, writes a `stagec2-ch*` file, and the sentences shown for it are whole: none is cut at a line end of the file, and none has a stray hyphen.
+- Gate legs, each after clearing the handoff directory (the first three passed in run 1; the gate code has changed since, so run all five; the fourth and fifth, for the wrapped-lines gate, are new and have not been run): with the knob at `compact`, a Russian chapter logs `skipped: language=ru engine=local` once and writes no `stagec2-ch*` file; with `prompt.sentenceAttribution` forked, the fork skip line appears once and no `stagec2-ch*` file is written; with `analyzer.structure.enabled` off, `skipped: analyzer.structure.enabled is off` appears once and no `stagec2-ch*` file is written; with the knob at `compact`, one prose chapter of an English PDF logs `joined wrapped lines ch=<id>` once, writes a `stagec2-ch*` file, and the sentences shown for it are whole; with the knob at `compact`, one prose chapter of an English hard-wrapped `.txt` with blank lines between its paragraphs logs `joined wrapped lines ch=<id>` once, writes a `stagec2-ch*` file, and the sentences shown for it are whole: none is cut at a line end of the file, and none has a stray hyphen.
 - Pass (the go bars, as defined in the plan's "Rollout"; the script's verdict is not `insufficient`): reject rate ≤ 5%; pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA + 0.5 points; zero `shift` runs in accepted replies (every run, not only the longest); no lost speaker (bar 5, each case read by a person); no stored sentence carries a `[tag]`; pooled output-token ratio ≤ 0.40 with reasoning off, fallbacks and rejects included. Wall clock and with-reasoning figures are reported, not bars.
 
 **Setup:** The eGPU box, local analyzer at its usual context size (model recorded), structure engine on, `allowCloudFallback` off, two English books the operator owns. Reasoning off. Every measured run on a copy of the book.
 
 **Criteria:** Plan [298](../features/298-stage2-compact-output.md) "Shadow mode" and "Rollout"; run sheet [`2366-stage2-units-onbox-acceptance.md`](2366-stage2-units-onbox-acceptance.md) (section 4); issue [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366). Every figure comes from `npx tsx server/scripts/stage2-units-aggregate.ts`.
+
+---
+
+### B114 · Script review keeps a speaker the engine kept against the structure ([#6492](https://github.com/dudarenok-maker/Castwright/issues/6492), PR [#6536](https://github.com/dudarenok-maker/Castwright/pull/6536)) · **a real local Ollama review model; a scratch copy of an analysed book; no TTS**
+
+The analysis now keeps a cast member the model named when a tag, a pronoun or turn-taking points to somebody else, and script review gets `[structure: speech, structure names <Name>]` with an instruction to keep the current speaker unless the text clearly shows otherwise. Unit tests pin the hint; how a real review model acts on that wording is not measured.
+
+**Owed:**
+
+- Analyse an English book, then run script review on a chapter short enough to be reviewed in one call. In `server/handoff/inbox/<manuscript>-stagereview-ch<N>.md`, count the lines that hold `structure names` (`grep -c "structure names"` on that file). A chapter reviewed in several parts leaves only the last part in that file, so there the count covers that part only. Find each counted line among the reassigns the review proposes, and read each proposal against the text: how many of them are right. Record the review model, the build, the number of counted lines, the number reassigned and the number right.
+- The hint is on a line where the current speaker is a cast member and the structure names somebody else from a speech tag, an action-beat tag, a pronoun tag or turn-taking, provided that the named person has a clear speech tag somewhere in the chapter. The count takes all of these together; the app does not show which kind a line is.
+
+**Setup:** A local Ollama analyzer (model recorded) with the structure engine on, `allowCloudFallback` off, no TTS. Work on a scratch copy of the workspace; never write to the owner's library.
+
+**Criteria:** Issue [#6492](https://github.com/dudarenok-maker/Castwright/issues/6492): right reassignments outnumber wrong ones, or there are none. A review that reassigns mostly wrongly is a finding against the hint wording.
 
 ---
 
@@ -930,7 +971,7 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E131 -->
+<!-- next-id: E132 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
 
@@ -1140,6 +1181,25 @@ The plan's checks ran on Docker Desktop on Windows, which reaches the GPU anothe
 
 **Criteria:** The bullets above; plan [307, section "Task 14 - Acceptance register"](../features/307-docker-lean-image.md); plan [306, section "Task 9 - Acceptance register"](../features/306-docker-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
 
+### E131 · Pinokio Update guard: no Start while Install, Update or Reset runs, and npm ci rides out a brief file lock ([#6460](https://github.com/dudarenok-maker/Castwright/issues/6460)) · **a Windows box with Pinokio; no GPU needed**
+
+The menu guard and the retry are unit-tested with fake Pinokio accessors and a fake `npm`; neither test sees a real Pinokio menu or a real Windows lock.
+
+**Owed:**
+
+- **Menu during Update.** On a Pinokio install of a release carrying #6460, press Update. While it runs, the Castwright menu shows only "Updating…" (the Update's terminal): no Start, Update or Reset. After it ends, Start, Update and Reset come back.
+- **Menu during Install.** On a fresh Pinokio install, while Install runs, the menu shows only "Installing…".
+- **Menu during Reset.** On an install of a release carrying #6460, press Reset. Until it finishes the menu shows only "Resetting…" (or "Installing…" once Reset hands over to Install): never Start, Update or Reset.
+- **A fresh Install runs the expected npm ci step and completes.** In the Install terminal, record which step ran for each of the root and `server/` installs: the helper (`node pinokio-scripts/lib/npm-ci-retry.js --retry-action Install`, with `--prefix server` for `server/`) or the bare fallback (`npm ci --include=dev`, `npm --prefix server ci --include=dev`), and that the Install completed. Before a release carrying #6460 is published, a fresh Install checks out v1.18.0, which has no helper and no menu guard: expect the fallback, and the helper and "Installing…" bullets need a published release that carries #6460, where the helper is expected.
+- **A brief lock is retried.** During an Update, hold one file under `node_modules` open without sharing (for example, in PowerShell, `$f=[IO.File]::Open('<app>\node_modules\<any package>\package.json','Open','Read','None')`, then `$f.Close()` about 5 seconds later). The terminal shows `[npm-ci-retry] npm ci hit a Windows file lock (EBUSY)` or `(EPERM)` with a retry line, and the Update completes.
+- **A lock that stays is reported.** Hold the file for the whole Update: after the last attempt the terminal shows the "still hit a file lock … run Update again" line and the Update stops; release the file, run Update again, and it completes. During an Install, including the one a Reset starts, the final line reads "run Install again, or Reset if the menu shows Start instead", so after a Reset it names Reset as well and record the menu after it stops: Install, or Start, Update and Reset, never Resetting… or Installing… alone.
+
+**Proven so far:** Not yet run.
+
+**Setup:** A Windows box with Pinokio and Castwright installed; no GPU. The retry lives in `update.js`, and Pinokio runs the `update.js` of the release being updated FROM, so the retry bullets need an install already on a release carrying #6460 (update once to get there, then test on the next Update).
+
+**Criteria:** The bullets above; issue [#6460](https://github.com/dudarenok-maker/Castwright/issues/6460).
+
 ## Group G — GitHub Actions itself
 
 <!-- next-id: G101 -->
@@ -1175,7 +1235,7 @@ Not a hardware prerequisite: the blocker is a real-book fixture this repo's corp
 
 ## Blocked — hardware not available
 
-<!-- next-id: BLK113 -->
+<!-- next-id: BLK117 -->
 
 ### BLK101 · AMD GPU support Phase 2 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335))
 
@@ -1268,18 +1328,18 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 
 **Criteria:** The bullets above; plan [307, sections "Task 14 - Acceptance register" and "Verify"](../features/307-docker-lean-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
 
-### BLK110 · Setup finishes with Kokoro on the CPU on Linux on ARM with an NVIDIA GPU ([#6170](https://github.com/dudarenok-maker/Castwright/issues/6170), plan [311](../features/311-kokoro-cpu-fallback-notice.md)) · **a Linux ARM machine with an NVIDIA GPU**
+### BLK110 · Kokoro uses the card on Linux on ARM with an NVIDIA GPU ([#6170](https://github.com/dudarenok-maker/Castwright/issues/6170), [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a Linux ARM machine with an NVIDIA GPU**
 
-`onnxruntime-gpu` 1.26 has no `aarch64` wheel for Python 3.12, so the GPU swap fails there every time. Setup should now finish with Kokoro on the CPU. The reporter of #6170 was asked to try v1.19.
+`onnxruntime-gpu` 1.26 had no `aarch64` wheel for Python 3.12; the CUDA 13 move pins 1.32, which the design expects to work there with driver 580 or newer. Nobody has tried it. The reporter of [#6170](https://github.com/dudarenok-maker/Castwright/issues/6170) was asked to try v1.19.
 
 **Owed:**
 
-- **Setup finishes.** On a Linux ARM machine with an NVIDIA GPU, run setup, or **Rebuild the runtime** on a runtime that stopped at this step. It finishes and Qwen uses the GPU.
-- **The app says why.** The banner and the runtime card say Kokoro's GPU support is not available for ARM processors yet, the Kokoro card has no **Try the GPU again** button, and a Kokoro line renders.
+- **Kokoro on the card.** On a Linux ARM machine with an NVIDIA GPU, run setup, or **Rebuild the runtime** on an older runtime. Kokoro reports `cuda` after a line.
+- **The other engines.** Qwen still uses the card, and Whisper says that it runs on the CPU.
 
 **Setup:** Blocked on a Linux ARM machine with an NVIDIA GPU, which this box is not.
 
-**Criteria:** The bullets above; issue [#6170](https://github.com/dudarenok-maker/Castwright/issues/6170).
+**Criteria:** The bullets above; plan 313, "Blocked here"; issue [#6170](https://github.com/dudarenok-maker/Castwright/issues/6170).
 
 ### BLK111 · The voice engine on Transformers 5 runs on an AMD card ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **an AMD card**
 
@@ -1310,6 +1370,64 @@ A Mac install gets Transformers 5 and `huggingface_hub` 1.x through `base.txt`, 
 **Setup:** Blocked: no Mac available.
 
 **Criteria:** The bullets above; plan 315; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
+
+### BLK113 · Kokoro speaks from a long install path on a Mac ([#6394](https://github.com/dudarenok-maker/Castwright/issues/6394)) · **a Mac**
+
+eSpeak on macOS ends the voice engine on a data path over 160 characters. Kokoro now gives it a copy in the home folder, and that has never run with real eSpeak on macOS. The reporter of [#6394](https://github.com/dudarenok-maker/Castwright/issues/6394) was asked to try it in [#6399](https://github.com/dudarenok-maker/Castwright/issues/6399).
+
+**Owed:** Run real Kokoro from an install whose eSpeak data path (`espeakng_loader.get_data_path()`) is over 160 characters, on a Mac.
+
+- **Speech.** A sentence is spoken.
+- **Copy.** A copy appears in `~/.castwright/espeak/<version>`.
+- **Second start.** A second start speaks again and makes no new copy.
+
+**Proven so far:** Nothing on macOS.
+
+**Setup:** Blocked: no Mac available.
+
+**Criteria:** The bullets above; issue [#6394](https://github.com/dudarenok-maker/Castwright/issues/6394).
+
+### BLK114 · A driver from the 580 branch runs CUDA 13 ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a machine with an NVIDIA driver 580.x**
+
+580 is the oldest driver the check accepts, and nothing has run on one.
+
+**Owed:**
+
+- **Speech on a 580 driver.** Install, then Kokoro and Qwen speak a line on the card.
+
+**Proven so far:** The trial ran on driver 621.47.
+
+**Setup:** Blocked: this box has a newer driver.
+
+**Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+
+### BLK115 · A card older than GTX 16 gets Kokoro on the CPU and says so ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a card older than the GTX 16 series**
+
+These cards are dropped, and none has been tried.
+
+**Owed:**
+
+- **The CPU fallback.** Kokoro speaks a line on the CPU, `cuda_verified` is `false`, and the app says that Kokoro is on the CPU.
+
+**Proven so far:** Unit tests only.
+
+**Setup:** Blocked: no such card.
+
+**Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+
+### BLK116 · CUDA 13 changes nothing on a Mac ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a Mac**
+
+A Mac stays on PyTorch 2.11.0, and nothing has run on macOS.
+
+**Owed:**
+
+- **One start and one line.** The updated app starts the voice engine and Kokoro speaks a line.
+
+**Proven so far:** Nothing on macOS.
+
+**Setup:** Blocked: no Mac available.
+
+**Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
 ---
 

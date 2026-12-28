@@ -2521,7 +2521,7 @@ paths:
                   castVoices:
                     type: array
                     items: { $ref: '#/components/schemas/CastVoice' }
-                    description: "#6259 — the voices of the book's rows after an emotion variant was recorded. No other design carries it. Absent when they could not be read back."
+                    description: "#6259, #6429 — the voices of the book's rows after the design: an emotion variant was recorded, or other rows moved onto a copy of the voice they keep. Absent for a preview, and when the rows could not be read back."
         '400':
           description: persona, sampleVoiceId, modelKey or emotion missing/invalid
         '404':
@@ -2573,7 +2573,13 @@ paths:
           description: The promoted voice and its audition URL
           content:
             application/json:
-              schema: { type: object }
+              schema:
+                type: object
+                properties:
+                  castVoices:
+                    type: array
+                    items: { $ref: '#/components/schemas/CastVoice' }
+                    description: "#6429 — the voices of the book's rows after Keep, which may have moved other rows. Absent when they could not be read back."
         '400':
           description: previewVoiceId, sampleVoiceId or modelKey missing/invalid
         '404':
@@ -6390,7 +6396,7 @@ paths:
                   kokoroCpuReason:
                     type: string
                     nullable: true
-                    enum: [no-build, not-installed, null]
+                    enum: [no-build, not-installed, not-working, null]
                     description: |
                       Why Kokoro has no GPU support, as `RuntimeStatus.kokoroCpuReason`.
 
@@ -6778,7 +6784,7 @@ components:
         castVoices:
           type: array
           items: { $ref: '#/components/schemas/CastVoice' }
-          description: "variant_designed only (#6259) — the voices of the book's rows after the variant was recorded. Absent when they could not be read back."
+          description: "character_designed (#6429) and variant_designed (#6259) — the voices of the book's rows after the design. Absent when they could not be read back."
         reason:
           type: string
           enum: [already_cloned]
@@ -6896,6 +6902,10 @@ components:
             the slot keeps its name (#4067).
         voiceId: { type: string, description: designed only. }
         url: { type: string, description: designed only. }
+        castVoices:
+          type: array
+          items: { $ref: '#/components/schemas/CastVoice' }
+          description: "designed only (#6429) — the voices of the book's rows after the design, which may have moved other rows. Absent when they could not be read back."
         code:
           type: string
           enum: [not_found, design_failed, unsupported_language, lock-contention, clone_protected, language_unset]
@@ -9389,6 +9399,12 @@ components:
         cast rows with the same values. An absent field means the row has none.
       properties:
         id: { type: string }
+        voiceId:
+          type: string
+          nullable: true
+          description: |
+            #6429 — the row's linked id. Null when it has none, for example after
+            a design dropped a borrowed one.
         ttsEngine: { $ref: '#/components/schemas/Character/properties/ttsEngine' }
         overrideTtsVoices: { $ref: '#/components/schemas/Character/properties/overrideTtsVoices' }
         voiceUuid: { $ref: '#/components/schemas/Character/properties/voiceUuid' }
@@ -12189,7 +12205,7 @@ components:
 
     SetupReadiness:
       type: object
-      required: [ready, completedAt, blockers, info]
+      required: [ready, completedAt, blockers, info, speechCheck]
       properties:
         ready:
           type: boolean
@@ -12212,6 +12228,19 @@ components:
           properties:
             gpu: { type: string }
             vramTotalMb: { type: integer, nullable: true }
+        speechCheck:
+          type: object
+          required: [mode, library]
+          description: How the speech check is set. Never a blocker; `ready` does not read it.
+          properties:
+            mode:
+              type: string
+              enum: ['off', cpu, gpu]
+              description: "`off` when `qa.asr.enabled` is false; otherwise the kind of device Whisper is set to. `cpu` also when it is set to the card on a runtime that cannot use it."
+            library:
+              type: string
+              enum: [not-needed, present, missing, unsupported]
+              description: The graphics card library for Whisper on this machine, whatever `mode` is.
 
     SetupCompleteResponse:
       type: object
@@ -12317,11 +12346,13 @@ components:
         kokoroCpuReason:
           type: string
           nullable: true
-          enum: [no-build, not-installed, null]
+          enum: [no-build, not-installed, not-working, null]
           description: |
             Why Kokoro runs on the CPU although the runtime is for an NVIDIA card.
             `no-build`: there is no GPU build of ONNX Runtime for this machine.
-            `not-installed`: its GPU support is not installed. Null otherwise,
+            `not-installed`: its GPU support is not installed. `not-working`:
+            the voice engine reports that Kokoro could not use the card, and no
+            other reason applies. Null otherwise,
             while Kokoro's voice files are not installed, while the voice engine
             reports the Kokoro package missing or failing to import, while a
             runtime job runs, and when the voice engine verified CUDA.

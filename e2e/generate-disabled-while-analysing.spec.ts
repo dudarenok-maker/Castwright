@@ -47,7 +47,7 @@ test.describe('generate gate while analysing (analysis-pill Task 10)', () => {
     page,
   }) => {
     /* ── Navigate to manuscript, start detect-emotions ────────────────── */
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     await expect(page.getByRole('heading', { name: /^Chapter \d+/i, level: 1 })).toBeVisible({
       timeout: 10_000,
     });

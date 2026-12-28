@@ -107,6 +107,7 @@ import {
 import { enforceSingleSidecarOwner, releaseSidecarOwnership } from './tts/sidecar-owner.js';
 import { killLiveInstallChildren } from './tts/install-bootstrap-shared.js';
 import { ensureCoquiTextSplitPackages } from './tts/coqui-extras-autoinstall.js';
+import { ensureWhisperGpuLibraryAfterBoot } from './tts/whisper-gpu-notice.js';
 import { runAutoRevert } from './gpu/auto-revert.js';
 import { detectQwenInstallStateOnDisk } from './tts/qwen-install-detect.js';
 import { detectCoquiInstallStateOnDisk } from './tts/coqui-install-detect.js';
@@ -244,12 +245,25 @@ export { bootParkWithoutRuntime, bootParkForPythonRebuild };
     starts Coqui exactly as before. Once shutdown has begun (the reaper kills the
     install, so `ensure` returns), the supervisor is NOT started: `stop()` has
     already run, and `start()` would clear its stopped flag and spawn a sidecar
-    that nothing is left to stop (#4961 N6). */
+    that nothing is left to stop (#4961 N6).
+    #6319 — Whisper's graphics card library follows, however this ends, and then
+    every later runtime job; the start never waits for it. */
 export async function bootStartSidecarAfterCoquiExtras(
   supervisor: Pick<SidecarSupervisor, 'start'> &
     Partial<Pick<SidecarSupervisor, 'parked' | 'unparkAndStart'>>,
   ensure: BootExtras,
   isShuttingDown: () => boolean = () => false,
+): Promise<void> {
+  await ensureWhisperGpuLibraryAfterBoot(
+    () => startSidecarAfterExtras(supervisor, ensure, isShuttingDown),
+    isShuttingDown,
+  );
+}
+
+async function startSidecarAfterExtras(
+  supervisor: Parameters<typeof bootStartSidecarAfterCoquiExtras>[0],
+  ensure: BootExtras,
+  isShuttingDown: () => boolean,
 ): Promise<void> {
   /* #433 — called before anything is awaited, so its park is in place by the
      time this function first yields. */

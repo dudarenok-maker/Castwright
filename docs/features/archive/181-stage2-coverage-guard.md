@@ -162,6 +162,10 @@ Paired tests: `stage2-chunk.test.ts` "skips a word-free chunk (a *** scene break
 without calling the model"; `stage2-coverage.test.ts` "does NOT flag a word-free
 source as truncated" + the existing empty-input invariant still holds.
 
+## Follow-up — quoted dialogue given to the narrator (#6494)
+
+The #2325 dialogue-collapse check needs a dash marker. Quoted dialogue, and languages without the marker, are covered by a second measure: the rule, its limits, the calibration and what happens on a breach are in [plan 298, "All dialogue given to the narrator"](../298-stage2-compact-output.md#all-dialogue-given-to-the-narrator-6494). Tests: `server/src/analyzer/stage2-quoted-speech.test.ts`, `server/src/routes/analysis.stage2-narrated-dialogue.test.ts`.
+
 ## Ship notes
 
 Shipped 2026-06-06 (merge 1e93419, PR #516, closes #515). Live acceptance

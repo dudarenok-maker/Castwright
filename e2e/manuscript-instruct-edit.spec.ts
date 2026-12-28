@@ -1,10 +1,11 @@
 import { test, expect } from '@playwright/test';
-import { goToConfirm, confirmCastAndReachManuscript } from './helpers';
+import { goToConfirm, confirmCastAndReachManuscript, openChapter3 } from './helpers';
 
 test('fs-56 — author edits a per-line instruct; it shows + round-trips in-session', async ({ page }) => {
   // Nav preamble copied verbatim from manuscript-emotion-preview.spec.ts (proven).
   await goToConfirm(page);
   await confirmCastAndReachManuscript(page);
+  await openChapter3(page);
 
   // The instruct chip renders on every line (ungated). The empty chip is
   // opacity-0/hover-reveal but is in the DOM and clickable (Playwright's

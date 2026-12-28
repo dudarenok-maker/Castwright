@@ -37,9 +37,11 @@ export function withSavedVoices(
   const rows = now.map((row) => {
     const voice = savedById.get(row.id);
     const old = beforeById.get(row.id);
-    if (!voice || !old || !sameOn(EDIT_KEYS, row, old) || sameOn(VOICE_KEYS, row, voice)) return row;
+    /* #6429 -- an answer with no `voiceId` says nothing about it; null says the row has none. */
+    const keys = voice && 'voiceId' in voice ? ([...VOICE_KEYS, 'voiceId'] as const) : VOICE_KEYS;
+    if (!voice || !old || !sameOn(EDIT_KEYS, row, old) || sameOn(keys, row, voice)) return row;
     changed = true;
-    return { ...row, ...Object.fromEntries(VOICE_KEYS.map((k) => [k, voice[k] ?? undefined])) };
+    return { ...row, ...Object.fromEntries(keys.map((k) => [k, voice[k] ?? undefined])) };
   });
   return changed ? rows : now;
 }

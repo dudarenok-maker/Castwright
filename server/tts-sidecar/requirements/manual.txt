@@ -1,0 +1,9 @@
+# Manual installs of the NVIDIA (default) runtime:
+#   pip install -r requirements/manual.txt
+# nvidia-cuda.txt pins torch==...+cu132, which only PyTorch's cu132 index has, so
+# this file adds that index. It is here and not in nvidia-cuda.txt or
+# requirements.txt because older updaters read those two: v1.8 to v1.16 read
+# nvidia-cuda.txt, v1.7 and older read requirements.txt. With the index there they
+# would find the build and skip the driver check.
+--extra-index-url https://download.pytorch.org/whl/cu132
+-r nvidia-cuda.txt
