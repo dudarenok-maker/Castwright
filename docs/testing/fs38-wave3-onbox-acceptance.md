@@ -2137,10 +2137,11 @@ whole point.
 - `generationError` names the character with reason **`(wrong-engine)`** and the
   remedy sentence includes **`switch the book to Qwen`**.
 - It must **NOT** say `Re-enable Qwen` as the only remedy, and must not claim Qwen is unavailable — Qwen is up. (`UnresolvableClonedVoiceError.fromList`, `clone-voice-resolver.ts:126-179`: `wrong-engine` gets its own clause; the shared tail is `reassign the character(s)`. Wave 3c widened the `engine-unavailable` clause to name whichever engine(s) were actually reported unavailable — `Re-enable Qwen or Coqui` when both are, falling back to the literal `Qwen` wording for a pre-3c/qwen-only report like this one — and (GATE 1 I-2) the `wrong-engine` clause itself names whichever engine the voice is actually cloned on (`switch the book to ${engineLabelFor(...)}`), not a hardcoded `Qwen`; this test's own setup is a Qwen-cloned voice, so `switch the book to Qwen` is correct here for that reason, not because the clause is hardcoded. #1967 separately gave `derive-failed` its own clause, unexercised by this test — see Section E's Coqui-clone tests for that path.)
-- Contrast case: put the book back on Qwen, **stop the sidecar**, and generate.
-  Now the reason should read **`(engine-unavailable)`** with the
-  `Re-enable Qwen or restore the missing voice(s)` remedy — the two diagnoses must
-  be visibly different.
+- Contrast case (engine down): put the book back on Qwen, then take the voice engine down for good. Occupy the sidecar's port with another process that drops connections, kill the sidecar, and wait for `TTS is DOWN` in the server log (merely stopping the sidecar is not enough: the supervisor respawns it). Then:
+  - The **"voice engine is down"** banner shows before you generate.
+  - Generate the chapter: it fails within about a minute with `generationErrorCode: sidecar-unreachable` (not `cloned-voice-broken`, not `recycle-storm`). This holds for cloned voices too.
+  - The queue is **not** paused by a recycle storm.
+  - Free the port and press the banner's restart button: the voice engine recovers.
 
 **Record:** wrong-engine message = `Cloned voice(s) unavailable — a cloned
 voice must never be substituted with another: "Master Oduvan" (wrong-engine),
