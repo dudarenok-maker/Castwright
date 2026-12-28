@@ -462,7 +462,8 @@ export function ProfileDrawer({
      (`engineError`/`overrideError`) rather than a global toast. */
   const [libraryActionBusy, setLibraryActionBusy] = useState<string | null>(null);
   const [libraryActionError, setLibraryActionError] = useState<string | null>(null);
-  /* #6434 — the `warning` on a SUCCESSFUL assign; amber, never the error slot. */
+  /* #6434, #6508 — notes on a SUCCESSFUL assign (Coqui decline, server `warning`);
+     amber, never the error slot. */
   const [libraryActionNotice, setLibraryActionNotice] = useState<string | null>(null);
   /* Defensive read — see EMPTY_MY_VOICES above. */
   const myVoicesEntries = useAppSelector(
@@ -587,25 +588,18 @@ export function ProfileDrawer({
         setDesignedVoiceId(`qwen-${entry.voiceUuid}`);
         setStagedVoiceUuid(entry.voiceUuid);
       }
-      /* The routed engine's slot is the one the user was actually asking
-         for; the server declining it is a partial success, not a silent one.
-         Only reachable for coqui in practice (qwen is unconditional), and
-         the consequence is concrete: with no coqui slot the resolver falls
-         through to a stock catalogue speaker for this character. */
+      /* A declined routed slot (coqui in practice) is a partial success: it goes
+         in the amber notice, never the red error slot, ahead of the server's
+         `warning` (a non-fatal advisory: #1953, #1998, #1933). */
+      const notes: string[] = [];
       if (!written.some((e) => e === routedEngine)) {
-        setLibraryActionError(
+        notes.push(
           `“${entry.name}” can’t be used on Coqui XTTS v2 — it has no recording to derive from. ` +
             `It’s assigned on Qwen only, so this character still uses a catalogue voice on Coqui.`,
         );
       }
-      if (warning) {
-        /* The assign succeeded; the server's `warning` is a non-fatal
-           advisory carried by the assign response (e.g., #1953 designed-voice
-           language mismatch, #1998 cloned-voice language mismatch, or #1933
-           cloned-voice engine-readiness advisory, where #1933 takes priority
-           over #1998 when both apply). */
-        setLibraryActionNotice(warning);
-      }
+      if (warning) notes.push(warning);
+      setLibraryActionNotice(notes.join('\n') || null);
     } catch (e) {
       setLibraryActionError((e as Error).message || 'Could not assign this voice.');
     } finally {
@@ -1605,7 +1599,7 @@ export function ProfileDrawer({
                 {libraryActionNotice && (
                   <p
                     data-testid="profile-drawer-my-voices-notice"
-                    className="rounded-2xl border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-[11px] text-amber-900 font-medium"
+                    className="rounded-2xl border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-[11px] text-amber-900 font-medium whitespace-pre-line"
                   >
                     ⚠ {libraryActionNotice}
                   </p>
