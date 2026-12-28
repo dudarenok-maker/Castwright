@@ -64,7 +64,7 @@
    `.staging/<nonce>` which the startup sweep removes after an hour. */
 
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { nanoid } from 'nanoid';
 import { dirname, join, relative, sep } from 'node:path';
 import type { Entry } from 'yauzl';
@@ -836,7 +836,7 @@ async function importOpenBundle(
             for (const [i, rel] of order.entries()) {
               const dest = join(targetDir, rel);
               await mkdir(dirname(dest), { recursive: true });
-              await rename(join(stage, rel), dest);
+              await renameWithRetry(join(stage, rel), dest);
               if (i === 0) stateLanded = true;
               if (i === 0 && !bundleHasHints) {
                 await rm(manuscriptHintsJsonPath(targetDir), { force: true });

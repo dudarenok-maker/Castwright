@@ -38,8 +38,8 @@ vi.mock('node:fs/promises', async () => {
       return (actual.mkdir as (...a: unknown[]) => Promise<unknown>)(p, ...rest);
     }) as typeof actual.mkdir,
     rename: (async (from: string, to: string) => {
+      /* Stays set: the importer retries a locked file. Each test clears it. */
       if (failRename.path !== null && to === failRename.path) {
-        failRename.path = null;
         throw Object.assign(new Error('EBUSY: injected'), { code: 'EBUSY' });
       }
       return actual.rename(from, to);

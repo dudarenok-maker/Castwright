@@ -24,8 +24,13 @@ const workspace = await vi.hoisted(async () => {
 });
 
 /* While set, every rename onto `rename` (after `skip` of them) and every rm of
-   `rm` fails with EBUSY. */
-const fail = vi.hoisted(() => ({ rename: null as string | null, skip: 0, rm: null as string | null }));
+   `rm` fails with EBUSY. The next rename onto `renameOnce` fails with EPERM. */
+const fail = vi.hoisted(() => ({
+  rename: null as string | null,
+  renameOnce: null as string | null,
+  skip: 0,
+  rm: null as string | null,
+}));
 vi.mock('node:fs/promises', async () => {
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
   const busy = (what: string) => Object.assign(new Error(`EBUSY: injected ${what}`), { code: 'EBUSY' });
@@ -35,6 +40,10 @@ vi.mock('node:fs/promises', async () => {
       if (fail.rename !== null && to === fail.rename) {
         if (fail.skip > 0) fail.skip -= 1;
         else throw busy('rename');
+      }
+      if (to === fail.renameOnce) {
+        fail.renameOnce = null;
+        throw Object.assign(new Error('EPERM: injected rename'), { code: 'EPERM' });
       }
       return actual.rename(from, to);
     }) as typeof actual.rename,
@@ -57,6 +66,7 @@ const importPortableBundle = inCurrentForm(importFromSource);
 
 beforeEach(() => {
   fail.rename = null;
+  fail.renameOnce = null;
   fail.skip = 0;
   fail.rm = null;
 });
@@ -234,6 +244,15 @@ describeForms('portable overwrite: cast and text corrections (#6396)', () => {
     expect(readState(book.dir).sentencesPredateChapters).toBe(true);
     expect(existsSync(book.cache)).toBe(false);
     expect(textOf(book.dir, 'cast.json')).toBe(LOCAL['cast.json']);
+  });
+
+  it('retries a file that is locked for a moment while it is replaced', async () => {
+    const book = await target('Brief Lock');
+    fail.renameOnce = local(book.dir, EDITS);
+    await overwrite(book.state, FULL);
+    expect(fail.renameOnce).toBeNull();
+    expect(textOf(book.dir, EDITS)).toBe(BUNDLE_EDITS);
+    expect(filesOf(book.dir)).toEqual(replacedBy(FULL));
   });
 
   it.each([
