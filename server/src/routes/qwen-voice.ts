@@ -856,6 +856,14 @@ interface VoiceWriter {
   emotion?: string;
 }
 
+/* #6429 -- the title of a book of the series that cannot be read and may be on `key`, when the
+   write by `writer` to `key` would overwrite a voice that is not recorded as the row's own. */
+async function unreadableBookOn(writer: VoiceWriter, key: string): Promise<string | null> {
+  const self = (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
+  if (!self || !(await exists(writtenPt(writer, key))) || (await ownsUuid(writer.bookDir, self.voiceUuid))) return null;
+  return unreadableSeriesBook(writer.bookDir, (y) => qwenStorageKey(y, y.id) === key);
+}
+
 /* The file a write by `writer` to `key` puts its bytes in. */
 const writtenPt = (writer: VoiceWriter, key: string): string =>
   qwenVoicePtPath(writer.emotion ? `${key}__${writer.emotion}` : key);
@@ -875,9 +883,7 @@ const readRows = async (dir: string): Promise<CastCharacter[]> =>
 
 /* #6429 -- a book of the series that cannot be read may hold `key`, which already has a voice. */
 async function refuseIfSeriesUnreadable(writer: VoiceWriter, key: string): Promise<void> {
-  const self = (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
-  if (!self || !(await exists(writtenPt(writer, key))) || (await ownsUuid(writer.bookDir, self.voiceUuid))) return;
-  const book = await unreadableSeriesBook(writer.bookDir, (y) => qwenStorageKey(y, y.id) === key);
+  const book = await unreadableBookOn(writer, key);
   if (!book) return;
   throw new RetryableForkError(
     `The new voice was not saved: the book "${book}" in this series could not be read, and it may use this voice. ` +
@@ -977,6 +983,60 @@ function moveFailure(e: unknown, key: string): unknown {
   );
 }
 
+/* #6601 -- a base design from the re-voice window: when a book of the series that cannot be read
+   may be on `key`, the row and the rows that follow it take a copy first and the design writes
+   that, so the file the broken book may use is never written. Answers true when it moved them.
+   Followers go first, one book-op step each, so a step that fails leaves every row sounding as
+   before. The caller holds no book-op or cast lock. */
+async function leaveUnreadableKey(writer: VoiceWriter, key: string): Promise<boolean> {
+  try {
+    return await rescanOnce(async () => {
+      const readSelf = async () => (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
+      const self = await readSelf();
+      if (!self || qwenStorageKey(self, self.id) !== key || !(await unreadableBookOn(writer, key))) return false;
+      await refuseIfHolderUnmovable(writer, key);
+      /* A row with a voice of its own takes its group, as any other write to it does. */
+      const { plan } = await planGroups(writer);
+      if (plan.own) {
+        await moveVoiceGroup(plan.own, true);
+        const moved = await readSelf();
+        if (moved && qwenStorageKey(moved, moved.id) !== key) return true;
+      }
+      const { followers } = await scanVoiceHolders(writer.bookDir, self, voiceHeldBy(self));
+      const copy = await mintVoiceCopy(key, true);
+      let written = false;
+      try {
+        for (const m of [...followers].reverse().concat({ dir: writer.bookDir, bookId: writer.bookId, characterId: writer.characterId })) {
+          const stepped = await withBookOp(m.bookId, async ({ bookDir }) =>
+            withCastLock(bookDir, async () => {
+              const cast = await readJson<CastFile>(castJsonPath(bookDir));
+              const row = cast?.characters?.find((c) => c.id === m.characterId);
+              if (!cast || !row || qwenStorageKey(row, row.id) !== key) return;
+              const slot = normaliseCastCharacter(row).overrideTtsVoices?.qwen;
+              /* A slot naming another voice, or a My voice, keeps playing that. */
+              const next =
+                slot && slot.name === key && !slot.libraryUuid
+                  ? onCopy(row, slot, copy)
+                  : { ...row, voiceUuid: copy.voiceUuid };
+              cast.characters[cast.characters.indexOf(row)] = next;
+              await writeJsonAtomic(castJsonPath(bookDir), cast);
+              written = true;
+              await followMovedHolder({ key, bookId: m.bookId }, next);
+            }),
+          );
+          if (stepped === BOOK_GONE) throw new HolderBookGoneError();
+        }
+      } catch (e) {
+        if (!written) await copy.undo();
+        throw e;
+      }
+      return true;
+    });
+  } catch (e) {
+    throw moveFailure(e, key);
+  }
+}
+
 /* #6429 -- `writer` is one of a group (a row with a voice of its own and the rows that follow it).
    When a row outside the group renders the same file, the whole group moves to a copy first, so
    the write reaches every one of them and nobody else. With nobody outside, the file is written in
@@ -1050,8 +1110,9 @@ async function moveOwnVoiceHolders(
 
 /* #6429 -- before a render: refuse a design whose landing would be refused because a series book
    cannot be read. A row that leaves the key on its own (a borrowed link, a My voices uuid) writes
-   a copy of its own unless it is one of a group. */
-async function refuseDesignIfSeriesUnreadable(writer: VoiceWriter, key: string): Promise<void> {
+   a copy of its own unless it is one of a group. `movesOff` (#6601): the landing moves the row
+   off an unreadable book's key instead of being refused. */
+async function refuseDesignIfSeriesUnreadable(writer: VoiceWriter, key: string, movesOff = false): Promise<void> {
   const rows = await readRows(writer.bookDir);
   const self = rows.find((c) => c.id === writer.characterId);
   if (!self || !(await exists(writtenPt(writer, key)))) return;
@@ -1067,7 +1128,7 @@ async function refuseDesignIfSeriesUnreadable(writer: VoiceWriter, key: string):
     isLibraryVoiceUuid(self.voiceUuid) ||
     (await needsDesignSeparation(writer.bookDir, self as MarkedCharacter));
   if (leaves && !(await planGroups(writer)).plan.own) return;
-  await refuseIfSeriesUnreadable(writer, key);
+  if (!movesOff) await refuseIfSeriesUnreadable(writer, key);
   await refuseIfHolderUnmovable(writer, key);
 }
 
@@ -2328,6 +2389,9 @@ export interface DesignQwenVoiceParams {
   emotion?: Exclude<Emotion, 'neutral'>;
   /** Stage under a `-preview` sibling id (A/B compare) instead of in place. */
   preview?: boolean;
+  /** #6601 -- the re-voice window: beside an unreadable book of the series the row moves off the
+      key that book may be on, where any other design is refused. */
+  moveOffUnreadable?: boolean;
   /** A first base design the caller persists (the SSE and bulk jobs): the landing
       also gives the book's rows on the landed key a qwen slot when they have none,
       under its lock, so a decline right after it moves a row that has one (pass 11,
@@ -2953,7 +3017,8 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
           throw new RetryableForkError('The base voice could not be read right now; try again.');
         }
       }
-      await refuseDesignIfSeriesUnreadable(p, baseVoiceId);
+      const movesOff = !!p.moveOffUnreadable && !p.emotion && !p.preview;
+      await refuseDesignIfSeriesUnreadable(p, baseVoiceId, movesOff);
       const rendered = await renderStaged();
       /* Before the uuid step: a key some other writer changed during the render
          (a link) would send the mint across the wrong link. */
@@ -2989,7 +3054,8 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
         !(p.refuseIfSeriesCloned && !p.emotion && (await seriesClonedOnRowsVoice(now, shareSeries, p.bookDir))) &&
         (await exists(qwenVoicePtPath(voiceId)))
       ) {
-        await moveOwnGroup(p, watcher.key);
+        /* #6601 -- off a key a broken book may be on; else the group rule. */
+        if (!(movesOff && (await leaveUnreadableKey(p, watcher.key)))) await moveOwnGroup(p, watcher.key);
         const grouped = (await readRows(p.bookDir)).find((c) => c.id === p.characterId);
         if (grouped && qwenStorageKey(grouped, p.characterId) !== qwenStorageKey(now, p.characterId)) {
           movedFrom = watcher.key;
@@ -3175,6 +3241,7 @@ qwenVoiceRouter.post(
       modelKey?: unknown;
       preview?: unknown;
       emotion?: unknown;
+      moveOffUnreadable?: unknown;
       progressToken?: unknown;
       progressUrl?: unknown;
     };
@@ -3392,6 +3459,7 @@ qwenVoiceRouter.post(
         language: designLanguage,
         emotion,
         preview: body.preview === true,
+        moveOffUnreadable: body.moveOffUnreadable === true,
         progressToken: typeof body.progressToken === 'string' ? body.progressToken : undefined,
         progressUrl: typeof body.progressUrl === 'string' ? body.progressUrl : undefined,
       });

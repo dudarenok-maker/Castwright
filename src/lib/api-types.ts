@@ -11598,6 +11598,14 @@ export interface operations {
                     modelKey: string;
                     preview?: boolean;
                     emotion?: string;
+                    /**
+                     * @description #6601 -- sent by the series re-voice window. When a book of the series cannot
+                     *     be read and may use the voice this base design would overwrite, the character
+                     *     (with the rows that follow it) first moves to a copy, so that book's voice file
+                     *     is left as it is. Without it such a design answers 500 and names the book
+                     *     (#6429). No effect on a variant or a preview.
+                     */
+                    moveOffUnreadable?: boolean;
                 };
             };
         };
