@@ -425,6 +425,31 @@ def test_m4_a_credited_0_6b_freed_mid_ladder_is_not_counted_twice_for_a_mint(mon
     assert booked == 0
 
 
+@pytest.mark.parametrize("op", ["mint", "design"])
+def test_a_0_6b_freed_mid_ladder_shrinks_the_credit_and_does_not_drop_it(monkeypatch, op):
+    """A ladder step frees another engine's 2500 MiB while the 0.6B is unloaded
+    from outside. The mint's 1.7B-Base / the design's VoiceDesign stays resident
+    and keeps its credit, so the re-probe fits (#4102)."""
+    mint = op == "mint"
+    qwen = _fake_qwen(resident=mint, design_mb=0 if mint else BASE17_MB, base_mb=BASE_MB)
+    other = [2500]
+    card = lambda: _tight_card(qwen, other_mb=400 + other[0])()
+
+    def free_other_and_the_06b():
+        other[0] = 0
+        qwen._base = None
+        return True
+
+    steps = lambda device_key, engine: [main.EvictStep("other", None, free_other_and_the_06b)]
+    pc = _wire(monkeypatch, qwen, card, steps=steps)
+    monkeypatch.setattr(pc, "reserve_mb", lambda: 409)
+
+    adm, booked = (_mint if mint else _design)(pc)
+
+    assert adm == {"device": "cuda:0"}
+    assert booked == 6144
+
+
 def test_m5_a_plain_1_7b_synth_does_not_receive_the_0_6b_credit(monkeypatch, caplog):
     """Same resident state as m1, no `op`: free 2588 + 3900 - 409 = 6079 < 6144.
     #6417 — it does not fit beside the 0.6B, so Node's retry is admitted with a

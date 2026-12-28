@@ -5780,11 +5780,16 @@ class PlacementController:
         idle watchdog runs on its own thread and may free a credited model during
         a ladder step. The re-probe then already counts the freed weights, so the
         up-front credit would count them twice. A changed tier or card drops the
-        credit; a partly freed one (e.g. only the 0.6B base) shrinks it."""
+        credit; a partly freed one (e.g. only the 0.6B base) shrinks it. So the
+        tiers are compared without `qwen.base`, which `_qwen_protect` adds or
+        drops as the 0.6B comes and goes."""
         if credit_card is None or credit_mb <= 0:
             return credit_mb
         now_protect, now_mb, now_card = self.own_resident_tier(engine, model, cfg)
-        if now_protect != protect or now_card != credit_card:
+        def tier(steps):
+            return [s for s in (steps if isinstance(steps, tuple) else (steps,)) if s not in (None, "qwen.base")]
+
+        if tier(now_protect) != tier(protect) or now_card != credit_card:
             return 0
         return min(now_mb, credit_mb)
 
