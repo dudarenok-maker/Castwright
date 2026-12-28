@@ -791,3 +791,21 @@ def test_a_warm_06b_batch_keeps_its_base_before_the_engine_claims_it(monkeypatch
     assert _post_batch(tier_client, model="0.6b").status_code == 200
     assert freed == [False]
     assert fake._base_in_flight.busy is False
+
+
+def test_a_kept_tier_card_the_probe_no_longer_lists_is_no_capacity(monkeypatch, tier_client):
+    # The 1.7B is on cuda:0, which the probe has dropped (an unplugged eGPU).
+    fake = tier_client.fake_qwen
+    fake._ensure_base17_loaded()
+    monkeypatch.setattr(
+        main._placement,
+        "probe",
+        lambda: [{"kind": "cuda", "index": 1, "label": "g1", "totalMb": 8188, "freeMb": 7788}],
+    )
+
+    r = _post_qwen(tier_client, "load", "0.6b")
+
+    assert r.status_code == 503
+    assert fake._base is None
+    assert main._placement.ledger.reserved_mb("cuda:0") == 0
+    assert _live_reservations() == []
