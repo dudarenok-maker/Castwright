@@ -37,9 +37,26 @@ import {
   mockUndoRejectOrphanMatch,
   _resetMockRejectedOrphanPairs,
   api,
+  mockPutConfig,
+  _resetMockConfig,
   CoverPreviewExpiredError,
   SlugCollisionError,
 } from './api';
+
+describe('mockGetSetupReadiness speech check (#6319)', () => {
+  afterEach(() => _resetMockConfig());
+
+  it.each([
+    [false, 'cuda', 'off'],
+    [true, 'cpu', 'cpu'],
+    [true, 'auto', 'cpu'],
+    [true, 'cuda', 'gpu'],
+    [true, 'cuda:1', 'gpu'],
+  ] as const)('with qa.asr.enabled %s and device %s says %s', async (enabled, device, mode) => {
+    await mockPutConfig({ 'qa.asr.enabled': enabled, 'qa.asr.device': device });
+    expect((await mockGetSetupReadiness()).speechCheck.mode).toBe(mode);
+  });
+});
 
 describe('mockGetSetupReadiness', () => {
   beforeEach(() => {

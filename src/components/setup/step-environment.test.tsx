@@ -25,6 +25,7 @@ function makeReadiness(overrides: Partial<SetupReadiness> = {}): SetupReadiness 
       analyzer: { status: 'pass', cause: 'pass', message: '', remediation: '' },
     },
     info: { gpu: 'cuda · 1.2 / 8.0 GB reserved', vramTotalMb: null },
+    speechCheck: { mode: 'off', library: 'not-needed' },
     ...overrides,
   };
 }

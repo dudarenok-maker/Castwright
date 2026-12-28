@@ -2915,13 +2915,14 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
        than the whole mirror being skipped — the opposite failure a lazier
        fix could produce. */
     expect(halloran?.overrideTtsVoices?.qwen?.libraryUuid).toBe('lib-designed-noclip');
-    // The partial result is surfaced, not swallowed.
-    expect(screen.getByTestId('profile-drawer-my-voices-error')).toHaveTextContent(
+    // The partial result is surfaced, not swallowed, and as a note, not an error.
+    expect(screen.getByTestId('profile-drawer-my-voices-notice')).toHaveTextContent(
       'can’t be used on Coqui XTTS v2',
     );
+    expect(screen.queryByTestId('profile-drawer-my-voices-error')).toBeNull();
   });
 
-  it('#6434 shows the server warning alongside the Coqui-decline error', async () => {
+  it('#6508 shows the Coqui-decline message and the server warning in one note, Coqui first', async () => {
     assignLibraryVoice.mockResolvedValue({
       updated: 1,
       written: ['qwen'],
@@ -2934,12 +2935,32 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
 
     fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1'));
 
-    expect(await screen.findByTestId('profile-drawer-my-voices-error')).toHaveTextContent(
-      'can’t be used on Coqui XTTS v2',
+    const notice = await screen.findByTestId('profile-drawer-my-voices-notice');
+    const text = notice.textContent ?? '';
+    expect(text).toContain('can’t be used on Coqui XTTS v2');
+    expect(text).toContain('designed in another language');
+    expect(text.indexOf('can’t be used on Coqui XTTS v2')).toBeLessThan(
+      text.indexOf('designed in another language'),
     );
-    expect(screen.getByTestId('profile-drawer-my-voices-notice')).toHaveTextContent(
-      'designed in another language',
+    expect(text).toContain('on Coqui.\nAssigned.');
+    expect(notice).toHaveClass('whitespace-pre-line');
+    expect(screen.queryByTestId('profile-drawer-my-voices-error')).toBeNull();
+  });
+
+  it('#6508 shows no note and no error after an assign with no decline and no warning', async () => {
+    assignLibraryVoice.mockResolvedValue({ updated: 1, written: ['qwen', 'coqui'] });
+    const coquiChar: Character = { ...baseChar, ttsEngine: 'coqui' };
+    const { store } = renderDrawer(coquiChar, { bookId: 'book-1', myVoices: myVoicesFixture });
+    store.dispatch(castActions.setCharacters([coquiChar]));
+
+    fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1'));
+
+    /* The assign has to have finished, or the absence checks prove nothing. */
+    await waitFor(() =>
+      expect(store.getState().cast.characters[0].overrideTtsVoices?.coqui?.libraryUuid).toBe('lib1'),
     );
+    expect(screen.queryByTestId('profile-drawer-my-voices-notice')).toBeNull();
+    expect(screen.queryByTestId('profile-drawer-my-voices-error')).toBeNull();
   });
 
   it('#6434 removing the assigned voice clears its warning note', async () => {

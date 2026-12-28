@@ -124,7 +124,8 @@ export function VoiceLibraryPanel({
      rejection (revoked / not-ready / wrong-engine 409) had nowhere to
      surface. Same local-error idiom, one component over. */
   const [myVoicesAssignError, setMyVoicesAssignError] = useState<string | null>(null);
-  /* #6434 — the `warning` on a SUCCESSFUL assign; amber, never the error slot. */
+  /* #6434, #6508 — notes on a SUCCESSFUL assign (Coqui decline, server `warning`);
+     amber, never the error slot. */
   const [myVoicesAssignNotice, setMyVoicesAssignNotice] = useState<string | null>(null);
   /* Whether any voice belongs to the open book's series (a sibling book — the
      `source === 'library'` half — that shares its author + series). The server
@@ -321,28 +322,24 @@ export function VoiceLibraryPanel({
                       /* #6283 — this row now has a voice of its own. */
                       dispatch(castActions.markOwnVoice({ characterId }));
                       dispatch(takeCastVoices(before, castVoices, mirror));
-                      /* Only reachable for coqui in practice — qwen is
-                         unconditional, and coqui is the only OTHER
-                         clone-capable engine `written` ever names. */
+                      /* The assign succeeded, so both notes go in the amber
+                         notice, Coqui first. The decline is only reachable for
+                         coqui in practice — qwen is unconditional. `warning`
+                         is the server's non-fatal advisory (#1953, #1998,
+                         #1933). */
+                      const notes: string[] = [];
                       if (
                         modelKey &&
                         engineForModelKey(modelKey) === 'coqui' &&
                         !written.includes('coqui')
                       ) {
-                        setMyVoicesAssignError(
+                        notes.push(
                           `“${entry.name}” can’t be used on Coqui XTTS v2 — it has no recording to derive from. ` +
                             `It’s assigned on Qwen only, so this character still uses a catalogue voice on Coqui.`,
                         );
                       }
-                      if (warning) {
-                        /* The assign succeeded; the server's `warning` is a
-                           non-fatal advisory carried by the assign response
-                           (e.g., #1953 designed-voice language mismatch, #1998
-                           cloned-voice language mismatch, or #1933 cloned-voice
-                           engine-readiness advisory, where #1933 takes priority
-                           over #1998 when both apply). */
-                        setMyVoicesAssignNotice(warning);
-                      }
+                      if (warning) notes.push(warning);
+                      setMyVoicesAssignNotice(notes.join('\n') || null);
                     })
                     .catch((e) => {
                       setMyVoicesAssignError(
@@ -363,7 +360,7 @@ export function VoiceLibraryPanel({
             {myVoicesAssignNotice && (
               <p
                 data-testid="voice-library-my-voices-notice"
-                className="rounded-2xl border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-[11px] text-amber-900 font-medium"
+                className="rounded-2xl border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-[11px] text-amber-900 font-medium whitespace-pre-line"
               >
                 ⚠ {myVoicesAssignNotice}
               </p>

@@ -20,6 +20,106 @@ const TAG_OPEN = new RegExp(String.raw`([,!?…]|\.{3})\s*${DASH}\s*(?=\p{Ll})`,
 // ". — Uppercase" (inside a dialogue paragraph) → close tag, resume speech
 const SPEECH_RESUME = new RegExp(String.raw`([.!?…])\s*${DASH}\s*(?=\p{Lu})`, 'gu');
 
+/* #6493 — es and fr mark a tag inside a line in ways TAG_OPEN misses: a dash with no
+   punctuation before it (`—X —dijo Ana—. Y`, also typed `--`), and in French commas
+   alone (`X, dit Paul, Y`). Only a clause that OPENS with a tag verb is cut. Such a tag
+   names no speaker (anchoring on it turned narration into speech through alternation):
+   its words go to the narrator, and the speech on both sides of it stays one turn. */
+const INLINE_DASH = String.raw`(?:--|—|–|(?<=[\s,.;:!?…»])-)`;
+/* es: the opening dash hugs the verb. fr also spaces it. */
+const INLINE_DASH_OPEN: Record<string, RegExp> = {
+  es: new RegExp(`(?<!-)${INLINE_DASH}(?=\\p{Ll})`, 'gu'),
+  fr: new RegExp(`(?<!-)${INLINE_DASH}\\s*(?=\\p{Ll})`, 'gu'),
+};
+/* es: the closing dash hugs the tag's last word. A single hyphen closes only where no
+   word goes on. */
+const INLINE_DASH_CLOSE: Record<string, RegExp> = {
+  es: /(?<=[^\s—–-])(?:--|—|–|-(?=[\s.,;:]|$))[.,;:]*/gu,
+  fr: /(?:--|—|–|(?<=\s)-(?=\s)|(?<=\p{L})-(?=[.,;:]|$))[.,;:]*/gu,
+};
+/* A turn resumed behind a full stop, for the dashes and capitals SPEECH_RESUME misses. */
+const INLINE_RESUME = /([.!?…])\s*(?:--\s*(?=[\p{Lu}¿¡«])|[—–-]\s*(?=[¿¡«]))/gu;
+/* Where a tag that no dash closes stops: a sentence end (not behind an initial or a
+   title), or a mark that only speech takes. */
+const UNCLOSED_TAG_END_RE =
+  /[¡¿!?]|(?<!(?<!\p{L})(?:\p{Lu}|Sr|Sra|Dr|Mme))[.…](?=\s+[\p{Lu}—–-])/u;
+/* fr with no dash: the mark a tag may follow, and the mark that ends it. */
+const FR_TAG_AFTER_RE = /(?:[,;!?…»]|\.{3})\s*(?=\p{Ll})/gu;
+/* A period behind a lone capital is an initial or `M.`. */
+const FR_TAG_END_RE = /[,;!?…»]|(?<!(?<![\p{L}])\p{Lu})\.(?=\s|$)|--|—|–/u;
+/* Inversion (`dit-il`, `demanda-t-elle`); `on`, `tu` and `vous` also occur in speech. */
+const FR_INVERTED_RE = /^(?:-t)?-(?:je|il|elle|ils|elles)(?![\p{L}-])/u;
+/* Without inversion: a third-person past form, then who speaks. */
+const FR_PAST_RE = /(?:a|it|ut|int|èrent|irent)$/u;
+const FR_SUBJECT_RE = /^\s+(?:(?:le|la|un|une|mon|ma|son|sa)\s|l['’]|M\.|Mme\s|Mlle\s|\p{Lu})/u;
+
+/* es speech verbs the embedded-quote lists do not hold, and the French pluperfect
+   incise (`avait-elle dit`). */
+const INLINE_EXTRA_STEMS: Record<string, string[]> = {
+  es: ['agreg', 'aclar', 'articul', 'alegó$', 'alega$', 'alegan$', 'alegab', 'alegando$', 'profir', 'rogó', 'rogab', 'mugi', 'mugí', 'terminó$'],
+  fr: ['proclam'],
+};
+const FR_PLUPERFECT_RE = /^(?:avait|a-t)-(?:il|elle|ils|elles)\s+(?:dit|répondu|ajouté|demandé)(?!\p{L})/u;
+
+/** The tag verb `text` opens with, behind any clitic pronouns, and what follows it. */
+function leadingTagVerb(
+  text: string,
+  lang: string,
+): { verb: string; rest: string; inverted: boolean } | null {
+  const clitics = EMBEDDED_QUOTE_CLITICS[lang];
+  let at = text;
+  for (let m = clitics.exec(at); m; m = clitics.exec(at)) at = at.slice(m[0].length);
+  const compound = lang === 'fr' ? FR_PLUPERFECT_RE.exec(at)?.[0] : undefined;
+  if (compound) return { verb: compound, rest: at.slice(compound.length), inverted: true };
+  /* `dicho sea de paso` is an aside, though `dicho` opens some tags. */
+  if (/^dicho sea(?!\p{L})/u.test(at)) return null;
+  const verb = /^\p{Ll}+/u.exec(at)?.[0];
+  const stems = [
+    ...EMBEDDED_QUOTE_TAG_STEMS[lang],
+    ...(EMBEDDED_QUOTE_POSTPOSED_STEMS[lang] ?? []),
+    ...INLINE_EXTRA_STEMS[lang],
+  ];
+  if (!verb || !embeddedQuoteWordStart([verb], stems)) return null;
+  const rest = at.slice(verb.length);
+  return { verb, rest, inverted: FR_INVERTED_RE.test(rest) };
+}
+
+type Cut = { at: number; to: 'tag' | 'speech'; dash?: number; inline?: true };
+
+/** #6493 — the extra cuts of an es or fr text; none for any other language. */
+function inlineTagCuts(text: string, lang: string): Cut[] {
+  const open = INLINE_DASH_OPEN[lang];
+  if (!open) return [];
+  const cuts: Cut[] = [];
+  for (const m of text.matchAll(open)) {
+    const after = text.slice(m.index + m[0].length);
+    if (m.index === 0 || !leadingTagVerb(after, lang)) continue;
+    const dash = /--|—|–/u.exec(after);
+    /* es: the next dash must close the tag, or the closing one was lost and the words
+       behind it may be speech. */
+    if (dash && lang === 'es' && !/[^\s—–-]$/u.test(after.slice(0, dash.index))) continue;
+    const end = dash ? null : UNCLOSED_TAG_END_RE.exec(after);
+    if (end && !/^[.…]/u.test(end[0])) continue;
+    cuts.push({ at: m.index, to: 'tag', inline: true });
+    if (end) cuts.push({ at: m.index + m[0].length + end.index + 1, to: 'speech', inline: true });
+  }
+  for (const m of text.matchAll(INLINE_DASH_CLOSE[lang]))
+    cuts.push({ at: m.index + m[0].length, to: 'speech', dash: m.index, inline: true });
+  for (const m of text.matchAll(INLINE_RESUME)) cuts.push({ at: m.index + m[1].length, to: 'speech', inline: true });
+  if (lang !== 'fr') return cuts;
+  for (const m of text.matchAll(FR_TAG_AFTER_RE)) {
+    const from = m.index + m[0].length;
+    const tag = leadingTagVerb(text.slice(from), lang);
+    if (!tag) continue;
+    if (!tag.inverted && !(FR_PAST_RE.test(tag.verb) && FR_SUBJECT_RE.test(tag.rest))) continue;
+    cuts.push({ at: from, to: 'tag', inline: true });
+    const end = FR_TAG_END_RE.exec(text.slice(from));
+    if (!end) continue;
+    cuts.push({ at: from + end.index + end[0].length, to: 'speech', inline: true });
+  }
+  return cuts;
+}
+
 function hasStem(text: string, stems: string[]): boolean {
   const lower = text.toLowerCase();
   return stems.some((s) => lower.includes(s));
@@ -86,6 +186,7 @@ export function anchorSpansFromTags(
   const forward = (tag: SpanEvidence) =>
     introduces(tag) ? introducingClause(spanText(tag)) : spanText(tag);
   const applyTag = (tag: SpanEvidence, sp: SpanEvidence | null, text = spanText(tag)) => {
+    if (tag.noAnchor) return;
     if (!sp || sp.speaker || 'pendingPronoun' in sp) return;
     let name: string | null;
     if (markers && introduces(tag)) {
@@ -130,16 +231,40 @@ export function anchorSpansFromTags(
   for (const i of tagIdx) if (!introduces(spans[i])) applyTag(spans[i], precedingSpeech(i));
   /* A speech that stood in front of a colon tag is not an earlier tag's to take. */
   const beforeColonTag = new Set(colonIdx.map(precedingSpeech));
+  /* #6493 — what a line's own tag said covers the whole line before an earlier tag reaches. */
+  shareAcrossCuts(spans);
   for (const i of tagIdx) {
     /* A narration gap is here only for Chinese: `introduces` is false elsewhere. */
     const end = spans.findIndex(
-      (x, j) => j > i && (x.kind === 'tag' || (x.kind === 'narration' && introduces(x))),
+      (x, j) => j > i && ((x.kind === 'tag' && !x.noAnchor) || (x.kind === 'narration' && introduces(x))),
     );
     const following = spans
       .slice(i + 1, end < 0 ? spans.length : end)
       .filter((x) => x.kind === 'speech');
     for (const sp of following)
       if (!beforeColonTag.has(sp)) applyTag(spans[i], sp, forward(spans[i]));
+  }
+  shareAcrossCuts(spans);
+}
+
+/* #6493 — the pieces of one turn (`sameTurn`): whatever a tag said about one of them
+   holds for all. */
+function shareAcrossCuts(spans: SpanEvidence[]): void {
+  type Piece = SpanEvidence & { pendingPronoun?: ParsedTag['pronoun'] };
+  const turns: Piece[][] = [];
+  spans.forEach((span) => {
+    if (span.kind !== 'speech') return;
+    if (span.sameTurn) turns[turns.length - 1].push(span);
+    else turns.push([span]);
+  });
+  for (const turn of turns) {
+    const named = turn.find((s) => s.speaker)?.speaker;
+    const pending = turn.find((s) => s.pendingPronoun)?.pendingPronoun;
+    for (const piece of turn) {
+      if (piece.speaker) continue;
+      if (named) piece.speaker = { ...named };
+      else if (pending) piece.pendingPronoun = pending;
+    }
   }
 }
 
@@ -217,27 +342,60 @@ export function parseChapterStructure(
 function parseDialogueSpans(text: string, base: number, openLen: number, index: NameIndex): SpanEvidence[] {
   const conv = index.conventions;
   const spans: SpanEvidence[] = [];
-  type Cut = { at: number; to: 'tag' | 'speech' };
   const cuts: Cut[] = [];
   for (const m of text.matchAll(TAG_OPEN)) cuts.push({ at: m.index! + m[1].length, to: 'tag' });
-  for (const m of text.matchAll(SPEECH_RESUME)) cuts.push({ at: m.index! + m[1].length, to: 'speech' });
+  for (const m of text.matchAll(SPEECH_RESUME)) {
+    /* #6493 — `J.-T.` is a name, not a turn resumed (es, fr). */
+    if (conv.language in INLINE_DASH_OPEN && /^\p{Lu}\.-\p{Lu}/u.test(text.slice(m.index - 1))) continue;
+    cuts.push({ at: m.index! + m[1].length, to: 'speech' });
+  }
+  /* #6493 — added last: the sort is stable, so where both start a tag at one place the
+     cut above wins and the tag goes on naming its speaker. */
+  cuts.push(...inlineTagCuts(text, conv.language));
   cuts.sort((a, b) => a.at - b.at);
 
+  const verbs = [...conv.speechVerbStems, ...conv.beatVerbStems];
+  const hasListedVerb = (tag: SpanEvidence): boolean =>
+    hasStem(text.slice(tag.start - base, tag.end - base), verbs);
   let state: 'speech' | 'tag' = 'speech';
   let segStart = openLen;
+  let inline = false;
+  /* #6493 — the speech resumed behind a tag goes on from the speech before it, where
+     the tag names nobody, only the es and fr cuts resume it, or the older verb lists do
+     not hold the tag's verb (so the line was one piece before the cuts). */
+  let resumedInline = false;
   const push = (end: number) => {
     if (end <= segStart) return;
-    spans.push({ kind: state, start: base + segStart, end: base + end });
+    const [before, tag] = [spans.at(-2), spans.at(-1)];
+    const sameTurn =
+      state === 'speech' &&
+      before?.kind === 'speech' &&
+      tag !== undefined &&
+      (tag.noAnchor || resumedInline || !hasListedVerb(tag));
+    spans.push({
+      ...(sameTurn ? { sameTurn: true as const } : {}),
+      kind: state,
+      start: base + segStart,
+      end: base + end,
+      ...(state === 'tag' && inline ? { noAnchor: true as const } : {}),
+    });
   };
   for (const cut of cuts) {
     if (cut.to === 'tag' && state === 'speech') {
       push(cut.at);
       state = 'tag';
       segStart = cut.at;
-    } else if (cut.to === 'speech' && state === 'tag') {
+      inline = cut.inline === true;
+    } else if (
+      cut.to === 'speech' &&
+      state === 'tag' &&
+      /* A dash with no word between it and the tag's start is the one that opened it. */
+      (cut.dash === undefined || /\p{L}/u.test(text.slice(segStart, cut.dash)))
+    ) {
       push(cut.at);
       state = 'speech';
       segStart = cut.at;
+      resumedInline = cut.inline === true;
     }
     /* a cut that doesn't match the current state is ignored — conservative */
   }
@@ -246,8 +404,15 @@ function parseDialogueSpans(text: string, base: number, openLen: number, index: 
   /* Validate tag spans: a "tag" with no speech/beat verb was a mis-toggle →
      downgrade: whole text reverts to a single unanchored speech span. */
   const tagSpans = spans.filter((s) => s.kind === 'tag');
-  const verbs = [...conv.speechVerbStems, ...conv.beatVerbStems];
-  if (tagSpans.some((t) => !hasStem(text.slice(t.start - base, t.end - base), verbs))) {
+  const opensWithVerb = (tag: string): boolean =>
+    conv.language in INLINE_DASH_OPEN &&
+    leadingTagVerb(tag.replace(/^(?:\s|--|[—–-])+/u, ''), conv.language) !== null;
+  if (
+    tagSpans.some((t) => {
+      const tag = text.slice(t.start - base, t.end - base);
+      return !hasStem(tag, verbs) && !opensWithVerb(tag);
+    })
+  ) {
     return [{ kind: 'speech', start: base + openLen, end: base + text.length }];
   }
 

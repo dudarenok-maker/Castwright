@@ -25,8 +25,10 @@
    retries briefly and then fails the design, so a variant is never recorded
    against a base rev that was merely unreadable. */
 
+import { readFile } from 'node:fs/promises';
 import { nanoid } from 'nanoid';
-import { qwenVoiceSidecarPath } from './paths.js';
+import { qwenVoicePtPath, qwenVoiceSidecarPath } from './paths.js';
+import { EMOTIONS } from '../handoff/schemas.js';
 import { readJson, writeJsonAtomic } from './state-io.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 
@@ -96,6 +98,83 @@ export async function stampKeyVoiceId(key: string): Promise<void> {
   const json = await readJson<Record<string, unknown>>(path);
   if (!json || typeof json.voiceId !== 'string' || json.voiceId === key) return;
   await writeJsonAtomic(path, { ...json, voiceId: key });
+}
+
+/* #6429 -- the keys a voice was copied from when its row moved, nearest first. While the
+   record stands the voice at `key` is byte for byte the one a chapter rendered under any of
+   them used; a design landing on `key` clears it. */
+export async function readCopiedFrom(key: string): Promise<string[]> {
+  const json = await readJson<Record<string, unknown>>(qwenVoiceSidecarPath(key)).catch(() => null);
+  const from = json?.copiedFrom;
+  return Array.isArray(from) ? from.filter((k): k is string => typeof k === 'string') : [];
+}
+
+/* When the copy from each of those keys was made. A record written without times has none. */
+export async function readCopiedAt(key: string): Promise<Record<string, string>> {
+  const json = await readJson<Record<string, unknown>>(qwenVoiceSidecarPath(key)).catch(() => null);
+  return (json?.copiedAt as Record<string, string> | undefined) ?? {};
+}
+
+/* The record with the marked row a group's move made this copy for, if one did. A copy made
+   for any other reason names none: the row is bound to the key it was written for, so a json
+   copied onto another key names nobody there, even when its record could not be cleared. */
+export async function readCopyRecord(key: string): Promise<{ from: string[]; groupRoot?: string }> {
+  const json = await readJson<Record<string, unknown>>(qwenVoiceSidecarPath(key)).catch(() => null);
+  const made = json?.copiedFor as { key?: unknown; row?: unknown } | undefined;
+  const root = made?.key === key ? made.row : undefined;
+  const from = await readCopiedFrom(key);
+  /* Half a move only while the voice it was copied from is still that voice. */
+  const open = typeof root === 'string' && (await stillSameVoice(from[0], key, json?.rev));
+  return { from, ...(open ? { groupRoot: root as string } : {}) };
+}
+
+/* Does `source` still hold everything on `key`, the copy made from it? Its `rev` must be the
+   copy's, and its base file and every mood file the same bytes, so finishing a move onto the
+   copy can never destroy the last one of a voice. Equal `rev`s are not enough: a base can land
+   without its json, and a mood changes no `rev`. A file that cannot be read, a source with no
+   base file, or a mood only one side has answers no: the row on the copy keeps a voice of its
+   own. */
+async function stillSameVoice(source: string | undefined, key: string, rev: unknown): Promise<boolean> {
+  if (!source) return false;
+  try {
+    const json = await readJson<Record<string, unknown>>(qwenVoiceSidecarPath(source));
+    if (json?.rev !== rev) return false;
+    const mood = (k: string, e: string) =>
+      readFile(qwenVoicePtPath(`${k}__${e}`)).catch((x) => (x?.code === 'ENOENT' ? Buffer.alloc(0) : Promise.reject(x)));
+    for (const e of EMOTIONS) if (!(await mood(source, e)).equals(await mood(key, e))) return false;
+    const [was, copy] = await Promise.all([readFile(qwenVoicePtPath(source)), readFile(qwenVoicePtPath(key))]);
+    return was.equals(copy);
+  } catch {
+    return false;
+  }
+}
+
+export async function recordCopiedFrom(key: string, sourceKey: string, groupRoot?: string): Promise<void> {
+  const copiedFrom = [sourceKey, ...(await readCopiedFrom(sourceKey))];
+  const copiedAt = { ...(await readCopiedAt(sourceKey)), [sourceKey]: new Date().toISOString() };
+  const path = qwenVoiceSidecarPath(key);
+  const json = await readJson<Record<string, unknown>>(path);
+  const copiedFor = groupRoot ? { key, row: groupRoot } : undefined;
+  await writeJsonAtomic(path, { ...(json ?? {}), copiedFrom, copiedAt, copiedFor });
+}
+
+/* A group's move finished: the copy is no longer half of anything. Where it came from stays. */
+export async function clearCopiedFor(key: string): Promise<void> {
+  const path = qwenVoiceSidecarPath(key);
+  const json = await readJson<Record<string, unknown>>(path);
+  if (json?.copiedFor === undefined) return;
+  delete json.copiedFor;
+  await writeJsonAtomic(path, json);
+}
+
+export async function clearCopiedFrom(key: string): Promise<void> {
+  const path = qwenVoiceSidecarPath(key);
+  const json = await readJson<Record<string, unknown>>(path);
+  if (json?.copiedFrom === undefined) return;
+  delete json.copiedFrom;
+  delete json.copiedAt;
+  delete json.copiedFor;
+  await writeJsonAtomic(path, json);
 }
 
 interface VariantRow {

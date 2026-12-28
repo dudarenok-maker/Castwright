@@ -18,9 +18,12 @@
    left genuine, so a wiring regression — not just a probe-shape regression —
    is what's under test. */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { PackageFault } from '../tts/models-status.js';
 
 const computeModelsStatus = vi.fn();
@@ -33,6 +36,7 @@ const getResolvedGeminiApiKey = vi.fn();
 const getResolvedSetupCompletedAt = vi.fn();
 const getResolvedOllamaModel = vi.fn();
 const writeSetupCompletedAt = vi.fn();
+const whisperGpuLibrary = vi.fn();
 
 vi.mock('./models-status.js', () => ({ computeModelsStatus: (root: string) => computeModelsStatus(root) }));
 vi.mock('../tts/venv-core-package.js', () => ({
@@ -41,6 +45,10 @@ vi.mock('../tts/venv-core-package.js', () => ({
 vi.mock('../tts/sidecar-supervisor.js', () => ({ getActiveSupervisor: () => getActiveSupervisor() }));
 vi.mock('../diagnostics/ffmpeg.js', () => ({ probeFfmpeg: () => probeFfmpeg() }));
 vi.mock('./ollama-health.js', () => ({ probeOllamaHealth: () => probeOllamaHealth() }));
+vi.mock('../tts/whisper-gpu-library.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../tts/whisper-gpu-library.js')>();
+  return { ...actual, whisperGpuLibrary: () => whisperGpuLibrary() };
+});
 vi.mock('../workspace/user-settings.js', () => ({
   getResolvedAnalysisEngine: () => getResolvedAnalysisEngine(),
   getResolvedGeminiApiKey: () => getResolvedGeminiApiKey(),
@@ -111,6 +119,7 @@ beforeEach(() => {
   getResolvedGeminiApiKey.mockReturnValue(null);
   getResolvedSetupCompletedAt.mockReturnValue(null);
   getResolvedOllamaModel.mockReturnValue('qwen3.5:4b');
+  whisperGpuLibrary.mockReturnValue('not-needed');
 });
 
 describe('GET /api/setup/readiness — orchestration wiring', () => {
@@ -373,5 +382,66 @@ describe('GET /api/setup/readiness — orchestration wiring', () => {
     await request(makeApp()).get('/api/setup/readiness');
 
     expect(computeModelsStatus).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* #6319 — how the speech check is set, and what the machine has for it. */
+describe('GET /api/setup/readiness — speechCheck', () => {
+  const LIBRARIES = ['not-needed', 'present', 'missing', 'unsupported'] as const;
+  const MODES = [
+    { mode: 'off', enabled: 'false', device: 'cuda' },
+    { mode: 'cpu', enabled: 'true', device: 'cpu' },
+    { mode: 'gpu', enabled: 'true', device: 'cuda:1' },
+  ] as const;
+
+  let venvDir: string;
+  beforeEach(() => {
+    venvDir = mkdtempSync(join(tmpdir(), 'readiness-speech-'));
+    vi.stubEnv('SIDECAR_VENV_DIR', venvDir);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(venvDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  describe.each(MODES)('mode $mode', ({ mode: set, enabled, device }) => {
+    it.each(LIBRARIES)('reports the library as %s', async (library) => {
+      /* No build for this processor: Whisper runs on the CPU whatever is set. */
+      const mode = set === 'gpu' && library === 'unsupported' ? 'cpu' : set;
+      vi.stubEnv('SEG_ASR_ENABLED', enabled);
+      vi.stubEnv('ASR_DEVICE', device);
+      whisperGpuLibrary.mockReturnValue(library);
+      const res = await request(makeApp()).get('/api/setup/readiness');
+      expect(res.body.speechCheck).toEqual({ mode, library });
+    });
+  });
+
+  /* A runtime without a stamp was built by hand and may have its own CUDA 12
+     libraries, so the setting is all there is to say about it. */
+  it.each([
+    ['cpu', 'cpu'],
+    ['amd', 'cpu'],
+    ['apple', 'cpu'],
+    ['nvidia', 'gpu'],
+    [null, 'gpu'],
+  ] as const)('the card chosen on a runtime stamped %s reads mode %s', async (profile, mode) => {
+    if (profile) writeFileSync(join(venvDir, '.venv-stamp.json'), JSON.stringify({ profile }));
+    vi.stubEnv('SEG_ASR_ENABLED', 'true');
+    vi.stubEnv('ASR_DEVICE', 'cuda');
+    whisperGpuLibrary.mockReturnValue('not-needed');
+    const res = await request(makeApp()).get('/api/setup/readiness');
+    expect(res.body.speechCheck).toEqual({ mode, library: 'not-needed' });
+  });
+
+  it('a missing library does not change ready', async () => {
+    vi.stubEnv('SEG_ASR_ENABLED', 'true');
+    vi.stubEnv('ASR_DEVICE', 'cuda');
+    whisperGpuLibrary.mockReturnValue('present');
+    const withLibrary = await request(makeApp()).get('/api/setup/readiness');
+    whisperGpuLibrary.mockReturnValue('missing');
+    const without = await request(makeApp()).get('/api/setup/readiness');
+    expect(withLibrary.body.ready).toBe(true);
+    expect(without.body.ready).toBe(true);
+    expect(without.body.speechCheck.library).toBe('missing');
   });
 });

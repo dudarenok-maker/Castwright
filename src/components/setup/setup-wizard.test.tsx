@@ -71,6 +71,7 @@ const READINESS: SetupReadiness = {
     analyzer: { status: 'fail', cause: 'no-gemini-key', message: 'Analyzer not configured', remediation: 'Set up Gemini or Ollama' },
   },
   info: { gpu: 'CPU — no GPU detected', vramTotalMb: null },
+  speechCheck: { mode: 'off', library: 'not-needed' },
 };
 
 const READY_READINESS: SetupReadiness = {
@@ -83,6 +84,7 @@ const READY_READINESS: SetupReadiness = {
     analyzer: { status: 'pass', cause: 'pass', message: '', remediation: '' },
   },
   info: { gpu: 'cuda · 0.0 / 8.4 GB reserved', vramTotalMb: null },
+  speechCheck: { mode: 'off', library: 'not-needed' },
 };
 
 const STEP_TESTIDS = [
@@ -448,6 +450,47 @@ describe('SetupWizard', () => {
     const voiceRow = screen.getByTestId('setup-summary-row-voice');
     expect(voiceRow).not.toHaveAttribute('data-status', 'attention');
     expect(voiceRow).toHaveAttribute('data-status', 'ok');
+  });
+});
+
+describe('SetupWizard — Speech check summary row (#6319)', () => {
+  const renderSummary = (speechCheck: SetupReadiness['speechCheck']) =>
+    render(
+      <SetupWizard
+        readiness={{ ...READY_READINESS, speechCheck }}
+        mode="checklist"
+        onRefetch={() => {}}
+        onFinish={() => {}}
+      />,
+    );
+
+  it.each([
+    ['off', 'missing', 'Off (optional)', 'ok'],
+    ['off', 'present', 'Off (optional)', 'ok'],
+    ['cpu', 'missing', 'On the CPU', 'ok'],
+    ['gpu', 'present', 'On the graphics card', 'ok'],
+    /* A hand-built runtime: the server reports `cpu` where the card is ruled out. */
+    ['gpu', 'not-needed', 'On the graphics card', 'ok'],
+    ['gpu', 'missing', 'Needs a download', 'warn'],
+  ] as const)('mode %s with library %s reads "%s" (%s)', (mode, library, detail, status) => {
+    renderSummary({ mode, library });
+    const row = screen.getByTestId('setup-summary-row-speechCheck');
+    expect(row).toHaveTextContent('Speech check');
+    expect(row).toHaveTextContent(detail);
+    expect(row).toHaveAttribute('data-status', status);
+  });
+
+  it('a missing library keeps setup complete', () => {
+    renderSummary({ mode: 'gpu', library: 'missing' });
+    expect(screen.getByRole('button', { name: /continue to my library/i })).toBeInTheDocument();
+    expect(screen.queryByText(/need.*attention/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Speech check: needs a download')).toBeInTheDocument();
+  });
+
+  it('the row opens the Voice step', () => {
+    renderSummary({ mode: 'gpu', library: 'missing' });
+    fireEvent.click(screen.getByTestId('setup-summary-row-speechCheck'));
+    expect(screen.getByTestId('step-voice-stub')).toBeInTheDocument();
   });
 });
 

@@ -13,7 +13,8 @@ venv_python="$venv_dir/bin/python"
 if [ ! -x "$venv_python" ]; then
   echo "Local TTS sidecar venv not found at $venv_python." >&2
   echo "Run the one-time setup first (see server/tts-sidecar/README.md):" >&2
-  echo "  cd server/tts-sidecar && python3.12 -m venv .venv && ./.venv/bin/python -m pip install -r requirements.txt" >&2
+  echo "  cd server/tts-sidecar && python3.12 -m venv .venv && ./.venv/bin/python -m pip install -r requirements/manual.txt" >&2
+  echo "Without an NVIDIA card, use requirements/cpu.txt instead." >&2
   exit 1
 fi
 

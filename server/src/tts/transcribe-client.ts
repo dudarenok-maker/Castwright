@@ -66,18 +66,16 @@ const TRANSCRIBE_DISPATCHER = new Agent({
     Configuration is actually seen — the two used to diverge whenever the
     knob was set from the UI rather than `.env` (#2178).
 
-    This is correct because `WhisperEngine` has no self-demotion: unlike
-    `SpeakerEngine` (which falls back cuda -> cpu on a load failure), a CUDA
-    load failure in `_ensure_loaded` (main.py) propagates as an exception
-    rather than degrading, so there is no live sidecar state this function
-    could disagree with — configuration IS the truth for ASR device
-    placement. If ASR ever gains self-demotion, this must switch to reading
-    `/health`'s `asr_device` instead (which already reports the real,
-    possibly-demoted device, `main.py`'s `_ensure_loaded`).
+    This is the requested device, not necessarily the real one: `WhisperEngine`
+    (main.py) runs on the CPU when it cannot use the card (#6319), and
+    `/health`'s `asr_device` reports that. It can stay configuration-based
+    here because its only effect for such a CPU transcription is to wrap it in
+    the capacity retry, which is never used: the sidecar asks for no admission
+    on the CPU, so it never answers `noCapacity`.
 
-    The only window where the server's resolved value and the sidecar's
-    actual device can genuinely disagree is between an override being saved
-    and the sidecar restarting to pick it up (`qa.asr.device` is
+    The requested value itself can also disagree with the sidecar's between
+    an override being saved and the sidecar restarting to pick it up
+    (`qa.asr.device` is
     `apply: 'restart-sidecar'`, and the resolved value is injected into the
     child's env at every spawn via `buildSidecarEnv`) — out of scope here. */
 export function asrRunsOnGpu(): boolean {

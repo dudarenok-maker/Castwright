@@ -18,6 +18,9 @@ import { librarySlice } from '../store/library-slice';
 import { chaptersSlice } from '../store/chapters-slice';
 import { accountSlice } from '../store/account-slice';
 import { configSlice } from '../store/config-slice';
+import { castSlice } from '../store/cast-slice';
+import { loadedBookSlice } from '../store/loaded-book-slice';
+import { loadedPair } from '../store/loaded-book-slice.test-helpers';
 import { haltActiveGeneration } from '../store/queue-thunks';
 import { seedSameCardPersona } from '../test/seed-same-card-persona';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
@@ -75,7 +78,10 @@ function renderModal(overrides?: {
       chapters: chaptersSlice.reducer,
       account: accountSlice.reducer,
       config: configSlice.reducer,
+      cast: castSlice.reducer,
+      loadedBook: loadedBookSlice.reducer,
     },
+    preloadedState: { loadedBook: loadedPair({ bookId: 'b1' }) },
   });
   seedSameCardPersona(store, { streaming: overrides?.streaming ?? false });
   render(
@@ -94,7 +100,7 @@ function renderModal(overrides?: {
     />
     </Provider>,
   );
-  return { onApprove, onClose };
+  return { onApprove, onClose, store };
 }
 
 /* A Qwen current voice whose id lives in `ttsVoice.name` only (the reused /
@@ -119,6 +125,23 @@ beforeEach(() => {
 });
 
 describe('VoiceCompareModal', () => {
+  it('Keep takes the voices of the rows it moved from the answer (#6429)', async () => {
+    const moved = { id: 'sparrow', voiceUuid: 'copy', overrideTtsVoices: { qwen: { name: 'qwen-copy' } } };
+    api.promoteQwenVoice.mockResolvedValueOnce({
+      voiceId: 'qwen-x',
+      url: '/audio/promoted.mp3',
+      castVoices: [moved],
+    } as never);
+    const { store } = renderModal();
+    store.dispatch(
+      castSlice.actions.setCharacters([
+        { id: 'sparrow', name: 'Sparrow', voiceUuid: 'shared', overrideTtsVoices: { qwen: { name: 'qwen-shared' } } } as never,
+      ]),
+    );
+    fireEvent.click(screen.getByTestId('voice-compare-approve'));
+    await waitFor(() => expect(store.getState().cast.characters[0]).toMatchObject(moved));
+  });
+
   it('Approve promotes the preview and hands the real voiceId + persona to onApprove', async () => {
     const { onApprove } = renderModal();
     fireEvent.click(screen.getByTestId('voice-compare-approve'));
