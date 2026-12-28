@@ -5,36 +5,15 @@
    Account → Application updates. */
 
 import { SectionLabel, MixedHeading } from '../components/primitives';
+import { ReleaseNoteText } from '../components/release-note-text';
 import { useAppInfo } from '../lib/use-app-info';
-import { parseReleaseNotes, parseBulletText, type BulletPart } from '../lib/release-notes';
+import { parseReleaseNotes } from '../lib/release-notes';
 import { buildInfo } from '../lib/build-info';
-
-/* A bullet may carry a leading **bold** lead-in (the headline) and
-   [words](address) links. Render both without pulling in a markdown dependency. */
-function renderParts(parts: BulletPart[]) {
-  return parts.map((p, i) =>
-    p.href ? (
-      <a key={i} href={p.href} target="_blank" rel="noreferrer" className="text-magenta underline">
-        {p.text}
-      </a>
-    ) : (
-      p.text
-    ),
-  );
-}
 
 function Bullet({ text }: { text: string }) {
   return (
     <li className="text-ink/75 leading-relaxed break-words">
-      {parseBulletText(text).map((run, i) =>
-        run.bold ? (
-          <strong key={i} className="text-ink font-semibold">
-            {renderParts(run.parts)}
-          </strong>
-        ) : (
-          <span key={i}>{renderParts(run.parts)}</span>
-        ),
-      )}
+      <ReleaseNoteText text={text} />
     </li>
   );
 }

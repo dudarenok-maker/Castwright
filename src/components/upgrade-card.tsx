@@ -19,6 +19,7 @@ import {
 import { notificationsActions } from '../store/notifications-slice';
 import { useAppInfo } from '../lib/use-app-info';
 import { api } from '../lib/api';
+import { ReleaseNoteText } from './release-note-text';
 import type { UpdateStatus } from '../lib/types';
 
 const UPDATE_GUIDE_URL = 'https://github.com/dudarenok-maker/Castwright/blob/main/INSTALL.md#updating';
@@ -213,8 +214,8 @@ function UpgradeConfirm({
         <p className="mt-1 text-xs text-ink/60">Python dependencies changed — the venv will reinstall.</p>
       )}
       {releaseNotes.trim() && (
-        <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap text-xs text-ink/70">
-          {releaseNotes.trim()}
+        <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs text-ink/70">
+          <ReleaseNoteText text={releaseNotes.trim()} />
         </pre>
       )}
       <p className="mt-2 text-xs text-ink/60">
