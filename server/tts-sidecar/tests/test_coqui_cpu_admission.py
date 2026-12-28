@@ -40,6 +40,8 @@ FULL_MAC = [_mps(900), _cpu()]
 @pytest.fixture(autouse=True)
 def _no_coqui_pin(monkeypatch):
     monkeypatch.delenv("COQUI_DEVICE", raising=False)
+    # The real count would read this computer's cards.
+    monkeypatch.setattr(main, "_cuda_device_count", lambda: 0)
 
 
 def _controller(devices: list[dict], resident: Optional[str] = None) -> main.PlacementController:
@@ -288,3 +290,27 @@ def test_the_health_prediction_agrees_with_admission(value, torch, devices, expe
     predicted = main._compute_device_predictions(torch, None)["coqui"]
     assert predicted == expected
     assert main._normalize_device_family(_decide("reservation", devices)["device"]) == expected
+
+
+# --- a graphics card the probe could not read -------------------------------
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_an_unreadable_graphics_card_is_not_no_graphics(path, monkeypatch):
+    """probe_capacity omits a card whose memory query raised."""
+    monkeypatch.setattr(main, "_cuda_device_count", lambda: 1)
+    assert "noCapacity" in _decide(path, NO_GPU)
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_coqui_device_cpu_still_wins_with_an_unreadable_card(path, monkeypatch):
+    monkeypatch.setattr(main, "_cuda_device_count", lambda: 1)
+    monkeypatch.setenv("COQUI_DEVICE", "cpu")
+    assert _decide(path, NO_GPU) == {"device": "cpu"}
+
+
+def test_an_unresolved_uuid_pin_is_not_predicted_as_cpu(monkeypatch):
+    """Admission refuses it, so the Model Manager must not promise a slow run."""
+    monkeypatch.setenv("COQUI_DEVICE", "cuda-uuid:00000000-0000-0000-0000-000000000000")
+    monkeypatch.setitem(main.ENGINES, "coqui", main.CoquiEngine())
+    assert main._compute_device_predictions(_Torch(), None)["coqui"] is None

@@ -1454,7 +1454,7 @@ Coqui is now allowed on the processor, and uses the Mac's graphics by default wi
 
 - **Default settings.** Install Coqui and generate several lines. The log shows the device (`mps`), and the audio is the right words in the right voice, not garbled. Record the time per line.
 - **`COQUI_DEVICE=cpu`.** Set it in `server/.env`, restart and generate the same lines. The log shows `cpu`, the audio is right, and the Model Manager's Coqui card says it is slow. Record the time per line.
-- **A second line with the model loaded.** Under the default, a later line is not refused for lack of room. Record the Mac's memory size.
+- **A second line with the model loaded.** Under the default, a later line is not refused for lack of room, with Coqui and then with Qwen. Record the Mac's memory size.
 
 **Proven so far:** Nothing on macOS. `server/tts-sidecar/tests/test_coqui_cpu_admission.py` proves the admission rules with a fake probe.
 

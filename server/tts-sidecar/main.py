@@ -4636,7 +4636,8 @@ def _coqui_runs_on_cpu(engine_id: str, devices: list[dict], constraint: Optional
     """#6605 — True when admission must place `engine_id` on the processor.
     Coqui only: `COQUI_DEVICE=cpu` always, and with `COQUI_DEVICE` unset or
     `auto` when the probe lists no graphics device and nothing (residency or a
-    pin) names a card. A full card is not "no graphics device"."""
+    pin) names a card. A full card is not "no graphics device", and neither is
+    a card `probe_capacity` omitted because its memory query raised."""
     if engine_id != "coqui":
         return False
     # The raw value, not `_read_device_env`: an unresolvable `cuda-uuid:` pin
@@ -4644,7 +4645,12 @@ def _coqui_runs_on_cpu(engine_id: str, devices: list[dict], constraint: Optional
     family, _ = _parse_device(os.environ.get("COQUI_DEVICE"))
     if family == "cpu":
         return True
-    return family == "auto" and constraint is None and all(d["kind"] == "cpu" for d in devices)
+    return (
+        family == "auto"
+        and constraint is None
+        and all(d["kind"] == "cpu" for d in devices)
+        and _cuda_device_count() == 0
+    )
 
 
 # An X-Device-Hint value is a device KEY ("cuda:1", "cuda-uuid:<36-char
@@ -7115,6 +7121,16 @@ _QWEN_DESIGN_WEIGHTS_MB = 3400
 # design's peak includes it, so its fit check credits it beside VoiceDesign (or,
 # with VoiceDesign cold, alone). A mint's peak co-loads it too (#4237).
 _QWEN_BASE_WEIGHTS_MB = 1200
+# #6605 - XTTS v2 resident on Apple's GPU (its checkpoint is about this size).
+_COQUI_WEIGHTS_MB = 1800
+
+
+def _own_qwen_card(qwen: Any) -> Optional[str]:
+    """The card a resident Qwen's weights are credited on: "mps:0" on Apple's
+    GPU (#6605), which `_qwen_resident_device_key` does not report."""
+    if isinstance(qwen, QwenEngine) and _parse_device(qwen._device)[0] == "mps":
+        return "mps:0"
+    return _qwen_resident_device_key(qwen)
 
 
 def _own_resident_qwen_card(engine: str, model: Optional[str]) -> Optional[tuple[str, int]]:
@@ -7125,7 +7141,7 @@ def _own_resident_qwen_card(engine: str, model: Optional[str]) -> Optional[tuple
     qwen = ENGINES.get("qwen")
     if not isinstance(qwen, QwenEngine) or qwen._base17 is None:
         return None
-    card = _qwen_resident_device_key(qwen)
+    card = _own_qwen_card(qwen)
     if card is None:
         return None
     return (card, getattr(qwen, "_base17_weights_mb", 0) or _QWEN_BASE17_WEIGHTS_MB)
@@ -7147,7 +7163,7 @@ def _own_resident_design(engine: str, model: Optional[str]) -> tuple[Optional[st
     has06 = getattr(qwen, "_base", None) is not None
     if not has_design and not has06:
         return (None, 0, None)
-    card = _qwen_resident_device_key(qwen)
+    card = _own_qwen_card(qwen)
     if card is None:
         return (None, 0, None)
     weights = 0
@@ -7174,7 +7190,7 @@ def _own_resident_mint(engine: str, model: Optional[str]) -> tuple[Optional[str]
     has06 = getattr(qwen, "_base", None) is not None
     if not has17 and not has06:
         return (None, 0, None)
-    card = _qwen_resident_device_key(qwen)
+    card = _own_qwen_card(qwen)
     if card is None:
         return (None, 0, None)
     weights = 0
@@ -7188,7 +7204,20 @@ def _own_resident_mint(engine: str, model: Optional[str]) -> tuple[Optional[str]
 def _own_resident_tier(
     engine: str, model: Optional[str], cfg: Optional[dict]
 ) -> tuple[Optional[str], int, Optional[str]]:
-    """PlacementController.own_resident_tier: `("qwen.base17", weights_mb, card)`
+    """PlacementController.own_resident_tier: `_own_resident_weights`, with the
+    credit limited on Apple's GPU."""
+    protect, weights, card = _own_resident_weights(engine, model, cfg)
+    if card == "mps:0":
+        # #6605 — weights measured there can exceed the booked peak, which would
+        # leave no working memory to check.
+        weights = min(weights, _QWEN_BASE17_WEIGHTS_MB + _QWEN_BASE_WEIGHTS_MB)
+    return (protect, weights, card)
+
+
+def _own_resident_weights(
+    engine: str, model: Optional[str], cfg: Optional[dict]
+) -> tuple[Optional[str], int, Optional[str]]:
+    """`("qwen.base17", weights_mb, card)`
     for a 1.7b Qwen synth while the 1.7B-Base is resident, else `(None, 0, None)`.
     A mint (`op == "mint"`, #4102/#4237) is `_own_resident_mint`: the same, with
     the resident 0.6B added to the weights, and a 0.6B-only state credited with
@@ -7200,10 +7229,24 @@ def _own_resident_tier(
     `qwen.design` the same way, and credits a resident 0.6B with VoiceDesign cold
     too, protect None (`_own_resident_design`).
     A resident GPU ASR or SPK (ECAPA) model (#4102) is protected on its card
-    with NO credit (`("asr"|"spk", 0, card)`); the warm booking covers it."""
+    with NO credit (`("asr"|"spk", 0, card)`); the warm booking covers it.
+    On Apple's GPU (#6605) a loaded Coqui, and a loaded 0.6B for a request that
+    is not 1.7b, are credited too, protect None: free memory there already
+    excludes them, and no ladder step frees anything on mps."""
     if engine in ("asr", "spk"):
         card = _is_resident(engine)
         return (engine, 0, card) if card is not None else (None, 0, None)
+    if engine == "coqui":
+        coqui = ENGINES.get("coqui")
+        loaded = _engine_actual_card(coqui) if coqui is not None else None
+        if loaded is not None and loaded["family"] == "mps":
+            return (None, _COQUI_WEIGHTS_MB, "mps:0")
+        return (None, 0, None)
+    if engine == "qwen" and "1.7b" not in (model or "").lower():
+        qwen = ENGINES.get("qwen")
+        if getattr(qwen, "_base", None) is not None and _own_qwen_card(qwen) == "mps:0":
+            return (None, _QWEN_BASE_WEIGHTS_MB, "mps:0")
+        return (None, 0, None)
     if (cfg or {}).get("op") == "design":
         return _own_resident_design(engine, model)
     if (cfg or {}).get("op") == "mint":
@@ -12984,6 +13027,10 @@ def _compute_device_predictions(
             out["coqui"] = _normalize_device_family(
                 coqui._resolve_runtime_options(torch_module)["device"], torch_module
             )
+            # #6605 — an unresolved uuid pin reads as "auto" here, but admission
+            # refuses it rather than using the processor: predict nothing.
+            if out["coqui"] == "cpu" and _parse_device(os.environ.get("COQUI_DEVICE"))[0] == "cuda":
+                out["coqui"] = None
     return out
 
 

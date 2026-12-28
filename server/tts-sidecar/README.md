@@ -523,8 +523,10 @@ $resp.Headers['X-Sample-Rate']
   `auto` picks `cuda`, then `mps` (Apple Silicon), then `cpu`. With capacity
   admission on (the default), Coqui is admitted on the processor when the
   computer has no graphics device and no card is pinned, and always when this is
-  `cpu`, Macs included. A full card, a Mac short of memory, or a pin to a card
-  that is missing still answers `noCapacity`. Unless this is `cpu` or names a
+  `cpu`, Macs included. A full card, a card that is present but cannot report its
+  memory, a Mac short of memory, or a pin to a card that is missing still answers
+  `noCapacity`. A model already loaded on Apple Silicon asks only for its working
+  memory. Unless this is `cpu` or names a
   card, the sidecar sets `PYTORCH_ENABLE_MPS_FALLBACK=1`, so an operation Metal
   lacks runs on the processor. Coqui has not been tested on a Mac.
 - `COQUI_HALF` (default: on when device=cuda, forced off on cpu) — fp16
@@ -534,7 +536,7 @@ $resp.Headers['X-Sample-Rate']
   enables DeepSpeed-inference for the XTTS GPT autoregressive decoder.
   Roughly doubles GPU throughput. Best-effort: if deepspeed isn't installed
   the sidecar logs a warning and continues in vanilla mode.
-- `PRELOAD_COQUI` (default `1`) — load XTTS at startup so the first
+- `PRELOAD_COQUI` (default `0`) — load XTTS at startup so the first
   /synthesize doesn't pay the 30–60s model-load cost on top of the synth.
   Set `0` for lazy load during protocol iteration.
 - `KOKORO_MODEL_PATH` (default `voices/kokoro/kokoro-v1.0.onnx`) —
