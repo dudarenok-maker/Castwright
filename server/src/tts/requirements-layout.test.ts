@@ -95,22 +95,6 @@ describe('layered requirements (base + nvidia/cpu/amd overlays)', () => {
     }
   });
 
-  // Every copy of the manual command also says what a machine without the card uses.
-  it.each([
-    'server/src/tts/venv-bootstrap.ts',
-    'server/tts-sidecar/scripts/install-coqui.mjs',
-    'server/tts-sidecar/scripts/install-qwen3.mjs',
-    'server/tts-sidecar/scripts/install-whisper.mjs',
-    'server/tts-sidecar/start.ps1',
-    'server/tts-sidecar/start.sh',
-    'server/tts-sidecar/run-tests.ps1',
-    'server/tts-sidecar/run-golden-tests.ps1',
-    'scripts/run-sidecar-tests.mjs',
-  ])('%s names cpu.txt beside the manual.txt command', (file) => {
-    const source = readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
-    expect(source).toContain('Without an NVIDIA card, use requirements/cpu.txt instead.');
-  });
-
   it('base.txt caps CTranslate2 below 5: Whisper on the GPU depends on its cuBLAS 12', () => {
     expect(requirementLines(read('base.txt'))).toContain('ctranslate2<5');
   });

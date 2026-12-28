@@ -47,6 +47,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeSanitizedConstraintsFile } from './pip-constraints.mjs';
+import { venvMissingHint } from './venv-hint.mjs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -340,14 +341,7 @@ function main() {
   const python = findVenvPython();
   if (!python) {
     step(`FAIL: sidecar venv not bootstrapped at ${venvDir()}.`);
-    step('      Create it first, then re-run:');
-    step('        python -m venv .venv');
-    step(
-      process.platform === 'win32'
-        ? '        .venv\\Scripts\\pip install -r requirements\\manual.txt'
-        : '        .venv/bin/pip install -r requirements/manual.txt',
-    );
-    step('      Without an NVIDIA card, use requirements/cpu.txt instead.');
+    for (const line of venvMissingHint()) step(`      ${line}`);
     process.exit(1);
   }
   step(`Using venv python: ${python}`);
