@@ -918,7 +918,7 @@ interface AnalyzerGroup { key: string; manuscriptId: string; model: string; book
 function groupByManuscriptModel(records: AnalyzerEvalRecord[]): AnalyzerGroup[] {
   const map = new Map<string, AnalyzerGroup>();
   for (const r of records) {
-    const key = `${r.manuscriptId} ${r.model}`;
+    const key = `${r.manuscriptId} ${r.model}`;
     let g = map.get(key);
     if (!g) { g = { key, manuscriptId: r.manuscriptId, model: r.model, bookTitle: r.bookTitle, rows: [], avgTokS: null }; map.set(key, g); }
     g.rows.push(r);

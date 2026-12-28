@@ -174,6 +174,26 @@ full commit history):
    span and a tag/beat span, the engine cannot un-lump it (retagging the whole entry to the
    speaker would voice the tag words too) — it keeps the model's id, flags it, and stamps
    `LUMPED_FLAG` (0.65). See `decideSentence`'s `as.lumped` branch (`cross-examine.ts:239-244`).
+6. **In Chinese a tag that ends in a colon introduces the speech after it (#6491).** Chinese
+   names the speaker first (`X道：“…”`). For a language that sets `colonAddresseeMarkers` (only
+   Chinese), `anchorSpansFromTags` does this with such a tag:
+   - it names the speaker of the following speech, from its last clause only (`、` does not end a
+     clause); a name behind a marker (`A对B道：`, `A对着B道：`, `A告诉B：`) is the person
+     addressed, as is a list behind the marker (`A对B、C道：`, joined by `、`, `和`, `与`, `跟` or
+     `及`), and a clause that names nobody leaves the speech to the model;
+   - it does not anchor the speech before it, unless that speech ends in a comma and stands
+     behind no colon of its own. It then reads its first clause (`“走吧，”王明说道，李华答道：“好。”`
+     gives the first speech to 王明; in `王明说道：“好，”李华答道：“是。”` the first stays 王明's);
+   - an earlier tag's continuation does not take the speech that stood before it, and ends at
+     any gap that ends in a colon, with a listed speech verb or without (`李华：“好。”`).
+
+   Every other language anchors as before #6491, colon or not. Not covered: a colon tag alone at
+   the end of a paragraph with the speech in the next one anchors nothing (anchoring is per
+   paragraph); only the listed addressee words are recognised (`叫`, `吩咐` are not); a tag
+   without a colon still takes a speech ending in a comma from the colon tag in front of it
+   (`王明说道：“走吧，”李华叫来小二。` gives it to 李华, as before #6491); a list of addressed people with a name outside the roster or a pronoun in it
+   still gives a later name of the list; a title that ends in a marker character hides the
+   speaker (`顾问李华说道：`). The colon test is `endsInColon`, shared with the tag-clause guard (#2427).
 
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 

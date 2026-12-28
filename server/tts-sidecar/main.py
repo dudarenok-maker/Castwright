@@ -1342,7 +1342,7 @@ def _qwen_cap_hits(audio_ms_per_item: list[float], max_new_tokens: int) -> list[
 # collapse cases above (Finnish/English) DO render at a roughly plausible
 # duration — measured, not hedged. A healthy two-word Russian line probed on
 # this same box ran ~200 ms/speakable char (2.411 s for
-# `C:\fixtures\fs38\_EARCHECK\garble-cause\5-STOCK-two-words-only.mp3`),
+# `C:\Claude\Projects\castwright-listening-checks\register-A1-B03-and-E06__fs-38-voice-cloning__clone-sounds-like-person\garble-cause\5-STOCK-two-words-only.mp3`),
 # roughly 10x this floor's 20 ms/char, and the reported collapses were
 # themselves fluent, multi-word utterances — nothing that intelligible
 # renders in under a quarter-second, so neither would ever have tripped a
