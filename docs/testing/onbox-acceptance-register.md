@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 40 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 39 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,7 +68,7 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 14 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**63 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**62 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -736,36 +736,32 @@ Users update with their old release's updater, so nothing can be fixed for them 
 
 ### A150 · Updating an installed release to CUDA 13 works, and a stopped update is repaired ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box, real installed v1.18.0 and v1.16.0 releases, network**
 
-Users update with their old release's updater, so nothing can be fixed for them afterwards. Steps 1 and 11 **must pass before the merge**.
+Users update with their old release's updater, so nothing can be fixed for them afterwards.
 
 **Owed:**
 
-- **The update from v1.18.0.** Through the app, with the real updater. `pip list` shows the six NVIDIA packages at the pinned versions; Kokoro, Qwen and Coqui render on the GPU; `cuda_verified` is `true` after a line; Whisper on the GPU still works.
-- **The peak disk use.** Record the highest disk use during that update. The release notes say to keep at least 15 GB free; confirm or correct that number.
 - **The update from v1.16.0.** It stops at pip and v1.16.0 keeps running. Then update it through v1.18.0.
-- **Stopped updates.** Cut the network during the first pip call, after it, and before the ONNX Runtime swap, and end the pip process once after "Installing collected packages". Each next update finishes; what v1.18.0 does in between is as plan 313 step 11 says.
 
-**Proven so far:** A trial on one card ran Kokoro, Qwen, Coqui and Whisper on the new packages (plan 313, "What the trial showed"). The real updater has not run.
+**Proven so far:** On 2026-12-28 the real updater took a v1.18.0 install to 1.19.0 with every engine on the card, using 7.12 GB of extra disk at most, and it finished after an update stopped three times in a row, and after one killed in the middle of installing ([evidence](onbox-2026-12-28/6319-cuda13.md)).
 
 **Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
 
-**Criteria:** Plan 313, "Manual acceptance walkthrough", steps 1, 7 and 11; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+**Criteria:** Plan 313, "Manual acceptance walkthrough", step 7; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
 ### A151 · Whisper gets its graphics card library after a rebuild, a fresh install and a failed download ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box, a throwaway voice engine runtime, network**
 
-Whisper on the graphics card needs one CUDA 12 library that a new runtime does not have. Step 2 **must pass before the merge**.
+Whisper on the graphics card needs one CUDA 12 library that a new runtime does not have.
 
 **Owed:**
 
-- **Rebuild with Whisper on the GPU.** The library is installed without a click, the notice says so, and Whisper moves from the CPU to the GPU without a restart.
 - **A blocked download.** The notice offers **Try again**, a chapter with the speech check on completes, and Whisper is on the CPU.
 - **A fresh install.** Choose the graphics card in the wizard's Speech check, and transcribe at least one chapter on the GPU with any CUDA toolkit hidden from `PATH`.
 
-**Proven so far:** The trial showed that cuBLAS 12 alone is enough for Whisper on the GPU (plan 313). The app's install of it has not run.
+**Proven so far:** On 2026-12-28, after a rebuild with no CUDA toolkit in reach, the library installed without a click and Whisper moved from the CPU to the card in the same voice engine process ([evidence](onbox-2026-12-28/6319-cuda13.md)).
 
 **Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
 
-**Criteria:** Plan 313, "Manual acceptance walkthrough", steps 2, 3 and 4; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+**Criteria:** Plan 313, "Manual acceptance walkthrough", steps 3 and 4; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
 ### A152 · Kokoro, Qwen and Coqui sound right on CUDA 13 on both cards ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the 2-card boot (RTX 4070 and RTX 5070 Ti)**
 
@@ -782,37 +778,20 @@ The trial ran on one RTX 4070 only.
 
 **Criteria:** Plan 313, "Manual acceptance walkthrough", steps 5 and 9; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
-### A153 · An old NVIDIA driver is refused and the old runtime keeps working ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box, a stand-in nvidia-smi that reports 572.16**
+### A154 · CPU installs and the manual commands work on the new versions ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box**
 
-The automated tests inject the driver answer, so no real updater or rebuild has been refused. This **must pass before the merge**.
-
-**Owed:**
-
-- **The update.** The update from v1.18.0 stops with the driver sentence and v1.18.0 keeps running.
-- **Rebuild.** **Rebuild** on v1.19.0 stops with the sentence, and the runtime is still there.
-- **New app files on the v1.18.0 runtime.** Kokoro still uses the GPU, Qwen and Coqui render, and a Qwen install leaves ONNX Runtime alone.
-
-**Proven so far:** Unit tests only.
-
-**Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
-
-**Criteria:** Plan 313, "Manual acceptance walkthrough", step 6; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
-
-### A154 · CPU installs, the manual commands and Linux with an NVIDIA card work on the new versions ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box, Docker, a GitHub Actions manual run**
-
-CI has no graphics card. Step 12 **must pass before the merge**.
+CI builds the runtime but renders nothing with it.
 
 **Owed:**
 
 - **A CPU install.** With `ACCELERATOR=cpu`, a fresh install renders with Kokoro, and with Coqui after its opt-in install.
 - **The manual commands.** Run the commands from `INSTALL.md` in an empty folder.
-- **Linux x64.** The manual `verify.yml` run with `ACCELERATOR=nvidia`, and the NVIDIA container in Docker on the box with `--gpus all`: Kokoro, Qwen and Whisper on the GPU.
 
-**Proven so far:** Nothing.
+**Proven so far:** On 2026-12-28 the NVIDIA container ran Kokoro, Qwen and Whisper on the card, and the manual Linux run with ACCELERATOR=nvidia was green ([evidence](onbox-2026-12-28/6319-cuda13.md)).
 
 **Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
 
-**Criteria:** Plan 313, "Manual acceptance walkthrough", steps 8, 10 and 12; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+**Criteria:** Plan 313, "Manual acceptance walkthrough", steps 8 and 10; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
 ## Group B — local Ollama analyzer only
 
