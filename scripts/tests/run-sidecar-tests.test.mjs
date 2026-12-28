@@ -157,7 +157,7 @@ function findRealPython() {
 }
 
 // Computed once at module load (a couple of cheap spawnSync probes) and
-// shared by all 7 CLI-level tests below rather than rebuilt per test.
+// shared by every CLI-level test below rather than rebuilt per test.
 // PYTHON_SKIP_REASON is null (falsy) whenever a usable interpreter WAS
 // found, so `{ skip: PYTHON_SKIP_REASON ?? false }` only ever skips for the
 // real, reproducible cause — never unconditionally.
