@@ -11,8 +11,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import { rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 import type { RelabelJournal } from '../workspace/chapter-take.js';
@@ -56,9 +55,7 @@ vi.mock('../workspace/state-migrate.js', async (importOriginal) => {
   };
 });
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const SERVER_ROOT = resolve(__dirname, '..', '..');
-const CACHE_DIR = join(SERVER_ROOT, 'handoff', 'cache');
+let CACHE_DIR: string;
 
 const AUTHOR = 'Relabel Test';
 const SERIES = 'Standalones';
@@ -135,6 +132,8 @@ beforeAll(async () => {
   const { chaptersRestructureRouter } = await import('./chapters-restructure.js');
   const { bookStateRouter } = await import('./book-state.js');
   const { makeBookId } = await import('../workspace/paths.js');
+  CACHE_DIR = (await import('../workspace/paths.js')).analysisCacheDir();
+  mkdirSync(CACHE_DIR, { recursive: true });
   bookId = makeBookId(AUTHOR, SERIES, TITLE);
   cachePath = join(CACHE_DIR, `${MANUSCRIPT_ID}.json`);
   bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, TITLE);

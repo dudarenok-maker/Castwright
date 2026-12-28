@@ -113,7 +113,7 @@ function stateFor(excludedIds: number[]): Record<string, unknown> {
   };
 }
 
-/* A unique id per case: the analysis cache under server/handoff persists across runs. */
+/* A unique id per case: the analysis cache persists across cases. */
 function seed(tag: string, excludedIds: number[] = []): void {
   manuscriptId = `m_exclude_hydrate_race_${tag}_${Date.now()}`;
   bookDir = join(paths.BOOKS_ROOT, AUTHOR, SERIES, TITLE);

@@ -90,7 +90,7 @@ afterEach(() => {
 });
 
 function seed(tag: string): void {
-  /* A unique id per case: the analysis cache under server/handoff persists across runs. */
+  /* A unique id per case: the analysis cache persists across cases. */
   manuscriptId = `m_cold_overlap_${tag}_${Date.now()}`;
   bookDir = join(paths.BOOKS_ROOT, AUTHOR, SERIES, TITLE);
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });

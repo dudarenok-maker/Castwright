@@ -585,7 +585,7 @@ they answer different questions.
 
 **Reproducing this measurement.** The probe is not committed (it is a throwaway, in the spirit of
 the §5.4 appendix): parse `…/Ночной дозор/manuscript.epub` with the production `parseManuscript`,
-read the cached stage-2 sentences from `server/handoff/cache/mns_oyK7Po6BiT.json` (`chapters` keyed
+read the cached stage-2 sentences from `<library>/.analysis-cache/mns_oyK7Po6BiT.json` (`chapters` keyed
 `"1"`–`"9"`, each an array of `{text, characterId, …}`), and for each chapter call
 `parseChapterStructure(body, buildNameIndex(roster, conventionsFor('ru')))` then
 `alignSentences(sentences, paras, body)` and read `alignedPct`. Run it once on the branch and once

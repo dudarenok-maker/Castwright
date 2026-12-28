@@ -6,7 +6,7 @@
    made the analyzer survive navigation by owning an `inFlightAnalysisByManuscript`
    in-memory map. But that map evaporates on server restart, and the
    client-side `analysis.activeStream` snapshot evaporates on browser
-   reload — so even though `server/handoff/cache/{manuscriptId}.json`
+   reload — so even though `<library>/.analysis-cache/{manuscriptId}.json`
    preserves the actual work, the pill silently disappears.
 
    This file persists *enough* state at phase boundaries / on pause /

@@ -512,3 +512,11 @@ export function bookBackupsDir(bookId: string): string {
 export function telemetryDir(): string {
   return join(WORKSPACE_ROOT, '.telemetry');
 }
+
+/** #6599 — the resumable analysis cache (store/analysis-cache.ts), one
+    `<manuscriptId>.json` per book. In the library, not the install folder, so an
+    in-app update keeps half-analysed books. Scripts spell the same name in
+    scripts/lib/resolve-workspace.mjs. */
+export function analysisCacheDir(): string {
+  return join(WORKSPACE_ROOT, '.analysis-cache');
+}
