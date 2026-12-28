@@ -2148,7 +2148,7 @@ whole point.
 voice must never be substituted with another: "Master Oduvan" (wrong-engine),
 "Wren — Sparrow only to him, and only when he had forgotten to be stern"
 (wrong-engine). switch the book to Qwen; reassign the character(s).`
-**Record:** engine-unavailable message = not reproduced this run — see notes.
+**Record:** engine-down failure code (`sidecar-unreachable`) = not reproduced this run — see notes.
 
 **Result:** ☒ P (wrong-engine half) · ☐ B (engine-unavailable contrast, this box)  **Notes:**
 Run 5 (2026-09-04, same worktree/setup). **Wrong-engine half: confirmed.**
