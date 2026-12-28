@@ -177,8 +177,18 @@ export function createPortableImportRouter(maxUploadBytes: number = MAX_BUNDLE_B
   const router = Router();
   router.post('/portable', async (req: Request, res: Response, next: NextFunction) => {
     /* #6462 -- the upload is written under `.staging/`, and removed on every
-       exit: success, refusal, over the limit, or a client that breaks off. */
+       exit: success, refusal, over the limit, or a client that breaks off.
+       #6396 -- it is removed BEFORE the answer is sent, so a client holding the
+       answer never finds it. */
     let uploadDir: string | undefined;
+    const removeUpload = async (): Promise<void> => {
+      const dir = uploadDir;
+      if (!dir) return;
+      uploadDir = undefined;
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch((err) =>
+        console.warn('[portable-import] could not remove the upload', err),
+      );
+    };
     try {
       uploadDir = await makeStagingDir();
       /* A client that left during that await: multer would never call back. */
@@ -187,6 +197,7 @@ export function createPortableImportRouter(maxUploadBytes: number = MAX_BUNDLE_B
         await receiveBundle(req, res, uploadDir, maxUploadBytes);
       } catch (e) {
         if (e instanceof multer.MulterError && e.code === 'LIMIT_FILE_SIZE') {
+          await removeUpload();
           return res.status(413).json({
             error: 'bundle_too_large',
             message: "This backup is larger than 4 GB, so it can't be imported here.",
@@ -195,12 +206,15 @@ export function createPortableImportRouter(maxUploadBytes: number = MAX_BUNDLE_B
         /* A file system error names the path: answer the fixed sentence below.
            The rest (a malformed multipart body) is the error handler's. */
         if ((e as NodeJS.ErrnoException).syscall) throw e;
+        await removeUpload();
         return next(e);
       }
       if (!req.file) {
-        return res
-          .status(400)
-          .json({ error: 'missing_file', message: 'multipart `file` is required.' });
+        await removeUpload();
+        return res.status(400).json({
+          error: 'missing_file',
+          message: 'multipart `file` is required.',
+        });
       }
       /* onConflict is opt-in. Accept it from either the query string or the
          multipart body; default to 'rename' so a double-click on Import
@@ -213,6 +227,7 @@ export function createPortableImportRouter(maxUploadBytes: number = MAX_BUNDLE_B
 
       const result = await importPortableBundle({ path: req.file.path }, { onConflict });
       const renamedTo = result.conflict?.renamedTo;
+      await removeUpload();
       return res.status(201).json({
         ...result,
         targetPath: pathForClient(req, result.targetPath),
@@ -226,6 +241,7 @@ export function createPortableImportRouter(maxUploadBytes: number = MAX_BUNDLE_B
            absolute workspace path, and this app is served over LAN HTTPS
            (#3714 review pass 1). The raw conflict is logged. */
         console.warn('[portable-import] conflict', e.message);
+        await removeUpload();
         return res.status(409).json({
           error: 'bundle_conflict',
           message: 'A book with this title already exists in the library.',
@@ -233,6 +249,7 @@ export function createPortableImportRouter(maxUploadBytes: number = MAX_BUNDLE_B
       }
       if (e instanceof BookBusyError) {
         /* #3711 -- an overwrite of a book a long job is registered for. */
+        await removeUpload();
         return res.status(409).json({
           error: `This book is busy (${[...new Set(e.kinds)].join(', ')}). Wait for it to finish, then import again.`,
           code: 'book_busy',
@@ -240,20 +257,22 @@ export function createPortableImportRouter(maxUploadBytes: number = MAX_BUNDLE_B
       }
       if (e instanceof RetryableForkError) {
         /* #6396 -- its sentence is fixed and path-free. */
+        await removeUpload();
         return res.status(409).json({ error: 'import_retry', message: e.message });
       }
       if (e instanceof InvalidBundleError) {
-        return res
-          .status(400)
-          .json({ error: 'invalid_bundle', reason: e.reason, message: e.message });
+        await removeUpload();
+        return res.status(400).json({ error: 'invalid_bundle', reason: e.reason, message: e.message });
       }
       /* #4320 (R5-5) -- a pending take journal refused the overwrite; nothing was
          swapped. Fixed, path-free sentences; a refused move step is the user's to
          clear. */
       if (e instanceof TakeRepairPendingError) {
+        await removeUpload();
         return res.status(409).json({ error: e.message, code: e.code });
       }
       console.error('[portable-import] failed', e);
+      await removeUpload();
       return res.status(500).json({
         error: 'portable_import_failed',
         /* Fixed sentence: a raw fs error names the absolute workspace path,
@@ -267,11 +286,8 @@ export function createPortableImportRouter(maxUploadBytes: number = MAX_BUNDLE_B
             : 'Importing the bundle failed. See the server log for details.',
       });
     } finally {
-      if (uploadDir) {
-        await rm(uploadDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(
-          (err) => console.warn('[portable-import] could not remove the upload', err),
-        );
-      }
+      /* The exits that answer nothing: the client broke off. */
+      await removeUpload();
     }
   });
   return router;

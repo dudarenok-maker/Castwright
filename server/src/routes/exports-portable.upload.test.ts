@@ -36,6 +36,20 @@ vi.mock('../import/scan-import-folder.js', async (importOriginal) => {
   return { ...actual, importPortableBundle };
 });
 
+/* While `on`, a removal under `.staging/` is held back, so an answer sent before
+   the removal finished is sure to arrive with the folder still there. */
+const slowRemoval = vi.hoisted(() => ({ on: false }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const rm: typeof actual.rm = async (path, opts) => {
+    if (slowRemoval.on && String(path).includes('.staging')) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return actual.rm(path, opts);
+  };
+  return { ...actual, default: { ...actual, rm }, rm };
+});
+
 const TOO_LARGE = "This backup is larger than 4 GB, so it can't be imported here.";
 
 let workspaceRoot: string;
@@ -63,6 +77,7 @@ afterEach(() => {
   /* One test's leftover must not fail the next. */
   rmSync(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   seen.calls.length = 0;
+  slowRemoval.on = false;
   vi.restoreAllMocks();
 });
 
@@ -158,8 +173,20 @@ describe('POST /api/import/portable: large backups (#6462)', () => {
     }
   });
 
-  it('answers a failed write of the upload with a fixed sentence, never a path', async () => {
-    const fsCjs = createRequire(import.meta.url)('fs') as typeof import('node:fs');
+  it('has removed the upload by the time it answers an import or a refusal', async () => {
+    const good = await writeBundle('Prompt Book', Buffer.alloc(1024));
+    const bad = join(workspaceRoot, 'malformed.zip');
+    writeFileSync(bad, 'not a zip');
+    slowRemoval.on = true;
+
+    const imported = await request(app).post('/api/import/portable').attach('file', good);
+    expect({ status: imported.status, staged: staged() }).toEqual({ status: 201, staged: [] });
+
+    const refused = await request(app).post('/api/import/portable').attach('file', bad);
+    expect({ status: refused.status, staged: staged() }).toEqual({ status: 400, staged: [] });
+  }, 30_000);
+
+  it('answers a failed write of the upload with a fixed sentence, never a path', async () => {    const fsCjs = createRequire(import.meta.url)('fs') as typeof import('node:fs');
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const zipPath = join(workspaceRoot, 'write-fails.zip');
     writeFileSync(zipPath, 'bytes');

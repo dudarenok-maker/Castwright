@@ -655,7 +655,7 @@ describe('buildPortableBundle: cast and text corrections (#6396)', () => {
   const roots: string[] = [];
 
   afterAll(() => {
-    for (const r of roots) rmSync(r, { recursive: true, force: true });
+    for (const r of roots) rmSync(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   /* Distinct bytes per file, with spacing a re-serialisation would not keep. */
