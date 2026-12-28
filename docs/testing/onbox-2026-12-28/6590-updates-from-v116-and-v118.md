@@ -45,7 +45,15 @@ After the first failure and a restart, Qwen failed on v1.16.0 with `ImportError:
 - Updated in the app to 1.19.0: the same package changes as from v1.18.0.
 - On 1.19.0: the voice designed on v1.16, a Coqui line and a new Qwen design all worked.
 
-The command was not run after the `onnxruntime-gpu` failure (voice engine off).
+It was run a second time, after the `onnxruntime-gpu` failure:
+
+- A second clean copy of the v1.16.0 install, voice engine off ("Auto-start with server" off). The update to 1.18.0 failed with `onnxruntime-gpu>=1.26,<1.27 exited 1` (15:23 to 15:24), and `onnxruntime` and `onnxruntime-gpu` were gone from `pip list`.
+- Stopped the app, turned auto-start on again, ran the command, started it.
+- Updated to 1.18.0: no pip step, `pip list` unchanged.
+- Updated to 1.19.0 (15:26 to 15:37): `onnxruntime` and `onnxruntime-gpu` 1.32.0, `qwen-tts-hf` 0.1.1.post1, torch 2.14.1+cu132, `pip check` clean.
+- On 1.19.0: the voice designed on v1.16, a Coqui line and a new Qwen design all worked; 0 `meta tensor`, 0 `recovered on in-process retry`, 0 import errors.
+
+A first try at this second run was thrown away, because the clean copy had landed on top of an old test folder.
 
 ## By hand
 
