@@ -94,27 +94,33 @@ def test_torch_is_explicit():
 
 
 def test_torch_and_torchaudio_are_a_matched_pair():
-    """torchaudio is coupled to torch, so only approved pairs may be pinned:
-    torch 2.14.1 with torchaudio 2.11.1 (there is no torchaudio 2.14), and 2.11.0
-    with 2.11.0 on macOS, which does not move in #6319. The sidecar never calls
-    torchaudio's loader (Kokoro is ONNX; Qwen and the XTTS clone path read and
-    write PCM with the stdlib `wave` module + NumPy — see `xtts_audio_io.py`,
-    #1967), so torchaudio's 2.9 backend removal doesn't touch us. The torch floor
-    of 2.13 off macOS closes the three alerts of #6319. The "sidecar's own source
-    never calls torchaudio.load" invariant is enforced separately in
-    test_audio_io_invariant.py and test_xtts_audio_io.py."""
-    for overlay in ("nvidia-cuda.txt", "cpu.txt"):
-        pairs = {}
+    """torchaudio is coupled to torch, so only the approved pair may be pinned:
+    torch 2.14.1 with torchaudio 2.11.1 (there is no torchaudio 2.14), on every
+    platform. nvidia-cuda.txt has one line per package off macOS and one for
+    macOS, because macOS has no +cu132 build; cpu.txt has one line per package
+    with no marker. The sidecar never calls torchaudio's loader (Kokoro is ONNX;
+    Qwen and the XTTS clone path read and write PCM with the stdlib `wave` module
+    + NumPy — see `xtts_audio_io.py`, #1967), so torchaudio's 2.9 backend removal
+    doesn't touch us. The torch floor of 2.13 closes the three alerts of #6319.
+    The "sidecar's own source never calls torchaudio.load" invariant is enforced
+    separately in test_audio_io_invariant.py and test_xtts_audio_io.py."""
+    pair = {"torch": "2.14.1", "torchaudio": "2.11.1"}
+    for overlay, markers in (
+        ("nvidia-cuda.txt", ('sys_platform != "darwin"', 'sys_platform == "darwin"')),
+        ("cpu.txt", ("",)),
+    ):
+        found = []
         for line in _overlay_lines(overlay):
-            if _pkg(line) in ("torch", "torchaudio"):
+            if _pkg(line) in pair:
                 assert _pin(line) is not None, f"{overlay}: {line!r} must be pinned with =="
-                pairs.setdefault(_for_mac(line), {})[_pkg(line)] = _pin(line).split("+")[0]
-        assert pairs == {
-            False: {"torch": "2.14.1", "torchaudio": "2.11.1"},
-            True: {"torch": "2.11.0", "torchaudio": "2.11.0"},
-        }, f"{overlay}: unapproved torch/torchaudio pair"
-        major, minor = (int(x) for x in pairs[False]["torch"].split(".")[:2])
-        assert (major, minor) >= (2, 13), f"{overlay}: torch must stay >=2.13 off macOS"
+                version = _pin(line).split("+")[0]
+                if _pkg(line) == "torch":
+                    major, minor = (int(x) for x in version.split(".")[:2])
+                    assert (major, minor) >= (2, 13), f"{overlay}: {line!r}: torch must stay >=2.13"
+                found.append((_pkg(line), line.partition(";")[2].strip(), version))
+        assert sorted(found) == sorted(
+            (package, marker, version) for package, version in pair.items() for marker in markers
+        ), f"{overlay}: unapproved torch/torchaudio pair"
 
 
 def test_nvidia_torch_is_the_cu132_build():

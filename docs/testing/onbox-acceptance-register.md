@@ -1232,12 +1232,13 @@ The menu guard and the retry are unit-tested with fake Pinokio accessors and a f
 - **The marker after a fresh Install.** When Install finishes, `<app>\.castwright-installed` and `<app>\.castwright-install-started` exist, `git -C <app> status --short` lists neither once a release carrying #6538 is checked out, and the menu shows Start, Update and Reset.
 - **A failed Reset-Install.** On a release carrying #6538, press Reset. Reset deletes `node_modules`, so make the hold after its deletes, while Install is still on the conda or resolve-release step: create the folder if it is missing (`New-Item -ItemType Directory -Force '<app>\node_modules'`), then create `<app>\node_modules\hold.txt` and hold it open in PowerShell with `$h = [IO.File]::Open('<app>\node_modules\hold.txt','OpenOrCreate','ReadWrite','None')`, so that `npm ci` fails on every attempt. While it runs and after it stops, `.castwright-installed` is absent, and the menu afterwards shows Install, not Start. Release the file with `$h.Close()`, run Install: the marker is back and Start is offered.
 - **An upgraded pre-change install.** Update an install made before #6538 (neither file present) to a release carrying it: the menu still shows Start, Update and Reset, `.castwright-installed` now exists and `.castwright-install-started` does not.
+- **Reset stops on a refused computer (#6562).** On a box whose NVIDIA driver is older than 580, or in a scratch install with the minimum driver version raised above the box's own, press Reset. The terminal shows "Error: Reset stopped, nothing was removed." with the driver sentence, the script stops, and `server\tts-sidecar\.venv` and `node_modules` are still there. Add `ACCELERATOR=cpu` to the app's `ENVIRONMENT` file (Settings, then Edit file) and press Reset again: it goes through and the voice engine runs on the CPU.
 
 **Proven so far:** Not yet run.
 
 **Setup:** A Windows box with Pinokio and Castwright installed; no GPU. The retry lives in `update.js`, and Pinokio runs the `update.js` of the release being updated FROM, so the retry bullets need an install already on a release carrying #6460 (update once to get there, then test on the next Update).
 
-**Criteria:** The bullets above; issues [#6460](https://github.com/dudarenok-maker/Castwright/issues/6460) and [#6538](https://github.com/dudarenok-maker/Castwright/issues/6538).
+**Criteria:** The bullets above; issues [#6460](https://github.com/dudarenok-maker/Castwright/issues/6460) and [#6538](https://github.com/dudarenok-maker/Castwright/issues/6538), and [#6562](https://github.com/dudarenok-maker/Castwright/issues/6562) for the Reset check.
 
 ## Group G — GitHub Actions itself
 
@@ -1454,19 +1455,24 @@ These cards are dropped, and none has been tried.
 
 **Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
-### BLK116 · CUDA 13 changes nothing on a Mac ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a Mac**
+### BLK116 · PyTorch 2.14.1 runs on a Mac ([#6562](https://github.com/dudarenok-maker/Castwright/issues/6562)) · **a Mac**
 
-A Mac stays on PyTorch 2.11.0, and nothing has run on macOS.
+A Mac moves to torch 2.14.1 and torchaudio 2.11.1, and nobody has run that pair with Castwright on macOS.
 
-**Owed:**
+**Owed:** On an Apple Silicon Mac with macOS 14 or newer:
 
-- **One start and one line.** The updated app starts the voice engine and Kokoro speaks a line.
+- **Install and update.** A fresh install and an in-app update from v1.18.0 both end with torch 2.14.1 and torchaudio 2.11.1 and a clean `pip check`.
+- **Qwen.** Qwen designs a voice and renders a chapter with `device=mps` in the log.
+- **Coqui and Kokoro.** Each renders a chapter.
+- **Comparison.** Time and sound are compared with v1.18.0 or an earlier `main` on the same Mac.
 
-**Proven so far:** Nothing on macOS.
+Nothing is owed for `TORCH_DISABLE_NATIVE_JIT=1` (plan 313, decision 8): in the Windows build of torch 2.14.1 these kernels exist for CUDA and XPU only, so on a Mac the flag should have nothing to switch off.
 
-**Setup:** Blocked: no Mac available.
+**Proven so far:** Unit tests, and pip resolving the pair for macOS 14. The refusals have unit tests only.
 
-**Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+**Setup:** Blocked: no Mac here; ask the tester in [#6399](https://github.com/dudarenok-maker/Castwright/issues/6399).
+
+**Criteria:** Issue [#6562](https://github.com/dudarenok-maker/Castwright/issues/6562).
 
 ---
 
