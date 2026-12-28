@@ -634,6 +634,64 @@ export async function mintVoiceCopy(
   };
 }
 
+/** #6396: `rows` stop sharing Qwen voices with the original book; `undo` removes what was made.
+    Takes no lock. A My voices voice and a voice whose file is missing stay as they are. A voice
+    being saved refuses with a RetryableForkError, and nothing this call made is left. */
+export async function mintVoicesForBookCopy(
+  rows: CastCharacter[],
+  originalBookId: string,
+): Promise<{ rows: CastCharacter[]; undo: () => Promise<void> }> {
+  const next: CastCharacter[] = rows.map((row) => {
+    const from = (row as MarkedCharacter).declinedVoiceFrom ?? [];
+    /* Not withDeclineMark: that also ends a voice two characters of the copy share. */
+    return { ...row, declinedVoiceFrom: from.includes(originalBookId) ? from : [...from, originalBookId] } as MarkedCharacter;
+  });
+  const groups = new Map<string, number[]>();
+  const cloneKeys = new Set<string>();
+  next.forEach((row, i) => {
+    const key = qwenStorageKey(row, row.id);
+    if (hasClonedProvenance(row, 'qwen')) cloneKeys.add(key);
+    else if (!row.overrideTtsVoices?.qwen?.libraryUuid && !isLibraryVoiceUuid(row.voiceUuid)) {
+      groups.set(key, [...(groups.get(key) ?? []), i]);
+    }
+  });
+
+  const undos: Array<() => Promise<void>> = [];
+  const undo = async (): Promise<void> => {
+    for (const u of undos) await u();
+  };
+  try {
+    for (const [key, members] of groups) {
+      /* A clone's file is never copied, whichever row on it asks. */
+      if (cloneKeys.has(key)) continue;
+      let copy: Pick<VoiceCopy, 'voiceUuid' | 'key' | 'emotions'>;
+      try {
+        const made = await mintVoiceCopy(key, true);
+        undos.push(made.undo);
+        copy = made;
+      } catch (e) {
+        if (!(e instanceof VoiceFilesMissingError)) throw e;
+        if (members.some((i) => hasSlot(next[i]))) continue;
+        /* Nobody designed it yet: without a uuid of its own, the first design in one book
+           would be written onto the other book's row. */
+        const voiceUuid = nanoid();
+        undos.push(() => forgetSeparatedVoice(voiceUuid));
+        await recordSeparatedVoice(voiceUuid, UNNAMED_OWN_STAMP);
+        copy = { voiceUuid, key: `qwen-${voiceUuid}`, emotions: [] };
+      }
+      for (const i of members) {
+        const row = next[i];
+        const slot = hasSlot(row) ? normaliseCastCharacter(row).overrideTtsVoices?.qwen ?? undefined : undefined;
+        next[i] = onCopy(slot ? withoutQwenSlot(row) : row, slot, copy);
+      }
+    }
+  } catch (e) {
+    await undo();
+    throw e;
+  }
+  return { rows: next, undo };
+}
+
 /* #6392 — does another character render the base file a design of this row would write? A row
    that follows this one by its link is the same character, so it does not count. */
 async function voiceUuidHeldByAnother(
