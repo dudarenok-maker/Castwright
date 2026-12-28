@@ -1,6 +1,6 @@
 /* Unit tests for rebuildCacheFromEdits — plan 70c.
 
-   The helper reads server/handoff/cache/{manuscriptId}.json via
+   The helper reads <library>/.analysis-cache/{manuscriptId}.json via
    loadAnalysisCache / saveAnalysisCache, so the test points the cache
    resolution at a tempdir by spoofing the module's CACHE_DIR constant via
    the WORKSPACE_DIR env knob is NOT applicable (cache is resolved relative

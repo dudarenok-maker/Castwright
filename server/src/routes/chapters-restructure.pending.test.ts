@@ -11,8 +11,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } 
 import { rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
@@ -38,8 +37,7 @@ vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
   };
 });
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const CACHE_DIR = join(resolve(__dirname, '..', '..'), 'handoff', 'cache');
+let CACHE_DIR: string;
 
 const AUTHOR = 'Pending Plan Test';
 const SERIES = 'Standalones';
@@ -144,6 +142,8 @@ beforeAll(async () => {
   const { revisionOpsRouter } = await import('./revision-ops.js');
   const { chapterAudioRouter } = await import('./chapter-audio.js');
   const { makeBookId } = await import('../workspace/paths.js');
+  CACHE_DIR = (await import('../workspace/paths.js')).analysisCacheDir();
+  mkdirSync(CACHE_DIR, { recursive: true });
   bookId = makeBookId(AUTHOR, SERIES, TITLE);
   cachePath = join(CACHE_DIR, `${MANUSCRIPT_ID}.json`);
   bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, TITLE);

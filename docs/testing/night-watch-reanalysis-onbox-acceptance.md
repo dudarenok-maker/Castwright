@@ -64,20 +64,20 @@ C2 comparison figures below are stale.
 
 ### 0.2 Cold backup
 
-The cache lives **outside** the workspace, so a workspace backup does not include it.
-Copy both halves:
+From v1.19.0 the cache is in the library, at `<library>/.analysis-cache/` (#6599; it was
+in the checkout's `server/handoff/cache/` when the 0.1 figures were taken). Copy both halves:
 
 ```powershell
 $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
 $dest  = "C:\AudiobookWorkspace\_backup\night-watch-$stamp"
 New-Item -ItemType Directory -Force $dest | Out-Null
 
-Copy-Item "C:\Claude\Projects\Audiobook-Generator\server\handoff\cache\mns_oyK7Po6BiT.json" $dest
+Copy-Item "C:\AudiobookWorkspace\.analysis-cache\mns_oyK7Po6BiT.json" $dest
 Copy-Item -Recurse "C:\AudiobookWorkspace\books\Сергей Лукьяненко\The Night Watch Tetralogy\Ночной дозор\.audiobook" "$dest\.audiobook"
 
 # Verify the cache copy is byte-identical — not merely present.
 (Get-FileHash "$dest\mns_oyK7Po6BiT.json").Hash -eq `
-  (Get-FileHash "C:\Claude\Projects\Audiobook-Generator\server\handoff\cache\mns_oyK7Po6BiT.json").Hash
+  (Get-FileHash "C:\AudiobookWorkspace\.analysis-cache\mns_oyK7Po6BiT.json").Hash
 ```
 
 That last line must print `True`. A backup verified only by `Test-Path` is not a backup.
@@ -729,7 +729,7 @@ reproduce in this full 9-chapter run.**
 Nothing here writes to the library book, so rollback is deletion, not restore:
 
 1. Delete the throwaway books from the library once results are recorded.
-2. Delete their cache files under `server/handoff/cache/` (keyed by their own
+2. Delete their cache files under `<library>/.analysis-cache/` (keyed by their own
    `manuscriptId`s — recorded in 2.1 and 3.2).
 3. **Revert `server/.env:17`** to `GEMINI_MODEL=gemini-3.5-flash-lite` if that is what you
    want day to day. Easy to forget; it silently changes every later cloud analysis.

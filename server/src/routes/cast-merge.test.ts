@@ -14,7 +14,6 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vites
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
@@ -145,11 +144,8 @@ beforeAll(async () => {
     JSON.stringify({ sentences: [...sourceSentences, ...targetSentences, ...otherSentences] }),
   );
 
-  /* Analysis cache lives at server/handoff/cache/<manuscriptId>.json — fixed
-     relative to the compiled module, not the workspace. Compute the same
-     path from this test file's location: server/src/routes/ ─2 levels→ server/. */
-  const testFileDir = dirname(fileURLToPath(import.meta.url));
-  cachePath = resolve(testFileDir, '..', '..', 'handoff', 'cache', `${MANUSCRIPT_ID}.json`);
+  /* Analysis cache lives at <library>/.analysis-cache/<manuscriptId>.json. */
+  cachePath = resolve((await import('../workspace/paths.js')).analysisCacheDir(), `${MANUSCRIPT_ID}.json`);
   mkdirSync(dirname(cachePath), { recursive: true });
   writeFileSync(
     cachePath,
@@ -755,8 +751,7 @@ describe('cast-merge downgrade to bucket', () => {
       JSON.stringify({ sentences: sents }),
     );
 
-    const testFileDir = dirname(fileURLToPath(import.meta.url));
-    dCachePath = resolve(testFileDir, '..', '..', 'handoff', 'cache', `${D_MANUSCRIPT_ID}.json`);
+    dCachePath = resolve((await import('../workspace/paths.js')).analysisCacheDir(), `${D_MANUSCRIPT_ID}.json`);
     mkdirSync(dirname(dCachePath), { recursive: true });
     writeFileSync(
       dCachePath,
@@ -916,8 +911,7 @@ describe('cast-merge downgrade to bucket — Russian book (Wave D, plan 221)', (
       JSON.stringify({ sentences: sents }),
     );
 
-    const testFileDir = dirname(fileURLToPath(import.meta.url));
-    rCachePath = resolve(testFileDir, '..', '..', 'handoff', 'cache', `${R_MANUSCRIPT_ID}.json`);
+    rCachePath = resolve((await import('../workspace/paths.js')).analysisCacheDir(), `${R_MANUSCRIPT_ID}.json`);
     mkdirSync(dirname(rCachePath), { recursive: true });
     writeFileSync(
       rCachePath,

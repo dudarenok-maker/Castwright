@@ -237,6 +237,14 @@ describe('/workspace static mount — allowlist covers workspace internals (#222
     expect(res.status).toBe(404);
   });
 
+  it('blocks .analysis-cache (manuscript text, #6599)', async () => {
+    mkdirSync(join(dir, '.analysis-cache'), { recursive: true });
+    writeFileSync(join(dir, '.analysis-cache', 'm_1.json'), '{"chapters":{}}', 'utf8');
+
+    const res = await request(app).get('/workspace/.analysis-cache/m_1.json');
+    expect(res.status).toBe(404);
+  });
+
   it('blocks .queue.json (the top-level file, not just a directory)', async () => {
     writeFileSync(join(dir, '.queue.json'), JSON.stringify({ marker: 'queue-marker' }), 'utf8');
 
