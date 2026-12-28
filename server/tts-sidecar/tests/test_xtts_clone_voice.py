@@ -1351,6 +1351,8 @@ def test_clone_voice_route_admission_branch_threads_device_into_clone_voice(
     admission wrapping around /xtts/clone-voice would never actually run."""
     eng, _voices_dir, _tts = _install_engine(monkeypatch, tmp_path)
     monkeypatch.setenv("SEG_CAPACITY_ADMISSION", "1")
+    # The fake runtime sets `cpu`, which skips admission (#6417).
+    monkeypatch.delenv("COQUI_DEVICE")
     monkeypatch.setattr(
         main._placement,
         "probe",

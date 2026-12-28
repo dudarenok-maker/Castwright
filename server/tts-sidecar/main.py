@@ -14335,7 +14335,7 @@ async def qwen_design_voice(req: Request) -> Response:
         # ON, opt-out with =0). Held across the (possibly cold) VoiceDesign + Base load AND the
         # design forward, released on exit either way. Flag-OFF leaves the call
         # byte-for-byte unchanged (no device arg).
-        if _capacity_admission_enabled():
+        if _capacity_admission_enabled() and not _engine_env_cpu("qwen"):
             async with _placement.reservation(
                 "qwen", "1.7b", {"op": "design"},
                 cpu_capable=False, heavy=True,
@@ -14469,7 +14469,7 @@ async def qwen_clone_voice(req: Request) -> Response:
     global _inflight_synth
     _inflight_synth += 1
     try:
-        if _capacity_admission_enabled():
+        if _capacity_admission_enabled() and not _engine_env_cpu("qwen"):
             async with _placement.reservation(
                 "qwen", "0.6b", {"op": "clone"},
                 cpu_capable=False, heavy=True,
@@ -14567,7 +14567,7 @@ async def qwen_mint_variant(req: Request) -> Response:
         # so it reserves its OWN `qwen.1.7b.mint` footprint rather than sharing —
         # and being drowned in — the synth-dominated window (#1738). Flag-OFF
         # leaves the call byte-for-byte unchanged (no device arg).
-        if _capacity_admission_enabled():
+        if _capacity_admission_enabled() and not _engine_env_cpu("qwen"):
             async with _placement.reservation(
                 "qwen", "1.7b", {"op": "mint"},
                 cpu_capable=False, heavy=True,
@@ -14805,7 +14805,7 @@ async def xtts_clone_voice(req: Request) -> Response:
     global _inflight_synth
     _inflight_synth += 1
     try:
-        if _capacity_admission_enabled():
+        if _capacity_admission_enabled() and not _engine_env_cpu("coqui"):
             cap = _ENGINE_CAPACITY_PROFILE.get("coqui", {"cpu_capable": False, "heavy": True})
             async with _placement.reservation(
                 "coqui", None, {},

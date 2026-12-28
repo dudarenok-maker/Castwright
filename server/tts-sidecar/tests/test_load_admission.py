@@ -928,6 +928,63 @@ def test_a_cpu_qwen_setting_loads_either_tier_on_the_cpu(cpu_engine, route, mode
     assert engine.loaded_on == ["cpu"]
 
 
+_WAV = main.SynthResult(pcm=b"\x00\x00", sample_rate=24000)
+
+
+@pytest.mark.parametrize("cpu_engine", ["qwen"], indirect=True)
+@pytest.mark.parametrize("op", ["design", "clone", "mint"])
+def test_a_cpu_qwen_setting_designs_clones_and_mints_on_the_cpu(monkeypatch, cpu_engine, op):
+    _engine_id, engine, client = cpu_engine
+
+    def on_device(device) -> main.SynthResult:
+        engine.loaded_on.append(_loaded_on(device, engine._device_pref))
+        return _WAV
+
+    # `device` is each method's last positional argument on an admitted call.
+    def design_voice(voice_id, instruct, language, text, uuid, report, method, fallback, device=None):
+        return on_device(device)
+
+    def clone_voice(voice_id, ref_audio, ref_sr, ref_text, audition, language=None, uuid=None, device=None):
+        return on_device(device)
+
+    def mint_variant(base_id, variant_id, instruct, language, text, uuid=None, report=None, device=None):
+        return on_device(device)
+
+    for name, fake in (("design_voice", design_voice), ("clone_voice", clone_voice), ("mint_variant", mint_variant)):
+        monkeypatch.setattr(engine, name, fake)
+
+    if op == "design":
+        res = client.post("/qwen/design-voice", json={"voiceId": "v", "instruct": "warm"})
+    elif op == "clone":
+        headers = {"X-Sample-Rate": "24000", "X-Voice-Id": "qwen-v", "X-Ref-Text": "SGku"}
+        res = client.post("/qwen/clone-voice", content=b"\x00\x00", headers=headers)
+    else:
+        body = {"baseVoiceId": "v", "variantVoiceId": "v-angry", "emotionInstruct": "angry"}
+        res = client.post("/qwen/mint-variant", json=body)
+
+    assert res.status_code == 200
+    assert engine.loaded_on == ["cpu"]
+    assert _live_reservations() == []
+
+
+@pytest.mark.parametrize("cpu_engine", ["coqui"], indirect=True)
+def test_a_cpu_coqui_setting_clones_on_the_cpu(monkeypatch, cpu_engine):
+    _engine_id, engine, client = cpu_engine
+
+    def clone_voice(voice_id, ref_audio, ref_sr, audition, *, language=None, device=None):
+        engine.loaded_on.append(_loaded_on(device, engine._device))
+        return _WAV
+
+    monkeypatch.setattr(engine, "clone_voice", clone_voice)
+
+    headers = {"X-Sample-Rate": "24000", "X-Voice-Id": "xtts-v"}
+    res = client.post("/xtts/clone-voice", content=b"\x00\x00", headers=headers)
+
+    assert res.status_code == 200
+    assert engine.loaded_on == ["cpu"]
+    assert _live_reservations() == []
+
+
 # Refuse first, allow on retry (owner ruling, 2026-12-28): an op that does not
 # fit beside the other resident Qwen tier answers noCapacity until Node, having
 # freed what it can, retries with `X-Capacity-Retry: 1`.
