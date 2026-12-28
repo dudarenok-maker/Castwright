@@ -9,23 +9,21 @@ import { mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
 import { applyMerge, chapterIdMapByUuid, restructureIdMapByUuid, type RestructureSentence } from './restructure.js';
 import type { BookStateJson } from './scan.js';
 import type { ChapterHint } from '../store/manuscripts.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const CACHE_DIR = join(resolve(__dirname, '..', '..'), 'handoff', 'cache');
 const MANUSCRIPT_ID = 'm_journal_notext_carry_test';
-const cachePath = join(CACHE_DIR, `${MANUSCRIPT_ID}.json`);
+let cachePath: string;
 
 let root: string;
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'restructure-journal-notext-test-'));
   process.env.WORKSPACE_DIR = root;
+  cachePath = (await import('../store/analysis-cache.js')).cachePath(MANUSCRIPT_ID);
 });
 
 afterAll(() => {

@@ -16,7 +16,6 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
@@ -112,7 +111,6 @@ beforeAll(async () => {
     import('./cast-aliases.js'),
     import('../workspace/paths.js'),
   ]);
-  const testFileDir = dirname(fileURLToPath(import.meta.url));
 
   /* ── Book 1 ── */
   bookId = makeBookId(AUTHOR, SERIES, TITLE);
@@ -165,7 +163,7 @@ beforeAll(async () => {
   );
   /* chapterCast deliberately ALSO lists Garrow in chapter 1 — proving the
      journal path ignores it (the fallback path would surface chapter 1). */
-  cachePath = resolve(testFileDir, '..', '..', 'handoff', 'cache', `${MANUSCRIPT_ID}.json`);
+  cachePath = resolve((await import('../workspace/paths.js')).analysisCacheDir(), `${MANUSCRIPT_ID}.json`);
   mkdirSync(dirname(cachePath), { recursive: true });
   writeFileSync(
     cachePath,
@@ -238,7 +236,7 @@ beforeAll(async () => {
     }),
   );
   /* Minimal chapterCast — not expected to be consulted. */
-  cachePath2 = resolve(testFileDir, '..', '..', 'handoff', 'cache', `${MANUSCRIPT_ID2}.json`);
+  cachePath2 = resolve((await import('../workspace/paths.js')).analysisCacheDir(), `${MANUSCRIPT_ID2}.json`);
   mkdirSync(dirname(cachePath2), { recursive: true });
   writeFileSync(
     cachePath2,
@@ -298,7 +296,7 @@ beforeAll(async () => {
   );
   /* chapterCast lists Garrow in chapter 5 — the fallback would surface it.
      We assert the journal path's empty result wins and chapter 5 is absent. */
-  cachePath3 = resolve(testFileDir, '..', '..', 'handoff', 'cache', `${MANUSCRIPT_ID3}.json`);
+  cachePath3 = resolve((await import('../workspace/paths.js')).analysisCacheDir(), `${MANUSCRIPT_ID3}.json`);
   mkdirSync(dirname(cachePath3), { recursive: true });
   writeFileSync(
     cachePath3,

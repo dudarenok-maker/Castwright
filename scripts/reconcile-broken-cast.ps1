@@ -93,7 +93,7 @@ if ($summary.OrphanCharacterIds.Count -gt 0) {
     Write-Host ("  Orphan IDs (in sentences but not cast.json): {0}" -f ($summary.OrphanCharacterIds -join ', ')) -ForegroundColor Yellow
 }
 
-$cacheRoot = Join-Path $repoRoot 'server\handoff\cache'
+$cacheRoot = Join-Path $workspaceRoot '.analysis-cache'
 Write-Host ""
 Write-Host "Reconciliation will:"
 Write-Host "  - Archive cast.json + manuscript-edits.json to .audiobook/.reconcile-backup-<timestamp>/"

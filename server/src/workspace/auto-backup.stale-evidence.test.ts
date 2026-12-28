@@ -161,8 +161,7 @@ describe('restoreBackup — stale-evidence marker (plan 290, round 10)', () => {
 /* Owner round 11 (PR #3966) — a restore that stamps the marker clears the
    analysis cache of the restored state's manuscriptId (the paired full-pipeline
    repro is routes/backup.restore-clears-cache.test.ts); one that stamps nothing
-   leaves it as it was. The cache lives under handoff/cache, outside the temp
-   workspace, so each case removes its own file. */
+   leaves it as it was. Each case removes its own cache file. */
 describe('restoreBackup — the analysis cache (owner round 11)', () => {
   const CACHE_BYTES = JSON.stringify({ chapters: { 1: [{ id: 1, chapterId: 1, characterId: 'narr', text: 'Old take.' }] } });
 

@@ -6,9 +6,9 @@ status: draft
 
 > Register row: [`onbox-acceptance-register.md` E9](onbox-acceptance-register.md) (discharged 2026-12-12 and removed from the register; outcome in `onbox-acceptance-register-history.md` and `onbox-2026-12-12/E9.md`)
 
-Discharged register row **E9** (removed from the register on 2026-12-12). Needs a checkout (or worktree with
-`server/handoff/cache/` populated) whose cache holds the real library's
-analyses, plus `cd server && npm run build`. No GPU needed.
+Discharged register row **E9** (removed from the register on 2026-12-12). Needs a library (or a copy of
+one) whose `.analysis-cache/` holds the real analyses, plus
+`cd server && npm run build`. No GPU needed.
 
 Criteria: spec §On-box acceptance
 (`docs/superpowers/specs/2026-08-06-attribution-collapse-visibility-design.md`),
@@ -24,10 +24,10 @@ cd ..
 WORKSPACE_DIR=<copy of C:\AudiobookWorkspace> node scripts/measure-attribution.mjs
 ```
 
-**`server/handoff/cache/` is per-checkout and git-ignored** (CLAUDE.md's
-`CACHE_DIR` note) — run this from the checkout (or a worktree with its cache
-populated from one) that actually holds the real library's analyses, or
-every book reads `ok (not analysed)` regardless of its real state.
+**The caches are read from the walked library's `.analysis-cache/`** (#6599;
+up to v1.18.0 they were in the checkout's `server/handoff/cache/`, which the
+results below refer to). Copy it with the library, or every book reads
+`ok (not analysed)` regardless of its real state.
 
 Record the full table verbatim below, plus the JSON report path.
 
