@@ -135,14 +135,17 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
     const pip = fakePip();
     expect(installForProfile('/py', 'amd', pip.run, 'win32', null)).toBe('amd');
     const joined = pip.calls.map((c) => c.join(' '));
-    expect(joined[0]).toMatch(/install --no-cache-dir .*torch-2\.8\.0a0.*\.whl/); // ROCm wheels
+    expect(joined[0]).toBe(
+      'install --no-cache-dir torch[device-all]==2.11.0+rocm7.14.1 torchaudio==2.11.0+rocm7.14.1 ' +
+        '--index-url https://repo.amd.com/rocm/whl-multi-arch --timeout 120',
+    ); // ROCm torch
     expect(joined.some((c) => /install -r .*amd-rocm\.txt/.test(c))).toBe(true);
   });
 
   it('amd ROCm wheel failure → falls back to a CPU install (returns cpu + marker)', () => {
     const d = mkdtempSync(join(tmpdir(), 'venv-'));
     try {
-      const pip = fakePip(['torch-2.8.0a0']); // the ROCm wheel install fails
+      const pip = fakePip(['rocm7.14.1']); // the ROCm wheel install fails
       expect(installForProfile('/py', 'amd', pip.run, 'win32', d)).toBe('cpu');
       const joined = pip.calls.map((c) => c.join(' '));
       // fell back to the cpu overlay, and never installed the amd overlay
@@ -173,7 +176,7 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
   });
 
   it('throws when even the CPU fallback install fails (genuinely fatal)', () => {
-    const pip = fakePip(['torch-2.8.0a0', 'cpu.txt']); // ROCm + cpu both fail
+    const pip = fakePip(['rocm7.14.1', 'cpu.txt']); // ROCm + cpu both fail
     expect(() => installForProfile('/py', 'amd', pip.run, 'win32', null)).toThrow(/CPU fallback/);
   });
 });
@@ -251,7 +254,7 @@ describe('installForProfile — AMD pip calls in order (#433)', () => {
 
   const shown = (calls: string[][]) => calls.map((c) => c.join(' ').replace(/-r \S+[\\/]/, '-r '));
   const ROCM =
-    'install torch==2.11.0+rocm7.2 torchaudio==2.11.0+rocm7.2 --index-url https://download.pytorch.org/whl/rocm7.2';
+    'install torch==2.14.1+rocm7.14 torchaudio==2.11.1+rocm7.14 --index-url https://download.pytorch.org/whl/rocm7.14';
   const UNINSTALL = 'uninstall -y torch torchaudio triton-rocm';
   const CPU_INDEX =
     'install torch==2.14.1 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cpu';
@@ -277,13 +280,13 @@ describe('installForProfile — AMD pip calls in order (#433)', () => {
   });
 
   it('win32 fallback has no CPU pre-install: uninstall, then the CPU overlay', () => {
-    const pip = fakePip(['torch-2.8.0a0']);
+    const pip = fakePip(['rocm7.14.1']);
     expect(installForProfile('/py', 'amd', pip.run, 'win32', null)).toBe('cpu');
     expect(shown(pip.calls).slice(1)).toEqual([UNINSTALL, 'install -r cpu.txt']);
   });
 
   it('a failed uninstall is fatal: the ROCm torch would otherwise stay under a cpu stamp', () => {
-    const pip = fakePip(['torch-2.8.0a0', 'uninstall']);
+    const pip = fakePip(['rocm7.14.1', 'uninstall']);
     expect(() => installForProfile('/py', 'amd', pip.run, 'win32', null)).toThrow(/CPU fallback/);
     expect(shown(pip.calls)).not.toContain('install -r cpu.txt');
   });
