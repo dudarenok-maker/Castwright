@@ -389,7 +389,9 @@ describe('TtsNoticeBanner — voice engine down (#6426)', () => {
 
   it('offers no restart button on a trip, which the restart route refuses', () => {
     render(<TtsNoticeBanner {...props} ttsDown ttsTripped />);
-    expect(screen.getByRole('alert')).toHaveTextContent(LINE);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The voice engine is down: it kept crashing on a graphics card, so it stopped restarting, and restarting it from here cannot fix that. Check "Voice engine & device" in Advanced Configuration, then restart Castwright. Until then, the running chapter fails and queued chapters wait.',
+    );
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 

@@ -196,8 +196,9 @@ function TtsDownLine({ tripped }: { tripped?: boolean }) {
       <p className="inline-flex items-start gap-2 max-w-prose" role="alert">
         <span className="w-1.5 h-1.5 mt-1 rounded-full bg-amber-500 shrink-0" />
         <span>
-          The voice engine is down: it stopped trying to restart. The running chapter fails, and
-          queued chapters wait.
+          {tripped
+            ? 'The voice engine is down: it kept crashing on a graphics card, so it stopped restarting, and restarting it from here cannot fix that. Check "Voice engine & device" in Advanced Configuration, then restart Castwright. Until then, the running chapter fails and queued chapters wait.'
+            : 'The voice engine is down: it stopped trying to restart. The running chapter fails, and queued chapters wait.'}
         </span>
       </p>
       {/* The restart route refuses a trip (409), so no button for one. */}
