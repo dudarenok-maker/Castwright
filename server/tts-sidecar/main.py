@@ -6940,8 +6940,9 @@ async def _qwen_load_probe(model: Optional[str], policy: dict) -> JSONResponse:
     branches: runs ONLY the outside-usage classification for the op a real
     `/load` of this tier would request (same engine / tier / pin arguments as
     that branch's `reservation()`), loads nothing and holds nothing. Advisory
-    503 when the card is full of outside usage, else 200 `probe`."""
-    if _capacity_admission_enabled():
+    503 when the card is full of outside usage, else 200 `probe`. A `cpu`
+    setting never needs the card (#6417, `_engine_env_cpu`)."""
+    if _capacity_admission_enabled() and not _engine_env_cpu("qwen"):
         nc = await _placement.foreign_probe("qwen", model, {}, _engine_env_pin("qwen"), policy)
         if nc is not None:
             return _no_capacity({"noCapacity": nc})

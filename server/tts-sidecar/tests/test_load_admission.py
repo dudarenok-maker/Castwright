@@ -928,6 +928,30 @@ def test_a_cpu_qwen_setting_loads_either_tier_on_the_cpu(cpu_engine, route, mode
     assert engine.loaded_on == ["cpu"]
 
 
+@pytest.mark.parametrize("cpu_engine", ["qwen"], indirect=True)
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_a_cpu_qwen_setting_makes_the_load_probe_not_refuse(monkeypatch, cpu_engine, model):
+    """The render pre-flight's probe must not send Node to free a GPU card for a
+    model that loads on the CPU."""
+    _engine_id, engine, client = cpu_engine
+    # A card that another process mostly holds.
+    monkeypatch.setattr(
+        main._placement,
+        "probe",
+        lambda: [{"kind": "cuda", "index": 0, "label": "g0", "totalMb": 8192, "freeMb": 7800, "driverFreeMb": 1000}],
+    )
+
+    res = client.post(
+        "/load",
+        json={"engine": "qwen", "model": model},
+        headers={"X-Capacity-Foreign": "probe"},
+    )
+
+    assert res.status_code == 200, res.text
+    assert res.json() == {"status": "probe", "wouldRefuse": False}
+    assert engine.loaded_on == []
+
+
 _WAV = main.SynthResult(pcm=b"\x00\x00", sample_rate=24000)
 
 
