@@ -14,8 +14,8 @@ import {
   voiceLinkId,
   type BorrowableRow,
 } from '../workspace/borrowed-voice-link.js';
-import { castJsonPath } from '../workspace/paths.js';
-import { isSeparatedVoice } from '../workspace/separated-voices.js';
+import { castJsonPath, separatedVoicePath } from '../workspace/paths.js';
+import { existsOnRecheck } from '../workspace/rename-optional.js';
 import { readJson, writeTextAtomic } from '../workspace/state-io.js';
 import { isLibraryVoiceUuidOnRecheck } from '../workspace/voice-library.js';
 import type { SeriesBooks } from './assign-series-books.js';
@@ -56,7 +56,7 @@ export async function sharedIdentity(picked: Row, rows: Row[]): Promise<{ voiceI
   const voiceId = voiceLinkId(asRejoining(picked), rows);
   const lent = borrowsVoiceLink(asRejoining(picked), rows);
   const own = lent ? undefined : picked.voiceUuid;
-  const voiceUuid = own && !(await isLibraryVoiceUuidOnRecheck(own)) && !(await isSeparatedVoice(own)) ? own : nanoid();
+  const voiceUuid = own && !(await isLibraryVoiceUuidOnRecheck(own)) && !(await existsOnRecheck(separatedVoicePath(own))) ? own : nanoid();
   return { voiceId, voiceUuid };
 }
 

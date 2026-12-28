@@ -892,6 +892,13 @@ const rescanOnce = <T>(run: () => Promise<T>): Promise<T> =>
 const readRows = async (dir: string): Promise<CastCharacter[]> =>
   (await readJson<CastFile>(castJsonPath(dir)))?.characters ?? [];
 
+/* #6665 -- one read says both whether the book is there and whether it has the group's root row. */
+async function groupRootRow(root: VoiceGroup['members'][number]): Promise<CastCharacter | undefined> {
+  const cast = await onRecheck(() => readJson<CastFile>(castJsonPath(root.dir)));
+  if (!cast) throw new HolderBookGoneError();
+  return (cast.characters ?? []).find((c) => c.id === root.characterId);
+}
+
 /* #6429 -- a book of the series that cannot be read may hold `key`, which already has a voice. */
 async function refuseIfSeriesUnreadable(writer: VoiceWriter, key: string): Promise<void> {
   const self = (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
@@ -931,8 +938,7 @@ async function planGroups(writer: VoiceWriter, leaving = false) {
    `keep`: the writer's own group, which stays one voice even with no file to copy. */
 async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
   const [root, ...followers] = group.members;
-  const rootRow = (await readRows(root.dir)).find((c) => c.id === root.characterId);
-  if (!rootRow && !(await exists(castJsonPath(root.dir)))) throw new HolderBookGoneError();
+  const rootRow = await groupRootRow(root);
   if (!rootRow || !hasOwnMark(rootRow) || qwenStorageKey(rootRow, rootRow.id) !== group.key) return;
   let copy: VoiceCopy | undefined;
   if (group.movedTo) {
@@ -1015,11 +1021,8 @@ async function moveOwnGroup(
       const own = plan.own;
       if (!own) return undefined;
       await refuseIfHolderUnmovable(writer, key);
-      const rootRow = (await readRows(own.members[0].dir)).find((c) => c.id === own.members[0].characterId);
-      if (!rootRow) {
-        if (!(await exists(castJsonPath(own.members[0].dir)))) throw new HolderBookGoneError();
-        return undefined;
-      }
+      const rootRow = await groupRootRow(own.members[0]);
+      if (!rootRow) return undefined;
       /* A voice with no uuid is under a borrowed name: the row leaves it in any case. */
       if (!(own.heldOutside || own.movedTo || !rootRow.voiceUuid || scan!.unreadableMayHold)) return undefined;
       await refuseIfSeriesUnreadable(writer, key);

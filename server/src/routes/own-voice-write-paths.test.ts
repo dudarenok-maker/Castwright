@@ -67,10 +67,32 @@ vi.mock('../workspace/variant-base-rev.js', async (importOriginal) => {
 });
 
 /* #6665 -- the Nth look at a matching file finds nothing, as a OneDrive placeholder can. */
+/* Holds each file's first matching look until `need` files have been looked at. A list built one
+   book at a time never gets there, and is let go after 2 s with `alone` set. */
+const statBarrier = vi.hoisted(() => ({
+  match: undefined as undefined | RegExp,
+  need: 0,
+  alone: false,
+  seen: new Set<string>(),
+  waiting: [] as (() => void)[],
+}));
 const statFault = vi.hoisted(() => ({ match: undefined as undefined | RegExp, skip: 0 }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const stat = async (...args: Parameters<typeof actual.stat>) => {
+    const path = String(args[0]);
+    if (statBarrier.match?.test(path) && !statBarrier.seen.has(path)) {
+      statBarrier.seen.add(path);
+      const together = new Promise<void>((done) => statBarrier.waiting.push(done));
+      const giveUp = setTimeout(() => {
+        statBarrier.alone = true;
+        statBarrier.waiting.splice(0).forEach((done) => done());
+      }, 2000);
+      if (statBarrier.seen.size >= statBarrier.need)
+        statBarrier.waiting.splice(0).forEach((done) => done());
+      await together;
+      clearTimeout(giveUp);
+    }
     if (statFault.match?.test(String(args[0])) && statFault.skip-- <= 0) {
       statFault.match = undefined;
       throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
@@ -80,12 +102,26 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...actual, default: { ...actual, stat }, stat };
 });
 
+/* #6665 -- the Nth look at `book`'s cast.json made directly by `from` finds nothing. */
+const castFault = vi.hoisted(() => ({ from: '', book: '', skip: 0 }));
 /* #6665 -- the Nth look that would find a My voices entry's folder finds nothing. */
 const entryFault = vi.hoisted(() => ({ uuid: '', skip: 0 }));
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
   const existsSync = (path: Parameters<typeof actual.existsSync>[0]) => {
     const found = actual.existsSync(path);
+    if (castFault.from && String(path).endsWith('cast.json') && String(path).includes(castFault.book)) {
+      const limit = Error.stackTraceLimit;
+      Error.stackTraceLimit = 40;
+      const stack = new Error().stack!;
+      Error.stackTraceLimit = limit;
+      /* Only `from`'s own reads, not the library scans it asks for. */
+      const own = stack.includes(castFault.from) && !/planGroups|refuseIf|unmovable|scanVoiceHolders/.test(stack);
+      if (own && castFault.skip-- <= 0) {
+        castFault.from = '';
+        return false;
+      }
+    }
     const entryDir = found && entryFault.uuid && /voice-library[\\/][^\\/]+$/.test(String(path));
     if (!entryDir || !String(path).endsWith(entryFault.uuid) || entryFault.skip-- > 0) return found;
     entryFault.uuid = '';
@@ -2044,6 +2080,40 @@ describe('Keep and another preview id on a row with no base file (#6429)', () =>
   });
 });
 
+/* #6665 -- a holder's cast.json hidden for one look must not read as "it holds nothing". */
+describe('a design while a holder’s cast.json is hidden for one look (#6665)', () => {
+  it('moveVoiceGroup: the other character keeps her voice', async () => {
+    world({ linked: false, mark: 'ownVoiceId', slot: true, here: false });
+    Object.assign(castFault, { from: 'moveVoiceGroup', book: 'Book Two', skip: 0 });
+    const res = await post('Book One', 'wren/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'wren' });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(castFault.from).toBe(''); // the fault fired
+    const sparrow = readRow('Book Two', 'wren-sparrow');
+    expect(readPt(`qwen-${sparrow.voiceUuid}`)).toBe('WREN-VOICE');
+  });
+});
+
+/* #6665 -- GET /api/voices reads the books' casts together, so their rechecks share one wait. */
+describe('the voice list over several books with a linked row with no file of its own (#6665)', () => {
+  it('looks in all the books at once, and lists them in order', async () => {
+    const linked = (i: number) =>
+      row(`who-${i}`, { voiceUuid: `gone-${i}`, matchedFrom: { bookId: 'none', characterId: 'x' } });
+    const names = ['Book One', 'Book Two', 'Book Three'];
+    /* The shared card takes its name from the first book in directory order. */
+    const shared = (i: number) => row('shared', { voiceId: 'shared', name: `Shared ${i}` });
+    names.forEach((t, i) => writeBook(t, i + 1, [linked(i), shared(i)]));
+    writePt('qwen-other', 'X'); // the voices folder is there
+    Object.assign(statBarrier, { match: /qwen-gone-\d\.pt$/, need: 3, alone: false });
+    const res = await request(app).get('/api/voices?engine=qwen');
+    statBarrier.match = undefined;
+    expect(res.status).toBe(200);
+    expect(statBarrier.seen.size).toBe(3); // every book looked
+    expect(statBarrier.alone).toBe(false); // none waited for the one before it
+    const card = (res.body.voices as { id: string; character: string }[]).find((v) => v.id === 'shared');
+    expect(card?.character).toBe('Shared 0'); // Book One sorts first
+  });
+});
+
 describe('a Save of a My voices name and the entry it names (#6456)', () => {
   const LIB = 'qwen-lib-1';
   const libSlotOf = (provenance: string) => ({ name: LIB, libraryUuid: 'lib-1', provenance });
@@ -2148,6 +2218,18 @@ describe('a Save of a My voices name and the entry it names (#6456)', () => {
       expect(readPt(LIB)).toBe('LIB-VOICE');
     },
   );
+
+  it('the series’ shared uuid is never a separated one, its record hidden once (#6665)', async () => {
+    const { sharedIdentity } = await import('./assign-series-all.js');
+    const { recordSeparatedVoice, UNNAMED_OWN_STAMP } = await import('../workspace/separated-voices.js');
+    await recordSeparatedVoice('sep-1', UNNAMED_OWN_STAMP);
+    statFault.match = /separated[\\/]sep-1$/;
+    statFault.skip = 0;
+    const picked = designed('wren', 'sep-1');
+    const identity = await sharedIdentity(picked as never, [picked as never]);
+    expect(statFault.match).toBeUndefined();
+    expect(identity.voiceUuid).not.toBe('sep-1');
+  });
 
   it('the series’ shared uuid is never the entry’s, its folder hidden once (#6665)', async () => {
     await entry();
@@ -3254,6 +3336,16 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
     } finally {
       statFault.match = undefined;
     }
+    expect(ptOf(readRow('Book One', 'wren'))).toBe('WREN-VOICE');
+  });
+
+  it('a design of a group whose own cast.json is hidden for one look still leaves Wren her voice (#6665)', async () => {
+    /* A design from a follower: only moveOwnGroup takes the group off Wren's file, and the
+       root row it reads is in another book. */
+    await start({ here: false, confirmed: true, marks: [], by: 'Three' });
+    Object.assign(castFault, { from: 'moveOwnGroup', book: 'Book Two', skip: 0 });
+    await routes['the JSON design']('Book Three', SPARROW);
+    expect(castFault.from).toBe(''); // the fault fired
     expect(ptOf(readRow('Book One', 'wren'))).toBe('WREN-VOICE');
   });
 
