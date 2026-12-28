@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import sharp from 'sharp';
 import { ZipFile } from 'yazl';
 import { describeForms, inCurrentForm } from '../test-utils/portable-import-forms.js';
 
@@ -97,7 +98,7 @@ interface Fixture {
   manuscript?: Buffer;
   audio?: [string, Buffer][];
   /* Entries beyond what a backup holds. */
-  extra?: string[];
+  extra?: (string | [string, Buffer])[];
   compress?: boolean;
   manifestLast?: boolean;
 }
@@ -115,7 +116,10 @@ async function bundleFile(title: string, fixture: Fixture = {}): Promise<string>
   for (const [name, bytes] of fixture.audio ?? [[AUDIO, Buffer.from('mp3-bytes')]]) {
     zip.addBuffer(bytes, name, options);
   }
-  for (const name of fixture.extra ?? []) zip.addBuffer(Buffer.from('unused'), name, options);
+  for (const extra of fixture.extra ?? []) {
+    const [name, bytes] = typeof extra === 'string' ? [extra, Buffer.from('unused')] : extra;
+    zip.addBuffer(bytes, name, options);
+  }
   if (fixture.manifestLast) manifest();
   zip.end();
   await pipeline(zip.outputStream, createWriteStream(path));
@@ -178,6 +182,35 @@ describe('portable import from a file on disk (#6462)', () => {
       ['MANIFEST.json', 'state.json', 'manuscript.txt', AUDIO].sort(),
     );
     open.mockRestore();
+    expectCleanedUp(path);
+  });
+
+  it.each([
+    ['cover.jpg', ['cover.0', 'cover.jpg', 'cover.png'], ['cover.jpg']],
+    ['the first that decodes', ['cover.bad', 'cover.png', 'cover.zzz'], ['cover.bad', 'cover.png']],
+  ])('opens no cover entry beyond the one it uses: %s', async (label, names, opened) => {
+    const image = await sharp({
+      create: { width: 8, height: 8, channels: 3, background: '#123456' },
+    })
+      .png()
+      .toBuffer();
+    const title = `Covers ${label}`;
+    const path = await bundleFile(title, {
+      extra: names.map((name): [string, Buffer] => [
+        name,
+        name === 'cover.bad' ? Buffer.from('no image') : image,
+      ]),
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const open = vi.spyOn(YauzlZipFile.prototype, 'openReadStream');
+
+    await importPortableBundle({ path }, { onConflict: 'fail' });
+
+    expect(
+      open.mock.calls.map(([entry]) => entry.fileName).filter((n) => n.startsWith('cover.')),
+    ).toEqual(opened);
+    expect(existsSync(join(targetOf(title), '.audiobook', 'cover.jpg'))).toBe(true);
+    vi.restoreAllMocks();
     expectCleanedUp(path);
   });
 

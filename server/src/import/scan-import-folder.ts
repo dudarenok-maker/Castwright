@@ -237,6 +237,8 @@ async function replayBeforeOverwrite(
 /** An opened bundle: what is not audio in memory, the audio still in the zip. */
 interface OpenBundle {
   entries: Map<string, Buffer>;
+  /** The `cover.*` entries in zip order, each read only when asked for. */
+  covers: Map<string, () => Promise<Buffer>>;
   audio: Map<string, Entry>;
   writeAudio: (entry: Entry, dest: string) => Promise<void>;
   /** Resolves once the source file is closed. */
@@ -254,7 +256,8 @@ function zipFailure(err: unknown): unknown {
 }
 
 /* The non-audio names the importer uses, apart from `cover.*` and the manuscript
-   state.json names. An entry under any other name is never read. */
+   state.json names. An entry under any other name is never read, and of the
+   covers only those tried for the one cover. */
 const USED_NAMES: readonly string[] = [
   'MANIFEST.json',
   'state.json',
@@ -280,7 +283,8 @@ async function openBundle(source: BundleSource, maxEntryBytes: number): Promise<
   const entries = new Map<string, Buffer>();
   const audio = new Map<string, Entry>();
   const others = new Map<string, Entry>();
-  const read = async (entry: Entry): Promise<void> => {
+  const covers = new Map<string, () => Promise<Buffer>>();
+  const read = async (entry: Entry): Promise<Buffer> => {
     /* The declared size is enforced by yauzl while the entry is read. */
     if (entry.uncompressedSize > maxEntryBytes) {
       throw new InvalidBundleError(
@@ -288,7 +292,10 @@ async function openBundle(source: BundleSource, maxEntryBytes: number): Promise<
         `Bundle entry "${entry.fileName}" is too large to import.`,
       );
     }
-    entries.set(entry.fileName, await readEntryBuffer(zip, entry));
+    return readEntryBuffer(zip, entry);
+  };
+  const keep = async (entry: Entry): Promise<void> => {
+    entries.set(entry.fileName, await read(entry));
   };
   try {
     await forEachEntry(zip, async (entry) => {
@@ -296,12 +303,17 @@ async function openBundle(source: BundleSource, maxEntryBytes: number): Promise<
     });
     /* state.json first: it names the manuscript. */
     const stateEntry = others.get('state.json');
-    if (stateEntry) await read(stateEntry);
+    if (stateEntry) await keep(stateEntry);
     const manuscript = manuscriptNameOf(entries.get('state.json'));
     for (const [name, entry] of others) {
       if (name === 'state.json') continue;
-      if (USED_NAMES.includes(name) || name.startsWith('cover.') || name === manuscript) {
-        await read(entry);
+      if (USED_NAMES.includes(name) || name === manuscript) await keep(entry);
+      else if (name.startsWith('cover.')) {
+        covers.set(name, () =>
+          read(entry).catch((e: unknown) => {
+            throw zipFailure(e);
+          }),
+        );
       }
     }
   } catch (e) {
@@ -310,6 +322,7 @@ async function openBundle(source: BundleSource, maxEntryBytes: number): Promise<
   }
   return {
     entries,
+    covers,
     audio,
     writeAudio: (entry, dest) =>
       writeEntryToFile(zip, entry, dest).catch((e: unknown) => {
@@ -483,7 +496,6 @@ async function importOpenBundle(
     const castAndEditsNames: readonly string[] = [...PORTABLE_CAST_FILES, PORTABLE_EDITS_FILE];
     /* Their staged paths: the overwrite places them in its own steps. */
     const castAndEditsRel = new Set<string>();
-    const coverEntries: [string, Buffer][] = [];
     for (const [name, buf] of entries.entries()) {
       if (name === 'MANIFEST.json' || name === 'state.json') continue;
       if (name === state.manuscriptFile) continue;
@@ -512,24 +524,24 @@ async function importOpenBundle(
         castAndEditsRel.add(rel);
         continue;
       }
-      if (name.startsWith('cover.')) {
-        coverEntries.push([name, buf]);
-        continue;
-      }
     }
 
     /* #3535: re-encode the cover to a clean JPEG like every other cover path,
        and store it as cover.jpg whatever the entry's extension. Every cover.*
        entry shares that one destination, so stage at most one: an exact
        cover.jpg first, else the first that decodes. An undecodable entry is
-       skipped (the book still imports), like an unknown entry. */
-    coverEntries.sort(([a], [b]) => Number(b === 'cover.jpg') - Number(a === 'cover.jpg'));
+       skipped (the book still imports), like an unknown entry, and one after the
+       cover is not read. */
+    const covers = [...bundle.covers].sort(
+      ([a], [b]) => Number(b === 'cover.jpg') - Number(a === 'cover.jpg'),
+    );
     let coverStaged = false;
-    for (const [name, buf] of coverEntries) {
+    for (const [name, readCover] of covers) {
       if (coverStaged) {
         console.warn(`[import] skipping extra cover entry ${name}: one cover per bundle`);
         continue;
       }
+      const buf = await readCover();
       try {
         const jpeg = await reencodeToJpeg(buf, { tolerant: true });
         await stageFile(relative(stage, join(dotAudiobook(stage), 'cover.jpg')), jpeg);
