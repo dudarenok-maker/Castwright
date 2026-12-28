@@ -111,7 +111,7 @@ Whatever the strategy, an imported book that keeps an id other than the bundle's
 
 ## Size
 
-The upload is written to a file under `<workspace>/.staging/`, and audio entries are streamed out of it, so the bundle is not held in memory. The limit is 4 GB (HTTP 413, `bundle_too_large`). A non-audio entry may be at most 100 MB (`entry_too_large`). Every HTTP and HTTPS server the app starts allows one hour for a request to arrive. An import needs about twice the bundle's size in free disk space for a short time. The export still builds the zip in memory.
+The upload is written to a file under `<workspace>/.staging/`, and audio entries are streamed out of it, so the bundle is not held in memory. The limit is 4 GB (HTTP 413, `bundle_too_large`). A non-audio entry the importer uses may be at most 100 MB (`entry_too_large`); an entry it does not use is skipped unread, whatever its size. Every HTTP and HTTPS server the app starts allows one hour for a request to arrive. An import needs about twice the bundle's size in free disk space for a short time. The export still builds the zip in memory.
 
 ## Round-trip guarantee
 

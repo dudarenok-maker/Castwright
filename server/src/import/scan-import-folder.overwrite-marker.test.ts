@@ -28,8 +28,8 @@ import type { BookStateJson } from '../workspace/scan.js';
 import type { Analyzer, AnalyzerSelection } from '../analyzer/index.js';
 import type { Stage1ChapterOutput, Stage2ChapterOutput } from '../handoff/schemas.js';
 
-/* PR #3966 review pass 2 -- fails the FIRST rename whose destination is `path`
-   with EBUSY (the scan-import-folder.test.ts pattern). A pass-through otherwise. */
+/* PR #3966 review pass 2 -- while set, every rename whose destination is `path`
+   fails with EBUSY (the scan-import-folder.test.ts pattern). A pass-through otherwise. */
 const failRename = vi.hoisted(() => ({ path: null as string | null }));
 /* PR #3966 pass 3 -- fails the FIRST rm of `path` with EBUSY, then passes through. */
 const failRm = vi.hoisted(() => ({ path: null as string | null }));

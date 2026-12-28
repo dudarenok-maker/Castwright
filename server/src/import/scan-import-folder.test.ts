@@ -24,7 +24,7 @@ import { ZipFile } from 'yazl';
    below race deterministically: the FIRST mkdir of `slowMkdir.path` stalls. A
    pass-through for every other call. */
 const slowMkdir = vi.hoisted(() => ({ path: null as string | null, ms: 250 }));
-/* #3703 -- fails the FIRST rename whose destination is `path` with EBUSY. */
+/* #3703 -- while set, every rename whose destination is `path` fails with EBUSY. */
 const failRename = vi.hoisted(() => ({ path: null as string | null }));
 vi.mock('node:fs/promises', async () => {
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
