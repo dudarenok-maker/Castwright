@@ -2,6 +2,10 @@
 
      npx tsx server/scripts/stage2-format-matrix.ts run --engine <local|gemini>
          --group <pilot|en|other|all> --max-minutes <m> [--half first|rest]
+     npx tsx server/scripts/stage2-format-matrix.ts reuse --engine <local|gemini>
+         --group <pilot|en|other|all> [--half first|rest]
+     npx tsx server/scripts/stage2-format-matrix.ts index --engine <local|gemini>
+         --src <server/src of the build the old results were made on>
      npx tsx server/scripts/stage2-format-matrix.ts sample
      npx tsx server/scripts/stage2-format-matrix.ts pilot
      npx tsx server/scripts/stage2-format-matrix.ts rosters [--group pilot] --max-minutes <m>
@@ -34,6 +38,15 @@
    unclear. `score` asks for a third reader by writing the split cards to
    `split-batch-N.md`. `report` prints markdown; the labels of an English passage
    are `<corpus>/labels/<id>.json`, a list of {speakerId, start, end}.
+   Every server build has its own results, saved calls and cards, under
+   `<corpus>/builds/<build>/`; the first results stay in `<corpus>/runs` and
+   `<corpus>/cards`. A request that was made before, on any build, is answered
+   from its saved reply when nothing about it differs; `run` makes only the
+   others. `reuse` does the same without an engine: it writes the results that
+   need no call and lists the calls that are missing. Results made before requests
+   were saved need `index` once, with the source of the build they were made on.
+   `--build` reads another build's results and cards with `cards`, `score`,
+   `halfway` and `report`.
    `run` stops starting new arms at the time limit; running it again continues.
    `--half first` takes the first half of the sample, `--half rest` the rest of
    what `halfway.json`, beside the manifest, lists as undecided.
@@ -42,8 +55,8 @@
    run needs its own Ollama already listening (OLLAMA_URL, default port 11435).
    `--corpus` and `--lists` move the corpus folder and the manifest folder. */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -51,6 +64,8 @@ const LOCAL_MODEL = 'qwen38-cw-iq3-80k';
 const GPU_NAME = '5070 Ti';
 const USAGE =
   'usage: stage2-format-matrix.ts run --engine <local|gemini> --group <pilot|en|other|all> --max-minutes <m> [--half first|rest]\n' +
+  '       stage2-format-matrix.ts reuse --engine <local|gemini> --group <pilot|en|other|all> [--half first|rest]\n' +
+  '       stage2-format-matrix.ts index --engine <local|gemini> --src <old server/src>\n' +
   '       stage2-format-matrix.ts sample\n' +
   '       stage2-format-matrix.ts pilot\n' +
   '       stage2-format-matrix.ts rosters [--group pilot] --max-minutes <m> [--half first|rest]\n' +
@@ -73,18 +88,20 @@ const { values, positionals } = parseArgs({
     lang: { type: 'string' },
     'reader-test': { type: 'boolean' },
     answers: { type: 'string' },
+    src: { type: 'string' },
+    build: { type: 'string' },
     corpus: { type: 'string', default: 'C:\\Claude\\castwright-corpus\\6180' },
     lists: { type: 'string', default: join(src, 'analyzer/attribution-eval/format-matrix') },
   },
 });
 const corpus = values.corpus;
-const runs = join(corpus, 'runs');
+const scratch = join(corpus, 'builds', 'scratch');
 
 /* Nothing reads or writes the owner's workspace or settings, and the knobs the
    test fixes do not follow the shell. All of it before the server code loads,
    hence the dynamic imports. */
-process.env.USER_SETTINGS_FILE = join(runs, 'scratch', 'user-settings.json');
-process.env.WORKSPACE_DIR = join(runs, 'scratch', 'workspace');
+process.env.USER_SETTINGS_FILE = join(scratch, 'user-settings.json');
+process.env.WORKSPACE_DIR = join(scratch, 'workspace');
 process.env.ATTRIBUTION_ESCALATION = 'off';
 process.env.STRUCTURE_ENGINE = 'true';
 delete process.env.ANALYZER_OLLAMA_STRUCTURED_OUTPUT;
@@ -93,6 +110,10 @@ process.env.OLLAMA_URL ||= 'http://127.0.0.1:11435';
 
 const runner = await import('../src/analyzer/attribution-eval/format-matrix/runner.js');
 const handoff = await import('../src/handoff/protocol.js');
+const builds = await import('../src/analyzer/attribution-eval/format-matrix/builds.js');
+const BUILD = runner.buildHash(src);
+/* The build whose results and cards are read. */
+const READ_BUILD = values.build ?? BUILD;
 type Engine = import('../src/analyzer/attribution-eval/format-matrix/runner.js').Engine;
 type Passage = import('../src/analyzer/attribution-eval/format-matrix/runner.js').Passage;
 
@@ -105,7 +126,15 @@ if (positionals[0] === 'simulate') {
   for (const r of simulate()) {
     console.log(
       `${r.sample} | ${r.worse} | ${r.swapRate ? `1 in ${Math.round(1 / r.swapRate)}` : '0'} | ` +
-        [r.on, r.off, r.undecided, r.halfway!.on, r.halfway!.off, r.halfway!.undecided, r.halfway!.first]
+        [
+          r.on,
+          r.off,
+          r.undecided,
+          r.halfway!.on,
+          r.halfway!.off,
+          r.halfway!.undecided,
+          r.halfway!.first,
+        ]
           .map((n) => `${n.toFixed(1)}%`)
           .join(' | '),
     );
@@ -128,12 +157,57 @@ const HALF = values.half === 'first' || values.half === 'rest' ? values.half : u
 /* A `--half` that is not one of the two, or one asked of the pilot. */
 const badHalf = values.half !== undefined && (!HALF || values.group === 'pilot');
 
-function printStatus(engine: Engine): void {
-  for (const s of runner.statusOf(runs, engine, lists, readHalfway())) {
-    console.log(
-      `${engine} ${s.group}: ${s.passages} passages, ${s.arms} arms: ${s.ok} done, ` +
-        `${s.failed} given up, ${s.left} left (${s.retrying} to retry)`,
-    );
+function printStatus(engine: Engine, only?: string): void {
+  const found = builds.buildsIn(corpus);
+  const shown = only ? [{ build: only, dir: builds.resultsDirOf(corpus, only) }] : found;
+  for (const { build, dir } of shown) {
+    console.log(`build ${build}${build === BUILD ? ' (current)' : ''}`);
+    for (const s of runner.statusOf(dir, engine, lists, readHalfway())) {
+      console.log(
+        `${engine} ${s.group}: ${s.passages} passages, ${s.arms} arms: ${s.ok} done, ` +
+          `${s.failed} given up, ${s.left} left (${s.retrying} to retry)`,
+      );
+    }
+  }
+}
+
+/* The missing calls by language and passage, for the arms an older build ran;
+   the arms no build ran are only counted. Later calls of a listed arm may
+   follow from the missing one. */
+function printMissing(
+  engine: Engine,
+  missing: import('../src/analyzer/attribution-eval/format-matrix/reuse.js').MissingCall[],
+): void {
+  const language = new Map(
+    [...lists.manifest, ...lists.pilot].map((p) => [p.id, p.language] as const),
+  );
+  const made = builds.armsMade(corpus, engine, BUILD);
+  const isMade = (c: (typeof missing)[number]) => made.has(`${c.passageId} ${c.arm} ${c.pass}`);
+  const unmade = new Map<string, number>();
+  for (const call of missing.filter((c) => !isMade(c))) {
+    const name = language.get(call.passageId)!;
+    unmade.set(name, (unmade.get(name) ?? 0) + 1);
+  }
+  const owed = missing.filter(isMade);
+  const byLanguage = new Map<string, Map<string, string[]>>();
+  for (const call of owed) {
+    const name = language.get(call.passageId)!;
+    const passages = byLanguage.get(name) ?? new Map<string, string[]>();
+    byLanguage.set(name, passages);
+    const said = `${call.arm === 'units' ? 'compact' : 'full'} arm${call.pass === 2 ? ' pass 2' : ''}: ${call.shape === 'units' ? 'short' : 'full'} call`;
+    passages.set(call.passageId, [...(passages.get(call.passageId) ?? []), said]);
+  }
+  console.log(`[format-matrix] ${engine}: ${owed.length} missing calls of arms an older build ran`);
+  for (const [name, passages] of [...byLanguage].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const calls = [...passages.values()].reduce((n, c) => n + c.length, 0);
+    console.log(`[format-matrix] ${engine} ${name}: ${calls} calls in ${passages.size} passages`);
+    for (const [id, said] of [...passages].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      console.log(`[format-matrix]   ${id}: ${said.join(', ')}`);
+    }
+  }
+  const rest = [...unmade].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, n]) => `${name} ${n}`);
+  if (rest.length) {
+    console.log(`[format-matrix] ${engine}: first calls of arms no build ran: ${rest.join(', ')}`);
   }
 }
 
@@ -149,10 +223,11 @@ function gpuOk(): boolean {
   }
 }
 
-async function run(): Promise<number> {
+/* `offline` makes no call: it writes what saved replies give and lists the rest. */
+async function run(offline = false): Promise<number> {
   const engine = values.engine;
   const group = runner.GROUPS.find((g) => g === values.group);
-  const maxMinutes = Number(values['max-minutes']);
+  const maxMinutes = offline ? Infinity : Number(values['max-minutes']);
   if ((engine !== 'local' && engine !== 'gemini') || !group || !(maxMinutes > 0) || badHalf) {
     console.error(USAGE);
     return 1;
@@ -164,25 +239,32 @@ async function run(): Promise<number> {
     return 1;
   }
 
-  const [{ configValue }, capacityModule, settings, reasoning, prompt, numCtx] = await Promise.all([
-    import('../src/config/resolver.js'),
-    import('../src/analyzer/capacity.js'),
-    import('../src/workspace/user-settings.js'),
-    import('../src/analyzer/reasoning.js'),
-    import('../src/analyzer/runner/prompt.js'),
-    import('../src/analyzer/ollama-settings.js'),
-  ]);
+  const [{ configValue }, capacityModule, settings, reasoning, prompt, numCtx, reuse] =
+    await Promise.all([
+      import('../src/config/resolver.js'),
+      import('../src/analyzer/capacity.js'),
+      import('../src/workspace/user-settings.js'),
+      import('../src/analyzer/reasoning.js'),
+      import('../src/analyzer/runner/prompt.js'),
+      import('../src/analyzer/ollama-settings.js'),
+      import('../src/analyzer/attribution-eval/format-matrix/reuse.js'),
+    ]);
 
   let model: string;
-  let analyzer: import('../src/analyzer/types.js').Analyzer;
+  let analyzer: import('../src/analyzer/runner/transport-analyzer.js').TransportAnalyzer;
   if (engine === 'local') {
     model = LOCAL_MODEL;
     const url = process.env.OLLAMA_URL!.replace(/\/+$/, '');
-    if (!gpuOk()) {
+    if (!offline && !gpuOk()) {
       console.error(`[format-matrix] stopped: gpu-lost (nvidia-smi does not list the ${GPU_NAME})`);
       return 2;
     }
-    const answers = await fetch(`${url}/api/tags`).then((r) => r.ok, () => false);
+    const answers =
+      offline ||
+      (await fetch(`${url}/api/tags`).then(
+        (r) => r.ok,
+        () => false,
+      ));
     if (!answers) {
       console.error(`[format-matrix] stopped: engine-unreachable (no Ollama at ${url})`);
       return 1;
@@ -191,7 +273,7 @@ async function run(): Promise<number> {
     analyzer = new OllamaAnalyzer({ url, model });
   } else {
     model = configValue<string>('analyzer.gemini.model');
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = offline ? 'none' : process.env.GEMINI_API_KEY;
     if (!apiKey) {
       console.error('[format-matrix] GEMINI_API_KEY is not set');
       return 1;
@@ -200,21 +282,51 @@ async function run(): Promise<number> {
     analyzer = new GeminiAnalyzer({ apiKey, model });
   }
 
-  await capacityModule.warmCapacityFor({ engine, model });
+  if (!offline) await capacityModule.warmCapacityFor({ engine, model });
   const capacity = capacityModule.resolveCapacity({ engine, model });
+  /* Gemini's context size comes from its model list, which is not asked offline. */
+  const contextSize =
+    engine === 'local'
+      ? numCtx.resolveAnalyzerNumCtx(model)
+      : offline
+        ? builds.savedContextSize(corpus, engine, model)
+        : capacity.contextTokens;
+  if (contextSize === undefined) {
+    console.error(`[format-matrix] no saved result of ${model} gives its context size`);
+    return 1;
+  }
   const header = {
-    build: runner.buildHash(src),
+    build: BUILD,
     model,
-    contextSize: engine === 'local' ? numCtx.resolveAnalyzerNumCtx(model) : capacity.contextTokens,
-    reasoning: reasoning.resolveReasoningSetting(settings.getCachedUserSettings(), { engine, model }),
+    contextSize,
+    reasoning: reasoning.resolveReasoningSetting(settings.getCachedUserSettings(), {
+      engine,
+      model,
+    }),
     structuredOutput: configValue<string>(
       engine === 'local' ? 'analyzer.ollama.structuredOutput' : 'analyzer.gemini.structuredOutput',
     ),
   };
   console.log(`[format-matrix] ${engine} ${group}: ${JSON.stringify(header)}`);
 
-  const hashFor = async (skill: 'per_chapter_stage2' | 'per_chapter_stage2_units', language: string) =>
-    runner.sha256(prompt.buildSystemInstruction(await prompt.loadSkill(skill), language, skill));
+  const hashFor = async (
+    skill: 'per_chapter_stage2' | 'per_chapter_stage2_units',
+    language: string,
+  ) => runner.sha256(prompt.buildSystemInstruction(await prompt.loadSkill(skill), language, skill));
+
+  const calls = new reuse.CallSession({
+    engine,
+    model,
+    contextSize,
+    transport: reuse.transportHash(src, engine),
+    outputCap: (req) =>
+      engine === 'local'
+        ? req.maxOutputTokens
+        : configValue<number>('analyzer.gemini.maxOutputTokens'),
+    build: BUILD,
+    sources: builds.savedSources(corpus, engine, BUILD),
+    offline,
+  });
 
   const summary = await runner.runMatrix({
     engine,
@@ -222,9 +334,10 @@ async function run(): Promise<number> {
     lists,
     half: HALF,
     halfway,
-    resultsDir: runs,
+    resultsDir: builds.resultsDirOf(corpus, BUILD),
     maxMinutes,
-    analyzer,
+    analyzer: reuse.wrapAnalyzer(analyzer, calls),
+    calls,
     capacity,
     header,
     promptHashes: async (language) => ({
@@ -233,18 +346,58 @@ async function run(): Promise<number> {
     }),
     readPassage,
     readRoster,
-    ...(engine === 'local' ? { gpuOk } : {}),
+    ...(engine === 'local' && !offline ? { gpuOk } : {}),
   });
-  console.log(`[format-matrix] ${JSON.stringify(summary)}`);
-  printStatus(engine);
+  const { missing, ...counts } = summary;
+  console.log(`[format-matrix] ${JSON.stringify(counts)}`);
+  if (offline) printMissing(engine, missing ?? []);
+  printStatus(engine, BUILD);
   if (summary.stopped === 'gpu-lost') return 2;
   return ['done', 'time-limit', 'daily-quota'].includes(summary.stopped) ? 0 : 1;
 }
 
-const readPassage = (p: Passage) =>
-  readFileSync(join(corpus, 'passages', `${p.id}.txt`), 'utf8');
-const readRoster = (p: Passage) => readFileSync(join(corpus, 'rosters', `${p.roster}.json`), 'utf8');
-const cardsDir = join(corpus, 'cards');
+/* The index of results that saved no requests (plan 308, "Reusing saved replies"). */
+async function makeIndex(): Promise<number> {
+  const engine = values.engine;
+  const oldSrc = values.src;
+  if ((engine !== 'local' && engine !== 'gemini') || !oldSrc) {
+    console.error(USAGE);
+    return 1;
+  }
+  const { indexBuild } =
+    await import('../src/analyzer/attribution-eval/format-matrix/legacy-index.js');
+  const { configValue } = await import('../src/config/resolver.js');
+  /* The pilot is left out: its results come from another build, and nothing is
+     scored from them. */
+  const { build, records, arms, reproduced } = await indexBuild({
+    srcDir: resolve(oldSrc),
+    resultsDir: builds.resultsDirOf(corpus, builds.FIRST_BUILD),
+    engine,
+    group: 'all',
+    passages: lists.manifest,
+    readPassage,
+    readRoster,
+    ...(engine === 'gemini'
+      ? { outputCap: () => configValue<number>('analyzer.gemini.maxOutputTokens') }
+      : {}),
+  });
+  console.log(
+    `[format-matrix] ${engine}: ${reproduced} of ${arms} finished arms reproduced, ` +
+      `${records.length} requests`,
+  );
+  if (!build) return 1;
+  const dir = join(corpus, 'builds', 'index');
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `${build}-${engine}.jsonl`);
+  writeFileSync(path, records.map((r) => `${JSON.stringify(r)}\n`).join(''), { flag: 'wx' });
+  console.log(`[format-matrix] wrote ${path}`);
+  return 0;
+}
+
+const readPassage = (p: Passage) => readFileSync(join(corpus, 'passages', `${p.id}.txt`), 'utf8');
+const readRoster = (p: Passage) =>
+  readFileSync(join(corpus, 'rosters', `${p.roster}.json`), 'utf8');
+const cardsDir = builds.cardsDirOf(corpus, READ_BUILD);
 const ENGINES: Engine[] = ['local', 'gemini'];
 
 /* What `cards`, `score` and `report` share. Loaded on demand, so that `run` and
@@ -257,7 +410,7 @@ async function scoring() {
   ]);
   const resultsOf = (engine: Engine) =>
     runner.readJsonl<import('../src/analyzer/attribution-eval/format-matrix/runner.js').ResultLine>(
-      runner.resultsPath(runs, engine, 'all'),
+      runner.resultsPath(builds.resultsDirOf(corpus, READ_BUILD), engine, 'all'),
     );
   const labels = (p: Passage) =>
     JSON.parse(
@@ -323,9 +476,8 @@ async function makeCards(): Promise<number> {
       return 1;
     }
     if (HALF) {
-      const { halfCards } = await import(
-        '../src/analyzer/attribution-eval/format-matrix/halfway.js'
-      );
+      const { halfCards } =
+        await import('../src/analyzer/attribution-eval/format-matrix/halfway.js');
       const made = halfCards(
         { manifest: lists.manifest, results: resultsOf(engine), ...source },
         engine,
@@ -422,9 +574,8 @@ async function printReport(): Promise<number> {
 
 async function checkAtHalfway(): Promise<number> {
   const { cards, resultsOf, labels, read } = await scoring();
-  const { writeHalfway } = await import(
-    '../src/analyzer/attribution-eval/format-matrix/halfway.js'
-  );
+  const { writeHalfway } =
+    await import('../src/analyzer/attribution-eval/format-matrix/halfway.js');
   const path = join(values.lists, 'halfway.json');
   const lines = writeHalfway(path, () => {
     const test = read('reader-test');
@@ -444,12 +595,10 @@ async function checkAtHalfway(): Promise<number> {
 }
 
 async function makeSample(): Promise<number> {
-  const { buildSample, tagTable, writeSample } = await import(
-    '../src/analyzer/attribution-eval/format-matrix/sample.js'
-  );
-  const { languageTable } = await import(
-    '../src/analyzer/attribution-eval/format-matrix/sample-other.js'
-  );
+  const { buildSample, tagTable, writeSample } =
+    await import('../src/analyzer/attribution-eval/format-matrix/sample.js');
+  const { languageTable } =
+    await import('../src/analyzer/attribution-eval/format-matrix/sample-other.js');
   const sample = buildSample(
     corpus,
     join(src, 'analyzer/attribution-eval/__fixtures__'),
@@ -463,7 +612,9 @@ async function makeSample(): Promise<number> {
       `parser less labels ${gap.toFixed(2)} points`,
   );
   for (const [style, [a, b]] of Object.entries(byStyle)) {
-    console.log(`[format-matrix] ${style}: mean per passage labels ${a.toFixed(2)}%, parser ${b.toFixed(2)}%`);
+    console.log(
+      `[format-matrix] ${style}: mean per passage labels ${a.toFixed(2)}%, parser ${b.toFixed(2)}%`,
+    );
   }
   if (Math.abs(gap) > 5) {
     console.error('[format-matrix] the shares are more than 5 points apart: nothing written');
@@ -481,7 +632,9 @@ async function makePilot(): Promise<number> {
   const { SAMPLE_SEED } = await import('../src/analyzer/attribution-eval/format-matrix/sample.js');
   const books = join(corpus, '..', 'books');
   const pilot = writePilot(corpus, books, values.lists, lists.manifest, SAMPLE_SEED);
-  console.log(`[format-matrix] wrote ${pilot.length} pilot passages: ${pilot.map((p) => p.id).join(' ')}`);
+  console.log(
+    `[format-matrix] wrote ${pilot.length} pilot passages: ${pilot.map((p) => p.id).join(' ')}`,
+  );
   return 0;
 }
 
@@ -535,7 +688,9 @@ async function makeRosterFiles(): Promise<number> {
               analyzer.runStage1Chapter(
                 manuscriptId,
                 chapter.id,
-                analysis.buildStage1ChapterInbox(manuscriptId, 'Untitled', { ...chapter, body }, [...roster.values()]),
+                analysis.buildStage1ChapterInbox(manuscriptId, 'Untitled', { ...chapter, body }, [
+                  ...roster.values(),
+                ]),
                 { language: p.language, inputBody: body },
               ),
           });
@@ -580,6 +735,8 @@ const COMMANDS: Record<string, () => Promise<number>> = {
   score: scoreAnswers,
   halfway: checkAtHalfway,
   report: printReport,
+  reuse: () => run(true),
+  index: makeIndex,
 };
 
 if (positionals[0] in COMMANDS) {
@@ -588,8 +745,8 @@ if (positionals[0] in COMMANDS) {
     return 1;
   });
 } else if (positionals[0] === 'status') {
-  printStatus('local');
-  printStatus('gemini');
+  printStatus('local', values.build);
+  printStatus('gemini', values.build);
   process.exit(0);
 } else if (positionals[0] === 'run') {
   process.exit(

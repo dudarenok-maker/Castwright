@@ -13,8 +13,14 @@ import { INBOX, OUTBOX, writeInbox } from '../../../handoff/protocol.js';
 import { AnalyzerInvalidOutputError, LocalUnreachableError } from '../../errors.js';
 import { DailyQuotaExhaustedError } from '../../rate-limit.js';
 import type { Analyzer, StageCall } from '../../types.js';
+import { OLLAMA_RETRY_POLICY } from '../../runner/retry-policy.js';
+import { identitySchemaAdapter, StageRunner } from '../../runner/stage-runner.js';
+import { TransportAnalyzer } from '../../runner/transport-analyzer.js';
+import type { ChatTransport } from '../../runner/transport.js';
+import { CallSession, wrapAnalyzer, type SavedCall } from './reuse.js';
 import {
   buildHash,
+  callsPath,
   halfOf,
   HeaderMismatchError,
   readHalfway,
@@ -524,5 +530,118 @@ describe('the halves of a run', () => {
 describe('ManifestSchema', () => {
   it('refuses two passages with one id', () => {
     expect(ManifestSchema.safeParse({ passages: [passage('a'), passage('a')] }).success).toBe(false);
+  });
+});
+
+describe('runMatrix with saved replies (#6180)', () => {
+  /* The real stage runner over an invented engine, so that prompts, validation and
+     the parser are the app's own. */
+  function engine(sent: string[]) {
+    const transport: ChatTransport = {
+      kind: 'ollama',
+      model: 'm',
+      send: async (req) => {
+        const units = JSON.stringify(req.structuredOutput).includes('"u"');
+        sent.push(units ? 'units' : 'full');
+        const lines = req.messages[0].content.match(/^\d+: .*$/gm) ?? [];
+        const text = JSON.stringify(units ? unitsReply(lines.join('\n')) : FULL_REPLY);
+        return {
+          text,
+          reasoningSeen: false,
+          finish: 'stop',
+          usage: { outputTokens: 7 },
+          receivedBytes: text.length,
+        };
+      },
+    };
+    return new TransportAnalyzer(
+      new StageRunner({
+        transport,
+        policy: OLLAMA_RETRY_POLICY,
+        settings: () => ({ structuredOutput: 'schema', maxOutputTokens: -1, reasoning: 'off' }),
+        adaptSchema: identitySchemaAdapter,
+      }),
+    );
+  }
+
+  function build(name: string, sources: string[], offline: boolean, over: Partial<RunOptions> = {}) {
+    const sent: string[] = [];
+    let clock = 0;
+    const calls = new CallSession({
+      engine: 'local',
+      model: 'm',
+      contextSize: 32_768,
+      transport: 't',
+      outputCap: (req) => req.maxOutputTokens,
+      build: name,
+      sources: sources.map((s) => readJsonl<SavedCall>(callsPath(join(dir, s), 'local'))),
+      offline,
+      now: () => (clock += 500),
+    });
+    const base = options(over);
+    return {
+      sent,
+      run: () =>
+        runMatrix({
+          ...base,
+          resultsDir: join(dir, name),
+          header: { ...base.header, build: name },
+          analyzer: wrapAnalyzer(engine(sent), calls),
+          calls,
+        }),
+      results: () => readJsonl<ResultLine>(resultsPath(join(dir, name), 'local', 'all')),
+      saved: () => readJsonl<SavedCall>(callsPath(join(dir, name), 'local')),
+    };
+  }
+
+  it('builds another build’s results from saved replies, calling nothing', async () => {
+    const first = build('b1', [], false);
+    await first.run();
+    expect(first.sent).toHaveLength(4);
+
+    const second = build('b2', ['b1'], true);
+    const summary = await second.run();
+
+    expect(summary).toEqual({ stopped: 'done', ok: 4, failed: 0, left: 0 });
+    expect(second.sent).toEqual([]);
+    expect(second.results().map((l) => l.sentences)).toEqual(first.results().map((l) => l.sentences));
+    for (const [i, line] of second.results().entries()) {
+      const made = first.results()[i];
+      expect(line.header.build).toBe('b2');
+      expect(line.requests).toEqual([{ shape: line.arm, reused: true, wallMs: 500 }]);
+      expect(made.requests).toEqual([{ shape: line.arm, reused: false, wallMs: 500 }]);
+      /* A reused call is never timed as zero. */
+      expect(line.wallMs).toBeGreaterThanOrEqual(500);
+      expect(line.calls).toEqual(made.calls);
+    }
+    expect(second.saved().map((c) => [c.reused, c.build])).toEqual(Array(4).fill([true, 'b1']));
+  });
+
+  it('offline, lists what is missing and writes no result for it', async () => {
+    const first = build('b1', [], false);
+    await first.run();
+    const kept = first.saved().filter((c) => !(c.passageId === 'b' && c.arm === 'units'));
+    writeFileSync(callsPath(join(dir, 'b1'), 'local'), kept.map((c) => JSON.stringify(c)).join('\n'));
+
+    const second = build('b2', ['b1'], true);
+    const summary = await second.run();
+
+    expect(summary).toMatchObject({ ok: 3, failed: 0, left: 1 });
+    expect(summary.missing!.map((m) => [m.passageId, m.arm, m.shape])).toEqual([['b', 'units', 'units']]);
+    expect(armsOf(second.results())).not.toContain('b units ok');
+    expect(second.results()).toHaveLength(3);
+
+    /* The run then makes only that one. */
+    const third = build('b2', ['b1'], false);
+    expect(await third.run()).toEqual({ stopped: 'done', ok: 1, failed: 0, left: 0 });
+    expect(third.sent).toEqual(['units']);
+  });
+
+  it('saves no call of an arm during which the card dropped out', async () => {
+    let answers = 0;
+    const lost = build('b1', [], false, { gpuOk: () => answers++ === 0 });
+
+    expect((await lost.run()).stopped).toBe('gpu-lost');
+    expect(lost.saved()).toEqual([]);
   });
 });

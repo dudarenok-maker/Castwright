@@ -26,6 +26,7 @@ import type { TransportUsage } from '../../runner/transport-usage.js';
 import type { Analyzer, StageCall } from '../../types.js';
 import { rosterToStage1 } from '../run-eval.js';
 import { parseRosterSnapshot } from '../roster-schema.js';
+import { callShape, type CallSession, type MissingCall, type RequestStat, type SavedCall } from './reuse.js';
 
 export type Engine = 'local' | 'gemini';
 export type Group = 'pilot' | 'en' | 'other' | 'all';
@@ -250,6 +251,8 @@ export interface ResultLine {
   throttleMs: number;
   /** One per analyzer call, a validation retry's second request included. */
   calls: CallStat[];
+  /** One per request sent or reused; results made before reuse have none. */
+  requests?: RequestStat[];
   shortCalls: number;
   fallbacks: string[];
   reason?: string;
@@ -315,6 +318,10 @@ export function resultsPath(dir: string, engine: Engine, group: Group): string {
 
 export function repliesPath(dir: string, engine: Engine, group: Group): string {
   return join(dir, engine, group === 'pilot' ? 'pilot-replies.jsonl' : 'replies.jsonl');
+}
+
+export function callsPath(dir: string, engine: Engine): string {
+  return join(dir, engine, 'calls.jsonl');
 }
 
 /** A line cut short by a crash or a restart is not a result. */
@@ -430,6 +437,9 @@ export interface RunOptions {
   resultsDir: string;
   maxMinutes: number;
   analyzer: Analyzer;
+  /** The session `analyzer`'s transport is wrapped in: saved replies are reused
+      through it and every request is saved. */
+  calls?: CallSession;
   capacity: EngineCapacity;
   header: RunHeader;
   promptHashes: (language: string) => Promise<Record<Arm, string>>;
@@ -459,6 +469,8 @@ export interface RunSummary {
   failed: number;
   /** Arms of the group still to run. */
   left: number;
+  /** Offline: the requests that have no saved reply. */
+  missing?: MissingCall[];
 }
 
 /* An error that says nothing about the passage: the run ends and the arm is not
@@ -541,7 +553,7 @@ function recordingAnalyzer(
       saved++;
     };
     try {
-      return await send({
+      return await callShape.run(shape, () => send({
         ...call,
         onChunk: (info) => {
           /* A retried request starts its buffer again. */
@@ -558,7 +570,7 @@ function recordingAnalyzer(
           stat.evalCount = (stat.evalCount ?? 0) + timing.evalCount;
           call.onEvalTiming?.(timing);
         },
-      });
+      }));
     } catch (err) {
       if (buffer || !saved) flush(false, undefined, (err as Error)?.name);
       throw err;
@@ -670,6 +682,12 @@ export async function runMatrix(opts: RunOptions): Promise<RunSummary> {
       ...extra,
     });
 
+    opts.calls?.begin({ passageId: passage.id, arm, pass, try: tries });
+    const keepCalls = () => {
+      for (const call of opts.calls?.end().records ?? []) {
+        appendJsonl(callsPath(opts.resultsDir, opts.engine), call satisfies SavedCall);
+      }
+    };
     let result: ResultLine;
     try {
       const out = await attributeChapterStage2({
@@ -704,7 +722,10 @@ export async function runMatrix(opts: RunOptions): Promise<RunSummary> {
     } catch (err) {
       if (err instanceof SetupError) throw err;
       const stop = stopFor(err);
-      if (stop) return { ...summary, ...stop };
+      if (stop) {
+        keepCalls();
+        return { ...summary, ...stop };
+      }
       const name = (err as Error)?.name ?? 'Error';
       result = line('failed', { reason: name, message: String((err as Error)?.message ?? err) });
     } finally {
@@ -713,6 +734,19 @@ export async function runMatrix(opts: RunOptions): Promise<RunSummary> {
     /* A card that dropped out during the arm may have shaped its result. */
     if (await gpuLost()) return { ...summary, stopped: 'gpu-lost' };
 
+    keepCalls();
+    const used = opts.calls?.end();
+    if (used) {
+      /* A second opinion with no reply is swallowed by the app: the arm looks
+         finished and is not. */
+      if (used.missing.length) {
+        (summary.missing ??= []).push(...used.missing);
+        continue;
+      }
+      result.requests = used.requests;
+      result.wallMs += used.reusedMs;
+      result.throttleMs += used.reusedThrottleMs;
+    }
     appendJsonl(path, result);
     if (result.status === 'ok') {
       summary.ok++;

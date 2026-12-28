@@ -171,6 +171,17 @@ Main's parser and engine changes (#6491, #6492, #6494, #6301/#6489, #6490) now a
 - `halfway.json` states no build, and its settled outcomes override new numbers in the report. A run on new code needs that settled by hand.
 - A Chinese or Japanese line ending in `。！？」』）】》］` is a finished line for `hasWrappedLines`.
 
+## Reusing saved replies (2026-12-28)
+
+A later server build gets its own results without repeating calls that have not changed.
+
+- **What matches.** A call is answered from a saved reply only if the engine, the model, the context size, the output cap, the transport's source, the system prompt, every message, the schema, the temperature, the reasoning setting and the extra parameters are all the same, and it is the same passage, format, pass, try and occurrence. Anything else is a missing call. For Gemini the output cap in the key is the configured knob, because the resolved number depends on the model list.
+- **Two uses.** `run` makes only the missing calls. `reuse` makes none: it writes the results that need none and lists the missing calls per engine, language and passage. A missing call can lead to more (a short reply that falls back adds a full one).
+- **Where.** Each build has `<corpus>/builds/<build>/` with its results, saved calls (`<engine>/calls.jsonl`) and cards. The results of build `348808911e5ce52b` stay where they were and are never written to. `status` counts per build.
+- **Time.** A reused call keeps the time the original call took, so a format's time is the time its calls took when they were made. No reused call counts as zero.
+- **The first build's results saved no requests.** `index --src <old server/src>` runs that build's own code over its saved replies, records each request it sends, and keeps only the arms whose sentences it reproduces: local 628 of 628 (854 requests), Gemini 580 of 580 (987). The time of each call was not saved, so an arm's time is shared among its calls by output tokens. A reply's finish reason was not saved either: a reply that is not JSON and was its call's only reply is read as cut off at the output limit. The pilot is not indexed: it comes from another build and is not scored.
+- **After the next change on main** nothing needs doing: run `reuse` to see the missing calls, then `run`.
+
 ## How the default is stored
 
 `UNIT_LANGUAGES` becomes a table: `Record<'local' | 'gemini' | 'openai', readonly string[]>`, starting as `['en']` for all three, so nothing changes until the outcome is applied. `openai` (any OpenAI-compatible endpoint) keeps `['en']` as set by the owner's decision and is marked "not measured". The engine is the one configured for the job; a call that moves to the fallback engine keeps the format already chosen, as today.
