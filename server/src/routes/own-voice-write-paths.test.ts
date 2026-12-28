@@ -2081,7 +2081,14 @@ describe('a Save of a My voices name and the entry it names (#6456)', () => {
     'a %s design in the other book leaves the library file as it was',
     async (kind) => {
       await assignedAndSaved();
-      expect((await design('Book Two', kind === 'base' ? {} : { emotion: kind })).status).toBe(200);
+      const before = wrenIn('Book Two');
+      const res = await design('Book Two', kind === 'base' ? {} : { emotion: kind });
+      /* #4948 -- a row's own My voice takes no emotion variant (plan 312). */
+      expect(res.status).toBe(kind === 'base' ? 200 : 409);
+      if (kind !== 'base') {
+        expect(res.body.error).toContain('uses a voice from My voices');
+        expect(wrenIn('Book Two')).toEqual(before);
+      }
       expect(readPt(LIB)).toBe('LIB-VOICE');
       expect(existsSync(qwenVoicePtPath(`${LIB}__angry`))).toBe(false);
     },
