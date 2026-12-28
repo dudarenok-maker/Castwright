@@ -18,6 +18,7 @@ import { analysisSlice } from './analysis-slice';
 import { queueSlice, type QueueEntry } from './queue-slice';
 import { accountSlice } from './account-slice';
 import { setQueuePaused } from './queue-thunks';
+import type { AppDispatch } from './index';
 import { notificationsSlice } from './notifications-slice';
 import { generationStreamMiddleware } from './generation-stream-middleware';
 import { queueDispatcherMiddleware } from './queue-dispatcher-middleware';
@@ -315,7 +316,7 @@ describe('queue-driven generation integration (plan 111)', () => {
 
     /* The server stays the source of truth: the user's Resume is a later request. */
     serverPaused = false;
-    await store.dispatch(setQueuePaused(false));
+    await (store.dispatch as unknown as AppDispatch)(setQueuePaused(false));
     await flush();
     expect(openedChapters()).toEqual([[1], [2], [3]]);
   });
@@ -338,7 +339,7 @@ describe('queue-driven generation integration (plan 111)', () => {
         store.dispatch(notificationsSlice.actions.dismissToast(t.id));
       }
       serverPaused = false;
-      await store.dispatch(setQueuePaused(false));
+      await (store.dispatch as unknown as AppDispatch)(setQueuePaused(false));
       await flush();
     }
   });
