@@ -716,8 +716,12 @@ export async function mintVoicesForBookCopy(
   });
 
   const undos: Array<() => Promise<void>> = [];
+  /* Every step is tried: one that throws must not leave the later copies, nor
+     replace the error this call failed with. */
   const undo = async (): Promise<void> => {
-    for (const u of undos) await u();
+    for (const u of undos) {
+      await u().catch((e) => console.warn('[qwen-voice] could not remove a copied voice', e));
+    }
   };
   try {
     for (const [key, members] of groups) {

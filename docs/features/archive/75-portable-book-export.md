@@ -152,7 +152,7 @@ Pinned by `server/src/import/scan-import-folder.test.ts` "round-trip" case. The 
 Run with the real server + `npm run dev` (mock mode also works end-to-end on the tile presence; the round-trip requires the real backend).
 
 1. Open Listen view for any complete book. The "Or download a file" rail shows five tiles in a 4-column grid on desktop. The fourth tile is "Portable bundle".
-2. Click Download on the Portable bundle tile. The browser saves a `<slug>.portable.zip` file. Open it with any zip viewer and confirm MANIFEST.json is the first entry.
+2. Click Download on the Portable bundle tile. The browser saves a `<bookId>.portable.zip` file. Open it with any zip viewer and confirm MANIFEST.json is the first entry.
 3. Navigate to the Library view. A pill button "Import portable bundle" sits to the left of "Start a new book".
 4. Click Import portable bundle, select the zip from step 2. A toast surfaces "Imported: <book-title>" (followed by a second sentence if the backup has no cast or its cast was not confirmed); the library refreshes and the imported book appears (with " (imported)" appended to the title if the source book was still present in the workspace).
 5. Open the imported book — every chapter has audio, the manuscript matches, and the cover matches (it is re-encoded to JPEG on import, so compare visually, not byte-for-byte).

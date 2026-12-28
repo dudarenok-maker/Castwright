@@ -4825,10 +4825,20 @@ paths:
                                 imported bundle's state.json is rewritten
                                 with the new title and bookId so the
                                 library scan picks up a distinct entry.
-        - `overwrite` — writes into the existing directory, preserving
-                        files not in the bundle (e.g. the user's
-                        listen-progress.json). The bundle's cast files and
-                        text corrections are ignored.
+        - `overwrite` — writes into the existing directory, which keeps
+                        its bookId, replacing files by path. Each chapter the
+                        bundle carries audio for has its take replaced whole.
+                        Other files not in the bundle are left in place (the
+                        user's listen-progress.json survives), with these
+                        exceptions. A local manuscript-hints.json the bundle
+                        does not carry is deleted. A bundle with cast.json or
+                        cast-reuse-carryover.json replaces the cast files as a
+                        set, removing the ones it does not carry. A bundle
+                        with a cast or text corrections removes the local
+                        pending script review, clears the analysis cache, and
+                        removes local text corrections it does not carry.
+                        Returns 409 (`book_busy`) while a long job runs on
+                        the book.
         - `fail`      — returns 409 without touching disk.
 
         Per-file atomic write: each entry lands in a `.tmp-<pid>-<ts>`

@@ -32,6 +32,14 @@ vi.mock('../gpu/gpu-load.js', () => ({
 }));
 vi.mock('../gpu/sidecar-vram-sample.js', () => ({ maybeSampleSidecarEngine: async () => {} }));
 vi.mock('../gpu/capacity-retry.js', () => ({ withCapacityRetry: vi.fn() }));
+/* Pass-through, so a test can make one step of an undo throw. */
+const { recordSpy, forgetSpy } = vi.hoisted(() => ({ recordSpy: vi.fn(), forgetSpy: vi.fn() }));
+vi.mock('../workspace/separated-voices.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/separated-voices.js')>();
+  recordSpy.mockImplementation(actual.recordSeparatedVoice);
+  forgetSpy.mockImplementation(actual.forgetSeparatedVoice);
+  return { ...actual, recordSeparatedVoice: recordSpy, forgetSeparatedVoice: forgetSpy };
+});
 
 const AUTHOR = 'Della Renwick';
 const QWEN_KEY = 'qwen3-tts-0.6b';
@@ -285,6 +293,55 @@ describe.each([
     });
     expect(snapshot(voiceFiles())).toEqual(files);
     expect(records()).toEqual([]);
+  });
+
+  /* The record of the first copy cannot be removed: the first step of the undo throws. */
+  const failFirstUndoStep = () => {
+    const forget = forgetSpy.getMockImplementation() as (uuid: string) => Promise<void>;
+    recordSpy.mockClear();
+    forgetSpy.mockImplementation(async (uuid: string) => {
+      if (uuid === recordSpy.mock.calls[0]?.[0]) throw new Error('the first undo step failed');
+      await forget(uuid);
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    return {
+      warn,
+      first: () => recordSpy.mock.calls[0][0] as string,
+      restore: () => {
+        forgetSpy.mockImplementation(forget);
+        warn.mockRestore();
+      },
+    };
+  };
+
+  it('an undo step that throws is logged and the later ones still run', async () => {
+    seedVoices();
+    const files = snapshot(voiceFiles());
+    const broken = failFirstUndoStep();
+    try {
+      const { undo } = await run();
+      await undo();
+      expect(snapshot(voiceFiles())).toEqual(files);
+      expect(records()).toEqual([broken.first()]);
+      expect(broken.warn).toHaveBeenCalled();
+    } finally {
+      broken.restore();
+    }
+  });
+
+  it('a refusal keeps its own error when an undo step throws', async () => {
+    seedVoices();
+    const files = snapshot(voiceFiles());
+    const broken = failFirstUndoStep();
+    try {
+      await qwen.whileSaving('qwen-neither', async () => {
+        await expect(run()).rejects.toThrow('being saved right now');
+      });
+      expect(snapshot(voiceFiles())).toEqual(files);
+      expect(records()).toEqual([broken.first()]);
+    } finally {
+      broken.restore();
+    }
   });
 
   describe('with both books in place', () => {

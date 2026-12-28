@@ -556,6 +556,49 @@ describe('POST /api/import/portable', () => {
     expect(stateRead.title).toContain('(imported)');
   });
 
+  /* #6396 -- a rename import names the new folder twice; a client that is not
+     loopback gets neither with the home folder in it. */
+  it.each([
+    { client: 'a LAN client', ip: '192.168.1.50', masked: true },
+    { client: 'a loopback client', ip: '127.0.0.1', masked: false },
+  ])('answers $client a renamed import with the folder path masked: $masked', async (c) => {
+    const exported = await request(app)
+      .get(`/api/books/${encodeURIComponent(bookId)}/export/portable`)
+      .buffer(true)
+      .parse((response, callback) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => callback(null, Buffer.concat(chunks)));
+      });
+    expect(exported.status).toBe(200);
+    const zipPath = join(workspaceRoot, 'masked-upload.zip');
+    writeFileSync(zipPath, exported.body as Buffer);
+
+    const { portableImportRouter } = await import('./exports-portable.js');
+    const clientApp = express();
+    clientApp.use((req, _res, done) => {
+      Object.defineProperty(req, 'ip', { value: c.ip });
+      done();
+    });
+    clientApp.use('/api/import', portableImportRouter);
+    /* The home folder is the workspace, so the target lies under it everywhere. */
+    vi.stubEnv('HOME', workspaceRoot);
+    vi.stubEnv('USERPROFILE', workspaceRoot);
+    try {
+      const res = await request(clientApp).post('/api/import/portable').attach('file', zipPath);
+      expect(res.status).toBe(201);
+      const paths = [res.body.targetPath, res.body.conflict.renamedTo] as string[];
+      expect(paths[1]).toBe(paths[0]);
+      for (const p of paths) {
+        expect(p).toContain('(imported');
+        expect(p.startsWith(c.masked ? '~' : workspaceRoot), p).toBe(true);
+        expect(p.includes(workspaceRoot), p).toBe(!c.masked);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   /* #3714 review pass 1 — the 409 used to carry the target's absolute path (in
      `existingPath` and in `message`), and this app is served over LAN HTTPS.
      The body is a fixed sentence now; the path goes to the server log only. */

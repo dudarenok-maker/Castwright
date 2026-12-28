@@ -212,7 +212,14 @@ export function createPortableImportRouter(maxUploadBytes: number = MAX_BUNDLE_B
         raw === 'rename' || raw === 'overwrite' || raw === 'fail' ? raw : undefined;
 
       const result = await importPortableBundle({ path: req.file.path }, { onConflict });
-      return res.status(201).json({ ...result, targetPath: pathForClient(req, result.targetPath) });
+      const renamedTo = result.conflict?.renamedTo;
+      return res.status(201).json({
+        ...result,
+        targetPath: pathForClient(req, result.targetPath),
+        ...(renamedTo
+          ? { conflict: { ...result.conflict, renamedTo: pathForClient(req, renamedTo) } }
+          : {}),
+      });
     } catch (e) {
       if (e instanceof BundleConflictError) {
         /* Fixed sentence: the error's own message and `existingPath` name the
