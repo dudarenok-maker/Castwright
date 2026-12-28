@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **In Chinese books, spoken lines now stay with the person who says them.** A line could go to whoever spoke next. Analyse a book again to get this. (#6491)
 - **Kokoro no longer stops the voice engine when Castwright is in a folder with a long path, and it now works when your Windows user name or folder has accents or other special letters.** (#6394)
 - **A short book's Manuscript page no longer opens empty.** (#6398)
 - **In Pinokio, an Install or Reset that stopped before it finished now shows Install again, not a Start that cannot work.** (#6538)
