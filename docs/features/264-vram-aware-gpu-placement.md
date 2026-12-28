@@ -84,7 +84,12 @@ owner: null
 1. **No OOM:** every admission holds `Σ reserved peak per device ≤ totalMb −
    GPU_RESERVE_MB`. Enforced by `ReservationLedger.try_hold` /
    `PlacementController.admit` (`server/tts-sidecar/main.py`). A test that admits
-   past this is a defect.
+   past this is a defect. On top of that hard rule, a model LOAD (Coqui, Kokoro,
+   a Qwen model not yet resident) AIMS to keep `max(usual cushion, card total −
+   soft recycle threshold)` free (#6417, `_soft_capacity_mib`; CUDA/ROCm only). It
+   is a target, not a limit: a load still over it is admitted on the usual cushion
+   and a warning is logged (comment 8130654735 on #6417). Warm ops, ASR and
+   speaker loads are unchanged.
 2. **Decide + hold is atomic:** `try_hold` fit-checks AND holds under ONE lock
    acquire — two concurrent admits can't both pass and double-book.
 3. **Footprint = measured decode peak, not weight size:** `SEED_FOOTPRINTS_MB`
@@ -136,7 +141,8 @@ owner: null
   coqui/kokoro/qwen-0.6b/qwen-1.7b), `test_design_mint_admission.py`
   (`design_voice` + `mint_variant`), `test_transcribe_embed_admission.py`
   (GPU-configured ASR/SPK), and `_engine_env_pin` cases in `test_placement.py`
-  (the `pinned` operator-device constraint) — all sidecar (pytest). Server:
+  (the `pinned` operator-device constraint), and `test_soft_capacity_admission.py`
+  (the #6417 soft-threshold load target and load-only steps) — all sidecar (pytest). Server:
   `src/gpu/capacity-retry.test.ts` (the extracted retry helper) plus the five
   updated callers.
 - **Frontend (Vitest):** `layout.test.tsx` (the "Queued (N ahead)" pill on
@@ -225,6 +231,19 @@ every heavy GPU op:
 - **`cpu_capable=False` for asr/spk:** a GPU-configured ASR/SPK that can't fit
   returns a 503 → Node evicts the idle analyzer and retries (honoring the
   explicit `ASR_DEVICE=cuda` opt-in), rather than silently demoting to CPU.
+- **Load admission against the soft recycle threshold (#6417):**
+  - `/synthesize-batch` admits only when it would load a model (`_will_load_model`);
+    a warm batch takes no reservation.
+  - A load adds two steps to the ladder (`_add_load_steps`): an idle Kokoro
+    (`kokoro`), then an idle Qwen 0.6B Base (`qwen.base`), on the target card,
+    immediately before `coqui` (last if there is no Coqui step). The 0.6B step is
+    offered only to another engine's load or a plain 1.7B synth.
+  - A load still over the soft threshold after the ladder is admitted with a
+    warning. Only a load that does not fit the usual (raw) rule is `noCapacity`,
+    as before (comment 8130654735). A Kokoro load is CPU-capable, so it runs no
+    ladder, and falls to CPU instead of `noCapacity`.
+  - Decision of 2026-12-28 on #6417: no Coqui unload at the end of a Coqui-only
+    chapter.
 
 ## Out of scope (flag-on-readiness follow-ups)
 
@@ -433,7 +452,9 @@ path.
 `_idle_evict_steps` (`server/tts-sidecar/main.py:4989-5064`) is a
 **five-step, cross-engine ladder** — `spk`, `asr`, `qwen.design`,
 `qwen.base17`, `coqui` — run by `PlacementController` on the admission path
-when an op is VRAM-starved. Coqui is *one step of it* (`:5063`), calling
+when an op is VRAM-starved, and also for a non-Kokoro model load that would cross the soft
+recycle threshold (#6417; the load still goes ahead if evicting is not enough).
+Coqui is *one step of it* (`:5063`), calling
 `CoquiEngine.maybe_free_idle` (`:2273`). This is **not** a Coqui-specific
 idle evict: it is one entry in a generic ladder that every engine has a step
 in.
