@@ -1032,6 +1032,7 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     expect(text.indexOf('can’t be used on Coqui XTTS v2')).toBeLessThan(
       text.indexOf('designed in another language'),
     );
+    expect(text).toContain('on Coqui.\nAssigned.');
     expect(notice).toHaveClass('whitespace-pre-line');
     expect(screen.queryByTestId('voice-library-my-voices-error')).toBeNull();
   });

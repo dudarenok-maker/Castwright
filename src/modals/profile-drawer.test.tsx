@@ -2942,6 +2942,7 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
     expect(text.indexOf('can’t be used on Coqui XTTS v2')).toBeLessThan(
       text.indexOf('designed in another language'),
     );
+    expect(text).toContain('on Coqui.\nAssigned.');
     expect(notice).toHaveClass('whitespace-pre-line');
     expect(screen.queryByTestId('profile-drawer-my-voices-error')).toBeNull();
   });
