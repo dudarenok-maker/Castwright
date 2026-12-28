@@ -1096,7 +1096,12 @@ describe('synthesiseChapter — designed slot whose library entry is a revoked c
 /* #6423 — the cloned twin of "a corrupt derived xtts file": the clone resolver
    finds the present `.pt` healthy, so the repair comes from the load failure. */
 describe('synthesiseChapter — a cloned voice with a corrupt derived xtts file (#6423)', () => {
-  const run = async (opts: { badLoads: number; recording?: 'none' | 'unreadable' }) => {
+  const run = async (opts: {
+    badLoads: number;
+    recording?: 'none' | 'unreadable';
+    deriveStatus?: number;
+    revokeOnLoad?: boolean;
+  }) => {
     setLastKnownCoquiInstallState('ready');
     fetchMock.mockResolvedValue({ ok: true }); // the Qwen evict ahead of a Coqui derive.
     const provider = makeProvider();
@@ -1104,7 +1109,13 @@ describe('synthesiseChapter — a cloned voice with a corrupt derived xtts file 
     let bad = opts.badLoads;
     provider.synthesize = async (input) => {
       const out = await synth(input);
-      if (bad-- > 0) throw new VoiceLoadFailedError(input.voiceName);
+      if (bad-- > 0) {
+        /* Revoked after the pre-pass read the entry, before the repair does. */
+        if (opts.revokeOnLoad) {
+          Object.assign(entry.consent, { revokedAt: '2026-01-02T00:00:00.000Z' });
+        }
+        throw new VoiceLoadFailedError(input.voiceName);
+      }
       return out;
     };
     const entry = {
@@ -1125,12 +1136,25 @@ describe('synthesiseChapter — a cloned voice with a corrupt derived xtts file 
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     };
-    const deriveEngineArtifact = vi.fn(async (..._args: unknown[]) => ({
-      previewPcm: Buffer.alloc(10),
-      sampleRate: 24000,
-      coquiVersion: 'v2.0.5',
-      modelId: '',
-    }));
+    const deriveEngineArtifact = vi.fn(async (..._args: unknown[]) => {
+      if (opts.deriveStatus !== undefined) {
+        throw Object.assign(new Error('derive failed'), { status: opts.deriveStatus });
+      }
+      return {
+        previewPcm: Buffer.alloc(10),
+        sampleRate: 24000,
+        coquiVersion: 'v2.0.5',
+        modelId: '',
+      };
+    });
+    const written: unknown[] = [];
+    const updateEntry = vi.fn(
+      async (_uuid: string, mutate: (fresh: typeof entry) => Promise<unknown>) => {
+        const next = await mutate(entry);
+        written.push(next);
+        return next;
+      },
+    );
     const outcome = await synthesiseChapter({
       sentences: [sentence(1, 'wren')],
       cast: [
@@ -1154,13 +1178,13 @@ describe('synthesiseChapter — a cloned voice with a corrupt derived xtts file 
         }),
         deriveEngineArtifact:
           deriveEngineArtifact as unknown as ResolveChapterDeps['deriveEngineArtifact'],
-        updateEntry: vi.fn(async () => entry) as unknown as ResolveChapterDeps['updateEntry'],
+        updateEntry: updateEntry as unknown as ResolveChapterDeps['updateEntry'],
       },
     }).then(
       (result) => ({ result, error: undefined }),
       (error: Error) => ({ result: undefined, error }),
     );
-    return { ...outcome, provider, deriveEngineArtifact };
+    return { ...outcome, provider, deriveEngineArtifact, written };
   };
 
   it('is re-derived from the retained recording and the load retried', async () => {
@@ -1191,4 +1215,45 @@ describe('synthesiseChapter — a cloned voice with a corrupt derived xtts file 
       expect(deriveEngineArtifact).not.toHaveBeenCalled();
     },
   );
+
+  it('fails the chapter as derive-failed, unstamped, when the re-derive fails transiently', async () => {
+    const { error, provider, deriveEngineArtifact, written } = await run({
+      badLoads: Infinity,
+      deriveStatus: 0,
+    });
+
+    expect(error).toBeInstanceOf(UnresolvableClonedVoiceError);
+    expect((error as UnresolvableClonedVoiceError).broken).toEqual([
+      { name: 'Wren', reason: 'derive-failed', engine: 'coqui' },
+    ]);
+    expect(deriveEngineArtifact).toHaveBeenCalledTimes(1);
+    expect(provider.calls).toHaveLength(1);
+    expect(written).toEqual([]);
+  });
+
+  it('fails the chapter and stamps the slot failed when the sidecar rejects the recording', async () => {
+    const { error, provider, written } = await run({ badLoads: Infinity, deriveStatus: 400 });
+
+    expect(error).toBeInstanceOf(UnresolvableClonedVoiceError);
+    expect((error as UnresolvableClonedVoiceError).broken).toEqual([
+      { name: 'Wren', reason: 'derive-failed', engine: 'coqui' },
+    ]);
+    expect(provider.calls).toHaveLength(1);
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({ engines: { xtts: { status: 'failed' } } });
+  });
+
+  it('fails the chapter as revoked when consent is revoked mid-chapter', async () => {
+    const { error, provider, deriveEngineArtifact } = await run({
+      badLoads: Infinity,
+      revokeOnLoad: true,
+    });
+
+    expect(error).toBeInstanceOf(UnresolvableClonedVoiceError);
+    expect((error as UnresolvableClonedVoiceError).broken).toEqual([
+      { name: 'Wren', reason: 'revoked' },
+    ]);
+    expect(deriveEngineArtifact).not.toHaveBeenCalled();
+    expect(provider.calls).toHaveLength(1);
+  });
 });
