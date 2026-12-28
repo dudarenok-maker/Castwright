@@ -3811,6 +3811,8 @@ describe('a series write from a row that borrows its link and holds a slot on th
     await rebaseline();
     expect(readRow('Book One', 'wren').voiceUuid).not.toBe('bob-uuid');
     expect(readRow('Book One', 'wren').overrideTtsVoices.qwen).toEqual(slot.qwen);
+    // She plays the library's file, so no copy of his is left behind for her new uuid.
+    expect(existsSync(qwenVoicePtPath(`qwen-${readRow('Book One', 'wren').voiceUuid}`))).toBe(false);
     await designBothLeavesHis();
   });
 
