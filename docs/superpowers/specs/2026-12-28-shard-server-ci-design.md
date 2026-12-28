@@ -48,14 +48,14 @@ The 8 to 10 minute target assumes #6656 is merged and runners are not queued. A 
 
 Approved by the owner. `windows-server` goes from 4 to 6 shards, `windows-frontend` from 1 job to 2 shards and `ffmpeg-floor` from 3 to 4 shards. `server-tests` and `e2e` do not change. This replaces the counts in the Design table and in the `i/4` command above. A server PR gains 4 parallel jobs (26 to 30, not counting `detect` and the aggregator).
 
-Slowest shard per job, in seconds of job time. "Measured" is four runs of 2026-12-28 (52383036477, 52383652575, 52376284851, 52283432289). "Predicted" replays Vitest's shard assignment (sha1 of the path) on the current counts and on the new ones, with the per-file times in those logs on two worker threads for the server suite and three for the frontend.
+Slowest shard per job, in seconds of job time. "Before, measured" is four runs of 2026-12-28 (52383036477, 52383652575, 52376284851, 52283432289), less one run for two of the rows: the frontend was out of scope in 52376284851, and one floor shard in 52283432289 lost its apt install and ran no tests. "After, measured" is the PR run 52391549518, then the unscoped run 52392979200. "Predicted" replays Vitest's shard assignment (sha1 of the path) on the current counts and on the new ones, with the per-file times in those logs on two worker threads for the server suite and three for the frontend.
 
-| Job | Before, measured | Before, predicted | After, predicted |
-|---|---|---|---|
-| `windows-server` (4 to 6) | 439 to 516 | 441 to 516 | 377 to 439 |
-| `windows-frontend` (1 to 2) | 398 to 498 | 450 to 474 | 285 to 297 |
-| `ffmpeg-floor` (3 to 4) | 357 to 378 | 358 to 376 | 307 to 337 |
+| Job | Before, measured | Before, predicted | After, predicted | After, measured |
+|---|---|---|---|---|
+| `windows-server` (4 to 6) | 439 to 516 | 441 to 516 | 377 to 439 | 439, 416 |
+| `windows-frontend` (1 to 2) | 398 to 498 | 450 to 474 | 285 to 297 | out of scope, 219 |
+| `ffmpeg-floor` (3 to 4) | 357 to 378 | 358 to 376 | 307 to 337 | 316, 312 |
 
-- The frontend figure is the least certain: it is fitted to three unsharded runs, with up to 52 s of error, and no sharded run exists yet.
+- The frontend figure is the least certain: it was fitted to three unsharded runs, with up to 52 s of error, and came out about 70 s too high.
 - `windows-server` stays the slowest of the three. 6 shards save less than the count suggests, because one of them collects more of the heavy files. 7 shards are predicted at 362 to 421 s.
-- The measured effect goes here after the first run.
+- Wall time: 8.2 min for the PR run (recent server PRs took 9 to 10) and 10.4 min for the unscoped run, where some jobs waited up to 167 s for a runner. More shards would mostly add waiting; the next gain has to come from the slow test files.

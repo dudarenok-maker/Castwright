@@ -57,12 +57,11 @@ name: Verify
 # count does not shorten it evenly.
 # scripts/tests/workflow-wiring.test.mjs pins each matrix to exactly 1..N for
 # the N in its --shard=i/N.
-# Measured before #6694 (runs 52383036477, 52383652575, 52376284851,
-# 52283432289, 2026-12-28), slowest shard per run: windows-server 439-516s
-# (4 shards), windows-frontend 398-498s (1 job), ffmpeg-floor 357-378s (3
-# shards, complete runs). Predicted from those logs for the counts here:
-# about 415s (377-439s), 290s and 325s. Replace with measured figures once
-# this has run on main.
+# Measured, slowest shard per run. Before #6694 (four runs of 2026-12-28; three
+# complete ones for the last two): windows-server 439-516s (4 shards),
+# windows-frontend 398-498s (1 job), ffmpeg-floor 357-378s (3 shards). With the
+# counts here (runs 52391549518 and 52392979200): 439s and 416s, 219s (second
+# run only), 316s and 312s.
 #
 # `detect` runs once and fans its scope booleans out via `needs:`/`outputs:`
 # to every other job's step-level `if:` — same per-leg scoping as before,
