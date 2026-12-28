@@ -54,8 +54,8 @@ describe('layered requirements (base + nvidia/cpu/amd overlays)', () => {
     expect(torchLines('nvidia-cuda.txt')).toEqual([
       'torch==2.14.1+cu132 ; sys_platform != "darwin"',
       'torchaudio==2.11.1+cu132 ; sys_platform != "darwin"',
-      'torch==2.11.0 ; sys_platform == "darwin"',
-      'torchaudio==2.11.0 ; sys_platform == "darwin"',
+      'torch==2.14.1 ; sys_platform == "darwin"',
+      'torchaudio==2.11.1 ; sys_platform == "darwin"',
     ]);
     expect(n).toMatch(/^kokoro-onnx\b/m);
     expect(n).not.toMatch(/^kokoro-onnx\[gpu\]/m); // anchored: a requirement line, not the explanatory comment
@@ -126,12 +126,7 @@ describe('layered requirements (base + nvidia/cpu/amd overlays)', () => {
     expect(c).not.toMatch(/^kokoro-onnx\[gpu\]/m);
     expect(c).toMatch(/^kokoro-onnx/m);
     expect(c).toMatch(/^onnxruntime\b/m);
-    expect(torchLines('cpu.txt')).toEqual([
-      'torch==2.14.1 ; sys_platform != "darwin"',
-      'torchaudio==2.11.1 ; sys_platform != "darwin"',
-      'torch==2.11.0 ; sys_platform == "darwin"',
-      'torchaudio==2.11.0 ; sys_platform == "darwin"',
-    ]);
+    expect(torchLines('cpu.txt')).toEqual(['torch==2.14.1', 'torchaudio==2.11.1']);
   });
 
   // Re-tier: amd overlay drops Coqui (opt-in) and adds qwen-tts-hf (standard on GPU

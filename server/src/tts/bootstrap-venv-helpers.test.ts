@@ -254,9 +254,7 @@ describe('installForProfile — AMD pip calls in order (#433)', () => {
     'install torch==2.11.0+rocm7.2 torchaudio==2.11.0+rocm7.2 --index-url https://download.pytorch.org/whl/rocm7.2';
   const UNINSTALL = 'uninstall -y torch torchaudio triton-rocm';
   const CPU_INDEX =
-    'install torch==2.14.1 ; sys_platform != "darwin" torchaudio==2.11.1 ; sys_platform != "darwin" ' +
-    'torch==2.11.0 ; sys_platform == "darwin" torchaudio==2.11.0 ; sys_platform == "darwin" ' +
-    '--index-url https://download.pytorch.org/whl/cpu';
+    'install torch==2.14.1 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cpu';
 
   it('in a container: the ROCm index first, then the amd overlay', () => {
     vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
