@@ -14,6 +14,7 @@ vi.mock('node:fs/promises', () => ({
 const { renameOptionalWithRetry } = await import('./rename-optional.js');
 
 afterEach(() => {
+  vi.useRealTimers();
   renameMock.mockReset();
   statMock.mockReset();
 });
@@ -28,6 +29,19 @@ describe('renameOptionalWithRetry', () => {
     renameMock.mockRejectedValue(makeErr('ENOENT'));
     expect(await renameOptionalWithRetry('src', 'dest')).toBe(false);
     expect(statMock).toHaveBeenCalledTimes(2);
+    expect(renameMock).not.toHaveBeenCalled();
+  });
+
+  /* The literal 50, not the constant: the wait itself is what is pinned. */
+  it('an absent source is rechecked at 50 ms and not before', async () => {
+    vi.useFakeTimers();
+    statMock.mockRejectedValue(makeErr('ENOENT'));
+    const done = renameOptionalWithRetry('src', 'dest');
+    await vi.advanceTimersByTimeAsync(49);
+    expect(statMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(statMock).toHaveBeenCalledTimes(2);
+    await done;
     expect(renameMock).not.toHaveBeenCalled();
   });
 

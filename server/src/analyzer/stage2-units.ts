@@ -201,11 +201,19 @@ export function renderUnitLines(body: string, units: Stage2Unit[]): string {
 /** A speaker id as ids are compared: trimmed, NFKC, case-folded. */
 export const normaliseSpeakerId = (id: string): string => id.trim().normalize('NFKC').toLowerCase();
 
+/* #6648 — some books print `It‘s`, so `’` and `‘` read as `'` before words are cut; offsets
+   do not move. A `‘` can also open a quotation glued to the word before it (`said‘Yes`), where
+   that joins two words, so split location and the echo check also try `‘` as printed. */
+type Reading = (text: string) => string;
+const straighten: Reading = (text) => text.replace(/[‘’]/g, "'");
+const asPrinted: Reading = (text) => text.replaceAll('’', "'");
+const READINGS = [straighten, asPrinted];
+
 /** The first word of `text` as the drift echo compares it: parser tags cut,
-    case-folded, `’` read as `'`. Null when it holds no word. */
-export function normaliseEcho(text: string): string | null {
-  const word = cutTags(text).match(WORD_TOKEN_RE)?.[0];
-  return word ? word.toLowerCase().replaceAll('’', "'") : null;
+    case-folded, apostrophes straightened. Null when it holds no word. */
+export function normaliseEcho(text: string, reading: Reading = straighten): string | null {
+  const word = reading(cutTags(text)).match(WORD_TOKEN_RE)?.[0];
+  return word ? word.toLowerCase() : null;
 }
 
 const ECHO_TAG_RE = new RegExp(`\\[(${AUDIO_TAGS.join('|')})\\]`, 'i');
@@ -218,13 +226,15 @@ const LEADING_UNIT_TAG_RE = new RegExp(
 /** Whether `echo` names the unit `text`: its first word, whole or cut at its
     apostrophe, or (for an echo with no word) the tag it opens with. */
 function echoesUnit(text: string, echo: string): boolean {
-  const word = normaliseEcho(echo);
-  if (word === null) {
+  if (normaliseEcho(echo) === null) {
     const tag = ECHO_TAG_RE.exec(echo)?.[1].toLowerCase();
     return tag !== undefined && tag === LEADING_UNIT_TAG_RE.exec(text)?.[1].toLowerCase();
   }
-  const first = normaliseEcho(text);
-  return word === first || (!!first?.includes("'") && word === first.split("'")[0]);
+  return READINGS.some((reading) => {
+    const word = normaliseEcho(echo, reading);
+    const first = normaliseEcho(text, reading);
+    return word === first || (!!first?.includes("'") && word === first.split("'")[0]);
+  });
 }
 
 /** Whether `echo` is punctuation only and `text` opens with it (#6490). */
@@ -243,7 +253,7 @@ export const SILENT_RUN_LENGTH = 3;
 export const SILENT_SHARE = 0.2;
 
 /** Per unit, whether its echo names it (see `echoesUnit`; this wins when a
-    neighbour matches too), is the first word of the unit before or after it, or
+    neighbour matches too), names the unit before or after it the same way, or
     neither. A punctuation echo the unit opens with names it, but is `silent`,
     when a neighbour opens with it too, and is then counted neither way; a `silent` run
     longer than `SILENT_RUN_LENGTH`, or more `silent` units than `SILENT_SHARE` of the
@@ -254,16 +264,14 @@ export function classifyEchoes(
   echoes: string[],
 ): Array<'own' | 'neighbour' | 'stray' | 'silent'> {
   const texts = units.map((u) => body.slice(u.start, u.end));
-  const firstWords = texts.map(normaliseEcho);
   const kinds = texts.map((text, i): 'own' | 'neighbour' | 'stray' | 'silent' => {
     if (echoesUnit(text, echoes[i])) return 'own';
     if (opensWith(text, echoes[i])) {
       const near = [texts[i - 1], texts[i + 1]];
       return near.some((t) => t !== undefined && opensWith(t, echoes[i])) ? 'silent' : 'own';
     }
-    const echo = normaliseEcho(echoes[i]);
-    if (echo === null) return 'stray';
-    return echo === firstWords[i - 1] || echo === firstWords[i + 1] ? 'neighbour' : 'stray';
+    const near = [texts[i - 1], texts[i + 1]];
+    return near.some((t) => t !== undefined && echoesUnit(t, echoes[i])) ? 'neighbour' : 'stray';
   });
   let from = 0;
   for (let i = 0; i <= kinds.length; i++) {
@@ -485,8 +493,6 @@ function splitCut(body: string, wordAt: number, floor: number): number {
   }
 }
 
-const wordKey = (word: string): string => word.replaceAll('’', "'");
-
 /** U3: the raw offset at which `start` splits `unit`, found on word tokens
     inside that unit only, or the reason it cannot. */
 function locateSplit(
@@ -495,12 +501,18 @@ function locateSplit(
   start: string,
 ): number | 'split-not-found' | 'split-ambiguous' {
   const { text, kept } = cutTagsWithMap(body.slice(unit.start, unit.end));
-  const tokens = [...text.matchAll(WORD_TOKEN_RE)];
-  const wanted = (cutTags(start).match(WORD_TOKEN_RE) ?? []).map(wordKey);
-  if (!wanted.length) return 'split-not-found';
-  const found = tokens.flatMap((_, i) =>
-    wanted.every((word, k) => wordKey(tokens[i + k]?.[0] ?? '') === word) ? [i] : [],
-  );
+  if (!cutTags(start).match(WORD_TOKEN_RE)) return 'split-not-found';
+  const search = (reading: Reading) => {
+    const tokens = [...reading(text).matchAll(WORD_TOKEN_RE)];
+    const wanted: string[] = reading(cutTags(start)).match(WORD_TOKEN_RE) ?? [];
+    const found = tokens.flatMap((_, i) =>
+      wanted.every((word, k) => tokens[i + k]?.[0] === word) ? [i] : [],
+    );
+    return { tokens, found };
+  };
+  let { tokens, found } = search(straighten);
+  /* Only when nothing is found: a second reading does not settle an ambiguous start. */
+  if (!found.length) ({ tokens, found } = search(asPrinted));
   if (found.length > 1) return 'split-ambiguous';
   /* No match, or one at the unit's first word, leaves no first part. */
   if (!found[0]) return 'split-not-found';
@@ -510,11 +522,13 @@ function locateSplit(
 /** #6490 — whether a split's `start` is how `unit` starts. One longer than the unit must
     be how the text goes on. */
 function startsAt(body: string, unit: Stage2Unit, start: string): boolean {
-  const words = (text: string) =>
-    (cutTags(text).match(WORD_TOKEN_RE) ?? []).map((word) => wordKey(word).toLowerCase());
-  const wanted = words(start);
-  const have = words(body.slice(unit.start));
-  return wanted.length > 0 && wanted.every((word, k) => word === have[k]);
+  return READINGS.some((reading) => {
+    const words = (text: string) =>
+      (reading(cutTags(text)).match(WORD_TOKEN_RE) ?? []).map((word) => word.toLowerCase());
+    const wanted = words(start);
+    const have = words(body.slice(unit.start));
+    return wanted.length > 0 && wanted.every((word, k) => word === have[k]);
+  });
 }
 
 /* How many numbers of each kind a `unit-numbers` detail lists. */
@@ -579,7 +593,7 @@ const OTHER_GENERIC_WORDS = new Set(
 /* Ids that are never read as some other member. */
 const FIXED_IDS = new Set(['narrator', 'unknown-male', 'unknown-female']);
 /* `'s`, or the bare apostrophe of a plural or a name in s. */
-const POSSESSIVE_RE = /['’]s(?![\p{L}\p{N}])|s['’](?=\s|$)/iu;
+const POSSESSIVE_RE = /['’‘]s(?![\p{L}\p{N}])|s['’‘](?=\s|$)/iu;
 const ARTICLES = new Set(['the', 'a', 'an']);
 
 const idWords = (text: string): string[] => unicodeKebab(text).split('-').filter(Boolean);

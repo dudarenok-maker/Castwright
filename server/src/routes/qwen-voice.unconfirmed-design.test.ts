@@ -804,6 +804,21 @@ describe('F8 (review pass 3)', () => {
     expect(renameSources.filter((s) => s.endsWith(`${id}.json`) || s.endsWith(`${id}__master.wav`))).toEqual([]);
   });
 
+  it('#6656: Keep carries a manifest and master that are there to the kept voice', async () => {
+    seedLegacyDesigned(false);
+    const prev = await design('Book Three', { preview: true });
+    const id = prev.body.voiceId as string;
+    const clip = Buffer.from('PREVIEW-CLIP');
+    writeFileSync(join(qwenDir(), `${id}.json`), '{"instruct":"previewed"}');
+    writeFileSync(join(qwenDir(), `${id}__master.wav`), clip);
+    const keep = await promote('Book Three', id);
+    expect(keep.status, JSON.stringify(keep.body)).toBe(200);
+    const kept = `qwen-${row('Book Three').voiceUuid}`;
+    expect(readFileSync(join(qwenDir(), `${kept}__master.wav`)).equals(clip)).toBe(true);
+    expect(JSON.parse(readFileSync(join(qwenDir(), `${kept}.json`), 'utf8')).instruct).toBe('previewed');
+    expect(readdirSync(qwenDir()).filter((f) => f.includes('-preview-'))).toEqual([]);
+  });
+
   it('D: a legacy row nobody else holds: Keep mints it a uuid (a preview mints none) and carries the preview', async () => {
     reset();
     writeBook('Book One', [{ id: 'other', name: 'Other', role: 'supporting', color: 'sky' }]);
