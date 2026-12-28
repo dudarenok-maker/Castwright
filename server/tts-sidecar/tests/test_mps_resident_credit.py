@@ -143,3 +143,63 @@ def test_the_06_credit_is_for_mps_only(qwen):
     """cuda decisions stay as they were."""
     qwen("cuda:0", _base=object())
     assert main._own_resident_tier("qwen", None, {}) == ("qwen.base", 0, "cuda:0")
+
+
+# --- under #6417's admission rules ------------------------------------------
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_a_model_admitted_onto_mps_0_is_still_credited(path, coqui, qwen):
+    """Admission hands the engine "mps:0", not "mps"."""
+    coqui("mps:0")
+    assert _decide(path, 3000, "coqui") == ON_MPS
+    qwen("mps:0", _base=object())
+    assert _decide(path, 2500, "qwen") == ON_MPS
+
+
+def test_the_soft_recycle_threshold_is_not_applied_to_a_mac(monkeypatch):
+    """Its row's total is the host's memory, not a card's."""
+    ledger = main.ReservationLedger(soft_capacity_mib=lambda total: total // 4)
+    mac, card = [("mps:0", 6000, 8192)], [("cuda:0", 6000, 8192)]
+    assert ledger.best_fit(mac, 3584, 500, load=True) == "mps:0"
+    assert ledger.best_fit(card, 3584, 500, load=True) is None
+
+
+def _reserve(free: int, model: Optional[str], retry: bool) -> dict:
+    """A Qwen load on a Mac through the module's own admission, which carries
+    the two-tier rule."""
+    pc = main.PlacementController(
+        probe=lambda: _mac(free),
+        footprints=main.FootprintTable(),
+        ledger=main.ReservationLedger(soft_capacity_mib=main._soft_capacity_mib),
+        reserve_mb=lambda: 500,
+        is_resident=main._is_resident,
+        own_resident_tier=main._own_resident_tier,
+        idle_evict_steps=main._idle_evict_steps,
+        add_load_steps=main._add_load_steps,
+        will_load=main._will_load_model,
+        kept_tier_card=main._kept_qwen_tier_card,
+    )
+
+    async def body() -> dict:
+        async with pc.reservation("qwen", model, {}, cpu_capable=False, heavy=True, retry=retry) as adm:
+            return adm
+
+    return asyncio.run(body())
+
+
+def test_the_second_qwen_tier_loads_beside_the_first_on_a_mac_retry(qwen):
+    eng = qwen(_base=object())
+    assert "noCapacity" in _reserve(5500, BASE17, retry=False)
+    assert _reserve(5500, BASE17, retry=True) == ON_MPS
+    assert eng._base is not None
+
+
+def test_a_retry_still_needs_room_for_the_weights_to_load(qwen):
+    qwen(_base=object())
+    assert "noCapacity" in _reserve(3000, BASE17, retry=True)
+
+
+def test_a_loaded_06_is_not_counted_twice_on_a_mac_retry(qwen):
+    qwen(_base=object(), _base17=object(), _base17_weights_mb=100)
+    assert "noCapacity" in _reserve(1000, None, retry=True)

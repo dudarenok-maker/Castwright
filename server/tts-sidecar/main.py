@@ -4552,6 +4552,9 @@ def _parse_device(value: Optional[str]) -> tuple[str, Optional[int]]:
         return ("auto", None)
     if p in ("cpu", "mps"):
         return (p, None)
+    # #6605 — admission hands an engine "mps:0".
+    if p.startswith("mps:"):
+        return ("mps", _device_index(p.partition(":")[2]))
     if p.startswith("cuda"):
         _, _, idx = p.partition(":")
         return ("cuda", _device_index(idx))
@@ -7530,7 +7533,7 @@ def _kept_qwen_tier_card(
     own_warm_mb, own_load_mb)`, else None. `other_mb` is what the other tier
     holds. The op's own weights are `own_load_mb` when still to be loaded, else
     `own_warm_mb` when resident and not already in `_own_resident_tier`'s credit
-    (the 0.6B; the 1.7B is)."""
+    (the 0.6B; the 1.7B is, and on Apple's GPU both are)."""
     if engine != "qwen" or (cfg or {}).get("op") not in (None, "clone"):
         return None
     qwen = ENGINES.get("qwen")
@@ -7540,15 +7543,18 @@ def _kept_qwen_tier_card(
     mb17 = getattr(qwen, "_base17_weights_mb", 0) or _QWEN_BASE17_WEIGHTS_MB
     wants17 = "1.7b" in (model or "")
     own, other = (qwen._base17, qwen._base) if wants17 else (qwen._base, qwen._base17)
-    card = None if other is None else _qwen_resident_device_key(qwen)
+    card = None if other is None else _own_qwen_card(qwen)
     if card is None:
         return None
+    if card == "mps:0":
+        # #6605 — the same limit as the own-tier credit on Apple's GPU.
+        mb06, mb17 = min(mb06, _QWEN_BASE_WEIGHTS_MB), min(mb17, _QWEN_BASE17_WEIGHTS_MB)
     own_mb = mb17 if wants17 else mb06
     return (
         card,
         "0.6B" if wants17 else "1.7B",
         mb06 if wants17 else mb17,
-        own_mb if own is not None and not wants17 else 0,
+        own_mb if own is not None and not wants17 and card != "mps:0" else 0,
         own_mb if own is None else 0,
     )
 
