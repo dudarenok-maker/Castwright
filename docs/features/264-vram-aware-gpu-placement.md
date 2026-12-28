@@ -240,10 +240,22 @@ every heavy GPU op:
     immediately before `coqui` (last if there is no Coqui step). The 0.6B step is
     offered only to another engine's load.
   - The two Qwen tiers never evict each other (owner, 2026-12-28): a 0.6B op,
-    warm or load, also drops the `qwen.base17` step, freeing the 0.6B keeps a
-    resident 1.7B's `__1.7b` prompts, and a synth, `/load` or clone op that does
-    not fit beside the other tier is admitted with a warning (`_kept_qwen_tier_card`), unless
-    another op holds a reservation on that card (then `noCapacity`, as before).
+    warm or load, also drops the `qwen.base17` step, and freeing the 0.6B keeps a
+    resident 1.7B's `__1.7b` prompts.
+  - A synth, `/load` or clone op is admitted beside the other resident tier, with
+    a warning naming it, only when that tier is what stops it fitting
+    (`_kept_qwen_tier_card`): it would fit with that tier's memory (and its own
+    resident weights) counted as free, weights still to be loaded fit in what is
+    free now, and no other op holds a reservation on the card. Otherwise it is
+    `noCapacity`, so Node can free the analyzer or another model and retry
+    (owner, 2026-12-28).
+  - Any resident Qwen model (the 1.7B-Base alone included) constrains every Qwen
+    admission to its card (`_is_resident`), since the engine has one device.
+    `/synthesize` hands the admitted device to the engine.
+  - This ruling retires #4066's "free the Standard model first" step for a
+    Quality op: Node's lever (`evictIdleQwenBase`) frees neither tier for a Qwen
+    synth or mint. It still frees both bases for a voice design and for a Coqui or
+    Kokoro op.
   - A load still over the soft threshold after the ladder is admitted with a
     warning. Apart from the two cases above (the batch route and the kept Qwen
     tier), a load that does not fit the usual (raw) rule is `noCapacity`, as
