@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
 
+import httpx
+import numpy as np
 import pytest
 
 SIDECAR_ROOT = Path(__file__).resolve().parent.parent
@@ -315,7 +318,7 @@ def test_a_real_shortage_is_refused_with_what_the_line_needs(metal, coqui):
 
 
 @pytest.mark.parametrize("loaded,needed", [(False, 3584), (True, 3584 - 1800)])
-def test_cache_in_use_by_a_running_line_is_not_coquis_to_take(loaded, needed, metal, coqui, qwen):
+def test_cache_under_a_booked_qwen_line_is_not_coquis_to_take(loaded, needed, metal, coqui, qwen):
     qwen(_base=object())
     coqui(loaded=loaded)
     # 8 GB, 2000 used by other programs, Qwen's weights and 1500 of its working memory.
@@ -370,6 +373,64 @@ def test_without_a_cache_to_empty_the_refusal_stands(mps, metal, coqui):
     coqui()
     mac = metal(mps=mps, free=3000, weights=1800, cached=200)
     assert asyncio.run(_ask(_controller(mac))) == _refused(3584 - 1800)
+
+
+class _HeldBase:
+    """A Qwen Base whose batched forward stays open until `finish` is set."""
+
+    def __init__(self) -> None:
+        self.started, self.finish = threading.Event(), threading.Event()
+
+    def generate_voice_clone(self, *, text, **_kw):
+        self.started.set()
+        assert self.finish.wait(30)
+        return [np.zeros(240, dtype=np.float32) for _ in text], 24000
+
+
+@pytest.mark.parametrize(
+    "tier,total,free,coqui_loaded",
+    [("0.6b", 8192, 3192, False), ("0.6b", 8192, 1392, True), ("1.7b", 16384, 2184, False)],
+)
+def test_a_warm_qwen_batch_keeps_its_cache(tier, total, free, coqui_loaded, metal, coqui, qwen, monkeypatch):
+    """Through the routes: a warm batch holds no booking."""
+    weights = (3400 if tier == "1.7b" else 1200) + (1800 if coqui_loaded else 0)
+    cached = 2000 if tier == "1.7b" else 1500
+    mac = metal(free=free + weights + cached, total=total, weights=weights, cached=cached)
+    base = _HeldBase()
+    batcher = qwen(**{"_base17" if tier == "1.7b" else "_base": base})
+    for name in ("_load_voice_prompt", "_load_voice_prompt_17b"):
+        monkeypatch.setattr(batcher, name, lambda voice: ([object()], "English", True))
+    speaker = coqui(loaded=coqui_loaded)
+    monkeypatch.setattr(speaker, "synthesize", lambda *a, **k: main.SynthResult(pcm=b"\x00\x00", sample_rate=24000))
+    monkeypatch.setenv("SEG_CAPACITY_ADMISSION", "1")
+    monkeypatch.setattr(main._placement, "probe", mac.probe)
+    monkeypatch.setattr(main._placement, "footprints", main.FootprintTable())
+    monkeypatch.setattr(main._placement, "ledger", main.ReservationLedger())
+    monkeypatch.setattr(main._placement, "_admit_lock", asyncio.Lock())
+
+    async def body() -> None:
+        transport = httpx.ASGITransport(app=main.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://sidecar") as client:
+            line = {"engine": "coqui", "model": "xtts_v2", "voice": "v", "text": "Hello."}
+            batch = asyncio.create_task(client.post(
+                "/synthesize-batch", json={"engine": "qwen", "model": tier, "items": [{"voice": "q", "text": "Hi."}]}
+            ))
+            try:
+                assert await asyncio.to_thread(base.started.wait, 30)
+                for _ in range(30):  # Node's retries
+                    refused = await client.post("/synthesize", json=line)
+                    assert refused.status_code == 503, refused.text
+                    assert refused.json()["noCapacity"] is True
+                assert mac.emptied == 0
+            finally:
+                base.finish.set()
+            done = await batch
+            assert done.status_code == 200, done.text
+            admitted = await client.post("/synthesize", json=line)
+            assert admitted.status_code == 200, admitted.text
+            assert mac.emptied == 1
+
+    asyncio.run(body())
 
 
 def _reclaim_coqui(coqui, qwen) -> None:

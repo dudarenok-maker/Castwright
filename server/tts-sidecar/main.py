@@ -4873,6 +4873,13 @@ def _cuda_is_rocm() -> bool:
         return False
 
 
+def _qwen_batch_in_flight() -> bool:
+    """#6605 — True while a Qwen Base forward runs. A warm `/synthesize-batch`
+    holds no booking, so these counters are what show it."""
+    qwen = ENGINES.get("qwen")
+    return isinstance(qwen, QwenEngine) and (qwen._base_in_flight.busy or qwen._base17_in_flight.busy)
+
+
 def _mps_available() -> bool:
     """True on an Apple-Silicon box with a torch MPS backend visible.
     Never raises."""
@@ -5971,14 +5978,17 @@ class PlacementController:
         #6605 — an `mps:` key has no cooldown. Metal keeps the previous
         line's working memory cached, which on a Mac short of memory is what
         refuses the next line, so it is emptied before every refusal. Guard 1
-        still holds, so no admitted op is running on the device when it does;
-        a request refused over and over pays one collection per retry.
+        still holds, and a warm Qwen batch, which holds no booking, also skips
+        the reclaim there (`_qwen_batch_in_flight`); a request refused over and
+        over pays one collection per retry.
 
         Runs on a worker thread via `asyncio.to_thread`, same reasoning as
         every `step.run()` in `_evict_until`: `empty_cache()` can block on
         the CUDA allocator's own lock, and this must not stall the event
         loop (`/health` etc.) any more than a real eviction step would."""
         if self.ledger.engines_holding(device_key):
+            return
+        if device_key.startswith("mps:") and _qwen_batch_in_flight():
             return
         now = time.monotonic()
         last = self._last_reclaim.get(device_key)
