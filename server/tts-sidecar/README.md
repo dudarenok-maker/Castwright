@@ -57,7 +57,7 @@ Confirm it's available — `py -3.12 --version` should print `Python 3.12.x`.
 
 > **Upgrading from an older install (pre-3.12 venv)?** A venv is bound to the
 > Python it was built with, so a 3.11 venv can't be upgraded in place. Delete it
-> and re-bootstrap (`Remove-Item -Recurse -Force .venv`). Your books and designed
+> and re-bootstrap (`Remove-Item -Recurse -Force server\tts-sidecar\.venv`). Your books and designed
 > voices are **safe** — they live in the workspace dir, not the venv. The app
 > detects a mismatched venv and guides you to reinstall.
 
@@ -78,8 +78,9 @@ node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12
 ```
 
 Don't build the venv with `pip` by hand: Kokoro then runs on the CPU. If `.venv`
-already exists and was made by hand, or for another Python (e.g. 3.11/3.14),
-delete it first: `Remove-Item -Recurse -Force server\tts-sidecar\.venv`.
+was made by hand, press **Rebuild the runtime** in the Model Manager. If the app
+does not start, or `.venv` was made for another Python (e.g. 3.11/3.14), delete
+it first: `Remove-Item -Recurse -Force server\tts-sidecar\.venv`.
 
 ### Choosing the CPU (optional)
 
@@ -96,6 +97,13 @@ node server\tts-sidecar\scripts\bootstrap-venv.mjs py -3.12
 # Linux
 ACCELERATOR=cpu node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12
 ```
+
+On Linux the script finds the card with `lspci`.
+NVIDIA card but no `lspci`, or WSL: put `ACCELERATOR=nvidia` in front of the
+command.
+
+The commands further down that start with `.\.venv\` are run from
+`server\tts-sidecar`.
 
 ## GPU install (NVIDIA)
 
@@ -130,7 +138,8 @@ Restart the sidecar (`npm run tts:sidecar`). The startup log should show:
 
 Run `nvidia-smi` while a synth is in flight — `python.exe` should appear
 with ~2–3 GB of VRAM and >50% GPU-Util. If it doesn't, the venv still has
-the CPU wheel; re-run the uninstall + install above.
+the CPU wheel: delete `server\tts-sidecar\.venv` and run the
+[setup script](#one-time-setup) again.
 
 ### GPU clock / power floor (keep the card from down-clocking)
 
@@ -260,6 +269,7 @@ way. Plan ~30 min wall time the first time.
 3. **`wheel` package in the sidecar venv** — pip needs `bdist_wheel` to
    build deepspeed from source, and a fresh `python -m venv` skips it:
    ```powershell
+   cd server\tts-sidecar
    .\.venv\Scripts\python.exe -m pip install wheel
    ```
 

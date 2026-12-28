@@ -8,6 +8,11 @@ import { KOKORO_CPU_SENTENCE } from './kokoro-cpu-notice';
 
 const fetchMock = vi.fn();
 
+const appInfo = vi.hoisted(() => ({ value: null as { plainFolder?: boolean } | null }));
+vi.mock('../lib/use-app-info', () => ({
+  useAppInfo: () => ({ info: appInfo.value, error: null, refresh: async () => {} }),
+}));
+
 function jsonResponse(body: unknown, init: { status?: number } = {}) {
   return new Response(JSON.stringify(body), {
     status: init.status ?? 200,
@@ -16,6 +21,7 @@ function jsonResponse(body: unknown, init: { status?: number } = {}) {
 }
 
 beforeEach(() => {
+  appInfo.value = { plainFolder: true };
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
 });
@@ -53,7 +59,26 @@ describe('VenvBootstrap — controlled idle states', () => {
     expect(card).toHaveTextContent('$env:ACCELERATOR = "cpu"');
     expect(card).toHaveTextContent('ACCELERATOR=cpu in front of the command');
     expect(card).toHaveTextContent('If server/tts-sidecar/.venv already exists, delete it first.');
+    expect(card).toHaveTextContent('no lspci, or on WSL, put ACCELERATOR=nvidia');
     expect(card).not.toHaveTextContent('pip install');
+    expect(card).toHaveTextContent('then press Re-check');
+    expect(screen.getByRole('button', { name: /re-check/i })).toBeInTheDocument();
+  });
+
+  /* #6602 — on a releases/ install a hand-built .venv is ignored, so no command;
+     the same until the install kind is known. */
+  it.each([
+    ['a release install', { plainFolder: false }],
+    ['an unknown install kind', null],
+  ])('%s: says to install Python and Re-check, with no command', (_name, info) => {
+    appInfo.value = info;
+    render(
+      <VenvBootstrap status={{ installedOnDisk: false, pythonFound: false, process: 'down' }} />,
+    );
+    const card = screen.getByTestId('venv-bootstrap-manual');
+    expect(card).toHaveTextContent('then press Re-check');
+    expect(card).toHaveTextContent('restart Castwright');
+    expect(card).not.toHaveTextContent('bootstrap-venv');
     expect(screen.getByRole('button', { name: /re-check/i })).toBeInTheDocument();
   });
 

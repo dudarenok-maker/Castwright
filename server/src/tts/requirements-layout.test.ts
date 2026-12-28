@@ -95,26 +95,6 @@ describe('layered requirements (base + nvidia/cpu/amd overlays)', () => {
     }
   });
 
-  // #6602 — a runtime pip-installed by hand has no stamp and no onnxruntime-gpu,
-  // so Kokoro ran on the CPU. Whatever a user reads names the setup script.
-  it.each([
-    'server/src/tts/venv-bootstrap.ts',
-    // The three engine installers print this one.
-    'server/tts-sidecar/scripts/venv-hint.mjs',
-    'server/tts-sidecar/start.ps1',
-    'server/tts-sidecar/start.sh',
-    'src/components/venv-bootstrap.tsx',
-    'INSTALL.md',
-    'docs/wiki/Installing-Castwright.md',
-    'docs/wiki/Troubleshooting.md',
-    'server/tts-sidecar/README.md',
-  ])('%s sets the runtime up with bootstrap-venv.mjs, not a hand-made venv', (file) => {
-    const source = readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
-    expect(source).toMatch(/scripts[\\/]+bootstrap-venv\.mjs/);
-    expect(source).toContain('ACCELERATOR');
-    expect(source).not.toMatch(/-m venv \.venv|requirements[\\/]+manual\.txt/);
-  });
-
   // The developer test harness still builds its venv by hand, and says what a
   // machine without the card uses.
   it.each([

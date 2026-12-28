@@ -25,9 +25,15 @@ The sidecar logs to `logs/server.log` (the Node server captures sidecar stdout).
 
 This happens when the voice engine was set up by hand, with `python -m venv` and `pip install`. Earlier install steps said to do that. To fix it:
 
-1. Stop Castwright.
-2. Delete the `server/tts-sidecar/.venv` folder.
-3. Run the setup script from the Castwright folder:
+1. Open **Admin**, then **Open Model Manager**.
+2. Press **Rebuild the runtime**, then **Rebuild runtime** to confirm.
+3. Wait. It takes about 10 minutes, plus the time to download.
+
+The rebuild checks your graphics driver before it removes anything. Your books and voices are kept. The voice engine's packages are downloaded again. If you had added Coqui, install it again from the Model Manager. If Whisper ran on the graphics card, its extra library goes too, and the app downloads it again by itself. Anything else you added to the voice engine by hand, such as DeepSpeed, is gone.
+
+On Linux without `lspci`, or on WSL: before the steps above, add the line `ACCELERATOR=nvidia` to `server/.env`, then stop Castwright and start it again.
+
+If Castwright does not start, delete the `server/tts-sidecar/.venv` folder. Then run the setup script from the Castwright folder:
 
 ```bash
 # Windows
@@ -36,9 +42,7 @@ node server\tts-sidecar\scripts\bootstrap-venv.mjs py -3.12
 node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12
 ```
 
-Your books and voices are not in that folder, so they are kept. The packages are downloaded again. If you had added Coqui, install it again from the Model Manager. If Whisper ran on the graphics card, let the app download its extra library again. Anything else you added to that folder by hand, such as DeepSpeed, is gone too.
-
-The script finds your graphics card. To choose it yourself, set `ACCELERATOR` to `nvidia` or `cpu` before you run it.
+The script finds your graphics card. It does not read `server/.env`: to choose the card yourself, set `ACCELERATOR` to `nvidia` or `cpu` in the terminal before you run it.
 
 ### Installing Coqui or Qwen fails — "Constraints cannot have extras"
 
@@ -76,7 +80,7 @@ After editing `server/.env`, click **Try again** in the app — it resumes from 
 - **On Windows:** follow [From 1.16 on Windows with an NVIDIA card](Installing-Castwright#from-116-on-windows-with-an-nvidia-card) on the install page.
 - **On Linux:** update to v1.18.0 first, using the `castwright-v1.18.0.zip` file from its [GitHub release](https://github.com/dudarenok-maker/Castwright/releases/tag/v1.18.0), then update to 1.19.0.
 
-**After `pip install -r requirements.txt` by hand:** use the setup script instead. Follow [Kokoro runs on the CPU although you have an NVIDIA card](#kokoro-runs-on-the-cpu-although-you-have-an-nvidia-card): the steps are the same.
+**After `pip install -r requirements.txt` by hand:** follow [Kokoro runs on the CPU although you have an NVIDIA card](#kokoro-runs-on-the-cpu-although-you-have-an-nvidia-card): the fix is the same. If the Model Manager shows **Set up the voice engine runtime** and no rebuild button, press that.
 
 ### Updating from v1.16 on Windows: "nvidia-cuda.txt exited 1" or "onnxruntime-gpu>=1.26,<1.27 exited 1"
 

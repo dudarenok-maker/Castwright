@@ -4,14 +4,14 @@
 /* The advice lines printed under the FAIL line when the venv python is absent.
    With SIDECAR_VENV_DIR set the venv lives outside the release folder and a
    hand-built .venv would be ignored, so the advice is the launcher's. */
-export function venvMissingHint(env = process.env) {
+export function venvMissingHint(env = process.env, platform = process.platform) {
   if (env.SIDECAR_VENV_DIR) {
     return [
       'This install keeps its voice-engine venv at the path above (SIDECAR_VENV_DIR).',
       'Reinstall or repair from the launcher, then re-run.',
     ];
   }
-  const win = process.platform === 'win32';
+  const win = platform === 'win32';
   return [
     'Set it up from the Castwright folder, then re-run:',
     win
@@ -20,6 +20,9 @@ export function venvMissingHint(env = process.env) {
     win
       ? 'For the CPU only, first run: $env:ACCELERATOR = "cpu"'
       : 'For the CPU only, put ACCELERATOR=cpu in front of the command.',
+    ...(platform === 'linux'
+      ? ['NVIDIA card but no lspci, or WSL: put ACCELERATOR=nvidia in front of the command.']
+      : []),
     'If server/tts-sidecar/.venv already exists, delete it first.',
   ];
 }

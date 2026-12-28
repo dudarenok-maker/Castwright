@@ -102,6 +102,9 @@ Describe 'start.ps1 SIDECAR_VENV_DIR resolution' {
         # The error names the exact path it probed — the env-pointed dir —
         # proving SIDECAR_VENV_DIR drove the resolution (not the default).
         $result.Output | Should -Match ([regex]::Escape($missing))
+        # #6602 — a release install: a hand-built .venv would be ignored.
+        $result.Output | Should -Match 'launcher'
+        $result.Output | Should -Not -Match 'bootstrap-venv'
     }
 
     It 'falls back to the script-local .venv when SIDECAR_VENV_DIR is unset' {
@@ -117,6 +120,8 @@ Describe 'start.ps1 SIDECAR_VENV_DIR resolution' {
 
             $result.ExitCode | Should -Not -Be 0
             $result.Output | Should -Match ([regex]::Escape((Join-Path $tmpDir '.venv')))
+            $result.Output | Should -Match 'bootstrap-venv'
+            $result.Output | Should -Not -Match 'launcher'
         } finally {
             Remove-Item $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
         }

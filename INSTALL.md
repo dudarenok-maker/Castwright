@@ -23,8 +23,8 @@ After install you'll have a single command (`npm run start:prod`) that brings up
 - **~6 GB free disk** (Kokoro TTS weights ~1.1 GB + PyTorch ~2.5 GB + Node modules + the Python venv)
 - **A GPU is optional but strongly recommended** (Kokoro on CPU is ~10× slower than on a modest GPU):
   - Windows / Linux: an **NVIDIA GPU with driver 580 or newer** (CUDA 13), GTX 16 series, RTX 20 series or newer. The sidecar bootstrap pre-installs the CUDA 13.2 (`cu132`) PyTorch build automatically, so GPU works out of the box. Older cards are not supported: Kokoro runs on the CPU on them. Whisper on the graphics card is optional and needs one more library (about 600 MB), which the app downloads when you choose the card (not on Linux on ARM, where Whisper runs on the CPU). Updating an NVIDIA install to 1.19.0 downloads about 3.5 GB; keep at least 15 GB free.
-  - macOS: **Apple Silicon (M-series)** is used automatically via Metal (`mps`) — no drivers, no CUDA, no config. Intel Macs fall back to CPU.
-  - **AMD GPU — experimental preview.** Auto-detected (or force with `ACCELERATOR=amd`); see "AMD GPU (experimental)" below. Qwen/Coqui run on **ROCm**, Kokoro on **CPU**, and a failed ROCm install **falls back to a working CPU install** automatically — so it never blocks setup.
+  - macOS: **Apple Silicon (M-series)** is used automatically via Metal (`mps`) — no drivers, no CUDA, no config. Intel Macs are not supported: PyTorch has no Intel Mac build of the version the voice engine needs.
+  - **AMD GPU — experimental preview.** Auto-detected (or force with `ACCELERATOR=amd`); see "AMD GPU (experimental)" below. Qwen/Coqui run on **ROCm**, Kokoro on **CPU**, and a failed ROCm install **falls back to a working CPU install** automatically — so it never blocks setup. Without an NVIDIA card, any AMD graphics, also a chip built into a Ryzen processor, gets this setup; `ACCELERATOR=cpu` avoids it.
 
 > **PyTorch / CUDA.** `torch==2.14.1+cu132` + `torchaudio==2.11.1+cu132` (a matched pair; macOS stays on 2.11.0) are explicit sidecar requirements (recent `coqui-tts` no longer pulls torch transitively) — used by the Coqui XTTS and Qwen engines (Kokoro uses ONNX Runtime, no torch). We **drop coqui-tts's `[codec]` extra** from the core install: the sidecar does its audio I/O with the stdlib `wave` module and NumPy — Kokoro is ONNX, Qwen and the XTTS clone path read and write PCM directly — and never calls torchaudio's loader, so torchaudio's 2.9 backend removal doesn't affect it. (The opt-in Coqui add-on separately installs `torchcodec` to satisfy `coqui-tts`'s import-time presence check; it's never invoked — see `server/tts-sidecar/README.md`.) On an NVIDIA box the bootstrap pre-installs that pair and six NVIDIA CUDA 13 libraries from `https://download.pytorch.org/whl/cu132`, in one pip call, before the overlay. The setup script in the install steps below does this for you: it finds your graphics card, picks the matching package list and, on NVIDIA, adds that index. Don't install the packages by hand: a runtime made that way runs Kokoro on the CPU ([why, and the fix](#kokoro-runs-on-the-cpu-although-you-have-an-nvidia-card)).
 
@@ -150,6 +150,7 @@ npm --prefix server ci
 
 # 2. Set up the voice engine (Python 3.12; installs PyTorch ~2.5 GB or more).
 #    Run from the Castwright folder. The script finds your graphics card with lspci.
+#    NVIDIA card but no lspci, or WSL: put ACCELERATOR=nvidia in front of the command.
 #    To use the CPU instead, put ACCELERATOR=cpu in front of the command.
 #    If it stops part way, delete server/tts-sidecar/.venv and run it again.
 node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12
@@ -507,15 +508,21 @@ server/tts-sidecar/.venv/bin/python -m pip install --force-reinstall --no-deps q
 
 ### GPU not detected
 
-Sidecar will fall back to CPU and log it. **On Windows / Linux (NVIDIA):** verify `nvidia-smi` works at the OS level — driver mismatches (e.g. CUDA 11.x runtime on a 12.x driver) are the common culprit; reinstall the matching CUDA runtime from <https://developer.nvidia.com/cuda-downloads>. **On macOS (Apple Silicon):** the GPU is used automatically via Metal — no driver setup is needed, and the sidecar log should show `device=mps`. **On AMD (experimental):** if `/about` shows the engines on CPU and a `.accelerator-fallback.json` sits in the sidecar venv, the ROCm install didn't take — update your AMD driver (latest Adrenalin) and confirm your GPU is ROCm-supported, then reinstall (delete the venv and re-bootstrap). AMD support is a preview; if it won't accelerate, set `ACCELERATOR=cpu` to silence the warning, or run a supported NVIDIA/Apple machine for full speed. Force a device with `QWEN_DEVICE=cpu` (or `mps`) in `server/.env` if you need to override the auto-detection.
+Sidecar will fall back to CPU and log it. **On Windows / Linux (NVIDIA):** check the driver with `nvidia-smi`: it must run, and report driver 580 or newer. The app installs its own CUDA libraries, so you do not need a CUDA download from NVIDIA; after updating the driver, **Rebuild** the voice engine runtime in the Model Manager. **On macOS (Apple Silicon):** the GPU is used automatically via Metal — no driver setup is needed, and the sidecar log should show `device=mps`. **On AMD (experimental):** if `/about` shows the engines on CPU and a `.accelerator-fallback.json` sits in the sidecar venv, the ROCm install didn't take — update your AMD driver (latest Adrenalin) and confirm your GPU is ROCm-supported, then reinstall (delete the venv and re-bootstrap). AMD support is a preview; if it won't accelerate, set `ACCELERATOR=cpu` to silence the warning, or run a supported NVIDIA/Apple machine for full speed. Force a device with `QWEN_DEVICE=cpu` (or `mps`) in `server/.env` if you need to override the auto-detection.
 
 ### Kokoro runs on the CPU although you have an NVIDIA card
 
 This happens when the voice engine was set up by hand, with `python -m venv` and `pip install`. Earlier install steps said to do that. To fix it:
 
-1. Stop Castwright.
-2. Delete the `server/tts-sidecar/.venv` folder.
-3. Run the setup script from the Castwright folder:
+1. Open **Admin**, then **Open Model Manager**.
+2. Press **Rebuild the runtime**, then **Rebuild runtime** to confirm.
+3. Wait. It takes about 10 minutes, plus the time to download.
+
+The rebuild checks your graphics driver before it removes anything. Your books and voices are kept. The voice engine's packages are downloaded again. If you had added Coqui, install it again from the Model Manager. If Whisper ran on the graphics card, its extra library goes too, and the app downloads it again by itself. Anything else you added to the voice engine by hand, such as DeepSpeed, is gone.
+
+On Linux without `lspci`, or on WSL: before the steps above, add the line `ACCELERATOR=nvidia` to `server/.env`, then stop Castwright and start it again.
+
+If Castwright does not start, delete the `server/tts-sidecar/.venv` folder. Then run the setup script from the Castwright folder:
 
 ```bash
 # Windows
@@ -524,9 +531,7 @@ node server\tts-sidecar\scripts\bootstrap-venv.mjs py -3.12
 node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12
 ```
 
-Your books and voices are not in that folder, so they are kept. The packages are downloaded again. If you had added Coqui, install it again from the Model Manager. If Whisper ran on the graphics card, let the app download its extra library again. Anything else you added to that folder by hand, such as DeepSpeed, is gone too.
-
-The script finds your graphics card. To choose it yourself, set `ACCELERATOR` to `nvidia` or `cpu` before you run it.
+The script finds your graphics card. It does not read `server/.env`: to choose the card yourself, set `ACCELERATOR` to `nvidia` or `cpu` in the terminal before you run it.
 
 ### "Cannot find module '../../dist/index.html'"
 

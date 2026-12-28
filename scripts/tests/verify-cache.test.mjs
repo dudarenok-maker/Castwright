@@ -4,6 +4,7 @@
 // sibling verify-cache.*.test.mjs files (split by topic, #3701, so node:test
 // runs them in parallel).
 
+import { MANUAL_SETUP_FILES } from './manual-setup-files.mjs';
 import { SCAN_GLOBS } from '../lib/rm-retries-scan.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -633,6 +634,14 @@ test('stepTouchedByDiff: a .gitignore diff matches test:hooks via extraFiles (gi
   const diff = ['.gitignore'];
   assert.equal(stepTouchedByDiff(stepByName['test:hooks'], diff), true);
 });
+
+// #6602 — manual-setup-text.test.mjs reads these as TEXT: a change to any one of
+// them alone must run it.
+for (const file of MANUAL_SETUP_FILES) {
+  test(`stepTouchedByDiff: a ${file} diff matches test:hooks (manual-setup-text reads it)`, () => {
+    assert.equal(stepTouchedByDiff(stepByName['test:hooks'], [file]), true);
+  });
+}
 
 // #2216 review round 3 — git-scrub.test.mjs is the first hooks test whose
 // scan surface reaches outside scripts/** (it walks pinokio-scripts/** too),

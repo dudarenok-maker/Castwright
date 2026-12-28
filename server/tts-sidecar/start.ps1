@@ -13,6 +13,14 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $venvDir = if ($env:SIDECAR_VENV_DIR) { $env:SIDECAR_VENV_DIR } else { Join-Path $here ".venv" }
 $venvPython = Join-Path $venvDir "Scripts\python.exe"
 if (-not (Test-Path $venvPython)) {
+    # A release install reads SIDECAR_VENV_DIR, so a hand-built .venv would be ignored.
+    if ($env:SIDECAR_VENV_DIR) {
+        Write-Error @"
+Local TTS sidecar venv not found at $venvPython.
+This install keeps its voice-engine venv there (SIDECAR_VENV_DIR).
+Reinstall or repair from the launcher, then start again.
+"@
+    }
     Write-Error @"
 Local TTS sidecar venv not found at $venvPython.
 Run the one-time setup from the Castwright folder (see server\tts-sidecar\README.md):
