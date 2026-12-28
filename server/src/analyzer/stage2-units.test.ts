@@ -684,6 +684,20 @@ describe('rehydrateUnitsStage2 splits', () => {
     ]);
   });
 
+  it.each(['It‘s time', "It's time", 'It’s time'])(
+    'finds the start %j in a line that prints It‘s (#6648)',
+    (start) => {
+      const { body, units } = lineUnits(['He waited. It‘s time, she thought.']);
+      const result = accepted(
+        rebuild(body, units, [[1, 'He', 'a', { split: { start, who: 'b' } }]]),
+      );
+      expect(result.sentences.map((s) => s.text)).toEqual([
+        'He waited.',
+        'It‘s time, she thought.',
+      ]);
+    },
+  );
+
   /* Unit 2 holds the words unit 1's split asks for. */
   const two = lineUnits(['Alpha ran and ran home.', 'Bravo hid in the barn.']);
   const withStart = (start: string) =>
@@ -727,6 +741,18 @@ describe('rehydrateUnitsStage2 a split that splits nothing (#6490)', () => {
       ['a', 'Bravo hid in the barn.'],
     ]);
     /* Ignored, not dropped as found nowhere. */
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
+  });
+
+  it('knows the next line starts there when that line prints It‘s (#6648)', () => {
+    const { body: two, units: lines } = lineUnits(['Alpha ran home.', 'It‘s late.']);
+    const result = accepted(
+      rebuild(two, lines, [
+        [1, 'Alpha', 'a', { split: { start: "It's late", who: 'b' } }],
+        [2, "It's", 'a'],
+      ]),
+    );
+    expect(result.splits).toBe(0);
     expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
   });
 
@@ -1034,6 +1060,8 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
     ['walter', 'quill', 'The Walter Cousin'],
     ['walter', 'quill', 'Walter Cousin'], // ends in a relation
     ['cheshire', 'quill', 'The Cheshire Cat'],
+    ['tom', 'toms-ferryman', 'Tom‘s Ferryman'], // #6648
+    ['james', 'quill', 'James‘ Boat'],
   ])('does not take %j for the %s, known as %j', (who, id, alias) => {
     expect(speakerOf(who, [person(id, alias)])).toEqual([who, 1]);
   });

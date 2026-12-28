@@ -201,13 +201,16 @@ export function renderUnitLines(body: string, units: Stage2Unit[]): string {
 /** A speaker id as ids are compared: trimmed, NFKC, case-folded. */
 export const normaliseSpeakerId = (id: string): string => id.trim().normalize('NFKC').toLowerCase();
 
+/* #6648 — `’` and `‘` read as `'` before words are cut, as some books print `It‘s`. Offsets
+   do not move. `WORD_TOKEN_RE` keeps an apostrophe only between two letters or digits, so a
+   `‘` that opens a quotation is still no part of a word. */
+const straighten = (text: string): string => text.replace(/[‘’]/g, "'");
+
 /** The first word of `text` as the drift echo compares it: parser tags cut,
-    case-folded, `’` read as `'`. Null when it holds no word. */
+    case-folded, apostrophes straightened. Null when it holds no word. */
 export function normaliseEcho(text: string): string | null {
-  /* #6648 — some books print `It‘s`. `WORD_TOKEN_RE` keeps an apostrophe only between
-     two letters or digits, so a `‘` that opens a quotation stays a quote mark. */
-  const word = cutTags(text).replaceAll('‘', "'").match(WORD_TOKEN_RE)?.[0];
-  return word ? word.toLowerCase().replaceAll('’', "'") : null;
+  const word = straighten(cutTags(text)).match(WORD_TOKEN_RE)?.[0];
+  return word ? word.toLowerCase() : null;
 }
 
 const ECHO_TAG_RE = new RegExp(`\\[(${AUDIO_TAGS.join('|')})\\]`, 'i');
@@ -487,8 +490,6 @@ function splitCut(body: string, wordAt: number, floor: number): number {
   }
 }
 
-const wordKey = (word: string): string => word.replaceAll('’', "'");
-
 /** U3: the raw offset at which `start` splits `unit`, found on word tokens
     inside that unit only, or the reason it cannot. */
 function locateSplit(
@@ -497,11 +498,11 @@ function locateSplit(
   start: string,
 ): number | 'split-not-found' | 'split-ambiguous' {
   const { text, kept } = cutTagsWithMap(body.slice(unit.start, unit.end));
-  const tokens = [...text.matchAll(WORD_TOKEN_RE)];
-  const wanted = (cutTags(start).match(WORD_TOKEN_RE) ?? []).map(wordKey);
+  const tokens = [...straighten(text).matchAll(WORD_TOKEN_RE)];
+  const wanted: string[] = straighten(cutTags(start)).match(WORD_TOKEN_RE) ?? [];
   if (!wanted.length) return 'split-not-found';
   const found = tokens.flatMap((_, i) =>
-    wanted.every((word, k) => wordKey(tokens[i + k]?.[0] ?? '') === word) ? [i] : [],
+    wanted.every((word, k) => tokens[i + k]?.[0] === word) ? [i] : [],
   );
   if (found.length > 1) return 'split-ambiguous';
   /* No match, or one at the unit's first word, leaves no first part. */
@@ -513,7 +514,7 @@ function locateSplit(
     be how the text goes on. */
 function startsAt(body: string, unit: Stage2Unit, start: string): boolean {
   const words = (text: string) =>
-    (cutTags(text).match(WORD_TOKEN_RE) ?? []).map((word) => wordKey(word).toLowerCase());
+    (straighten(cutTags(text)).match(WORD_TOKEN_RE) ?? []).map((word) => word.toLowerCase());
   const wanted = words(start);
   const have = words(body.slice(unit.start));
   return wanted.length > 0 && wanted.every((word, k) => word === have[k]);
@@ -581,7 +582,7 @@ const OTHER_GENERIC_WORDS = new Set(
 /* Ids that are never read as some other member. */
 const FIXED_IDS = new Set(['narrator', 'unknown-male', 'unknown-female']);
 /* `'s`, or the bare apostrophe of a plural or a name in s. */
-const POSSESSIVE_RE = /['’]s(?![\p{L}\p{N}])|s['’](?=\s|$)/iu;
+const POSSESSIVE_RE = /['’‘]s(?![\p{L}\p{N}])|s['’‘](?=\s|$)/iu;
 const ARTICLES = new Set(['the', 'a', 'an']);
 
 const idWords = (text: string): string[] => unicodeKebab(text).split('-').filter(Boolean);
