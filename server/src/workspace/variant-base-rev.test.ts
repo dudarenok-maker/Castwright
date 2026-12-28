@@ -3,10 +3,22 @@
    routes/qwen-voice.linked-variant-reset.test.ts; this pins the helper's own
    edges: what an unreadable json decides, and the shape of what it returns. */
 
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+/* #6665 -- the next look at the named file finds nothing, as a OneDrive placeholder can. */
+const hidden = vi.hoisted(() => ({ name: '' }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const existsSync = (path: Parameters<typeof actual.existsSync>[0]) => {
+    if (!hidden.name || !String(path).endsWith(hidden.name)) return actual.existsSync(path);
+    hidden.name = '';
+    return false;
+  };
+  return { ...actual, existsSync };
+});
 
 let workspaceRoot: string;
 let mod: typeof import('./variant-base-rev.js');
@@ -116,5 +128,60 @@ describe('#4040 — the rev stamps', () => {
     expect(JSON.parse(readFileSync(json('qwen-u1__angry'), 'utf8'))).toEqual({ instruct: 'furious', baseRev: 'r9' });
     await mod.stampVariantBaseRev('qwen-u1__angry', undefined);
     expect(JSON.parse(readFileSync(json('qwen-u1__angry'), 'utf8'))).toEqual({ instruct: 'furious' });
+  });
+});
+
+describe('#6665 -- a voice json hidden for one look', () => {
+  const read = (k: string) => JSON.parse(readFileSync(json(k), 'utf8'));
+  const hide = (k: string) => (hidden.name = `${k}.json`);
+
+  it('a new rev is added to it, not written over it', async () => {
+    write('qwen-u1', { instruct: 'keep me' });
+    hide('qwen-u1');
+    await mod.stampBaseRedesign('qwen-u1');
+    expect(read('qwen-u1')).toMatchObject({ instruct: 'keep me', rev: expect.any(String) });
+  });
+
+  it('a base that truly has none still gets its rev', async () => {
+    await mod.stampBaseRedesign('qwen-u1');
+    expect(read('qwen-u1')).toEqual({ rev: expect.any(String) });
+  });
+
+  it('a variant’s base rev is added to it', async () => {
+    write('qwen-u1__angry', { instruct: 'keep me' });
+    hide('qwen-u1__angry');
+    await mod.stampVariantBaseRev('qwen-u1__angry', 'r2');
+    expect(read('qwen-u1__angry')).toEqual({ instruct: 'keep me', baseRev: 'r2' });
+  });
+
+  it('the base rev a variant records is still read', async () => {
+    write('qwen-u1', { rev: 'r2' });
+    hide('qwen-u1');
+    expect(await mod.readBaseRev('qwen-u1')).toBe('r2');
+  });
+
+  it.each(['qwen-u1', 'qwen-u1__angry'])('a current mood is not dropped when %s is hidden', async (k) => {
+    write('qwen-u1', { rev: 'r2' });
+    write('qwen-u1__angry', { baseRev: 'r2' });
+    hide(k);
+    const [out] = await mod.dropStaleVariants([row({ angry: { name: 'qwen-u1__angry' } })]);
+    expect(variantsOf(out)).toHaveProperty('angry');
+  });
+
+  it('a copy record is added to the copy’s json, not written over it', async () => {
+    write('qwen-src', { instruct: 'src' });
+    write('qwen-dst', { instruct: 'keep me' });
+    hide('qwen-dst');
+    await mod.recordCopiedFrom('qwen-dst', 'qwen-src');
+    expect(read('qwen-dst')).toMatchObject({ instruct: 'keep me', copiedFrom: ['qwen-src'] });
+  });
+
+  it('a copy record keeps the source’s own history', async () => {
+    write('qwen-src', { copiedFrom: ['qwen-first'], copiedAt: { 'qwen-first': 't1' } });
+    write('qwen-dst', {});
+    hide('qwen-src');
+    await mod.recordCopiedFrom('qwen-dst', 'qwen-src');
+    expect(read('qwen-dst').copiedFrom).toEqual(['qwen-src', 'qwen-first']);
+    expect(read('qwen-dst').copiedAt['qwen-first']).toBe('t1');
   });
 });

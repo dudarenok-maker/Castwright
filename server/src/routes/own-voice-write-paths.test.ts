@@ -66,6 +66,20 @@ vi.mock('../workspace/variant-base-rev.js', async (importOriginal) => {
   };
 });
 
+/* #6665 -- the Nth look at a matching file finds nothing, as a OneDrive placeholder can. */
+const statFault = vi.hoisted(() => ({ match: undefined as undefined | RegExp, skip: 0 }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const stat = async (...args: Parameters<typeof actual.stat>) => {
+    if (statFault.match?.test(String(args[0])) && statFault.skip-- <= 0) {
+      statFault.match = undefined;
+      throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    }
+    return actual.stat(...args);
+  };
+  return { ...actual, default: { ...actual, stat }, stat };
+});
+
 /* Lets one test hold a file open against its rename. */
 const renameFault = vi.hoisted(() => ({ suffix: '' }));
 vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
@@ -3184,6 +3198,20 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
   const noFour = () =>
     rmSync(bookDir('Book Four'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 
+  it.each(
+    (['the JSON design', 'Keep'] as const).flatMap((route) => [0, 1, 2, 3].map((n) => [route, n] as const)),
+  )('%s of a follower leaves Wren alone though the new file is hidden at look %i', async (route, n) => {
+    await start({ here: false, confirmed: true, marks: [], by: 'Two' });
+    statFault.match = route === 'Keep' ? /-preview-[^\\/]*\.pt$/ : /qwen-staging-[^\\/]*\.pt$/;
+    statFault.skip = n;
+    try {
+      await routes[route]('Book Two', SPARROW);
+    } finally {
+      statFault.match = undefined;
+    }
+    expect(ptOf(readRow('Book One', 'wren'))).toBe('WREN-VOICE');
+  });
+
   it('a follower on the group copy of another marked row is not taken for a half-finished move', async () => {
     await start({ here: false, confirmed: true, marks: [], by: 'Two' });
     noFour();
@@ -3557,6 +3585,27 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       expect(ptOf(captain)).toBe('STAGED-BY-SIDECAR');
       expect(readPt(`qwen-${captain.voiceUuid}__angry`)).toBe('V0-ANGRY');
     });
+
+    it.each([0, 1, 2, 3, 4, 5])(
+      'a move finished while a mood file is hidden at look %i keeps the mood',
+      async (n) => {
+        await begin(CAPTAIN, 'Captain Sparrow');
+        await presetThenBack('Book Two');
+        writePt(`${KEY}__angry`, 'V0-ANGRY');
+        for (const [t, id] of everyRow.slice(1))
+          patch(t, id, {
+            overrideTtsVoices: { qwen: { name: KEY, variants: { angry: { name: `${KEY}__angry` } } } },
+          });
+        await leftOpen('stopped', () => design('Book One', 'wren'));
+        Object.assign(statFault, { match: /__angry\.pt$/, skip: n });
+        try {
+          await routes['the JSON design']('Book Two', SPARROW);
+        } finally {
+          statFault.match = undefined;
+        }
+        expect(readRow('Book Two', SPARROW).overrideTtsVoices.qwen.variants?.angry).toBeDefined();
+      },
+    );
 
     /* A copy record left open (its closing failed): a `rev` tells whether the source is still
        the voice that was copied, and a voice designed once has none, so then its bytes do. */

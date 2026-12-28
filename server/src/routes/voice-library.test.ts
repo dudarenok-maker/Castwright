@@ -39,8 +39,10 @@ const fsFault = vi.hoisted(() => ({
   locked: '',
   lockedTimes: 0,
   hidden: '',
+  /* Let this many looks at the hidden file through first. */
+  skip: 0,
   hide(path: unknown): boolean {
-    if (!this.hidden || !String(path).endsWith(this.hidden)) return false;
+    if (!this.hidden || !String(path).endsWith(this.hidden) || this.skip-- > 0) return false;
     this.hidden = '';
     return true;
   },
@@ -4556,8 +4558,21 @@ describe('POST /api/voice-library/design + redesign/promote/discard (Task 9)', (
       request(app).post('/api/voice-library/promo-lock/redesign/promote').send({});
     const instruct = () => JSON.parse(readFileSync(real('.json'), 'utf8')).instruct;
     afterEach(() => {
-      Object.assign(fsFault, { locked: '', lockedTimes: 0, hidden: '' });
+      Object.assign(fsFault, { locked: '', lockedTimes: 0, hidden: '', skip: 0 });
     });
+
+    it.each(['.pt', '.json'].flatMap((s) => [0, 1, 2, 3, 4].map((n) => [s, n] as const)))(
+      'the live %s hidden at look %i still lands the redesign',
+      async (suffix, n) => {
+        await stageOldAndNew();
+        Object.assign(fsFault, { hidden: `qwen-promo-lock${suffix}`, skip: n });
+        const res = await keep();
+        fsFault.hidden = '';
+        expect(res.status).toBe(200);
+        expect(instruct()).toBe('new');
+        expect(typeof JSON.parse(readFileSync(real('.json'), 'utf8')).rev).toBe('string');
+      },
+    );
 
     it('a briefly locked reference clip is retried and lands', async () => {
       await stageOldAndNew();

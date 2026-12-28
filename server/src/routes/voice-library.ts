@@ -70,7 +70,7 @@ import { getResolvedSidecarUrl, getResolvedTtsModelKey } from '../workspace/user
 import { bookStateLanguage, bookStateLanguageOrNull } from '../workspace/scan.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { renameWithRetry } from '../workspace/atomic-rename.js';
-import { renameOptionalWithRetry } from '../workspace/rename-optional.js';
+import { existsOnRecheck, renameOptionalWithRetry } from '../workspace/rename-optional.js';
 import { withCastLock, withCastLocks, withLibraryVoiceLock } from '../workspace/cast-lock.js';
 import { BOOK_GONE, bookJobKinds, peekBook, withBookOp, withBookOps, type BookHandle } from '../workspace/book-op-lock.js';
 import {
@@ -418,7 +418,7 @@ voiceLibraryRouter.post('/:voiceUuid/redesign/promote', async (req: Request, res
       console.warn('[voice-library] promote: no staged preview', e);
       return res.status(409).json({ error: 'No staged preview voice to promote.' });
     }
-    const hadBase = existsSync(qwenVoicePtPath(storageKey));
+    const hadBase = await existsOnRecheck(qwenVoicePtPath(storageKey)); // #6665
     /* #4040 — rename over the old files, never rm-then-rename: the sidecar
        re-validates its cached prompt against the `.pt` on disk, so a synth
        landing while the base is absent would fail as undesigned (409). */

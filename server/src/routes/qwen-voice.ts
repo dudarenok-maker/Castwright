@@ -53,7 +53,7 @@ import {
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { isCloneEntry, isLibraryVoiceUuid, readEntry } from '../workspace/voice-library.js';
 import { renameWithRetry, RENAME_RETRY_DELAYS_MS, RETRYABLE_CODES } from '../workspace/atomic-rename.js';
-import { renameOptionalWithRetry } from '../workspace/rename-optional.js';
+import { ABSENT_RECHECK_MS, existsOnRecheck, onRecheck, renameOptionalWithRetry } from '../workspace/rename-optional.js';
 import { withCastLock, withCastLocks } from '../workspace/cast-lock.js';
 import {
   borrowsVoiceLink,
@@ -460,8 +460,8 @@ function variantOnMintedKey(
   if (isSeparatedVoiceSync(c.voiceUuid)) return null;
   const newKey = `qwen-${c.voiceUuid}`;
   const dir = dirname(qwenVoicePtPath(landedBase));
-  const landedPt = fileSha(join(dir, `${landedBase}.pt`));
-  if (landedPt === null || landedPt !== fileSha(join(dir, `${newKey}.pt`))) return null;
+  const landedPt = shaOnRecheck(join(dir, `${landedBase}.pt`));
+  if (landedPt === null || landedPt !== shaOnRecheck(join(dir, `${newKey}.pt`))) return null;
   const dest = `${newKey}__${emotion}`;
   const newRev = jsonField(dir, newKey, 'rev');
   const destCurrent = existsSync(join(dir, `${dest}.pt`)) && jsonField(dir, dest, 'baseRev') === newRev;
@@ -472,7 +472,16 @@ function variantOnMintedKey(
       VARIANT_MEMBERS.map((s) => ({ src: join(dir, `${variantVoiceId}${s}`), dest: join(dir, `${dest}${s}`) })),
     );
   }
-  return existsSync(join(dir, `${dest}.pt`)) ? dest : null;
+  return shaOnRecheck(join(dir, `${dest}.pt`)) ? dest : null;
+}
+
+/* #6665 -- `fileSha`, with a second look at a file it finds absent. Synchronous,
+   like its caller inside a cast lock's transform. */
+function shaOnRecheck(path: string): string | null {
+  const first = fileSha(path);
+  if (first !== null) return first;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ABSENT_RECHECK_MS);
+  return fileSha(path);
 }
 
 /* A sidecar json's `rev` / `baseRev` (variant-base-rev.ts), read synchronously for a
@@ -918,8 +927,8 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
   let copy: VoiceCopy | undefined;
   if (group.movedTo) {
     const key = group.movedTo;
-    const present: string[] = [];
-    for (const e of VARIANT_EMOTIONS) if (await exists(qwenVoicePtPath(`${key}__${e}`))) present.push(e);
+    const found = await Promise.all(VARIANT_EMOTIONS.map((e) => exists(qwenVoicePtPath(`${key}__${e}`))));
+    const present = VARIANT_EMOTIONS.filter((_, i) => found[i]);
     copy = { voiceUuid: key.slice('qwen-'.length), key, emotions: present, undo: async () => {} };
   } else {
     try {
@@ -1754,7 +1763,7 @@ export async function notePreviewRowMoved(from: string, to: string, bookId: stri
   if (from === to) return;
   const path = qwenVoiceSidecarPath(previewVoiceIdFor(from, bookId, characterId));
   try {
-    const manifest = await readJson<Record<string, unknown>>(path);
+    const manifest = await onRecheck(() => readJson<Record<string, unknown>>(path)); // #6665
     if (manifest) await writeJsonAtomic(path, { ...manifest, rowMovedTo: to });
   } catch (e) {
     console.error('[qwen-voice] could not record the move in a waiting preview', e);
@@ -1765,7 +1774,7 @@ export async function notePreviewRowMoved(from: string, to: string, bookId: stri
 async function notePreviewCarried(id: string, from: string): Promise<void> {
   const path = qwenVoiceSidecarPath(id);
   try {
-    const manifest = await readJson<Record<string, unknown>>(path);
+    const manifest = await onRecheck(() => readJson<Record<string, unknown>>(path)); // #6665
     if (manifest) await writeJsonAtomic(path, { ...manifest, carriedFrom: from });
   } catch (e) {
     console.error('[qwen-voice] could not record the carry in a waiting preview', e);
@@ -2376,10 +2385,9 @@ const STAGED_FAMILY: Array<['pt' | 'json' | 'wav', string]> = [
   ['wav', '__master'],
 ];
 
-const exists = (path: string): Promise<boolean> => stat(path).then(
-  () => true,
-  () => false,
-);
+/* #6665 -- absent only on two looks: one miss would skip a redesign's `rev` or a
+   group's move, or write over a voice another character renders. */
+const exists = existsOnRecheck;
 
 /* #4028 — remove everything a render staged under `staging` (best-effort). */
 async function removeStaged(staging: string, auditionFile: string): Promise<void> {
@@ -3669,8 +3677,12 @@ qwenVoiceRouter.post(
         text: calibrationText,
         voiceName: realVoiceId,
       });
-      await copyFile(previewMp3, voiceSampleFilePath(realFileName)).catch(() => {});
-      await rm(previewMp3, { force: true }).catch(() => {});
+      /* #6665 -- with no preview audition to move, the old voice's one goes, so Play
+         renders the new voice. */
+      const auditionMoved = await renameOptionalWithRetry(previewMp3, voiceSampleFilePath(realFileName)).catch(
+        () => false,
+      );
+      if (!auditionMoved) await rm(voiceSampleFilePath(realFileName), { force: true }).catch(() => {});
 
       const first =
         firstFile && seriesInfo && character.voiceUuid && (await isOrdinarySeriesVoice(character))
