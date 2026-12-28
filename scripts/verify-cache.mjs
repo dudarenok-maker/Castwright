@@ -331,6 +331,9 @@ export const STEPS = [
         // venv-hint.mjs is another: install-qwen3.mjs imports it, and
         // manual-setup-text.test.mjs imports it directly (#6602).
         'server/tts-sidecar/scripts/venv-hint.mjs',
+        'server/tts-sidecar/run-tests.ps1',
+        'server/tts-sidecar/run-golden-tests.ps1',
+        'scripts/run-sidecar-tests.mjs',
         // manual-setup-text.test.mjs (#6602) reads these as TEXT at RUNTIME, so
         // that putting hand-made venv steps back into any one of them runs it.
         // The other files it reads are already covered by the entries here.
@@ -737,6 +740,8 @@ export const STEPS = [
         'scripts/stop-app.ps1',
         'server/tts-sidecar/run-golden-tests.ps1',
         'server/tts-sidecar/coqui_compat.py',
+        // sidecar-start.Tests.ps1 runs it.
+        'server/tts-sidecar/start.ps1',
       ],
       includeLockfiles: ['root'],
     },

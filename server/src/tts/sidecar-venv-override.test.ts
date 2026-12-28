@@ -106,9 +106,10 @@ describe.each(installers)('%s findVenvPython / venvDir', (_name, mod) => {
     expect(mod.findVenvPython({}, sidecarDir)).toBe(py);
   });
 
-  it('the failure hint on a versioned install points at the launcher, not a hand-built .venv', () => {
+  it('the failure hint on a versioned install points at the in-app setup, not a hand-built .venv', () => {
     const hint = mod.venvMissingHint({ SIDECAR_VENV_DIR: join(mk(), 'venv') }).join('\n');
-    expect(hint).toMatch(/launcher/);
+    expect(hint).toMatch(/Open Model Manager[\s\S]*Set up the voice engine runtime/);
+    expect(hint).not.toMatch(/launcher/);
     expect(hint).not.toMatch(/bootstrap-venv/);
   });
 
@@ -150,7 +151,7 @@ describe('install-coqui.mjs empty SIDECAR_VENV_DIR', () => {
 describe.each(['install-coqui.mjs', 'install-qwen3.mjs', 'install-whisper.mjs'])(
   '%s run without a venv python',
   (name) => {
-    it('on a versioned install points at the launcher, not the setup script', () => {
+    it('on a versioned install points at the in-app setup, not the setup script', () => {
       const script = fileURLToPath(new URL(`../../tts-sidecar/scripts/${name}`, import.meta.url));
       const run = spawnSync(process.execPath, [script], {
         env: { ...process.env, SIDECAR_VENV_DIR: join(mk(), 'venv') },
@@ -158,7 +159,8 @@ describe.each(['install-coqui.mjs', 'install-qwen3.mjs', 'install-whisper.mjs'])
         windowsHide: true,
       });
       expect(run.status).toBe(1);
-      expect(run.stdout).toContain('Reinstall or repair from the launcher, then re-run.');
+      expect(run.stdout).toContain('Set up the voice engine runtime');
+      expect(run.stdout).not.toContain('launcher');
       expect(run.stdout).not.toContain('bootstrap-venv');
       expect(run.stdout).not.toContain('.venv');
     });

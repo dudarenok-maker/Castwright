@@ -103,7 +103,9 @@ Describe 'start.ps1 SIDECAR_VENV_DIR resolution' {
         # proving SIDECAR_VENV_DIR drove the resolution (not the default).
         $result.Output | Should -Match ([regex]::Escape($missing))
         # #6602 — a release install: a hand-built .venv would be ignored.
-        $result.Output | Should -Match 'launcher'
+        # Write-Error re-wraps the message to the console width.
+        ($result.Output -replace '[\s|]+', ' ') | Should -Match 'Set up the voice engine runtime'
+        $result.Output | Should -Not -Match 'launcher'
         $result.Output | Should -Not -Match 'bootstrap-venv'
     }
 
@@ -121,7 +123,7 @@ Describe 'start.ps1 SIDECAR_VENV_DIR resolution' {
             $result.ExitCode | Should -Not -Be 0
             $result.Output | Should -Match ([regex]::Escape((Join-Path $tmpDir '.venv')))
             $result.Output | Should -Match 'bootstrap-venv'
-            $result.Output | Should -Not -Match 'launcher'
+            $result.Output | Should -Not -Match 'Open Model Manager'
         } finally {
             Remove-Item $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
         }

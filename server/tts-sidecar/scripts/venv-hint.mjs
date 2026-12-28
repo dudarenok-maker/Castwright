@@ -3,12 +3,14 @@
 
 /* The advice lines printed under the FAIL line when the venv python is absent.
    With SIDECAR_VENV_DIR set the venv lives outside the release folder and a
-   hand-built .venv would be ignored, so the advice is the launcher's. */
+   hand-built .venv would be ignored, so the advice is the in-app setup. */
 export function venvMissingHint(env = process.env, platform = process.platform) {
   if (env.SIDECAR_VENV_DIR) {
     return [
       'This install keeps its voice-engine venv at the path above (SIDECAR_VENV_DIR).',
-      'Reinstall or repair from the launcher, then re-run.',
+      'Start Castwright, open Admin, then Open Model Manager, and press',
+      'Set up the voice engine runtime (or Rebuild the runtime, if that is the button shown).',
+      'Then re-run.',
     ];
   }
   const win = platform === 'win32';

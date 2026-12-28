@@ -18,7 +18,8 @@ if (-not (Test-Path $venvPython)) {
         Write-Error @"
 Local TTS sidecar venv not found at $venvPython.
 This install keeps its voice-engine venv there (SIDECAR_VENV_DIR).
-Reinstall or repair from the launcher, then start again.
+Start Castwright, open Admin, then Open Model Manager, and press
+Set up the voice engine runtime (or Rebuild the runtime, if that is the button shown).
 "@
     }
     Write-Error @"

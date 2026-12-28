@@ -165,20 +165,22 @@ const MISSING_AFTER_EXIT =
   'bootstrap-venv.mjs exited successfully but the venv is still missing — the install may have been interrupted. Retry.';
 
 /** Canonical degrade instructions for missing Python (decision Z). Phase 1
-    requires EXACTLY Python 3.12. Installing it and pressing Re-check is enough:
+    requires EXACTLY Python 3.12. Installing it and pressing Try again is enough:
     the app then sets the runtime up itself. A by-hand command is named only
     where the app reads the .venv it would build: not with SIDECAR_VENV_DIR set
     (a releases/ install), as in venv-hint.mjs. */
 function noPythonInstructions(env: NodeJS.ProcessEnv = process.env): string {
   const first =
     'No Python 3.12 found (the sidecar requires exactly 3.12).\n' +
-    'Install Python 3.12 from https://www.python.org/downloads/, then press Re-check\n' +
-    'and set up the voice engine here. If it is still not found, restart Castwright.\n';
+    'Install Python 3.12 from https://www.python.org/downloads/, then press Try again\n' +
+    '(Rebuild the runtime, if that is the button shown). If Python is still not found,\n' +
+    'restart Castwright.\n';
   if (env.SIDECAR_VENV_DIR) {
     return (
       first +
       'This install keeps its voice-engine runtime at SIDECAR_VENV_DIR, so do not set it\n' +
-      'up by hand. If the button does not work, reinstall or repair from the launcher.'
+      'up by hand. Set it up in the app: Admin, then Open Model Manager, then\n' +
+      'Set up the voice engine runtime (Rebuild the runtime, if that is the button shown).'
     );
   }
   return (

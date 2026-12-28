@@ -31,6 +31,7 @@ for (const path of [
   'docs/wiki/Installing-Castwright.md',
   'server/tts-sidecar/README.md',
   'server/tts-sidecar/start.sh',
+  'scripts/run-sidecar-tests.mjs',
   'server/src/tts/venv-bootstrap.ts',
   'src/components/venv-bootstrap.tsx',
 ]) {
@@ -63,7 +64,7 @@ function runStartSh(venvDir) {
       windowsHide: true,
     });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -74,9 +75,10 @@ test('start.sh without a venv names the setup script', { skip }, () => {
   assert.doesNotMatch(run.stderr, /launcher/);
 });
 
-test('start.sh on a release install points at the launcher', { skip }, () => {
+test('start.sh on a release install points at the in-app setup', { skip }, () => {
   const run = runStartSh('/nowhere/castwright/venv');
   assert.equal(run.status, 1);
-  assert.match(run.stderr, /Reinstall or repair from the launcher/);
+  assert.match(run.stderr, /Open Model Manager[\s\S]*Set up the voice engine runtime/);
+  assert.doesNotMatch(run.stderr, /launcher/);
   assert.doesNotMatch(run.stderr, /bootstrap-venv/);
 });

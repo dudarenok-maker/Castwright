@@ -15,7 +15,8 @@ if [ ! -x "$venv_python" ]; then
   # A release install reads SIDECAR_VENV_DIR, so a hand-built .venv would be ignored.
   if [ -n "${SIDECAR_VENV_DIR:-}" ]; then
     echo "This install keeps its voice-engine venv there (SIDECAR_VENV_DIR)." >&2
-    echo "Reinstall or repair from the launcher, then start again." >&2
+    echo "Start Castwright, open Admin, then Open Model Manager, and press" >&2
+    echo "Set up the voice engine runtime (or Rebuild the runtime, if that is the button shown)." >&2
     exit 1
   fi
   echo "Run the one-time setup from the Castwright folder (see server/tts-sidecar/README.md):" >&2

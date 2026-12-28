@@ -9,6 +9,10 @@ export const MANUAL_SETUP_FILES = [
   'server/tts-sidecar/start.sh',
   // The three engine installers print this one.
   'server/tts-sidecar/scripts/venv-hint.mjs',
+  // The developer test runners build the same .venv the app uses.
+  'server/tts-sidecar/run-tests.ps1',
+  'server/tts-sidecar/run-golden-tests.ps1',
+  'scripts/run-sidecar-tests.mjs',
   'server/src/tts/venv-bootstrap.ts',
   'src/components/venv-bootstrap.tsx',
 ];
