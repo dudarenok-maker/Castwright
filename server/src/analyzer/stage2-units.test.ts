@@ -311,6 +311,23 @@ describe('classifyEchoes', () => {
     expect(classes(['said‘Yes, at noon.’'], ['said'])).toEqual(['own']);
   });
 
+  it.each([
+    ['That’s‘enough’ for me.', "That's"],
+    ['O‘Brien‘s boat left.', 'O‘Brien'],
+  ])('counts %s, its ‘ glued to the word before, as own for %s (#6648)', (unit, echo) => {
+    expect(classes([unit], [echo])).toEqual(['own']);
+  });
+
+  it.each(['It‘s', 'It’s', "It's"])(
+    "counts an %s line's first word cut at its apostrophe as neighbour (#6648)",
+    (word) => {
+      expect(classes([`${word} late.`, 'Bravo two.'], ['Bravo', 'It'])).toEqual([
+        'neighbour',
+        'neighbour',
+      ]);
+    },
+  );
+
   it("counts a neighbour's first word printed with ‘ as neighbour (#6648)", () => {
     expect(classes(['It‘s late.', 'Bravo two.'], ['Bravo', "It's"])).toEqual([
       'neighbour',
@@ -540,6 +557,23 @@ describe('rehydrateUnitsStage2 on a book that prints It‘s (#6648)', () => {
   });
 });
 
+describe('rehydrateUnitsStage2 two swapped answers beside an It‘s line (#6648)', () => {
+  const lines = Array.from({ length: 40 }, (_, i) => `Word${i} stands here.`);
+
+  it.each(['‘', '’', "'"])('rejects them as shifted when It%ss is echoed It', (mark) => {
+    lines[20] = `“It${mark}s late.”`;
+    lines[21] = '“Bravo, I hear.”';
+    const { body, units } = lineUnits(lines);
+    const u = lines.map((_, i): Entry => [i + 1, `Word${i}`, 'narrator']);
+    u[20] = [21, 'Bravo', 'b'];
+    u[21] = [22, 'It', 'a'];
+    expect(rejected(rebuild(body, units, u))).toMatchObject({
+      reason: 'shifted',
+      detail: 'echo: units 21 and 22',
+    });
+  });
+});
+
 describe('rehydrateUnitsStage2 round trip on Coalfall', () => {
   const { units, speakers, reply } = coalfall;
   const result = accepted(rebuild(coalfallBody, units, reply));
@@ -698,6 +732,45 @@ describe('rehydrateUnitsStage2 splits', () => {
     },
   );
 
+  it.each([
+    ['Tom said‘Yes, at noon.', '‘Yes, at noon', ['Tom said', '‘Yes, at noon.']],
+    [
+      '“He told me‘never again’ and left,”',
+      'never again',
+      ['“He told me', '‘never again’ and left,”'],
+    ],
+  ])('splits %s at a ‘ glued to the word before it (#6648)', (line, start, parts) => {
+    const { body, units } = lineUnits([line]);
+    const result = accepted(
+      rebuild(body, units, [[1, echoOf(body, units[0]), 'a', { split: { start, who: 'b' } }]]),
+    );
+    expect(result.sentences.map((s) => s.text)).toEqual(parts);
+  });
+
+  it('splits two such lines of one short call (#6648)', () => {
+    const { body, units } = lineUnits(['Tom said‘Yes, at noon.', 'Ann said‘No, at one.']);
+    const result = accepted(
+      rebuild(body, units, [
+        [1, 'Tom', 'a', { split: { start: '‘Yes, at noon', who: 'b' } }],
+        [2, 'Ann', 'a', { split: { start: '‘No, at one', who: 'b' } }],
+      ]),
+    );
+    expect(result.sentences.map((s) => s.text)).toEqual([
+      'Tom said',
+      '‘Yes, at noon.',
+      'Ann said',
+      '‘No, at one.',
+    ]);
+  });
+
+  it('does not look again for a start that is twice in the line (#6648)', () => {
+    const { body, units } = lineUnits(['He knew it‘s late, it’s true.']);
+    const result = rebuild(body, units, [
+      [1, 'He', 'a', { split: { start: "it's", who: 'b' } }],
+    ]);
+    expect(rejected(result).reason).toBe('split-ambiguous');
+  });
+
   /* Unit 2 holds the words unit 1's split asks for. */
   const two = lineUnits(['Alpha ran and ran home.', 'Bravo hid in the barn.']);
   const withStart = (start: string) =>
@@ -750,6 +823,18 @@ describe('rehydrateUnitsStage2 a split that splits nothing (#6490)', () => {
       rebuild(two, lines, [
         [1, 'Alpha', 'a', { split: { start: "It's late", who: 'b' } }],
         [2, "It's", 'a'],
+      ]),
+    );
+    expect(result.splits).toBe(0);
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
+  });
+
+  it('knows the next line starts there across a glued ‘ (#6648)', () => {
+    const { body: two, units: lines } = lineUnits(['Alpha ran home.', 'Come‘now, he said.']);
+    const result = accepted(
+      rebuild(two, lines, [
+        [1, 'Alpha', 'a', { split: { start: 'Come now', who: 'b' } }],
+        [2, 'Come', 'a'],
       ]),
     );
     expect(result.splits).toBe(0);
