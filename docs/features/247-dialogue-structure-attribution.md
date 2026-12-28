@@ -175,6 +175,15 @@ full commit history):
    speaker would voice the tag words too) — it keeps the model's id, flags it, and stamps
    `LUMPED_FLAG` (0.65). See `decideSentence`'s `as.lumped` branch (`cross-examine.ts:239-244`).
 
+6. **A tag inside a line (es, fr, #6493).** `TAG_OPEN` wants punctuation before the dash, so
+   `—X —dijo Y—. Z` and `X, dit Paul, Z` were one speech span. `inlineTagCuts` (`parser.ts`) cuts
+   there for `es` and `fr` only, and only where the clause opens with a tag verb. A Spanish tag that
+   no dash closes ends with its first sentence, and is not cut at all where a question or an
+   exclamation comes first: a lost closing dash would otherwise hand speech to the narrator. Such a
+   tag span carries `noAnchor`: it names no speaker. Anchoring on it was measured on saved replies
+   to seed alternation that turned narration into speech. Both the structure engine and the stage-2
+   unit builder read these spans.
+
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
 | Key | Env var | Type | Default | Help |

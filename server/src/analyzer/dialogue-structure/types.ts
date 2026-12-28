@@ -13,6 +13,8 @@ export interface SpanEvidence {
   turnIndex?: number;
   /** #6321 — on a line whose straight single quotation is not read. */
   maybeSpeech?: true;
+  /** #6493 — set on a tag span found inside a line: it names no speaker. */
+  noAnchor?: true;
 }
 
 export interface ParagraphEvidence {

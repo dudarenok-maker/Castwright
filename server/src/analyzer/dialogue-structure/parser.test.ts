@@ -1897,3 +1897,131 @@ describe('parser — #6388 a curly opening mark printed where only a closing one
     expect(speechOf(body, index)).toEqual([said]);
   });
 });
+
+describe('parser — #6493 a tag inside a line (es, fr)', () => {
+  const roster = [{ id: 'ana', name: 'Ana' }, { id: 'juan', name: 'Juan' }, { id: 'paul', name: 'Paul' }];
+  const cut = (lang: string, line: string): string[] => {
+    const index = buildNameIndex(roster, conventionsFor(lang)!);
+    return spansOf(parseChapterStructure(line, index)).map(
+      (s) => `${s.kind}: ${line.slice(s.start, s.end).trim()}`,
+    );
+  };
+
+  it.each([
+    ['—No lo sé —dijo Ana—. Mañana veremos.', ['speech: No lo sé', 'tag: —dijo Ana—.', 'speech: Mañana veremos.']],
+    ['--No lo sé --dijo Ana--, pero ya veremos.', ['speech: -No lo sé', 'tag: --dijo Ana--,', 'speech: pero ya veremos.']],
+    ['—¿Vienes? —preguntó Juan—. Te espero.', ['speech: ¿Vienes?', 'tag: —preguntó Juan—.', 'speech: Te espero.']],
+    ['—¿Vienes —preguntó Juan—, o te quedas?', ['speech: ¿Vienes', 'tag: —preguntó Juan—,', 'speech: o te quedas?']],
+    ['—No puedo —le respondió Ana.', ['speech: No puedo', 'tag: —le respondió Ana.']],
+    ['--Sí. --Y después añadió--: No.', ['speech: -Sí. --Y después añadió--: No.']],
+    ['—¿Ya? —preguntó Ana. —¿Seguro?', ['speech: ¿Ya?', 'tag: —preguntó Ana.', 'speech: —¿Seguro?']],
+    ['—Ven —agregó Juan—. Ya.', ['speech: Ven', 'tag: —agregó Juan—.', 'speech: Ya.']],
+    ['--Sí --dijo Ana--. --Y calló.', ['speech: -Sí', 'tag: --dijo Ana--.', 'speech: --Y calló.']],
+  ])('es: %s', (line, expected) => {
+    expect(cut('es', line)).toEqual(expected);
+  });
+
+  it.each([
+    /* An aside with no tag verb. */
+    '—El rey —el viejo, no el nuevo— ha muerto.',
+    /* A speaker cut off in mid-word. */
+    '—Quería decirte que— No importa.',
+    /* A dash before a word that only contains a verb stem. */
+    '—Era todo —mentira— y lo sabes.',
+    /* The dash that opens the turn opens no tag. */
+    '—dijo que vendría.',
+    /* A spaced dash is an aside in Spanish. */
+    '—Hazlo — dijo mi madre.',
+    /* A hyphen inside a word is no dash. */
+    '—Tiene mucho de sabe-decir.',
+    /* A list. */
+    '—Trae pan —dos barras—, vino y queso.',
+    /* A tag whose closing dash was lost: what follows it may be speech. */
+    '—Es el caso —respondió la mujer —que está muy lejos.',
+  ])('es keeps one speech span: %s', (line) => {
+    expect(cut('es', line)).toEqual([`speech: ${line.slice(1)}`]);
+  });
+
+  it('es: a dash aside in narration is left alone', () => {
+    const line = 'La casa —dijo ella que era vieja— ardió.';
+    expect(cut('es', line)).toEqual([`narration: ${line}`]);
+  });
+
+  it.each([
+    ['— Je ne sais pas, dit Paul, nous verrons.', ['speech: Je ne sais pas,', 'tag: dit Paul,', 'speech: nous verrons.']],
+    ['— Viens-tu ? demanda Paul. Je reste.', ['speech: Viens-tu ?', 'tag: demanda Paul.', 'speech: Je reste.']],
+    ['— Non, répondit-il. Jamais.', ['speech: Non,', 'tag: répondit-il.', 'speech: Jamais.']],
+    ['— Sortez ! s’écria la femme.', ['speech: Sortez !', 'tag: s’écria la femme.']],
+    ['— Eh bien, dit M. Paul, partons.', ['speech: Eh bien,', 'tag: dit M. Paul,', 'speech: partons.']],
+    ['— Et vous, avait-elle dit, venez.', ['speech: Et vous,', 'tag: avait-elle dit,', 'speech: venez.']],
+    ['— Écoute — dit Paul — je pars.', ['speech: Écoute', 'tag: — dit Paul —', 'speech: je pars.']],
+    ['« Non, dit Paul, jamais. »', ['speech: Non,', 'tag: dit Paul,', 'speech: jamais.']],
+  ])('fr: %s', (line, expected) => {
+    expect(cut('fr', line)).toEqual(expected);
+  });
+
+  it.each([
+    /* A verb of saying that is part of what is said. */
+    '— Il part demain, dit-on, et sans un sou.',
+    '— Si tu le vois, dis-le à ton frère.',
+    '— Reste ici, demande à Paul de venir.',
+    '— Quand on a menti, dis la vérité ensuite.',
+    '— Tu sais, il dit toujours cela.',
+    '— Ce soir, avait-il froid ?',
+    '— Puis, continua tout droit.',
+    '— Attends, voyait la scène.',
+    '— Du pain, du vin, du fromage.',
+  ])('fr keeps one speech span: %s', (line) => {
+    expect(cut('fr', line)).toEqual([`speech: ${line.slice(2)}`]);
+  });
+
+  it('fr: ends a tag behind a hyphenated initial, not inside it', () => {
+    expect(cut('fr', '— Sans doute, s’écria J.-T. Paul. Pour moi, non.')).toEqual([
+      'speech: Sans doute,',
+      'tag: s’écria J.-T. Paul.',
+      'speech: Pour moi, non.',
+    ]);
+  });
+
+  it('es: a tag with no closing dash ends with its first sentence', () => {
+    expect(cut('es', '—No —dijo el Sr. Juan, serio. Y calló.')).toEqual([
+      'speech: No',
+      'tag: —dijo el Sr. Juan, serio.',
+      'speech: Y calló.',
+    ]);
+    expect(cut('es', '—No —repuso Ana, como quien dice «amén».')).toEqual([
+      'speech: No',
+      'tag: —repuso Ana, como quien dice «amén».',
+    ]);
+  });
+
+  it.each([
+    '—¿Sabéis —añadió Juan, que nunca vino?',
+    '—Ni rezos —gritaba, ¡mira el santo!',
+  ])('es: no tag where an unclosed one runs into a question or a shout: %s', (line) => {
+    expect(cut('es', line)).toEqual([`speech: ${line.slice(1)}`]);
+  });
+
+  it.each([
+    ['es', '—No —dijo Ana—. Nunca.'],
+    ['fr', '— Bien, dit Paul, qui sortit.'],
+  ])('%s: a tag found inside a line anchors no speaker', (lang, line) => {
+    const index = buildNameIndex(roster, conventionsFor(lang)!);
+    const spans = spansOf(parseChapterStructure(line, index));
+    expect(spans.filter((s) => s.speaker)).toEqual([]);
+  });
+
+  it('es: a tag already read behind `?` still anchors both sides', () => {
+    const index = buildNameIndex(roster, conventionsFor('es')!);
+    const spans = spansOf(parseChapterStructure('—¿Ya? —preguntó Ana—. Vamos.', index));
+    expect(spans.filter((s) => s.kind === 'speech').map((s) => s.speaker?.characterId)).toEqual([
+      'ana',
+      'ana',
+    ]);
+  });
+
+  it('leaves other dash languages alone', () => {
+    const line = '— Да —сказал Антон—. Нет.';
+    expect(spansOf(parseChapterStructure(line, idx)).map((s) => s.kind)).toEqual(['speech']);
+  });
+});

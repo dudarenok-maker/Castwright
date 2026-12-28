@@ -168,3 +168,18 @@ describe('tagScanRegexesFor — body-scan flags (R-4)', () => {
     expect(m?.[1]).toBe('Wren');
   });
 });
+
+describe('a name never runs over a typed dash (#6493)', () => {
+  const names = (lang: string, text: string): string[] =>
+    tagScanRegexesFor(grammarFor(lang)!).flatMap((re) => [...text.matchAll(re)].map((m) => m[1]));
+
+  it.each([
+    ['es', '--Bien, Fernando--se dijo.--dijo Ojeda--a la puerta.', ['Ojeda']],
+    ['es', '—Sí —dijo Ana-María—.', ['Ana-María']],
+    ['fr', '— Non, dit Rosa--de loin. — Oui, dit Jean-Luc.', ['Rosa', 'Jean-Luc']],
+  ])('%s: %s', (lang, text, expected) => {
+    const found = names(lang, text);
+    for (const name of expected) expect(found).toContain(name);
+    expect(found.filter((n) => n.includes('--') || n.endsWith('-'))).toEqual([]);
+  });
+});

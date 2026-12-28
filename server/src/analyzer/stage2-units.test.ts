@@ -970,3 +970,13 @@ describe('renderUnitLines', () => {
     );
   });
 });
+
+describe('buildStage2Units, a tag inside a line (#6493)', () => {
+  it.each([
+    ['es', '—No lo sé —dijo Ana—. Mañana veremos.', ['—No lo sé', '—dijo Ana—.', 'Mañana veremos.']],
+    ['fr', '— Je ne sais pas, dit Paul, nous verrons.', ['— Je ne sais pas,', 'dit Paul,', 'nous verrons.']],
+  ])('%s gives the tag a unit of its own', (lang, body, expected) => {
+    expect(texts(body, lang)).toEqual(expected);
+    expect(unitsOf(body, lang).map((u) => u.kind)).toEqual(['speech', 'tag', 'speech']);
+  });
+});
