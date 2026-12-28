@@ -3971,4 +3971,80 @@ describe('a series write from a row that borrows its link and holds a slot on th
       expect(heard('Book One', 'hale')).toBe('HALE-VOICE');
     }
   });
+
+  /* A "Don't reuse" voice stays one when a rebaseline moves it: Three follows Two, who declined One. */
+  const separatedChain = async () => {
+    writePt('qwen-one-uuid', 'ONE-VOICE');
+    const follows = (t: string) => ({ matchedFrom: { bookId: bookId(t), characterId: 'wren', confidence: 1 } });
+    writeBook('Book One', 1, [designed('wren', 'one-uuid')]);
+    writeBook('Book Two', 2, [designed('wren', 'one-uuid', follows('Book One'))]);
+    writeBook('Book Three', 3, [designed('wren', 'one-uuid', follows('Book Two'))]);
+    const no = await post('Book Two', 'wren/decline-voice-link', { fromBookId: bookId('Book One') });
+    expect(no.status).toBe(200);
+    const res = await post('Book Two', 'wren/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'wren' });
+    expect(res.status).toBe(200);
+    writePt(keyOf('Book Two', 'wren'), 'SEPARATE-VOICE');
+    expect(keyOf('Book Three', 'wren')).toBe(keyOf('Book Two', 'wren'));
+  };
+  const rebaselineFrom = async (t: string) => {
+    const res = await post(t, 'wren/voice-override-linked', {
+      override: { engine: 'qwen', name: slotName(t, 'wren') },
+    });
+    expect([res.status, res.body.failed ?? res.text]).toEqual([200, []]);
+  };
+  const setUnconfirmed = (t: string) => {
+    const state = join(bookDir(t), '.audiobook', 'state.json');
+    writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), castConfirmed: false }));
+  };
+
+  it.each(['copied', 'gone'])('a "Don\'t reuse" voice stays apart once %s by a rebaseline', async (file) => {
+    await separatedChain();
+    const before = keyOf('Book Three', 'wren');
+    setUnconfirmed('Book Two');
+    if (file === 'gone') rmSync(qwenVoicePtPath(before));
+    await rebaselineFrom('Book Three');
+    const moved = keyOf('Book Three', 'wren');
+    expect(moved).not.toBe(before);
+    await rebaselineFrom('Book One');
+    expect(keyOf('Book Three', 'wren')).toBe(moved);
+    if (file === 'copied') expect(heard('Book Three', 'wren')).toBe('SEPARATE-VOICE');
+  });
+
+  it('a "Don\'t reuse" voice copied past an unreadable book stays apart once Two is deleted', async () => {
+    await separatedChain();
+    const before = keyOf('Book Three', 'wren');
+    writeBook('Broken', 4, []);
+    setUnconfirmed('Broken');
+    writeFileSync(join(bookDir('Broken'), '.audiobook', 'cast.json'), '{ not json');
+    try {
+      await rebaselineFrom('Book Two');
+      expect(keyOf('Book Three', 'wren')).not.toBe(before);
+      rmSync(bookDir('Book Two'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await rebaselineFrom('Book One');
+      expect(heard('Book Three', 'wren')).toBe('SEPARATE-VOICE');
+    } finally {
+      rmSync(bookDir('Broken'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
+  it('a request naming the voice of a row with no slot is refused while the voices folder is away', async () => {
+    writePt('qwen-wren-uuid', 'WREN-VOICE');
+    writeBook('Book One', 1, [designed('wren', 'wren-uuid')]);
+    setUnconfirmed('Book One');
+    const linked = { matchedFrom: { bookId: bookId('Book One'), characterId: 'wren', confidence: 1 } };
+    writeBook('Book Two', 2, [row('wren', { voiceUuid: 'wren-uuid', ...linked })]);
+    const before = readRows('Book Two');
+    const folder = dirname(qwenVoicePtPath('qwen-wren-uuid'));
+    renameSync(folder, `${folder}-away`);
+    try {
+      const res = await post('Book Two', 'wren/voice-override-linked', {
+        override: { engine: 'qwen', name: 'qwen-wren-uuid' },
+      });
+      expect(res.status).toBe(207);
+      expect(res.body.failed[0].error).toContain('voices folder');
+      expect(readRows('Book Two')).toEqual(before);
+    } finally {
+      renameSync(`${folder}-away`, folder);
+    }
+  });
 });

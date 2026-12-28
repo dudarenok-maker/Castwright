@@ -53,7 +53,13 @@ import { existsSync } from 'node:fs';
 import { nanoid } from 'nanoid';
 import { qwenVoicePtPath } from '../workspace/paths.js';
 import { isCloneEntry, isLibraryVoiceUuid, readEntry } from '../workspace/voice-library.js';
-import { forgetSeparatedVoice, recordSeparatedVoice, UNNAMED_OWN_STAMP } from '../workspace/separated-voices.js';
+import {
+  forgetSeparatedVoice,
+  isDeclineSeparatedVoiceSync,
+  markDeclineSeparatedVoice,
+  recordSeparatedVoice,
+  UNNAMED_OWN_STAMP,
+} from '../workspace/separated-voices.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import {
   asRejoining,
@@ -279,15 +285,23 @@ voiceOverrideLinkedRouter.post(
           writes.set(bookId, sourceIds);
           const fromKey = qwenStorageKey(source, source.id);
           if (moves || (await voiceFileRenderedOutside(sourceLocated.bookDir, sourceCast.characters, source, writes))) {
-            /* A clear leaves them no voice, so there is nothing to take. */
+            /* A clear leaves them no voice, so there is nothing to take. A request that names
+               the voice plays it, on a row with a slot or without. */
+            const sent = override?.name.toLowerCase();
+            const named = !!override && [fromKey, slot?.name].some((n) => n?.toLowerCase() === sent);
             const played =
+              named ||
               sourceCast.characters.some((c) => sourceIds.includes(c.id) && hasSlot(c)) ||
               [...byBook].some(([id, b]) => bookRows.get(id)?.some((c) => b.ids.includes(c.id) && hasSlot(c)));
             const copy = override ? await voiceToLeaveWith(source, fromKey, played) : undefined;
+            /* A "Don't reuse" voice stays one on the uuid it moves to. */
+            const from = source.voiceUuid;
+            if (copy && from && isDeclineSeparatedVoiceSync(from, groupSource.declinerUuids.has(from))) {
+              await markDeclineSeparatedVoice(copy.voiceUuid);
+            }
             left = { fromKey, fromUuid: source.voiceUuid, copy };
             uuid = copy?.voiceUuid;
-            const sent = override?.name.toLowerCase();
-            if (copy && !slot?.libraryUuid && [fromKey, slot?.name].some((n) => n?.toLowerCase() === sent)) {
+            if (copy && !slot?.libraryUuid && named) {
               name = copy.key;
             }
           }
