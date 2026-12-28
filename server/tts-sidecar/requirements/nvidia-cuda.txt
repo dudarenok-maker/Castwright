@@ -30,9 +30,9 @@
 # alone, which has no +cu132 build, so it stops before changing a package and the
 # old version keeps running. Those versions update to v1.18.0 first.
 # macOS has no +cu132 build and stays on 2.11.0.
-torch==2.14.1+cu132 ; sys_platform != "darwin"
+torch==2.12.1+cu132 ; sys_platform != "darwin"
 torchaudio==2.11.1+cu132 ; sys_platform != "darwin"
-torch==2.11.0 ; sys_platform == "darwin"
+torch==2.12.1+cu132 ; sys_platform == "darwin"
 torchaudio==2.11.0 ; sys_platform == "darwin"
 
 # NOTE on DeepSpeed: not in requirements because its setup.py needs the
