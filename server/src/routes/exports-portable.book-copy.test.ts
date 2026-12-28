@@ -307,6 +307,7 @@ beforeAll(async () => {
   app.use('/api/books', qwen.qwenVoiceRouter);
   app.use('/api/books', routes.portableExportRouter);
   app.use('/api/import', routes.portableImportRouter);
+  app.use('/api/voices', (await import('./voices.js')).voicesRouter);
   app.use('/api/books', (await import('./revisions.js')).revisionsRouter);
   app.use('/api/books', (await import('./chapter-splice.js')).chapterSpliceRouter);
 }, 120_000);
@@ -417,6 +418,30 @@ describe('a portable bundle imported beside its original (#6396)', () => {
     writeFileSync(segmentsPath, JSON.stringify(written));
     expect(await driftedIn(copyId)).toEqual(['second']);
   }, 60_000);
+
+  it('lists the rendered voices of the copy as generated, until a voice is designed there', async () => {
+    seed();
+    render();
+    const res = await importBundle(await exportBundle());
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const copyId = res.body.bookId as string;
+    const generatedInCopy = async () => {
+      const list = await request(app).get('/api/voices?engine=qwen');
+      expect(list.status, JSON.stringify(list.body)).toBe(200);
+      return (list.body.voices as { bookId: string; id: string; generated?: boolean }[])
+        .filter((v) => v.bookId === copyId && v.generated)
+        .map((v) => v.id)
+        .sort();
+    };
+    expect(await generatedInCopy()).toEqual(['designed', 'second']);
+
+    /* A voice of its own was never rendered. */
+    const design = await request(app)
+      .post(`/api/books/${copyId}/cast/designed/design-voice`)
+      .send({ sampleVoiceId: 'v_designed', modelKey: QWEN_KEY });
+    expect(design.status, JSON.stringify(design.body)).toBe(200);
+    expect(await generatedInCopy()).toEqual(['second']);
+  });
 
   it('places the cast byte for byte when the original is not in the library', async () => {
     const odd = `\uFEFF${CAST}\n`;
