@@ -60,6 +60,14 @@ export interface Toast {
       <ReasoningOverflowToast> (which has NO auto-dismiss timer) and
       carries the structured "how to fix" list it renders. */
   fixes?: AnalysisFailureFix[];
+  /** #6420 — "What to do:" line and help link rendered under the message.
+      `errorCode` picks the Help anchor. */
+  remediation?: ToastRemediation;
+}
+
+export interface ToastRemediation {
+  text: string;
+  errorCode: string;
 }
 
 export interface NotificationsState {
@@ -77,6 +85,7 @@ interface PushToastPayload {
   /** #3084 F7 — set only by the analysis-stream middleware's
       reasoning-overflow push; see `Toast.fixes`. */
   fixes?: AnalysisFailureFix[];
+  remediation?: ToastRemediation;
 }
 
 export const notificationsSlice = createSlice({
@@ -85,7 +94,17 @@ export const notificationsSlice = createSlice({
   reducers: {
     pushToast: {
       reducer: (s, a: PayloadAction<{ id: string; createdAt: number } & PushToastPayload>) => {
-        const { id, kind, message, dedupeKey, createdAt, nudge, retryReview, fixes } = a.payload;
+        const {
+          id,
+          kind,
+          message,
+          dedupeKey,
+          createdAt,
+          nudge,
+          retryReview,
+          fixes,
+          remediation,
+        } = a.payload;
         if (dedupeKey) {
           const existing = s.toasts.find((t) => t.dedupeKey === dedupeKey);
           if (existing) {
@@ -97,6 +116,7 @@ export const notificationsSlice = createSlice({
                analysis-stream toast share 'analysis-stream', so the
                newest push wins — same as kind/message above). */
             existing.fixes = fixes;
+            existing.remediation = remediation;
             // fs-63 — union nudge work-lists so a burst of off-roster creates
             // yields ONE nudge covering every still-unvoiced character.
             if (nudge && existing.nudge) {
@@ -113,7 +133,17 @@ export const notificationsSlice = createSlice({
             return;
           }
         }
-        s.toasts.push({ id, kind, message, dedupeKey, createdAt, nudge, retryReview, fixes });
+        s.toasts.push({
+          id,
+          kind,
+          message,
+          dedupeKey,
+          createdAt,
+          nudge,
+          retryReview,
+          fixes,
+          remediation,
+        });
       },
       prepare: (payload: PushToastPayload) => ({
         payload: {
