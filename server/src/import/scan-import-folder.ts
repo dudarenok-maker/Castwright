@@ -44,7 +44,8 @@
    the workspace carries it; otherwise a fresh one is minted (`mintBookId`).
 
    Memory: `audio/` entries are streamed into the staging folder; every other
-   entry is read into memory and may not exceed 100 MB. The zip is closed before
+   entry the importer uses is read into memory and may not exceed 100 MB, and
+   one it does not use is never read. The zip is closed before
    the staging folder is removed.
 
    Staging + atomicity: every entry is first written under
@@ -248,27 +249,57 @@ function zipFailure(err: unknown): unknown {
   );
 }
 
+/* The non-audio names the importer uses, apart from `cover.*` and the manuscript
+   state.json names. An entry under any other name is never read. */
+const USED_NAMES: readonly string[] = [
+  'MANIFEST.json',
+  'state.json',
+  'change-log.json',
+  'manuscript-hints.json',
+  ...PORTABLE_CAST_FILES,
+  PORTABLE_EDITS_FILE,
+];
+
+/* An unreadable state.json is refused by the importer, not here. */
+function manuscriptNameOf(state: Buffer | undefined): string | undefined {
+  try {
+    return (JSON.parse(state!.toString('utf8')) as { manuscriptFile?: string }).manuscriptFile;
+  } catch {
+    return undefined;
+  }
+}
+
 async function openBundle(source: BundleSource, maxEntryBytes: number): Promise<OpenBundle> {
   const { zip, close } = await openBundleZip(source).catch((e: unknown) => {
     throw zipFailure(e);
   });
   const entries = new Map<string, Buffer>();
   const audio = new Map<string, Entry>();
+  const others = new Map<string, Entry>();
+  const read = async (entry: Entry): Promise<void> => {
+    /* The declared size is enforced by yauzl while the entry is read. */
+    if (entry.uncompressedSize > maxEntryBytes) {
+      throw new InvalidBundleError(
+        'entry_too_large',
+        `Bundle entry "${entry.fileName}" is too large to import.`,
+      );
+    }
+    entries.set(entry.fileName, await readEntryBuffer(zip, entry));
+  };
   try {
     await forEachEntry(zip, async (entry) => {
-      if (entry.fileName.startsWith('audio/')) {
-        audio.set(entry.fileName, entry);
-        return;
-      }
-      /* The declared size is enforced by yauzl while the entry is read. */
-      if (entry.uncompressedSize > maxEntryBytes) {
-        throw new InvalidBundleError(
-          'entry_too_large',
-          `Bundle entry "${entry.fileName}" is too large to import.`,
-        );
-      }
-      entries.set(entry.fileName, await readEntryBuffer(zip, entry));
+      (entry.fileName.startsWith('audio/') ? audio : others).set(entry.fileName, entry);
     });
+    /* state.json first: it names the manuscript. */
+    const stateEntry = others.get('state.json');
+    if (stateEntry) await read(stateEntry);
+    const manuscript = manuscriptNameOf(entries.get('state.json'));
+    for (const [name, entry] of others) {
+      if (name === 'state.json') continue;
+      if (USED_NAMES.includes(name) || name.startsWith('cover.') || name === manuscript) {
+        await read(entry);
+      }
+    }
   } catch (e) {
     await close();
     throw zipFailure(e);
@@ -453,7 +484,7 @@ async function importOpenBundle(
       if (name === 'MANIFEST.json' || name === 'state.json') continue;
       if (name === state.manuscriptFile) continue;
       /* Cover, change-log, manuscript-hints, the cast files and the edits land
-         in .audiobook/, everything else top-level is unexpected — log + skip rather than fail, so a
+         in .audiobook/. A name outside `USED_NAMES` was never read, so a
          forward-compat writer adding fields doesn't break older importers. */
       if (name === 'change-log.json') {
         await stageFile(relative(stage, join(dotAudiobook(stage), 'change-log.json')), buf);
@@ -481,7 +512,6 @@ async function importOpenBundle(
         coverEntries.push([name, buf]);
         continue;
       }
-      /* Forward-compat: skip silently. */
     }
 
     /* #3535: re-encode the cover to a clean JPEG like every other cover path,

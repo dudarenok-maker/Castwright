@@ -71,6 +71,7 @@ const { importPortableBundle, InvalidBundleError, BundleConflictError } = await 
   './scan-import-folder.js'
 );
 const { BOOKS_ROOT, audioDir } = await import('../workspace/paths.js');
+const { ZipFile: YauzlZipFile } = await import('yauzl');
 
 const AUDIO = 'audio/01-chapter-1.mp3';
 
@@ -95,6 +96,8 @@ function stateOf(title: string) {
 interface Fixture {
   manuscript?: Buffer;
   audio?: [string, Buffer][];
+  /* Entries beyond what a backup holds. */
+  extra?: string[];
   compress?: boolean;
   manifestLast?: boolean;
 }
@@ -112,6 +115,7 @@ async function bundleFile(title: string, fixture: Fixture = {}): Promise<string>
   for (const [name, bytes] of fixture.audio ?? [[AUDIO, Buffer.from('mp3-bytes')]]) {
     zip.addBuffer(bytes, name, options);
   }
+  for (const name of fixture.extra ?? []) zip.addBuffer(Buffer.from('unused'), name, options);
   if (fixture.manifestLast) manifest();
   zip.end();
   await pipeline(zip.outputStream, createWriteStream(path));
@@ -162,6 +166,20 @@ describe('portable import from a file on disk (#6462)', () => {
     expect(seen.buffered.filter((name) => name.startsWith('audio/'))).toEqual([]);
     expectCleanedUp(path);
   }, 60_000);
+
+  it('never opens an entry whose name it does not use', async () => {
+    const extra = ['notes.bin', 'voices/qwen/qwen-x.pt', '__MACOSX/state.json'];
+    const path = await bundleFile('Unknown Entries', { extra });
+    const open = vi.spyOn(YauzlZipFile.prototype, 'openReadStream');
+
+    await importPortableBundle({ path }, { onConflict: 'fail' });
+
+    expect(open.mock.calls.map(([entry]) => entry.fileName).sort()).toEqual(
+      ['MANIFEST.json', 'state.json', 'manuscript.txt', AUDIO].sort(),
+    );
+    open.mockRestore();
+    expectCleanedUp(path);
+  });
 
   it('a file that is not a zip is malformed_zip, and can be deleted at once', async () => {
     const path = join(mkdtempSync(join(tmpdir(), 'from-file-')), 'bundle.zip');
