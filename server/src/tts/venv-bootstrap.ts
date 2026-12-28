@@ -156,10 +156,11 @@ type BootstrapSupervisor = Pick<
 
 /** The sentence bootstrap-venv.mjs prints when it refuses this machine, or null:
     an NVIDIA driver that is too old (nvidia-driver.mjs, #6319), or an
-    unsupported Mac (mac-support.mjs, #6562). A job shows it alone. */
+    unsupported Mac (mac-support.mjs, #6562). A job shows it alone.
+    `\x27` is the apostrophe: spawn-windows-hide.test.ts rejects a bare one in a regex. */
 function driverRefusal(stderr: string): string | null {
   const m = stderr.match(
-    /^\[bootstrap-venv\] ((?:Your NVIDIA driver is version|This Mac's macOS is older than version|This is an Intel Mac\.) .*)$/m,
+    /^\[bootstrap-venv\] ((?:Your NVIDIA driver is version|This Mac\x27s macOS is older than version|This is an Intel Mac\.) .*)$/m,
   );
   return m ? m[1].trim() : null;
 }
