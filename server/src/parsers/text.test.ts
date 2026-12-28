@@ -884,4 +884,63 @@ describe('parseText — Markdown block quote marks (#6537)', () => {
       '彼はながいあいだ待っていた。\n\n> 漢字|よみ|\n>> 灯|ひ|',
     );
   });
+
+  it.each([
+    ['a pair', '>Hallo<, sagte er.'],
+    ['a double pair', '>>Wo bist du?<<, fragte er.'],
+    ['an indented pair', '  >Hallo<, sagte er.'],
+    ['two pairs in a line', '>Ja<, rief er, >nein<.'],
+    ['several such lines', '>Ja.<\n>Nein.<\n>>Doch.<<'],
+    ['a pair closed on a later line', '>Das ist\nalles<, sagte er.'],
+    ['a pair after a wrapped line', 'Das Wort\n>Fort< war gefallen.'],
+    ['a pair around an HTML element', '>Er <i>rief</i> laut<, sagte sie.'],
+    ['a closer with a word glued after it', '>Halt<oder >nein, rief er.'],
+  ])('keeps the speech marks of %s', (_name, text) => {
+    expect(body(`Before.\n\n${text}`)).toBe(`Before.\n\n${text}`);
+  });
+
+  it.each([
+    ['a quotation holding speech', '> >Hallo<, sagte er.', '>Hallo<, sagte er.'],
+    ['an adjacent quotation holding speech', '>>Hallo<, sagte er.', '>Hallo<, sagte er.'],
+    ['a quotation holding double marks', '> >>Wo?<<', '>>Wo?<<'],
+    ['a pair closed on a quoted later line', '> >Das ist\n> alles<', '>Das ist\nalles<'],
+  ])('removes only the quotation mark of %s', (_name, text, out) => {
+    expect(body(`Before.\n\n${text}`)).toBe(`Before.\n\n${out}`);
+  });
+
+  it.each([
+    ['nothing closes it', '>Hallo, sagte er.', 'Hallo, sagte er.'],
+    ['the closer is in the next paragraph', '>One\n\ntwo<', 'One\n\ntwo<'],
+    ['the closer is after a quoted blank line', '> >One\n> \ntwo<', 'One\n\ntwo<'],
+    ['the < stands after a space', '>if a < b', 'if a < b'],
+    ['the < stands at a line start', '>One\n<two', 'One\n<two'],
+    ['the < opens a tag', '>see<b>x</b>', 'see<b>x</b>'],
+    ['the < opens a tag with attributes', '>see<a href="x">y</a>', 'see<a href="x">y</a>'],
+    ['the < opens a comment', '>see<!-- x -->', 'see<!-- x -->'],
+    ['more < close it than > open it', '>Hallo<<', 'Hallo<<'],
+    ['a space follows the mark', '>> Hallo<', 'Hallo<'],
+    ['the next angle mark opens another pair', '>>say >word< now', 'say >word< now'],
+    ['it is a comparison', '>90% of them', '90% of them'],
+    ['no character follows it', 'a\n>\nb<', 'a\n\nb<'],
+  ])('removes the mark when %s', (_name, text, out) => {
+    expect(body(`Before.\n\n${text}`)).toBe(`Before.\n\n${out}`);
+  });
+
+  it('finds a closer across CRLF lines, and stops at a CRLF paragraph break', () => {
+    expect(body('>Das\r\nist<')).toBe('>Das\nist<');
+    expect(body('>One\r\n\r\ntwo<')).toBe('One\n\ntwo<');
+  });
+
+  it('removes the mark of a first line behind a byte order mark', () => {
+    expect(body('\uFEFF> For my mother.\n> Always.\n\n# Lamp\n\nText.')).toBe(
+      'For my mother.\nAlways.\n\n\nText.',
+    );
+    expect(body('\uFEFF>Hallo<')).toBe('>Hallo<');
+    expect(parse('\uFEFF> For my mother.', 'markdown', 11).sourceText).toBe('> For my mother.');
+  });
+
+  it('stays linear on many marks that nothing closes', async () => {
+    const lines = '>word\n'.repeat(50_000) + `>${'a '.repeat(1_000_000)}`;
+    expect(await bestMs(() => body(lines), 2000)).toBeLessThan(2000);
+  });
 });

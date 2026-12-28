@@ -440,6 +440,35 @@ export function readingNoteCleaner(
    stand behind up to 3 spaces and takes one space after it. */
 const QUOTE_MARKS_RE = /^(?: {0,3}> ?)+/gm;
 
+/* German speech marks `>…<` and `>>…<<` can open a line too. From such a mark this reads
+   to the next angle mark of the paragraph, past HTML tags and the `> ` of later lines, and
+   captures the `<` run it stops at. No two alternatives start alike, so it stays linear. */
+const HTML_TAG = String.raw`<(?:!--[^<>\n]*|\/?[A-Za-z][\w:-]*(?:\s[^<>\n=]*=[^<>\n]*|(?:\s*\/)?))>`;
+const NEXT_ANGLE_RE = new RegExp(
+  String.raw`(?:[^<>\n]|${HTML_TAG}|\n(?:(?: {0,3}> )+)?(?![^\S\n]*(?:\n|$)))*(<*)`,
+  'y',
+);
+
+/* Removes the block quote marks, and a byte order mark that would hide the first. Of a run
+   of `>` on a character, as many stay as `<` close it, directly after a character. */
+function dropQuoteMarks(text: string): string {
+  return text.replace(/^\uFEFF/, '').replace(QUOTE_MARKS_RE, (marks, at: number, all: string) => {
+    let open = marks.length;
+    while (marks[open - 1] === '>') open--;
+    const run = marks.length - open;
+    const end = at + marks.length;
+    let speech = 0;
+    if (/\S/.test(all[end] ?? '')) {
+      NEXT_ANGLE_RE.lastIndex = end;
+      const close = NEXT_ANGLE_RE.exec(all)![1]!.length;
+      if (close <= run && /\S/.test(all[NEXT_ANGLE_RE.lastIndex - close - 1]!)) speech = close;
+    }
+    const quote = marks.slice(0, marks.length - speech);
+    // With no quotation mark before the speech, the line keeps its indent too.
+    return quote.includes('>') ? marks.slice(quote.length) : marks;
+  });
+}
+
 /** `extractorVersion` is the book's (`version.ts`): from version 3 the quote
     detectors restart pairing at each paragraph (#5564). Required, like every
     parser layer's (#4217). */
@@ -450,13 +479,12 @@ export function parseText(
   /* From version 12 (#6537) Markdown stores no block quote marks. Headings are still
      detected on the lines as written, so dropping a mark never makes a new one. */
   const unquote =
-    opts.format === 'markdown' && opts.extractorVersion >= 12
-      ? (s: string) => s.replace(QUOTE_MARKS_RE, '')
-      : (s: string) => s;
+    opts.format === 'markdown' && opts.extractorVersion >= 12 ? dropQuoteMarks : (s: string) => s;
   // From version 9, before the split, so that headings lose their readings as well.
   text = readingNoteCleaner(text, opts.extractorVersion, unquote)(text);
   const lines = text.replace(/\r\n/g, '\n').split('\n');
-  const unquoted = lines.map(unquote);
+  // The whole text at once: a speech mark may close on a later line. No newline is removed.
+  const unquoted = unquote(text).replace(/\r\n/g, '\n').split('\n');
   let title = '';
   const chapters: ChapterHint[] = [];
   let buf: string[] = [];
