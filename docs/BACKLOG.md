@@ -281,6 +281,12 @@ _Full detail + acceptance:_ [#4876](https://github.com/dudarenok-maker/Castwrigh
 - _Benefit:_ a finished, illustrated cover for books with no findable cover art, beyond the typographic fallback.
 _Full detail + acceptance:_ [#5958](https://github.com/dudarenok-maker/Castwright/issues/5958).
 
+#### `srv-103` — Server refuses queue-driven renders while the queue is paused (follow-up to #6420) ([#6598](https://github.com/dudarenok-maker/Castwright/issues/6598))
+
+- _What:_ When the queue is paused, the server should refuse to start a queue-driven chapter render. Today the client alone decides not to claim the next chapter. On a recycle storm there is still one narrow window: a second chapter's frames can reach the page before `queue_paused` does, and the page then claims one more chapter.
+- _Benefit:_ a paused queue really stays paused. A render the queue would start while paused is refused by the server itself, not only held back by the open browser tab, so another open tab or a reload cannot start one behind your back.
+_Full detail + acceptance:_ [#6598](https://github.com/dudarenok-maker/Castwright/issues/6598).
+
 ## Won't (this round) — explicitly parked
 
 - `side-4` — A/B Qwen `x_vector_only_mode=True` (speed vs. fidelity) ([#438](https://github.com/dudarenok-maker/Castwright/issues/438)).
