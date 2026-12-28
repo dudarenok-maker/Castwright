@@ -80,9 +80,9 @@ function isCloneRefusal(f: { error: string; reason?: string }): boolean {
 function unreadableBooksNotice(titles: string[]): string | null {
   if (titles.length === 0) return null;
   if (titles.length === 1) {
-    return `Castwright can't read "${titles[0]}", so its characters aren't listed and its voices won't change. Restore that book from a backup or import it again, then re-voice the series once more.`;
+    return `Castwright can't read "${titles[0]}", so its characters aren't listed and its voices won't change. Close other programs that may be using its files, then open this window again. If it still can't be read, restore that book from a backup or import it again. Then re-voice the series once more.`;
   }
-  return `Castwright can't read these books, so their characters aren't listed and their voices won't change: ${titles.join(', ')}. Restore them from a backup or import them again, then re-voice the series once more.`;
+  return `Castwright can't read these books, so their characters aren't listed and their voices won't change: ${titles.join(', ')}. Close other programs that may be using their files, then open this window again. If they still can't be read, restore them from a backup or import them again. Then re-voice the series once more.`;
 }
 
 const SERIES_CAST_FAILED_NOTICE =
@@ -228,8 +228,9 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
   /* Guards the approve loop against a second click + a close mid-flight (so a
      dispatch doesn't fire against a reset slice). */
   const runningRef = useRef(false);
-  /* The book of the window on screen; null once it closed. A request of a run that is over
-     must not mark a row of the next one. */
+  /* The book of the window on screen; null once it closed (closing unmounts, so a reopened
+     window has a ref of its own). A request of a run that is over must not change the next
+     one: its proposal writes go through `dispatchToRun`. */
   const shownBookRef = useRef<string | null>(null);
   useEffect(() => {
     shownBookRef.current = bookId;
@@ -237,6 +238,9 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
       shownBookRef.current = null;
     };
   }, [bookId]);
+  const dispatchToRun = (action: Parameters<typeof dispatch>[0]) => {
+    if (shownBookRef.current === bookId) dispatch(action);
+  };
 
   /* Serial design queue — every voice design (the propose batch, Re-design,
      Regenerate) runs through this single FIFO so only one /qwen/design-voice
@@ -309,7 +313,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
   /* Design one character's bespoke voice: generate a persona if we don't
      have one, then design + cache the Qwen voice. Tolerates failure. */
   async function designOne(characterId: string, seedPersona: string): Promise<void> {
-    dispatch(rebaselineActions.proposalDesigning({ characterId }));
+    dispatchToRun(rebaselineActions.proposalDesigning({ characterId }));
     try {
       let persona = seedPersona.trim();
       if (!persona) {
@@ -349,7 +353,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
       });
       /* #6429 — the design may have moved other rows of this book. */
       if (bookId === loadedBookNow()) dispatch(takeCastVoices(before, castVoices));
-      dispatch(
+      dispatchToRun(
         rebaselineActions.proposalReady({
           characterId,
           persona,
@@ -361,7 +365,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
          every variant minted from the old one (#4040) — follow it in this tab. */
       void dispatch(refreshEmotionVariants(bookId, characterId));
     } catch (e) {
-      dispatch(
+      dispatchToRun(
         rebaselineActions.proposalFailed({
           characterId,
           error: (e as Error).message || 'Voice design failed.',
@@ -384,7 +388,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     drainingRef.current = false;
     if (settleAfterDrainRef.current) {
       settleAfterDrainRef.current = false;
-      dispatch(rebaselineActions.proposingSettled());
+      dispatchToRun(rebaselineActions.proposingSettled());
     }
   }
 
@@ -507,7 +511,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
            cloned-voice-protecting write still launders the slot client-side. */
         const refusal = linked.failed.find((f) => f.bookId === homeBookId);
         if (refusal) {
-          dispatch(
+          dispatchToRun(
             rebaselineActions.proposalFailed({ characterId: p.characterId, error: refusal.error }),
           );
           continue;
@@ -558,23 +562,21 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
             }, { routeBacked: true }),
           );
         }
-        dispatch(rebaselineActions.proposalApplied({ characterId: p.characterId }));
+        dispatchToRun(rebaselineActions.proposalApplied({ characterId: p.characterId }));
         applied += 1;
       } catch (e) {
         /* A failed series write leaves the row un-applied and says why; the next cast
            hydrate reconciles. We don't abort the rest of the batch. */
         rejectedNames.push(character.name);
-        if (shownBookRef.current === bookId) {
-          dispatch(
-            rebaselineActions.proposalFailed({
-              characterId: p.characterId,
-              error: (e as Error).message || 'The voice could not be saved.',
-            }),
-          );
-        }
+        dispatchToRun(
+          rebaselineActions.proposalFailed({
+            characterId: p.characterId,
+            error: (e as Error).message || 'The voice could not be saved.',
+          }),
+        );
       }
     }
-    dispatch(rebaselineActions.approveDone({ appliedCount: applied }));
+    dispatchToRun(rebaselineActions.approveDone({ appliedCount: applied }));
     dispatch(
       notificationsActions.pushToast({
         kind: 'info',
