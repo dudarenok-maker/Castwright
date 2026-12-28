@@ -591,15 +591,19 @@ const duplicatePair = (book: string) => ({
   },
 });
 
-const variantDesigner = (book: string) =>
-  createElement(EmotionVariantDesigner, {
+/* Wren on a designed voice of her own: a voice from My voices offers no variants (#4948). */
+const variantDesigner = (book: string) => {
+  const wren = bookCast(book)[1];
+  const { libraryUuid: _entry, provenance: _from, ...qwen } = wren.overrideTtsVoices!.qwen!;
+  return createElement(EmotionVariantDesigner, {
     bookId: book,
-    character: bookCast(book)[1],
+    character: { ...wren, overrideTtsVoices: { ...wren.overrideTtsVoices, qwen } },
     sampleVoiceId: 'v-wren',
     modelKey: 'qwen3-tts-0.6b',
     baseDesigned: true,
-    variants: bookCast(book)[1].overrideTtsVoices?.qwen?.variants,
+    variants: qwen.variants,
   } as ComponentProps<typeof EmotionVariantDesigner>);
+};
 
 const smallViewRows: Row[] = [
   {
