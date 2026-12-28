@@ -242,6 +242,8 @@ every heavy GPU op:
     warning. Only a load that does not fit the usual (raw) rule is `noCapacity`,
     as before (comment 8130654735). A Kokoro load is CPU-capable, so it runs no
     ladder, and falls to CPU instead of `noCapacity`.
+  - The `coqui` step keeps its 30 s idle TTL and admission does not wait it out:
+    a load within 30 s of Coqui's last use is admitted beside Coqui.
   - Decision of 2026-12-28 on #6417: no Coqui unload at the end of a Coqui-only
     chapter.
 

@@ -740,10 +740,10 @@ The capacity rule and the two new eviction steps are unit-tested with fake cards
 
 **Owed:**
 
-- **Coqui chapter, then Qwen chapter.** Render a chapter whose whole cast is on Coqui, then at once a Qwen chapter. The sidecar log shows `evicted step coqui` before Qwen loads, reserved memory stays under the soft threshold (7727 MB on an 8 GB card), and there is no restart. A wait of up to about 30 seconds before Qwen loads is expected (Coqui's idle time).
+- **Coqui chapter, then Qwen chapter.** Render a chapter whose whole cast is on Coqui, then at once a Qwen chapter. Coqui counts as idle only 30 seconds after its last use (`COQUI_IDLE_TTL`), and admission does not wait for that. Record the time from Coqui's last use to the Qwen load, whether `evicted step coqui` appears, whether reserved memory stays under the soft threshold (7727 MB on an 8 GB card), and whether a restart follows. A load inside the 30 seconds leaves Coqui resident.
 - **Standard and Quality characters in one Qwen book, with one Kokoro fallback line.** The log shows the Kokoro or Qwen 0.6B step before the 1.7B-Base loads, never 0.6B, 1.7B and Kokoro resident together, and no restart. Record how many times a Qwen model was reloaded and what that cost in minutes.
 - **Two Coqui chapters in a row.** XTTS loads once, not once per chapter.
-- **The over-threshold warning.** Record every `over the soft recycle threshold` line: the engine, model, needed MiB and soft capacity, what was resident at that moment, and whether a soft or hard recycle followed. It should appear only when nothing idle was left to free.
+- **The over-threshold warning.** Record every `over the soft recycle threshold` line: the engine, model, needed MiB and soft capacity, what was resident at that moment, and whether a soft or hard recycle followed. It should appear only when no model idle by its own idle time was left to free.
 - **No new failure.** No chapter fails with a no-capacity error that rendered before. Record any `noCapacity` line, and the sidecar's peak committed memory.
 - **The smallest card at hand.** If a 4 GB or 6 GB card is available, load Coqui on it: it must still be admitted, with the warning if it is over the threshold.
 

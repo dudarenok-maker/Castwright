@@ -234,6 +234,9 @@ def fake_kokoro(monkeypatch, device="cuda:0"):
     k._kokoro = _StubKokoro(k)
     k._device = device
     monkeypatch.setitem(main.ENGINES, "kokoro", k)
+    # Not a QwenEngine, so a Qwen singleton left on the card by an earlier test
+    # file adds no `qwen.base` load step.
+    monkeypatch.setitem(main.ENGINES, "qwen", _Fake())
     # `unload()` rebinds this module global; restore it after the test.
     monkeypatch.setattr(main, "_cuda_verification_state", main._cuda_verification_state)
     monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: None)

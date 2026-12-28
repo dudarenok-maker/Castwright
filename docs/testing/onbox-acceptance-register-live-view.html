@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="284" data-publish-id="29d480eaa450"></div>
+  <div hidden data-published-as="285" data-publish-id="f024ec0c7891"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -865,10 +865,10 @@
         <p>The capacity rule and the two new eviction steps are unit-tested with fake cards; only a real card shows whether the sidecar stays under its limits. Related rows: A13 (idle Coqui reclaim, whose mixed render failed on this issue) and A132 (0.6B and 1.7B-Base do not fit together). (<a href="https://github.com/dudarenok-maker/Castwright/issues/6417">#6417</a>)</p>
         <p><strong>Owed:</strong></p>
         <ul>
-          <li><strong>Coqui chapter, then Qwen chapter.</strong> Render a chapter whose whole cast is on Coqui, then at once a Qwen chapter. The sidecar log shows <code>evicted step coqui</code> before Qwen loads, reserved memory stays under the soft threshold (7727 MB on an 8 GB card), and there is no restart. A wait of up to about 30 seconds before Qwen loads is expected (Coqui&#39;s idle time).</li>
+          <li><strong>Coqui chapter, then Qwen chapter.</strong> Render a chapter whose whole cast is on Coqui, then at once a Qwen chapter. Coqui counts as idle only 30 seconds after its last use (<code>COQUI_IDLE_TTL</code>), and admission does not wait for that. Record the time from Coqui&#39;s last use to the Qwen load, whether <code>evicted step coqui</code> appears, whether reserved memory stays under the soft threshold (7727 MB on an 8 GB card), and whether a restart follows. A load inside the 30 seconds leaves Coqui resident.</li>
           <li><strong>Standard and Quality characters in one Qwen book, with one Kokoro fallback line.</strong> The log shows the Kokoro or Qwen 0.6B step before the 1.7B-Base loads, never 0.6B, 1.7B and Kokoro resident together, and no restart. Record how many times a Qwen model was reloaded and what that cost in minutes.</li>
           <li><strong>Two Coqui chapters in a row.</strong> XTTS loads once, not once per chapter.</li>
-          <li><strong>The over-threshold warning.</strong> Record every <code>over the soft recycle threshold</code> line: the engine, model, needed MiB and soft capacity, what was resident at that moment, and whether a soft or hard recycle followed. It should appear only when nothing idle was left to free.</li>
+          <li><strong>The over-threshold warning.</strong> Record every <code>over the soft recycle threshold</code> line: the engine, model, needed MiB and soft capacity, what was resident at that moment, and whether a soft or hard recycle followed. It should appear only when no model idle by its own idle time was left to free.</li>
           <li><strong>No new failure.</strong> No chapter fails with a no-capacity error that rendered before. Record any <code>noCapacity</code> line, and the sidecar&#39;s peak committed memory.</li>
           <li><strong>The smallest card at hand.</strong> If a 4 GB or 6 GB card is available, load Coqui on it: it must still be admitted, with the warning if it is over the threshold.</li>
         </ul>
