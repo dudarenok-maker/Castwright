@@ -2285,3 +2285,53 @@ describe('parser — a Chinese tag ending in a colon introduces the next speech 
     expect(speakersIn('“Stop,” said Tom.', en)).toEqual(['tom']);
   });
 });
+
+describe('parser — a speech verb counts only at the start of a word (#6681)', () => {
+  const speakersIn = (lang: string, body: string, name: string) =>
+    spansOf(
+      parseChapterStructure(body, buildNameIndex([{ id: 'x', name }], conventionsFor(lang)!)),
+    )
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId);
+
+  it('does not read "ask" in basket or "add" in ladder as a speech verb', () => {
+    const gap = (g: string) => speakersIn('en', `"Come in." ${g} "It is cold."`, 'Alice');
+    expect(gap('The basket and the ladder stood by Alice.')).toEqual([undefined, undefined]);
+    expect(gap('Alice asked.')).toContain('x');
+  });
+
+  it('does not read 知道 as 道, and keeps the rest of the gap', () => {
+    const gap = (g: string) => speakersIn('zh', `“进来。”${g}“很冷。”`, '王明');
+    expect(gap('王明知道。')).toEqual([undefined, undefined]);
+    expect(gap('王明说道。')).toContain('x');
+    expect(gap('王明知道了，问。')).toContain('x');
+  });
+
+  it('does not name anybody from an accidental hit inside a word (es, de)', () => {
+    expect(speakersIn('es', '«Entra». Ana encontró la llave. «Hace frío».', 'Ana')).toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(speakersIn('de', '„Komm rein.“ Anna versagte. „Es ist kalt.“', 'Anna')).toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(speakersIn('de', '„Komm rein“, hatte Anna gesagt.', 'Anna')).toEqual(['x']);
+  });
+
+  it('still reads "s\u2019écria", where the accent stands before "cri" (fr)', () => {
+    expect(speakersIn('fr', '«Le voleur!» s’écria Paul.', 'Paul')).toEqual(['x']);
+    expect(speakersIn('fr', '«Le voleur!» s’écrièrent les amis de Paul.', 'Paul')).toEqual(['x']);
+  });
+
+  it('leaves the Russian substring test alone, where verbs take a prefix', () => {
+    expect(speakersIn('ru', '«Войди», — проговорил Антон. «Холодно».', 'Антон')).toEqual(['x', 'x']);
+  });
+
+  it.each(['—asked Alice.', '”asked Alice.', '’asked Alice.'])(
+    'counts a verb directly behind a mark: %s',
+    (tag) => {
+      expect(speakersIn('en', `"Come in." ${tag} "It is cold."`, 'Alice')).toContain('x');
+    },
+  );
+});

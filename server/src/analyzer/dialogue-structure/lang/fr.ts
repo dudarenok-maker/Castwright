@@ -24,6 +24,9 @@ export const fr: LanguageConventions = {
   speechVerbStems: [
     'dit', 'demand', 'répond', 'murmur', 'cri', 'soupir', 'ajout', 'repri', 'lanç', 'rétorqu',
     'continu', 'interromp', 'observ', 'remarqu', 'affirm', 'assur', 'promis', 'averti', 'déclara',
+    /* #6681 — `s’écrier`: `cri` stands behind `é`, so not at the start of the word. The
+       forms, not `écri`, which `écrit` also opens with. */
+    'écria', 'écrie', 'écrié', 'écriè',
   ],
   beatVerbStems: ['hocha', 'sourit', 'soupira', 'fronça', 'rit', 'haussa'],
   nameStemmer: (t) => t,

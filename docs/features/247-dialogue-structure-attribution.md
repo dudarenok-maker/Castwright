@@ -249,6 +249,15 @@ full commit history):
    the labelled English passages, after step 7: confident right names 897 → 958, confident wrong
    names 102 → 96.
 
+9. **A speech or beat verb counts only at the start of a word (#6681).** `hasStem` in `parser.ts`
+   was a substring test, so `ask` was found in "basket" and `add` in "ladder", and narration beside
+   a quotation became a tag. In English, German, Spanish and French no letter may now stand directly
+   before a stem; a dash, a quotation mark or an apostrophe may. Chinese has no word spaces, so the
+   words in `nonSpeechWords` (知道, 道路, 问题 and others, set in `lang/zh.ts`) are taken out of the
+   text before the search. Russian builds speech verbs with a prefix (`проговорил`) and Japanese has
+   no word spaces, so both keep the substring test. German `gesagt` / `gefragt` and French `écria`,
+   `écrie`, `écrié`, `écriè` were found only inside a word and are now stems.
+
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
 | Key | Env var | Type | Default | Help |

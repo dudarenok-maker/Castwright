@@ -88,6 +88,8 @@ export const de: LanguageConventions = {
   speechVerbStems: [
     'sagt', 'fragt', 'antwortet', 'flüstert', 'rief', 'murmelt', 'erwidert', 'ergänzt', 'bemerkt', 'meint',
     'verkündet', 'ruft', 'stammelt', 'quietscht', 'grollt', 'heult', 'beharrt', 'äußert', 'beteuert', 'versichert',
+    /* #6681 — participles: a stem counts only at the start of a word. */
+    'gesagt', 'gefragt',
   ],
   beatVerbStems: ['nickt', 'lächelt', 'seufzt', 'runzelt', 'lacht', 'zuckt'],
   nameStemmer: (t) => t,

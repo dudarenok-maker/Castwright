@@ -79,6 +79,7 @@
 - **Keeping a voice preview no longer pauses for several seconds when its optional files are missing.** (#6656)
 - **More spoken lines get the right speaker when the text says “he said” or “she said” and names somebody else just before.** Analyse a book again to get this. (#6679)
 - **A character is recognised again in “said Alice” when the book also has “Alice’s sister”.** Analyse a book again to get this. (#6680)
+- **A character who is only mentioned beside a spoken line is given that line less often.** Analyse a book again to get this. (#6681)
 
 # Castwright 1.18.0
 

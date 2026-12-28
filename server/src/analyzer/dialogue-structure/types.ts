@@ -47,6 +47,9 @@ export interface LanguageConventions {
   speechVerbStems: string[];
   /** action-beat stems that also anchor a speaker ("— Да, — кивнул Антон") */
   beatVerbStems: string[];
+  /** #6681, Chinese: words that hold a verb character but are not speech (知道 is not
+      道). They are taken out of a text before it is searched for a verb. */
+  nonSpeechWords?: string[];
   nameStemmer: (lowerToken: string) => string;
   minStemLength: number;
   pronouns: { firstPerson: RegExp | null; male: RegExp | null; female: RegExp | null };
