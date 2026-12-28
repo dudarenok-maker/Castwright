@@ -49,9 +49,15 @@ module.exports = {
       method: 'shell.run',
       params: { path: APP_ROOT, conda: CONDA, message: 'node pinokio-scripts/lib/resolve-release.js' },
     },
+    //    Both `npm ci --include=dev` installs retry a brief Windows file lock (#6460).
     {
       method: 'shell.run',
-      params: { path: APP_ROOT, conda: CONDA, env: { NODE_ENV: '' }, message: 'npm ci --include=dev' },
+      params: {
+        path: APP_ROOT,
+        conda: CONDA,
+        env: { NODE_ENV: '' },
+        message: 'node pinokio-scripts/lib/npm-ci-retry.js',
+      },
     },
     {
       method: 'shell.run',
@@ -59,7 +65,7 @@ module.exports = {
         path: APP_ROOT,
         conda: CONDA,
         env: { NODE_ENV: '' },
-        message: 'npm --prefix server ci --include=dev',
+        message: 'node pinokio-scripts/lib/npm-ci-retry.js --prefix server',
       },
     },
     {

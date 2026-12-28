@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { stageToHash, stageEqual, helpHrefForFailureCode } from './router';
 import type { Stage } from './types';
+import { parseChapterParam } from './chapter-param';
 
 describe('stageToHash', () => {
   it('null/undefined → root', () => {
@@ -70,12 +71,12 @@ describe('stageToHash', () => {
     );
   });
 
-  it('ready with default chapter=3 omits chapter query param', () => {
+  it('ready with no chapter named omits chapter query param', () => {
     const stage: Stage = {
       kind: 'ready',
       bookId: 'ns',
       view: 'manuscript',
-      currentChapterId: 3,
+      currentChapterId: null,
       openProfileId: null,
     };
     expect(stageToHash(stage)).toBe('#/books/ns/manuscript');
@@ -97,7 +98,7 @@ describe('stageToHash', () => {
       kind: 'ready',
       bookId: 'ns',
       view: 'cast',
-      currentChapterId: 3,
+      currentChapterId: null,
       openProfileId: 'halloran',
     };
     expect(stageToHash(stage)).toBe('#/books/ns/cast?profile=halloran');
@@ -114,54 +115,33 @@ describe('stageToHash', () => {
     expect(stageToHash(stage)).toBe('#/books/ns/generate?chapter=7&profile=eliza');
   });
 
-  describe('ready chapterExplicit (#4212)', () => {
-    const mk = (over: Partial<Extract<Stage, { kind: 'ready' }>>): Stage => ({
+  describe('ready chapter in the hash (#6488)', () => {
+    const mk = (currentChapterId: number | null, openProfileId: string | null = null): Stage => ({
       kind: 'ready',
       bookId: 'ns',
       view: 'generate',
-      currentChapterId: 3,
-      openProfileId: null,
-      ...over,
+      currentChapterId,
+      openProfileId,
     });
 
-    it('explicit chapter 3 keeps ?chapter=3', () => {
-      expect(stageToHash(mk({ chapterExplicit: true }))).toBe('#/books/ns/generate?chapter=3');
+    it.each([
+      [null, '#/books/ns/generate'],
+      [3, '#/books/ns/generate?chapter=3'],
+      [5, '#/books/ns/generate?chapter=5'],
+    ])('chapter %s round-trips as %s', (id, hash) => {
+      expect(stageToHash(mk(id))).toBe(hash);
+      const query = new URLSearchParams(hash.split('?')[1] ?? '');
+      expect(parseChapterParam(query.get('chapter'))).toBe(id);
     });
 
-    it('explicit chapter 3 with a profile pins chapter-before-profile order', () => {
-      expect(stageToHash(mk({ view: 'cast', chapterExplicit: true, openProfileId: 'halloran' }))).toBe(
-        '#/books/ns/cast?chapter=3&profile=halloran',
-      );
+    it('chapter 3 with a profile pins chapter-before-profile order', () => {
+      expect(stageToHash(mk(3, 'halloran'))).toBe('#/books/ns/generate?chapter=3&profile=halloran');
     });
 
-    it('chapter 3 with chapterExplicit false or absent stays plain', () => {
-      expect(stageToHash(mk({ view: 'manuscript', chapterExplicit: false }))).toBe('#/books/ns/manuscript');
-      expect(stageToHash(mk({ view: 'manuscript' }))).toBe('#/books/ns/manuscript');
-      expect(stageToHash(mk({ view: 'cast', chapterExplicit: false, openProfileId: 'halloran' }))).toBe(
-        '#/books/ns/cast?profile=halloran',
-      );
-      expect(stageToHash(mk({ view: 'cast', openProfileId: 'halloran' }))).toBe('#/books/ns/cast?profile=halloran');
-    });
-
-    it('chapter 5 emits ?chapter=5 whatever chapterExplicit says', () => {
-      expect(stageToHash(mk({ currentChapterId: 5, chapterExplicit: true }))).toBe('#/books/ns/generate?chapter=5');
-      expect(stageToHash(mk({ currentChapterId: 5, chapterExplicit: false }))).toBe('#/books/ns/generate?chapter=5');
-      expect(stageToHash(mk({ currentChapterId: 5 }))).toBe('#/books/ns/generate?chapter=5');
-    });
-
-    it('stageEqual: true vs false differ; undefined vs false equal; true vs true equal', () => {
-      expect(stageEqual(mk({ chapterExplicit: true }), mk({ chapterExplicit: false }))).toBe(false);
-      expect(stageEqual(mk({ chapterExplicit: undefined }), mk({ chapterExplicit: false }))).toBe(true);
-      expect(stageEqual(mk({}), mk({ chapterExplicit: false }))).toBe(true);
-      expect(stageEqual(mk({ chapterExplicit: true }), mk({ chapterExplicit: true }))).toBe(true);
-    });
-
-    it('stageEqual: the flag only matters for chapter 3 (the URL cannot carry it elsewhere)', () => {
-      /* An in-app pick of chapter 5 stores false; the echoed ?chapter=5 reads back true. */
-      expect(
-        stageEqual(mk({ currentChapterId: 5, chapterExplicit: false }), mk({ currentChapterId: 5, chapterExplicit: true })),
-      ).toBe(true);
-      expect(stageEqual(mk({ currentChapterId: 5 }), mk({ currentChapterId: 5, chapterExplicit: true }))).toBe(true);
+    it('stageEqual compares the chapter plainly, null and 3 differing', () => {
+      expect(stageEqual(mk(null), mk(3))).toBe(false);
+      expect(stageEqual(mk(null), mk(null))).toBe(true);
+      expect(stageEqual(mk(3), mk(3))).toBe(true);
     });
   });
 });

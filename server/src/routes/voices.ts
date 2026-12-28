@@ -1451,7 +1451,8 @@ export async function applyOverrideToCastFiles(
       const normalised = normaliseCastCharacter(original);
       const heldSlot = libraryName ? normalised.overrideTtsVoices?.qwen : undefined;
       const holdsEntry = !!heldSlot && heldSlot.libraryUuid === designedUuid;
-      if (libraryName && !holdsEntry && !handedOn) return original;
+      /* #6429 -- nor over a row that holds another cloned voice. */
+      if (libraryName && !holdsEntry && (!handedOn || hasClonedProvenance(normalised, 'qwen'))) return original;
       /* #4948 -- naming a My voices entry is not a new design: another book's row on a
          different My voice keeps it, with a uuid of its own too. */
       const theirs = libraryName && !holdsEntry ? heldSlot?.libraryUuid : undefined;

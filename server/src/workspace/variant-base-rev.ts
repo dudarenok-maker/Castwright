@@ -98,6 +98,50 @@ export async function stampKeyVoiceId(key: string): Promise<void> {
   await writeJsonAtomic(path, { ...json, voiceId: key });
 }
 
+/* #6429 -- the keys a voice was copied from when its row moved, nearest first. While the
+   record stands the voice at `key` is byte for byte the one a chapter rendered under any of
+   them used; a design landing on `key` clears it. */
+export async function readCopiedFrom(key: string): Promise<string[]> {
+  const json = await readJson<Record<string, unknown>>(qwenVoiceSidecarPath(key)).catch(() => null);
+  const from = json?.copiedFrom;
+  return Array.isArray(from) ? from.filter((k): k is string => typeof k === 'string') : [];
+}
+
+/* When the copy from each of those keys was made. A record written without times has none. */
+export async function readCopiedAt(key: string): Promise<Record<string, string>> {
+  const json = await readJson<Record<string, unknown>>(qwenVoiceSidecarPath(key)).catch(() => null);
+  return (json?.copiedAt as Record<string, string> | undefined) ?? {};
+}
+
+/* The record with the marked row a group's move made this copy for, if one did. A copy made
+   for any other reason names none: the row is bound to the key it was written for, so a json
+   copied onto another key names nobody there, even when its record could not be cleared. */
+export async function readCopyRecord(key: string): Promise<{ from: string[]; groupRoot?: string }> {
+  const json = await readJson<Record<string, unknown>>(qwenVoiceSidecarPath(key)).catch(() => null);
+  const made = json?.copiedFor as { key?: unknown; row?: unknown } | undefined;
+  const root = made?.key === key ? made.row : undefined;
+  return { from: await readCopiedFrom(key), ...(typeof root === 'string' ? { groupRoot: root } : {}) };
+}
+
+export async function recordCopiedFrom(key: string, sourceKey: string, groupRoot?: string): Promise<void> {
+  const copiedFrom = [sourceKey, ...(await readCopiedFrom(sourceKey))];
+  const copiedAt = { ...(await readCopiedAt(sourceKey)), [sourceKey]: new Date().toISOString() };
+  const path = qwenVoiceSidecarPath(key);
+  const json = await readJson<Record<string, unknown>>(path);
+  const copiedFor = groupRoot ? { key, row: groupRoot } : undefined;
+  await writeJsonAtomic(path, { ...(json ?? {}), copiedFrom, copiedAt, copiedFor });
+}
+
+export async function clearCopiedFrom(key: string): Promise<void> {
+  const path = qwenVoiceSidecarPath(key);
+  const json = await readJson<Record<string, unknown>>(path);
+  if (json?.copiedFrom === undefined) return;
+  delete json.copiedFrom;
+  delete json.copiedAt;
+  delete json.copiedFor;
+  await writeJsonAtomic(path, json);
+}
+
 interface VariantRow {
   id?: string;
   voiceId?: string | null;

@@ -18,7 +18,7 @@ test.describe.configure({ mode: 'serial' });
 
 test.describe('manuscript view — windowed render at scale (plan 92)', () => {
   test('14-sentence Solway Bay chapter renders flat (below the threshold)', async ({ page }) => {
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     /* Chapters sidebar h2 is the canonical hydration signal. */
     await expect(page.getByRole('heading', { name: /^Chapters$/, level: 2 })).toBeVisible({
       timeout: 5_000,
@@ -31,7 +31,7 @@ test.describe('manuscript view — windowed render at scale (plan 92)', () => {
   test('200 alternating-character sentences engage the virtualizer and keep only a windowed subset in the DOM', async ({
     page,
   }) => {
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     await expect(page.getByRole('heading', { name: /^Chapters$/, level: 2 })).toBeVisible({
       timeout: 5_000,
     });

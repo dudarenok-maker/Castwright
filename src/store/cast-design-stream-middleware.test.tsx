@@ -184,6 +184,34 @@ describe('castDesignMiddleware', () => {
     expect(store.getState().castDesign.active?.done).toBe(2);
   });
 
+  it.each(['bulk', 'single'])(
+    'a base design (%s) takes the voices of the rows it moved from its answer (#6429)',
+    (kind) => {
+      const store = makeStore();
+      openBook(store, 'b1');
+      const shared = (id: string) =>
+        ({ id, name: id, voiceUuid: 'shared', overrideTtsVoices: { qwen: { name: 'qwen-shared' } } }) as never;
+      store.dispatch(castSlice.actions.setCharacters([shared('wren'), shared('sparrow')]));
+      const moved = { id: 'sparrow', voiceUuid: 'copy', overrideTtsVoices: { qwen: { name: 'qwen-copy' } } };
+      store.dispatch(
+        kind === 'bulk'
+          ? castDesignActions.designAllRequested({ bookId: 'b1', characterIds: ['wren'], modelKey: 'k' })
+          : castDesignActions.designSingleRequested({
+              bookId: 'b1',
+              characterId: 'wren',
+              name: 'Wren',
+              persona: 'p',
+              sampleVoiceId: 'wren',
+              modelKey: 'k',
+              mode: 'first',
+            }),
+      );
+      const { cb } = kind === 'bulk' ? startCalls[0] : singleStartCalls[0];
+      cb.onCharacterDesigned?.({ characterId: 'wren', voiceId: 'qwen-shared', castVoices: [moved] });
+      expect(store.getState().cast.characters.find((c) => c.id === 'sparrow')).toMatchObject(moved);
+    },
+  );
+
   it('idle: settles to done, toasts a summary, then clears after the linger', () => {
     const store = makeStore();
     store.dispatch(

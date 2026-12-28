@@ -506,6 +506,30 @@ describe('RebaselineModal — stale emotion variants (#4040)', () => {
   });
 });
 
+describe('RebaselineModal — rows a design moved (#6429)', () => {
+  it('takes their voices from the design answer', async () => {
+    const moved = { id: 'bystander', voiceUuid: 'copy', overrideTtsVoices: { qwen: { name: 'qwen-copy' } } };
+    designQwenVoice.mockImplementation(async (_bookId: string, characterId: string) => ({
+      voiceId: `qwen-${characterId}`,
+      previewUrl: `blob:${characterId}`,
+      castVoices: [moved],
+    }));
+    const store = makeStore(CHARACTERS, VOICES);
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await waitFor(() =>
+      expect(store.getState().cast.characters.find((c) => c.id === 'bystander')).toMatchObject(moved),
+    );
+  });
+});
+
 describe('RebaselineModal — a series rebaseline of a non-loaded book leaves the loaded cast alone', () => {
   const run = async (targetBookId: string, openBookId: string) => {
     /* The target book's cast shares character ids with the loaded book (series

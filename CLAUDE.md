@@ -499,10 +499,10 @@ Design rationale:
 | 'upload' | 'analysing' | 'confirm' | 'ready' }`, with `view`/`currentChapterId`/
   `openProfileId` living _inside_ the `ready` variant. Don't flatten.
 - **Hash router grammar** (`src/lib/router.ts`) — pure `stageToHash`/`stageEqual`
-  (URL → stage is derived per route in `src/routes/index.tsx` via `useHydrateStage`; `ReadyRoute` does it for `ready` and also sets the stage's optional `chapterExplicit` flag),
+  (URL → stage is derived per route in `src/routes/index.tsx` via `useHydrateStage`; `ReadyRoute` does it for `ready`),
   driven by react-router's `createHashRouter`, so the router stays decoupled from
-  components. The grammar is the original prototype's plus `?chapter=3` when the
-  stage's `chapterExplicit` is set (#4212).
+  components. The grammar is the original prototype's, except that `?chapter=` is
+  written for every named chapter; `currentChapterId` is null when none is named (#6488).
 - **OpenAPI is the type source of truth** — `Character`/`Chapter`/`Sentence` etc.
   come from `src/lib/api-types.ts` (generated). Don't hand-write them.
 - **Design tokens are CSS custom properties** — `src/styles.css` declares
