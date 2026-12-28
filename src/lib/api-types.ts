@@ -13479,6 +13479,39 @@ export interface operations {
                      * @enum {string}
                      */
                     modelKey?: "kokoro-v1" | "qwen3-tts-0.6b" | "qwen3-tts-1.7b" | "coqui-xtts-v2" | "gemini-2.5-flash" | "gemini-3.1-flash";
+                    /**
+                     * @description #4948 (plan 312) — opts into the asking mode. Without it the
+                     *     answers and writes are unchanged. With it (`{}` included) the
+                     *     server asks (409 `confirm_needed`) before it replaces a voice or
+                     *     moves the character to Qwen, writes `ttsEngine` and `voiceState`
+                     *     together with the voice, clears `matchFactors`, and answers the
+                     *     saved `character`. A character on an engine that cannot play the
+                     *     voice is moved to Qwen rather than refused.
+                     */
+                    confirm?: {
+                        /** @description Answers `replace` - a designed voice or another My voice may be replaced. */
+                        replace?: boolean;
+                        /** @description Answers `switch_engine` - the character may be moved to Qwen. */
+                        switchEngine?: boolean;
+                        /**
+                         * @description Answers `series` - only this book, or all books in the series.
+                         *     `book` separates this character from the same person in the other
+                         *     books ("Don't reuse"). `all` gives the voice to this character and to
+                         *     every book listed `differs` (a `same` row gets the shared ids only;
+                         *     `kept_different`, `not_confirmed` and `other_language` books are left
+                         *     alone), all of them or none.
+                         * @enum {string}
+                         */
+                        series?: "book" | "all";
+                        /**
+                         * @description The `seriesDigest` of the `confirm_needed` answer being answered. When
+                         *     the picked character's voice has changed since, nothing is written and
+                         *     every question is asked again. `series` `all` must send it: without it,
+                         *     or when the listed books or the voices to be replaced have changed,
+                         *     the same happens.
+                         */
+                        seriesDigest?: string;
+                    };
                 };
             };
         };
@@ -13491,6 +13524,21 @@ export interface operations {
                 content: {
                     "application/json": {
                         updated: number;
+                        /** @description The row as written. Only with `confirm`. */
+                        character?: components["schemas"]["Character"];
+                        /**
+                         * @description The picked book first. With `confirm.series` `all`, one entry per book:
+                         *     `assigned` got the voice, `unchanged` already had it, `follows` is not
+                         *     written but borrows the voice from the picked character, `left_alone` is
+                         *     as before. With `book`, only when later books borrow the voice: the
+                         *     picked book and those, as `follows`.
+                         */
+                        books?: {
+                            bookId: string;
+                            title: string;
+                            /** @enum {string} */
+                            outcome: "assigned" | "unchanged" | "follows" | "left_alone";
+                        }[];
                         /**
                          * @description The engine slots this assign actually PERSISTED (fs-38 Wave 3c).
                          *     `qwen` is always written; `coqui` only when the entry is
@@ -13542,6 +13590,16 @@ export interface operations {
                     };
                 };
             };
+            /**
+             * @description `bookId` or `characterId` missing, `confirm` not an object, or
+             *     `confirm.series` other than `book` or `all`.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description No library entry, book, or character matching the request */
             404: {
                 headers: {
@@ -13550,7 +13608,26 @@ export interface operations {
                 content?: never;
             };
             /**
-             * @description The entry's consent has been revoked, or (cloned entries only) the
+             * @description With `confirm` only: `code: confirm_needed` (an answer is missing;
+             *     `needs`, `engine` and `seriesBooks` say which; nothing was written),
+             *     `code: voice_files_missing` (a designed or imported voice's Qwen file
+             *     is gone), `code: book_busy` (an analysis or voice design is running
+             *     for the book) or `code: scan_blind` (the other books could not be read
+             *     in full; safe to repeat). The engine refusal below then does not apply: the server
+             *     asks to switch instead.
+             *
+             *     With `confirm`, and no `code`: a `state.json` that cannot be read, with no
+             *     usable backup, in a folder the series uses refuses the request and names the
+             *     folder relative to the library. One in any other folder is passed over.
+             *
+             *     With `confirm.series` `all` the whole request is refused, naming the book,
+             *     when any book of the plan has a running analysis or design (`book_busy`), a
+             *     cast that cannot be read (`scan_blind`), no book id, or a clone that cannot
+             *     be made ready there; `code: book_repaired_reload` for a repaired book not
+             *     reloaded yet; and, with no `code`, when the series changed while the voice
+             *     was being assigned (try again) or a book of the plan is gone.
+             *
+             *     The entry's consent has been revoked, or (cloned entries only) the
              *     character would route to an engine that isn't clone-capable — cloned
              *     voices render on Qwen or Coqui XTTS v2, never on a third engine — or
              *     (#1933) the ROUTED engine's own slot isn't usable: it's terminally
@@ -13570,6 +13647,37 @@ export interface operations {
                 content: {
                     "application/json": {
                         error: string;
+                        /** @enum {string} */
+                        code?: "confirm_needed" | "voice_files_missing" | "book_busy" | "scan_blind" | "book_repaired_reload";
+                        needs?: ("replace" | "switch_engine" | "series")[];
+                        /**
+                         * @description The engine the character renders on now.
+                         * @enum {string}
+                         */
+                        engine?: "kokoro" | "qwen" | "coqui" | "gemini" | "piper";
+                        /** @description With `confirm_needed`: names what was asked. Send it back as `confirm.seriesDigest`. */
+                        seriesDigest?: string;
+                        /** @description With `confirm_needed`: what `confirm.seriesDigest` named is out of date. */
+                        listChanged?: boolean;
+                        /** @description With `confirm_needed`: the picked character alone, as it is now. */
+                        picked?: {
+                            /** @description It holds a voice that this one would replace. */
+                            hasVoice: boolean;
+                            /** @description It would be moved to Qwen. */
+                            switchEngine: boolean;
+                            overrideTtsVoices?: components["schemas"]["Character"]["overrideTtsVoices"];
+                        };
+                        /** @description The other books of the series that hold the same person, one entry per book. */
+                        seriesBooks?: {
+                            bookId: string;
+                            title: string;
+                            /** @enum {string} */
+                            state: "not_confirmed" | "other_language" | "kept_different" | "same" | "differs";
+                            /** @enum {string|null} */
+                            replaces: "designed" | "my_voice" | "clone" | null;
+                            switchEngine: boolean;
+                            borrows: boolean;
+                        }[];
                     };
                 };
             };

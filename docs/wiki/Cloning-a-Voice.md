@@ -39,7 +39,7 @@ A clone can be cast in any book, in any language, and it reads a non-English boo
 
 ## 3. Your clone in My voices
 
-The clone sits in **My voices** beside your designed voices, with a **Cloned** badge, the consent line, and a chip for each engine it's ready on (**Qwen ✓**, **Coqui ✓**). From the card you can **Preview** it, tag it, pin it, or **Revoke** it. To put it on a character, use the Cast screen (next section).
+The clone sits in **My voices** beside your designed voices, with a **Cloned** badge, the consent line, and a chip for each engine it's ready on (**Qwen ✓**, **Coqui ✓**). From the card you can **Preview** it, tag it, pin it, or **Revoke** it. To put it on a character, press **Assign** on the card, or use the Cast screen (next section).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/cloning-a-voice/03-my-voices-cloned-dark.png">
@@ -49,7 +49,11 @@ The clone sits in **My voices** beside your designed voices, with a **Cloned** b
 
 ## 4. Cast it on a character
 
-Open a character's profile drawer on the Cast screen and pick the clone under **Or use a voice from My voices**. The drawer then shows it under **Voice from My voices**, with an × to take it back off the character. Below, the narrator of *The Drowning Bell* is cast on the author's own cloned voice.
+From **Voices → My voices**, press **Assign** on the card, pick a book, then a character. Castwright asks first if it would replace a voice the character already has, or if it needs to switch that character to Qwen. Chapters you have already generated keep the old voice until you generate them again.
+
+If the character has a different voice, or a borrowed one, in other books of the series, you also choose where the voice applies. **All books in the series** puts it on the character in those books too, and lists any book it leaves as it is (one you kept different on purpose, one whose cast is not confirmed, or one in another language). **Only this book** keeps the change to the book you picked: the character sounds different there, and a later design or save in another book does not undo that.
+
+You can also cast it from the book itself. Open a character's profile drawer on the Cast screen and pick the clone under **Or use a voice from My voices**. The drawer then shows it under **Voice from My voices**, with an × to take it back off the character. Below, the narrator of *The Drowning Bell* is cast on the author's own cloned voice.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/cloning-a-voice/04-cast-cloned-voice-dark.png">

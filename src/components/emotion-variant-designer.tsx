@@ -4,7 +4,7 @@
    first" hint (a variant is designed from the persona + an emotion clause, and
    only makes sense once the base identity is set). Neutral is the base, never a
    variant. #1954 — gated OFF entirely for a CLONED voice, matching the server's
-   409 `clone_protected`.
+   409 `clone_protected`, and for a voice from My voices (#4948).
 
    Each variant designs INDEPENDENTLY via the existing design route (Wave 3,
    `api.designQwenVoice` with `emotion`); designing one never blocks the others,
@@ -24,6 +24,7 @@ import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { buildCharacterHint } from '../lib/build-character-hint';
 import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
 import { gradientForTtsVoice } from '../lib/voice-palette';
+import { onOwnMyVoice } from '../lib/voice-status';
 import { useMarkCharacterStaleIfRendered } from '../lib/stale-chapters';
 import { IconPlay, IconSpinner, IconTrash } from '../lib/icons';
 import type { Character, Emotion, TtsModelKey, Voice } from '../lib/types';
@@ -136,6 +137,15 @@ export function EmotionVariantDesigner({
         {character.name} is linked to a cloned voice — on this character, or a linked one
         elsewhere in the series — so emotion variants are unavailable — they are only offered for
         a designed voice. Remove the clone from every linked book to add them.
+      </p>
+    );
+  }
+
+  if (onOwnMyVoice(character)) {
+    return (
+      <p data-testid="variant-my-voice-hint" className="text-xs text-ink/60 mt-2">
+        {character.name} uses a voice from My voices, so emotion variants are unavailable. Design a
+        new voice for this character to use them.
       </p>
     );
   }
