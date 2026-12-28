@@ -49,7 +49,7 @@
 - **An Ollama server Castwright can reach now counts as installed.** If Ollama runs on another machine or in its own container, setup no longer offers to install it again. (#433)
 - **Working out who speaks on English books should now be quicker.** This applies when a local model or an OpenAI-compatible endpoint does the analysis; Gemini keeps the longer format for now. The model answers with just the speaker instead of repeating every sentence back. When a short answer fails Castwright's checks, it asks again the long way. To go back to how it was, set **Stage-2 output shape** to "full" in Advanced settings. That now includes PDFs and other books whose text breaks its lines in the middle of a sentence, as long as Castwright can safely join the lines first; where it can't, it asks the long way. (#2366, #6301)
 - **A shortened name no longer sends a chapter the long way round.** When the model writes "Harriet" for Harriet Smith and only one person in the cast can be meant, Castwright reads it as her. (#6489)
-- **Fewer short answers are thrown away for small writing slips, so English chapters finish sooner more often.** Lines Castwright is unsure of are marked for review. (#6490)
+- **Fewer short answers are thrown away for small writing slips, so English chapters finish sooner more often.** Lines Castwright is unsure of are marked for review. That includes books that print “it‘s” with the apostrophe turned the other way. (#6490, #6648)
 - **Splitting a chapter cuts in the right place more often.** Castwright could miss the sentence you picked and cut the text a few paragraphs too early or too late. (#6301)
 - **When repeated failures pause the queue, the message now shows the book's title** instead of an internal code. After you rename a book, the messages about unsaved changes and the Queue window use the new title too. The Listen view no longer lets you save an empty title or author. (#6424)
 - **Characters keep their lines in PDFs and text files with broken lines.** Many PDFs and plain-text books break the line in the middle of a sentence. In those books, about half of the dialogue could end up with the narrator, and now it stays with the characters. If you have a book like this, analyse it again to hear the difference. (#6303)
@@ -68,6 +68,7 @@
 - **In Pinokio, Start is no longer offered while an Install, Update or Reset is still running,** so none of them can be broken by starting the app half-way. (#6460)
 - **Quoted passages in Markdown books no longer keep their `>` marks.** The mark showed on screen and went to the voice with the words. This covers pasted text too. Import a book again to get this. (#6537)
 - **Links on the release notes page are now links you can tap.** They showed as brackets and a long address, which could make the page wider than a phone screen. The What's new banner shows just the link's words. (#6660)
+- **Keeping a voice preview no longer pauses for several seconds when its optional files are missing.** (#6656)
 
 # Castwright 1.18.0
 
