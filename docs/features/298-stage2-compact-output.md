@@ -190,13 +190,15 @@ The target was at most 1% in each group.
 | Chinese | 100 of 100 | 0% / 0%; as stored 3 of 70 | 0% / 58.0%; as stored 50 of 70 |
 | Japanese | 19 of 23 (83%) | 0% / 0%; as stored 0 of 94 | 0% / 60.9%; as stored 94 of 94 |
 
+The German figures, here and under "Remaining misses", were measured before #6682, when a line ending in `“` or `«` counted as unended. They have not been measured again.
+
 Checked once on books not used for that run: 62 of 66 Italian, 40 of 42 Dutch, 33 of 37 Finnish and 71 of 119 Portuguese hard-wrapped chapters are found, and at most 1.5% of the same chapters with whole paragraphs. (These languages have no structure engine; they only test the rule.) Of the owner's Russian books, 94 of 94 PDF chapters are found and 0 of 195 EPUB chapters, where `hasWrappedLines` alone is true for 108.
 
 **Intact English books.** `hasWrappedLines` is true for 450 of 2,483 library EPUB chapters (18%), 22 of 2,370 Standard Ebooks and 592 of 5,699 Gutenberg MOBI chapters. All 22, 480 of the 592 and all 450 keep their old decisions (at least 21 of the 450 are not intact, see "Remaining misses"); two are joined and lose nothing. The other 110 count as wrapped: 96 of them are chapters of Shakespeare, 11 of Coleridge's poems. With a reply that gives every piece to a character, they lose 87,509 of 87,580 corrections to the narrator. That is a worst case and mostly not a loss: 76,385 of these are in plays, where all but about 13,900 (speaker names and stage directions) are lines that a character does speak. The remaining 11,124 are verse and non-fiction, where the correction was right.
 
 **Remaining misses.** A wrapped chapter that `breaksAreWraps` does not find behaves as before #6303:
 
-- Hard-wrapped text: Spanish 21% of the chapters, Japanese 17%, German 4%, French 1%, Russian 1 of 4 (none in the PDFs).
+- Hard-wrapped text: Spanish 21% of the chapters, Japanese 17%, German 4% (measured before #6682), French 1%, Russian 1 of 4 (none in the PDFs).
 - Library EPUBs that were made from a line-broken copy: each printed line is a paragraph of its own, with a blank line after it. At least 21 of the 450 chapters above are like this, in 4 books. The rule refuses them (`no-evidence`), and `breaksAreWraps` does not see them, because it leaves out lines with a blank line after them. They lose dialogue to the narrator as before.
 - English PDFs: 49 of 616 refused chapters, in 24 books, mostly because the line width is uneven (39 of the 49). They hold 0.7% of the text of all wrapped PDF chapters and 0.3% of its opening quotation marks. **How much of their dialogue goes to the narrator is not known:** 19 are in books whose EPUB is no reliable truth, and of the others only one could be scored (44 of 107 spoken pieces to the narrator, 41%). Expect the old rate there.
 
