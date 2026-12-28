@@ -25,6 +25,7 @@ import { join } from 'node:path';
 const hook = vi.hoisted(() => ({
   pre: null as null | ((dest: string) => Promise<void>),
   post: null as null | ((dest: string) => Promise<void>),
+  listed: null as null | (() => Promise<void>),
 }));
 /* Fails a cast.json write (its tmp file) whose path matches, with ENOSPC; and runs
    `onCastWrite` once a cast.json tmp file is written. */
@@ -36,6 +37,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...actual,
+    readdir: (async (...args: unknown[]) => {
+      const names = await (actual.readdir as (...a: unknown[]) => Promise<unknown>)(...args);
+      if (hook.listed && /[\\/]qwen$/.test(String(args[0]))) await hook.listed();
+      return names;
+    }) as typeof actual.readdir,
     copyFile: (async (src: string, dest: string, ...rest: unknown[]) => {
       if (hook.pre) await hook.pre(String(dest));
       await (actual.copyFile as (...a: unknown[]) => Promise<void>)(src, dest, ...rest);
@@ -57,6 +63,9 @@ const syncCopyFails = vi.hoisted(() => ({ on: null as null | RegExp }));
 const syncRenameFails = vi.hoisted(() => ({ on: null as null | RegExp, times: 0, code: 'EPERM', calls: 0, skip: 0 }));
 /* Makes a synchronous stat of a path matching `on` fail with `code` (the separated-voice record read). */
 const syncStatFails = vi.hoisted(() => ({ on: null as null | RegExp, code: 'EACCES' }));
+/* #6677 -- the first existsSync, or the first synchronous read, of a path ending so does not see
+   the file (OneDrive). */
+const syncHidden = vi.hoisted(() => ({ exists: '', read: '' }));
 /* Sees every synchronous rename's source before it runs. */
 const renameSeen = vi.hoisted(() => ({ fn: null as null | ((from: string) => void) }));
 vi.mock('node:fs', async (importOriginal) => {
@@ -88,9 +97,21 @@ vi.mock('node:fs', async (importOriginal) => {
     }
     return (actual.statSync as (...a: unknown[]) => unknown)(path, ...rest);
   }) as typeof actual.statSync;
+  const hide = (where: 'exists' | 'read', path: unknown) => {
+    if (!syncHidden[where] || !String(path).endsWith(syncHidden[where])) return false;
+    syncHidden[where] = '';
+    return true;
+  };
+  const existsSync = ((path: string) => !hide('exists', path) && actual.existsSync(path)) as typeof actual.existsSync;
+  const readFileSync = ((path: unknown, ...rest: unknown[]) => {
+    if (hide('read', path)) throw Object.assign(new Error('ENOENT: injected'), { code: 'ENOENT' });
+    return (actual.readFileSync as (...a: unknown[]) => unknown)(path, ...rest);
+  }) as typeof actual.readFileSync;
   return {
     ...actual,
-    default: { ...actual, copyFileSync, renameSync, statSync },
+    default: { ...actual, copyFileSync, renameSync, statSync, existsSync, readFileSync },
+    existsSync,
+    readFileSync,
     copyFileSync,
     renameSync,
     statSync,
@@ -207,6 +228,7 @@ beforeAll(async () => {
 beforeEach(() => {
   hook.pre = null;
   hook.post = null;
+  hook.listed = null;
   castWrite.failFor = null;
   castWrite.onCastWrite = null;
   syncCopyFails.on = null;
@@ -217,6 +239,8 @@ beforeEach(() => {
   syncRenameFails.skip = 0;
   syncStatFails.on = null;
   renameSeen.fn = null;
+  syncHidden.exists = '';
+  syncHidden.read = '';
 });
 afterAll(() => {
   rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -286,21 +310,27 @@ describe('series mint: the re-key leaves foreign and already-keyed slots alone (
 
 });
 
+/* Runs `fn` once the mint's up-front variant copy has had its last look: its second listing (#6677). */
+function afterUpFrontCopy(fn: () => Promise<void> | void) {
+  let listings = 0;
+  hook.listed = async () => {
+    if (++listings === 2) await fn();
+  };
+}
+
 describe('series mint: a variant landing between the up-front copy and the walk (#4037)', () => {
   it('a variant first designed in the window gets its file at the new key (P1-2)', async () => {
     seed(withVariants({ angry: { name: 'qwen-v_wren__angry' } }));
     plantBase();
     plantAngry();
     let fired = false;
-    hook.post = async (dest) => {
-      /* the up-front copy's last member: sad was not there when it listed the key */
-      if (!fired && /qwen-[^\\/]+__angry\.json$/.test(dest)) {
-        fired = true;
-        plant('qwen-v_wren__sad.pt', 'SAD-PT');
-        plant('qwen-v_wren__sad.json', 'SAD-JSON');
-        expect(await persistSad()).toBe('applied');
-      }
-    };
+    afterUpFrontCopy(async () => {
+      /* sad was not there at either listing of the key */
+      fired = true;
+      plant('qwen-v_wren__sad.pt', 'SAD-PT');
+      plant('qwen-v_wren__sad.json', 'SAD-JSON');
+      expect(await persistSad()).toBe('applied');
+    });
     const uuid = await mint();
     expect(fired).toBe(true);
     expect(rowOf('Book One').voiceUuid).toBe(uuid);
@@ -363,13 +393,11 @@ describe('series mint: a variant landing between the up-front copy and the walk 
     plantAngry();
     plant('qwen-v_wren__sad.pt', 'SAD-PT'); // the landing has moved its .pt, not yet its .json
     let fired = false;
-    hook.post = async (dest) => {
-      if (!fired && /qwen-[^\\/]+__sad\.pt$/.test(dest)) {
-        fired = true;
-        plant('qwen-v_wren__sad.json', 'SAD-JSON');
-        expect(await persistSad()).toBe('applied');
-      }
-    };
+    afterUpFrontCopy(async () => {
+      fired = true;
+      plant('qwen-v_wren__sad.json', 'SAD-JSON');
+      expect(await persistSad()).toBe('applied');
+    });
     const uuid = await mint();
     expect(fired).toBe(true);
     expect(rowOf('Book One').voiceUuid).toBe(uuid);
@@ -445,6 +473,45 @@ describe('series mint: a variant landing between the up-front copy and the walk 
     expect(readdirSync(qwenDir()).filter((f) => f.includes('.tmp'))).toEqual([]);
   });
 
+  it('a legacy variant member hidden from the refresh’s first look is rechecked (#6677)', async () => {
+    seed(withVariants({ sad: { name: 'qwen-v_wren__sad' } }));
+    writeBook('Book Two', [withVariants({ sad: { name: 'qwen-v_wren__sad' } })]);
+    plantBase();
+    plant('qwen-v_wren__sad.pt', 'SAD-OLD');
+    plant('qwen-v_wren__sad.json', 'SAD-OLD-J');
+    let fired = false;
+    castWrite.onCastWrite = (p) => {
+      if (fired || !p.includes('Book One')) return;
+      fired = true;
+      plant('qwen-v_wren__sad.pt', 'SAD-NEW');
+      plant('qwen-v_wren__sad.json', 'SAD-NEW-J');
+      syncHidden.exists = 'qwen-v_wren__sad.json';
+    };
+    const uuid = await mint();
+    expect(fired).toBe(true);
+    expect(syncHidden.exists).toBe(''); // the fault fired
+    expect(read(`qwen-${uuid}__sad.pt`)).toBe('SAD-NEW');
+    expect(read(`qwen-${uuid}__sad.json`)).toBe('SAD-NEW-J');
+  });
+
+  it('the only redesigned member, hidden from the change check, is rechecked (#6677)', async () => {
+    seed(withVariants({ sad: { name: 'qwen-v_wren__sad' } }));
+    writeBook('Book Two', [withVariants({ sad: { name: 'qwen-v_wren__sad' } })]);
+    plantBase();
+    plant('qwen-v_wren__sad.pt', 'SAD-OLD');
+    let fired = false;
+    castWrite.onCastWrite = (p) => {
+      if (fired || !p.includes('Book One')) return;
+      fired = true;
+      plant('qwen-v_wren__sad.pt', 'SAD-NEW');
+      syncHidden.read = 'qwen-v_wren__sad.pt';
+    };
+    const uuid = await mint();
+    expect(fired).toBe(true);
+    expect(syncHidden.read).toBe(''); // the fault fired
+    expect(read(`qwen-${uuid}__sad.pt`)).toBe('SAD-NEW');
+  });
+
   it('a transient EPERM on the refresh’s rename is retried, and the refresh completes (PR #4052 pass 4)', async () => {
     seed(withVariants({ sad: { name: 'qwen-v_wren__sad' } }));
     plantBase();
@@ -503,15 +570,13 @@ describe('series mint: a variant landing between the up-front copy and the walk 
     plantBase();
     plantAngry();
     let fired = false;
-    hook.post = async (dest) => {
-      if (!fired && /qwen-[^\\/]+__angry\.json$/.test(dest)) {
-        fired = true;
-        for (const e of ['sad', 'excited']) {
-          plant(`qwen-v_wren__${e}.pt`, `${e}-PT`);
-          plant(`qwen-v_wren__${e}.json`, `${e}-JSON`);
-        }
+    afterUpFrontCopy(() => {
+      fired = true;
+      for (const e of ['sad', 'excited']) {
+        plant(`qwen-v_wren__${e}.pt`, `${e}-PT`);
+        plant(`qwen-v_wren__${e}.json`, `${e}-JSON`);
       }
-    };
+    });
     syncCopyFails.on = /__excited\.json/;
     await expect(mint()).rejects.toThrow(/EBUSY/);
     expect(fired).toBe(true);

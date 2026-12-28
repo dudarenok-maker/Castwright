@@ -4830,6 +4830,25 @@ describe('POST /api/voice-library/promote (Task 11)', () => {
     expect(onDisk?.engines.qwen?.status).toBe('ready');
   });
 
+  it.each([
+    ['a briefly hidden manifest is rechecked and copied', true],
+    ['a manifest that is not there is still skipped', false],
+  ])('%s (#6677)', async (_what, there) => {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    writeFileSync(qwenVoice.qwenVoicePtPath('qwen-char-h'), 'PT');
+    if (there) writeFileSync(paths.qwenVoiceSidecarPath('qwen-char-h'), JSON.stringify({ instruct: 'x' }));
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-promo-h', [
+      { id: 'char-h', name: 'H', voiceUuid: 'char-h', voiceStyle: 'x' },
+    ]);
+    fsFault.hidden = there ? 'qwen-char-h.json' : '';
+    const res = await request(app)
+      .post('/api/voice-library/promote')
+      .send({ bookId: 'book-promo-h', characterId: 'char-h', name: 'H' });
+    expect(res.status).toBe(201);
+    expect(fsFault.hidden).toBe(''); // the fault fired
+    expect(existsSync(paths.qwenVoiceSidecarPath(`qwen-${res.body.voiceUuid}`))).toBe(there);
+  });
+
   it('#F10b: the promoted copy names its own key in its json voiceId', async () => {
     mkdirSync(paths.qwenVoicesDir(), { recursive: true });
     writeFileSync(qwenVoice.qwenVoicePtPath('qwen-char-v'), 'PT');

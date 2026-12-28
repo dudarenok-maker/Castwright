@@ -70,7 +70,7 @@ import { getResolvedSidecarUrl, getResolvedTtsModelKey } from '../workspace/user
 import { bookStateLanguage, bookStateLanguageOrNull } from '../workspace/scan.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { renameWithRetry } from '../workspace/atomic-rename.js';
-import { renameOptionalWithRetry } from '../workspace/rename-optional.js';
+import { renameOptionalWithRetry, waitForAbsentRecheck } from '../workspace/rename-optional.js';
 import { withCastLock, withCastLocks, withLibraryVoiceLock } from '../workspace/cast-lock.js';
 import { BOOK_GONE, bookJobKinds, peekBook, withBookOp, withBookOps, type BookHandle } from '../workspace/book-op-lock.js';
 import {
@@ -1186,7 +1186,12 @@ voiceLibraryRouter.post('/promote', async (req: Request, res: Response) => {
     let qwenStatus: VoiceLibraryEngineStatus;
     if (existsSync(qwenVoicePtPath(sourceKey))) {
       await copyFile(qwenVoicePtPath(sourceKey), qwenVoicePtPath(targetKey));
-      if (existsSync(qwenVoiceSidecarPath(sourceKey))) {
+      let hasManifest = existsSync(qwenVoiceSidecarPath(sourceKey));
+      if (!hasManifest) {
+        await waitForAbsentRecheck(); // #6677 -- OneDrive can hide it for a moment
+        hasManifest = existsSync(qwenVoiceSidecarPath(sourceKey));
+      }
+      if (hasManifest) {
         await copyFile(qwenVoiceSidecarPath(sourceKey), qwenVoiceSidecarPath(targetKey));
         await stampKeyVoiceId(targetKey).catch(() => {});
       }

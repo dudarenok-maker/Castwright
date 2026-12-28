@@ -53,7 +53,11 @@ import {
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { isCloneEntry, isLibraryVoiceUuid, readEntry } from '../workspace/voice-library.js';
 import { renameWithRetry, RENAME_RETRY_DELAYS_MS, RETRYABLE_CODES } from '../workspace/atomic-rename.js';
-import { renameOptionalWithRetry } from '../workspace/rename-optional.js';
+import {
+  ABSENT_RECHECK_MS,
+  renameOptionalWithRetry,
+  waitForAbsentRecheck,
+} from '../workspace/rename-optional.js';
 import { withCastLock, withCastLocks } from '../workspace/cast-lock.js';
 import {
   borrowsVoiceLink,
@@ -558,12 +562,14 @@ function familyPath(kind: 'pt' | 'json' | 'wav', name: string): string {
 
 /* #3992 — copy the base artifact family of `oldKey` to `newKey` (never the
    emotion variants). Returns the files written, for cleanup. Only an ABSENT
-   source (ENOENT) is skipped (a voice nobody designed yet has nothing to copy);
+   source (ENOENT, twice: the absent members get one shared recheck, #6677, and
+   `late` receives those only it saw) is skipped (a voice nobody designed yet has
+   nothing to copy);
    any other failure (EBUSY, EPERM, ENOSPC, or the destination already existing)
    removes what was copied so far and rethrows, so the caller never stamps a uuid
    whose `.pt` is missing. The rethrown fs error carries an absolute path: every
    route that reaches it curates it through `requestFailureMessageFs`. */
-async function copyBaseFamily(oldKey: string, newKey: string): Promise<string[]> {
+async function copyBaseFamily(oldKey: string, newKey: string, late?: Set<string>): Promise<string[]> {
   const family: Array<['pt' | 'json' | 'wav', string]> = [
     ['pt', ''],
     ['json', ''],
@@ -571,16 +577,26 @@ async function copyBaseFamily(oldKey: string, newKey: string): Promise<string[]>
     ['wav', '__master'],
   ];
   const copied: string[] = [];
-  for (const [kind, suffix] of family) {
-    const dest = familyPath(kind, `${newKey}${suffix}`);
-    try {
-      await copyFile(familyPath(kind, `${oldKey}${suffix}`), dest, fsConstants.COPYFILE_EXCL);
-      copied.push(dest);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; // source absent
-      await removeFiles(copied);
-      throw e;
+  let pending = family;
+  for (let pass = 0; pass < 2 && pending.length > 0; pass++) {
+    if (pass > 0) await waitForAbsentRecheck();
+    const absent: typeof family = [];
+    for (const [kind, suffix] of pending) {
+      const dest = familyPath(kind, `${newKey}${suffix}`);
+      try {
+        await copyFile(familyPath(kind, `${oldKey}${suffix}`), dest, fsConstants.COPYFILE_EXCL);
+        copied.push(dest);
+        if (pass > 0) late?.add(dest);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+          absent.push([kind, suffix]); // source absent
+          continue;
+        }
+        await removeFiles(copied);
+        throw e;
+      }
     }
+    pending = absent;
   }
   await stampKeyVoiceId(newKey).catch((e) =>
     console.error('[qwen-voice] could not record the copied key in the voice json', e),
@@ -603,35 +619,39 @@ const removeFiles = async (files: string[]): Promise<void> => {
    `__1.7b` / `__master` suffixes are never taken for one. Same contract as
    copyBaseFamily: returns the files written; any failure removes what this call
    copied and rethrows, so the caller never stamps a row whose variants are
-   half-copied. */
+   half-copied. One OneDrive-hidden file can miss the listing or its copy, so both
+   are done again after one shared wait (#6677). */
 async function copyVariantFamilies(oldKey: string, newKey: string): Promise<string[]> {
   const dir = dirname(qwenVoicePtPath(oldKey));
-  const names = new Set<string>();
-  try {
-    const present = new Set(await readdir(dir));
-    for (const e of VARIANT_EMOTIONS) {
-      for (const s of VARIANT_MEMBERS) {
-        if (present.has(`${oldKey}__${e}${s}`)) names.add(`${oldKey}__${e}${s}`);
-      }
-    }
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw e;
-  }
+  const wanted = VARIANT_EMOTIONS.flatMap((e) => VARIANT_MEMBERS.map((s) => `${oldKey}__${e}${s}`));
   const copied: string[] = [];
-  for (const name of names) {
-    const dest = join(dir, `${newKey}${name.slice(oldKey.length)}`);
+  const done = new Set<string>();
+  for (let pass = 0; pass < 2; pass++) {
+    if (pass > 0) await waitForAbsentRecheck();
+    let present: Set<string>;
     try {
-      await copyFile(join(dir, name), dest, fsConstants.COPYFILE_EXCL);
-      copied.push(dest);
-      /* a copy keeps its source's mtime on Windows: stamp it now so the startup
-         sweep's age guard reads it as the fresh file it is */
-      const now = new Date();
-      await utimes(dest, now, now);
+      present = new Set(await readdir(dir));
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; // removed since the listing
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return copied;
       await removeFiles(copied);
       throw e;
+    }
+    for (const name of wanted) {
+      if (done.has(name) || !present.has(name)) continue;
+      const dest = join(dir, `${newKey}${name.slice(oldKey.length)}`);
+      try {
+        await copyFile(join(dir, name), dest, fsConstants.COPYFILE_EXCL);
+        copied.push(dest);
+        done.add(name);
+        /* a copy keeps its source's mtime on Windows: stamp it now so the startup
+           sweep's age guard reads it as the fresh file it is */
+        const now = new Date();
+        await utimes(dest, now, now);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; // removed since the listing
+        await removeFiles(copied);
+        throw e;
+      }
     }
   }
   return copied;
@@ -1118,6 +1138,9 @@ function withRekeyedVariants(c: CastCharacter, from: string, to: string): CastCh
    joins `copied`, for the caller's rollback. The json is copied as is, so the
    variant's `baseRev` (#4040) still names the base it was designed against. */
 const VARIANT_MEMBERS = ['.pt', '.json', '__master.wav', '__1.7b.pt'];
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
 /* Bounded synchronous retry of a transient rename failure (an AV / indexer scan, or
    the sidecar holding the destination open on Windows): the same codes and first
    backoffs as renameWithRetry, which is async and cannot run inside the mutate. */
@@ -1130,7 +1153,7 @@ function renameSyncWithRetry(src: string, dest: string): void {
     } catch (e) {
       const code = (e as { code?: string }).code;
       if (!code || !RETRYABLE_CODES.has(code) || attempt === delays.length) throw e;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delays[attempt]);
+      sleepSync(delays[attempt]);
     }
   }
 }
@@ -1161,19 +1184,28 @@ function refreshVariantCopies(
       dest: join(dir, `${newKey}__${emotion}${s}`),
     }));
     if (members.some((m) => fileSha(m.dest) !== (prints.get(m.dest) ?? null))) continue; // not the mint's
-    const changed = members.some((m) => {
-      const src = fileSha(m.src);
-      return src !== null && src !== (prints.get(m.dest) ?? null);
-    });
-    if (!changed) continue;
+    let lost = false;
+    const changed = (): boolean =>
+      members.some((m) => {
+        const src = fileSha(m.src);
+        if (src === null && prints.get(m.dest)) lost = true;
+        return src !== null && src !== (prints.get(m.dest) ?? null);
+      });
+    if (!changed()) {
+      /* #6677 -- a source the mint copied and that reads as absent now gets a second look */
+      if (!lost) continue;
+      sleepSync(ABSENT_RECHECK_MS);
+      if (!changed()) continue;
+    }
     for (const r of replaceFamilyMembers(members)) {
       if (!prints.has(r.dest) || prints.get(r.dest) === null) copied.push(r.dest);
       prints.set(r.dest, r.sha);
     }
   }
 }
-/* Replace each `dest` with its `src`, a member whose src is absent skipped. Each is
-   staged (copy, stamped fresh) next to its destination, and each destination it
+/* Replace each `dest` with its `src`, a member whose src is absent (at both looks, one
+   shared wait apart, #6677) skipped. Each is staged
+   (copy, stamped fresh) next to its destination, and each destination it
    replaces is backed up, before any rename; if a rename still fails after its
    retries, the members already replaced are put back from their backups (or removed,
    when there was none) and the error rethrown, so a failed refresh never leaves a mix
@@ -1186,8 +1218,10 @@ function replaceFamilyMembers(
   const staged: Array<{ tmp: string; dest: string; bak: string | null; sha: string | null }> = [];
   const keepBak = new Set<string>();
   try {
+    const seen = new Set(members.filter((m) => existsSync(m.src)));
+    if (seen.size < members.length) sleepSync(ABSENT_RECHECK_MS);
     for (const m of members) {
-      if (!existsSync(m.src)) continue;
+      if (!seen.has(m) && !existsSync(m.src)) continue;
       const tmp = `${m.dest}.mint-${nanoid(8)}.tmp`;
       const bak = existsSync(m.dest) ? `${m.dest}.mint-${nanoid(8)}.tmp` : null;
       staged.push({ tmp, dest: m.dest, bak, sha: null });
@@ -1520,8 +1554,9 @@ export async function separateVoiceLocked(
     unconfirmed ? declinedIf(hasDeclineMarker(x), (await readBookOwnStamp(bookDir)) ?? UNNAMED_OWN_STAMP) : undefined,
   );
   let copied: string[];
+  const late = new Set<string>();
   try {
-    copied = await copyBaseFamily(oldKey, `qwen-${newUuid}`);
+    copied = await copyBaseFamily(oldKey, `qwen-${newUuid}`, late);
   } catch (e) {
     await forgetSeparatedVoice(newUuid);
     throw e;
@@ -1531,8 +1566,10 @@ export async function separateVoiceLocked(
      moves onto the empty key like any other, UNLESS a landing, promote or mint of
      that key was saving it across the copy (a first save: absent until its
      rename — a redesign renames over the old file, so its source is whole): then
-     the step fails, retryably, before anything is written. */
-  if (!copied.includes(qwenVoicePtPath(`qwen-${newUuid}`))) {
+     the step fails, retryably, before anything is written. A `.pt` only the recheck
+     saw counts as missing here: it may be that first save landing (#6677). */
+  const newPt = qwenVoicePtPath(`qwen-${newUuid}`);
+  if (!copied.includes(newPt) || late.has(newPt)) {
     const savesAfter = savesOf(oldKey);
     if (savesBefore.active > 0 || savesAfter.active > 0 || savesAfter.begun !== savesBefore.begun) {
       await removeFiles(copied);

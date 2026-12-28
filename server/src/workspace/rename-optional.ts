@@ -9,6 +9,9 @@ import { stat } from 'node:fs/promises';
 import { renameWithRetry } from './atomic-rename.js';
 
 export const ABSENT_RECHECK_MS = 50;
+/* The one wait before an absent optional file is looked at again (also #6677, the copies). */
+export const waitForAbsentRecheck = (): Promise<void> =>
+  new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
 
 const isAbsent = (path: string): Promise<boolean> =>
   stat(path).then(
@@ -18,7 +21,7 @@ const isAbsent = (path: string): Promise<boolean> =>
 
 export async function renameOptionalWithRetry(src: string, dest: string): Promise<boolean> {
   if (await isAbsent(src)) {
-    await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
+    await waitForAbsentRecheck();
     if (await isAbsent(src)) return false;
   }
   await renameWithRetry(src, dest);
