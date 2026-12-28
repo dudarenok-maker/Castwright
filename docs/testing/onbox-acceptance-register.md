@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 41 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 40 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,7 +68,7 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 15 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**65 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**64 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -747,20 +747,6 @@ The trial ran on one RTX 4070 only.
 **Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
 
 **Criteria:** Plan 313, "Manual acceptance walkthrough", steps 5 and 9; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
-
-### A154 · CPU installs and the manual commands work on the new versions ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box**
-
-CI builds the runtime but renders nothing with it.
-
-**Owed:**
-
-- **Coqui on a CPU install.** With `ACCELERATOR=cpu`, Coqui renders after its opt-in install. Waits for [#6605](https://github.com/dudarenok-maker/Castwright/issues/6605): today it is always refused there.
-
-**Proven so far:** On 2026-12-28 the NVIDIA container ran Kokoro, Qwen and Whisper on the card, and the manual Linux run with ACCELERATOR=nvidia was green ([evidence](onbox-2026-12-28/6319-cuda13.md)). The same day a fresh `ACCELERATOR=cpu` install rendered with Kokoro, and the setup script that `INSTALL.md` now uses put Kokoro on the card in an empty folder ([evidence](onbox-2026-12-28/6602-manual-and-cpu-install.md)).
-
-**Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
-
-**Criteria:** Plan 313, "Manual acceptance walkthrough", step 8; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
 ### A155 · A voice assigned from a My voices card renders on the real engine, and "Only this book" stays different ([#4948](https://github.com/dudarenok-maker/Castwright/issues/4948), plan [312](../features/312-assign-my-voices-card.md)) · **the GPU box, a real Qwen sidecar, a real two-book series with a Kokoro character**
 
