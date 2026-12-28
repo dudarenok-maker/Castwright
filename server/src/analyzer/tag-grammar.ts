@@ -86,10 +86,12 @@ const DE_TITLES = [
   'Meister', 'Hauptmann',
 ] as const;
 
-// English name token — IDENTICAL to the historical makeTagRegex character class.
-const EN_NAME = "[A-Z][A-Za-z’'-]+";
-// Unicode name token (es/ru): a capital letter + letters/apostrophes/hyphens.
-const UNI_NAME = "\\p{Lu}[\\p{L}’'-]+";
+// English name token — the historical makeTagRegex character class, except that a hyphen
+// before a hyphen (a typed dash, `Go--Wren`) ends the name (#6493).
+const EN_NAME = "[A-Z](?:[A-Za-z’']|-(?!-))+";
+// Unicode name token (es/ru): a capital letter + letters/apostrophes/hyphens. A hyphen
+// counts only where a letter follows, so typed dashes (`Ana--se`) end the name (#6493).
+const UNI_NAME = "\\p{Lu}(?:[\\p{L}’']|-(?=\\p{L}))+";
 
 /* CJK GATE-OFF (fs-59): zh/ja are deliberately NOT in TAG_GRAMMARS. The roster-false-positive
    guard relies on case-based nameCapture, which is structurally inapplicable to caseless CJK.

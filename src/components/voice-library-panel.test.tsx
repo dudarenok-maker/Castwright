@@ -956,8 +956,9 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
   it('[C-2] reconciles against `written` and surfaces a notice — does not silently succeed — when a coqui-routed character declines the entry', async () => {
     assignLibraryVoiceMock.mockResolvedValue({ updated: 1, written: ['qwen'] });
     /* The assign thunk re-fetches the library on success — keep the entry in
-       that response so the "My voices" group (and the error notice inside
-       it) is still mounted once the assign settles. */
+       that response so the "My voices" group (and the amber note inside
+       it) is still mounted once the assign settles; the red error slot must
+       stay absent. */
     listVoiceLibraryMock.mockResolvedValue({ voices: [entry] });
     const coquiChar: Character = { ...marlow, id: 'coqui-char', ttsEngine: 'coqui' };
     const store = configureStore({
@@ -981,8 +982,9 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-coqui-char'));
 
     expect(
-      await screen.findByTestId('voice-library-my-voices-error'),
+      await screen.findByTestId('voice-library-my-voices-notice'),
     ).toHaveTextContent('can’t be used on Coqui XTTS v2');
+    expect(screen.queryByTestId('voice-library-my-voices-error')).toBeNull();
 
     const coquiCharAfter = store
       .getState()
@@ -996,7 +998,7 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     expect(coquiCharAfter?.overrideTtsVoices?.qwen?.libraryUuid).toBe('lib1');
   });
 
-  it('#6434 shows the server warning alongside the Coqui-decline error', async () => {
+  it('#6508 shows the Coqui-decline message and the server warning in one note, Coqui first', async () => {
     assignLibraryVoiceMock.mockResolvedValue({
       updated: 1,
       written: ['qwen'],
@@ -1024,13 +1026,50 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
     fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-coqui-char'));
 
-    expect(
-      await screen.findByTestId('voice-library-my-voices-error'),
-    ).toHaveTextContent('can’t be used on Coqui XTTS v2');
-
-    expect(screen.getByTestId('voice-library-my-voices-notice')).toHaveTextContent(
-      'designed in another language',
+    const notice = await screen.findByTestId('voice-library-my-voices-notice');
+    const text = notice.textContent ?? '';
+    expect(text).toContain('can’t be used on Coqui XTTS v2');
+    expect(text).toContain('designed in another language');
+    expect(text.indexOf('can’t be used on Coqui XTTS v2')).toBeLessThan(
+      text.indexOf('designed in another language'),
     );
+    expect(text).toContain('on Coqui.\nAssigned.');
+    expect(notice).toHaveClass('whitespace-pre-line');
+    expect(screen.queryByTestId('voice-library-my-voices-error')).toBeNull();
+  });
+
+  it('#6508 shows no note and no error after an assign with no decline and no warning', async () => {
+    assignLibraryVoiceMock.mockResolvedValue({ updated: 1, written: ['qwen', 'coqui'] });
+    /* Keeps the "My voices" group, and so the note's slot, mounted after the refetch. */
+    listVoiceLibraryMock.mockResolvedValue({ voices: [entry] });
+    const coquiChar: Character = { ...marlow, id: 'coqui-char', ttsEngine: 'coqui' };
+    const store = configureStore({
+      reducer: { loadedBook: heldBook('b1'), voiceLibrary: voiceLibrarySlice.reducer, cast: castSlice.reducer },
+      preloadedState: {
+        voiceLibrary: { ...voiceLibrarySlice.getInitialState(), entries: [entry] },
+      },
+    });
+    store.dispatch(castActions.setCharacters([coquiChar]));
+    rtlRender(
+      <VoiceLibraryPanel
+        {...noopProps}
+        bookId="b1"
+        characters={[coquiChar]}
+        ttsModelKey="coqui-xtts-v2"
+      />,
+      { wrapper: ({ children }) => <Provider store={store}>{children}</Provider> },
+    );
+
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-coqui-char'));
+
+    /* The assign has to have finished, or the absence checks prove nothing. */
+    await waitFor(() =>
+      expect(store.getState().cast.characters[0].overrideTtsVoices?.coqui?.libraryUuid).toBe('lib1'),
+    );
+    expect(screen.queryByTestId('voice-library-my-voices-notice')).toBeNull();
+    expect(screen.queryByTestId('voice-library-my-voices-error')).toBeNull();
+    expect(screen.getByTestId('my-voices-panel-assign-lib1')).toBeInTheDocument();
   });
 
   /* #1953 — the server assigns successfully (200) but flags a designed

@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 40 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 41 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 14 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**64 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**65 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A156 -->
+<!-- next-id: A157 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -793,18 +793,33 @@ CI builds the runtime but renders nothing with it.
 
 **Criteria:** Plan 313, "Manual acceptance walkthrough", steps 8 and 10; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
-### A155 · Idle voice models are freed before a load would cross the soft recycle threshold ([#6417](https://github.com/dudarenok-maker/Castwright/issues/6417)) · **single 8 GB card**
+### A155 · A voice assigned from a My voices card renders on the real engine, and "Only this book" stays different ([#4948](https://github.com/dudarenok-maker/Castwright/issues/4948), plan [312](../features/312-assign-my-voices-card.md)) · **the GPU box, a real Qwen sidecar, a real two-book series with a Kokoro character**
 
-The capacity rule and the two new eviction steps are unit-tested with fake cards; only a real card shows whether the sidecar stays under its limits. Related rows: A13 (idle Coqui reclaim, whose mixed render failed on this issue) and A132 (0.6B and 1.7B-Base do not fit together).
+Assign on a My voices card can switch a character to Qwen, and can keep it different in one book of a series. The automated tests prove the writes with fixtures and the dialog against the mock. No engine has loaded or rendered a voice assigned this way.
+
+**Owed:**
+
+- **A switched Kokoro character renders in the new voice.** From a My voices card, assign a voice to a character on Kokoro and accept the switch to Qwen. Render a chapter where that character speaks. No fallback question may appear, and the lines must sound like the card's voice.
+- **"Only this book" survives a later design.** In a two-book series where one person is in both, assign with **Only this book** in book one. Design a new voice for that person in book two, render their lines in both books and listen: book one must sound as before, and book two as the new design.
+
+**Proven so far:** `server/src/routes/voice-library.test.ts` and `voices.series-separation.test.ts` prove the writes and the separation, and `e2e/responsive/my-voices-assign.spec.ts` proves the flow against the mock. Nothing on the box.
+
+**Setup:** The GPU box with the real Qwen sidecar, a designed My voice, and a two-book series with confirmed casts that share a character, on a build that contains the #4948 change.
+
+**Criteria:** Plan [312](../features/312-assign-my-voices-card.md), "Manual acceptance walkthrough". Clears when the two bullets are recorded with the voice names and what was heard. Issue [#4948](https://github.com/dudarenok-maker/Castwright/issues/4948).
+
+### A156 · Idle voice models are freed before a load would cross the soft recycle threshold ([#6417](https://github.com/dudarenok-maker/Castwright/issues/6417)) · **single 8 GB card**
+
+The capacity rule, the two new eviction steps and the Qwen tier rule are unit-tested with fake cards; only a real card shows whether the sidecar stays under its limits. Related rows: A13 (idle Coqui reclaim, whose mixed render failed on this issue) and A132 (0.6B and 1.7B-Base do not fit together).
 
 **Owed:**
 
 - **Coqui chapter, then Qwen chapter.** Render a chapter whose whole cast is on Coqui, then at once a Qwen chapter. Coqui counts as idle only 30 seconds after its last use (`COQUI_IDLE_TTL`), and admission does not wait for that. Record the time from Coqui's last use to the Qwen load, whether `evicted step coqui` appears, whether reserved memory stays under the soft threshold (7727 MB on an 8 GB card), and whether a restart follows. A load inside the 30 seconds leaves Coqui resident.
-- **Standard and Quality characters in one Qwen book, with one Kokoro fallback line.** The log shows the Kokoro or Qwen 0.6B step before the 1.7B-Base loads, never 0.6B, 1.7B and Kokoro resident together, and no restart. Record how many times a Qwen model was reloaded and what that cost in minutes.
+- **Standard and Quality characters in one Qwen chapter, with one Kokoro fallback line.** The two Qwen tiers never evict each other: the log shows no `Qwen 0.6B Base unloaded (evicted for admission)` and no `Qwen 1.7B-Base unloaded (evicted for admission)` line during the chapter, and each tier loads once. An idle Kokoro may be freed (`evicted step kokoro`) before a Qwen load. Record reserved memory with both tiers resident and whether a soft or hard restart follows.
 - **Two Coqui chapters in a row.** XTTS loads once, not once per chapter.
-- **The over-threshold warning.** Record every `over the soft recycle threshold` line: the engine, model, needed MiB and soft capacity, what was resident at that moment, and whether a soft or hard recycle followed. It should appear only when no model idle by its own idle time was left to free.
+- **The over-threshold warning.** Record every `over the soft recycle threshold` line: the engine, model, needed MiB and soft capacity, what was resident at that moment, and whether a soft or hard recycle followed. It should appear only when no model idle by its own idle time was left to free, the other Qwen tier excepted.
 - **No new failure.** No chapter fails with a no-capacity error that rendered before. Record any `noCapacity` line, and the sidecar's peak committed memory.
-- **The smallest card at hand.** If a 4 GB or 6 GB card is available, load Coqui on it: it must still be admitted, with the warning if it is over the threshold.
+- **The smallest card at hand.** If a 4 GB or 6 GB card is available, load Coqui on it, then render a Quality (1.7B) line: both must still load, with the warning if over the threshold, and no `noCapacity` from the batch route.
 
 **Proven so far:** Not yet run.
 

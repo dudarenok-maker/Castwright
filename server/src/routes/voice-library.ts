@@ -43,10 +43,9 @@ import {
 } from '../tts/clone-engines.js';
 import { runVoiceDesign } from '../tts/design-voice-core.js';
 import { scanLibraryVoiceUsage, clearLibraryVoiceReferences } from '../workspace/voice-library-usage.js';
-import { refuseIfScanBlind } from '../workspace/scan-blind.js';
+import { refuseIfScanBlind, ScanBlindError } from '../workspace/scan-blind.js';
 import { castJsonPath, qwenVoiceSidecarPath, qwenVoiceWavPath } from '../workspace/paths.js';
-import { markBaseRedesigned, qwenVoicePtPath } from './qwen-voice.js';
-import { withOwnVoice } from '../workspace/borrowed-voice-link.js';
+import { markBaseRedesigned, qwenVoicePtPath, withDeclineMark, type MarkedCharacter } from './qwen-voice.js';
 import { stampKeyVoiceId } from '../workspace/variant-base-rev.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import {
@@ -71,8 +70,34 @@ import { getResolvedSidecarUrl, getResolvedTtsModelKey } from '../workspace/user
 import { bookStateLanguage, bookStateLanguageOrNull } from '../workspace/scan.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { renameWithRetry } from '../workspace/atomic-rename.js';
-import { withCastLock, withLibraryVoiceLock } from '../workspace/cast-lock.js';
-import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
+import { withCastLock, withCastLocks, withLibraryVoiceLock } from '../workspace/cast-lock.js';
+import { BOOK_GONE, bookJobKinds, peekBook, withBookOp, withBookOps, type BookHandle } from '../workspace/book-op-lock.js';
+import {
+  asRejoining,
+  borrowsVoiceLink,
+  withOwnVoice,
+  withoutDeadSlots,
+  withoutVoiceLink,
+  type BorrowableRow,
+} from '../workspace/borrowed-voice-link.js';
+import { resolveVoiceForCopy } from '../tts/resolve-voice-for-copy.js';
+import { castIdentityBusyRefusal } from './book-state.js';
+import { normaliseCastCharacter } from './voices.js';
+import { findSeriesBooks, heldVoices, type SeriesBooks } from './assign-series-books.js';
+import { DamagedStateError } from '../workspace/series-full-cast-scan.js';
+import {
+  onSharedVoice,
+  SERIES_CHANGED_MESSAGE,
+  seriesCastWrites,
+  seriesDigest,
+  seriesFingerprint,
+  sharedIdentity,
+  pickedRowChanged,
+  marksRemover,
+  writeAllOrNone,
+  writtenBooks,
+} from './assign-series-all.js';
+import { forgetSeparatedVoice, recordSeparatedVoice } from '../workspace/separated-voices.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
@@ -1015,7 +1040,12 @@ interface AssignBody {
       the persisted account default when absent. See the guard's own
       comment for why the persisted default alone was unsound. */
   modelKey?: unknown;
+  /** #4948 (plan 312) — opts into the asking mode: see the assign route. */
+  confirm?: unknown;
 }
+
+/* What the asking mode reads and writes on a row beyond what a render needs. */
+type AssignRow = CastCharacter & BorrowableRow & { matchFactors?: unknown };
 
 interface CastJson {
   characters?: CastCharacter[];
@@ -1683,9 +1713,11 @@ function advisoryMessage(block: CloneAssignBlock, engine: CloneEngine, voiceName
    3c, ALSO the `coqui` slot when the voice is clone-capable there too (see
    the both-slots gate below) — into that one character's
    `overrideTtsVoices` (sibling engine slots + the rest of each merged slot
-   survive), and writes back atomically. `character.voiceUuid` is never
+   survive), and writes back atomically. `character.voiceUuid` is not
    touched — that field is the srv-43 identity key, not something an assign
-   should alias.
+   should alias — except by the two series answers (#4948): "Only this book"
+   mints a fresh one, and "All books" writes one uuid to every row it writes,
+   the picked one included.
 
    #1981 — the cast.json read-modify-write window (`readJson` ->
    `nextCharacters` -> `writeJsonAtomic`) is wrapped in `withCastLock`, and
@@ -1705,7 +1737,15 @@ function advisoryMessage(block: CloneAssignBlock, engine: CloneEngine, voiceName
    permanent hang, but it is still a deadlock and this route is still 2 locks
    deep. See cast-lock.ts's header for the four rules and the timeout's limits,
    and the
-   `shouldWriteCoquiSlot` comment below for the fuller version of this. */
+   `shouldWriteCoquiSlot` comment below for the fuller version of this.
+
+   #4948 (plan 312) — a `confirm` object opts into the asking mode: a voice is
+   replaced, or the character moved to Qwen, only with the matching answer
+   (else 409 `confirm_needed`), and `ttsEngine` and `voiceState` are written
+   with the voice. Without `confirm` the answers and writes are unchanged.
+   The asking mode also names the other books of the series that hold the same
+   person. `series: 'book'` separates this row from them ("Don't reuse"); `series: 'all'`
+   writes the voice to every one of them that differs, all of them or none. */
 voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response) => {
   try {
     const { voiceUuid } = req.params;
@@ -1775,12 +1815,79 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
       if (!bookId || !characterId) {
         return res.status(400).json({ error: '`bookId` and `characterId` are required.' });
       }
+      let confirm:
+        | { replace?: unknown; switchEngine?: unknown; series?: unknown; seriesDigest?: unknown }
+        | undefined;
+      if (body.confirm !== undefined) {
+        if (typeof body.confirm !== 'object' || body.confirm === null || Array.isArray(body.confirm)) {
+          return res.status(400).json({ error: '`confirm` must be an object.' });
+        }
+        confirm = body.confirm;
+        if (confirm.series !== undefined && confirm.series !== 'book' && confirm.series !== 'all') {
+          return res.status(400).json({ error: '`confirm.series` must be "book" or "all".' });
+        }
+      }
 
       /* #3711 -- lock order design -> library-voice -> book-op -> cast: the
          target book's book-op is taken INSIDE the library-voice lock, and the
          book is resolved under it, so a rename queued behind this assign lands
          after the cast.json write. */
-      const assignOutcome = await withBookOp(bookId, async (located) => {
+      const defaultEngine = engineForModelKey(
+        isTtsModelKey(body.modelKey) ? body.modelKey : getResolvedTtsModelKey(),
+      );
+      const seriesOf = (bookDir: string, state: BookHandle['state'], rows: unknown[]) =>
+        findSeriesBooks({
+          bookDir,
+          bookId,
+          state,
+          rows,
+          characterId,
+          voiceUuid,
+          writesCoqui: shouldWriteCoquiSlot,
+          defaultEngine,
+        });
+
+      /* "All books": which books to lock is planned lock-free, and decided again inside. */
+      const all = confirm?.series === 'all';
+      let planned: { fingerprint: string; books: Array<{ bookId: string; title: string }> } | undefined;
+      if (all) {
+        const peek = await peekBook(bookId);
+        if (!peek) return res.status(404).json({ error: `No book "${bookId}".` });
+        const rows = (await readJson<CastJson>(castJsonPath(peek.bookDir)))?.characters ?? [];
+        const picked = rows.find((c) => c.id === characterId);
+        if (picked) {
+          const found = await seriesOf(peek.bookDir, peek.state, rows);
+          const unnamed = found.seriesBooks.find((b) => !b.bookId);
+          if (unnamed) {
+            return res.status(409).json({
+              error: `"${unnamed.title}" has no book id, so the voice was not assigned in any book. Re-import that book, then try again.`,
+            });
+          }
+          planned = {
+            fingerprint: seriesFingerprint(picked, found),
+            books: found.seriesBooks,
+          };
+          const ids = planned.books.map((b) => b.bookId);
+          if (await refuseUnreadRepairedBooks(ids, req, res)) return;
+        }
+      }
+
+      const assignOutcome = await withBookOps([bookId, ...(planned?.books.map((b) => b.bookId) ?? [])], async (locked) => {
+      const located = locked.find((b) => b.bookId === bookId)!;
+      if (confirm) {
+        /* Under book-op, so no job can register between this check and the write.
+           `castIdentityBusyRefusal` covers analysis only; a cast design writes the
+           same rows, so it refuses here too. */
+        const busy = locked.find(
+          (b) => castIdentityBusyRefusal(b.bookId) !== null || bookJobKinds(b.bookId).includes('design'),
+        );
+        if (busy) {
+          return res.status(409).json({
+            error: `${locked.length > 1 ? `"${busy.state.title}"` : 'This book'} is busy with an analysis or a voice design, so the voice was not assigned. Wait for it to finish, then try again.`,
+            code: 'book_busy',
+          });
+        }
+      }
 
       /* #1981 — hoisted out of the cast.json read-modify-write window
          (moved up from just above the `nextCharacters` build, where it used
@@ -1866,7 +1973,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
         ).catch(() => null);
       }
 
-      return await withCastLock(located.bookDir, async () => {
+      return await withCastLocks(locked.map((b) => b.bookDir), async () => {
         const cast = await readJson<CastJson>(castJsonPath(located.bookDir));
         const characters = cast?.characters ?? [];
         const charIndex = characters.findIndex((c) => c.id === characterId);
@@ -1877,6 +1984,16 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
         }
 
         const character = characters[charIndex];
+
+        /* The engine the character renders on. In the asking mode, one that
+           cannot play this voice is moved to Qwen, once the user says so. */
+        const routed = resolveCharacterEngine(
+          character,
+          engineForModelKey(isTtsModelKey(body.modelKey) ? body.modelKey : getResolvedTtsModelKey()),
+        );
+        const needsSwitch =
+          !!confirm && (!isCloneEngine(routed) || (routed === 'coqui' && !shouldWriteCoquiSlot));
+        const engine = needsSwitch ? 'qwen' : routed;
 
         /* #1933/#1998 — `clonedAdvisory` and `languageWarning` share the
            single `warning` response field. `clonedAdvisory` is only ever set
@@ -1930,10 +2047,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
            that follows, so `manifestSlotFor`/`clonedAssignBlock` type-check with
            no cast. */
         if (entry.provenance === 'cloned') {
-          const requestedModelKey = isTtsModelKey(body.modelKey) ? body.modelKey : undefined;
-          const bookDefaultEngine = engineForModelKey(requestedModelKey ?? getResolvedTtsModelKey());
-          const routedEngine = resolveCharacterEngine(character, bookDefaultEngine);
-          if (!isCloneEngine(routedEngine)) {
+          if (!isCloneEngine(engine)) {
             /* I-2 — name the ACTUAL cause. When the character carries its own
                `ttsEngine` override, THAT is why it's not routing to a
                clone-capable engine — the book/session default is irrelevant,
@@ -1942,8 +2056,8 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
                eliminated for the render-time error). */
             const characterCaused = Boolean(character.ttsEngine);
             const cause = characterCaused
-              ? `"${character.name ?? characterId}" is cast on ${routedEngine}`
-              : `this book is set to ${routedEngine}`;
+              ? `"${character.name ?? characterId}" is cast on ${engine}`
+              : `this book is set to ${engine}`;
             const fix = characterCaused
               ? `Switch the character's engine to Qwen or Coqui XTTS v2 (or reassign the character)`
               : `Switch the book's engine to Qwen or Coqui XTTS v2`;
@@ -1956,9 +2070,9 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
              on. Blocks the assign outright when the routed engine's own slot
              can't back it (see `clonedAssignBlock`'s doc comment for the rule). */
           const charName = character.name ?? characterId;
-          const block = clonedAssignBlock(readinessEntry, routedEngine, clonedClipOnDisk);
+          const block = clonedAssignBlock(readinessEntry, engine, clonedClipOnDisk);
           if (block) {
-            return res.status(409).json({ error: blockMessage(block, routedEngine, entry.name, charName) });
+            return res.status(409).json({ error: blockMessage(block, engine, entry.name, charName) });
           }
 
           /* #1933 — the write below persists BOTH slots unconditionally for a
@@ -1966,7 +2080,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
              engine this assign was routed for — so warn now if the OTHER
              clone-capable engine's slot is unusable, rather than letting the
              user discover it only when they later switch engines. */
-          const otherEngine = otherCloneEngine(routedEngine);
+          const otherEngine = otherCloneEngine(engine);
           const otherBlock = clonedAssignBlock(readinessEntry, otherEngine, clonedClipOnDisk);
           if (otherBlock) {
             clonedAdvisory = advisoryMessage(otherBlock, otherEngine, entry.name, charName);
@@ -2043,35 +2157,199 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
            fail-fast promise. Drop `variants` here — they're semantically tied to
            the previous base and don't carry over (both slots, when both are
            written). */
-        const nextCharacters = [...characters];
-        nextCharacters[charIndex] = {
-          ...character,
-          overrideTtsVoices: {
-            ...character.overrideTtsVoices,
-            qwen: {
-              ...character.overrideTtsVoices?.qwen,
-              name: cloneStorageKey('qwen', voiceUuid),
-              libraryUuid: voiceUuid,
-              provenance: entry.provenance,
-              variants: undefined,
-            },
-            ...(shouldWriteCoquiSlot
-              ? {
-                  coqui: {
-                    ...character.overrideTtsVoices?.coqui,
-                    name: cloneStorageKey('coqui', voiceUuid),
-                    libraryUuid: voiceUuid,
-                    provenance: entry.provenance,
-                    variants: undefined,
-                  },
+        let base: AssignRow = character;
+        let series: SeriesBooks | undefined;
+        if (confirm) {
+          if (entry.provenance !== 'cloned' && !existsSync(qwenVoicePtPath(cloneStorageKey('qwen', voiceUuid)))) {
+            return res.status(409).json({
+              error: `"${entry.name}"'s voice file is missing. Design or import the voice again, then assign it.`,
+              code: 'voice_files_missing',
+            });
+          }
+          base = normaliseCastCharacter((await withoutDeadSlots(characters as AssignRow[]))[charIndex]);
+          const slots = base.overrideTtsVoices;
+          const coquiUuid = slots?.coqui?.libraryUuid;
+          const copy = await resolveVoiceForCopy(base);
+          const hasVoice =
+            (slots?.qwen?.libraryUuid !== voiceUuid && copy.kind !== 'none') ||
+            (shouldWriteCoquiSlot && !!coquiUuid && coquiUuid !== voiceUuid);
+          series = await seriesOf(located.bookDir, located.state, characters);
+          if (all && planned?.fingerprint !== seriesFingerprint(character, series)) {
+            return res.status(409).json({ error: SERIES_CHANGED_MESSAGE });
+          }
+          /* "All books" also replaces and switches in the books it rewrites. */
+          const rewritten = all ? series.seriesBooks.filter((b) => b.state === 'differs') : [];
+          const asksSeries = series.seriesBooks.some((b) => b.state === 'differs' || b.borrows);
+          const digest = seriesDigest(heldVoices(base, copy), series);
+          /* An answer is for what the question showed. Every answer that names it is asked
+             again when the picked row's voice changed since; "All books" also has to name it,
+             and is asked again when the list changed. */
+          const sent = confirm.seriesDigest;
+          const rowChanged = sent !== undefined && pickedRowChanged(String(sent), digest);
+          const listChanged = rowChanged || (all && sent !== undefined && sent !== digest);
+          const stale = listChanged || (all && sent === undefined && series.seriesBooks.length > 0);
+          const answered: typeof confirm = stale ? {} : confirm;
+          const needs = [
+            ...((hasVoice || rewritten.some((b) => b.replaces)) && answered.replace !== true ? ['replace'] : []),
+            ...((needsSwitch || rewritten.some((b) => b.switchEngine)) && answered.switchEngine !== true
+              ? ['switch_engine']
+              : []),
+            ...(asksSeries && answered.series === undefined ? ['series'] : []),
+          ];
+          if (stale || needs.length > 0) {
+            const who = character.name ?? characterId;
+            return res.status(409).json({
+              error: rowChanged
+                ? `"${who}" changed voice while you were choosing, so "${entry.name}" was not assigned yet. Check it again.`
+                : listChanged
+                  ? `The books changed while you were choosing, so "${entry.name}" was not assigned to "${who}" yet. Check the list again.`
+                  : `Confirm the change before "${entry.name}" is assigned to "${who}".`,
+              code: 'confirm_needed',
+              needs,
+              engine: routed,
+              seriesBooks: series.seriesBooks,
+              seriesDigest: digest,
+              /* The picked row on its own: `needs` also counts the other books of "all". */
+              picked: {
+                hasVoice,
+                switchEngine: needsSwitch,
+                overrideTtsVoices: {
+                  ...(copy.kind === 'voice' ? copy.row : base).overrideTtsVoices,
+                  coqui: slots?.coqui,
+                },
+              },
+              ...(listChanged ? { listChanged: true } : {}),
+            });
+          }
+          /* Every other row must be able to play a clone on the engine it would use. */
+          if (all && entry.provenance === 'cloned') {
+            for (const book of writtenBooks(series)) {
+              for (const r of book.rows) {
+                if (r.state !== 'differs' || !isCloneEngine(r.engine)) continue;
+                const block = clonedAssignBlock(readinessEntry, r.engine, clonedClipOnDisk);
+                if (block) {
+                  const name = (r.stored as { name?: string }).name ?? r.id;
+                  return res.status(409).json({
+                    error: `"${book.entry.title}": ${blockMessage(block, r.engine, entry.name, name)}`,
+                  });
                 }
+              }
+            }
+          }
+        }
+
+        /* "Only this book": a fresh uuid recorded as a "Don't reuse" voice, the old one and
+           the earlier books that differ marked as declined. Later books are kept apart by
+           the uuid alone: a mark on one would split the voice again at its next design. */
+        const separatedUuid = confirm?.series === 'book' ? nanoid() : undefined;
+        let row: AssignRow = base;
+        if (separatedUuid) {
+          let marked = withDeclineMark(base as MarkedCharacter, undefined, base.voiceUuid);
+          for (const id of series?.declineBooks ?? []) marked = withDeclineMark(marked, id, undefined);
+          row = { ...(marked as AssignRow), voiceUuid: separatedUuid };
+        }
+
+        /* The row as written: `from`'s fields, with the voice on `slotsOf`'s slots. */
+        const voiced = (from: AssignRow, slotsOf: AssignRow, engineFor: typeof engine): AssignRow => {
+          const next: AssignRow = {
+            ...from,
+            /* Written with the voice: the Drift Report compares a chapter's engine
+               with this one, and the re-analysis clean-up would delete a designed
+               My voice from a `reused` row. Set after the marks above, which can write
+               `generated`. */
+            ...(confirm
+              ? { ttsEngine: engineFor, voiceState: slotsOf.voiceState === 'locked' ? 'locked' : 'tuned' }
               : {}),
-          },
+            overrideTtsVoices: {
+              ...slotsOf.overrideTtsVoices,
+              qwen: {
+                ...slotsOf.overrideTtsVoices?.qwen,
+                name: cloneStorageKey('qwen', voiceUuid),
+                libraryUuid: voiceUuid,
+                provenance: entry.provenance,
+                variants: undefined,
+              },
+              ...(shouldWriteCoquiSlot
+                ? {
+                    coqui: {
+                      ...slotsOf.overrideTtsVoices?.coqui,
+                      name: cloneStorageKey('coqui', voiceUuid),
+                      libraryUuid: voiceUuid,
+                      provenance: entry.provenance,
+                      variants: undefined,
+                    },
+                  }
+                : {}),
+            },
+          };
+            if (confirm) delete next.matchFactors;
+          return next;
         };
 
-        /* #6283 — this row now has a voice of its own. */
-        nextCharacters[charIndex] = withOwnVoice(nextCharacters[charIndex]);
-        await writeJsonAtomic(castJsonPath(located.bookDir), { ...cast, characters: nextCharacters });
+        const nextCharacters: AssignRow[] = [...characters];
+        /* What the write means for a screen that holds another book of the series: `assigned`
+           got the voice, `unchanged` had it, `follows` borrows it from the picked row without
+           being written. */
+        let books:
+          | Array<{ bookId: string; title: string; outcome: 'assigned' | 'unchanged' | 'follows' | 'left_alone' }>
+          | undefined;
+        if (all && series) {
+          const identity = await sharedIdentity(character, characters);
+          const withoutMarks = marksRemover(series, { bookId, voiceUuid: character.voiceUuid });
+          let own = withoutMarks(base);
+          if (borrowsVoiceLink(asRejoining(character), characters)) own = withoutVoiceLink(own);
+          nextCharacters[charIndex] = onSharedVoice(voiced(own, own, engine), identity);
+          const others = await seriesCastWrites<AssignRow>(
+            series,
+            identity,
+            (from, to) => voiced(from, from, to as typeof engine),
+            withoutMarks,
+          );
+          await writeAllOrNone(
+            [
+              {
+                title: located.state.title,
+                bookDir: located.bookDir,
+                cast: { ...cast, characters: nextCharacters },
+              },
+              ...others,
+            ],
+            (bookDir, value) => writeJsonAtomic(castJsonPath(bookDir), value),
+          );
+          books = [
+            { bookId, title: located.state.title, outcome: 'assigned' },
+            ...series.seriesBooks.map((b) => ({
+              bookId: b.bookId,
+              title: b.title,
+              outcome:
+                b.state === 'differs'
+                  ? ('assigned' as const)
+                  : b.state === 'same'
+                    ? ('unchanged' as const)
+                    : b.borrows
+                      ? ('follows' as const)
+                      : ('left_alone' as const),
+            })),
+          ];
+        } else {
+          /* #6283 — this row now has a voice of its own. */
+          nextCharacters[charIndex] = withOwnVoice(voiced(row, base, engine));
+
+          if (separatedUuid) await recordSeparatedVoice(separatedUuid);
+          try {
+            await writeJsonAtomic(castJsonPath(located.bookDir), { ...cast, characters: nextCharacters });
+          } catch (e) {
+            if (separatedUuid) await forgetSeparatedVoice(separatedUuid);
+            throw e;
+          }
+          const followers = series?.seriesBooks.filter((b) => b.borrows) ?? [];
+          if (followers.length > 0) {
+            books = [
+              { bookId, title: located.state.title, outcome: 'assigned' },
+              ...followers.map((b) => ({ bookId: b.bookId, title: b.title, outcome: 'follows' as const })),
+            ];
+          }
+        }
 
         /* GATE 1 [F1] — report WHICH engine slots were actually persisted. The
            response used to be a bare `{ updated: 1 }`, which told the caller
@@ -2091,13 +2369,47 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
         const warning = clonedAdvisory ?? languageWarning;
         /* #6259 — a voice of the row's own cuts off what a link lent it, its engine included. */
         const castVoices = await castVoicesAfterWrite(located.bookDir);
-        return res.status(200).json({ updated: 1, written, ...(warning ? { warning } : {}), castVoices });
+        return res.status(200).json({
+          updated: 1,
+          written,
+          ...(warning ? { warning } : {}),
+          ...(confirm ? { character: nextCharacters[charIndex] } : {}),
+          ...(books ? { books } : {}),
+          castVoices,
+        });
       });
       });
-      if (assignOutcome === BOOK_GONE) return res.status(404).json({ error: `No book "${bookId}".` });
+      if (assignOutcome === BOOK_GONE) {
+        /* "All books" holds several: name the one that went, when it is not the picked one. */
+        if (planned && (await peekBook(bookId))) {
+          for (const other of planned.books) {
+            if (await peekBook(other.bookId)) continue;
+            return res.status(409).json({
+              error: `"${other.title}" is no longer in your library, so the voice was not assigned in any book. Please try again.`,
+            });
+          }
+        }
+        return res.status(404).json({ error: `No book "${bookId}".` });
+      }
       return assignOutcome;
     });
   } catch (e) {
+    /* #4948 -- a series book's cast that cannot be read is named, at the first question too.
+       A damaged file does not heal by itself, so the sentence says what to do. */
+    if (e instanceof ScanBlindError && e.bookTitle) {
+      console.error('[voice-library] series assign refused', e);
+      return res.status(409).json({
+        error: `The cast of "${e.bookTitle}" could not be read, so the voice was not assigned in any book. Re-parse that book or restore its cast from a backup, then try again.`,
+        code: 'scan_blind',
+      });
+    }
+    if (refuseIfScanBlind(e, res)) return;
+    if (e instanceof DamagedStateError) {
+      console.error('[voice-library] assign refused', e);
+      return res.status(409).json({
+        error: `The state file of the book in the folder "${e.folder}" is damaged, so the voice was not assigned. Repair or re-import that book, then try again.`,
+      });
+    }
     console.error('[voice-library] assign failed', e);
     /* #2260 FINAL ROUND (B2) — this route is TWO locks deep
        (`library-voice:<uuid>` → `withCastLock(bookDir)`), and since #2260 either

@@ -3,11 +3,11 @@
    imported). Task 14 shipped the SHELL (empty state + a placeholder row);
    this task (15) swaps the placeholder for the real `VoiceLibraryCard` grid
    and wires both Create-voice entry points (empty state + header CTA) to
-   `CreateLibraryVoiceModal`, and each card's Edit action to
-   `RedesignLibraryVoiceModal`. Assign is left as a Task-16 stub — the
-   assign-to-character picker isn't built yet. */
+   `CreateLibraryVoiceModal`, each card's Edit action to
+   `RedesignLibraryVoiceModal`, and Assign to `AssignLibraryVoiceDialog`
+   (#4948). */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useAppDispatch, useAppSelector } from '../../store';
 import {
   fetchVoiceLibrary,
@@ -18,6 +18,7 @@ import { VoiceLibraryCard } from './voice-library-card';
 import { CreateLibraryVoiceModal } from '../../modals/create-library-voice';
 import { RedesignLibraryVoiceModal } from '../../modals/redesign-library-voice';
 import { CloneVoiceWizard } from '../../modals/clone-voice-wizard';
+import { AssignLibraryVoiceDialog } from '../../modals/assign-library-voice';
 
 export function MyVoicesSection() {
   const dispatch = useAppDispatch();
@@ -25,6 +26,9 @@ export function MyVoicesSection() {
   const [createOpen, setCreateOpen] = useState(false);
   const [cloneOpen, setCloneOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<VoiceLibraryEntry | null>(null);
+
+  const [assigningEntry, setAssigningEntry] = useState<VoiceLibraryEntry | null>(null);
+  const closeAssign = useCallback(() => setAssigningEntry(null), []);
 
   useEffect(() => {
     dispatch(fetchVoiceLibrary());
@@ -85,9 +89,7 @@ export function MyVoicesSection() {
                 key={entry.voiceUuid}
                 entry={entry}
                 onEdit={(e) => setEditingEntry(e)}
-                onAssign={() => {
-                  /* Task 16: open the assign-to-character picker. */
-                }}
+                onAssign={(e) => setAssigningEntry(e)}
               />
             ))}
           </div>
@@ -98,6 +100,13 @@ export function MyVoicesSection() {
       {cloneOpen && <CloneVoiceWizard onClose={() => setCloneOpen(false)} />}
       {editingEntry && (
         <RedesignLibraryVoiceModal entry={editingEntry} onClose={() => setEditingEntry(null)} />
+      )}
+      {assigningEntry && (
+        <AssignLibraryVoiceDialog
+          key={assigningEntry.voiceUuid}
+          entry={assigningEntry}
+          onClose={closeAssign}
+        />
       )}
     </>
   );

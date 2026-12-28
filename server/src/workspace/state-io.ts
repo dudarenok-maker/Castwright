@@ -429,6 +429,18 @@ export async function writeJsonAtomic(
   }
 }
 
+/** Put a file's earlier bytes back exactly (the undo of a write), through a temp file and a rename. */
+export async function writeTextAtomic(path: string, bytes: Buffer | string): Promise<void> {
+  const tmp = `${path}.tmp-${process.pid}-${Date.now()}-${randomBytes(4).toString('hex')}`;
+  try {
+    await writeFile(tmp, bytes, { flush: true });
+    await renameWithRetry(tmp, path);
+  } catch (e) {
+    await unlink(tmp).catch(() => {});
+    throw e;
+  }
+}
+
 function removeMarker(marker: string): void {
   try {
     unlinkSync(marker);
