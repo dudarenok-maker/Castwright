@@ -21,6 +21,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { PrimaryButton } from './primitives';
+import { useAppInfo } from '../lib/use-app-info';
 import type { ModelsStatus, RuntimeProcessState } from '../lib/api';
 import type { components as ApiComponents } from '../lib/api-types';
 import { VenvRebuildDialog } from './venv-rebuild-dialog';
@@ -42,6 +43,69 @@ const POLL_INTERVAL_MS = 1_500;
 
 /* A restarted server numbers its jobs from 1 again, so the id alone is not enough. */
 const jobKey = (j: VenvBootstrapJob) => `${j.id}:${j.startedAt}`;
+
+/** No Python 3.12. Installing it is enough: Re-check then shows the set-up
+    button. The by-hand commands are for a plain folder only, because a releases/
+    install reads its runtime from another folder than the one they build. */
+function ManualSetup({ onRecheck, error }: { onRecheck?: () => void; error: string | null }) {
+  const { info } = useAppInfo();
+  return (
+    <div
+      data-testid="venv-bootstrap-manual"
+      className="rounded-2xl border border-ink/10 bg-canvas p-4 space-y-3"
+    >
+      <div>
+        <p className="text-sm font-semibold text-ink">Python 3.12 not found</p>
+        <p className="mt-1 text-xs text-ink/60">
+          The voice engine runtime requires Python 3.12. Install it from{' '}
+          <span className="font-medium text-ink">python.org</span>, then press Re-check and use the
+          set-up button. If Python is still not found, restart Castwright.
+        </p>
+      </div>
+
+      {info?.plainFolder === true && (
+        <>
+          <p className="text-xs text-ink/60">
+            Or set it up yourself: run one of these commands from the Castwright folder.
+          </p>
+
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-ink/70 uppercase tracking-wide">Windows</p>
+            <pre className="text-xs bg-ink/5 text-ink rounded-lg p-3 overflow-x-auto leading-relaxed">
+              {`node server\\tts-sidecar\\scripts\\bootstrap-venv.mjs py -3.12`}
+            </pre>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-ink/70 uppercase tracking-wide">
+              macOS / Linux
+            </p>
+            <pre className="text-xs bg-ink/5 text-ink rounded-lg p-3 overflow-x-auto leading-relaxed">
+              {`node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12`}
+            </pre>
+          </div>
+
+          <p className="text-xs text-ink/60">
+            The script finds your graphics card. To use the CPU instead, first run{' '}
+            <code className="text-xs bg-ink/5 px-1 rounded">{'$env:ACCELERATOR = "cpu"'}</code>{' '}
+            (Windows PowerShell), or put ACCELERATOR=cpu in front of the command (macOS / Linux). If
+            you have an NVIDIA card but no lspci, or on WSL, put ACCELERATOR=nvidia in front of it.
+            If server/tts-sidecar/.venv already exists, delete it first.
+          </p>
+        </>
+      )}
+
+      <button
+        type="button"
+        onClick={() => onRecheck?.()}
+        className="px-3 py-1.5 rounded-full border border-ink/20 bg-white text-xs text-ink hover:bg-ink/5"
+      >
+        Re-check
+      </button>
+      {error && <p className="text-xs text-rose-700">{error}</p>}
+    </div>
+  );
+}
 
 export function VenvBootstrap({
   status,
@@ -280,50 +344,7 @@ export function VenvBootstrap({
 
   // State 3: decision-Z — no Python found → manual instructions
   if (!status.pythonFound) {
-    return (
-      <div
-        data-testid="venv-bootstrap-manual"
-        className="rounded-2xl border border-ink/10 bg-canvas p-4 space-y-3"
-      >
-        <div>
-          <p className="text-sm font-semibold text-ink">Python 3.12 not found</p>
-          <p className="mt-1 text-xs text-ink/60">
-            The voice engine runtime requires Python 3.12. Install it from{' '}
-            <span className="font-medium text-ink">python.org</span>, then run these
-            commands from the <code className="text-xs bg-ink/5 px-1 rounded">server/tts-sidecar</code>{' '}
-            directory:
-          </p>
-          <p className="mt-1 text-xs text-ink/60">
-            Without an NVIDIA card, use requirements/cpu.txt instead of requirements/manual.txt.
-          </p>
-        </div>
-
-        <div className="space-y-2">
-          <p className="text-xs font-semibold text-ink/70 uppercase tracking-wide">Windows</p>
-          <pre className="text-xs bg-ink/5 text-ink rounded-lg p-3 overflow-x-auto leading-relaxed">
-            {`py -3.12 -m venv .venv\n.venv\\Scripts\\python -m pip install -r requirements/manual.txt`}
-          </pre>
-        </div>
-
-        <div className="space-y-2">
-          <p className="text-xs font-semibold text-ink/70 uppercase tracking-wide">
-            macOS / Linux
-          </p>
-          <pre className="text-xs bg-ink/5 text-ink rounded-lg p-3 overflow-x-auto leading-relaxed">
-            {`python3.12 -m venv .venv\n.venv/bin/python -m pip install -r requirements/manual.txt`}
-          </pre>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => onBootstrapped?.()}
-          className="px-3 py-1.5 rounded-full border border-ink/20 bg-white text-xs text-ink hover:bg-ink/5"
-        >
-          Re-check
-        </button>
-        {error && <p className="text-xs text-rose-700">{error}</p>}
-      </div>
-    );
+    return <ManualSetup onRecheck={onBootstrapped} error={error} />;
   }
 
   // State 2: Python found but no venv → one-click setup

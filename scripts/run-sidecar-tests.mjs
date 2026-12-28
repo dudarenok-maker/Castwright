@@ -41,11 +41,14 @@ export function main(argv = process.argv.slice(2), sidecarDir = SIDECAR_DIR) {
       return 1;
     }
     process.stdout.write(`\nSKIP: ${msg}\n`);
-    process.stdout.write('      Bootstrap once to enable this block in the gate:\n');
-    process.stdout.write('        cd server/tts-sidecar\n');
-    process.stdout.write('        python -m venv .venv\n');
-    process.stdout.write('        .venv/bin/python -m pip install -r requirements/manual.txt -r requirements-dev.txt\n');
-    process.stdout.write('      Without an NVIDIA card, use requirements/cpu.txt instead.\n\n');
+    const win = process.platform === 'win32';
+    const py = win ? 'py -3.12' : 'python3.12';
+    const venvPy = `server/tts-sidecar/.venv/${win ? 'Scripts/python.exe' : 'bin/python'}`;
+    process.stdout.write('      Bootstrap once to enable this block in the gate, from the Castwright folder:\n');
+    process.stdout.write(`        node server/tts-sidecar/scripts/bootstrap-venv.mjs ${py}\n`);
+    process.stdout.write(`        ${venvPy} -m pip install -r server/tts-sidecar/requirements-dev.txt\n`);
+    process.stdout.write('      For the CPU only, set ACCELERATOR=cpu for the first command.\n');
+    process.stdout.write('      NVIDIA card but no lspci, or WSL: put ACCELERATOR=nvidia in front of it.\n\n');
     return 0;
   }
 

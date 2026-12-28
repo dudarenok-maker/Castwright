@@ -165,18 +165,36 @@ const MISSING_AFTER_EXIT =
   'bootstrap-venv.mjs exited successfully but the venv is still missing — the install may have been interrupted. Retry.';
 
 /** Canonical degrade instructions for missing Python (decision Z). Phase 1
-    requires EXACTLY Python 3.12 — `node server/tts-sidecar/scripts/ensure-python312.mjs`
-    auto-installs it (winget on Windows) or prints package-manager guidance. */
-const NO_PYTHON_INSTRUCTIONS =
-  'No Python 3.12 found (the sidecar requires exactly 3.12). The quickest path is:\n' +
-  '  node server/tts-sidecar/scripts/ensure-python312.mjs\n' +
-  '  (auto-installs 3.12 via winget on Windows, or prints package-manager guidance)\n' +
-  'Or install Python 3.12 from https://www.python.org/downloads/ and bootstrap manually:\n' +
-  '  cd server/tts-sidecar\n' +
-  '  py -3.12 -m venv .venv   (Windows)  /  python3.12 -m venv .venv   (macOS/Linux)\n' +
-  '  .venv/Scripts/python -m pip install -r requirements/manual.txt   (Windows)  /  ' +
-  '.venv/bin/python -m pip install -r requirements/manual.txt   (macOS/Linux)\n' +
-  'Without an NVIDIA card, use requirements/cpu.txt instead.';
+    requires EXACTLY Python 3.12. Installing it and pressing Try again is enough:
+    the app then sets the runtime up itself. A by-hand command is named only
+    where the app reads the .venv it would build: not with SIDECAR_VENV_DIR set
+    (a releases/ install), as in venv-hint.mjs. */
+function noPythonInstructions(env: NodeJS.ProcessEnv = process.env): string {
+  const first =
+    'No Python 3.12 found (the sidecar requires exactly 3.12).\n' +
+    'Install Python 3.12 from https://www.python.org/downloads/, then press Try again\n' +
+    '(Rebuild the runtime, if that is the button shown). If Python is still not found,\n' +
+    'restart Castwright.\n';
+  if (env.SIDECAR_VENV_DIR) {
+    return (
+      first +
+      'This install keeps its voice-engine runtime at SIDECAR_VENV_DIR, so do not set it\n' +
+      'up by hand. Set it up in the app: Admin, then Open Model Manager, then\n' +
+      'Set up the voice engine runtime (Rebuild the runtime, if that is the button shown).'
+    );
+  }
+  return (
+    first +
+    'To install Python from a terminal (winget on Windows, else it prints how):\n' +
+    '  node server/tts-sidecar/scripts/ensure-python312.mjs\n' +
+    'To run the setup by hand instead, from the Castwright folder:\n' +
+    '  node server/tts-sidecar/scripts/bootstrap-venv.mjs py -3.12   (Windows)\n' +
+    '  node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12   (macOS/Linux)\n' +
+    'NVIDIA card but no lspci, or WSL: put ACCELERATOR=nvidia in front of the command.\n' +
+    'To use the CPU, set the environment variable ACCELERATOR to cpu first.\n' +
+    'If server/tts-sidecar/.venv already exists, delete it first.'
+  );
+}
 
 export class VenvBootstrap {
   private jobs = new Map<string, VenvBootstrapJob>();
@@ -346,7 +364,7 @@ export class VenvBootstrap {
     /* Python not found? Immediate degrade — no spawn. */
     const python = this.findPythonFn();
     if (python === null) {
-      this.transition(job, 'error', { error: NO_PYTHON_INSTRUCTIONS });
+      this.transition(job, 'error', { error: noPythonInstructions() });
       return;
     }
 
@@ -377,7 +395,7 @@ export class VenvBootstrap {
     /* Before anything stops: never remove a runtime that cannot be rebuilt. */
     const python = this.findPythonFn();
     if (python === null) {
-      this.transition(job, 'error', { error: NO_PYTHON_INSTRUCTIONS });
+      this.transition(job, 'error', { error: noPythonInstructions() });
       return;
     }
     /* The same for a driver the new runtime would refuse (#6319). */
@@ -433,7 +451,7 @@ export class VenvBootstrap {
     const python = this.findPythonFn();
     if (python === null) {
       this.updateFailed = true;
-      this.transition(job, 'error', { error: NO_PYTHON_INSTRUCTIONS });
+      this.transition(job, 'error', { error: noPythonInstructions() });
       return;
     }
     this.transition(job, 'bootstrapping', { step: 'Updating the voice engine runtime…' });

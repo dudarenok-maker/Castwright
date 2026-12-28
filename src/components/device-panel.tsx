@@ -103,7 +103,8 @@ export function DevicePanel() {
       )}
       {!devices && hw && !hw.appleSilicon && hw.platform === 'darwin' && (
         <p className="mt-2 text-xs text-ink/60">
-          Intel Macs run on the CPU — slower than an 8&nbsp;GB GPU or Apple Silicon, but it works.
+          Intel Macs are not supported: PyTorch has no Intel Mac build of the version the voice
+          engine needs.
         </p>
       )}
       {!devices && hw && (hw.platform === 'win32' || hw.platform === 'linux') && (
