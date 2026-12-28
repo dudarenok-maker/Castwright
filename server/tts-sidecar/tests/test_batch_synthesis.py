@@ -2763,13 +2763,36 @@ def test_route_batch_1_7b_absent_pt_names_the_voice(qwen_batch_runtime, monkeypa
     _assert_load_failed(_post_batch(["ghost"], "1.7b"), "ghost")
 
 
-def test_route_batch_corrupt_1_7b_pt_names_the_base_voice(qwen_batch_runtime, monkeypatch) -> None:
+def _fake_base17_that_can_derive(engine, monkeypatch) -> None:
+    fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
+    # The derive decodes the base's ref_code, a scalar marker in this fake.
+    fake17.model.speech_tokenizer.decode = lambda _codes: ([np.zeros(1)], 24000)
+    monkeypatch.setattr(engine, "_base17", fake17)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+
+
+def test_route_batch_corrupt_1_7b_pt_is_rebuilt_from_the_base(
+    qwen_batch_runtime, monkeypatch
+) -> None:
+    """`<voice>__1.7b.pt` is a cache: a corrupt one is re-derived, as an absent one is."""
     engine = qwen_batch_runtime["engine"]
     _design(engine, "a")
     derived, _ = engine._voice_paths("a__1.7b")
     Path(derived).write_bytes(b"corrupt")
-    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    _fake_base17_that_can_derive(engine, monkeypatch)
     _break_load(engine, monkeypatch, "a__1.7b", RuntimeError("PytorchStreamReader failed"))
+    assert _post_batch(["a"], "1.7b").status_code == 200
+    assert Path(derived).read_bytes() != b"corrupt"
+
+
+def test_route_batch_corrupt_base_pt_on_1_7b_names_the_voice(
+    qwen_batch_runtime, monkeypatch
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    monkeypatch.setattr(engine, "_base17", _BatchFakeQwen("qwen3-1.7b-fake"))
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    _break_load(engine, monkeypatch, "a", RuntimeError("PytorchStreamReader failed"))
     _assert_load_failed(_post_batch(["a"], "1.7b"), "a")
 
 
@@ -2785,6 +2808,20 @@ def test_route_batch_load_resource_error_is_not_a_voice_failure(
     resp = _post_batch(["a"])
     assert resp.status_code == 500
     assert resp.json() == {"detail": "Internal error."}
+
+
+def test_route_batch_1_7b_cache_resource_error_is_not_rebuilt(
+    qwen_batch_runtime, monkeypatch
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    derived, _ = engine._voice_paths("a__1.7b")
+    Path(derived).write_bytes(b"locked")
+    # With a working 1.7B model, so a wrongly taken re-derive would answer 200.
+    _fake_base17_that_can_derive(engine, monkeypatch)
+    _break_load(engine, monkeypatch, "a__1.7b", PermissionError("file is locked"))
+    assert _post_batch(["a"], "1.7b").status_code == 500
+    assert Path(derived).read_bytes() == b"locked"
 
 
 def test_route_batch_load_cuda_error_still_poisons(qwen_batch_runtime, monkeypatch) -> None:

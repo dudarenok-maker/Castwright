@@ -7437,12 +7437,19 @@ class VoiceLoadFailedError(RuntimeError):
         self.voice = voice
 
 
+def _is_environment_failure(exc: Exception) -> bool:
+    """True for a failed file read that is not a property of the file: host
+    memory, a locked or unreadable disk, and a poisoned CUDA context."""
+    if isinstance(exc, (MemoryError, OSError)):
+        return True
+    return bool(_CUDA_POISON_RE.search(f"{exc}"))  # exc-text-safe: exception text used only for CUDA poison classification, never reaches response
+
+
 def _raise_voice_load_failed(voice: str, exc: Exception) -> NoReturn:
     """Call from the `except` around a per-voice file read. Raises
-    `VoiceLoadFailedError(voice)`, except for failures that are not a property
-    of the voice, which are re-raised as they are: host memory, a locked or
-    unreadable disk, and a poisoned CUDA context (the routes must still see it)."""
-    if isinstance(exc, (MemoryError, OSError)) or _CUDA_POISON_RE.search(f"{exc}"):  # exc-text-safe: exception text used only for CUDA poison classification, never reaches response
+    `VoiceLoadFailedError(voice)`, except for an environment failure, which is
+    re-raised as it is (the routes must still see a poisoned context)."""
+    if _is_environment_failure(exc):
         raise exc
     log.warning("voice '%s' could not be loaded", voice, exc_info=exc)
     raise VoiceLoadFailedError(voice) from exc
@@ -9616,8 +9623,15 @@ class QwenEngine(Engine):
                 # surfacing a benign race as a synth failure.
                 pass
             except Exception as e:
-                # #6423 — name the base voice id, not the `__1.7b` cache key.
-                _raise_voice_load_failed(voice, e)
+                # #6423 — a corrupt derived file is a bad cache, not a bad
+                # voice: re-derive it from the base .pt, as if it were absent.
+                if _is_environment_failure(e):
+                    raise
+                log.warning(
+                    "1.7B prompt for voice '%s' could not be loaded; re-deriving.",
+                    voice,
+                    exc_info=e,
+                )
             else:
                 if (
                     isinstance(saved, dict)
