@@ -625,6 +625,31 @@ describe("a drawer Save naming a My voices entry, beside a book on another My vo
     expect(['L1', 'L2']).not.toContain(uuid);
     expect(readRow('Book Two').voiceUuid).toBe(uuid);
   });
+
+  it('"All books", then a new design in another book, reaches every book', async () => {
+    const titles = ['Book One', 'Book Two', 'Book Three'];
+    [one, two, three].forEach((id, i) => writeBook(titles[i], i + 1, id, wren({ voiceUuid: 'u_old' })));
+    const library = await assignPlain([['L1', one]]);
+    const send = (confirm: Record<string, unknown>) =>
+      request(library)
+        .post('/api/voice-library/L1/assign')
+        .send({ bookId: one, characterId: 'wren', modelKey: QWEN_KEY, confirm });
+    const asked = await send({});
+    expect(asked.status).toBe(409);
+    const assigned = await send({ replace: true, series: 'all', seriesDigest: asked.body.seriesDigest });
+    expect(assigned.status).toBe(200);
+    for (const t of titles) expect(readRow(t).overrideTtsVoices.qwen.libraryUuid).toBe('L1');
+
+    designed(await design(two));
+    const key = await keyOf(readRow('Book Two'));
+    expect(key).not.toBe('qwen-L1');
+    for (const t of titles) {
+      expect(await keyOf(readRow(t))).toBe(key);
+      expect(readRow(t).overrideTtsVoices.qwen).toEqual({ name: key });
+    }
+    expect(existsSync(join(qwenDir(), `${key}.pt`))).toBe(true);
+    expect(readFileSync(ptPath('L1'), 'utf8')).toBe('PT-L1');
+  });
 });
 
 /* #4948 -- a write that reaches one book has nothing to learn from the others. */
