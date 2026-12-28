@@ -1,5 +1,5 @@
 /* Resumable analysis cache. Each successful stage / chapter is written to
-   server/handoff/cache/{manuscriptId}.json so a mid-analysis failure (rate
+   <library>/.analysis-cache/{manuscriptId}.json so a mid-analysis failure (rate
    limit, network blip, the user picking a different model and hitting retry)
    doesn't lose work. The route loads the cache on entry and short-circuits
    anything already complete. Cache is keyed by manuscriptId only — switching
@@ -7,8 +7,7 @@
    progress from model A and finish on model B. */
 
 import { rm } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import type { CharacterOutput, SentenceOutput, Stage1Output } from '../handoff/schemas.js';
 import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
 import type { LedgerEntry, MatchDecision, MatchPlan, RunAddedLedger } from './reanalysis-types.js';
@@ -17,6 +16,7 @@ import { writeJsonAtomicOrdered } from '../workspace/ordered-write.js';
 import { currentRunEpochFence, staleRunWriteDropped } from './analysis-run-epoch.js';
 import { jitteredDelayMs } from '../workspace/atomic-rename.js';
 import { safeSegment, assertContained, sanitizeIdSegment } from '../util/safe-path.js';
+import { analysisCacheDir } from '../workspace/paths.js';
 
 /* fs-25 — absorb any legacy inline audio-tag in a freshly-analysed sentence
    into the structured `emotion` field and strip the bracket from the stored
@@ -58,9 +58,6 @@ function seedEmotionsFromTags(chapters: Record<number, SentenceOutput[]>): Recor
   }
   return out;
 }
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const CACHE_DIR = resolve(__dirname, '..', '..', 'handoff', 'cache');
 
 /** fs-19 — one classified per-chapter analysis failure (message = the
     jargon-free userMessage at classification time). */
@@ -273,14 +270,18 @@ export function reachedConfirm(
   return state?.castConfirmed === true || cache.confirmReached === true;
 }
 
-export function cachePath(manuscriptId: string): string {
-  const p = join(CACHE_DIR, `${sanitizeIdSegment(safeSegment(manuscriptId))}.json`);
-  assertContained(CACHE_DIR, p);
+/** `dir` is for a script that reads a library other than the server's own. */
+export function cachePath(manuscriptId: string, dir: string = analysisCacheDir()): string {
+  const p = join(dir, `${sanitizeIdSegment(safeSegment(manuscriptId))}.json`);
+  assertContained(dir, p);
   return p;
 }
 
-export async function loadAnalysisCache(manuscriptId: string): Promise<AnalysisCache> {
-  return coerceLoadedCache(await readJson<AnalysisCache>(cachePath(manuscriptId)), manuscriptId);
+export async function loadAnalysisCache(manuscriptId: string, dir?: string): Promise<AnalysisCache> {
+  return coerceLoadedCache(
+    await readJson<AnalysisCache>(cachePath(manuscriptId, dir)),
+    manuscriptId,
+  );
 }
 
 function coerceLoadedCache(cache: AnalysisCache | null, manuscriptId: string): AnalysisCache {

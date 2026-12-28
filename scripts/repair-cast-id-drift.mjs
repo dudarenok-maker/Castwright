@@ -5,7 +5,7 @@
  * Offline repair pass for the id-drift damage already on disk (spec §4.7,
  * docs/superpowers/specs/2026-08-01-cast-character-identity-design.md).
  * `characterId` is LLM free text used as the join key between `cast.json`,
- * the analysis cache (`server/handoff/cache/{manuscriptId}.json`) and each
+ * the analysis cache (`<workspace>/.analysis-cache/{manuscriptId}.json`) and each
  * chapter's frozen `<slug>.segments.json`. When the analyzer re-slugs a
  * character (or `cast-create.ts` mints a different-separator id), the join
  * breaks and old renders end up orphaned relative to the live cast — some
@@ -192,12 +192,10 @@
  *                        #2108: `--apply` still refuses a zero-book scan (see
  *                        `shouldRefuseApplyForEmptyScan`) rather than reading it as a
  *                        clean, fully-examined workspace.
- *   CACHE_DIR            analysis-cache root — default `<repo>/server/handoff/cache`.
- *                        IMPORTANT: that directory is git-ignored and
- *                        per-checkout (`.gitignore:94`), so a worktree's own
- *                        copy holds only whatever ran analysis THERE. Point
- *                        this at the checkout that actually ran the book's
- *                        analysis (commonly the primary checkout) when
+ *   CACHE_DIR            analysis-cache root — default `<workspace>/.analysis-cache`
+ *                        (#6599; the server copies an older install's
+ *                        `server/handoff/cache` there when it starts). Set it
+ *                        to read a cache kept somewhere else, e.g. when
  *                        repairing from a worktree, or cache-orphan
  *                        detection silently sees nothing FOR THAT BOOK — and,
  *                        worse, the cross-source ambiguity veto (guard 2
@@ -291,7 +289,7 @@
  * Usage:
  *   node scripts/repair-cast-id-drift.mjs                       # dry run
  *   node scripts/repair-cast-id-drift.mjs --apply                # write
- *   CACHE_DIR="C:/Claude/Projects/Audiobook-Generator/server/handoff/cache" \
+ *   CACHE_DIR="C:/path/to/old-install/server/handoff/cache" \
  *     node scripts/repair-cast-id-drift.mjs
  *
  * Tests: `npm run test:hooks` (node:test over scripts/tests/*.test.mjs) —
@@ -306,7 +304,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
-import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
+import { analysisCacheDirIn, resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1204,8 +1202,8 @@ export function planBookRepairs(input, deps) {
       // --- round-2 review, Important 1: fail-closed cache-availability
       // gate. Guard 2 (the cross-source ambiguity veto, above) can only see
       // an id as ambiguous through `cacheNameIndex` — if this book's
-      // analysis-cache file was never found (missing `CACHE_DIR`, a fresh
-      // worktree with no cache of its own), `cacheNameIndex` is silently
+      // analysis-cache file was never found (a wrong `CACHE_DIR`, a library
+      // the server has not copied it into yet), `cacheNameIndex` is silently
       // EMPTY, not "confirmed unambiguous". That is exactly the gap that
       // would have re-opened the bak-unambiguous x cache-ambiguous cell the
       // Critical fix closed — so a match is never auto-recorded for a book
@@ -1266,7 +1264,7 @@ export function planBookRepairs(input, deps) {
           chapters: orphan.chapters,
           reason: `name/id-matched "${matchedId}" (${evidence}) but this book's analysis-cache file was not ` +
             `found — the cross-source ambiguity veto (guard 2) cannot rule out cache ambiguity without it, so ` +
-            `auto-record is withheld until CACHE_DIR points at the checkout that ran this book's analysis`,
+            `auto-record is withheld until CACHE_DIR points at the folder holding this book's analysis cache`,
           candidates: rankSnapshotCandidates(orphan.snapshots[0], liveCast, reservedIds),
         });
         continue;
@@ -1527,7 +1525,7 @@ function resolveWorkspaceDir() {
 function resolveCacheDir() {
   return process.env.CACHE_DIR
     ? path.resolve(process.env.CACHE_DIR)
-    : path.join(REPO_ROOT, 'server', 'handoff', 'cache');
+    : analysisCacheDirIn(resolveWorkspaceDir());
 }
 
 const readJsonSync = (p) => {
@@ -2512,7 +2510,7 @@ async function main() {
   console.log(`mode: ${apply ? 'APPLY (writing cast-id-history.json)' : 'DRY RUN (no writes)'}`);
   console.log(`workspace: ${workspaceDir}`);
   console.log(`cache dir: ${cacheDir}`);
-  console.log(`  (git-ignored + per-checkout — override with CACHE_DIR if this book's analysis ran elsewhere)`);
+  console.log(`  (override with CACHE_DIR if this book's analysis cache is kept elsewhere)`);
 
   if (apply) {
     // #2090: probes the WHOLE auto-rebind range (the configured port plus
@@ -2785,7 +2783,7 @@ async function main() {
         `  (! ${desc} for this book — ${path.join(cacheDir, `${book.state.manuscriptId ?? '<no manuscriptId>'}.json`)}` +
           `${suffix}. ` +
           `The cross-source ambiguity veto cannot see cache evidence for this book, so auto-record is withheld ` +
-          `for every matched id below until CACHE_DIR points at the checkout that ran this book's analysis.)`,
+          `for every matched id below until CACHE_DIR points at the folder holding this book's analysis cache.)`,
       );
     }
     if (plan.autoRecord.length) {
@@ -2947,7 +2945,7 @@ async function main() {
         `${cacheDir}) and any cast.json.bak.* for the book — unusable evidence on either side makes every ` +
         `matched id in that book look unambiguous whether or not it actually is, silently re-opening the exact ` +
         `bak-unambiguous x cache-ambiguous cell the reserved-source/ambiguity-veto fix exists to close. Point ` +
-        `CACHE_DIR at the checkout that actually ran these books' analysis, and/or fix each book's unreadable ` +
+        `CACHE_DIR at the folder holding these books' analysis caches, and/or fix each book's unreadable ` +
         `cast.json.bak.* (see the module doc comment), and re-run — the dry run above must report both withheld ` +
         `counts as 0 before --apply is safe. (A nonzero "books missing ... evidence" count alone does NOT block ` +
         `--apply — only a book with a real withheld candidate does.)`,

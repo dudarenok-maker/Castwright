@@ -72,6 +72,11 @@ describe('scripts/lib/resolve-workspace.mjs matches paths.ts (#2347)', () => {
     });
   });
 
+  it('agrees on where the analysis cache lives in that workspace (#6599)', async () => {
+    const paths = await import('./paths.js');
+    expect(scriptResolver.analysisCacheDirIn(paths.WORKSPACE_ROOT)).toBe(paths.analysisCacheDir());
+  });
+
   it('agrees that a container ignores the saved folder (#433)', async () => {
     const settingsPath = join(dir, 'user-settings.json');
     writeFileSync(settingsPath, JSON.stringify({ workspaceDirOverride: join(dir, 'saved-lib') }));

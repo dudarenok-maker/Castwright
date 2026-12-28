@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { resolveBookLanguage, loadMeasurementInputs, resolveAttributionState } from './attribution-health-io.js';
 import { putManuscript, removeManuscript, type ManuscriptRecord } from './manuscripts.js';
 import { saveAnalysisCache, clearAnalysisCache } from './analysis-cache.js';
@@ -180,7 +180,7 @@ describe('loadMeasurementInputs', () => {
     // A malformed cache: chapters keyed by index-object rather than an array.
     const { cachePath } = await import('./analysis-cache.js');
     const fs = await import('node:fs/promises');
-    await fs.mkdir(join(bookDir, '..'), { recursive: true }).catch(() => {});
+    await fs.mkdir(dirname(cachePath(manuscriptId)), { recursive: true });
     await fs.writeFile(cachePath(manuscriptId), JSON.stringify({ chapters: { 1: { bad: 'shape' } } }), 'utf8');
     manuscriptIdsToClean.push(manuscriptId);
 

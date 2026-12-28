@@ -1366,3 +1366,21 @@ describe('bootStartSidecarAfterCoquiExtras and the Whisper graphics card library
     await vi.waitFor(() => expect(startLibrary).toHaveBeenCalledTimes(1));
   });
 });
+
+describe('main() picks up the analysis cache first (#6599)', () => {
+  /* main() cannot run here (it binds a port), so pin the order in its source. */
+  const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+
+  it.each([
+    'runUpgradeCoordinator({',
+    'bootRepairDuplicateBookIds();',
+    'fsckAllBooks()',
+    'replayAllRestructureEditsJournals()',
+    'listenWithAutoRebind(server',
+  ])('awaits the pick-up before %s', (later) => {
+    const main = source.slice(source.indexOf('async function main()'));
+    const pickup = main.indexOf('await pickUpAnalysisCache(repoRoot);');
+    expect(pickup, 'main() must await pickUpAnalysisCache(repoRoot)').toBeGreaterThan(-1);
+    expect(main.indexOf(later)).toBeGreaterThan(pickup);
+  });
+});
