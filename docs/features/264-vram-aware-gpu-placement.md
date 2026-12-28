@@ -470,13 +470,13 @@ path.
 
 ### Mechanism B — sidecar, demand-driven, reactive
 
-`_idle_evict_steps` (`server/tts-sidecar/main.py:4989-5064`) is a
+`_idle_evict_steps` (`server/tts-sidecar/main.py`) is a
 **five-step, cross-engine ladder** — `spk`, `asr`, `qwen.design`,
 `qwen.base17`, `coqui` — run by `PlacementController` on the admission path
 when an op is VRAM-starved, and also for a non-Kokoro model load that would cross the soft
 recycle threshold (#6417; the load still goes ahead if evicting is not enough).
-Coqui is *one step of it* (`:5063`), calling
-`CoquiEngine.maybe_free_idle` (`:2273`). This is **not** a Coqui-specific
+Coqui is *one step of it*, calling
+`CoquiEngine.maybe_free_idle`. This is **not** a Coqui-specific
 idle evict: it is one entry in a generic ladder that every engine has a step
 in.
 
@@ -499,7 +499,7 @@ Two things distinguish the Coqui step from the others:
    analyzer/endpoint levers compare against that card's raw free memory.
    The same protection now covers a mint (protected like the plain synth: the resident 1.7B-Base weights are credited in its own fit check only, and the ledger books the FULL `qwen.1.7b.mint` peak, so a second admission nested inside it is refused as on `main`), a design with VoiceDesign resident (`qwen.design` protected, the same full-peak booking and fit-only credit; weights measured at load, fallback 3400 MB, plus the resident 0.6B audition base `design_voice` always leaves loaded, fallback 1200 MB; a mint now gets the same 0.6B credit on top of its 1.7B-Base credit, or alone when only the 0.6B is resident, protect None, and a design with VoiceDesign cold likewise credits a resident 0.6B alone, #4237), GPU ASR and GPU SPK (protected, restricted to the resident card, booking `asr.warm` / `spk.warm`) (#4102). #4237 note: a mint's own fit check also credits the resident 0.6B audition base (measured at load, fallback 1200 MB), fit-only like the #4208 design credit; the ledger still books the full `qwen.1.7b.mint` peak. A full booking also covers a reload, so the idle watchdog is not blocked: if it frees the base between a mint's admission and its claim, the cold reload still fits inside the booking. Node's capacity lever is told a mint is a mint (`purpose: 'mint'`: keep the 1.7B tier, free only the 0.6B), so its retry never posts `/unload {model:'1.7b'}`. **Known limitation of the design credit (pass 3, G):** a warm design is admitted when the usage outside the sidecar's own models (CUDA context plus anything else) is at most about 1235 MB, where `main`'s cold path (the ladder evicts VoiceDesign, the lever frees the 0.6B) fits up to about 1635 MB. In that ~400 MB band (VoiceDesign's reserved-over-measured gap plus the 0.6B's own) the warm design is refused, Node's design lever declines (it sees VoiceDesign resident), and the design waits for the idle watchdog (~120-150 s) where `main` reloads in seconds. With `QWEN_DESIGN_IDLE_TTL` above about 258 s the retry budget runs out and it fails with `NoCapacityError`. Closing the band needs evicting and reloading VoiceDesign, which the owner ruled out.
 2. **Real idle TTL.** It is the only step that uses a non-zero idle TTL —
-   `_coqui_idle_ttl()` (`:8288`, 30 s default, env `COQUI_IDLE_TTL`,
+   `_coqui_idle_ttl()` (30 s default, env `COQUI_IDLE_TTL`,
    registry key `sidecar.coquiIdleTtl` at `server/src/config/registry.ts:848`)
    — rather than the `0.0` the transient models (SPK, ASR, Qwen design,
    Qwen base17) take. Coqui deliberately has **no** background watchdog,
@@ -585,8 +585,8 @@ outside the current book's render.
      the render-prep site must retain its local fail-soft wrapper to prevent
      chapter aborts on transient sidecar errors.
 
-2. **Mechanism B's lock-guarded idle check.** `maybe_free_idle`
-   (`server/tts-sidecar/main.py:2273`) re-validates the idle condition under
+2. **Mechanism B's lock-guarded idle check.** `CoquiEngine.maybe_free_idle`
+   (`server/tts-sidecar/main.py`) re-validates the idle condition under
    `_synth_lock` and skips while a synth is in flight, so admission can
    never free the model out from under an active forward. Any change to
    `maybe_free_idle` must preserve this re-validation-under-lock.
@@ -595,8 +595,7 @@ outside the current book's render.
    called while already holding `_synth_lock` (it is a non-reentrant
    `threading.Lock`); by contrast, the public `unload()` method MUST NOT be
    called while holding the lock — it acquires the lock itself. Internal
-   callers that need the same teardown (e.g., `maybe_free_idle` at
-   `server/tts-sidecar/main.py:2273`) acquire the lock, call
+   callers that need the same teardown (e.g., `CoquiEngine.maybe_free_idle`) acquire the lock, call
    `_drop_model_locked()` inside it, then release the lock and call
    `_reclaim_after_drop()` afterwards. This sequence is critical: releasing
    the lock BEFORE reclaim is necessary for throughput — holding `_synth_lock`
@@ -606,14 +605,14 @@ outside the current book's render.
    whose safety depends on the lock is guaranteed by ACQUIRING it, not
    releasing it — `_synth_lock` waits for any in-flight forward to finish and
    release its own reference before `_drop_model_locked()` runs). See
-   `_reclaim_after_drop()`'s docstring at `server/tts-sidecar/main.py:2127-2134`
+   `CoquiEngine._reclaim_after_drop()`'s docstring
    for the full rationale.
    Any future internal caller must follow the same acquire-drop-release-reclaim
    sequence; any future code that nulls or reassigns a model field must mirror
    `_drop_model_locked()`'s full teardown (including the device restoration
    that `_drop_model_locked()` already handles) to avoid the double-allocation
-   race documented in `unload()`'s own docstring
-   (`server/tts-sidecar/main.py:2040-2049`).
+   race documented in `CoquiEngine.unload()`'s own
+   docstring.
 
 ## Ship notes
 
