@@ -39,7 +39,17 @@ present, Coqui gets the same idle/loading/ready pill as any other engine (see
 [The Model Control Pill](The-Model-Control-Pill)). Coqui also renders Chinese
 (`zh-cn`) and Japanese, so it's a valid engine for a CJK cast rather than just
 English and European voices — its installer pulls the extra CJK text frontends
-those languages need. Below, Coqui's row once installed: **Installed** badge,
+those languages need.
+
+Coqui runs on the processor when the computer has no graphics card it can use,
+or when `COQUI_DEVICE=cpu` is set in `server/.env` (this works on a Mac too).
+It is slow there: on one Windows laptop the first line, 7 seconds of audio, took
+58 seconds, about 18 of them loading the model. A graphics card that is only
+full does not move Coqui to the processor; the app reports that there isn't
+room. On an Apple Silicon Mac Coqui uses the Mac's own graphics by default.
+Coqui has not been tested on a Mac.
+
+Below, Coqui's row once installed: **Installed** badge,
 **Load model** pill, and an **Update** toggle for reinstalling the package.
 
 <picture>

@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **Coqui now works on a computer without a graphics card Castwright can use.** It runs on the processor, so it is slow, and the Coqui card in the Model Manager says so. On a Mac, a voice model that is already loaded is no longer asked for room a second time. We have not tried either change on a Mac. (#6605)
 - **A half-analysed book now carries on after an update.** Analysis progress is now kept in your library folder, and an in-app update brings your current progress with it. (#6599)
 - **When a voice model needs room on your graphics card, Castwright now frees Kokoro if it is sitting idle.** (#6417)
 - **A Qwen chapter now checks there is room on the graphics card, and frees idle voice models, before it loads Qwen.** (#6417)
@@ -79,6 +80,7 @@
 - **One damaged book in your library no longer stops you from re-voicing a series,** and Castwright tells you when it can't read a book of that series, or when a change fails. (#6601)
 - **Links on the release notes page are now links you can tap.** They showed as brackets and a long address, which could make the page wider than a phone screen. The What's new banner shows just the link's words. (#6660)
 - **Keeping a voice preview no longer pauses for several seconds when its optional files are missing.** (#6656)
+- **In German books, more lines are read by the right voice.** This helps when the text has one paragraph per line, or lines broken in mid-sentence. Analyse a book again to get this. (#6682)
 
 # Castwright 1.18.0
 
