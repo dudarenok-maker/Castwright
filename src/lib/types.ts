@@ -268,6 +268,9 @@ export interface AppInfo {
   /* ops-2 — true when the server runs in a container, where the in-app updater
      is off. Optional: absent on an older server. */
   container?: boolean;
+  /* #6595 — true on an install with no releases/ layout, where the in-app
+     updater is off too. Optional: absent on an older server. */
+  plainFolder?: boolean;
   /* fs-43 — host hardware for the "Will it run on my machine?" panel
      (server-sourced; optional, absent on an older server). */
   hardware?: {

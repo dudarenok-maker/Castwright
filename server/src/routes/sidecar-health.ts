@@ -23,7 +23,11 @@ import {
 import { detectCoquiInstallStateOnDisk, coquiWeightsPresent } from '../tts/coqui-install-detect.js';
 import { setLastKnownCoquiVersion } from '../tts/coqui-version-state.js';
 import { asrEnabled } from '../tts/segment-asr-qa.js';
-import { getActiveSupervisor, SidecarHoldRefusedError } from '../tts/sidecar-supervisor.js';
+import {
+  getActiveSupervisor,
+  isTtsGivenUp,
+  SidecarHoldRefusedError,
+} from '../tts/sidecar-supervisor.js';
 import { getCoquiExtrasNotice } from '../tts/coqui-extras-autoinstall.js';
 import { getWhisperGpuNotice } from '../tts/whisper-gpu-notice.js';
 import { setLastKnownVram } from '../gpu/vram-state.js';
@@ -620,6 +624,12 @@ sidecarHealthRouter.get('/health', async (_req: Request, res: Response) => {
      to unreachable replies too: the install runs BEFORE the sidecar is up. */
   const coquiExtras = getCoquiExtrasNotice();
   const health = await probeSidecarHealth();
+  /* #6426 — tell the UI the supervisor has stopped trying, so it can say so before a render is
+     started. Only while unreachable: a sidecar that answers is usable whatever the supervisor says.
+     `ttsTripped` marks a code-43 trip, which POST /restart refuses, so the UI offers no button. */
+  const supervisor = getActiveSupervisor();
+  const ttsDown = health.status === 'unreachable' && isTtsGivenUp(supervisor);
+  const ttsTripped = ttsDown && !!supervisor?.tripEvent();
   /* #6319 — where Whisper's graphics card library stands. Not part of the probe
      either: it is this server's own state, known without the voice engine. */
   const whisperGpu = await getWhisperGpuNotice(health);
@@ -627,6 +637,8 @@ sidecarHealthRouter.get('/health', async (_req: Request, res: Response) => {
     ...health,
     ...(coquiExtras ? { coquiExtras } : {}),
     ...(whisperGpu ? { whisperGpu } : {}),
+    ...(ttsDown ? { ttsDown } : {}),
+    ...(ttsTripped ? { ttsTripped } : {}),
   });
 });
 

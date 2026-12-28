@@ -52,7 +52,7 @@ After editing `server/.env`, click **Try again** in the app — it resumes from 
 
 ### "No matching distribution found for torch==2.14.1+cu132"
 
-**When updating from v1.16 or older:** an NVIDIA machine cannot go straight to 1.19.0. The update stops before it changes a voice engine package, and your old version keeps running. Pinokio users don't need these steps: just press **Update**.
+**When updating from v1.16 or older:** an NVIDIA machine cannot go straight to 1.19.0. The update stops before it changes a voice engine package, and your old version keeps running. Pinokio users don't need these steps: just press **Update**. On a plain folder (there is a `server` folder right inside it), follow [Updating a plain folder](Installing-Castwright#updating-a-plain-folder) instead.
 
 - **On Windows:** follow [From 1.16 on Windows with an NVIDIA card](Installing-Castwright#from-116-on-windows-with-an-nvidia-card) on the install page.
 - **On Linux:** update to v1.18.0 first, using the `castwright-v1.18.0.zip` file from its [GitHub release](https://github.com/dudarenok-maker/Castwright/releases/tag/v1.18.0), then update to 1.19.0.
@@ -61,11 +61,15 @@ After editing `server/.env`, click **Try again** in the app — it resumes from 
 
 ### Updating from v1.16 on Windows: "nvidia-cuda.txt exited 1" or "onnxruntime-gpu>=1.26,<1.27 exited 1"
 
-The app shows `nvidia-cuda.txt exited 1` when the voice engine was on. The server log then has `[WinError 5] Access is denied`, naming `onnxruntime_providers_shared.dll`. Version 1.16's updater can't replace the voice engine's packages on Windows with an NVIDIA card. Follow [From 1.16 on Windows with an NVIDIA card](Installing-Castwright#from-116-on-windows-with-an-nvidia-card) on the install page. It works after a failed update too. Pinokio users don't need this: just press **Update**.
+The app shows `nvidia-cuda.txt exited 1` when the voice engine was on. The server log then has `[WinError 5] Access is denied`, naming `onnxruntime_providers_shared.dll`. Version 1.16's updater can't replace the voice engine's packages on Windows with an NVIDIA card. Follow [From 1.16 on Windows with an NVIDIA card](Installing-Castwright#from-116-on-windows-with-an-nvidia-card) on the install page. It works after a failed update too. You also see these errors if you try to go straight from 1.16 to 1.19.0. Pinokio users don't need this: just press **Update**. On a plain folder (there is a `server` folder right inside it), follow [Updating a plain folder](Installing-Castwright#updating-a-plain-folder) instead.
+
+### "The installed Python environment is incompatible with this release. A fresh reinstall is required"
+
+You can see this when you update inside the app on a plain folder (there is a `server` folder right inside it), on version 1.18 or older. The failed update can leave an empty `releases` folder behind; you still have a plain folder. The in-app update can't work there. Your old version and your books are unchanged. Follow [Updating a plain folder](Installing-Castwright#updating-a-plain-folder).
 
 ### Going back to v1.18 by hand
 
-On the 1.19.0 voice engine runtime, v1.18 still runs Kokoro and Qwen, but not Coqui, and its installers put CUDA 12 packages into the runtime, after which PyTorch no longer loads. After you switch back, delete the voice engine's `venv` folder and run setup again. In a release install that folder is `venv` in the install folder; in a source checkout it is `server/tts-sidecar/.venv`. Your books and voices are kept.
+On the 1.19.0 voice engine runtime, v1.18 still runs Kokoro and Qwen, but not Coqui, and its installers put CUDA 12 packages into the runtime, after which PyTorch no longer loads. After you switch back, delete the voice engine's `venv` folder and run setup again. In a release install that folder is `venv` in the install folder; in a plain folder or a source checkout it is `server/tts-sidecar/.venv`. Your books and voices are kept.
 
 ### Pinokio: the update refused your driver
 
@@ -73,7 +77,7 @@ Pinokio has already fetched the new app when the driver check refuses, and the v
 
 ### An update stopped and the voice engine does not start
 
-Free some disk space, then update again. As a last resort, delete the `venv` folder (see "Going back to v1.18 by hand" for where it is) and run setup.
+Free some disk space, then update again (on a plain folder, follow [Updating a plain folder](Installing-Castwright#updating-a-plain-folder)). As a last resort, delete the `venv` folder (see "Going back to v1.18 by hand" for where it is) and run setup.
 
 ### Whisper runs on the CPU
 
@@ -396,7 +400,13 @@ As of v1.13.0, a production start (`npm run start:prod` / native installer / Pin
 
 ### Where are my books and audio on disk?
 
-On your machine, in the open — nothing is hidden in a database. Each book lives in its own folder under the workspace directory (the castwright-workspace folder next to the install, by default): the manuscript, the cast (cast.json), per-chapter audio, and exports. Deleting a book folder removes that book; back up the workspace folder and you've backed up your whole library.
+On your machine, in the open — nothing is hidden in a database. Each book lives in its own folder under your library folder (the workspace): the manuscript, the cast (cast.json), per-chapter audio, and exports. **Account → Workspace** shows its full path. By default it is:
+
+- in a plain folder or a source checkout: `castwright-workspace` inside the Castwright folder, or `audiobook-workspace` if it was set up with version 1.15 or older;
+- in a release install or Pinokio: `Castwright` in your home folder, or `workspace` in the install folder if that already exists;
+- in Docker: `castwright-workspace` next to your compose file. The app shows `/workspace`, the path inside the container.
+
+If your library is inside the Castwright folder, deleting that folder deletes your books. Deleting a book folder removes that book; back up the library folder and you've backed up your whole library.
 
 ### How do I send a book to Audiobookshelf?
 

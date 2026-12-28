@@ -97,6 +97,7 @@ import { initialSentences } from '../data/sentences';
 import { ANALYSIS_NORTHERN_STAR, MOCK_STAGED_COVER_CANDIDATES } from '../mocks/canned-data';
 import mockStagedCover from '../mocks/assets/staged-cover.jpg';
 import { MOCK_LIBRARY } from '../mocks/library';
+import { mockQueueRequest } from '../mocks/mock-queue';
 import { MOCK_SERIES_MEMORY } from '../mocks/series-memory';
 import {
   HOLLOW_TIDE_LIBRARY,
@@ -2003,6 +2004,28 @@ function mockStreamGeneration({
     const chapters = getChapters?.() ?? [];
     const inFlight = chapters.filter((c) => c.state === 'in_progress');
     const queued = chapters.filter((c) => c.state === 'queued');
+
+    /* #6420 — e2e knob: fail this stream's in-flight chapter, once, in the
+       server's order (queue_paused for a storm, chapter_failed, idle). */
+    const win = window as unknown as {
+      __mockGenFailure?: Pick<
+        Parameters<StreamArgs['onTick']>[0],
+        'errorCode' | 'errorReason' | 'remediation'
+      >;
+    };
+    const failure = win.__mockGenFailure;
+    const failed = failure && inFlight.find((c) => chapterIds?.includes(c.id));
+    if (failure && failed) {
+      delete win.__mockGenFailure;
+      if (failure.errorCode === 'recycle-storm') {
+        mockQueueRequest('/api/queue/pause', { method: 'POST', body: '{"paused":true}' });
+        onTick({ type: 'queue_paused', errorCode: 'recycle-storm' });
+      }
+      onTick({ type: 'chapter_failed', chapterId: failed.id, ...failure });
+      onTick({ type: 'idle' });
+      clearInterval(handle);
+      return;
+    }
 
     if (inFlight.length === 0 && queued.length === 0) {
       onTick({ type: 'idle' });
@@ -7770,6 +7793,10 @@ export interface SidecarHealth {
      SudachiPy). Present only when it ran; also on `unreachable` replies, since
      it runs before the sidecar is spawned. */
   coquiExtras?: { status: 'installing' | 'installed' | 'failed'; message: string };
+  /* #6426 — the server stopped trying to restart the unreachable voice engine. */
+  ttsDown?: boolean;
+  /* `ttsDown` because of a code-43 trip, which the restart route cannot recover. */
+  ttsTripped?: boolean;
   /* #6319 — where the graphics card library for Whisper stands. Present only
      when Whisper is set to the card and there is something to say. */
   whisperGpu?: {
@@ -8305,6 +8332,7 @@ export function buildMockAppInfo(releaseNotes: string): AppInfo {
     releaseNotes,
     /* e2e-only: see mockGetSetupReadiness's container hatch. */
     container: globalThis.sessionStorage?.getItem('mock-container') === 'true',
+    plainFolder: false,
     hardware: { platform: 'win32', arch: 'x64', appleSilicon: false, label: 'Windows (x64)' },
     devices: { kokoro: 'cuda', coqui: 'cuda', qwen: 'cuda' },
     devicesState: 'ready',

@@ -62,7 +62,14 @@ export interface QueueState {
   /** First-load gate — true after the initial GET /api/queue completes. The
       modal renders empty-state UI vs spinner based on this. */
   loaded: boolean;
+  /** `nextQueueSeq` stamp of the last `markPaused`; a snapshot requested before it
+      cannot clear the pause. */
+  pauseMarkSeq?: number;
 }
+
+/* #6420 -- one counter ordering queue requests against pause marks. */
+let queueSeq = 0;
+export const nextQueueSeq = (): number => ++queueSeq;
 
 const initialState: QueueState = {
   entries: [],
@@ -80,12 +87,29 @@ export const queueSlice = createSlice({
         mirror. */
     setSnapshot: (
       s,
-      a: PayloadAction<{ entries: QueueEntry[]; paused: boolean; recycling?: boolean }>,
+      a: PayloadAction<{
+        entries: QueueEntry[];
+        paused: boolean;
+        recycling?: boolean;
+        /** When the request left (`nextQueueSeq`); absent = current. */
+        requestSeq?: number;
+      }>,
     ) => {
       s.entries = a.payload.entries;
-      s.paused = a.payload.paused;
+      /* #6420 -- a response to a request sent before the pause mark may predate the pause. */
+      const stale = (a.payload.requestSeq ?? Infinity) < (s.pauseMarkSeq ?? 0);
+      s.paused = stale ? s.paused || a.payload.paused : a.payload.paused;
       s.recycling = a.payload.recycling ?? false;
       s.loaded = true;
+    },
+    /** The server paused for a storm (`queue_paused`, or the storm's `chapter_failed`); the next
+        snapshot confirms it, or undoes the mark if the server's pause write failed. */
+    markPaused: {
+      reducer: (s, a: PayloadAction<number>) => {
+        s.paused = true;
+        s.pauseMarkSeq = a.payload;
+      },
+      prepare: () => ({ payload: nextQueueSeq() }),
     },
     /** Mark the queue as not-yet-loaded — used when the slice is reset
         (e.g. workspace switch in future multi-workspace mode). */

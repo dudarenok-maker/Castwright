@@ -46,7 +46,7 @@ import wave
 from collections import deque
 from contextlib import asynccontextmanager, contextmanager, nullcontext, redirect_stdout
 from pathlib import Path
-from typing import Any, Callable, NamedTuple, Optional
+from typing import Any, Callable, NamedTuple, NoReturn, Optional
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -2736,8 +2736,11 @@ class CoquiEngine(Engine):
         # CALLER-SUPPLIED `voice` field, so leaving the arbitrary-code-
         # execution unpickler enabled would make any file that lands at
         # `voices/xtts/<sanitised>.pt` executable at load time.
-        saved = torch.load(pt_path, map_location="cpu", weights_only=True)
-        latents = (saved["gpt_cond_latent"], saved["speaker_embedding"])
+        try:
+            saved = torch.load(pt_path, map_location="cpu", weights_only=True)
+            latents = (saved["gpt_cond_latent"], saved["speaker_embedding"])
+        except Exception as e:
+            _raise_voice_load_failed(voice_id, e)
 
         with self._latents_lock:
             if self._evict_epoch.get(voice_id, 0) != epoch_before:
@@ -7670,6 +7673,36 @@ class VoiceNotDesignedError(RuntimeError):
     """Base voice has no cached .pt — design it before minting a variant."""
 
 
+class VoiceLoadFailedError(RuntimeError):
+    """A voice's cached file exists but cannot be loaded (corrupt, truncated,
+    undeserializable), or a batch asked for one that is absent (#6423).
+    Deliberately NOT a `VoiceNotDesignedError` subclass: the server fails the
+    chapter at once and tells the user to re-clone or re-design `voice`. The
+    message carries only the voice id — never the underlying exception text."""
+
+    def __init__(self, voice: str) -> None:
+        super().__init__(f"Voice '{voice}' could not be loaded.")
+        self.voice = voice
+
+
+def _is_environment_failure(exc: Exception) -> bool:
+    """True for a failed file read that is not a property of the file: host
+    memory, a locked or unreadable disk, and a poisoned CUDA context."""
+    if isinstance(exc, (MemoryError, OSError)):
+        return True
+    return bool(_CUDA_POISON_RE.search(f"{exc}"))  # exc-text-safe: exception text used only for CUDA poison classification, never reaches response
+
+
+def _raise_voice_load_failed(voice: str, exc: Exception) -> NoReturn:
+    """Call from the `except` around a per-voice file read. Raises
+    `VoiceLoadFailedError(voice)`, except for an environment failure, which is
+    re-raised as it is (the routes must still see a poisoned context)."""
+    if _is_environment_failure(exc):
+        raise exc
+    log.warning("voice '%s' could not be loaded", voice, exc_info=exc)
+    raise VoiceLoadFailedError(voice) from exc
+
+
 def _pt_file_sig(path: str) -> "Optional[tuple[int, int, int]]":
     """(inode/file-id, size, mtime_ns) of a voice .pt, or None if it is absent.
     A rename over the path (the Node server's staged-design landing) changes
@@ -9805,7 +9838,10 @@ class QwenEngine(Engine):
         # written on, which may not be visible now (#6414). Not the engine's
         # device: that is still "auto" on a cold start, or may pin an absent
         # card. Every consumer moves the tensors to its model's device.
-        prompt = torch.load(pt_path, map_location="cpu", weights_only=False)
+        try:
+            prompt = torch.load(pt_path, map_location="cpu", weights_only=False)
+        except Exception as e:
+            _raise_voice_load_failed(voice, e)
         with self._cache_lock:
             self._prompt_cache[voice] = (prompt, lang)
             self._prompt_cache_sig[voice] = sig
@@ -9887,6 +9923,16 @@ class QwenEngine(Engine):
                 # and this load — fall through and re-derive instead of
                 # surfacing a benign race as a synth failure.
                 pass
+            except Exception as e:
+                # #6423 — a corrupt derived file is a bad cache, not a bad
+                # voice: re-derive it from the base .pt, as if it were absent.
+                if _is_environment_failure(e):
+                    raise
+                log.warning(
+                    "1.7B prompt for voice '%s' could not be loaded; re-deriving.",
+                    voice,
+                    exc_info=e,
+                )
             else:
                 if (
                     isinstance(saved, dict)
@@ -10272,6 +10318,10 @@ class QwenEngine(Engine):
                         raise RuntimeError(f"batch item {i}: `text` is required.")
                     try:
                         prompt, lang, _cache_hit = self._load_voice_prompt_17b(voice)
+                    except VoiceLoadFailedError:
+                        raise  # #6423 — the route needs the type and `.voice`
+                    except VoiceNotDesignedError as e:
+                        raise VoiceLoadFailedError(voice) from e
                     except RuntimeError as e:
                         raise RuntimeError(f"batch item {i} (voice={voice!r}): {e}") from e
                     texts.append(text)
@@ -10360,6 +10410,10 @@ class QwenEngine(Engine):
                     raise RuntimeError(f"batch item {i}: `text` is required.")
                 try:
                     prompt, lang, _cache_hit = self._load_voice_prompt(voice)
+                except VoiceLoadFailedError:
+                    raise  # #6423 — the route needs the type and `.voice`
+                except VoiceNotDesignedError as e:
+                    raise VoiceLoadFailedError(voice) from e
                 except RuntimeError as e:
                     raise RuntimeError(f"batch item {i} (voice={voice!r}): {e}") from e
                 texts.append(text)
@@ -14952,6 +15006,17 @@ async def synthesize(req: Request) -> Response:
             {"detail": f"Voice '{voice}' has not been designed yet.", "code": "voice_not_designed"},
             status_code=409,
         )
+    except VoiceLoadFailedError as exc:
+        # #6423 — the voice's cached file cannot be loaded. A property of that
+        # one voice, not an engine fault: no poison marking, and the body names
+        # the voice under its own code so the server never matches on text.
+        log.warning(
+            "/synthesize: voice load failed — engine=%s voice=%s", engine_id, exc.voice,
+        )
+        return JSONResponse(
+            {"detail": f"Voice '{exc.voice}' could not be loaded.", "code": "voice_load_failed", "voice": exc.voice},  # exc-text-safe: exc.voice is the voice id the caller sent, never exception text
+            status_code=409,
+        )
     except DesignContentionTimeoutError as exc:
         # #2070 — the design-wins eviction policy timed out. Non-poisoned 503
         # (mirrors the srv-17c drain fence above): transient, safe to retry,
@@ -15360,6 +15425,17 @@ async def synthesize_batch(req: Request) -> Response:
                 result = await asyncio.to_thread(
                     engine.synthesize_batch, model, items, live_instruct
                 )
+    except VoiceLoadFailedError as exc:
+        # #6423 — same shape as /synthesize; also covers an absent file in a
+        # batch. No poison marking, no exception text in the body.
+        log.warning(
+            "/synthesize-batch: voice load failed (model=%s items=%d voice=%s)",
+            model, len(items), exc.voice,
+        )
+        return JSONResponse(
+            {"detail": f"Voice '{exc.voice}' could not be loaded.", "code": "voice_load_failed", "voice": exc.voice},  # exc-text-safe: exc.voice is the voice id the caller sent, never exception text
+            status_code=409,
+        )
     except DesignContentionTimeoutError as exc:
         # #2070 — same design-wins eviction policy as /synthesize.
         log.warning(

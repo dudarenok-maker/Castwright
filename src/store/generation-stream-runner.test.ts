@@ -15,6 +15,7 @@ import { chaptersSlice } from './chapters-slice';
 import { changeLogSlice } from './change-log-slice';
 import { revisionsSlice } from './revisions-slice';
 import { notificationsSlice } from './notifications-slice';
+import { queueSlice } from './queue-slice';
 import { createStreamRunner, type StreamRunner } from './generation-stream-runner';
 import { loadedBookSlice } from './loaded-book-slice';
 import { holdChapterRows } from './loaded-book-slice.test-helpers';
@@ -60,6 +61,7 @@ function makeStore() {
       revisions: revisionsSlice.reducer,
       notifications: notificationsSlice.reducer,
       loadedBook: loadedBookSlice.reducer,
+      queue: queueSlice.reducer,
     },
   });
 }
@@ -429,6 +431,136 @@ describe('generation-stream-runner (queue-sole concurrency)', () => {
       errorReason: 'sidecar 500',
     } as unknown as GenerationTick);
     expect(store.getState().notifications.toasts).toHaveLength(0);
+  });
+
+  describe('recycle-storm and vram-spill toasts (#6420)', () => {
+    const failed = (errorCode: string, remediation?: string): GenerationTick =>
+      ({
+        type: 'chapter_failed',
+        chapterId: 3,
+        errorReason: 'The voice engine keeps restarting.',
+        errorCode,
+        ...(remediation ? { remediation } : {}),
+      }) as unknown as GenerationTick;
+
+    const openChapter3 = () => {
+      const made = makeRunner();
+      made.runner.open('b1', 'qwen3-tts-0.6b', { chapterIds: [3], force: true }, { chapterId: 3 });
+      return made;
+    };
+
+    it.each(['recycle-storm', 'vram-spill'])('toasts a %s failure with its remediation', (code) => {
+      const { store } = openChapter3();
+      onTickFor('b1', 3)(failed(code, 'Restart the voice engine.'));
+      const toasts = store.getState().notifications.toasts;
+      expect(toasts).toHaveLength(1);
+      expect(toasts[0]).toMatchObject({
+        kind: 'error',
+        message: 'Chapter 3 failed — The voice engine keeps restarting.',
+        dedupeKey: `${code}:b1:3`,
+        remediation: { text: 'Restart the voice engine.', errorCode: code },
+      });
+    });
+
+    it('omits remediation when the tick has none', () => {
+      const { store } = openChapter3();
+      onTickFor('b1', 3)(failed('vram-spill'));
+      expect(store.getState().notifications.toasts).toHaveLength(1);
+      expect(store.getState().notifications.toasts[0].remediation).toBeUndefined();
+    });
+
+    it('does not toast another failure code that carries a remediation', () => {
+      const { store } = openChapter3();
+      onTickFor('b1', 3)(failed('synth-timeout', 'Retry the chapter.'));
+      expect(store.getState().notifications.toasts).toHaveLength(0);
+    });
+
+    it('keeps one toast when the same tick arrives twice', () => {
+      const { store } = openChapter3();
+      onTickFor('b1', 3)(failed('recycle-storm', 'Restart the voice engine.'));
+      onTickFor('b1', 3)(failed('recycle-storm', 'Restart the voice engine.'));
+      expect(store.getState().notifications.toasts).toHaveLength(1);
+    });
+
+    it('toasts for a book whose rows are not loaded', () => {
+      const { store } = openChapter3();
+      holdChapterRows(store, 'other-book');
+      onTickFor('b1', 3)(failed('recycle-storm', 'Restart the voice engine.'));
+      expect(store.getState().notifications.toasts).toHaveLength(1);
+    });
+  });
+
+  describe('the queue_paused tick (#6420)', () => {
+    const pausedTick = { type: 'queue_paused', errorCode: 'recycle-storm' } as GenerationTick;
+
+    it.each(['b1', 'other-book'])(
+      'marks the queue paused and toasts why, with the rows of %s loaded',
+      (loaded) => {
+        const { store, runner } = makeRunner();
+        holdChapterRows(store, loaded);
+        runner.open('b1', 'qwen3-tts-0.6b', { chapterIds: [3], force: true }, { chapterId: 3 });
+        onTickFor('b1', 3)(pausedTick);
+        expect(store.getState().queue.paused).toBe(true);
+        const toasts = store.getState().notifications.toasts;
+        expect(toasts).toHaveLength(1);
+        expect(toasts[0]).toMatchObject({
+          kind: 'error',
+          message:
+            'Queue paused — the voice engine kept restarting while rendering a chapter. Restart the voice engine, then resume the queue.',
+          dedupeKey: 'queue-paused-by-server',
+        });
+      },
+    );
+  });
+
+  describe('replayed completions and the run summary (#6420)', () => {
+    function openChapter4() {
+      const { store, runner } = makeRunner();
+      holdChapterRows(store, 'b1');
+      store.dispatch(
+        chaptersSlice.actions.setChapters([ch(3, { state: 'done', progress: 1 }), ch(4)]),
+      );
+      runner.open('b1', 'kokoro-v1', { chapterIds: [4] }, { chapterId: 4 });
+      const tick = onTickFor('b1', 4);
+      const rollups = () =>
+        store.getState().changeLog.events.filter((e) => e.type === 'generation_run_complete');
+      return { tick, rollups };
+    }
+    const resumeFrom = {
+      type: 'resume_from',
+      resumeFromCompletedChapterIds: [3],
+    } as GenerationTick;
+    const complete = (chapterId: number) =>
+      ({ type: 'chapter_complete', chapterId }) as GenerationTick;
+    const idle = { type: 'idle' } as GenerationTick;
+
+    it('logs no run summary when the only completion was a replay', () => {
+      const { tick, rollups } = openChapter4();
+      tick(resumeFrom);
+      tick(complete(3));
+      tick({ type: 'chapter_failed', chapterId: 4, errorReason: 'boom' } as GenerationTick);
+      tick(idle);
+      expect(rollups()).toHaveLength(0);
+    });
+
+    it('names only the rendered chapter beside a replayed one', () => {
+      const { tick, rollups } = openChapter4();
+      tick(resumeFrom);
+      tick(complete(3));
+      tick(complete(4));
+      tick(idle);
+      expect(rollups().map((e) => [e.title, e.note])).toEqual([['Generated 1 chapter', 'Chapter 4.']]);
+    });
+
+    it('counts every completion on a stream with no resume_from', () => {
+      const { tick, rollups } = openChapter4();
+      tick(complete(3));
+      tick(complete(4));
+      tick(idle);
+      expect(rollups().map((e) => [e.title, e.note])).toEqual([
+        ['Generated 2 chapters', 'Chapters 3–4.'],
+      ]);
+    });
   });
 
   it('refreshes the viewed book’s snapshot from rows on a progress tick', () => {

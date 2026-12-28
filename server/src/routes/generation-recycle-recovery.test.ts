@@ -71,6 +71,18 @@ vi.mock('../tts/sidecar-supervisor.js', async (importOriginal) => {
     forceSidecarRecycle: (...args: unknown[]) => forceSidecarRecycleMock(...args),
   };
 });
+/* #6420 — makes the storm's pause write (the only paused:true write here) reject. */
+let failPauseWrite = false;
+vi.mock('../workspace/queue-migrate.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/queue-migrate.js')>();
+  return {
+    ...actual,
+    writeQueueFile: (...args: Parameters<typeof actual.writeQueueFile>) =>
+      failPauseWrite && args[1].paused
+        ? Promise.reject(new Error('queue write failed'))
+        : actual.writeQueueFile(...args),
+  };
+});
 
 const AUTHOR = 'Test Author';
 const SERIES = 'Standalones';
@@ -175,6 +187,7 @@ const ENTRY_ID = 'recycle-entry-1';
 
 beforeEach(async () => {
   forceSidecarRecycleMock.mockClear();
+  failPauseWrite = false;
   ensureReadyCalls = 0;
   ensureReadyImpl = async () => {};
   await writeQueueFile(queuePath, {
@@ -244,11 +257,35 @@ describe('srv-17c in-worker recovery after a mid-synth sidecar death', () => {
 
   it('surfaces chapter_failed when synthesiseChapter throws RecycleStormError', async () => {
     const { RecycleStormError } = await import('../tts/synthesise-chapter.js');
+    const stormError = new RecycleStormError(2, new Error('sidecar down'));
     synthesiseImpl = async () => {
-      throw new RecycleStormError(2, new Error('sidecar down'));
+      throw stormError;
     };
 
-    const body = await runChapter();
+    /* #6420 — the recycle runs before `chapter_failed` is broadcast, so what the queue file says
+       here is what any snapshot says from before the page hears of the failure. */
+    let pausedAtRecycle: boolean | undefined;
+    forceSidecarRecycleMock.mockImplementationOnce(async () => {
+      pausedAtRecycle = (await readQueueFile(queuePath)).paused;
+      return true;
+    });
+
+    const consoleErrorSpy = vi.spyOn(console, 'error');
+    let body: string;
+    let logCalls: unknown[][];
+    try {
+      body = await runChapter();
+      logCalls = [...consoleErrorSpy.mock.calls];
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+
+    /* #6420 — the page gets plain copy, so the server log is the only place
+       left that records the raw error. */
+    const stormLog = logCalls.find((args) =>
+      String(args[0]).includes('RECYCLE STORM: sidecar recycled'),
+    );
+    expect(stormLog?.slice(1)).toContain(stormError);
 
     expect(body).toContain('"type":"chapter_failed"');
     expect(body).not.toContain('"type":"chapter_complete"');
@@ -257,6 +294,14 @@ describe('srv-17c in-worker recovery after a mid-synth sidecar death', () => {
     // NOT a generic vram-spill / unknown classification.
     expect(body).toContain('"errorCode":"recycle-storm"');
     expect(body).toMatch(/"remediation":"[^"]*(?:sidecar|concurrency|headroom)/i);
+    /* #6420 — the page gets the plain copy kept for this code, never the raw
+       error text ("... recycled 2× ... likely thrashing ..."). */
+    const { FAILURE_REMEDIATIONS } = await import('./failure-remediations.js');
+    const frame = body.split('\n').find((line) => line.includes('"type":"chapter_failed"'))!;
+    const tick = JSON.parse(frame.slice(frame.indexOf('{'))) as Record<string, unknown>;
+    expect(tick.errorReason).toBe(FAILURE_REMEDIATIONS['recycle-storm'].userMessage);
+    expect(tick.remediation).toBe(FAILURE_REMEDIATIONS['recycle-storm'].remediation);
+    expect(frame).not.toContain('recycled');
     // srv-50: RecycleStormError means in-loop recovery already failed
     // maxRecycleRecoveries times — force a recycle rather than leaving a
     // possibly-wedged sidecar for the next chapter to hit the same wall.
@@ -270,6 +315,75 @@ describe('srv-17c in-worker recovery after a mid-synth sidecar death', () => {
       const file = await readQueueFile(queuePath);
       expect(file.paused).toBe(true);
     });
+    expect(pausedAtRecycle).toBe(true);
+    /* #6420 — the connected page is told the queue paused: before the failure (and so before the
+       recycle), and with no chapterId (the client would read an unknown tick with one as progress
+       on that row). */
+    const frames = body.split('\n').filter((line) => line.startsWith('data:'));
+    const ticks = frames.map(
+      (line) => JSON.parse(line.slice(line.indexOf('{'))) as Record<string, unknown>,
+    );
+    const types = ticks.map((t) => t.type);
+    expect(types).toContain('queue_paused');
+    const paused = ticks[types.indexOf('queue_paused')];
+    expect(paused.errorCode).toBe('recycle-storm');
+    expect(types.indexOf('queue_paused')).toBeLessThan(types.indexOf('chapter_failed'));
+    expect(paused).not.toHaveProperty('chapterId');
+  }, 10_000);
+
+  it('still fails the chapter and recycles when the pause write fails, sending no queue_paused', async () => {
+    const { RecycleStormError } = await import('../tts/synthesise-chapter.js');
+    synthesiseImpl = async () => {
+      throw new RecycleStormError(2, new Error('sidecar down'));
+    };
+    failPauseWrite = true;
+
+    const body = await runChapter();
+
+    const ticks = body
+      .split('\n')
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => JSON.parse(line.slice(line.indexOf('{'))) as Record<string, unknown>);
+    expect(ticks.map((t) => t.type)).not.toContain('queue_paused');
+    expect(ticks.filter((t) => t.type === 'chapter_failed')).toEqual([
+      expect.objectContaining({ chapterId: 1, errorCode: 'recycle-storm' }),
+    ]);
+    expect(forceSidecarRecycleMock).toHaveBeenCalledTimes(1);
+    expect((await readQueueFile(queuePath)).paused).toBe(false);
+  }, 10_000);
+
+  it('sends no queue_paused for a storm on a run without a queueEntryId', async () => {
+    const { RecycleStormError } = await import('../tts/synthesise-chapter.js');
+    synthesiseImpl = async () => {
+      throw new RecycleStormError(2, new Error('sidecar down'));
+    };
+
+    const body = await fetch(`${baseUrl}/api/books/${bookId}/generation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modelKey: 'gemini-2.5-flash', chapterIds: [1], force: true }),
+    }).then((res) => res.text());
+
+    expect(body).toContain('"errorCode":"recycle-storm"');
+    expect(body).not.toContain('"type":"queue_paused"');
+    expect((await readQueueFile(queuePath)).paused).toBe(false);
+  }, 10_000);
+
+  it('a voice that cannot load fails the chapter by name, with no recycle and no queue pause (#6423)', async () => {
+    const { VoiceLoadFailedError } = await import('../tts/tts-errors.js');
+    synthesiseImpl = async () => {
+      const err = new VoiceLoadFailedError('qwen-v1');
+      err.characterNames.push('Maerin');
+      throw err;
+    };
+
+    const body = await runChapter();
+
+    expect(body).toContain('"type":"chapter_failed"');
+    expect(body).toContain('"errorCode":"voice-load-failed"');
+    expect(body).toContain('The voice for Maerin (qwen-v1) could not be loaded.');
+    expect(forceSidecarRecycleMock).not.toHaveBeenCalled();
+    expect((await readQueueFile(queuePath)).paused).toBe(false);
   }, 10_000);
 
   it('does NOT recover a non-transient error — surfaces immediately', async () => {

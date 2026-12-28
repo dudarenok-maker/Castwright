@@ -32,6 +32,18 @@ const sampleEntry = (overrides: Partial<QueueEntry> = {}): QueueEntry => ({
 
 const initial: QueueState = queueSlice.getInitialState();
 
+describe('queueSlice.markPaused', () => {
+  it('sets paused and leaves the entries alone (#6420)', () => {
+    const loaded = queueSlice.reducer(
+      initial,
+      queueActions.setSnapshot({ entries: [sampleEntry()], paused: false }),
+    );
+    const next = queueSlice.reducer(loaded, queueActions.markPaused());
+    expect(next.paused).toBe(true);
+    expect(next.entries).toEqual(loaded.entries);
+  });
+});
+
 describe('queueSlice.setSnapshot', () => {
   it('replaces entries + paused + flips loaded=true', () => {
     const next = queueSlice.reducer(

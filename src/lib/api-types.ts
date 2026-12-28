@@ -5918,9 +5918,12 @@ export interface components {
              *     `charactersChecked`/`charactersOnRoster`/`mismatchCount`. Scoped to
              *     the book the stream handle belongs to (no separate `bookId` field
              *     needed — same as every other tick type here).
+             *     `queue_paused` is emitted after the server has paused the workspace
+             *     queue on its own (today only after a recycle storm); it carries
+             *     `errorCode` (the reason) and no `chapterId`.
              * @enum {string}
              */
-            type: "progress" | "chapter_assembling" | "chapter_verifying" | "chapter_recovering" | "chapter_preparing_voice" | "chapter_complete" | "chapter_failed" | "idle" | "resume_from" | "warning" | "chapter_awaiting_fallback_confirm" | "scoring_started" | "scoring_progress" | "scoring_complete";
+            type: "progress" | "chapter_assembling" | "chapter_verifying" | "chapter_recovering" | "chapter_preparing_voice" | "chapter_complete" | "chapter_failed" | "idle" | "resume_from" | "warning" | "chapter_awaiting_fallback_confirm" | "scoring_started" | "scoring_progress" | "scoring_complete" | "queue_paused";
             chapterId?: number;
             /** @description null = chapter-wide tick (not character-specific). */
             characterId?: string | null;
@@ -6018,7 +6021,7 @@ export interface components {
             skippedNoText?: boolean;
             errorReason?: string | null;
             /**
-             * @description Only on `chapter_failed` — fs-19 stable machine code for the failure
+             * @description On `chapter_failed` and `queue_paused` — fs-19 stable machine code for the failure
              *     class. Lets the frontend render the matching remediation + persist
              *     it without parsing `errorReason`.
              */
@@ -6320,6 +6323,15 @@ export interface components {
                 bookId: string;
                 bookTitle: string;
                 characterId: string;
+                /** @description What the write left on the row. A voice that somebody else also renders is copied first, so these can differ from what was sent. */
+                saved?: {
+                    /** @description Absent when the row has none. */
+                    voiceUuid?: string;
+                    /** @description The row's Qwen slot. */
+                    qwen?: {
+                        [key: string]: unknown;
+                    };
+                };
             }[];
             failed: {
                 bookId: string;
@@ -7241,7 +7253,7 @@ export interface components {
          *     catch-all for an unmapped error (the raw message is surfaced verbatim).
          * @enum {string}
          */
-        FailureCode: "vram-spill" | "sidecar-unreachable" | "analyzer-rate-limit" | "oom" | "disk-full" | "model-not-loaded" | "synth-timeout" | "xtts-speaker-desync" | "cuda-poisoned" | "auth" | "unknown" | "recycle-storm" | "analyzer-daily-quota" | "analyzer-truncated" | "analyzer-unreachable" | "analyzer-content-blocked" | "analyzer-timeout" | "analyzer-reasoning-overflow" | "attribution-incomplete" | "attribution-collapse" | "attribution-ungrounded" | "gpu-acceleration-unavailable" | "voice-not-designed" | "cloned-voice-broken" | "lock-contention" | "cast-unreadable" | "saved-edits-unreadable" | "language-unset" | "analyzer-request-rejected" | "analyzer-invalid-output" | "analyzer-endpoint-missing";
+        FailureCode: "vram-spill" | "sidecar-unreachable" | "analyzer-rate-limit" | "oom" | "disk-full" | "model-not-loaded" | "synth-timeout" | "xtts-speaker-desync" | "cuda-poisoned" | "auth" | "unknown" | "recycle-storm" | "analyzer-daily-quota" | "analyzer-truncated" | "analyzer-unreachable" | "analyzer-content-blocked" | "analyzer-timeout" | "analyzer-reasoning-overflow" | "attribution-incomplete" | "attribution-collapse" | "attribution-ungrounded" | "gpu-acceleration-unavailable" | "voice-not-designed" | "voice-load-failed" | "cloned-voice-broken" | "lock-contention" | "cast-unreadable" | "saved-edits-unreadable" | "language-unset" | "analyzer-request-rejected" | "analyzer-invalid-output" | "analyzer-endpoint-missing";
         /**
          * @description srv-27 — advisory post-synthesis audio QA verdict for a rendered
          *     chapter. ADVISORY only: a `suspect` status drives a badge but never
@@ -16174,6 +16186,11 @@ export interface operations {
                 content: {
                     "application/json": {
                         repairEpoch?: string | null;
+                        /**
+                         * @description True when the server is not in a versioned install, where
+                         *     the in-app updater is off.
+                         */
+                        plainFolder?: boolean;
                         /**
                          * @description Why Kokoro has no GPU support, as `RuntimeStatus.kokoroCpuReason`.
                          * @enum {string|null}

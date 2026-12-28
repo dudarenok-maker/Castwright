@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 40 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 41 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 14 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**64 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**65 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A159 -->
+<!-- next-id: A160 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -91,7 +91,7 @@ Voice cloning (ingest, consent, Qwen and Coqui clones, the resolver that refuses
 - **B-03, the audition sounds like the person (by ear).** Play the source clip F-1, then the wizard audition, then the library card's sample (`POST /:uuid/sample`, a fresh synth off the `.pt`). Ask a second listener, blind, if one is available. The audition must be clearly the same speaker (timbre, pitch range, accent), not a stock Qwen or Kokoro voice, with no fragments of the reference transcript spoken. Record the verdict: same speaker, arguably same, or clearly different. The ear kit is staged and complete at `C:\Claude\Projects\castwright-listening-checks\register-A1-B03-and-E06__fs-38-voice-cloning__clone-sounds-like-person\LISTEN-fs38-wave12.md` and awaits the owner's verdict.
 - **B-05, fidelity-unavailable is advisory.** Make `/embed` fail transiently while `/qwen/clone-voice` still works (fill the GPU with a large render on the same card so `/embed` admission returns 503, then clone), then run the wizard to Save with F-1. The clone must still succeed with 200, the entry and `.pt` must exist, `sampleMeta.qualityChecks` must be `{ cloneFidelityUnavailable: true }` with no `cloneCosine`, and there must be no orphaned `.pt` and no leaked `_candidates\` directory. There is no config knob to fail `/embed` on its own, because the embed client shares `getResolvedSidecarUrl()` with the clone path, so this may be impossible to set up; if so, mark it blocked and rely on `voice-library.test.ts`. Marked blocked on 2026-12-27: there is still no way to fail `/embed` alone without also breaking the clone.
 - **B-11 (iii), listen to the clone on Coqui (by ear).** The API and UI halves of B-11 passed on 2026-12-27. Still owed: play `C:\Claude\Projects\castwright-listening-checks\register-A1-B11iii__issue-1933__wren-clone-on-coqui\A1-B11-wren-coqui-clone-ch3.mp3` (chapter 3, Wren rendered on Coqui from the clone after the case (iii) assignment) and say whether her lines are audibly the cloned voice ([#1933](https://github.com/dudarenok-maker/Castwright/issues/1933)).
-- **C-13, engine-unavailable contrast.** With Qwen healthy and the book routed to Qwen, stop the sidecar and generate: the failure reason must read `(engine-unavailable)` with the `Re-enable Qwen or restore the missing voice(s)` remedy, visibly different from the `(wrong-engine)` message. Not reproduced on 2026-12-27 (old sidecar packages (Transformers 4), rig commit `ff23cbe59`): with the sidecar port blocked the supervisor gave up (`TTS is DOWN`), but generation still waited out recoveries and failed as `recycle-storm` after about 11 minutes. Blocked on [#6426](https://github.com/dudarenok-maker/Castwright/issues/6426); re-run once it is fixed.
+- **C-13, engine-unavailable contrast.** With Qwen healthy and the book routed to Qwen, start generating a chapter first. While it is running, kill the sidecar and occupy its port with another process that drops connections, then wait for `TTS is DOWN` in the server log (merely stopping the sidecar is not enough: the supervisor respawns it). The **running** chapter must fail with `sidecar-unreachable` (not `cloned-voice-broken`, not `recycle-storm`), visibly different from the `(wrong-engine)` message. The "voice engine is down" banner must show, a chapter queued afterwards must **stay queued** (not fail), the queue must not be paused by a recycle storm, and after the port is freed the banner's restart button must recover. Not reproduced on 2026-12-27 (old sidecar packages (Transformers 4), rig commit `ff23cbe59`): with the sidecar port blocked the supervisor gave up (`TTS is DOWN`), but generation still waited out recoveries and failed as `recycle-storm` after about 11 minutes. Fixed by [#6426](https://github.com/dudarenok-maker/Castwright/issues/6426)'s PR; re-run.
 - **D-02, spot-listen (by ear).** The full-book render passed its other criteria on 2026-12-27. Still owed: play `C:\Claude\Projects\castwright-listening-checks\register-A1-D02__fs-38-voice-cloning__wren-same-voice-whole-book\A1-D02-wren-clone-ch3-ch4.mp3` (all 13 Wren lines of chapters 3 and 4, the whole book apart from two excluded title pages) and confirm the character sounds identical throughout. The export step was not run.
 - **E-06, designed voice on a Coqui book (by ear).** Generate a chapter for a character with a designed Qwen voice and no Coqui artifact, on a Coqui-routed book. This triggers the lazy derive from the retained calibration clip. Listen to the result against the stock Coqui catalogue voice it replaces and record better, worse or about the same, plus any artifacting. It is a recorded verdict, not a pass or fail. The ear kit is staged at `C:\Claude\Projects\castwright-listening-checks\register-A1-B03-and-E06__fs-38-voice-cloning__clone-sounds-like-person\LISTEN-fs38-wave12.md`, but its Coqui-derive half could not be produced on 2026-09-06 for lack of GPU memory.
 
@@ -113,15 +113,16 @@ Voice cloning (ingest, consent, Qwen and Coqui clones, the resolver that refuses
 
 ### A10 · Structured failure taxonomy (plan 173, fs-19)
 
-Tests cover the failure classifier, but the friendly message and remediation line have not been confirmed end to end for either of the two real failure modes the plan names: `recycle-storm` is confirmed on the chapter row and in the Activity log but raises no toast ([#6420](https://github.com/dudarenok-maker/Castwright/issues/6420)), and `vram-spill`'s row and Activity-log surfacing were never checked. *Shipped* 2026-06-03 (`affa489`, closes #469).
+Tests cover the failure classifier, but the friendly message and remediation line have not been confirmed end to end for either of the two real failure modes the plan names: `recycle-storm` is confirmed on the chapter row and in the Activity log; its toast and the queue-paused toast ([#6420](https://github.com/dudarenok-maker/Castwright/issues/6420)) are covered by mock-mode tests but not seen on real hardware; and `vram-spill` surfacing was never checked. *Shipped* 2026-06-03 (`affa489`, closes #469).
 
 **Owed:**
 
 - With a real `vram-spill` failure (the GPU ran out of video memory mid-render), confirm the friendly message plus the "What to do:" remediation line appear on the chapter row, that the row carries a `#/help?code=vram-spill` link and that the same message persists in the Activity log. Not forced on 2026-12-27.
-- The `vram-spill` toast, matching the row. Blocked on [#6420](https://github.com/dudarenok-maker/Castwright/issues/6420) (same code path as `recycle-storm`; design decision owed).
-- The `recycle-storm` toast, with the same friendly message and "What to do:" line as the row. Blocked on [#6420](https://github.com/dudarenok-maker/Castwright/issues/6420): on 2026-12-27 no toast was raised at all, so the earlier miss was not timing.
+- The `vram-spill` toast: the friendly message, the "What to do:" line and the `More help` link.
+- The `recycle-storm` toast: the friendly message, the "What to do:" line and the `More help` link.
+- After the recycle storm, a "Queue paused" toast appears, the queue shows paused, and no further chapter starts.
 
-**Proven so far:** 2026-09-06, repeated `POST /api/sidecar/restart` mid-chapter forced a real `recycle-storm` failure ("Synthesis failed", friendly message, a "What to do:" line, and a `#/help?code=recycle-storm` link, identical in the Activity log); this is the class the codebase gives to repeated mid-chapter sidecar loss, rather than `sidecar-unreachable` (`onbox-mechanical-batch1-results/step-3-a8-a9-a10.md`). A real `errorCode: "vram-spill"` also occurred organically with Qwen 1.7B and Coqui XTTS resident together, with the right message and a clean sidecar recovery, but its row and Activity-log surfacing was not checked (`onbox-mechanical-batch1-results/step-4-a5-a13-a17-a19.md`). On 2026-12-27, on-box session (Claude, owner-run box), on old sidecar packages (Transformers 4), rig commit `ff23cbe59`: a UI Regenerate forced `recycle-storm`; the row showed "Synthesis failed", the friendly message, the "What to do:" line and the help link, and polling every 150 ms saw no `recycle-storm` toast (the code raises none for it, [#6420](https://github.com/dudarenok-maker/Castwright/issues/6420)). The Activity entry had the friendly message without the "What to do:" line or help link, then listed generation entries although the server rendered nothing after the pause, and the page later showed 1 of 2 complete with 0 failed. API-started renders do not drive the page's row or toast, so re-runs must start from the UI. Evidence: `C:\Claude\Projects\castwright-workspace-onbox-1227\_evidence\A10\recycle-storm-ui\` (scratch, not committed).
+**Proven so far:** 2026-09-06, repeated `POST /api/sidecar/restart` mid-chapter forced a real `recycle-storm` failure ("Synthesis failed", friendly message, a "What to do:" line, and a `#/help?code=recycle-storm` link, identical in the Activity log); this is the class the codebase gives to repeated mid-chapter sidecar loss, rather than `sidecar-unreachable` (`onbox-mechanical-batch1-results/step-3-a8-a9-a10.md`). A real `errorCode: "vram-spill"` also occurred organically with Qwen 1.7B and Coqui XTTS resident together, with the right message and a clean sidecar recovery, but its row and Activity-log surfacing was not checked (`onbox-mechanical-batch1-results/step-4-a5-a13-a17-a19.md`). On 2026-12-27, on-box session (Claude, owner-run box), on old sidecar packages (Transformers 4), rig commit `ff23cbe59`: a UI Regenerate forced `recycle-storm`; the row showed "Synthesis failed", the friendly message, the "What to do:" line and the help link, and polling every 150 ms saw no `recycle-storm` toast (the code raises none for it, [#6420](https://github.com/dudarenok-maker/Castwright/issues/6420)). The Activity entry had the friendly message without the "What to do:" line or help link, then listed generation entries although the server rendered nothing after the pause, and the page later showed 1 of 2 complete with 0 failed. API-started renders do not drive the page's row or toast, so re-runs must start from the UI. Evidence: `C:\Claude\Projects\castwright-workspace-onbox-1227\_evidence\A10\recycle-storm-ui\` (scratch, not committed). [#6420](https://github.com/dudarenok-maker/Castwright/issues/6420) has since added the `recycle-storm`, `vram-spill` and queue-paused toasts, not yet seen on hardware.
 
 **Setup:** The toast auto-dismisses, so watch the UI (or record the screen) while the failure lands rather than re-polling afterwards. A genuine VRAM spill is hard to force safely. Forcing a real out-of-memory failure means defeating the capacity queueing in `capacity-retry.ts` on a GPU other jobs may be using.
 
@@ -792,7 +793,22 @@ Coqui is an optional install, and nobody has installed it in the NVIDIA containe
 
 **Criteria:** Plan 315, "Manual acceptance" 5; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
 
-### A158 · Idle voice models are freed before a load would cross the soft recycle threshold ([#6417](https://github.com/dudarenok-maker/Castwright/issues/6417)) · **single 8 GB card**
+### A158 · A voice file that cannot load fails its chapter at once ([#6423](https://github.com/dudarenok-maker/Castwright/issues/6423)) · **the GPU box with Qwen**
+
+A voice file that cannot load now fails its chapter at once and names the voice. The automated tests raise the load error themselves, so no real sidecar and no real voice file has run this path.
+
+**Owed:**
+
+- **A truncated designed voice fails at once.** On a real sidecar, truncate a designed Qwen voice's `.pt` (keep a copy) and generate a chapter that uses it. It fails within one synth attempt with `voice-load-failed`, the reason names the character, the sidecar does not restart and the queue is not paused.
+- **A cloned voice does the same, and the restored file renders.** Repeat once with a cloned voice, then restore the file: the chapter renders.
+
+**Proven so far:** Not yet run.
+
+**Setup:** The GPU box with Qwen.
+
+**Criteria:** This row; issue [#6423](https://github.com/dudarenok-maker/Castwright/issues/6423).
+
+### A159 · Idle voice models are freed before a load would cross the soft recycle threshold ([#6417](https://github.com/dudarenok-maker/Castwright/issues/6417)) · **single 8 GB card**
 
 The capacity rule, the two new eviction steps and the Qwen tier rule are unit-tested with fake cards; only a real card shows whether the sidecar stays under its limits. Related rows: A13 (idle Coqui reclaim, whose mixed render failed on this issue) and A132 (0.6B and 1.7B-Base do not fit together).
 
