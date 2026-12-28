@@ -925,6 +925,7 @@ describe('parseText — Markdown block quote marks (#6537)', () => {
     ['it is a comparison', '>90% of them', '90% of them'],
     ['a space follows an inner mark', '>>a > b< c<<', 'a > b< c<<'],
     ['an inner < stands after a space', '>>a >b < c<<', 'a >b < c<<'],
+    ['an inner pair is broken over two lines', '>>a >b\nc< d<<', 'a >b\nc< d<<'],
     ['no character follows it', 'a\n>\nb<', 'a\n\nb<'],
   ])('removes the mark when %s', (_name, text, out) => {
     expect(body(`Before.\n\n${text}`)).toBe(`Before.\n\n${out}`);

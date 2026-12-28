@@ -443,8 +443,10 @@ const QUOTE_MARKS_RE = /^(?: {0,3}> ?)+/gm;
 /* German speech marks `>…<` and `>>…<<` can open a line too. From such a mark this reads
    to the next angle mark of the paragraph, past HTML tags, a whole inner pair on one line
    and the `> ` of later lines, and captures the `<` run it stops at. It must be run only
-   from a mark on a character: such a read ends by the next line that has an unpaired one,
-   so the reads do not pile up. From an ordinary `> ` line each would run on to the end. */
+   from a mark on a character: such a read usually ends by the next line that has an
+   unpaired one, and from an ordinary `> ` line each would run on to the end. The reads do
+   pile up, in quadratic time, over thousands of lines of one paragraph that each have a tag
+   glued between a word and a `>`, and then a closing `<`. */
 const HTML_TAG = String.raw`<(?:!--[^<>\n]*|\/?[A-Za-z][\w:-]*(?:\s[^<>\n=]*=[^<>\n]*|(?:\s*\/)?))>`;
 const NEXT_ANGLE_RE = new RegExp(
   String.raw`(?:[^<>\n]|${HTML_TAG}|>+(?=\S)[^<>\n]*[^\s<>]<+|\n(?:(?: {0,3}> )+)?(?![^\S\n]*(?:\n|$)))*(<*)`,
