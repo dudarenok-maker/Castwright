@@ -104,9 +104,6 @@ function intersects(a: Set<string>, b: Set<string>): boolean {
   return false;
 }
 
-/** The name half of `inGroup`: do the two rows share a name or an alias? */
-export const sameNameOrAlias = (a: GroupRow, b: GroupRow): boolean => intersects(tokensFor(a), tokensFor(b));
-
 function notLinkedToPair(c: GroupRow, otherBookId: string, otherCharacterId: string): boolean {
   return (c.notLinkedTo ?? []).some((p) => p.bookId === otherBookId && p.characterId === otherCharacterId);
 }

@@ -9454,6 +9454,14 @@ components:
               bookId: { type: string }
               bookTitle: { type: string }
               characterId: { type: string }
+              saved:
+                type: object
+                description: >-
+                  What the write left on the row. A voice that somebody else also
+                  renders is copied first, so these can differ from what was sent.
+                properties:
+                  voiceUuid: { type: string, description: Absent when the row has none. }
+                  qwen: { type: object, additionalProperties: true, description: The row's Qwen slot. }
         failed:
           type: array
           items:

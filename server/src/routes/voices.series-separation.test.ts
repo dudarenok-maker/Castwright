@@ -610,9 +610,12 @@ describe("a drawer Save naming a My voices entry, beside a book on another My vo
     expect(readRow('Book Two')).toEqual(before);
   });
 
-  it('answers success when the saved row only follows a link and the source was switched', async () => {
+  it.each([
+    ['no uuid', {}],
+    ['the uuid of its link', { voiceUuid: 'u_link' }],
+  ])('gives a saved row that only follows a link the My voice (%s)', async (_label, extra) => {
     writeBook('Book One', 1, one, wren());
-    writeBook('Book Two', 2, two, wren({ matchedFrom: { bookId: one, characterId: 'wren' } }));
+    writeBook('Book Two', 2, two, wren({ matchedFrom: { bookId: one, characterId: 'wren' }, ...extra }));
     await assignPlain([['L1', one]]);
     /* The drawer's preset pick: this book only, by the character's own id. */
     const pick = await request(app)
@@ -620,16 +623,8 @@ describe("a drawer Save naming a My voices entry, beside a book on another My vo
       .send({ override: { engine: 'kokoro', name: 'bm_george' }, scope: 'book', bookId: two });
     expect(pick.status).toBeLessThan(300);
     expect((await put({ engine: 'qwen', name: 'qwen-L1' }, { bookId: two })).status).toBeLessThan(300);
-  });
-
-  it('answers success when another row of the book on the same voice id took it', async () => {
-    writeBook('Book One', 1, one, wren());
-    await assignPlain([['L1', one]]);
-    const onL1 = readRow('Book One');
-    await assignPlain([['L2', one]]);
-    const sparrow = { ...onL1, id: 'wren-sparrow', sharedVoiceId: 'v_wren' };
-    writeFileSync(castPath('Book One'), JSON.stringify({ characters: [readRow('Book One'), sparrow] }));
-    expect((await put({ engine: 'qwen', name: 'qwen-L1' }, { bookId: one })).status).toBeLessThan(300);
+    const row = readRow('Book Two');
+    expect(row.overrideTtsVoices.qwen).toMatchObject({ name: 'qwen-L1', libraryUuid: 'L1' });
   });
 
   it('"All books" does not spread a uuid that names an entry', async () => {

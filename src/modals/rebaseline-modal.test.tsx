@@ -805,22 +805,19 @@ describe('RebaselineModal — the local mirror follows the LOADED book, not the 
     expect(row.voiceUuid).toBe('u-own');
   });
 
-  /* #6585: whether a borrower's own-slot uuid was somebody else's too is decided by the
-     server, so the mirror takes it from the saved cast. */
+  /* #6585: the server may copy the voice a row renders, or drop its uuid, so the mirror takes
+     what the answer says was saved. A later whole-roster save must not send the old ones back. */
   it.each([
-    ['the server dropped it', { id: 'det-marlow' }, undefined],
-    ['the server kept it', { id: 'det-marlow', voiceUuid: 'u-lent' }, 'u-lent'],
-  ])('mirrors the saved uuid of a borrowing row with its own slot: %s', async (_label, saved, uuid) => {
-    /* book-2 is the target; book-1 is the loaded book, re-read after the write. */
-    getBookState.mockImplementation(async (id: string) => ({
-      cast: {
-        characters:
-          id === 'book-1' ? [saved] : [char('narrator', 'Narrator', 400), char('marlow', 'Marlow', 90)],
-      },
-    }));
+    [
+      'a copy',
+      { voiceUuid: 'u-copy', qwen: { name: 'qwen-u-copy', variants: { angry: { name: 'qwen-u-copy__angry' } } } },
+    ],
+    ['no uuid', { qwen: { name: 'qwen-u-lent' } }],
+  ])('mirrors what the server saved on the row: %s', async (_label, saved: Record<string, unknown>) => {
+    targetCast();
     setVoiceOverrideLinked.mockImplementation(async () => ({
       canonicalVoiceId: 'det-marlow',
-      updated: [{ bookId: 'book-1', bookTitle: 'Book One', characterId: 'det-marlow' }],
+      updated: [{ bookId: 'book-1', bookTitle: 'Book One', characterId: 'det-marlow', saved }],
       failed: [],
     }));
     const store = makeStore(
@@ -830,8 +827,7 @@ describe('RebaselineModal — the local mirror follows the LOADED book, not the 
           ...char('det-marlow', 'Marlow', 60),
           voiceId: 'narrator',
           voiceUuid: 'u-lent',
-          matchedFrom: { bookTitle: 'Book One' },
-          overrideTtsVoices: { qwen: { name: 'qwen-u-lent' } },
+          overrideTtsVoices: { qwen: { name: 'qwen-u-lent', variants: { angry: { name: 'qwen-u-lent__angry' } } } },
         } as unknown as Character,
       ],
       VOICES,
@@ -839,8 +835,8 @@ describe('RebaselineModal — the local mirror follows the LOADED book, not the 
     );
     await approve(store, 'book-2');
     const row = store.getState().cast.characters.find((c) => c.id === 'det-marlow')!;
-    expect(row.voiceId).toBe('det-marlow');
-    expect(row.voiceUuid).toBe(uuid);
+    expect(row.voiceUuid).toBe(saved.voiceUuid);
+    expect(row.overrideTtsVoices?.qwen).toEqual(saved.qwen);
   });
 
   /* The loaded book is re-read at each write: a book switch while a server call is

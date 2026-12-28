@@ -1344,7 +1344,6 @@ export async function applyOverrideToCastFiles(
 }> {
   let keptOwnSlot = false;
   let leftOrigin = false;
-  let originTook = false;
   const otherThanEngine = override === null ? undefined : override.engine;
   /* Which sentinel a caller gets right: forEachMatchingCastCharacter's own
      branch at voices.ts:809 only honours `onlyBookDir` when `seriesFilter`
@@ -1403,11 +1402,20 @@ export async function applyOverrideToCastFiles(
     seriesFilter,
     (original, dir, borrowed) => {
       if (apart(original, dir)) return original;
+      const saved = !!origin && resolve(dir) === resolve(origin.bookDir) && original.id === origin.characterId;
+      /* #4948 -- the drawer's Save of a My voices entry on a row that only follows a link: it has
+         no voice to be left on, so it takes the slot. */
+      const savedBare = saved && !!libraryName && !hasSlot(original);
+      /* #4948 -- the Save did not change the row it was made on. */
+      const passedOver = (): CastCharacter => {
+        if (saved && libraryName) leftOrigin = true;
+        return original;
+      };
       /* #6243 — a borrowing row takes a designed voice only under a name it renders from or
          already has. */
-      if (borrowed && override?.engine === 'qwen') {
+      if (borrowed && override?.engine === 'qwen' && !savedBare) {
         const ownNames = [qwenStorageKey(original, original.id), normaliseCastCharacter(original).overrideTtsVoices?.qwen?.name];
-        if (!ownNames.includes(override.name)) return original;
+        if (!ownNames.includes(override.name)) return passedOver();
       }
       if (
         keepOwnSlot &&
@@ -1443,11 +1451,12 @@ export async function applyOverrideToCastFiles(
          (library slot and no-uuid row included) is declined. */
       if (
         designedUuid &&
+        !savedBare &&
         original.voiceUuid !== designedUuid &&
         (separatedUuid ||
           (original.voiceUuid && !original.overrideTtsVoices?.qwen?.libraryUuid))
       ) {
-        return original;
+        return passedOver();
       }
       const cloned = override === null
         ? characterHasClonedSlot(original)
@@ -1536,12 +1545,7 @@ export async function applyOverrideToCastFiles(
         override!.name !== qwenStorageKey(original, original.id)
       ) {
         const hasVoice = !!original.overrideTtsVoice || Object.keys(original.overrideTtsVoices ?? {}).length > 0;
-        if (hasVoice && typeof onlyBook !== 'object') {
-          const saved = !!origin && resolve(dir) === resolve(origin.bookDir) && original.id === origin.characterId;
-          /* A row with no Qwen slot only follows a link: it has no other voice to be left on. */
-          if (libraryName && saved && heldSlot?.name) leftOrigin = true;
-          return original;
-        }
+        if (hasVoice && typeof onlyBook !== 'object' && !savedBare) return passedOver();
         if (!libraryName) replacement.voiceUuid = designedUuid;
       }
       if (libraryName) {
@@ -1552,7 +1556,6 @@ export async function applyOverrideToCastFiles(
           provenance: holdsEntry ? heldSlot!.provenance : handedOn!.provenance,
         };
       }
-      if (origin && resolve(dir) === resolve(origin.bookDir)) originTook = true;
       /* #6283 — a voice chosen for one row by its own id is that row's: a later
          write to the shared id must not overwrite it. */
       return typeof onlyBook === 'object' ? withOwnVoice(replacement) : replacement;
@@ -1564,8 +1567,7 @@ export async function applyOverrideToCastFiles(
      sidecar was bounced in between. Cheap and side-effect free. */
   if (updated > 0) invalidateBaseVoiceCache();
   return { updated, skipped, ...(keptOwnSlot ? { keptOwnSlot: true as const } : {}),
-    /* Another row of the book on this voice id may be the one the Save was made on. */
-    ...(leftOrigin && !originTook ? { leftOrigin: true as const } : {}) };
+    ...(leftOrigin ? { leftOrigin: true as const } : {}) };
 }
 
 /* Set or clear the per-character Qwen quality tier (ttsModelKey) across every

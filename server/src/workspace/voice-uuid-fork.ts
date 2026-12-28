@@ -380,24 +380,42 @@ export async function scanVoiceHolders(
   return { books, followers, heldElsewhere, holderBookIds, unreadableDirs, chainUnreadable, unreadableMayHold, stranded };
 }
 
-/* #6585 -- is the file `row`'s uuid names somebody else's too? Somebody else is a row of this
-   book or another that renders the same key and is neither this character (the same id, or a
-   follower by link) nor on this row's voice id. A book that cannot be read counts. `rows`: the
-   row's own book, as the caller read it. `alsoHers` names further rows that are this character.
-   Takes no lock, so it is safe inside that book's. */
-export async function voiceFileIsAnothers(
+/* #6585 -- does a row a series write does not write render the file `row` renders? `writes` are
+   the rows it writes (by bookId) as one character; a row that follows one of them by link is
+   that character too. A book that cannot be read counts when it may hold the file, and so does
+   a library that cannot be listed: the caller only copies the voice. `rows`: the row's own
+   book. Read-only and lock-free. */
+export async function voiceFileRenderedOutside(
   bookDir: string,
   rows: CastRow[],
   row: CastRow,
-  alsoHers: VoiceHolds = () => false,
+  writes: ReadonlyMap<string, readonly string[]>,
 ): Promise<boolean> {
-  if (!row.voiceUuid) return false;
   const key = qwenStorageKey(row, row.id);
-  const holds: VoiceHolds = (y) =>
-    y.id !== row.id && y.voiceId !== row.id && qwenStorageKey(y, y.id) === key && !alsoHers(y);
-  if (rows.some(holds)) return true;
-  const scan = await scanVoiceHolders(bookDir, row, holds);
-  return scan.heldElsewhere || scan.unreadableDirs.length > 0;
+  const holds: VoiceHolds = (y) => hasSlot(y as never) && rendersStorageKey(y) && qwenStorageKey(y, y.id) === key;
+  let scan: VoiceScan;
+  try {
+    scan = await scanVoiceHolders(bookDir, row, holds);
+  } catch (e) {
+    if (e instanceof ScanBlindError) return true;
+    throw e;
+  }
+  if (scan.unreadableMayHold) return true;
+  const selfDir = resolve(bookDir);
+  const books = [{ dir: selfDir, bookId: await readBookId(selfDir), rows }, ...scan.books];
+  const mine = new Set<string>();
+  for (const book of books) {
+    for (const id of (book.bookId && writes.get(book.bookId)) || []) {
+      const written = book.rows.find((c) => c.id === id);
+      if (!written) continue;
+      mine.add(rowKey(book.dir, id));
+      const others = books.filter((o) => o !== book) as OtherBook[];
+      for (const f of await chainFollowers(resolve(book.dir), written, holds, others, new Set())) {
+        mine.add(rowKey(f.dir, f.characterId));
+      }
+    }
+  }
+  return books.some((b) => b.rows.some((y) => holds(y) && !mine.has(rowKey(b.dir, y.id))));
 }
 
 /* #6429 -- a row with a voice of its own and the rows in other books that follow it by link
