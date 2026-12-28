@@ -2,7 +2,9 @@
 // then reinstall from scratch. Does NOT touch server/.env or workspace/ (user data).
 // Native `fs.rm` is the idiomatic, cross-platform reset primitive. script.start uri
 // is sibling-relative to this script's dir (pinokio-scripts/), so 'install.js'.
-// The install marker goes first, then the "started" file is written (#6538), so a
+// The guard runs before anything is changed (#6562): a computer setup would refuse
+// keeps its runtime and stays marked as installed. See lib/reset-guard.js.
+// After it the install marker goes, then the "started" file is written (#6538), so a
 // Reset run from a release that includes this change never reads as installed when it
 // stops half-way, even on a pre-marker install.
 //
@@ -13,6 +15,15 @@
 // script.start uri is unaffected — sibling-relative resolution is correct as-is.
 module.exports = {
   run: [
+    // `path: '..'` runs it from the app root, like every shell step (see update.js).
+    {
+      method: 'shell.run',
+      params: {
+        path: '..',
+        conda: { path: 'env', python: '3.12' },
+        message: 'node pinokio-scripts/lib/reset-guard.js',
+      },
+    },
     { method: 'fs.rm', params: { path: '../.castwright-installed' } },
     {
       method: 'fs.write',

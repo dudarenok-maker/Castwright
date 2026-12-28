@@ -106,6 +106,19 @@ describe('UpgradeCard — staged confirm dialog', () => {
     expect(screen.queryByTestId('upgrade-same-version')).toBeNull();
   });
 
+  it('shows links and bold text in the release notes, not their Markdown (#6660)', async () => {
+    appInfo.current = {
+      appVersion: '1.6.0',
+      sidecarVersion: '1.6.0',
+      releaseNotes: '# Castwright 1.6.0\n- **Read [the guide](https://example.com/guide) first.** Then go on.',
+    };
+    h.getUpdateStatus.mockResolvedValue(status({}));
+    renderCard(staged({}));
+    const link = await screen.findByRole('link', { name: 'the guide' });
+    expect(link).toHaveAttribute('href', 'https://example.com/guide');
+    expect(screen.getByTestId('upgrade-confirm')).toHaveTextContent('Read the guide first. Then go on.');
+  });
+
   it('disables Apply and says why for a same-version candidate', async () => {
     h.getUpdateStatus.mockResolvedValue(status({}));
     renderCard(staged({ candidateVersion: '1.6.0', isSameVersion: true }));
