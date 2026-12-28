@@ -98,12 +98,12 @@ test('EBUSY on every run resolves npm’s code after all attempts and says so', 
   );
 });
 
-test('during Install the final lock line names Install, and Reset too', async () => {
+test('during Install the final lock line names Install', async () => {
   const h = harness([{ code: 1, stderr: LOCK_STDERR('EBUSY') }]);
   await runNpmCi({ ...h.options, retryAction: 'Install' });
   assert.equal(
     h.terminal().trimEnd().split('\n').at(-1),
-    'Error: npm ci still hit a file lock after 4 attempts. Close Castwright and anything else using its folder, then run Install again, or Reset if the menu shows Start instead.',
+    'Error: npm ci still hit a file lock after 4 attempts. Close Castwright and anything else using its folder, then run Install again.',
   );
 });
 

@@ -1356,10 +1356,21 @@ describe('a design that overlaps other work (#6392)', () => {
     expect(sparrowRow().voiceId).toBe('bob');
   });
 
-  it('an emotion design over her library voice still lands', async () => {
+  /* #4948 (plan 312) -- a variant on a row's own My voice is refused, so nothing is written. */
+  it('an emotion design over her library voice is refused and writes nothing', async () => {
     const before = start(libSlot);
-    expect((await variant('angry')).status).toBe(200);
-    expect(sparrowRow().voiceUuid).not.toBe('wren-uuid');
+    const row = sparrowRow();
+    const files = () =>
+      Object.fromEntries(
+        readdirSync(dirname(qwenVoicePtPath(KEY))).map((f) => [
+          f,
+          readFileSync(join(dirname(qwenVoicePtPath(KEY)), f), 'utf8'),
+        ]),
+      );
+    const voices = files();
+    expect((await variant('angry')).status).toBe(409);
+    expect(sparrowRow()).toEqual(row);
+    expect(files()).toEqual(voices);
     expectWrenUntouched(before);
   });
 
@@ -2075,7 +2086,14 @@ describe('a Save of a My voices name and the entry it names (#6456)', () => {
     'a %s design in the other book leaves the library file as it was',
     async (kind) => {
       await assignedAndSaved();
-      expect((await design('Book Two', kind === 'base' ? {} : { emotion: kind })).status).toBe(200);
+      const before = wrenIn('Book Two');
+      const res = await design('Book Two', kind === 'base' ? {} : { emotion: kind });
+      /* #4948 -- a row's own My voice takes no emotion variant (plan 312). */
+      expect(res.status).toBe(kind === 'base' ? 200 : 409);
+      if (kind !== 'base') {
+        expect(res.body.error).toContain('uses a voice from My voices');
+        expect(wrenIn('Book Two')).toEqual(before);
+      }
       expect(readPt(LIB)).toBe('LIB-VOICE');
       expect(existsSync(qwenVoicePtPath(`${LIB}__angry`))).toBe(false);
     },
@@ -3571,5 +3589,40 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
     patch('Book Two', SPARROW, { declinedVoiceFrom: [bookId('Book Three')] });
     await routes['the JSON design']('Book One', 'wren');
     for (const r of group()) expect(ptOf(r)).toBe('WREN-VOICE');
+  });
+});
+
+/* #6431 review pass 3 -- a row from before the marks: Wren borrows Bob's link and holds a slot on
+   his uuid (the old Assign, then a design of Bob). A series write must not take that uuid for hers. */
+describe('a series write from a row that borrows its link and holds a slot on the lender uuid', () => {
+  const world = () => {
+    writePt('qwen-bob-uuid', 'BOB-VOICE');
+    const bob = designed('bob', 'bob-uuid');
+    const wren = designed('wren', 'bob-uuid', { voiceId: 'bob' });
+    writeBook('Book One', 1, [bob, wren]);
+    writeBook('Book Two', 2, [row('wren')]);
+  };
+  const designWren = () =>
+    post('Book One', 'wren/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'wren' });
+  afterEach(() => {
+    rmSync(join(workspaceRoot, 'voice-library'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  it('"All books" from My voices, then a design of her, leaves his voice file', async () => {
+    world();
+    await libraryEntry();
+    writePt('qwen-lib-1', 'LIB-VOICE');
+    const send = (confirm: Row) =>
+      request(app)
+        .post('/api/voice-library/lib-1/assign')
+        .send({ bookId: bookId('Book One'), characterId: 'wren', modelKey: QWEN_KEY, confirm });
+    const asked = await send({});
+    expect(asked.status).toBe(409);
+    const res = await send({ replace: true, series: 'all', seriesDigest: asked.body.seriesDigest });
+    expect(res.status).toBe(200);
+    expect(readRow('Book Two', 'wren').voiceUuid).toBe(readRow('Book One', 'wren').voiceUuid);
+
+    expect((await designWren()).status).toBe(200);
+    expect(readPt('qwen-bob-uuid')).toBe('BOB-VOICE');
   });
 });

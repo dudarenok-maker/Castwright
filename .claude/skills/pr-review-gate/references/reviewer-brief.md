@@ -1370,6 +1370,20 @@ recite:
     back to the defect and expecting the case to still go red for its own
     reason (a holder still running would turn the mutant into a skip).
 
+101. **An identity read out of a storage name, although the name can belong to
+    another owner** (PR #6431, #6456: `qwen-<uuid>` also names a My voices
+    entry).
+
+102. **An exemption written for one caller of a shared writer that also applies
+    to its other callers** (PR #6431: a design's "rewrite a My voice row" also
+    ran for the drawer's Save).
+
+103. **A unit cut into pieces, while later steps still treat each piece as a
+    whole unit** (PR #6583, #6493: once a tag inside a spoken line was cut out,
+    an outer tag named only one half, turn-taking counted two turns, and an
+    earlier tag reached past the line's own). Checkable: list every consumer
+    that counts, names or walks the units, and give each a cut one.
+
 ### Keeping the catalogue current
 
 A catalogue written once is a snapshot that decays, and the next new shape

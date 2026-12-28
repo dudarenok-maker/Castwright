@@ -97,6 +97,7 @@ import { initialSentences } from '../data/sentences';
 import { ANALYSIS_NORTHERN_STAR, MOCK_STAGED_COVER_CANDIDATES } from '../mocks/canned-data';
 import mockStagedCover from '../mocks/assets/staged-cover.jpg';
 import { MOCK_LIBRARY } from '../mocks/library';
+import { mockQueueRequest } from '../mocks/mock-queue';
 import { MOCK_SERIES_MEMORY } from '../mocks/series-memory';
 import {
   HOLLOW_TIDE_LIBRARY,
@@ -1098,6 +1099,7 @@ function buildSolwayBayMockState(): BookStateResponse {
       author: 'Marin Vale',
       series: 'Northern Coast Trilogy',
       seriesPosition: 1,
+      language: 'en',
       isStandalone: false,
       manuscriptFile: 'manuscript.epub',
       castConfirmed: true,
@@ -1153,6 +1155,7 @@ function buildNorthernStarMockState(): BookStateResponse {
       author: 'Marin Vale',
       series: 'Northern Coast Trilogy',
       seriesPosition: 2,
+      language: 'en',
       isStandalone: false,
       manuscriptFile: 'manuscript.epub',
       castConfirmed: true,
@@ -1207,6 +1210,7 @@ function buildCarricksCompassMockState(): BookStateResponse {
       author: 'Marin Vale',
       series: 'Northern Coast Trilogy',
       seriesPosition: 3,
+      language: 'en',
       isStandalone: false,
       manuscriptFile: 'manuscript.epub',
       castConfirmed: true,
@@ -1535,6 +1539,7 @@ export async function mockPutBookState(
 export function _resetMockBookStates(): void {
   MOCK_BOOK_STATES.clear();
   MOCK_EDIT_EPOCHS.clear();
+  MOCK_SEPARATED_UUIDS.clear();
   seedDefaultMockBookStates();
   // Coupled reset: sample overlay must clear whenever the state table does.
   _resetMockSample();
@@ -1999,6 +2004,28 @@ function mockStreamGeneration({
     const chapters = getChapters?.() ?? [];
     const inFlight = chapters.filter((c) => c.state === 'in_progress');
     const queued = chapters.filter((c) => c.state === 'queued');
+
+    /* #6420 — e2e knob: fail this stream's in-flight chapter, once, in the
+       server's order (queue_paused for a storm, chapter_failed, idle). */
+    const win = window as unknown as {
+      __mockGenFailure?: Pick<
+        Parameters<StreamArgs['onTick']>[0],
+        'errorCode' | 'errorReason' | 'remediation'
+      >;
+    };
+    const failure = win.__mockGenFailure;
+    const failed = failure && inFlight.find((c) => chapterIds?.includes(c.id));
+    if (failure && failed) {
+      delete win.__mockGenFailure;
+      if (failure.errorCode === 'recycle-storm') {
+        mockQueueRequest('/api/queue/pause', { method: 'POST', body: '{"paused":true}' });
+        onTick({ type: 'queue_paused', errorCode: 'recycle-storm' });
+      }
+      onTick({ type: 'chapter_failed', chapterId: failed.id, ...failure });
+      onTick({ type: 'idle' });
+      clearInterval(handle);
+      return;
+    }
 
     if (inFlight.length === 0 && queued.length === 0) {
       onTick({ type: 'idle' });
@@ -10965,6 +10992,16 @@ export type CloneEngineSlot =
   ApiPaths['/api/voice-library/{voiceUuid}/assign']['post']['responses']['200']['content']['application/json']['written'][number];
 export type AssignLibraryVoiceResult =
   ApiPaths['/api/voice-library/{voiceUuid}/assign']['post']['responses']['200']['content']['application/json'];
+type AssignLibraryVoicePost = ApiPaths['/api/voice-library/{voiceUuid}/assign']['post'];
+export type AssignLibraryVoiceBody = Omit<
+  AssignLibraryVoicePost['requestBody']['content']['application/json'],
+  'modelKey'
+> & { modelKey?: TtsModelKey };
+export type AssignLibraryVoiceConfirm = NonNullable<AssignLibraryVoiceBody['confirm']>;
+/* #4948 — what the assign route's 409 carries besides its sentence; the real and
+   mock calls put these on the Error they throw. */
+export type AssignLibraryVoiceRefusal =
+  AssignLibraryVoicePost['responses'][409]['content']['application/json'];
 export type UnassignLibraryVoiceResult =
   ApiPaths['/api/voice-library/{voiceUuid}/assign']['delete']['responses']['200']['content']['application/json'];
 
@@ -11132,7 +11169,7 @@ async function realPromoteToLibrary(body: {
 
 async function realAssignLibraryVoice(
   voiceUuid: string,
-  body: { bookId: string; characterId: string; modelKey?: TtsModelKey },
+  body: AssignLibraryVoiceBody,
 ): Promise<AssignLibraryVoiceResult> {
   const res = await fetch(`/api/voice-library/${encodeURIComponent(voiceUuid)}/assign`, {
     method: 'POST',
@@ -11145,13 +11182,20 @@ async function realAssignLibraryVoice(
      fallback below would produce, matching realDeleteVoiceLibrary's 409
      handling above. */
   if (res.status === 409) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error((err as { error?: string }).error || 'Voice library assign failed.');
+    const err = (await res.json().catch(() => ({}))) as Partial<AssignLibraryVoiceRefusal>;
+    const { code, needs, engine, seriesBooks, seriesDigest, listChanged, picked } = err;
+    throw Object.assign(new Error(err.error || 'Voice library assign failed.'), {
+      code,
+      needs,
+      engine,
+      seriesBooks,
+      seriesDigest,
+      listChanged,
+      picked,
+    });
   }
   if (!res.ok)
-    throw new Error(
-      `Voice library assign failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+    throw new Error((await failureSentence(res)) ?? `Voice library assign failed (${res.status}).`);
   return res.json();
 }
 
@@ -11666,13 +11710,254 @@ export function _mockAssignAdvisory(
   return otherBlock ? _mockAdvisoryMessage(otherBlock, entry, otherEngine) : undefined;
 }
 
+type MockSeriesBook = NonNullable<AssignLibraryVoiceRefusal['seriesBooks']>[number];
+
+/* The uuids "Only this book" made: a row on one is kept different on purpose. */
+const MOCK_SEPARATED_UUIDS = new Set<string>();
+
+/* #4948 — the mock's mirror of the route's confirming mode, over MOCK_BOOK_STATES.
+   Approximations: "the same person" is a matching id or name, no row borrows
+   another's voice, no voice file can be missing, and no state file can be damaged. */
+function _mockAssignConfirmed(
+  entry: VoiceLibraryEntry,
+  body: AssignLibraryVoiceBody,
+  confirm: AssignLibraryVoiceConfirm,
+): AssignLibraryVoiceResult {
+  const picked = MOCK_BOOK_STATES.get(body.bookId);
+  const row = picked?.cast?.characters.find((c) => c.id === body.characterId);
+  if (!picked?.cast || !row) throw new Error('That character is no longer in this book.');
+  if (entry.consent?.revokedAt) throw new Error('Consent for this voice has been revoked.');
+
+  const uuid = entry.voiceUuid;
+  const written = _mockAssignWrittenSlots(entry);
+  const routedFor = (c: Character) => c.ttsEngine ?? _mockRoutedEngine(body.modelKey);
+  const engineFor = (c: Character): CloneEngineSlot => {
+    const routed = routedFor(c);
+    return routed === 'coqui' && written.includes('coqui') ? 'coqui' : 'qwen';
+  };
+  const needsSwitch = (c: Character) => engineFor(c) !== routedFor(c);
+  const replaces = (c: Character): MockSeriesBook['replaces'] => {
+    const { qwen, coqui } = c.overrideTtsVoices ?? {};
+    const held = [
+      qwen?.libraryUuid !== uuid ? qwen : undefined,
+      written.includes('coqui') && coqui?.libraryUuid !== uuid && coqui?.libraryUuid
+        ? coqui
+        : undefined,
+    ].find(Boolean);
+    if (!held) return null;
+    if (!held.libraryUuid) return 'designed';
+    return held.provenance === 'cloned' ? 'clone' : 'my_voice';
+  };
+
+  const engine = engineFor(row);
+  const block = entry.provenance === 'cloned' ? _mockClonedAssignBlock(entry, engine) : null;
+  if (block) throw new Error(_mockBlockMessage(block, entry, engine));
+
+  const { state } = picked;
+  const others = state.isStandalone
+    ? []
+    : [...MOCK_BOOK_STATES.values()]
+        .filter(
+          (b) =>
+            b.state.bookId !== body.bookId &&
+            !b.state.isStandalone &&
+            b.state.author === state.author &&
+            b.state.series === state.series,
+        )
+        .sort((a, b) => (a.state.seriesPosition ?? 0) - (b.state.seriesPosition ?? 0));
+  const series = others.flatMap((book) => {
+    const rows = (book.cast?.characters ?? []).filter(
+      (c) => c.id === row.id || c.name === row.name,
+    );
+    if (rows.length === 0) return [];
+    const keptApart = rows.some(
+      (c) =>
+        c.declinedVoiceFrom?.includes(body.bookId) ||
+        (!!row.voiceUuid && c.declinedVoiceUuids?.includes(row.voiceUuid)) ||
+        (!!c.voiceUuid &&
+          c.voiceUuid !== row.voiceUuid &&
+          !row.declinedVoiceUuids?.includes(c.voiceUuid) &&
+          MOCK_SEPARATED_UUIDS.has(c.voiceUuid)),
+    );
+    const plays = rows.every((c) => c.overrideTtsVoices?.[engineFor(c)]?.libraryUuid === uuid);
+    const entryState: MockSeriesBook['state'] = !book.state.castConfirmed
+      ? 'not_confirmed'
+      : !state.language || book.state.language !== state.language
+        ? 'other_language'
+        : keptApart
+          ? 'kept_different'
+          : plays
+            ? 'same'
+            : 'differs';
+    const found: MockSeriesBook = {
+      bookId: book.state.bookId,
+      title: book.state.title,
+      state: entryState,
+      replaces: plays ? null : (rows.map(replaces).find(Boolean) ?? null),
+      switchEngine: rows.some(needsSwitch),
+      borrows: false,
+    };
+    return [{ book, rows, found }];
+  });
+
+  const all = confirm.series === 'all';
+  const rewritten = all ? series.filter((s) => s.found.state === 'differs') : [];
+  /* As the route's digest: the picked row's voices, then the list (JSON has no line break). */
+  const pickedPart = JSON.stringify(row.overrideTtsVoices ?? null);
+  const seriesDigest = `${pickedPart}\n${JSON.stringify(
+    series.map((s) => [s.found, s.rows.map((c) => c.overrideTtsVoices)]),
+  )}`;
+  const sent = confirm.seriesDigest;
+  const rowChanged = sent !== undefined && sent.split('\n')[0] !== pickedPart;
+  const listChanged = rowChanged || (all && sent !== undefined && sent !== seriesDigest);
+  const stale = listChanged || (all && sent === undefined && series.length > 0);
+  const answered: AssignLibraryVoiceConfirm = stale ? {} : confirm;
+  const needs: NonNullable<AssignLibraryVoiceRefusal['needs']> = [];
+  const hasVoice = replaces(row) !== null;
+  if ((hasVoice || rewritten.some((s) => s.found.replaces)) && !answered.replace) {
+    needs.push('replace');
+  }
+  if ((needsSwitch(row) || rewritten.some((s) => s.found.switchEngine)) && !answered.switchEngine) {
+    needs.push('switch_engine');
+  }
+  if (answered.series === undefined && series.some((s) => s.found.state === 'differs')) {
+    needs.push('series');
+  }
+  if (stale || needs.length > 0) {
+    const message = rowChanged
+      ? `"${row.name}" changed voice while you were choosing, so nothing was assigned yet. Check it again.`
+      : listChanged
+        ? 'The books changed while you were choosing, so nothing was assigned yet. Check the list again.'
+        : 'Confirm this assignment before it is made.';
+    throw Object.assign(new Error(message), {
+      code: 'confirm_needed' as const,
+      needs,
+      engine: routedFor(row),
+      seriesBooks: series.map((s) => s.found),
+      seriesDigest,
+      picked: {
+        hasVoice,
+        switchEngine: needsSwitch(row),
+        overrideTtsVoices: row.overrideTtsVoices ?? {},
+      },
+      ...(listChanged ? { listChanged: true } : {}),
+    });
+  }
+
+  const withVoice = (c: Character): Character => {
+    const slot = { libraryUuid: uuid, provenance: entry.provenance };
+    const next: Character = {
+      ...c,
+      overrideTtsVoices: {
+        ...c.overrideTtsVoices,
+        qwen: { ...slot, name: `qwen-${uuid}` },
+        ...(written.includes('coqui') ? { coqui: { ...slot, name: `xtts-${uuid}` } } : {}),
+      },
+      ttsEngine: engineFor(c),
+      voiceState: c.voiceState === 'locked' ? 'locked' : 'tuned',
+    };
+    delete next.matchFactors;
+    return next;
+  };
+  const save = (book: BookStateResponse, ids: string[], change: (c: Character) => Character) =>
+    MOCK_BOOK_STATES.set(book.state.bookId, {
+      ...book,
+      cast: {
+        ...book.cast,
+        characters: (book.cast?.characters ?? []).map((c) =>
+          ids.includes(c.id) ? change(c) : c,
+        ),
+      },
+    });
+
+  let character = withVoice(row);
+  if (confirm.series === 'book' && series.length > 0) {
+    /* Later books are kept apart by the new uuid alone. */
+    const position = state.seriesPosition;
+    const apart = series
+      .filter((s) => {
+        const theirs = s.book.state.seriesPosition;
+        const later = position != null && theirs != null && theirs > position;
+        return s.found.state === 'differs' && !later;
+      })
+      .map((s) => s.found.bookId);
+    const voiceUuid = makeSecureUuid();
+    MOCK_SEPARATED_UUIDS.add(voiceUuid);
+    character = {
+      ...character,
+      voiceUuid,
+      ...(row.voiceUuid
+        ? { declinedVoiceUuids: [...(row.declinedVoiceUuids ?? []), row.voiceUuid] }
+        : {}),
+      ...(apart.length
+        ? { declinedVoiceFrom: [...(row.declinedVoiceFrom ?? []), ...apart] }
+        : {}),
+    };
+  }
+  if (all) {
+    const shared = { voiceId: row.voiceId ?? row.id, voiceUuid: row.voiceUuid ?? makeSecureUuid() };
+    const shares = series.filter(
+      (s) => s.found.state === 'differs' || s.found.state === 'same',
+    );
+    const books = new Set([body.bookId, ...shares.map((s) => s.found.bookId)]);
+    const uuids = new Set([row.voiceUuid, ...shares.flatMap((s) => s.rows.map((c) => c.voiceUuid))]);
+    /* Marks against what now shares the voice go, on every row written. */
+    const unmarked = (c: Character): Character => {
+      const next = { ...c };
+      const from = c.declinedVoiceFrom?.filter((id) => !books.has(id));
+      const voices = c.declinedVoiceUuids?.filter((u) => !uuids.has(u));
+      if (from?.length) next.declinedVoiceFrom = from;
+      else delete next.declinedVoiceFrom;
+      if (voices?.length) next.declinedVoiceUuids = voices;
+      else delete next.declinedVoiceUuids;
+      return next;
+    };
+    character = unmarked({ ...character, ...shared });
+    for (const s of shares) {
+      save(s.book, s.rows.map((c) => c.id), (c) => ({
+        ...unmarked(s.found.state === 'differs' ? withVoice(c) : c),
+        ...shared,
+      }));
+    }
+  }
+  save(picked, [row.id], () => character);
+
+  const otherSlot = otherCloneEngineSlot(engine);
+  const otherBlock =
+    entry.provenance === 'cloned' ? _mockClonedAssignBlock(entry, otherSlot) : null;
+  return {
+    updated: 1,
+    written,
+    character,
+    ...(otherBlock ? { warning: _mockAdvisoryMessage(otherBlock, entry, otherSlot) } : {}),
+    ...(all
+      ? {
+          books: [
+            { bookId: body.bookId, title: state.title, outcome: 'assigned' as const },
+            ...series.map(({ found }) => ({
+              bookId: found.bookId,
+              title: found.title,
+              outcome:
+                found.state === 'differs'
+                  ? ('assigned' as const)
+                  : found.state === 'same'
+                    ? ('unchanged' as const)
+                    : ('left_alone' as const),
+            })),
+          ],
+        }
+      : {}),
+  };
+}
+
 export async function mockAssignLibraryVoice(
   voiceUuid: string,
-  body: { bookId: string; characterId: string; modelKey?: TtsModelKey },
+  body: AssignLibraryVoiceBody,
 ): Promise<AssignLibraryVoiceResult> {
   await wait(60);
   const entry = mockVoiceLibraryEntries.find((e) => e.voiceUuid === voiceUuid);
   if (!entry) throw new Error(`No voice-library entry "${voiceUuid}".`);
+  if (body.confirm) return _mockAssignConfirmed(entry, body, body.confirm);
   const guardError = _mockAssignGuardError(entry, body.modelKey);
   if (guardError) throw new Error(guardError);
 
