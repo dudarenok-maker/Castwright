@@ -7,6 +7,7 @@
    POST /api/import/portable
         → multipart/form-data with `file` carrying the bundle.
         → 201 { bookId, targetPath, importedFiles, restored } on success.
+        → 413 { error: 'bundle_too_large', message } over 4 GB.
         → 400 with { error, reason } on a malformed bundle.
         → 409 with { error: 'import_retry', message } when a voice the copy of a
               book needs is being saved, or the library changed twice under the
@@ -18,16 +19,14 @@
               overwrite's target stopped being the book it named). The body
               names no path; the raw conflict goes to the server log.
 
-   The POST honours the same 50 MB multipart limit as /api/import (the
-   manuscript-upload route) — see server/src/routes/import.ts:40. Bundles
-   larger than 50 MB would be the audio-heavy case; the limit can be
-   raised per-deployment via a future env knob. */
+   The upload is written to a temporary file, not held in memory (#6462):
+   a backup of a normal-length book is several hundred MB of audio. */
 
 import { Router } from 'express';
-import type { Request, Response } from '../http.js';
+import type { NextFunction, Request, Response } from '../http.js';
 import multer from 'multer';
 import { existsSync } from 'node:fs';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { buildPortableBundle, readPortableSnapshot } from '../export/build-portable-book.js';
 import {
@@ -56,9 +55,11 @@ import {
   slug as slugify,
 } from '../workspace/paths.js';
 import { renameWithRetry } from '../workspace/atomic-rename.js';
+import { makeStagingDir } from '../workspace/portable-staging.js';
 import { pathForClient } from '../lan-paths.js';
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
+/** #6462: the largest backup the import accepts. */
+export const MAX_BUNDLE_BYTES = 4 * 1024 ** 3;
 
 export const portableExportRouter = Router();
 
@@ -150,29 +151,67 @@ async function stagePortableLocally(bookDir: string, filename: string, buf: Buff
   }
 }
 
-export const portableImportRouter = Router();
+/** Write the multipart `file` of the request into `dir`. */
+function receiveBundle(
+  req: Request,
+  res: Response,
+  dir: string,
+  maxUploadBytes: number,
+): Promise<void> {
+  const upload = multer({
+    storage: multer.diskStorage({
+      destination: dir,
+      filename: (_req, _file, done) => done(null, 'upload.zip'),
+    }),
+    limits: { fileSize: maxUploadBytes },
+  });
+  return new Promise((resolve, reject) => {
+    upload.single('file')(req, res, (e: unknown) => (e ? reject(e) : resolve()));
+  });
+}
 
 /** POST /api/import/portable — accept a multipart bundle and write it to the
-    workspace. The conflict-strategy query/body param defaults to 'rename'. */
-portableImportRouter.post(
-  '/portable',
-  upload.single('file'),
-  async (req: Request, res: Response) => {
-    if (!req.file) {
-      return res
-        .status(400)
-        .json({ error: 'missing_file', message: 'multipart `file` is required.' });
-    }
-    /* onConflict is opt-in. Accept it from either the query string or the
-       multipart body; default to 'rename' so a double-click on Import
-       never silently overwrites. */
-    const raw =
-      (req.body?.onConflict as string | undefined) ?? (req.query?.onConflict as string | undefined);
-    const onConflict: ConflictStrategy | undefined =
-      raw === 'rename' || raw === 'overwrite' || raw === 'fail' ? raw : undefined;
-
+    workspace. The conflict-strategy query/body param defaults to 'rename'.
+    Tests pass a small `maxUploadBytes`. */
+export function createPortableImportRouter(maxUploadBytes: number = MAX_BUNDLE_BYTES): Router {
+  const router = Router();
+  router.post('/portable', async (req: Request, res: Response, next: NextFunction) => {
+    /* #6462 -- the upload is written under `.staging/`, and removed on every
+       exit: success, refusal, over the limit, or a client that breaks off. */
+    let uploadDir: string | undefined;
     try {
-      const result = await importPortableBundle(req.file.buffer, { onConflict });
+      uploadDir = await makeStagingDir();
+      /* A client that left during that await: multer would never call back. */
+      if (req.destroyed) return;
+      try {
+        await receiveBundle(req, res, uploadDir, maxUploadBytes);
+      } catch (e) {
+        if (e instanceof multer.MulterError && e.code === 'LIMIT_FILE_SIZE') {
+          return res.status(413).json({
+            error: 'bundle_too_large',
+            message: "This backup is larger than 4 GB, so it can't be imported here.",
+          });
+        }
+        /* A file system error names the path: answer the fixed sentence below.
+           The rest (a malformed multipart body) is the error handler's. */
+        if ((e as NodeJS.ErrnoException).syscall) throw e;
+        return next(e);
+      }
+      if (!req.file) {
+        return res
+          .status(400)
+          .json({ error: 'missing_file', message: 'multipart `file` is required.' });
+      }
+      /* onConflict is opt-in. Accept it from either the query string or the
+         multipart body; default to 'rename' so a double-click on Import
+         never silently overwrites. */
+      const raw =
+        (req.body?.onConflict as string | undefined) ??
+        (req.query?.onConflict as string | undefined);
+      const onConflict: ConflictStrategy | undefined =
+        raw === 'rename' || raw === 'overwrite' || raw === 'fail' ? raw : undefined;
+
+      const result = await importPortableBundle({ path: req.file.path }, { onConflict });
       return res.status(201).json({ ...result, targetPath: pathForClient(req, result.targetPath) });
     } catch (e) {
       if (e instanceof BundleConflictError) {
@@ -220,6 +259,15 @@ portableImportRouter.post(
             ? e.message
             : 'Importing the bundle failed. See the server log for details.',
       });
+    } finally {
+      if (uploadDir) {
+        await rm(uploadDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(
+          (err) => console.warn('[portable-import] could not remove the upload', err),
+        );
+      }
     }
-  },
-);
+  });
+  return router;
+}
+
+export const portableImportRouter = createPortableImportRouter();

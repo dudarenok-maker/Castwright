@@ -2867,7 +2867,9 @@ export interface paths {
          *     field carrying a `.zip` bundle produced by
          *     `GET /api/books/:bookId/export/portable`. The MANIFEST.json
          *     envelope must declare a `schemaVersion` this server understands
-         *     (currently 1).
+         *     (currently 1). The upload limit is 4 GB (413 above it); the file
+         *     is held on disk, not in memory, and the server allows one hour
+         *     for a request to arrive.
          *
          *     Conflict handling (when a book directory already exists at the
          *     author/series/title path the bundle's state.json declares):
@@ -14243,6 +14245,19 @@ export interface operations {
                         /** @enum {string} */
                         code?: "book_busy" | "take_repair_pending";
                         message?: string;
+                    };
+                };
+            };
+            /** @description The bundle is larger than 4 GB. Nothing was imported. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "bundle_too_large";
+                        message: string;
                     };
                 };
             };

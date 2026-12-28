@@ -36,12 +36,12 @@ import { describeCertlessHttpBind, selectBindHost } from './bind-host.js';
 installCrashHandlers();
 installExitLogging();
 
-import { createServer as createHttpServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app } from './app.js';
 import { createLanHttpsServer } from './proxy-protocol.js';
+import { createAppHttpServer } from './app-http-server.js';
 import { lanExposureWarning } from './lan-safety.js';
 import { ensureLanAuthToken } from './lan-auth.js';
 import { setLanRuntime } from './lan-runtime.js';
@@ -846,7 +846,7 @@ async function main(): Promise<void> {
       autoRebind,
     });
   } else {
-    const server = createHttpServer(app);
+    const server = createAppHttpServer(app);
     listenWithAutoRebind(server, {
       startPort: PORT,
       host: bindHost,

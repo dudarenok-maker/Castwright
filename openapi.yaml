@@ -4690,7 +4690,9 @@ paths:
         field carrying a `.zip` bundle produced by
         `GET /api/books/:bookId/export/portable`. The MANIFEST.json
         envelope must declare a `schemaVersion` this server understands
-        (currently 1).
+        (currently 1). The upload limit is 4 GB (413 above it); the file
+        is held on disk, not in memory, and the server allows one hour
+        for a request to arrive.
 
         Conflict handling (when a book directory already exists at the
         author/series/title path the bundle's state.json declares):
@@ -4784,6 +4786,16 @@ paths:
                 properties:
                   error: { type: string }
                   code: { type: string, enum: [book_busy, take_repair_pending] }
+                  message: { type: string }
+        '413':
+          description: The bundle is larger than 4 GB. Nothing was imported.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, message]
+                properties:
+                  error: { type: string, enum: [bundle_too_large] }
                   message: { type: string }
         '500':
           description: |
