@@ -46,25 +46,35 @@ interface CastJson {
 
 /** A book of the series, or one that may be, whose state.json or cast.json cannot be read,
     or holds nothing usable.
+    `untitled`: its title is not known, so `bookTitle` is its folder's name.
+    `rows`: its characters, when only its state.json is damaged; without them it may hold any voice.
     `bookDir` and `error` are for the log, never for a response. */
 export interface UnreadableBook {
   bookTitle: string;
   bookDir: string;
   error: unknown;
+  untitled?: true;
+  rows?: FullCastCharacter[];
 }
 
 export interface SeriesFullCastScan {
   records: SeriesFullCastEntry[];
   unreadable: UnreadableBook[];
+  /** Books of the series whose cast is not confirmed and does not parse. A rebaseline never
+      reaches them, so it does not name them, but their rows may already be on a shared voice. */
+  unconfirmed: UnreadableBook[];
+  /** A folder where a book of the series may lie could not be listed. */
+  blind: boolean;
 }
 
-function listDirs(path: string): string[] {
+function listDirs(path: string, unlisted: string[]): string[] {
   if (!existsSync(path)) return [];
   try {
     return readdirSync(path, { withFileTypes: true })
       .filter((d) => d.isDirectory())
       .map((d) => d.name);
   } catch {
+    unlisted.push(resolve(path).toLowerCase());
     return [];
   }
 }
@@ -82,7 +92,11 @@ const seriesFolderOf = (bookDir: string): string => dirname(resolve(bookDir)).to
    its series, so its folder decides, as in `scanSeriesBooksStrict`. A lost file
    counts as damaged: a confirmed book with no list of characters, and a state.json
    that names no book, or is gone while the cast is still there. A folder with
-   neither file is a book not yet written, and is passed over. */
+   neither file is a book not yet written, and is passed over.
+
+   This is the one answer to "which books of the series cannot be read": the re-voice
+   window names them from it, and `unreadableSeriesBook` (voice-uuid-fork.ts) keeps
+   their voice files from it. */
 export async function scanSeriesFullCharacters(
   author: string,
   series: string,
@@ -91,6 +105,8 @@ export async function scanSeriesFullCharacters(
   ensureWorkspace();
   const records: SeriesFullCastEntry[] = [];
   const unreadable: UnreadableBook[] = [];
+  const unconfirmed: UnreadableBook[] = [];
+  const unlisted: string[] = [];
   const damagedStates: Array<{ bookDir: string; error: unknown }> = [];
   const seriesFolders = new Set([seriesFolderOf(bookDirByDisplay(author, series, 'book'))]);
   /* A standalone is in no series, and every standalone shares one folder. */
@@ -123,9 +139,10 @@ export async function scanSeriesFullCharacters(
     }
     if (state.author !== author || state.series !== series) return;
     seriesFolders.add(seriesFolderOf(bookDir));
-    if (!state.castConfirmed || excluded) return;
+    if (excluded) return;
     try {
       const cast = await readJson<CastJson>(castJsonPath(bookDir));
+      if (!state.castConfirmed) return;
       if (!Array.isArray(cast?.characters)) {
         if (!existsSync(bookDir)) return; // renamed or removed mid-walk
         throw new Error('cast.json is missing or has no list of characters');
@@ -136,24 +153,27 @@ export async function scanSeriesFullCharacters(
       }
     } catch (error) {
       logPassedOver(bookDir, error);
-      unreadable.push({ bookTitle: state.title, bookDir, error });
+      (state.castConfirmed ? unreadable : unconfirmed).push({ bookTitle: state.title, bookDir, error });
     }
   };
-  for (const authorName of listDirs(BOOKS_ROOT)) {
-    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
-      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
+  for (const authorName of listDirs(BOOKS_ROOT, unlisted)) {
+    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName), unlisted)) {
+      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName), unlisted)) {
         await readBook(join(BOOKS_ROOT, authorName, seriesName, titleName));
       }
     }
   }
-  if (askedIsStandalone) return { records, unreadable: [] };
+  if (askedIsStandalone) return { records, unreadable: [], unconfirmed: [], blind: false };
   /* Only now are all the folders of the series known. */
   for (const { bookDir, error } of damagedStates) {
     if (seriesFolders.has(seriesFolderOf(bookDir))) {
-      unreadable.push({ bookTitle: basename(bookDir), bookDir, error });
+      const cast = await readJson<CastJson>(castJsonPath(bookDir)).catch(() => null);
+      const rows = Array.isArray(cast?.characters) ? cast.characters : undefined;
+      unreadable.push({ bookTitle: basename(bookDir), bookDir, error, untitled: true, rows });
     }
   }
-  return { records, unreadable };
+  const blind = unlisted.some((dir) => [...seriesFolders].some((f) => f === dir || f.startsWith(dir + sep)));
+  return { records, unreadable, unconfirmed, blind };
 }
 
 /* Convenience: resolve (author, series) for a bookId and return its
@@ -162,7 +182,7 @@ export async function scanSeriesFullCharacters(
    standalone is in no series, so it has no series-mates to aggregate). */
 export async function scanSeriesFullCharactersForBookId(bookId: string): Promise<SeriesFullCastScan> {
   const resolved = await findAuthorSeriesForBookId(bookId);
-  if (!resolved) return { records: [], unreadable: [] };
+  if (!resolved) return { records: [], unreadable: [], unconfirmed: [], blind: false };
   return scanSeriesFullCharacters(resolved.author, resolved.series, { excludeBookId: bookId });
 }
 

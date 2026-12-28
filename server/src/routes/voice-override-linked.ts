@@ -62,6 +62,7 @@ import {
   recordSeparatedVoice,
   UNNAMED_OWN_STAMP,
 } from '../workspace/separated-voices.js';
+import { readCopiedFrom } from '../workspace/variant-base-rev.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import {
   asRejoining,
@@ -296,16 +297,22 @@ voiceOverrideLinkedRouter.post(
           const writes = new Map([...byBook].map(([id, b]) => [id, b.ids]));
           writes.set(bookId, sourceIds);
           const fromKey = qwenStorageKey(source, source.id);
+          /* #6601 -- a proposal a later design moved the row off, before it failed: the row's own
+             key holds that voice now. */
+          const asked = name?.toLowerCase();
+          if ((await readCopiedFrom(fromKey)).some((k) => k.toLowerCase() === asked)) name = fromKey;
           if (moves || (await voiceFileRenderedOutside(sourceLocated.bookDir, sourceCast.characters, source, writes))) {
             /* A clear leaves them no voice, so there is nothing to take. A request that names
                the voice plays it, on a row with a slot or without. */
-            const sent = override?.name.toLowerCase();
+            const sent = name?.toLowerCase();
+            /* A new design goes under the row's own key, beside a My voice its slot plays. */
+            const ownFile = sent === fromKey.toLowerCase() && fromKey !== `qwen-${slot?.libraryUuid}`;
             const named = !!override && [fromKey, slot?.name].some((n) => n?.toLowerCase() === sent);
             const played =
               named ||
               sourceCast.characters.some((c) => sourceIds.includes(c.id) && hasSlot(c)) ||
               [...byBook].some(([id, b]) => bookRows.get(id)?.some((c) => b.ids.includes(c.id) && hasSlot(c)));
-            const copy = override ? await voiceToLeaveWith(source, fromKey, played) : undefined;
+            const copy = override ? await voiceToLeaveWith(source, fromKey, played, ownFile) : undefined;
             /* A "Don't reuse" voice stays one on the uuid it moves to. */
             const from = source.voiceUuid;
             if (copy && from && isDeclineSeparatedVoiceSync(from, groupSource.declinerUuids.has(from))) {
@@ -313,7 +320,7 @@ voiceOverrideLinkedRouter.post(
             }
             left = { fromKey, fromUuid: source.voiceUuid, copy };
             uuid = copy?.voiceUuid;
-            if (copy && !slot?.libraryUuid && named) {
+            if (copy && named && (ownFile || !slot?.libraryUuid)) {
               name = copy.key;
             }
           }
@@ -415,10 +422,16 @@ interface SavedRow {
 
 /* #6585 -- the voice the written rows take when `row`'s is somebody else's too: a copy of its
    file, or a new uuid with no file when it has none to copy (a My voice plays the library's
-   file; a voice whose file is gone). A clone is never copied, and a voice that cannot be read
-   is not one that is gone, unless no written row plays one (`played`). */
-async function voiceToLeaveWith(row: PersistedCharacter, key: string, played: boolean): Promise<VoiceCopy> {
-  if (!row.overrideTtsVoices?.qwen?.libraryUuid) {
+   file, unless the request names the row's `ownFile`; a voice whose file is gone). A clone is
+   never copied, and a voice that cannot be read is not one that is gone, unless no written row
+   plays one (`played`). */
+async function voiceToLeaveWith(
+  row: PersistedCharacter,
+  key: string,
+  played: boolean,
+  ownFile: boolean,
+): Promise<VoiceCopy> {
+  if (ownFile || !row.overrideTtsVoices?.qwen?.libraryUuid) {
     if (isLibraryVoiceUuid(row.voiceUuid)) {
       const entry = await readEntry(row.voiceUuid!);
       if (!entry || isCloneEntry(entry)) {

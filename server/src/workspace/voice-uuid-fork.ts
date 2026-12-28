@@ -29,7 +29,7 @@
 
    Writes nothing and takes no lock. */
 
-import { dirname, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
 import { BOOKS_ROOT, castJsonPath, castReuseCarryoverJsonPath, stateJsonPath } from './paths.js';
 import { readJson } from './state-io.js';
@@ -41,6 +41,7 @@ import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { dropStaleVariants } from './variant-base-rev.js';
 import { hasSlot } from './borrowed-voice-link.js';
 import { ScanBlindError, assertBookDirStillThere, beginMoveGuard } from './scan-blind.js';
+import { scanSeriesFullCharacters } from './series-full-cast-scan.js';
 
 interface CastRow {
   id: string;
@@ -566,31 +567,19 @@ export async function unmovableHolderBook(bookDir: string, holds: VoiceHolds): P
 
 /* #6429 -- a book of this book's series that cannot be read may hold a voice this book is
    about to write. Its title, or its folder relative to the library; null when every one reads,
-   and for a standalone book. `holds`: a book whose state.json alone is unreadable counts only
-   when one of its rows is on the voice. */
+   and for a standalone book. Which books those are is `scanSeriesFullCharacters`' answer
+   (#6601). `holds`: a book whose state.json alone is damaged counts only when one of its rows
+   is on the voice. */
 export async function unreadableSeriesBook(bookDir: string, holds: VoiceHolds): Promise<string | null> {
   const selfDir = resolve(bookDir);
-  if (!(await readBookIdentity(selfDir)).series) return null;
-  const folder = dirname(selfDir);
-  const titles = listDirsOrNull(folder);
-  if (titles === null) throw new ScanBlindError(`cannot list ${folder}`);
-  for (const title of titles) {
-    const dir = join(folder, title);
-    if (resolve(dir) === selfDir) continue;
-    const cast = await readOtherBookCast<CastFile>(dir);
-    let state: Awaited<ReturnType<typeof readBookState>> | typeof UNREADABLE;
-    try {
-      state = await readBookState(dir);
-    } catch {
-      state = UNREADABLE;
-    }
-    if (state !== UNREADABLE && state?.isStandalone === true) continue;
-    const blocks =
-      cast === UNREADABLE || (state === UNREADABLE && !!cast?.characters?.some(holds));
-    if (!blocks) continue;
-    return bookLabel(dir, state !== UNREADABLE ? state?.title : undefined);
-  }
-  return null;
+  const { series } = await readBookIdentity(selfDir);
+  if (!series) return null;
+  const { unreadable, unconfirmed, blind } = await scanSeriesFullCharacters(series.author, series.series);
+  if (blind) throw new ScanBlindError(`cannot list every folder of the series of ${selfDir}`);
+  const book = [...unreadable, ...unconfirmed].find(
+    (b) => resolve(b.bookDir) !== selfDir && (!b.rows || b.rows.some((y) => holds(y as CastRow))),
+  );
+  return book ? bookLabel(book.bookDir, book.untitled ? undefined : book.bookTitle) : null;
 }
 
 /* PR #4007 pass 11 (owner decision: share a first design) — the bookIds of the
