@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 38 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 39 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 14 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**62 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**63 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A156 -->
+<!-- next-id: A157 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -776,6 +776,21 @@ Assign on a My voices card can switch a character to Qwen, and can keep it diffe
 **Setup:** The GPU box with the real Qwen sidecar, a designed My voice, and a two-book series with confirmed casts that share a character, on a build that contains the #4948 change.
 
 **Criteria:** Plan [312](../features/312-assign-my-voices-card.md), "Manual acceptance walkthrough". Clears when the two bullets are recorded with the voice names and what was heard. Issue [#4948](https://github.com/dudarenok-maker/Castwright/issues/4948).
+
+### A156 · Coqui installs in the NVIDIA container and speaks ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **the GPU box with Docker Desktop**
+
+Coqui is an optional install, and nobody has installed it in the NVIDIA container on Transformers 5. This row does not hold the v1.19.0 tag.
+
+**Owed:**
+
+- **Install Coqui in the container.** In the NVIDIA container, after the voice engine is installed, install Coqui from the Model Manager. The install finishes, and `pip check` in the runtime is clean.
+- **Both engines speak.** One Coqui line, then one Qwen line. The log has no import error.
+
+**Proven so far:** On 2026-12-28 the manual `verify.yml` run with ACCELERATOR=nvidia was green, and Kokoro, Qwen and Whisper ran in the NVIDIA container ([evidence](onbox-2026-12-28/6319-cuda13.md)). Coqui was not installed there.
+
+**Setup:** The GPU box with Docker Desktop, the NVIDIA container with `--gpus all`, throwaway volumes.
+
+**Criteria:** Plan 315, "Manual acceptance" 5; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
 
 ## Group B — local Ollama analyzer only
 
