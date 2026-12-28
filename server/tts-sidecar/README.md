@@ -526,9 +526,11 @@ $resp.Headers['X-Sample-Rate']
   `cpu`, Macs included. A full card, a card that is present but cannot report its
   memory, a Mac short of memory, or a pin to a card that is missing still answers
   `noCapacity`. A model already loaded on Apple Silicon asks only for its working
-  memory. Unless this is `cpu` or names a
-  card, the sidecar sets `PYTORCH_ENABLE_MPS_FALLBACK=1`, so an operation Metal
-  lacks runs on the processor. Coqui has not been tested on a Mac.
+  memory, the memory Metal keeps cached from earlier work counts as free for
+  Coqui and Qwen there, and unloading a model empties that cache. When this is
+  `auto` or `mps`, or `QWEN_DEVICE` is `auto` or names `mps`, the sidecar sets
+  `PYTORCH_ENABLE_MPS_FALLBACK=1`, so an operation Metal lacks runs on the
+  processor. Coqui has not been tested on a Mac.
 - `COQUI_HALF` (default: on when device=cuda, forced off on cpu) — fp16
   weight cast. ~30–50% faster on GPU, no audible quality loss in practice.
   Set `COQUI_HALF=0` to fall back to fp32 if a specific voice degrades.

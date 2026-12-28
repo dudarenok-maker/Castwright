@@ -1625,7 +1625,7 @@ def _reclaim_host_and_vram() -> None:
       1. gc.collect() FIRST — break the dropped nn.Module's reference cycles so
          its backing host storage is released now, not whenever the lagging
          cyclic collector next runs (the 2026-05-30 leak mechanism).
-      2. torch.cuda.empty_cache() SECOND — return the freed GPU tensors' blocks
+      2. `_empty_torch_cache` SECOND — return the freed GPU tensors' blocks
          from the caching allocator back to the driver.
     Defensive throughout: a torch import / CUDA error must never turn an unload
     (or a watchdog tick) into a failure."""
@@ -1633,10 +1633,20 @@ def _reclaim_host_and_vram() -> None:
     try:
         import torch  # type: ignore
 
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        _empty_torch_cache(torch)
     except Exception:
         pass
+
+
+def _empty_torch_cache(torch_module: Any) -> None:
+    """Give torch's cached, unused memory back to the device: the CUDA/ROCm
+    cache, else Metal's on Apple's GPU (#6605). May raise; callers swallow."""
+    if torch_module.cuda.is_available():
+        torch_module.cuda.empty_cache()
+        return
+    mps = getattr(getattr(torch_module, "backends", None), "mps", None)
+    if mps is not None and mps.is_available():
+        torch_module.mps.empty_cache()
 
 
 def _post_progress(url: str, token: str, phase: str) -> None:
@@ -2628,15 +2638,14 @@ class CoquiEngine(Engine):
         # _reclaim_host_and_vram) — nn.Module graphs aren't refcount-freed, and
         # a lagging cyclic GC under load is what leaked host RAM (2026-05-30).
         gc.collect()
-        # `torch.cuda.empty_cache()` releases the cached allocator blocks
+        # `_empty_torch_cache` releases the cached allocator blocks
         # back to the driver, making the freed VRAM visible to other processes
         # immediately — the whole point of the auto-evict-on-load flow.
         if torch_module is not None:
             try:
-                if torch_module.cuda.is_available():
-                    torch_module.cuda.empty_cache()
+                _empty_torch_cache(torch_module)
             except Exception as e:
-                log.warning("torch.cuda.empty_cache() failed (%s) — model is dropped, VRAM will free on GC.", e)
+                log.warning("emptying torch's cache failed (%s) — model is dropped, VRAM will free on GC.", e)
         log.info("Coqui model %s.", reason)
 
     def _bump_evict_epoch(self, voice_id: str) -> bool:
@@ -5398,9 +5407,9 @@ _reclaim_failure_traced = False
 
 
 def _reclaim_device_cache(device_key: str) -> bool:
-    """Bare `gc.collect()` + `torch.cuda.empty_cache()`, with no target model
-    to unload first (#1976). Returns True if the reclaim ran (CUDA available +
-    no exception), False if CUDA is unavailable or an exception occurred.
+    """Bare `gc.collect()` + `_empty_torch_cache`, with no target model
+    to unload first (#1976). Returns True if the reclaim ran (CUDA or Apple's
+    GPU available + no exception), False otherwise.
 
     Every reclaim ELSEWHERE in this file — `unload()`, `unload_design()`,
     `maybe_free_idle*` (Qwen/Coqui), the `_idle_evict_steps` ladder — is a
@@ -5458,10 +5467,10 @@ def _reclaim_device_cache(device_key: str) -> bool:
     try:
         import torch  # type: ignore
 
-        if not torch.cuda.is_available():
+        if not torch.cuda.is_available() and not _mps_available():
             return False
         gc.collect()
-        torch.cuda.empty_cache()
+        _empty_torch_cache(torch)
         return True
     except Exception:
         log.warning(
@@ -7464,16 +7473,37 @@ def _qwen_protect(step: Optional[str], has06: bool) -> str | tuple[str, ...] | N
     return "qwen.base" if step is None else (step, "qwen.base")
 
 
+def _mps_cached_mb() -> int:
+    """MB Metal holds for this process outside its live tensors (#6605): the
+    allocator's cache of finished work, which the next request reuses. 0 off
+    Apple's GPU or without a reading."""
+    if not _mps_available():
+        return 0
+    try:
+        import torch  # type: ignore
+
+        held = torch.mps.driver_allocated_memory() - torch.mps.current_allocated_memory()
+        return max(int(held // 1_048_576), 0)
+    except Exception:
+        return 0
+
+
 def _own_resident_tier(
     engine: str, model: Optional[str], cfg: Optional[dict]
 ) -> tuple[Optional[str], int, Optional[str]]:
     """PlacementController.own_resident_tier: `_own_resident_weights`, with the
-    credit limited on Apple's GPU."""
+    weights credit limited on Apple's GPU, plus `_mps_cached_mb` there."""
     protect, weights, card = _own_resident_weights(engine, model, cfg)
     if card == "mps:0":
         # #6605 — weights measured there can exceed the booked peak, which would
         # leave no working memory to check.
         weights = min(weights, _QWEN_BASE17_WEIGHTS_MB + _QWEN_BASE_WEIGHTS_MB)
+    # #6605 — only the torch engines can reuse the cache, loaded or not. It
+    # holds no live tensor, so it never counts the weights twice.
+    if engine in ("coqui", "qwen") and card in (None, "mps:0"):
+        cached = _mps_cached_mb()
+        if cached:
+            return (protect, weights + cached, "mps:0")
     return (protect, weights, card)
 
 
@@ -7497,7 +7527,8 @@ def _own_resident_weights(
     `("qwen.base", 0, card)`): another engine's load must not free it before
     the op's worker thread claims it.
     On Apple's GPU (#6605) a loaded Coqui, and a loaded 0.6B, are credited with
-    their weights too: free memory there already excludes them."""
+    their weights too: free memory there already excludes them. It excludes the
+    memory Metal keeps cached as well, which `_own_resident_tier` adds."""
     if engine in ("asr", "spk"):
         card = _is_resident(engine)
         return (engine, 0, card) if card is not None else (None, 0, None)
@@ -9102,8 +9133,7 @@ class QwenEngine(Engine):
             try:
                 import torch  # type: ignore
 
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                _empty_torch_cache(torch)
             except Exception:
                 pass
             # Log the reserved-VRAM delta so a unload that FAILS to free (an
@@ -9165,8 +9195,7 @@ class QwenEngine(Engine):
         try:
             import torch  # type: ignore
 
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            _empty_torch_cache(torch)
         except Exception:
             pass
         log.info("Qwen VoiceDesign unloaded (Base stays resident).")
@@ -9204,8 +9233,7 @@ class QwenEngine(Engine):
         try:
             import torch  # type: ignore
 
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            _empty_torch_cache(torch)
         except Exception:
             pass
         log.info("Qwen VoiceDesign unloaded (Base stays resident).")

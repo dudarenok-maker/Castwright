@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Optional
 
 import pytest
@@ -58,9 +59,11 @@ def qwen(monkeypatch):
     return build
 
 
-def _decide(path: str, free: int, engine: str, model: Optional[str] = None, cfg: Optional[dict] = None) -> dict:
+def _decide(
+    path: str, free: int, engine: str, model: Optional[str] = None, cfg: Optional[dict] = None, probe=None
+) -> dict:
     pc = main.PlacementController(
-        probe=lambda: _mac(free),
+        probe=probe or (lambda: _mac(free)),
         footprints=main.FootprintTable(),
         ledger=main.ReservationLedger(),
         reserve_mb=lambda: 500,
@@ -208,3 +211,190 @@ def test_a_loaded_06_is_not_counted_twice_on_a_mac_retry(qwen):
 def test_a_large_measured_other_tier_is_limited_on_a_mac_retry(qwen):
     qwen(_base=object(), _base_weights_mb=7000)
     assert "noCapacity" in _reserve(3500, BASE17, retry=True)
+
+
+# --- memory Metal's allocator keeps -----------------------------------------
+
+
+class _Metal:
+    """torch.mps on a Mac with `free` MB before this process holds anything."""
+
+    def __init__(self, free: int = 0, total: int = 8192, weights: int = 0, cached: int = 0):
+        self.free_before, self.total, self.weights, self.cached = free, total, weights, cached
+        self.emptied = 0
+
+    def probe(self) -> list[dict]:
+        rows = _mac(self.free_before - self.weights - self.cached)
+        return [{**row, "totalMb": self.total} for row in rows]
+
+    def current_allocated_memory(self) -> int:
+        return self.weights * 1_048_576
+
+    def driver_allocated_memory(self) -> int:
+        return (self.weights + self.cached) * 1_048_576
+
+    def empty_cache(self) -> None:
+        self.emptied += 1
+        self.cached = 0
+
+
+def _flag(value: bool) -> SimpleNamespace:
+    return SimpleNamespace(is_available=lambda: value)
+
+
+@pytest.fixture
+def metal(monkeypatch):
+    def build(mps: object = None, available: bool = True, cuda: object = None, **mac) -> _Metal:
+        alloc = _Metal(**mac)
+        torch = SimpleNamespace(
+            backends=SimpleNamespace(mps=_flag(available)),
+            cuda=cuda or _flag(False),
+            version=SimpleNamespace(hip=None),
+        )
+        if mps is not False:
+            torch.mps = mps or alloc
+        monkeypatch.setitem(sys.modules, "torch", torch)
+        return alloc
+
+    return build
+
+
+def _ask(path: str, mac: _Metal, engine: str = "coqui", model: Optional[str] = None) -> dict:
+    return _decide(path, 0, engine, model, probe=mac.probe)
+
+
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize(
+    "free,total,cached", [(4100, 8192, 700), (5000, 16384, 1200), (6000, 16384, 1784)]
+)
+def test_line_two_and_a_reload_after_stop_fit_what_line_one_fitted(path, free, total, cached, metal, coqui):
+    mac = metal(free=free, total=total)
+    eng = coqui(loaded=False)
+    assert _ask(path, mac) == ON_MPS
+
+    eng._tts, eng._torch = object(), sys.modules["torch"]
+    mac.weights, mac.cached = 1800, cached
+    assert _ask(path, mac) == ON_MPS  # line 2
+
+    mac.weights = 0  # the dropped model's tensors
+    eng.unload()
+    assert (mac.emptied, mac.cached) == (1, 0)
+    assert _ask(path, mac) == ON_MPS  # reload
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_cached_memory_counts_with_no_model_loaded(path, metal, coqui):
+    coqui(loaded=False)
+    assert _ask(path, metal(free=4100, cached=700)) == ON_MPS
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_a_loaded_qwen_is_credited_with_its_cached_memory(path, metal, qwen):
+    qwen(_base=object())
+    assert _ask(path, metal(free=3700, weights=1200, cached=1500), "qwen") == ON_MPS
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_a_real_shortage_is_still_refused_and_the_cache_given_back(path, metal, coqui):
+    coqui()
+    mac = metal(free=3000, weights=1800, cached=200)
+    assert _ask(path, mac) == _refused(3584 - 1800 - 200)
+    assert mac.emptied == 1
+    assert _ask(path, mac) == _refused(3584 - 1800)  # nothing cached any more
+
+
+@pytest.mark.parametrize("engine,model", [("kokoro", "kokoro-v1"), ("asr", None), ("spk", None)])
+def test_an_engine_that_does_not_use_torch_on_mps_gets_no_cache_credit(engine, model, metal):
+    metal(cached=1000)
+    assert main._own_resident_tier(engine, model, {})[1] == 0
+
+
+def _no_answer() -> int:
+    raise RuntimeError("no Metal")
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        dict(mps=False),
+        dict(available=False),
+        dict(mps=SimpleNamespace(driver_allocated_memory=_no_answer, empty_cache=_no_answer)),
+        dict(
+            mps=SimpleNamespace(
+                driver_allocated_memory=lambda: 0,
+                current_allocated_memory=lambda: 10**9,
+                empty_cache=lambda: None,
+            )
+        ),
+    ],
+    ids=["no-torch-mps", "mps-unavailable", "raises", "negative"],
+)
+def test_without_a_reading_nothing_extra_is_credited(setup, metal, coqui):
+    coqui()
+    metal(cached=1000, **setup)
+    assert main._own_resident_tier("coqui", None, {}) == (None, 1800, "mps:0")
+
+
+def _reclaim_coqui(coqui, qwen) -> None:
+    eng = coqui()
+    eng._torch = sys.modules["torch"]
+    eng.unload()
+
+
+def _reclaim_qwen(coqui, qwen) -> None:
+    qwen(_base=object()).unload()
+
+
+def _reclaim_design(coqui, qwen) -> None:
+    qwen(_design=object()).unload_design()
+
+
+def _reclaim_idle_design(coqui, qwen) -> None:
+    eng = qwen(_design=object())
+    eng._design_last_used = float("-inf")
+    assert eng.maybe_free_idle_design(0)
+
+
+RECLAIMS = {
+    "shared": lambda coqui, qwen: main._reclaim_host_and_vram(),
+    "stranded": lambda coqui, qwen: main._reclaim_device_cache("mps:0"),
+    "coqui": _reclaim_coqui,
+    "qwen": _reclaim_qwen,
+    "design": _reclaim_design,
+    "idle-design": _reclaim_idle_design,
+}
+
+
+@pytest.mark.parametrize("name", RECLAIMS)
+def test_every_reclaim_empties_the_metal_cache(name, metal, coqui, qwen):
+    mac = metal()
+    RECLAIMS[name](coqui, qwen)
+    assert mac.emptied == 1
+
+
+@pytest.mark.parametrize("name", RECLAIMS)
+def test_on_a_card_only_the_card_cache_is_emptied(name, metal, coqui, qwen):
+    emptied: list[int] = []
+    cuda = SimpleNamespace(is_available=lambda: True, empty_cache=lambda: emptied.append(1))
+    mac = metal(available=False, cuda=cuda)
+    RECLAIMS[name](coqui, qwen)
+    assert (len(emptied), mac.emptied) == (1, 0)
+
+
+@pytest.mark.parametrize("name", RECLAIMS)
+def test_a_failing_metal_cache_never_fails_a_reclaim(name, metal, coqui, qwen):
+    metal(mps=SimpleNamespace(empty_cache=_no_answer))
+    RECLAIMS[name](coqui, qwen)
+
+
+def test_the_weights_limit_does_not_trim_the_cache(metal, coqui):
+    coqui()
+    metal(weights=1800, cached=5000)
+    assert main._own_resident_tier("coqui", None, {}) == (None, 1800 + 5000, "mps:0")
+
+
+@pytest.mark.parametrize("name", RECLAIMS)
+def test_without_a_graphics_device_no_cache_is_emptied(name, metal, coqui, qwen):
+    mac = metal(available=False)
+    RECLAIMS[name](coqui, qwen)
+    assert mac.emptied == 0
