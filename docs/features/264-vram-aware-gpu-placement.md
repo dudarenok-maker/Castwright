@@ -235,6 +235,14 @@ every heavy GPU op:
   - `/synthesize-batch` admits only when it would load a model (`_will_load_model`);
     a warm batch takes no reservation. It never answers `noCapacity` and does not
     read `X-Capacity-Foreign`: a load that does not fit goes ahead with a warning.
+    A warm batch keeps its model before the worker thread hop: the 0.6B by its
+    claim (`_base_activity`), the 1.7B by protecting the `qwen.base17` step
+    (`PlacementController.protect_steps`), since a claim there would be held
+    while the batch waits for an in-flight design that waits for the claim.
+  - An engine set to `cpu` (`KOKORO_DEVICE`, `COQUI_DEVICE`, `QWEN_DEVICE`) skips
+    GPU admission on `/synthesize`, `/synthesize-batch` and `/load`
+    (`_engine_env_cpu`), as the ASR and SPK routes do, so no admitted card
+    overrides the setting.
   - A load adds two steps to the ladder (`_add_load_steps`): an idle Kokoro
     (`kokoro`), then an idle Qwen 0.6B Base (`qwen.base`), on the target card,
     immediately before `coqui` (last if there is no Coqui step). The 0.6B step is
@@ -242,16 +250,26 @@ every heavy GPU op:
   - The two Qwen tiers never evict each other (owner, 2026-12-28): a 0.6B op,
     warm or load, also drops the `qwen.base17` step, and freeing the 0.6B keeps a
     resident 1.7B's `__1.7b` prompts.
-  - A synth, `/load` or clone op is admitted beside the other resident tier, with
-    a warning naming it, only when that tier is what stops it fitting
-    (`_kept_qwen_tier_card`): it would fit with that tier's memory (and its own
-    resident weights) counted as free, weights still to be loaded fit in what is
-    free now, and no other op holds a reservation on the card. Otherwise it is
-    `noCapacity`, so Node can free the analyzer or another model and retry
-    (owner, 2026-12-28).
+  - Refuse first, allow on retry (owner, 2026-12-28, review pass 3). A synth,
+    `/load` or clone op that does not fit beside the other resident tier answers
+    `noCapacity` on the first attempt, because the numbers cannot tell that tier
+    from another program or the analyzer. Node frees what it can and retries;
+    `withCapacityRetry` sends `X-Capacity-Retry: 1` on every post after a round in
+    which its levers freed nothing. Only such a retry is admitted beside the
+    other tier (`_kept_qwen_tier_card`), with a warning naming that tier and the
+    rest of the card's usage, and only when it would fit with that tier's memory
+    (and its own resident weights) counted as free, weights still to be loaded
+    fit in what is free now, and no other op holds a reservation on the card.
+    `/synthesize-batch` never refuses, so it is admitted beside the other tier at
+    once.
   - Any resident Qwen model (the 1.7B-Base alone included) constrains every Qwen
     admission to its card (`_is_resident`), since the engine has one device.
-    `/synthesize` hands the admitted device to the engine.
+    With nothing resident yet, a Qwen op is constrained to the card another Qwen
+    op holds a booking on (`ReservationLedger.card_held_by`), so two cold tiers
+    never split across cards. `/synthesize` hands the admitted device to the
+    engine.
+  - A mint or design admitted with the 0.6B resident also protects the
+    `qwen.base` step until release, as a 0.6B synth, `/load` or clone does.
   - This ruling retires #4066's "free the Standard model first" step for a
     Quality op: Node's lever (`evictIdleQwenBase`) frees neither tier for a Qwen
     synth or mint. It still frees both bases for a voice design and for a Coqui or
