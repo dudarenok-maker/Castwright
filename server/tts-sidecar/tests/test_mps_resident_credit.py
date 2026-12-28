@@ -203,3 +203,8 @@ def test_a_retry_still_needs_room_for_the_weights_to_load(qwen):
 def test_a_loaded_06_is_not_counted_twice_on_a_mac_retry(qwen):
     qwen(_base=object(), _base17=object(), _base17_weights_mb=100)
     assert "noCapacity" in _reserve(1000, None, retry=True)
+
+
+def test_a_large_measured_other_tier_is_limited_on_a_mac_retry(qwen):
+    qwen(_base=object(), _base_weights_mb=7000)
+    assert "noCapacity" in _reserve(3500, BASE17, retry=True)
