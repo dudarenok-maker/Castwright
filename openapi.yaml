@@ -6507,6 +6507,11 @@ paths:
                 additionalProperties: true
                 properties:
                   repairEpoch: { type: string, nullable: true }
+                  plainFolder:
+                    type: boolean
+                    description: |
+                      True when the server is not in a versioned install, where
+                      the in-app updater is off.
                   kokoroCpuReason:
                     type: string
                     nullable: true

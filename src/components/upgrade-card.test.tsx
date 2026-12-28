@@ -147,3 +147,52 @@ describe('UpgradeCard — in a container', () => {
     expect(screen.queryByText(CONTAINER_TEXT)).toBeNull();
   });
 });
+
+describe('UpgradeCard — on a plain folder (#6595)', () => {
+  const PLAIN_TEXT =
+    "This copy of Castwright can't update itself. With Pinokio, press Update there. Otherwise, install the new version in a new folder and keep your library.";
+  const newer = status({ latestVersion: '1.7.0', updateAvailable: true, url: 'https://x/releases/1.7.0' });
+
+  it('points to the install guide and offers no zip upload', async () => {
+    appInfo.current = { appVersion: '1.6.0', sidecarVersion: '1.6.0', plainFolder: true };
+    h.getUpdateStatus.mockResolvedValue(newer);
+    const { container } = renderCard();
+    expect(await screen.findByTestId('update-available')).toHaveTextContent('v1.7.0');
+    expect(screen.getByText(PLAIN_TEXT, { exact: false })).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: 'How to update' });
+    expect(link).toHaveAttribute(
+      'href',
+      'https://github.com/dudarenok-maker/Castwright/blob/main/INSTALL.md#updating',
+    );
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.queryByText(/Apply a release package/)).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(container.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.getByText(/You're running/)).toBeInTheDocument();
+  });
+
+  it('keeps the container text when it is both', async () => {
+    appInfo.current = { appVersion: '1.6.0', container: true, plainFolder: true };
+    h.getUpdateStatus.mockResolvedValue(newer);
+    renderCard();
+    await screen.findByTestId('update-available');
+    expect(screen.getByText(/running in a container/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'How to update' })).toBeNull();
+  });
+
+  it.each([
+    ['false', { appVersion: '1.6.0', plainFolder: false }],
+    ['absent', { appVersion: '1.6.0' }],
+    ['not loaded yet (info is null)', null],
+  ])('keeps the zip upload when plainFolder is %s', async (_label, info) => {
+    appInfo.current = info;
+    h.getUpdateStatus.mockResolvedValue(newer);
+    const { container } = renderCard();
+    await screen.findByTestId('update-available');
+    expect(screen.getByRole('button')).toHaveTextContent('Apply update package…');
+    expect(container.querySelector('input[type="file"]')).not.toBeNull();
+    expect(screen.queryByRole('link', { name: 'How to update' })).toBeNull();
+    expect(screen.queryByText(PLAIN_TEXT, { exact: false })).toBeNull();
+  });
+});
