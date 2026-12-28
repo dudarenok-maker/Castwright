@@ -1833,9 +1833,9 @@ describe('RebaselineModal - a row linked to an earlier book, with a voice of its
 
 describe('RebaselineModal — a book of the series cannot be read (#6601)', () => {
   const ONE =
-    'Castwright can\'t read "Book Three", so its characters aren\'t listed and its voices won\'t change. Restore that book from a backup or import it again, then re-voice the series once more.';
+    'Castwright can\'t read "Book Three", so its characters aren\'t listed and its voices won\'t change. Close other programs that may be using its files, then open this window again. If it still can\'t be read, restore that book from a backup or import it again. Then re-voice the series once more.';
   const MORE =
-    "Castwright can't read these books, so their characters aren't listed and their voices won't change: Book Three, Book Four. Restore them from a backup or import them again, then re-voice the series once more.";
+    "Castwright can't read these books, so their characters aren't listed and their voices won't change: Book Three, Book Four. Close other programs that may be using their files, then open this window again. If they still can't be read, restore them from a backup or import them again. Then re-voice the series once more.";
   const FAILED =
     "The other books of this series could not be loaded, so only this book's characters are listed. A voice you approve is still used in the other books. Close this window and open it again to try once more.";
 
@@ -2052,5 +2052,78 @@ describe('RebaselineModal — a failed request and an unreadable book at Approve
       expect(messages(store)).toContain("Couldn't change the voice of: Maerin."),
     );
     expect(store.getState().rebaseline.proposals.maerin.status).toBe('ready');
+  });
+
+  /* Closes the window and opens it again on the same book: the next run. */
+  function reopen(store: ReturnType<typeof makeStore>) {
+    act(() => {
+      store.dispatch(uiSlice.actions.closeRebaselineModal());
+      store.dispatch(rebaselineSlice.actions.reset());
+    });
+    act(() => {
+      store.dispatch(uiSlice.actions.openRebaselineModal({ bookId: 'book-1' }));
+    });
+  }
+
+  const window1 = (store: ReturnType<typeof makeStore>) => (
+    <Provider store={store}>
+      <RebaselineModalContainer bookId="book-1" />
+    </Provider>
+  );
+
+  it.each<[string, Answer]>([
+    ['saves the voice', answer('maerin')],
+    [
+      'refuses the home book',
+      { ...answer('maerin'), failed: [{ bookId: 'book-1', bookTitle: 'Book One', error: 'Kept.' }] },
+    ],
+  ])('leaves the next run alone when a late answer of a closed window %s', async (_n, late) => {
+    let resolve: (a: Answer) => void = () => undefined;
+    setVoiceOverrideLinked.mockImplementationOnce(
+      () => new Promise<Answer>((res) => (resolve = res)),
+    );
+    const store = makeStore(CHARACTERS, VOICES);
+    render(window1(store));
+    await proposeAll(store);
+    await approve();
+    reopen(store);
+    await proposeAll(store);
+    await act(async () => resolve(late));
+    /* The old run still reports what the server did. */
+    await waitFor(() =>
+      expect(messages(store).some((m) => m.includes('rebaselined') || m.startsWith('Rebaselined'))).toBe(true),
+    );
+    const { proposals, status, appliedCount } = store.getState().rebaseline;
+    expect(proposals.maerin.status).toBe('ready');
+    expect(proposals.marlow.status).toBe('ready');
+    expect(status).toBe('proposed');
+    expect(appliedCount).toBe(0);
+    expect(screen.getByTestId('rebaseline-approve')).toBeEnabled();
+  });
+
+  it('leaves the next run alone when a late design of a closed window lands', async () => {
+    type Design = Awaited<ReturnType<typeof designQwenVoice>>;
+    const held: Array<(d: Design) => void> = [];
+    designQwenVoice.mockImplementation(() => new Promise<Design>((res) => held.push(res)));
+    const stale: Design = { voiceId: 'qwen-stale', previewUrl: 'blob:stale' };
+    const store = makeStore(CHARACTERS, VOICES);
+    render(window1(store));
+    const propose = async () => {
+      await waitForReady();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rebaseline-propose'));
+      });
+    };
+    await propose();
+    reopen(store);
+    await propose();
+    expect(held).toHaveLength(2);
+
+    await act(async () => held[0](stale)); // the old run's first design lands
+    expect(store.getState().rebaseline.proposals.maerin.status).toBe('designing');
+    expect(store.getState().rebaseline.proposals.marlow.status).toBe('pending');
+    await act(async () => held[2](stale)); // and its second, which ends the old run
+    expect(store.getState().rebaseline.proposals.marlow.status).toBe('pending');
+    expect(store.getState().rebaseline.status).toBe('proposing');
   });
 });
