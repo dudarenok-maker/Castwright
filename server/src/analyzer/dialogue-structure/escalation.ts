@@ -9,9 +9,9 @@ import { AnalyzerTargetInputTooLargeError } from '../errors.js';
    windows crossExamine (Task 7) flagged as unresolved. Pure orchestration
    over the escalation analyzer primitive (Task 9): groups flagged dialogue
    lines by conversation window, builds a small plain-text prompt per
-   window, and applies an accepted answer back onto `sentences` — subject
-   to the one hard invariant carried over from cross-examine: a `tag-name`
-   attribution is NEVER overridden, by this pass or any other.
+   window, and applies an accepted answer back onto `sentences`. It only fills
+   placeholders: it never touches a line with a `tag-name` speaker, and a line
+   whose named speaker disagrees with its tag (#6492) is for review only.
 
    `sentences`/`flags` are MUTATED in place (accepted answers rewrite a
    sentence's characterId/confidence and remove its flag entry) — the same
@@ -218,6 +218,8 @@ export async function escalateFlaggedWindows(opts: EscalateFlaggedWindowsOpts): 
   const groups: WindowGroup[] = [];
   const groupByWindowId = new Map<number, WindowGroup>();
   for (const flag of opts.flags) {
+    /* #6492 — review only: no window is queried for it and it gets no marker. */
+    if (flag.reason.startsWith('tag-keep-flag:')) continue;
     const as = alignment.aligned[flag.index];
     const span = as?.spans.find((s) => s.kind === 'speech');
     if (!span || span.windowId === undefined) continue; // not a resolvable dialogue window
@@ -285,7 +287,7 @@ export async function escalateFlaggedWindows(opts: EscalateFlaggedWindowsOpts): 
 
       const as = alignment.aligned[idx];
       const hasTagName = as.spans.some((s) => s.kind === 'speech' && s.speaker?.source === 'tag-name');
-      if (hasTagName) continue; // never override tag-name — the one hard invariant
+      if (hasTagName) continue; // a tagged line is not escalation's to fill
 
       opts.sentences[idx].characterId = assignment.characterId;
       opts.sentences[idx].confidence = ESCALATED_CONFIDENCE;
