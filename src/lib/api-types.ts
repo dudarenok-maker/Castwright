@@ -6336,6 +6336,15 @@ export interface components {
                 bookId: string;
                 bookTitle: string;
                 characterId: string;
+                /** @description What the write left on the row. A voice that somebody else also renders is copied first, so these can differ from what was sent. */
+                saved?: {
+                    /** @description Absent when the row has none. */
+                    voiceUuid?: string;
+                    /** @description The row's Qwen slot. */
+                    qwen?: {
+                        [key: string]: unknown;
+                    };
+                };
             }[];
             failed: {
                 bookId: string;
@@ -16212,6 +16221,11 @@ export interface operations {
                 content: {
                     "application/json": {
                         repairEpoch?: string | null;
+                        /**
+                         * @description True when the server is not in a versioned install, where
+                         *     the in-app updater is off.
+                         */
+                        plainFolder?: boolean;
                         /**
                          * @description Why Kokoro has no GPU support, as `RuntimeStatus.kokoroCpuReason`.
                          * @enum {string|null}

@@ -496,6 +496,8 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
           if (!row) continue;
           /* #6259: the server wrote the row, not what it borrows from a linked book. */
           const cur = withoutBorrowedVoice(row);
+          /* #6585: what the server left on this row, which may be a copy of the voice. */
+          const saved = linked.updated.find((u) => u.bookId === loadedBookId && u.characterId === id)?.saved;
           /* #6243: the server drops a borrowed link from a row it writes. */
           const borrowed = borrowsVoiceLink(asRejoining(cur), castBefore);
           const voiceId = linked.canonicalVoiceId ?? cur.voiceId;
@@ -504,6 +506,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
               ...cur,
               ...(borrowed ? { matchedFrom: undefined, matchFactors: undefined } : {}),
               ...(borrowed && !hasSlot(cur) ? { voiceUuid: undefined } : {}),
+              ...(saved ? { voiceUuid: saved.voiceUuid } : {}),
               voiceId,
               /* #6283 — another row's id as `voiceId` reads as borrowed without the mark. */
               sharedVoiceId: voiceId !== id ? voiceId : undefined,
@@ -514,7 +517,10 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
                 ...(cur.overrideTtsVoices ?? {}),
                 /* The server writes `{ ...slot, name }`; keep the variants/uuid/provenance
                    so the next whole-roster PUT does not delete the takes on disk. */
-                qwen: { ...(cur.overrideTtsVoices?.qwen ?? {}), name: p.proposedVoiceId },
+                qwen: (saved?.qwen ?? {
+                  ...(cur.overrideTtsVoices?.qwen ?? {}),
+                  name: p.proposedVoiceId,
+                }) as NonNullable<Character['overrideTtsVoices']>['qwen'],
               },
             }, { routeBacked: true }),
           );

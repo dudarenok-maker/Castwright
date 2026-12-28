@@ -558,3 +558,39 @@ describe('POST /api/upgrade/{stage,apply} in a container (#433)', () => {
     await vi.waitFor(() => expect(readState().phase).toBe('error'));
   });
 });
+
+describe('POST /api/upgrade/{stage,apply} on a plain folder (#6595)', () => {
+  const SENTENCE =
+    "This copy of Castwright can't update itself. With Pinokio, press Update there. Otherwise, install the new version in a new folder and keep your library.";
+  const staged = JSON.stringify({ phase: 'staged', candidateVersion: '1.7.0', topDir: 'castwright-v1.7.0', reqHash: 'h' });
+  const valid = async () => ({ ok: true, code: 'ok', candidateVersion: '1.7.0', reqHash: 'h', topDir: 'castwright-v1.7.0', isDowngrade: false });
+
+  beforeEach(() => {
+    h.paths = { ...h.paths, isVersioned: false };
+  });
+
+  it('refuses /stage with 409 before the staging folder is created', async () => {
+    rmSync(stagingDir, { recursive: true, maxRetries: 5, retryDelay: 100 });
+    h.validate = valid;
+    const res = await request(app).post('/api/upgrade/stage').attach('zip', Buffer.from('PK'), 'x.zip');
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: SENTENCE, code: 'plain-folder' });
+    expect(existsSync(stagingDir)).toBe(false);
+  });
+
+  it('refuses /apply with 409, leaves the staged state and never dispatches', async () => {
+    writeFileSync(join(stagingDir, 'state.json'), staged);
+    const res = await request(app).post('/api/upgrade/apply');
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: SENTENCE, code: 'plain-folder' });
+    expect(h.applyCalls.length).toBe(0);
+    expect(readFileSync(join(stagingDir, 'state.json'), 'utf8')).toBe(staged);
+  });
+
+  it.each(['stage', 'apply'])('answers /%s as a container when it is both', async (verb) => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    const res = await request(app).post(`/api/upgrade/${verb}`);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('container');
+  });
+});

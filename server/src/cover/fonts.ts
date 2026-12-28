@@ -9,7 +9,6 @@
    setFontsPendingHandler. */
 
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -72,9 +71,7 @@ export function coverFontsDir(
   /* Relative to server/, so the server and the CLI agree from any directory. */
   if (env.COVER_FONTS_DIR) return resolve(repoRoot, 'server', env.COVER_FONTS_DIR);
   const { isVersioned, installRoot } = resolveUpgradePaths(repoRoot, env);
-  /* A checkout that merely sits under a folder named `releases` has no pointer
-     file (launch.mjs requires both markers). */
-  if (isVersioned && existsSync(join(installRoot, '.current-version'))) {
+  if (isVersioned) {
     return join(installRoot, 'models', 'fonts');
   }
   return join(opts.home ?? homedir(), '.castwright', 'cover-fonts');

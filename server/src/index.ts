@@ -18,6 +18,7 @@ import './load-env.js';
    fires after this call, so every line in logs/server.log is stamped. */
 import { installTimestamps } from './logger.js';
 import { resolveRunDir, resolveLanCertPaths, resolveLogDir } from './app-dirs.js';
+import { releasesDirToPrune } from './upgrade/paths.js';
 installTimestamps();
 
 /* Install crash handlers ASAP — right after console is timestamp-patched — so a
@@ -37,7 +38,7 @@ installCrashHandlers();
 installExitLogging();
 
 import { existsSync, readFileSync } from 'node:fs';
-import { basename, dirname, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app } from './app.js';
 import { createLanHttpsServer } from './proxy-protocol.js';
@@ -754,11 +755,8 @@ async function main(): Promise<void> {
      running any schema migration, records the new version, and flags the
      what's-new banner. AWAITED before listen so no request hits half-migrated
      data; the inner .catch keeps a backup/IO error from blocking startup (the
-     coordinator is idempotent and retries next boot). releasesDir is the parent
-     of repoRoot ONLY in a versioned-dir install (repoRoot == releases/vX.Y.Z),
-     else null — so prune is a no-op in a dev checkout. */
-  const releasesParent = dirname(repoRoot);
-  const releasesDir = basename(releasesParent) === 'releases' ? releasesParent : null;
+     coordinator is idempotent and retries next boot). releasesDir is null
+     outside a versioned-dir install, so prune deletes nothing there. */
   await runUpgradeCoordinator({
     appVersion: getAppVersion(),
     workspaceRoot: WORKSPACE_ROOT,
@@ -766,7 +764,7 @@ async function main(): Promise<void> {
     userSettingsPath: USER_SETTINGS_PATH,
     readLastSeenAppVersion: async () => (await readUserSettings()).lastSeenAppVersion,
     writeMeta: writeUpgradeMeta,
-    releasesDir,
+    releasesDir: releasesDirToPrune(repoRoot),
     log: (m) => console.log(m),
   })
     .then((r) => {
