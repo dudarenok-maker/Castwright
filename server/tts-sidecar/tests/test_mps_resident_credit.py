@@ -362,6 +362,20 @@ def test_only_a_card_waits_30_seconds_between_reclaims(key, reclaims):
     assert calls == [key] * reclaims
 
 
+def test_a_warm_qwen_batch_does_not_stop_a_cards_reclaim(qwen):
+    calls: list[str] = []
+    pc = main.PlacementController(
+        probe=lambda: [{"kind": "cuda", "index": 0, "label": "cuda", "totalMb": 8192, "freeMb": 100}],
+        footprints=main.FootprintTable(),
+        ledger=main.ReservationLedger(),
+        reserve_mb=lambda: 500,
+        reclaim=calls.append,
+    )
+    with qwen("cuda:0", _base=object())._base_activity():
+        assert "noCapacity" in asyncio.run(_ask(pc))
+    assert calls == ["cuda:0"]
+
+
 def _no_answer() -> None:
     raise RuntimeError("no Metal")
 
