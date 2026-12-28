@@ -209,6 +209,36 @@ describe('loadMeasurementInputs', () => {
     await fs.rm(otherLibrary, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
+  it('measures from the cache folder it is given (#6599)', async () => {
+    const fs = await import('node:fs/promises');
+    const castCharacters = [
+      { id: 'narrator', name: 'Narrator', role: 'narrator', color: '#000' },
+      { id: 'anton', name: 'Антон', role: 'character', color: '#111' },
+    ];
+    /* A book with dialogue, and one of narration only, whose declared language
+       is corroborated against the cache's own text. */
+    const narration = 'Ночной город спал, и только старый фонарь тихо качался над пустой улицей.';
+    for (const [body, expected] of [
+      [RU_DIALOGUE_BODY, { state: 'ok', reason: 'healthy' }],
+      [narration, { state: 'missing', reason: 'cast built, nothing attributed' }],
+    ] as const) {
+      const { bookDir, manuscriptId } = await buildBook({
+        language: 'ru',
+        castCharacters,
+        chapters: [{ id: 1, title: 'Ch1', body }],
+        skipCache: true,
+      });
+      const otherLibrary = await fs.mkdtemp(join(bookDir, 'other-cache-'));
+      await fs.writeFile(
+        join(otherLibrary, `${manuscriptId}.json`),
+        JSON.stringify({ chapters: { 1: [s('narrator', narration)] } }),
+        'utf8',
+      );
+      const result = await resolveAttributionState(bookDir, { cacheDir: otherLibrary });
+      expect({ state: result.state, reason: result.reason }).toEqual(expected);
+    }
+  });
+
   it('drops excluded chapters from BOTH bodies and sentences', async () => {
     const { bookDir } = await buildBook({
       language: 'ru',

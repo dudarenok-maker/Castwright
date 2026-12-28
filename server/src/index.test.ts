@@ -1383,4 +1383,12 @@ describe('main() picks up the analysis cache first (#6599)', () => {
     expect(pickup, 'main() must await pickUpAnalysisCache(repoRoot)').toBeGreaterThan(-1);
     expect(main.indexOf(later)).toBeGreaterThan(pickup);
   });
+
+  /* Without it the pick-up falls back to the highest release below this one,
+     which is the wrong folder after a held-back update. */
+  it('tells the pick-up which version ran last', () => {
+    expect(source).toMatch(
+      /await pickUpAnalysisCache\(repoRoot, \{\s*readLastRunVersion: async \(\) => \(await readUserSettings\(\)\)\.lastSeenAppVersion,\s*\}\);/,
+    );
+  });
 });

@@ -1,5 +1,6 @@
 /* #6599 -- the one-time copy of the analysis cache from the install folder
-   (`server/handoff/cache`, plus the other releases of a versioned install) into
+   (`server/handoff/cache`, plus the release that ran before it in a versioned
+   install) into
    `<library>/.analysis-cache`. Real temp folders throughout; the library is the
    per-file temp WORKSPACE_DIR test-setup.ts assigns. */
 
@@ -30,11 +31,20 @@ const faults = vi.hoisted(() => ({
   rename: null as string | null,
   stat: null as string | null,
   statCode: 'EPERM',
+  noHardLinks: false,
+  /* Another start's id, written just before this one creates its own. */
+  otherId: null as string | null,
 }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...real,
+    link: async (src: string, dest: string) => {
+      if (faults.otherId) await real.writeFile(dest, JSON.stringify(faults.otherId));
+      if (faults.noHardLinks)
+        throw Object.assign(new Error('ENOTSUP: no hard links'), { code: 'ENOTSUP' });
+      return real.link(src, dest);
+    },
     readFile: (async (path: unknown, ...rest: unknown[]) => {
       if (faults.read && String(path) === faults.read)
         throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
@@ -125,6 +135,8 @@ beforeEach(() => {
   faults.rename = null;
   faults.stat = null;
   faults.statCode = 'EPERM';
+  faults.noHardLinks = false;
+  faults.otherId = null;
   rmSync(analysisCacheDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 afterEach(() => {
@@ -322,6 +334,39 @@ describe('pickUpAnalysisCache (#6599)', () => {
     writeFileSync(join(second, LIBRARY_ID_FILE), '"00000000-0000-0000-0000-000000000000"');
     await run(repo, { targetDir: second });
     expect(cached(second)).toEqual(['m_shared.json']);
+  });
+
+  it.each([
+    ['with hard links', false],
+    ['on a volume without hard links', true],
+  ])('two first starts at once agree on one library id, %s', async (_what, noHardLinks) => {
+    faults.noHardLinks = noHardLinks;
+    const [a, b] = [tmp(), tmp()];
+    seed(a, 'm_a.json', half);
+    seed(b, 'm_b.json', half);
+    await Promise.all([run(a), run(b)]);
+    expect(marked(a)).toEqual([libraryId()]);
+    expect(marked(b)).toEqual([libraryId()]);
+    expect(readdirSync(analysisCacheDir()).sort()).toEqual([
+      LIBRARY_ID_FILE,
+      'm_a.json',
+      'm_b.json',
+    ]);
+  });
+
+  it.each([
+    ['with hard links', false],
+    ['on a volume without hard links', true],
+  ])('an id another start wrote first is kept and used, %s', async (_what, noHardLinks) => {
+    const other = '11111111-1111-1111-1111-111111111111';
+    faults.noHardLinks = noHardLinks;
+    faults.otherId = other;
+    const repo = tmp();
+    seed(repo, 'm_late.json', half);
+    await run(repo);
+    expect(libraryId()).toBe(other);
+    expect(marked(repo)).toEqual([other]);
+    expect(readdirSync(analysisCacheDir()).sort()).toEqual([LIBRARY_ID_FILE, 'm_late.json']);
   });
 
   it('an install with nothing to copy does not stop a later install from being picked up', async () => {

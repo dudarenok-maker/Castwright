@@ -14,10 +14,14 @@
    travels with a copied or renamed `server/handoff`, a moved library keeps its
    id, and a different library still gets its own copy. A folder is marked once
    it held a .json and every one of them is in the library; it is then never
-   read again for that library. */
+   read again for that library.
+
+   A failed copy is retried next start, unless its release is pruned in this one:
+   after a held-back or failed update a newer release is still on disk, so the
+   release that ran is not among the newest two the upgrade keeps. */
 
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { link, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { compareVersions } from '../app-version.js';
 import { resolveUpgradePaths } from '../upgrade/paths.js';
@@ -29,6 +33,7 @@ export const PICKUP_MARKER = '.picked-up';
 export const LIBRARY_ID_FILE = '.library-id';
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const isLibraryId = (value: unknown) => typeof value === 'string' && UUID.test(value);
 
 /** ENOENT means "not there"; any other failure is the caller's. */
 async function orAbsent<T>(op: Promise<T>): Promise<T | null> {
@@ -52,6 +57,29 @@ async function readRecord<T>(
   const value: unknown = JSON.parse(text);
   if (!valid(value)) throw new Error('unexpected content');
   return value as T;
+}
+
+/** Creates the library's id without ever replacing one, and returns the id on
+    disk: of two starts at once, one writes it and both use it. */
+async function createLibraryId(idFile: string): Promise<string> {
+  const body = JSON.stringify(randomUUID());
+  const tmp = `${idFile}.tmp-${randomUUID()}`;
+  const exists = (err: unknown) => (err as NodeJS.ErrnoException).code === 'EEXIST';
+  try {
+    await writeFile(tmp, body, { flush: true });
+    try {
+      await link(tmp, idFile); // whole, and refused if the name is taken
+    } catch (err) {
+      /* A volume without hard links: still exclusive. */
+      if (!exists(err))
+        await writeFile(idFile, body, { flag: 'wx', flush: true }).catch((e) => {
+          if (!exists(e)) throw e;
+        });
+    }
+  } finally {
+    await rm(tmp, { force: true }).catch(() => {});
+  }
+  return readRecord(idFile, '', isLibraryId);
 }
 
 /** The release folder that ran before this one: the one the upgrade bookkeeping
@@ -132,8 +160,8 @@ async function copyWhole(src: string, dest: string): Promise<void> {
   }
 }
 
-/** Never throws: a failure is logged, leaves its folder unmarked, and is retried
-    next start. */
+/** Never throws: a failure is logged and leaves its folder unmarked, to be read
+    again next start (see the module header for when it is gone by then). */
 export async function pickUpAnalysisCache(
   repoRoot: string,
   {
@@ -157,11 +185,7 @@ export async function pickUpAnalysisCache(
   const idFile = join(targetDir, LIBRARY_ID_FILE);
   let libraryId: string | null;
   try {
-    libraryId = await readRecord<string | null>(
-      idFile,
-      null,
-      (v) => typeof v === 'string' && UUID.test(v),
-    );
+    libraryId = await readRecord<string | null>(idFile, null, isLibraryId);
   } catch (err) {
     skipped('the analysis cache pick-up', idFile, err);
     return;
@@ -195,10 +219,7 @@ export async function pickUpAnalysisCache(
     if (newest.size === 0) return;
 
     await mkdir(targetDir, { recursive: true });
-    if (!libraryId) {
-      libraryId = randomUUID();
-      await writeJsonAtomic(idFile, libraryId);
-    }
+    libraryId ??= await createLibraryId(idFile);
     const present = new Set<string>();
     let copied = 0;
     for (const [name, { path }] of newest) {

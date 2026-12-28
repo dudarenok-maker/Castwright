@@ -328,9 +328,10 @@ export async function measureBooks(
   return rows;
 }
 
-async function main() {
+/* `loadModules` is injectable so the test needs no `server/dist` build. */
+export async function main({ loadModules = loadServerModules } = {}) {
   const workspaceDir = resolveWorkspaceDir();
-  const serverModules = await loadServerModules();
+  const serverModules = await loadModules();
   const rows = await measureBooks(
     collectBookDirs(workspaceDir),
     serverModules,

@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   COLUMNS,
   buildRow,
@@ -11,6 +14,7 @@ import {
   wantsNarratorSpoken,
   measureBooks,
   resolveReportPath,
+  main,
 } from '../measure-attribution.mjs';
 
 /* #1984 Wave 1 Task 8. Pure helpers only — no server/dist build needed.
@@ -265,5 +269,25 @@ test('resolveReportPath: the default is outside the folder the analysis-cache pi
     assert.deepEqual(parts, ['server', 'handoff', 'outbox', 'attribution-measurement-report.json']);
   } finally {
     if (before !== undefined) process.env.REPORT_PATH = before;
+  }
+});
+
+test('main: the walked library\'s own cache folder reaches the measurement (#6599)', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'measure-main-'));
+  const saved = { WORKSPACE_DIR: process.env.WORKSPACE_DIR, REPORT_PATH: process.env.REPORT_PATH };
+  try {
+    mkdirSync(join(workspace, 'books', 'a', 's', 'one', '.audiobook'), { recursive: true });
+    writeFileSync(join(workspace, 'books', 'a', 's', 'one', '.audiobook', 'state.json'), '{}');
+    process.env.WORKSPACE_DIR = workspace;
+    process.env.REPORT_PATH = join(workspace, 'report.json');
+    const fake = fakeServer();
+    await main({ loadModules: async () => fake });
+    assert.deepEqual(fake.calls.map((c) => c.options), [{ cacheDir: join(workspace, '.analysis-cache') }]);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

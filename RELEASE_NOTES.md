@@ -2,7 +2,7 @@
 
 **What's new in 1.19.0**
 
-- **A half-analysed book now carries on after an update.** Analysis progress is kept in your library folder, so updating the app no longer makes a book start its analysis again. Castwright copies the progress from your previous version when it starts. (#6599)
+- **A half-analysed book now carries on after an update.** Analysis progress is now kept in your library folder, and an in-app update brings your current progress with it. (#6599)
 - **When a voice model needs room on your graphics card, Castwright now frees Kokoro if it is sitting idle.** (#6417)
 - **A Qwen chapter now checks there is room on the graphics card, and frees idle voice models, before it loads Qwen.** (#6417)
 - **The two Qwen voice sizes now stay loaded together and never push each other out, on the same card if you have two.** When a load really does not fit, Castwright frees other models first. (#6417)
