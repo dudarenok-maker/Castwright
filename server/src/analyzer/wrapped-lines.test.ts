@@ -4,6 +4,7 @@ import { breaksAreWraps, hasWrappedLines, joinWrappedLines, structureText } from
 import { conventionsFor } from './dialogue-structure/lang/index.js';
 import { parsePdf } from '../parsers/pdf.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
+import { wrapLines } from '../test-utils/wrap-lines.js';
 
 const en = conventionsFor('en')!;
 
@@ -534,6 +535,22 @@ describe('a German line that ends in a closing mark', () => {
   it.each(marks)('is not wrapped for structureText: %s…%s', (open, close) => {
     const body = dialogue(open, close);
     expect(structureText(body, de)).toEqual({ body, wrapped: false });
+  });
+
+  it('finds the wraps among many short replies, so structureText marks the chapter wrapped', () => {
+    const narration = [
+      'Die Lampe im Hafenamt hatte seit vier Uhr gebrannt, und niemand war gekommen, um sie vor der Abendwache zu löschen.',
+      'Draußen war die Flut gekommen, und die Boote schlugen leise gegen die Mauer am alten Kai, wo seit dem Winter keiner gearbeitet hatte.',
+      'Marta legte das Buch auf den Tisch und suchte mit dem Finger, bis sie den Namen gefunden hatte, den sie seit dem Morgen suchte.',
+      'Sie zählte die Schiffe, die am Morgen hinausgefahren waren, und schrieb jeden Namen langsam und sorgfältig in die letzte Spalte.',
+      'Am Ende blieb nur ein Name übrig, und den kannte im ganzen Hafen jeder, auch wenn ihn seit dem Unglück keiner mehr laut gesagt hatte.',
+      'Der Wind hatte nachgelassen, und über den Dächern stand der Rauch aus den Schornsteinen gerade in der kalten Luft des Abends.',
+    ];
+    const replies = ['„Nein.“', '„Gut.“', '„Ja.“', '„Und?“', '„Bald.“', '„Wann?“', '„Still.“', '„Komm.“'];
+    const spoken = '„Ich habe an der Treppe auf dich gewartet, bis es im ganzen Hafen dunkel war.“';
+    const paragraphs = narration.flatMap((p) => [p, ...replies]);
+    const body = wrapLines([...paragraphs, spoken].join('\n\n'), [60], '\n');
+    expect(structureText(body, de)).toEqual({ body, wrapped: true });
   });
 
   it('keeps an English line that ends in an opening mark unended', () => {
