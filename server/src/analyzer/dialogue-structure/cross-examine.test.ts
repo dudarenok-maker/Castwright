@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { conventionsFor } from './lang/index.js';
 import { buildNameIndex } from './name-matcher.js';
 import { parseChapterStructure } from './parser.js';
+import { resolveWindows } from './windows.js';
 import { alignSentences } from './aligner.js';
 import { crossExamine, CONFIDENCE } from './cross-examine.js';
 import type { CrossExamineOpts } from './cross-examine.js';
@@ -736,5 +737,191 @@ describe('crossExamine — a sentence already with char-narrator (#6492)', () =>
     const res = only([narrationSpan()], 10);
     expect(res.reasons[0].reason).toBe('narration-confirm');
     expect(res.sentences[0].characterId).toBe('narrator');
+  });
+});
+
+/* #6493 — the engine on lines with a tag inside them. Sentences here are invented. */
+describe('crossExamine — speech around a cut tag (#6493)', () => {
+  const roster = [
+    { id: 'ana', name: 'Ana' },
+    { id: 'juan', name: 'Juan' },
+    { id: 'marie', name: 'Marie' },
+  ];
+  /** Each entry is one sentence and the model's answer for it. */
+  const examine = (lang: string, body: string, answers: Array<[string, string]>) => {
+    const index = buildNameIndex(roster, conventionsFor(lang)!);
+    const paras = parseChapterStructure(body, index);
+    resolveWindows(paras, { ana: 'female', juan: 'male', marie: 'female' }, null);
+    const sentences = answers.map(
+      ([text, characterId], i): SentenceOutput => ({ id: i + 1, chapterId: 1, characterId, text }),
+    );
+    const res = crossExamine(alignSentences(sentences, paras, body, true), {
+      rosterIds: new Set(roster.map((c) => c.id)),
+      unknownBucketIds: new Set([MALE_BUCKET_ID, FEMALE_BUCKET_ID]),
+      alignmentFloorPct: 80,
+    });
+    return res.sentences.map((s, i) => ({
+      speaker: s.characterId,
+      confidence: s.confidence,
+      reason: res.reasons[i].reason,
+      flagged: res.flags.some((f) => f.index === i),
+    }));
+  };
+  type Says = 'narrator' | 'unknown' | 'right' | 'wrong';
+  const said = (says: Says, right: string, wrong: string) =>
+    ({ narrator: 'narrator', unknown: MALE_BUCKET_ID, right, wrong })[says];
+  /* What a name tag gives a speech piece, by what the model said. */
+  const tagged = (says: Says, right: string, wrong: string) =>
+    says === 'wrong'
+      ? { speaker: wrong, confidence: CONFIDENCE.TAG_KEEP_FLAG, reason: `tag-keep-flag:${wrong}-vs-${right}`, flagged: true }
+      : says === 'right'
+        ? { speaker: right, confidence: CONFIDENCE.TAG_CONFIRM, reason: `tag-confirm:${right}`, flagged: false }
+        : { speaker: right, confidence: CONFIDENCE.TAG_CORRECT, reason: `tag-correct:${right}`, flagged: false };
+  const EVERY: Says[] = ['narrator', 'unknown', 'right', 'wrong'];
+
+  describe.each([
+    ['es', '—¡Vete!—gritó Ana.', '¡Vete!', 'ana'],
+    ['fr', '— Non!—cria Marie.', 'Non!', 'marie'],
+  ])('%s: a dash closed up behind punctuation still names the speaker', (lang, body, text, right) => {
+    it.each(EVERY)('model says %s', (says) => {
+      expect(examine(lang, body, [[text, said(says, right, 'juan')]])).toEqual([
+        tagged(says, right, 'juan'),
+      ]);
+    });
+  });
+
+  describe.each([
+    ['es', '«No lo sé —añadió—, pero mañana veremos», dijo Ana.', 'No lo sé', 'pero mañana veremos', 'ana'],
+    ['fr', '«Je ne sais pas, ajouta-t-elle, nous verrons», dit Marie.', 'Je ne sais pas,', 'nous verrons', 'marie'],
+  ])('%s: an outer tag reaches both halves of a cut quotation', (lang, body, first, second, right) => {
+    it.each(EVERY)('model says %s', (says) => {
+      const answer = said(says, right, 'juan');
+      expect(examine(lang, body, [[first, answer], [second, answer]])).toEqual([
+        tagged(says, right, 'juan'),
+        tagged(says, right, 'juan'),
+      ]);
+    });
+  });
+
+  /* An earlier tag in the paragraph must not take a line its own tag speaks for. */
+  describe.each([
+    [
+      'es, pronoun',
+      'es',
+      '«Hola», dijo Ana.\n«¿Vienes?», preguntó Juan. «No lo sé —añadió—, pero mañana veremos», dijo ella.',
+      'No lo sé',
+      'pero mañana veremos',
+      'ana',
+    ],
+    [
+      'fr, pronoun',
+      'fr',
+      '« Bonjour », dit Marie.\n« Viens-tu ? » demanda Juan. « Je ne sais pas, répondit-elle, nous verrons. » Elle sourit.',
+      'Je ne sais pas,',
+      'nous verrons.',
+      'marie',
+    ],
+  ])('%s: a cut quotation behind another tag', (_name, lang, body, first, second, right) => {
+    it.each(EVERY)('model says %s', (says) => {
+      const answer = said(says, right, 'juan');
+      const expected =
+        says === 'wrong'
+          ? { speaker: 'juan', confidence: CONFIDENCE.PRONOUN_KEEP_FLAG, reason: `pronoun-keep-flag:juan-vs-${right}`, flagged: true }
+          : says === 'right'
+            ? { speaker: right, confidence: CONFIDENCE.PRONOUN_CONFIRM, reason: `pronoun-confirm:${right}`, flagged: false }
+            : { speaker: right, confidence: CONFIDENCE.PRONOUN_CORRECT, reason: `pronoun-correct:${right}`, flagged: false };
+      expect(examine(lang, body, [[first, answer], [second, answer]])).toEqual([expected, expected]);
+    });
+  });
+
+  describe.each([
+    [
+      'es',
+      '«¿Vienes?», preguntó Ana. «No lo sé —respondió—, pero mañana veremos», dijo Juan.',
+      'No lo sé',
+      'pero mañana veremos',
+    ],
+    [
+      'fr',
+      '« Viens-tu ? » demanda Marie. « Je ne sais pas, répondit-il, nous verrons », dit Juan.',
+      'Je ne sais pas,',
+      'nous verrons',
+    ],
+  ])('%s: the named closing tag of a cut quotation names both halves', (lang, body, first, second) => {
+    it.each(EVERY)('model says %s', (says) => {
+      const answer = said(says, 'juan', 'ana');
+      expect(examine(lang, body, [[first, answer], [second, answer]])).toEqual([
+        tagged(says, 'juan', 'ana'),
+        tagged(says, 'juan', 'ana'),
+      ]);
+    });
+  });
+
+  /* `replicó` is a verb only the cuts know, so this line was one piece before them. */
+  it.each(['narrator', MALE_BUCKET_ID])(
+    'a line cut at a newly known verb takes one turn, model says %s',
+    (answer) => {
+      const lines = [
+        '—¿Vienes? —preguntó Ana.',
+        '—¡No! —gritó Juan.',
+        '—¿No vienes? —replicó.—Te espero.',
+        '—Bien.',
+        '—Adiós.',
+      ];
+      const texts = ['¿No vienes?', 'Te espero.', 'Bien.', 'Adiós.'];
+      expect(
+        examine('es', lines.join('\n'), texts.map((t): [string, string] => [t, answer])),
+      ).toEqual(
+        ['ana', 'ana', 'juan', 'ana'].map((id) => ({
+          speaker: id,
+          confidence: CONFIDENCE.ALT_CORRECT_FLAG,
+          reason: `alt-correct-flag:${id}`,
+          flagged: true,
+        })),
+      );
+    },
+  );
+
+  /* Turn-taking: the two halves of the fourth line are one turn. */
+  describe.each([
+    [
+      'es',
+      [
+        '—¿Vienes? —preguntó Ana.',
+        '—¡Claro! —contestó Juan.',
+        '—Bien.',
+        '—No lo sé —dijo Juan—. Mañana veremos.',
+        '—Te espero.',
+        '—Adiós.',
+      ],
+      ['No lo sé', 'Mañana veremos.', 'Te espero.', 'Adiós.'],
+    ],
+    [
+      'fr',
+      [
+        '— Tu viens ? — demanda Ana.',
+        '— Bien sûr ! — répondit Juan.',
+        '— Bon.',
+        '— Je ne sais pas — dit Juan —. Nous verrons demain.',
+        '— Entre donc.',
+        '— Adieu.',
+      ],
+      ['Je ne sais pas', 'Nous verrons demain.', 'Entre donc.', 'Adieu.'],
+    ],
+  ])('%s: a cut line is one turn', (lang, lines, texts) => {
+    const right = ['juan', 'juan', 'ana', 'juan'];
+    const other = right.map((id) => (id === 'ana' ? 'juan' : 'ana'));
+    it.each(EVERY)('model says %s', (says) => {
+      const answers = texts.map((text, i): [string, string] => [text, said(says, right[i], other[i])]);
+      expect(examine(lang, lines.join('\n'), answers)).toEqual(
+        right.map((id, i) =>
+          says === 'wrong'
+            ? { speaker: other[i], confidence: CONFIDENCE.ALT_KEEP_FLAG, reason: `alt-keep-flag:${other[i]}-vs-${id}`, flagged: true }
+            : says === 'right'
+              ? { speaker: id, confidence: CONFIDENCE.ALT_CONFIRM, reason: `alt-confirm:${id}`, flagged: false }
+              : { speaker: id, confidence: CONFIDENCE.ALT_CORRECT_FLAG, reason: `alt-correct-flag:${id}`, flagged: true },
+        ),
+      );
+    });
   });
 });

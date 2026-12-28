@@ -112,11 +112,19 @@ export function resolveWindows(
   const windows = groupWindows(paras);
   for (const [windowId, window] of windows.entries()) {
     const speech = window.flatMap(speechSpansOf);
-    speech.forEach((s, turnIndex) => {
+    /* #6493 — a line cut by a tag is one turn: its first piece stands for it. */
+    const turns = speech.filter((s) => !s.sameTurn);
+    let head = speech[0];
+    for (const s of speech) {
+      if (!s.sameTurn) head = s;
       s.windowId = windowId;
-      s.turnIndex = turnIndex;
-    });
-    resolveWindow(speech, roster, firstPersonId);
+      s.turnIndex = turns.indexOf(head);
+    }
+    resolveWindow(turns, roster, firstPersonId);
+    for (const s of speech) {
+      if (!s.sameTurn) head = s;
+      else if (!s.speaker && head.speaker) s.speaker = { ...head.speaker };
+    }
   }
   return paras;
 }
