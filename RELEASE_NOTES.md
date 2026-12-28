@@ -2,7 +2,7 @@
 
 **What's new in 1.19.0**
 
-- **Castwright no longer offers to update itself where that can't work.** If you installed it in one plain folder, or through Pinokio, the Application updates card now says what to do instead: press **Update** in Pinokio, or install the new version in a new folder and keep your library. Starting Castwright also no longer deletes old version folders, books and all, from plain folders that sit under a folder named `releases`. (#6595)
+- **Castwright no longer offers to update itself where that can't work.** If you installed it in one plain folder, or through Pinokio, the Application updates card now says what to do instead: press **Update** in Pinokio, or install the new version in a new folder and keep your library. If you keep several plain folders with names like `v1.18.0` in a folder named `releases`, starting a newer version also no longer deletes the older ones and any books in them. (#6595)
 - **When a chapter fails because the voice engine keeps restarting or the graphics card runs out of memory, a message now pops up with what to do about it and a link to help.** (#6420)
 - **When Castwright pauses the queue because the voice engine keeps restarting, it now tells you, and why.** (#6420)
 - **The Activity list no longer says chapters were generated when they were already there.** (#6420)

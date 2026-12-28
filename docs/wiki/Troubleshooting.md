@@ -402,8 +402,9 @@ As of v1.13.0, a production start (`npm run start:prod` / native installer / Pin
 
 On your machine, in the open — nothing is hidden in a database. Each book lives in its own folder under your library folder (the workspace): the manuscript, the cast (cast.json), per-chapter audio, and exports. **Account → Workspace** shows its full path. By default it is:
 
-- in a plain folder, a source checkout or Pinokio: `castwright-workspace` inside the Castwright folder;
-- in a release install: `Castwright` in your home folder, or `workspace` in the install folder if that already exists.
+- in a plain folder or a source checkout: `castwright-workspace` inside the Castwright folder, or `audiobook-workspace` if it was set up with version 1.15 or older;
+- in a release install or Pinokio: `Castwright` in your home folder, or `workspace` in the install folder if that already exists;
+- in Docker: `castwright-workspace` next to your compose file. The app shows `/workspace`, the path inside the container.
 
 If your library is inside the Castwright folder, deleting that folder deletes your books. Deleting a book folder removes that book; back up the library folder and you've backed up your whole library.
 
