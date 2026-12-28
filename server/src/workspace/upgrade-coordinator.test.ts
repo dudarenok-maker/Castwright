@@ -5,9 +5,10 @@
    (no module-const WORKSPACE_ROOT wrestling). */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   runUpgradeCoordinator,
   backupSeamFiles,
@@ -151,6 +152,11 @@ describe('boot release prune', () => {
       existsSync(join(release('v1.18.0'), 'castwright-workspace', 'books', 'state.json')),
     ).toBe(true);
     for (const v of versions) expect(existsSync(release(v))).toBe(true);
+  });
+
+  it('index.ts takes the folder to prune from releasesDirToPrune', () => {
+    const src = readFileSync(fileURLToPath(new URL('../index.ts', import.meta.url)), 'utf8');
+    expect(src).toMatch(/^\s*releasesDir: releasesDirToPrune\(repoRoot\),/m);
   });
 
   it('still prunes a versioned install to the two newest', async () => {
