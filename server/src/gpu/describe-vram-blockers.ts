@@ -3,12 +3,10 @@
 
    Lists models the USER controls whose VRAM admission has not freed for the
    refused op (a model in use, or that the sidecar's ladder exempts). An
-   IDLE resident Qwen base is excluded on purpose: evict-idle-tts.ts
-   already frees an idle one, so naming it here would be noise on top of an
-   action already taken — and (since finding 5) that holds regardless of
-   whether the blocked op is itself Qwen or a non-Qwen engine (Coqui/Kokoro):
-   evictIdleQwenBase now reclaims BOTH idle Qwen tiers for a non-Qwen op, not
-   just the one tier a Qwen op's own elevate-only rule would free.
+   IDLE resident Qwen base is excluded: evict-idle-tts.ts frees both for a
+   non-Qwen op (Coqui/Kokoro, finding 5) and for a voice design. For a Qwen
+   synth or mint it frees neither (#6417: the tiers never evict each other),
+   and the kept tier is not listed here either.
 
    Coqui XTTS is named whenever it is resident on the GPU (#5000, owner
    decision); a Coqui reported on the CPU holds no VRAM and is skipped, as
@@ -52,8 +50,9 @@
    off). For every op, a Kokoro reported on the CPU holds no VRAM and is not
    listed.
 
-   #4066 — a voice design or a Quality op now auto-frees the standard Qwen
-   base and an on-GPU Kokoro (./evict-idle-tts.ts), EXCEPT while a render is
+   #4066 — a voice design auto-frees the standard Qwen base and an on-GPU
+   Kokoro, and a Quality op the Kokoro only (#6417: the Qwen tiers never evict
+   each other; ./evict-idle-tts.ts), EXCEPT while a render is
    in flight, where that model may be in use. In that one case the standard
    Qwen model IS the blocker and the honest remedy is to wait or pause, so it
    is named when `generationActive` is set.
