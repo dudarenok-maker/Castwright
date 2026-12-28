@@ -448,7 +448,7 @@ Per-model request, token and daily caps for Gemini models and OpenAI-compatible 
 
 | Knob | What it does | Default | Range | Apply | Risk |
 |---|---|---|---|---|---|
-| Structure engine | Deterministic dialogue-structure pass that corrects tag-proven attributions and derives honest confidence. Off = pre-engine behaviour. | `true` | boolean | live | medium |
+| Structure engine | Deterministic dialogue-structure pass that checks attributions against speech tags and derives honest confidence. Off = pre-engine behaviour. | `true` | boolean | live | medium |
 | Attribution escalation | Second-pass re-query of unresolved dialogue windows: 'local' (default) uses the configured analyzer, 'cloud' the Gemini-API Gemma model, 'off' disables. | `local` | off / local / cloud | live | medium |
 | Escalation windows per chapter | Cap on re-queried conversation windows per chapter. | 120 | integer, min 0 | live | low |
 | Escalation windows per book | Cap on re-queried conversation windows per full-book analysis. | 600 | integer, min 0 | live | low |

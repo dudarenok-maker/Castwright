@@ -59,7 +59,7 @@ A row another lane published to the live view has to be carried by every later p
 | Group | Setup | Rows |
 |---|---|---|
 | **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 35 |
-| **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
+| **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
@@ -68,7 +68,7 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 11 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -736,7 +736,7 @@ Users update with their old release's updater, so nothing can be fixed for them 
 
 ## Group B — local Ollama analyzer only
 
-<!-- next-id: B114 -->
+<!-- next-id: B115 -->
 
 A real Ollama daemon and a long (about 110,000 characters) chapter. No TTS engine resident. B1 has a CPU-only sub-case, the only check here that wants the analyzer off the GPU.
 
@@ -856,6 +856,21 @@ The numbered-units shape for stage 2 (`analyzer.stage2.outputShape`, default `co
 **Setup:** The eGPU box, local analyzer at its usual context size (model recorded), structure engine on, `allowCloudFallback` off, two English books the operator owns. Reasoning off. Every measured run on a copy of the book.
 
 **Criteria:** Plan [298](../features/298-stage2-compact-output.md) "Shadow mode" and "Rollout"; run sheet [`2366-stage2-units-onbox-acceptance.md`](2366-stage2-units-onbox-acceptance.md) (section 4); issue [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366). Every figure comes from `npx tsx server/scripts/stage2-units-aggregate.ts`.
+
+---
+
+### B114 · Script review keeps a speaker the engine kept against the structure ([#6492](https://github.com/dudarenok-maker/Castwright/issues/6492), PR [#6536](https://github.com/dudarenok-maker/Castwright/pull/6536)) · **a real local Ollama review model; a scratch copy of an analysed book; no TTS**
+
+The analysis now keeps a cast member the model named when a tag, a pronoun or turn-taking points to somebody else, and script review gets `[structure: speech, structure names <Name>]` with an instruction to keep the current speaker unless the text clearly shows otherwise. Unit tests pin the hint; how a real review model acts on that wording is not measured.
+
+**Owed:**
+
+- Analyse an English book, then run script review on a chapter short enough to be reviewed in one call. In `server/handoff/inbox/<manuscript>-stagereview-ch<N>.md`, count the lines that hold `structure names` (`grep -c "structure names"` on that file). A chapter reviewed in several parts leaves only the last part in that file, so there the count covers that part only. Find each counted line among the reassigns the review proposes, and read each proposal against the text: how many of them are right. Record the review model, the build, the number of counted lines, the number reassigned and the number right.
+- The hint is on a line where the current speaker is a cast member and the structure names somebody else from a speech tag, an action-beat tag, a pronoun tag or turn-taking, provided that the named person has a clear speech tag somewhere in the chapter. The count takes all of these together; the app does not show which kind a line is.
+
+**Setup:** A local Ollama analyzer (model recorded) with the structure engine on, `allowCloudFallback` off, no TTS. Work on a scratch copy of the workspace; never write to the owner's library.
+
+**Criteria:** Issue [#6492](https://github.com/dudarenok-maker/Castwright/issues/6492): right reassignments outnumber wrong ones, or there are none. A review that reassigns mostly wrongly is a finding against the hint wording.
 
 ---
 

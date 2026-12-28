@@ -1008,6 +1008,8 @@ async function classReport(r: { scratch: string; manifestPath: string }) {
   return { rep, ch };
 }
 
+/* #6492: a tag only corrects a line the model did not give to a cast member, so the
+   wrong answer in these fixtures is `narrator`. */
 /** The non-zero cells of a class x reason table, as `class:reason` -> count. */
 const cells = (c: ChapterReplay['confident']): Record<string, number> =>
   Object.fromEntries(
@@ -1017,7 +1019,7 @@ const cells = (c: ChapterReplay['confident']): Record<string, number> =>
 test('confident class (a): a recovered line scored tag-correct is counted in (a), matched by the tag-correct prefix', async () => {
   const r = await classRun('Борис промолчал. — Тогда идём, — сказал Борис. — Хорошо.', [
     ['narrator', 'Борис промолчал.'],
-    ['olga', '— Тогда идём,'],
+    ['narrator', '— Тогда идём,'],
   ]);
   const { ch } = await classReport(r);
   assert.deepEqual(cells(ch.confident), { 'a:tag-correct': 1 });
@@ -1037,8 +1039,8 @@ test('confident class (b): a narration-demote run in an unrescued narration-open
 
 test('confident class (c): a dash-open paragraph with ten turn openers, tag anchoring over the wrong speaker, is (c)', async () => {
   const r = await classRun(TEN_TURNS, [
-    ['olga', '— Привет,'],
-    ['boris', '— Как дела?'],
+    ['narrator', '— Привет,'],
+    ['narrator', '— Как дела?'],
   ]);
   const { ch } = await classReport(r);
   const c = cells(ch.confident);
@@ -1047,7 +1049,7 @@ test('confident class (c): a dash-open paragraph with ten turn openers, tag anch
 });
 
 test('confident class: an ordinary dash paragraph with one resumption is not (c), it is (d)', async () => {
-  const r = await classRun('— Привет, — сказал Антон. — Как дела?', [['olga', '— Привет,']]);
+  const r = await classRun('— Привет, — сказал Антон. — Как дела?', [['narrator', '— Привет,']]);
   const { ch } = await classReport(r);
   assert.deepEqual(cells(ch.confident), { 'd:tag-correct': 1 });
 });
@@ -1055,7 +1057,7 @@ test('confident class: an ordinary dash paragraph with one resumption is not (c)
 test('confident class: a recovered line whose own text is dash-open with ten openers is (a), not (c)', async () => {
   const r = await classRun(`Борис промолчал. ${TEN_TURNS}`, [
     ['narrator', 'Борис промолчал.'],
-    ['olga', '— Привет,'],
+    ['narrator', '— Привет,'],
   ]);
   const { ch } = await classReport(r);
   assert.deepEqual(cells(ch.confident), { 'a:tag-correct': 1 });
@@ -1098,7 +1100,7 @@ test('confident reasons: prefix for the two :<id> forms, exact for the rest, not
 });
 
 test('confident count: a sentence whose index is in flags is not counted, whatever its reason bucket says', async () => {
-  const r = await classRun('— Привет, — сказал Антон. — Как дела?', [['olga', '— Привет,']]);
+  const r = await classRun('— Привет, — сказал Антон. — Как дела?', [['narrator', '— Привет,']]);
   assert.deepEqual(cells((await classReport(r)).ch.confident), { 'd:tag-correct': 1 });
   editCapture(r.scratch, 1, (c) => {
     c.flags.push({ index: 0, reason: 'tag-correct:anton' }); // the reason's bucket stays `corrected`
@@ -1107,7 +1109,7 @@ test('confident count: a sentence whose index is in flags is not counted, whatev
 });
 
 test('confident count: an unknown confident reason fails the measurement, the capture survives byte for byte, --from-captures re-runs without an analyzer', async () => {
-  const r = await classRun('— Привет, — сказал Антон. — Как дела?', [['olga', '— Привет,']]);
+  const r = await classRun('— Привет, — сказал Антон. — Как дела?', [['narrator', '— Привет,']]);
   await classReport(r);
   rmSync(join(r.scratch, 'report.json'));
   rmSync(join(r.scratch, 'report.md'));
@@ -1138,7 +1140,7 @@ test('confident count: an unknown confident reason fails the measurement, the ca
 test('confident report: the class x reason table and the changed-sentence class column reach report.json and report.md', async () => {
   const r = await classRun('Борис промолчал. — Тогда идём, — сказал Борис. — Хорошо.', [
     ['narrator', 'Борис промолчал.'],
-    ['olga', '— Тогда идём,'],
+    ['narrator', '— Тогда идём,'],
   ]);
   const { rep, ch } = await classReport(r);
   assert.equal(rep.picked.length, 1, 'the chapter is picked');

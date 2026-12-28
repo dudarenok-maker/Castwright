@@ -145,16 +145,16 @@ describe('structure engine and coverage guard on units output (#2366)', () => {
     return { ...out, d };
   }
 
-  it('full run: the wrong speaker is corrected to the tag speaker, with the prior kept', async () => {
+  it('full run: the wrong cast member is kept and marked against the tag (#6492)', async () => {
     const { result, stages } = await fullRun();
 
     const sentence = result.sentences.find(NAMED)!;
-    expect(sentence).toMatchObject({ characterId: 'oduvan', priorCharacterId: 'wren' });
+    expect(sentence).toMatchObject({ characterId: 'wren' });
     const index = stages.deterministic.findIndex(NAMED);
-    expect(stages.reasons.find((r) => r.index === index)?.reason).toBe('tag-correct:oduvan');
+    expect(stages.reasons.find((r) => r.index === index)?.reason).toBe('tag-keep-flag:wren-vs-oduvan');
   });
 
-  it('units run: accepted without a fallback, with the same correction as the full run', async () => {
+  it('units run: accepted without a fallback, with the same mark as the full run', async () => {
     const { result, stages, d } = await unitsRun();
 
     expect(d.unitsCall).toHaveBeenCalledTimes(1);
@@ -162,9 +162,9 @@ describe('structure engine and coverage guard on units output (#2366)', () => {
     expect(vi.mocked(console.log).mock.calls.map((a) => String(a[0])).filter((l) => l.includes('fallback reason='))).toEqual([]);
 
     const sentence = result.sentences.find(NAMED)!;
-    expect(sentence).toMatchObject({ characterId: 'oduvan', priorCharacterId: 'wren' });
+    expect(sentence).toMatchObject({ characterId: 'wren' });
     const index = stages.deterministic.findIndex(NAMED);
-    expect(stages.reasons.find((r) => r.index === index)?.reason).toBe('tag-correct:oduvan');
+    expect(stages.reasons.find((r) => r.index === index)?.reason).toBe('tag-keep-flag:wren-vs-oduvan');
   });
 
   it('units run: every word has the full run speaker and scene-break flag', async () => {
