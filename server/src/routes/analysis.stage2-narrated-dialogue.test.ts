@@ -7,6 +7,7 @@ import { cutTags, WORD_TOKEN_RE } from '../analyzer/stage2-compact.js';
 import { hasWrappedLines } from '../analyzer/wrapped-lines.js';
 import { wrapLines } from '../test-utils/wrap-lines.js';
 import { AnalysisAbortedError } from '../analyzer/errors.js';
+import { readUnitsLineByLine } from '../analyzer/runner/units-lines.js';
 import { attributeChapterStage2 } from './analysis.js';
 
 const SPOKEN = Array.from({ length: 10 }, () => '“We leave at dawn,” said Anna.').join('\n');
@@ -261,5 +262,70 @@ describe('attributeChapterStage2 — all dialogue given to the narrator', () => 
     await run(d.analyzer, WRAPPED, CAST, 'full');
     expect(d.full).toHaveBeenCalledTimes(2);
     expect(narratedLines()).toEqual([expect.stringContaining('10/10 spoken lines')]);
+  });
+});
+
+/* A units reply that only the #6490 rules accept: the JSON is broken, each spoken line's
+   echo is its quote mark, and the first tag line carries a split found nowhere. */
+const toleratedReply =
+  (lostSplit: boolean): UnitsFn =>
+  async (...args) => {
+    const extras = { split: { start: 'no such words here', who: 'anna' } };
+    const reply = await unitsAs('narrator')(...args);
+    const raw = JSON.stringify({
+      u: reply.u.map(([n, w, who]) => [
+        n,
+        w || '“',
+        who,
+        ...(lostSplit && n === 2 ? [extras] : []),
+      ]),
+    }).replace('],[3,', ',[3,');
+    return readUnitsLineByLine(raw, args[3].inputBody!)!;
+  };
+
+describe('attributeChapterStage2 — a tolerated short reply that is all narrator (#6490)', () => {
+  const attribute = async (full: string, lostSplit = true) => {
+    const d = double('narrator', full);
+    d.units.mockImplementation(toleratedReply(lostSplit));
+    const stages: unknown[] = [];
+    const result = await attributeChapterStage2({
+      analyzer: d.analyzer,
+      manuscriptId: 'm6490',
+      title: 'T',
+      stage1: { characters: CAST, chapters: [{ id: 1, title: 'One' }] },
+      chapter: { id: 1, title: 'One', body: SPOKEN },
+      stageCall: { language: 'en' } as StageCall,
+      analyzerEngine: 'local',
+      outputShapeOverride: 'units',
+      onUnitsFallback: (r) => reasons.push(r),
+      onStages: (s) => stages.push(s.raw, s.deterministic),
+    });
+    const marked = [result.sentences, ...(stages as SentenceOutput[][])]
+      .flat()
+      .filter((x) => 'review' in x);
+    return { d, result, marked };
+  };
+
+  it('keeps the first reply with the dropped split’s line marked for review', async () => {
+    const { d, result, marked } = await attribute('narrator');
+    expect(d.full).toHaveBeenCalledTimes(1);
+    expect(reasons).toEqual([]);
+    expect(narratedLines()).toEqual([expect.stringContaining('kept the first reply')]);
+    expect(result.sentences).toHaveLength(20);
+    expect(result.sentences[1].confidence).toBe(0.5);
+    expect(marked).toEqual([]);
+
+    const whole = await attribute('narrator', false);
+    expect(whole.result.sentences[1].confidence).toBeGreaterThan(0.5);
+  });
+
+  it('keeps the second reply with no mark carried over from the first', async () => {
+    const { d, result, marked } = await attribute('anna');
+    expect(d.full).toHaveBeenCalledTimes(1);
+    expect(reasons).toEqual([]);
+    expect(narratedLines()).toEqual([expect.stringContaining('kept the second reply')]);
+    expect(result.sentences).toHaveLength(10);
+    expect(result.sentences.filter((x) => x.confidence === 0.5)).toEqual([]);
+    expect(marked).toEqual([]);
   });
 });

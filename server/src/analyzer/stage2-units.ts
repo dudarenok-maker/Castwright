@@ -227,26 +227,53 @@ function echoesUnit(text: string, echo: string): boolean {
   return word === first || (!!first?.includes("'") && word === first.split("'")[0]);
 }
 
+/** Whether `echo` is punctuation only and `text` opens with it (#6490). */
+function opensWith(text: string, echo: string): boolean {
+  const mark = cutTags(echo).trim();
+  return mark !== '' && !WORD_CHAR_RE.test(mark) && cutTags(text).trim().startsWith(mark);
+}
+
 /** How many of a call's units may carry a neighbour or stray echo. */
 export const echoStrayLimit = (unitCount: number): number =>
   Math.max(1, Math.floor(0.05 * unitCount));
 
+/* #6490 — a mark shared with a neighbour proves nothing about where a line's answer came
+   from, so it counts neither way only in short runs and on a small share of a call. */
+export const SILENT_RUN_LENGTH = 3;
+export const SILENT_SHARE = 0.2;
+
 /** Per unit, whether its echo names it (see `echoesUnit`; this wins when a
     neighbour matches too), is the first word of the unit before or after it, or
-    neither. `echoes[i]` belongs to `units[i]`. */
+    neither. A punctuation echo the unit opens with names it, but is `silent`,
+    when a neighbour opens with it too, and is then counted neither way; a `silent` run
+    longer than `SILENT_RUN_LENGTH`, or more `silent` units than `SILENT_SHARE` of the
+    call, are strays instead. `echoes[i]` belongs to `units[i]`. */
 export function classifyEchoes(
   body: string,
   units: Stage2Unit[],
   echoes: string[],
-): Array<'own' | 'neighbour' | 'stray'> {
+): Array<'own' | 'neighbour' | 'stray' | 'silent'> {
   const texts = units.map((u) => body.slice(u.start, u.end));
   const firstWords = texts.map(normaliseEcho);
-  return texts.map((text, i) => {
+  const kinds = texts.map((text, i): 'own' | 'neighbour' | 'stray' | 'silent' => {
     if (echoesUnit(text, echoes[i])) return 'own';
+    if (opensWith(text, echoes[i])) {
+      const near = [texts[i - 1], texts[i + 1]];
+      return near.some((t) => t !== undefined && opensWith(t, echoes[i])) ? 'silent' : 'own';
+    }
     const echo = normaliseEcho(echoes[i]);
     if (echo === null) return 'stray';
     return echo === firstWords[i - 1] || echo === firstWords[i + 1] ? 'neighbour' : 'stray';
   });
+  let from = 0;
+  for (let i = 0; i <= kinds.length; i++) {
+    if (kinds[i] === 'silent') continue;
+    if (i - from > SILENT_RUN_LENGTH) kinds.fill('stray', from, i);
+    from = i + 1;
+  }
+  const silent = kinds.filter((kind) => kind === 'silent').length;
+  if (silent <= Math.max(SILENT_RUN_LENGTH, SILENT_SHARE * units.length)) return kinds;
+  return kinds.map((kind) => (kind === 'silent' ? 'stray' : kind));
 }
 
 /** Shift run lengths: against tag evidence (EV-RUN), and against a full-text
@@ -385,6 +412,23 @@ export function mapFullSpeakersOntoUnits(
   return { speakers, mixedUnits };
 }
 
+/* #6490 — below the UI's low-confidence line (0.75). */
+const REVIEW_CONFIDENCE = 0.5;
+
+/** A rebuilt sentence a person should check: its `split` was dropped. The mark travels
+    with the sentence until `applyReviewMarks`. */
+export type ReviewSentence = SentenceOutput & { review?: 'split' };
+
+/** Lowers the confidence of the marked sentences and drops the mark. It runs after the
+    structure engine, which sets a confidence of its own. */
+export function applyReviewMarks(sentences: ReviewSentence[]): void {
+  for (const sentence of sentences) {
+    if (!sentence.review) continue;
+    sentence.confidence = Math.min(sentence.confidence ?? 1, REVIEW_CONFIDENCE);
+    delete sentence.review;
+  }
+}
+
 export type UnitsRejectReason =
   | 'unit-numbers'
   | 'empty-speaker'
@@ -461,6 +505,16 @@ function locateSplit(
   /* No match, or one at the unit's first word, leaves no first part. */
   if (!found[0]) return 'split-not-found';
   return splitCut(body, unit.start + kept[tokens[found[0]].index], unit.start);
+}
+
+/** #6490 — whether a split's `start` is how `unit` starts. One longer than the unit must
+    be how the text goes on. */
+function startsAt(body: string, unit: Stage2Unit, start: string): boolean {
+  const words = (text: string) =>
+    (cutTags(text).match(WORD_TOKEN_RE) ?? []).map((word) => wordKey(word).toLowerCase());
+  const wanted = words(start);
+  const have = words(body.slice(unit.start));
+  return wanted.length > 0 && wanted.every((word, k) => word === have[k]);
 }
 
 /* How many numbers of each kind a `unit-numbers` detail lists. */
@@ -650,7 +704,7 @@ export function rehydrateUnitsStage2(
     entries.map(([, w]) => w),
   );
   const echo: EchoCounts = { own: 0, neighbour: 0, stray: 0 };
-  for (const kind of classes) echo[kind]++;
+  for (const kind of classes) if (kind !== 'silent') echo[kind]++;
   const evRun = findShiftRuns(
     units.map((u) => u.evidence),
     entries.map(([, , who]) => who),
@@ -680,13 +734,28 @@ export function rehydrateUnitsStage2(
   }
 
   const cuts: Array<number | undefined> = [];
-  for (const [i, [, , , extras]] of entries.entries()) {
+  /* The units whose split was dropped as found nowhere. */
+  const lost = new Set<number>();
+  for (const [i, [, , who, extras]] of entries.entries()) {
     if (!extras?.split) continue;
-    const cut = locateSplit(body, units[i], extras.split.start);
-    if (typeof cut !== 'number') {
-      return reject(cut, `unit ${units[i].id} ${JSON.stringify(extras.split.start)}`);
+    const { start } = extras.split;
+    const cut = locateSplit(body, units[i], start);
+    if (typeof cut === 'number') {
+      cuts[i] = cut;
+      continue;
     }
-    cuts[i] = cut;
+    /* #6490 — a split that splits nothing: the line keeps its own speaker. */
+    if (normaliseSpeakerId(who) === normaliseSpeakerId(extras.split.who)) continue;
+    const next = units[i + 1];
+    const atALineStart =
+      cut === 'split-not-found' &&
+      (startsAt(body, units[i], start) || (next !== undefined && startsAt(body, next, start)));
+    if (atALineStart) continue;
+    if (cut === 'split-not-found' && lost.size < echoStrayLimit(units.length)) {
+      lost.add(i);
+      continue;
+    }
+    return reject(cut, `unit ${units[i].id} ${JSON.stringify(start)}`);
   }
 
   const pair = classes.findIndex((c, i) => c === 'neighbour' && classes[i + 1] === 'neighbour');
@@ -702,13 +771,14 @@ export function rehydrateUnitsStage2(
     return reject('shifted', `evidence: offset ${evRun.offset} from unit ${evRun.atUnit}`);
   }
 
-  const sentences: SentenceOutput[] = [];
+  const sentences: ReviewSentence[] = [];
   let serverStampedEmotions = 0;
   const add = (
     from: number,
     to: number,
     characterId: string,
     given: { e?: SentenceOutput['emotion']; c?: number } = {},
+    dropped = false,
   ): void => {
     const slice = body.slice(from, to);
     const { emotion } = extractInlineEmotion(slice, given.e);
@@ -722,11 +792,12 @@ export function rehydrateUnitsStage2(
       text,
       confidence: given.c ?? DEFAULT_CONFIDENCE,
       ...(emotion ? { emotion } : {}),
+      ...(dropped ? { review: 'split' as const } : {}),
     });
   };
   for (const [i, [, , who, extras]] of entries.entries()) {
     const cut = cuts[i];
-    add(units[i].start, cut ?? units[i].end, who, extras);
+    add(units[i].start, cut ?? units[i].end, who, extras, lost.has(i));
     if (cut !== undefined) add(cut, units[i].end, extras!.split!.who, extras!.split);
   }
   return {
@@ -816,7 +887,7 @@ export function compareUnitsWithFull(
   units: Stage2Unit[],
   rebuilt: { sentences: SentenceOutput[]; splits: number; serverStampedEmotions: number } | null,
   entries: Stage2UnitsOutput['u'] | null,
-  echoClasses: Array<'own' | 'neighbour' | 'stray'> | null,
+  echoClasses: ReturnType<typeof classifyEchoes> | null,
   fullA: SentenceOutput[] | null,
   fullB: SentenceOutput[] | null,
 ): {
