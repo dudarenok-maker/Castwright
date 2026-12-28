@@ -773,3 +773,21 @@ def test_a_card_too_small_even_without_the_other_tier_is_no_capacity(monkeypatch
     assert r.status_code == 503
     assert fake._base17 is None
     assert fake._base is not None
+
+
+def test_a_warm_06b_batch_keeps_its_base_before_the_engine_claims_it(monkeypatch, tier_client):
+    fake = tier_client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=8188)
+    fake._ensure_base_loaded()
+    freed: list[bool] = []
+
+    def before_the_claim(model, items, live_instruct=False, device=None):
+        # On the worker thread: what another engine's load ladder would run here.
+        freed.append(fake.maybe_free_idle_base(0.0))
+        return main.SynthBatchResult(pcms=[b"\x00\x00"], sample_rate=24000)
+
+    monkeypatch.setattr(fake, "synthesize_batch", before_the_claim)
+
+    assert _post_batch(tier_client, model="0.6b").status_code == 200
+    assert freed == [False]
+    assert fake._base_in_flight.busy is False

@@ -7357,7 +7357,10 @@ def _own_resident_tier(
     `qwen.design` the same way, and credits a resident 0.6B with VoiceDesign cold
     too, protect None (`_own_resident_design`).
     A resident GPU ASR or SPK (ECAPA) model (#4102) is protected on its card
-    with NO credit (`("asr"|"spk", 0, card)`); the warm booking covers it."""
+    with NO credit (`("asr"|"spk", 0, card)`); the warm booking covers it.
+    So is a resident 0.6B for a 0.6B synth, `/load` or clone (#6417,
+    `("qwen.base", 0, card)`): another engine's load must not free it before
+    the op's worker thread claims it."""
     if engine in ("asr", "spk"):
         card = _is_resident(engine)
         return (engine, 0, card) if card is not None else (None, 0, None)
@@ -7365,6 +7368,12 @@ def _own_resident_tier(
         return _own_resident_design(engine, model)
     if (cfg or {}).get("op") == "mint":
         return _own_resident_mint(engine, model)
+    if engine == "qwen" and "1.7b" not in (model or "").lower():
+        qwen = ENGINES.get("qwen")
+        if isinstance(qwen, QwenEngine) and qwen._base is not None:
+            card = _qwen_resident_device_key(qwen)
+            if card is not None:
+                return ("qwen.base", 0, card)
     found = _own_resident_qwen_card(engine, model)
     if found is None:
         return (None, 0, None)
@@ -15339,9 +15348,18 @@ async def synthesize_batch(req: Request) -> Response:
                     engine.synthesize_batch, model, items, live_instruct, adm.get("device")
                 )
         else:
-            result = await asyncio.to_thread(
-                engine.synthesize_batch, model, items, live_instruct
+            # #6417 — a warm 0.6B batch holds no reservation, so claim the Base
+            # before the thread hop: another engine's load must not free it
+            # ahead of the engine's own claim.
+            claim = (
+                engine._base_activity()
+                if isinstance(engine, QwenEngine) and model != "1.7b"
+                else nullcontext()
             )
+            with claim:
+                result = await asyncio.to_thread(
+                    engine.synthesize_batch, model, items, live_instruct
+                )
     except DesignContentionTimeoutError as exc:
         # #2070 — same design-wins eviction policy as /synthesize.
         log.warning(

@@ -574,3 +574,28 @@ def test_clone_holds_the_base_claim_for_load_and_forwards(monkeypatch, tmp_path)
     assert busy_at_load == [True]
     assert stub.busy == [True, True]
     assert engine._base_in_flight.busy is False
+
+
+@pytest.mark.parametrize("model,cfg", [("0.6b", {}), ("0.6b", {"op": "clone"})], ids=["synth", "clone"])
+def test_an_admitted_06b_op_keeps_its_base_before_its_claim(monkeypatch, model, cfg):
+    q = fake_qwen(monkeypatch)
+    state = {"free": 4600}
+    monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: state.update(free=7000))
+    pc = make(state, peak=4000)
+    pc.is_resident = main._is_resident
+    pc.own_resident_tier = main._own_resident_tier
+    pc.will_load = main._will_load_model
+    pc.add_load_steps = main._add_load_steps
+
+    async def body():
+        # Admitted, and the worker thread has not claimed the 0.6B yet.
+        async with pc.reservation("qwen", model, cfg, heavy=True) as adm:
+            assert adm == {"device": "cuda:0"}
+            await resolve(pc, engine="coqui", model=None)
+            assert q._base is not None
+        # Released: another engine's load frees it as before.
+        await resolve(pc, engine="coqui", model=None)
+        assert q._base is None
+        return _RAN
+
+    run_case(body())
