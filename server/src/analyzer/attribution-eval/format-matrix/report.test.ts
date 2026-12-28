@@ -279,3 +279,52 @@ describe('buildReport and the build of the results', () => {
     expect(() => reportOn('b2', old)).toThrow('were made from other results');
   });
 });
+
+describe('buildReport and the library group', () => {
+  const LIBRARY = [1, 2].map((i) =>
+    passage(`lib-0${i}-01`, 'library', 'en', `lib-0${i}`, { genre: 'fantasy' }),
+  );
+  const results = LIBRARY.flatMap((p) => [
+    line(p, 'full', { sentences: reply('ada', 'bram'), raw: reply('ada', 'bram') }),
+    line(p, 'units', { sentences: reply('ada', 'ada'), raw: reply('ada', 'ada') }),
+  ]);
+  const set = buildCardSet(
+    'local-library',
+    collectDisagreements({ planned: LIBRARY, results, ...source }),
+    LIBRARY,
+    source,
+  );
+  const report = (compactWins: boolean) =>
+    buildReport(
+      input({
+        manifest: [...MANIFEST, ...LIBRARY],
+        engines: [
+          { engine: 'local', results: [...RESULTS, ...results] },
+          { engine: 'gemini', results: RESULTS },
+        ],
+        cards: (name) =>
+          name === 'local-library'
+            ? {
+                key: set.key,
+                verdicts: new Map(
+                  set.key.cards.map((k) => {
+                    const compact = 'compact' in k ? k.compact : 'A';
+                    const full = compact === 'A' ? 'B' : 'A';
+                    return [k.n, compactWins ? compact : full] as const;
+                  }),
+                ),
+              }
+            : null,
+      }),
+    );
+
+  it('has its own row, by tag and book, and says whether the short format stays on', () => {
+    expect(rowOf(report(true), '| local | library |')).toContain('| stays on | — |');
+    const lost = report(false);
+    expect(rowOf(lost, '| local | library |')).toContain('| to the owner | — |');
+    expect(lost).toContain('- local library: below -2');
+    expect(lost).toContain('| genre: fantasy |');
+    expect(rowOf(lost, '| lib-01 |')).toBeDefined();
+    expect(lost).not.toContain('| gemini | library |');
+  });
+});

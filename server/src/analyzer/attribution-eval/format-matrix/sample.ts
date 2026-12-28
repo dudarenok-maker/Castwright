@@ -110,7 +110,7 @@ export const CONTEMPORARY = [
 ] as const;
 
 /* A contemporary passage with any of these is not taken. */
-const SEXUAL_RE =
+export const SEXUAL_RE =
   /\b(?:sex\w*|naked\w*|nude\w*|orgasm\w*|erect(?:ion)?|penis|cock|vagina\w*|clit\w*|breasts?|nipples?|groin|crotch|thighs?|fuck(?:s|ed|ing)? (?:me|her|him)|condoms?|arous\w*|masturbat\w*|porn\w*|lust\w*|semen|bondage|whore\w*|rape[ds]?|raping)\b/i;
 
 const ENTITIES: Record<string, string> = {
@@ -300,7 +300,7 @@ export function cut(
   );
 }
 
-function parserSpeech(text: string, roster: RosterSnapshot) {
+export function parserSpeech(text: string, roster: RosterSnapshot) {
   const conventions = conventionsFor('en')!;
   return parseChapterStructure(text, buildNameIndex(roster.characters, conventions))
     .flatMap((p) => p.spans)

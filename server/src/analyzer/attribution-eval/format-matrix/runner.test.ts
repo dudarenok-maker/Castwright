@@ -648,3 +648,37 @@ describe('runMatrix with saved replies (#6180)', () => {
     expect(lost.saved()).toEqual([]);
   });
 });
+
+describe('the library group', () => {
+  const lists: Lists = {
+    manifest: [
+      passage('e1'),
+      passage('c1', 'contemporary'),
+      passage('d1', 'other', 'de'),
+      passage('lib-01-01', 'library'),
+    ],
+    pilot: [],
+  };
+  const ids = (group: Parameters<typeof workList>[1], engine: 'local' | 'gemini') => [
+    ...new Set(workList(lists, group, engine).map((w) => w.passage.id)),
+  ];
+
+  it('is its own group, and part of all', () => {
+    expect(ids('library', 'local')).toEqual(['lib-01-01']);
+    expect(ids('other', 'local')).toEqual(['c1', 'd1']);
+    expect(ids('en', 'local')).toEqual(['e1']);
+    expect(ids('all', 'local')).toContain('lib-01-01');
+    expect(halfOf(lists.manifest, lists.manifest[3])).toBe('first');
+  });
+
+  it('is never work for Gemini', () => {
+    expect(ids('library', 'gemini')).toEqual([]);
+    expect(ids('all', 'gemini')).toEqual(['e1', 'c1', 'd1']);
+    expect(ids('other', 'gemini')).toEqual(['c1', 'd1']);
+    for (const half of ['first', 'rest'] as const) {
+      expect(workList(lists, 'all', 'gemini', half).map((w) => w.passage.id)).not.toContain(
+        'lib-01-01',
+      );
+    }
+  });
+});

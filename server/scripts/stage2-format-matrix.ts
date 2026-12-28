@@ -1,19 +1,20 @@
 /* The stage-2 format test runner (#6180, plan 308, "Running it").
 
      npx tsx server/scripts/stage2-format-matrix.ts run --engine <local|gemini>
-         --group <pilot|en|other|all> --max-minutes <m> [--half first|rest]
+         --group <pilot|en|other|library|all> --max-minutes <m> [--half first|rest]
      npx tsx server/scripts/stage2-format-matrix.ts reuse --engine <local|gemini>
-         --group <pilot|en|other|all> [--half first|rest]
+         --group <pilot|en|other|library|all> [--half first|rest]
      npx tsx server/scripts/stage2-format-matrix.ts index --engine <local|gemini>
          --src <server/src of the build the old results were made on>
      npx tsx server/scripts/stage2-format-matrix.ts sample
+     npx tsx server/scripts/stage2-format-matrix.ts sample-library
      npx tsx server/scripts/stage2-format-matrix.ts pilot
-     npx tsx server/scripts/stage2-format-matrix.ts rosters [--group pilot] --max-minutes <m>
-         [--half first|rest]
+     npx tsx server/scripts/stage2-format-matrix.ts rosters [--group pilot|library]
+         --max-minutes <m> [--half first|rest]
      npx tsx server/scripts/stage2-format-matrix.ts status
      npx tsx server/scripts/stage2-format-matrix.ts simulate
      npx tsx server/scripts/stage2-format-matrix.ts cards --engine <local|gemini>
-         --lang <de|es|fr|zh|ja|contemporary> [--half first|rest] [--dry-run]
+         --lang <de|es|fr|zh|ja|contemporary|library> [--half first|rest] [--dry-run]
      npx tsx server/scripts/stage2-format-matrix.ts cards --reader-test
      npx tsx server/scripts/stage2-format-matrix.ts score --answers <card set folder>
      npx tsx server/scripts/stage2-format-matrix.ts halfway
@@ -24,6 +25,10 @@
    writes them under the corpus folder with the English labels and rosters,
    writes `manifest.json` and prints the tag and language tables. It calls no
    model.
+   `sample-library` cuts the `library` group from the books listed in
+   `<corpus>/library/books.json` (ids, files, hand-given tags; see
+   `sample-library.ts`) and writes `library.json` beside the manifest, once. Those
+   are private books: every command refuses them for Gemini.
    `simulate` prints how often the decision rule answers on, off and undecided
    on simulated data, on the whole sample and over the two halfway checks; it
    reads no file and calls no model.
@@ -66,15 +71,16 @@ import { parseArgs } from 'node:util';
 const LOCAL_MODEL = 'qwen38-cw-iq3-80k';
 const GPU_NAME = '5070 Ti';
 const USAGE =
-  'usage: stage2-format-matrix.ts run --engine <local|gemini> --group <pilot|en|other|all> --max-minutes <m> [--half first|rest]\n' +
-  '       stage2-format-matrix.ts reuse --engine <local|gemini> --group <pilot|en|other|all> [--half first|rest]\n' +
+  'usage: stage2-format-matrix.ts run --engine <local|gemini> --group <pilot|en|other|library|all> --max-minutes <m> [--half first|rest]\n' +
+  '       stage2-format-matrix.ts reuse --engine <local|gemini> --group <pilot|en|other|library|all> [--half first|rest]\n' +
   '       stage2-format-matrix.ts index --engine <local|gemini> --src <old server/src>\n' +
   '       stage2-format-matrix.ts sample\n' +
+  '       stage2-format-matrix.ts sample-library\n' +
   '       stage2-format-matrix.ts pilot\n' +
-  '       stage2-format-matrix.ts rosters [--group pilot] --max-minutes <m> [--half first|rest]\n' +
+  '       stage2-format-matrix.ts rosters [--group pilot|library] --max-minutes <m> [--half first|rest]\n' +
   '       stage2-format-matrix.ts status\n' +
   '       stage2-format-matrix.ts simulate\n' +
-  '       stage2-format-matrix.ts cards --engine <local|gemini> --lang <language|contemporary> [--half first|rest] [--dry-run]\n' +
+  '       stage2-format-matrix.ts cards --engine <local|gemini> --lang <language|contemporary|library> [--half first|rest] [--dry-run]\n' +
   '       stage2-format-matrix.ts cards --reader-test\n' +
   '       stage2-format-matrix.ts score --answers <card set folder>\n' +
   '       stage2-format-matrix.ts halfway\n' +
@@ -155,7 +161,19 @@ function readList(name: string): Passage[] {
   return runner.ManifestSchema.parse(JSON.parse(readFileSync(path, 'utf8'))).passages;
 }
 
-const lists = { manifest: readList('manifest.json'), pilot: readList('pilot.json') };
+/* The library has a manifest of its own, with a stricter shape. */
+async function readLibrary(): Promise<Passage[]> {
+  const path = join(values.lists, 'library.json');
+  if (!existsSync(path)) return [];
+  const { LibraryManifestSchema } =
+    await import('../src/analyzer/attribution-eval/format-matrix/sample-library.js');
+  return LibraryManifestSchema.parse(JSON.parse(readFileSync(path, 'utf8'))).passages;
+}
+
+const lists = {
+  manifest: [...readList('manifest.json'), ...(await readLibrary())],
+  pilot: readList('pilot.json'),
+};
 /* A build's own outcomes; another build's are not used. */
 const readHalfway = (build = BUILD) => {
   const found = runner.readHalfway(runner.halfwayPath(values.lists, build));
@@ -239,6 +257,10 @@ async function run(offline = false): Promise<number> {
   const maxMinutes = offline ? Infinity : Number(values['max-minutes']);
   if ((engine !== 'local' && engine !== 'gemini') || !group || !(maxMinutes > 0) || badHalf) {
     console.error(USAGE);
+    return 1;
+  }
+  if (group === 'library' && engine === 'gemini') {
+    console.error('[format-matrix] the library books are not sent to a cloud engine');
     return 1;
   }
   /* Before the engine is looked at: the rest has nothing to do without it. */
@@ -523,7 +545,7 @@ async function makeCards(): Promise<number> {
   } else {
     const engine = ENGINES.find((e) => e === values.engine);
     const lang = values.lang;
-    if (!engine || !lang || lang === 'en') {
+    if (!engine || !lang || lang === 'en' || (engine === 'gemini' && lang === 'library')) {
       console.error(USAGE);
       return 1;
     }
@@ -701,6 +723,33 @@ async function makeSample(): Promise<number> {
   return 0;
 }
 
+async function makeLibrary(): Promise<number> {
+  const library = await import('../src/analyzer/attribution-eval/format-matrix/sample-library.js');
+  const { SAMPLE_SEED } = await import('../src/analyzer/attribution-eval/format-matrix/sample.js');
+  const folder = join(corpus, 'library');
+  const books = library.LibraryBookSchema.array().parse(
+    JSON.parse(readFileSync(join(folder, 'books.json'), 'utf8')),
+  );
+  const sample = await library.buildLibrary(
+    books,
+    (book) => library.epubChapters(join(folder, book.file)),
+    SAMPLE_SEED,
+  );
+  library.writeLibrary(sample, corpus, values.lists);
+  const counts = new Map<string, number>();
+  for (const p of sample.passages) {
+    for (const [tag, value] of Object.entries({ ...p.tags, long: p.long ? 'yes' : 'no' })) {
+      counts.set(`${tag} | ${value}`, (counts.get(`${tag} | ${value}`) ?? 0) + 1);
+    }
+  }
+  console.log(`| tag | value | passages |\n|---|---|---|`);
+  for (const key of [...counts.keys()].sort()) console.log(`| ${key} | ${counts.get(key)} |`);
+  console.log(
+    `[format-matrix] wrote ${sample.passages.length} library passages from ${books.length} books`,
+  );
+  return 0;
+}
+
 async function makePilot(): Promise<number> {
   const { writePilot } = await import('../src/analyzer/attribution-eval/format-matrix/pilot.js');
   const { SAMPLE_SEED } = await import('../src/analyzer/attribution-eval/format-matrix/sample.js');
@@ -723,7 +772,9 @@ async function makeRosterFiles(): Promise<number> {
     ? runner.rosterPassages(lists.manifest, HALF, readHalfway())
     : values.group === 'pilot'
       ? lists.pilot
-      : [...lists.pilot, ...lists.manifest];
+      : values.group === 'library'
+        ? runner.selectPassages(lists, 'library')
+        : [...lists.pilot, ...lists.manifest];
   if (!gpuOk()) {
     console.error(`[format-matrix] stopped: gpu-lost (nvidia-smi does not list the ${GPU_NAME})`);
     return 2;
@@ -803,6 +854,7 @@ function removeStage1Files(manuscriptId: string): void {
 
 const COMMANDS: Record<string, () => Promise<number>> = {
   sample: makeSample,
+  'sample-library': makeLibrary,
   pilot: makePilot,
   rosters: makeRosterFiles,
   cards: makeCards,

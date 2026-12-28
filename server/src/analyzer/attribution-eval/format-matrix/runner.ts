@@ -37,8 +37,8 @@ import {
   type SavedCall,
 } from './reuse.js';
 
-export type Group = 'pilot' | 'en' | 'other' | 'all';
-export const GROUPS: readonly Group[] = ['pilot', 'en', 'other', 'all'];
+export type Group = 'pilot' | 'en' | 'other' | 'library' | 'all';
+export const GROUPS: readonly Group[] = ['pilot', 'en', 'other', 'library', 'all'];
 
 /* How many English passages the local model runs a second time in both formats. */
 const REPEATED_PASSAGES = 10;
@@ -48,14 +48,15 @@ export const MAX_TRIES = 2;
 const safeId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
 
 /* The manifest is committed; it holds no book text. `group` is `en` for the
-   labelled English passages, `contemporary` or `other` for the unlabelled ones.
+   labelled English passages, `contemporary`, `library` or `other` for the
+   unlabelled ones.
    Other keys (offsets, tags, source) are kept for the scorer. */
 export const ManifestSchema = z
   .object({
     passages: z.array(
       z.looseObject({
         id: safeId,
-        group: z.enum(['en', 'contemporary', 'other']),
+        group: z.enum(['en', 'contemporary', 'other', 'library']),
         language: z.string().min(2),
         bookId: z.string().min(1),
         sha256: z.string().regex(/^[0-9a-f]{64}$/),
@@ -129,8 +130,8 @@ function firstHalf(manifest: Passage[]): Set<string> {
   const groups = new Map<string, Passage[]>();
   const first = new Set<string>();
   for (const p of manifest) {
-    /* The contemporary passages are few and decide nothing: all of them. */
-    if (p.group === 'contemporary') {
+    /* The contemporary and library passages are not halved: all of them. */
+    if (p.group === 'contemporary' || p.group === 'library') {
       first.add(p.id);
       continue;
     }
@@ -205,7 +206,8 @@ export function rosterPassages(manifest: Passage[], half: Half, halfway?: Halfwa
 export function selectPassages(lists: Lists, group: Group): Passage[] {
   if (group === 'pilot') return lists.pilot;
   if (group === 'all') return lists.manifest;
-  return lists.manifest.filter((p) => (p.group === 'en') === (group === 'en'));
+  if (group === 'library') return lists.manifest.filter((p) => p.group === 'library');
+  return lists.manifest.filter((p) => p.group !== 'library' && (p.group === 'en') === (group === 'en'));
 }
 
 export interface WorkItem {
@@ -227,6 +229,8 @@ export function workList(
 ): WorkItem[] {
   const list = group === 'pilot' ? lists.pilot : lists.manifest;
   let selected = selectPassages(lists, group);
+  /* The library is the owner's private books: never sent to a cloud engine. */
+  if (engine === 'gemini') selected = selected.filter((p) => p.group !== 'library');
   if (half) {
     if (group === 'pilot') throw new SetupError('the pilot is not halved');
     selected = selected.filter(inHalf(lists.manifest, engine, half, halfway));
@@ -430,7 +434,7 @@ export function statusOf(
       work: workList(lists, 'all', engine, half, halfway),
     })),
   ];
-  return rows.map(({ name, group, work }) => {
+  return rows.filter((r) => r.name !== 'library' || r.work.length).map(({ name, group, work }) => {
     const done = tally(readJsonl<ResultLine>(resultsPath(dir, engine, group)));
     const status: GroupStatus = {
       group: name,

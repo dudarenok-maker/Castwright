@@ -54,6 +54,17 @@ Tags, reported for each passage: first or third person; quote style; dialogue sh
 
 PDNC ends in 1934. Four or more novels published after 2000 under a licence that allows this use (for example Creative Commons releases by their authors) cover present-day genre fiction. Scored by blind reading, reported beside English, and not part of its rule.
 
+### The owner's library: present-day English (added 2026-12-28, before any result)
+
+The contemporary group is 4 books by 2 authors, so its score may be about those authors. A second group, `library`, takes present-day English from the owner's own e-books: 60 passages from 27 books by 27 authors, at most 3 a book, about a quarter long. English originals first published from about 1980; no non-fiction, collections or translations. The books were chosen by hand (lesser-known where an author has a choice; the world-famous ones are tagged) and the passages by the fixed seed. The library is mostly genre series fiction, so literary and crime fiction are barely covered.
+
+- Text comes through the app's own EPUB import and is not unwrapped. No passage trips `hasWrappedLines`; a book whose every passage did was swapped for another by the same author. The contemporary group's exclusions apply. Chapters that are not the story, and those that start in the last 15% of a book, are left out.
+- The books are private and commercial and the repository is public. `library.json` beside the manifest holds opaque ids, tags, hashes and counts only. The books, the table of ids, the passages and the rosters stay under the corpus folder.
+- Tags: person, quote style, dialogue share, genre, decade, famous. `speakers` counts the names beside speech verbs, an estimate, since no roster exists when the passages are chosen.
+- Rosters as for the other languages. Scored by blind reading, up to 80 cards. **Local engine only**: the runner refuses these books for Gemini. The cards hold book text, so who reads them is the owner's choice.
+- **The rule.** Present-day English is what users mostly read. If the short format's score on `library` is -2.0 or higher, it stays on for local English. If it is below -2.0, the result goes to the owner with the reason for the losses. Nothing here changes `UNIT_LANGUAGES`.
+- **Power.** 60 passages cannot tell -2 from 0. With the spread between passages seen so far (13 to 32 points), the 95% interval will be about 3 to 8 points either side. The rule reads the score, not the interval: the report prints both.
+
 ### Other languages: 60 passages each, 30 of them first, no labels
 
 German, Spanish, French, Chinese and Japanese, from the Gutenberg texts in `C:\Claude\castwright-corpus\books\<lang>\`: at least 10 fiction books per language, at most 6 passages each, covering each language's real dialogue marks. The Chinese texts there are Ming, Qing and early vernacular, and the Japanese about 1910 to 1940. The report says so: a pass covers those, not modern books.

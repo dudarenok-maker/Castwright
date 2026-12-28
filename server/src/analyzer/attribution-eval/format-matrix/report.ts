@@ -56,14 +56,15 @@ export interface ReportInput extends CardSource {
   draws?: number;
 }
 
-/** The card set of an engine and an unlabelled group: a language, or `contemporary`. */
+/** The card set of an engine and an unlabelled group: a language, `contemporary`
+    or `library`. */
 export const setName = (engine: Engine, lang: string) => `${engine}-${lang}`;
 
 /** The manifest's passages in one group of the report: `en` (labelled),
-    `contemporary`, or another language. */
+    `contemporary`, `library`, or another language. */
 export function passagesOf(manifest: Passage[], lang: string): Passage[] {
-  if (lang === 'en' || lang === 'contemporary') {
-    return manifest.filter((p) => p.group === (lang === 'en' ? 'en' : 'contemporary'));
+  if (lang === 'en' || lang === 'contemporary' || lang === 'library') {
+    return manifest.filter((p) => p.group === lang);
   }
   return manifest.filter((p) => p.group === 'other' && p.language === lang);
 }
@@ -248,7 +249,8 @@ function section(
   const planned = settled
     ? halfPassages(input.manifest, lang, 'first')
     : passagesOf(input.manifest, lang);
-  if (!planned.length) return null;
+  /* The library is never run on Gemini. */
+  if (!planned.length || (lang === 'library' && engine === 'gemini')) return null;
   const labelled = lang === 'en';
   const byId = new Map(planned.map((p) => [p.id, p]));
   const done = new Map<string, ResultLine>();
@@ -304,7 +306,20 @@ function section(
   const unfinished = decision.row === 1;
   let outcome: string = decision.outcome;
   let row = String(decision.row);
+  /* Plan 308, "The owner's library": the score against -2 alone decides. */
+  const library = lang === 'library';
+  const weakLibrary = library && scored && !unfinished && m.accuracy.counted.score < WEAK_SCORE;
   if (lang === 'contemporary') [outcome, row] = ['beside English', '—'];
+  else if (library && !unfinished) {
+    row = '—';
+    outcome = !input.readerTest?.passed
+      ? 'not decided'
+      : !scored
+        ? 'not read yet'
+        : weakLibrary
+          ? 'to the owner'
+          : 'stays on';
+  }
   else if (settled) [outcome, row] = [`${settled}, settled at halfway`, '—'];
   else if (!labelled && !unfinished && !input.readerTest?.passed) {
     [outcome, row] = ['not decided', '—'];
@@ -357,6 +372,9 @@ function section(
         ];
 
   const owner: string[] = [];
+  if (weakLibrary) {
+    owner.push(`- ${engine} library: below ${WEAK_SCORE}, so it goes to the owner with the losses`);
+  }
   const net = lost.compact - lost.full;
   if (net >= LOST_NET) owner.push(`- ${engine} ${lang}: compact lost ${net} speakers net of full's`);
   if (scored) {
@@ -399,7 +417,7 @@ function section(
       `Lost speakers (named by one format in a passage, not by the other): by compact ${lost.compact}, by full ${lost.full}`,
       `Failed arms: full ${m.failed.full} passages (tries: ${counts(m.failures.full)}), compact ${m.failed.compact} passages (tries: ${counts(m.failures.compact)})`,
       ...(repeat ? [repeat] : []),
-      ...(lang === 'contemporary' || !scored || settled
+      ...(lang === 'contemporary' || library || !scored || settled
         ? []
         : [settles(m, decision)].filter(Boolean)),
       ...(tags.length ? ['', 'By tag:', ...table('tag', tags, true)] : []),
@@ -420,7 +438,7 @@ export function buildReport(input: ReportInput): string {
     ...new Set(input.manifest.filter((p) => p.group === 'other').map((p) => p.language)),
   ].sort();
   const sections = input.engines.flatMap(({ engine, results }) =>
-    ['en', 'contemporary', ...others]
+    ['en', 'contemporary', 'library', ...others]
       .map((lang) => section(input, engine, results, lang))
       .filter((s): s is Section => s !== null),
   );
@@ -470,6 +488,7 @@ export function buildReport(input: ReportInput): string {
     '- Not tested: Russian, Dutch, Italian, Portuguese, Finnish and OpenAI-compatible endpoints.',
     '- The Chinese texts are Ming, Qing and early vernacular, the Japanese about 1910 to 1940: a pass covers those, not modern books.',
     '- The PDNC novels are famous, and a model may know who says a line. Playing with Fire, Coalfall and the contemporary group are shown on their own for this reason; contemporary English is not part of the English rule.',
+    '- The library books are mostly genre series; their publication decade and genre tags are given by hand.',
     '- PDNC labels quotations only. Narration wrongly given to a character is not scored.',
     '- The readers are models, tested in English and German only.',
     '- The result holds for the models measured.',
