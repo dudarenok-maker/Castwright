@@ -2046,7 +2046,7 @@ test('ffmpeg floor leg (#4461): install, then version assert, then tests', () =>
 // ---------------------------------------------------------------------------
 
 const FFMPEG_FLOOR_WARNING =
-  '::warning::ffmpeg-floor: apt install of ffmpeg failed (mirror stall?) on shard ${{ matrix.shard }}/3; that slice of the floor was NOT tested on this run';
+  '::warning::ffmpeg-floor: apt install of ffmpeg failed (mirror stall?) on shard ${{ matrix.shard }}/4; that slice of the floor was NOT tested on this run';
 
 // Outside Actions nothing expands ${{ matrix.shard }}, and bash rejects it.
 const onShard2 = (text) => text.replaceAll('${{ matrix.shard }}', '2');
@@ -2201,10 +2201,10 @@ test('ffmpeg floor leg (#4461): retry budget fits inside the install step timeou
 // src/mocks/no-real-home-path.test.ts on an e2e-, data- or mocks-only diff
 // (Ubuntu's `vitest --changed` cannot select it). Narrowing it would silently
 // stop that guard running on exactly those diffs.
-test('the Windows frontend leg stays an unscoped `npm test` (#4875)', () => {
+test('the Windows frontend leg stays an unscoped `npm test` across its shards (#4875)', () => {
   const m = /# leg: test:windows\n\s+- name: Frontend tests\n(?:\s+if: .*\n)?\s+shell: bash\n\s+run: (.*)\n/.exec(source);
   assert.ok(m, 'could not find the test:windows leg');
-  assert.equal(m[1].trim(), 'npm test');
+  assert.equal(m[1].trim(), 'npm test -- --shard=${{ matrix.shard }}/2');
 });
 
 // ---------------------------------------------------------------------------
@@ -2215,12 +2215,19 @@ test('the Windows frontend leg stays an unscoped `npm test` (#4875)', () => {
 
 // Job id -> shard count. Named, so dropping --shard from a job (every matrix
 // entry then runs the whole suite) or a job losing its matrix is seen too.
-const SHARDED_JOBS = { 'server-tests': 3, 'ffmpeg-floor': 3, 'windows-server': 4, e2e: 8 };
-// The jobs whose every vitest invocation (fast AND slow config) must be sharded.
-const SHARDED_SERVER_JOBS = ['server-tests', 'ffmpeg-floor', 'windows-server'];
+const SHARDED_JOBS = {
+  'server-tests': 3,
+  'ffmpeg-floor': 4,
+  'windows-server': 6,
+  'windows-frontend': 2,
+  e2e: 8,
+};
+// The jobs whose every vitest invocation (for the server, fast AND slow config)
+// must be sharded.
+const SHARDED_VITEST_JOBS = ['server-tests', 'ffmpeg-floor', 'windows-server', 'windows-frontend'];
 
 const SHARD_ARG = /--shard=(\$\{\{[^}]*\}\}|\d+)\/(\d+)/g;
-const VITEST_COMMAND = /(?:\bvitest run\b|\brun test(?::server)?\b)[^\n;]*/g;
+const VITEST_COMMAND = /(?:\bvitest run\b|\bnpm test\b|\brun test(?::server)?\b)[^\n;&|]*/g;
 
 const jobsOf = (src) => yaml.load(src).jobs;
 const runsOf = (job) => (job.steps ?? []).map((s) => s.run ?? '').join('\n');
@@ -2261,7 +2268,7 @@ function shardProblems(src) {
     }
     if (job.strategy?.['fail-fast'] !== false) problems.push(`${id}: fail-fast must be false`);
     if (!String(job.name).includes(`/${n}`)) problems.push(`${id}: name does not show shard i/${n}`);
-    if (SHARDED_SERVER_JOBS.includes(id)) {
+    if (SHARDED_VITEST_JOBS.includes(id)) {
       for (const [command] of runsOf(job).matchAll(VITEST_COMMAND)) {
         if (!/--shard=/.test(command)) problems.push(`${id}: unsharded command: ${command.trim()}`);
       }
@@ -2302,12 +2309,37 @@ test('sharded jobs (#6657): the guard sees a dropped shard, a changed N and an u
   );
 });
 
+test('sharded jobs (#6694): the guard sees the same faults on the Windows frontend job', () => {
+  const synthetic = (matrix, run) =>
+    [
+      'jobs:',
+      '  windows-frontend:',
+      '    name: w ${{ matrix.shard }}/2',
+      '    strategy:',
+      '      fail-fast: false',
+      '      matrix:',
+      `        shard: ${matrix}`,
+      '    steps:',
+      `      - run: ${run}`,
+    ].join('\n');
+  const sharded = 'npm test -- --shard=${{ matrix.shard }}/2';
+  const found = (matrix, run) =>
+    shardProblems(synthetic(matrix, run))
+      .filter((p) => p.startsWith('windows-frontend:'))
+      .join('\n');
+  assert.equal(found('[1, 2]', sharded), '');
+  assert.match(found('[1]', sharded), /matrix\.shard is \[1\]/);
+  assert.match(found('[1, 2]', sharded.replace('/2', '/3')), /runs 3 shards/);
+  assert.match(found('[1, 2]', 'npm test'), /expected --shard/);
+  assert.match(found('[1, 2]', `${sharded} && npm test`), /unsharded command|one --shard/);
+});
+
 // npm does not forward a flag appended to the root "test:server" script (it
 // calls "npm --prefix server run test" itself), so every shard would run the
 // whole suite. The exact command also keeps Windows on the fast suite only.
 test('sharded jobs (#6657): the Windows server leg shards the fast suite only, past npm', () => {
   const runs = jobsOf(source)['windows-server']?.steps.map((s) => s.run).filter(Boolean);
-  assert.deepEqual(runs, ['npm --prefix server run test -- --shard=${{ matrix.shard }}/4']);
+  assert.deepEqual(runs, ['npm --prefix server run test -- --shard=${{ matrix.shard }}/6']);
 });
 
 test('sharded jobs (#6657): the import-cycle check runs once, not once per shard', () => {
@@ -2356,16 +2388,20 @@ const TEST_STEPS = {
     if: `(${SERVER_IF}) && steps.install_ffmpeg.outputs.installed == 'true'`,
     run: [
       'cd server',
-      'npx vitest run --shard=${{ matrix.shard }}/3',
-      'npx vitest run --config vitest.config.slow.ts --shard=${{ matrix.shard }}/3',
+      'npx vitest run --shard=${{ matrix.shard }}/4',
+      'npx vitest run --config vitest.config.slow.ts --shard=${{ matrix.shard }}/4',
     ],
   },
   'windows-server': {
     if: `${SCOPE}.step_test_server || ${SCOPE}.shared`,
     shell: 'bash',
-    run: ['npm --prefix server run test -- --shard=${{ matrix.shard }}/4'],
+    run: ['npm --prefix server run test -- --shard=${{ matrix.shard }}/6'],
   },
-  'windows-frontend': { if: `${SCOPE}.step_test || ${SCOPE}.shared`, shell: 'bash', run: ['npm test'] },
+  'windows-frontend': {
+    if: `${SCOPE}.step_test || ${SCOPE}.shared`,
+    shell: 'bash',
+    run: ['npm test -- --shard=${{ matrix.shard }}/2'],
+  },
   'windows-hooks': {
     if: `${SCOPE}.step_test_hooks || ${SCOPE}.shared`,
     shell: 'bash',
