@@ -516,8 +516,48 @@ test('run-sidecar-tests.mjs (real CLI): no SIDECAR_REPORT_SKIP -> no report aske
 test('run-sidecar-tests.mjs (real CLI): no report to read + SIDECAR_REPORT_SKIP -> exit 77, never a cached pass', { skip: PYTHON_SKIP_REASON ?? false }, () => {
   const out = runStub({ SIDECAR_REPORT_SKIP: '1', STUB_PYTEST_NO_REPORT: '1' });
   assert.equal(out.status, 77, out.stdout);
-  assert.match(out.stdout, /SKIP: sidecar pytest -- could not read pytest's report/);
+  assert.match(out.stdout, /SKIP: sidecar pytest -- could not read pytest\u0027s report/);
 });
+
+// A scanner or indexer can hold report.xml open, and the cleanup then throws.
+// Linux deletes an open file, so the throw is injected: a preload replaces
+// fs.rmSync for the report folder only, after really removing it.
+const RM_THROWS = `
+const fs = require('node:fs');
+const realRm = fs.rmSync;
+fs.rmSync = (path, options) => {
+  realRm(path, options);
+  if (String(path).includes('sidecar-junit-')) {
+    throw new Error('EPERM stub, maxRetries=' + options.maxRetries + ' retryDelay=' + options.retryDelay);
+  }
+};
+require('node:module').syncBuiltinESMExports();
+`;
+
+for (const [name, env, cliCode] of [
+  ['a pass', {}, 0],
+  ['a failure', { STUB_PYTEST_EXIT_CODE: '7' }, 7],
+  ['a torch skip', { STUB_PYTEST_JUNIT: junit(skipCase(NO_TORCH)) }, 77],
+]) {
+  test(`run-sidecar-tests.mjs (real CLI): a report cleanup that throws keeps the exit code of ${name}`, { skip: PYTHON_SKIP_REASON ?? false }, () => {
+    const root = makeFixtureRoot();
+    const { pythonPathDir } = makeFakeVenv(root, CONTROLLABLE_PYTEST);
+    const preload = join(root, 'rm-throws.cjs');
+    writeFileSync(preload, RM_THROWS, 'utf8');
+    try {
+      const out = runEntryPoint(
+        root,
+        [],
+        { PYTHONPATH: pythonPathDir, SIDECAR_REPORT_SKIP: '1', ...env },
+        ['--require', preload],
+      );
+      assert.equal(out.status, cliCode, out.stderr);
+      assert.match(out.stderr, /WARNING: run-sidecar-tests could not remove .*EPERM stub, maxRetries=5 retryDelay=100/);
+    } finally {
+      cleanup(root, pythonPathDir);
+    }
+  });
+}
 
 test('run-sidecar-tests.mjs (real CLI): a pytest probe traceback prints the last line of its stderr', { skip: PYTHON_SKIP_REASON ?? false }, () => {
   const root = makeFixtureRoot();

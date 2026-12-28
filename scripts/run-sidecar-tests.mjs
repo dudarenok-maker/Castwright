@@ -131,7 +131,16 @@ export function main(argv = process.argv.slice(2), sidecarDir = SIDECAR_DIR) {
     if (result.status === 0 && reportPath) return passExitCode(countTorchSkips(reportPath));
     return result.status ?? 1;
   } finally {
-    if (reportDir) rmSync(reportDir, { recursive: true, force: true });
+    if (reportDir) removeReportDir(reportDir);
+  }
+}
+
+// Best effort: a throw here would replace main()'s exit code, turning a pass into 1.
+function removeReportDir(dir) {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (err) {
+    process.stderr.write(`WARNING: run-sidecar-tests could not remove ${dir}: ${err.message}\n`);
   }
 }
 
