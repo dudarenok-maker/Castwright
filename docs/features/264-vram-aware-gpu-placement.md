@@ -84,7 +84,12 @@ owner: null
 1. **No OOM:** every admission holds `Σ reserved peak per device ≤ totalMb −
    GPU_RESERVE_MB`. Enforced by `ReservationLedger.try_hold` /
    `PlacementController.admit` (`server/tts-sidecar/main.py`). A test that admits
-   past this is a defect.
+   past this is a defect. On top of that hard rule, a model LOAD (Coqui, Kokoro,
+   a Qwen model not yet resident) AIMS to keep `max(usual cushion, card total −
+   soft recycle threshold)` free (#6417, `_soft_capacity_mib`; CUDA/ROCm only). It
+   is a target, not a limit: a load still over it is admitted on the usual cushion
+   and a warning is logged (comment 8130654735 on #6417). Warm ops, ASR and
+   speaker loads are unchanged.
 2. **Decide + hold is atomic:** `try_hold` fit-checks AND holds under ONE lock
    acquire — two concurrent admits can't both pass and double-book.
 3. **Footprint = measured decode peak, not weight size:** `SEED_FOOTPRINTS_MB`
@@ -136,7 +141,8 @@ owner: null
   coqui/kokoro/qwen-0.6b/qwen-1.7b), `test_design_mint_admission.py`
   (`design_voice` + `mint_variant`), `test_transcribe_embed_admission.py`
   (GPU-configured ASR/SPK), and `_engine_env_pin` cases in `test_placement.py`
-  (the `pinned` operator-device constraint) — all sidecar (pytest). Server:
+  (the `pinned` operator-device constraint), and `test_soft_capacity_admission.py`
+  (the #6417 soft-threshold load target and load-only steps) — all sidecar (pytest). Server:
   `src/gpu/capacity-retry.test.ts` (the extracted retry helper) plus the five
   updated callers.
 - **Frontend (Vitest):** `layout.test.tsx` (the "Queued (N ahead)" pill on
@@ -225,6 +231,58 @@ every heavy GPU op:
 - **`cpu_capable=False` for asr/spk:** a GPU-configured ASR/SPK that can't fit
   returns a 503 → Node evicts the idle analyzer and retries (honoring the
   explicit `ASR_DEVICE=cuda` opt-in), rather than silently demoting to CPU.
+- **Load admission against the soft recycle threshold (#6417):**
+  - `/synthesize-batch` admits only when it would load a model (`_will_load_model`);
+    a warm batch takes no reservation. It never answers `noCapacity` and does not
+    read `X-Capacity-Foreign`: a load that does not fit goes ahead with a warning.
+    A warm batch keeps its model before the worker thread hop: the 0.6B by its
+    claim (`_base_activity`), the 1.7B by protecting the `qwen.base17` step
+    (`PlacementController.protect_steps`), since a claim there would be held
+    while the batch waits for an in-flight design that waits for the claim.
+  - An engine set to `cpu` (`KOKORO_DEVICE`, `COQUI_DEVICE`, `QWEN_DEVICE`) skips
+    GPU admission on `/synthesize`, `/synthesize-batch` and `/load`
+    (`_engine_env_cpu`), as the ASR and SPK routes do, so no admitted card
+    overrides the setting.
+  - A load adds two steps to the ladder (`_add_load_steps`): an idle Kokoro
+    (`kokoro`), then an idle Qwen 0.6B Base (`qwen.base`), on the target card,
+    immediately before `coqui` (last if there is no Coqui step). The 0.6B step is
+    offered only to another engine's load.
+  - The two Qwen tiers never evict each other (owner, 2026-12-28): a 0.6B op,
+    warm or load, also drops the `qwen.base17` step, and freeing the 0.6B keeps a
+    resident 1.7B's `__1.7b` prompts.
+  - Refuse first, allow on retry (owner, 2026-12-28, review pass 3). A synth,
+    `/load` or clone op that does not fit beside the other resident tier answers
+    `noCapacity` on the first attempt, because the numbers cannot tell that tier
+    from another program or the analyzer. Node frees what it can and retries;
+    `withCapacityRetry` sends `X-Capacity-Retry: 1` on every post after a round in
+    which its levers freed nothing. Only such a retry is admitted beside the
+    other tier (`_kept_qwen_tier_card`), with a warning naming that tier and the
+    rest of the card's usage, and only when it would fit with that tier's memory
+    (and its own resident weights) counted as free, weights still to be loaded
+    fit in what is free now, and no other op holds a reservation on the card.
+    `/synthesize-batch` never refuses, so it is admitted beside the other tier at
+    once.
+  - Any resident Qwen model (the 1.7B-Base alone included) constrains every Qwen
+    admission to its card (`_is_resident`), since the engine has one device.
+    With nothing resident yet, a Qwen op is constrained to the card another Qwen
+    op holds a booking on (`ReservationLedger.card_held_by`), so two cold tiers
+    never split across cards. `/synthesize` hands the admitted device to the
+    engine.
+  - A mint or design admitted with the 0.6B resident also protects the
+    `qwen.base` step until release, as a 0.6B synth, `/load` or clone does.
+  - This ruling retires #4066's "free the Standard model first" step for a
+    Quality op: Node's lever (`evictIdleQwenBase`) frees neither tier for a Qwen
+    synth or mint. It still frees both bases for a voice design and for a Coqui or
+    Kokoro op.
+  - A load still over the soft threshold after the ladder is admitted with a
+    warning. Apart from the two cases above (the batch route and the kept Qwen
+    tier), a load that does not fit the usual (raw) rule is `noCapacity`, as
+    before (comment 8130654735). A Kokoro load is CPU-capable, so it runs no
+    ladder, and falls to CPU instead of `noCapacity`.
+  - The `coqui` step keeps its 30 s idle TTL and admission does not wait it out:
+    a load within 30 s of Coqui's last use is admitted beside Coqui.
+  - Decision of 2026-12-28 on #6417: no Coqui unload at the end of a Coqui-only
+    chapter.
 
 ## Out of scope (flag-on-readiness follow-ups)
 
@@ -430,11 +488,13 @@ path.
 
 ### Mechanism B — sidecar, demand-driven, reactive
 
-`_idle_evict_steps` (`server/tts-sidecar/main.py:4989-5064`) is a
+`_idle_evict_steps` (`server/tts-sidecar/main.py`) is a
 **five-step, cross-engine ladder** — `spk`, `asr`, `qwen.design`,
 `qwen.base17`, `coqui` — run by `PlacementController` on the admission path
-when an op is VRAM-starved. Coqui is *one step of it* (`:5063`), calling
-`CoquiEngine.maybe_free_idle` (`:2273`). This is **not** a Coqui-specific
+when an op is VRAM-starved, and also for a non-Kokoro model load that would cross the soft
+recycle threshold (#6417; the load still goes ahead if evicting is not enough).
+Coqui is *one step of it*, calling
+`CoquiEngine.maybe_free_idle`. This is **not** a Coqui-specific
 idle evict: it is one entry in a generic ladder that every engine has a step
 in.
 
@@ -457,7 +517,7 @@ Two things distinguish the Coqui step from the others:
    analyzer/endpoint levers compare against that card's raw free memory.
    The same protection now covers a mint (protected like the plain synth: the resident 1.7B-Base weights are credited in its own fit check only, and the ledger books the FULL `qwen.1.7b.mint` peak, so a second admission nested inside it is refused as on `main`), a design with VoiceDesign resident (`qwen.design` protected, the same full-peak booking and fit-only credit; weights measured at load, fallback 3400 MB, plus the resident 0.6B audition base `design_voice` always leaves loaded, fallback 1200 MB; a mint now gets the same 0.6B credit on top of its 1.7B-Base credit, or alone when only the 0.6B is resident, protect None, and a design with VoiceDesign cold likewise credits a resident 0.6B alone, #4237), GPU ASR and GPU SPK (protected, restricted to the resident card, booking `asr.warm` / `spk.warm`) (#4102). #4237 note: a mint's own fit check also credits the resident 0.6B audition base (measured at load, fallback 1200 MB), fit-only like the #4208 design credit; the ledger still books the full `qwen.1.7b.mint` peak. A full booking also covers a reload, so the idle watchdog is not blocked: if it frees the base between a mint's admission and its claim, the cold reload still fits inside the booking. Node's capacity lever is told a mint is a mint (`purpose: 'mint'`: keep the 1.7B tier, free only the 0.6B), so its retry never posts `/unload {model:'1.7b'}`. **Known limitation of the design credit (pass 3, G):** a warm design is admitted when the usage outside the sidecar's own models (CUDA context plus anything else) is at most about 1235 MB, where `main`'s cold path (the ladder evicts VoiceDesign, the lever frees the 0.6B) fits up to about 1635 MB. In that ~400 MB band (VoiceDesign's reserved-over-measured gap plus the 0.6B's own) the warm design is refused, Node's design lever declines (it sees VoiceDesign resident), and the design waits for the idle watchdog (~120-150 s) where `main` reloads in seconds. With `QWEN_DESIGN_IDLE_TTL` above about 258 s the retry budget runs out and it fails with `NoCapacityError`. Closing the band needs evicting and reloading VoiceDesign, which the owner ruled out.
 2. **Real idle TTL.** It is the only step that uses a non-zero idle TTL —
-   `_coqui_idle_ttl()` (`:8288`, 30 s default, env `COQUI_IDLE_TTL`,
+   `_coqui_idle_ttl()` (30 s default, env `COQUI_IDLE_TTL`,
    registry key `sidecar.coquiIdleTtl` at `server/src/config/registry.ts:848`)
    — rather than the `0.0` the transient models (SPK, ASR, Qwen design,
    Qwen base17) take. Coqui deliberately has **no** background watchdog,
@@ -543,8 +603,8 @@ outside the current book's render.
      the render-prep site must retain its local fail-soft wrapper to prevent
      chapter aborts on transient sidecar errors.
 
-2. **Mechanism B's lock-guarded idle check.** `maybe_free_idle`
-   (`server/tts-sidecar/main.py:2273`) re-validates the idle condition under
+2. **Mechanism B's lock-guarded idle check.** `CoquiEngine.maybe_free_idle`
+   (`server/tts-sidecar/main.py`) re-validates the idle condition under
    `_synth_lock` and skips while a synth is in flight, so admission can
    never free the model out from under an active forward. Any change to
    `maybe_free_idle` must preserve this re-validation-under-lock.
@@ -553,8 +613,7 @@ outside the current book's render.
    called while already holding `_synth_lock` (it is a non-reentrant
    `threading.Lock`); by contrast, the public `unload()` method MUST NOT be
    called while holding the lock — it acquires the lock itself. Internal
-   callers that need the same teardown (e.g., `maybe_free_idle` at
-   `server/tts-sidecar/main.py:2273`) acquire the lock, call
+   callers that need the same teardown (e.g., `CoquiEngine.maybe_free_idle`) acquire the lock, call
    `_drop_model_locked()` inside it, then release the lock and call
    `_reclaim_after_drop()` afterwards. This sequence is critical: releasing
    the lock BEFORE reclaim is necessary for throughput — holding `_synth_lock`
@@ -564,14 +623,14 @@ outside the current book's render.
    whose safety depends on the lock is guaranteed by ACQUIRING it, not
    releasing it — `_synth_lock` waits for any in-flight forward to finish and
    release its own reference before `_drop_model_locked()` runs). See
-   `_reclaim_after_drop()`'s docstring at `server/tts-sidecar/main.py:2127-2134`
+   `CoquiEngine._reclaim_after_drop()`'s docstring
    for the full rationale.
    Any future internal caller must follow the same acquire-drop-release-reclaim
    sequence; any future code that nulls or reassigns a model field must mirror
    `_drop_model_locked()`'s full teardown (including the device restoration
    that `_drop_model_locked()` already handles) to avoid the double-allocation
-   race documented in `unload()`'s own docstring
-   (`server/tts-sidecar/main.py:2040-2049`).
+   race documented in `CoquiEngine.unload()`'s own
+   docstring.
 
 ## Ship notes
 

@@ -1,8 +1,9 @@
 /* Last "TTS models unloaded to free VRAM" event (#4066).
 
    When a voice design or a Quality (1.7B) op is refused for GPU capacity, the
-   admission lever (./evict-idle-tts.ts) unloads the resident standard Qwen
-   base and an on-GPU Kokoro to make room. The browser did not ask for that
+   admission lever (./evict-idle-tts.ts) makes room: it unloads an on-GPU
+   Kokoro, and for a design the resident Qwen bases too (#6417: never one Qwen
+   tier for the other). The browser did not ask for that
    unload, so it has no way to know it happened. This module keeps the latest
    such event, and GET /api/gpu/queue (routes/gpu-queue.ts) hands it to the
    frontend's 30 s poll, which shows the existing "unloaded to free VRAM"

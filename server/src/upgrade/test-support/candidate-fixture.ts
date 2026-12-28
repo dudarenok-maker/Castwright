@@ -1,4 +1,4 @@
-/* #5809 — build a fake candidate release dir for the upgrade tests: the three
+/* #5809 — build a fake candidate release dir for the upgrade tests: the
    install-planner modules, the scripts and the helper they import, copied from this tree. */
 
 import { mkdirSync, copyFileSync } from 'node:fs';
@@ -15,6 +15,7 @@ export const CANDIDATE_PLANNER_FILES = [
   'install-ort.mjs',
   'cuda-packages.mjs',
   'nvidia-driver.mjs',
+  'mac-support.mjs',
 ] as const;
 
 /** Copy the real planner modules (and `scripts/lib/is-main-module.mjs`) into `releaseDir`. */

@@ -95,6 +95,16 @@ describe('SidecarTtsProvider → withCapacityRetry wiring (#4066)', () => {
     expect(seen[0]['content-type']).toBe('application/json');
   });
 
+  it.each([
+    ['qwen3-tts-0.6b', { qwenLoaded: false, qwenBase17Loaded: true }, 'The Quality Qwen voice model'],
+    ['qwen3-tts-1.7b', { qwenLoaded: true, qwenBase17Loaded: false }, 'The standard Qwen voice model'],
+  ] as const)('#6417: a refused %s synth is told the other Qwen tier is loaded', async (modelKey, loaded, other) => {
+    mockFetch.mockImplementation((async () => noCapacity('cuda:0')) as unknown as typeof undiciFetch);
+    setProbeSidecarHealthProvider(async () => ({ ...loaded, qwenDeviceKey: 'cuda:0' }));
+    const msg = await messageOf(() => makeProvider().synthesize({ ...INPUT, modelKey }));
+    expect(msg).toContain(other);
+  });
+
   it('#4075: with only a splice/repair in flight (default gate wiring), the blocker names the repair', async () => {
     mockFetch.mockImplementation((async () => noCapacity('cuda:0')) as unknown as typeof undiciFetch);
     setActiveGenerationBooksProvider(() => []); // no render
