@@ -60,17 +60,27 @@ export function WhisperInstall({
     try {
       const res = await fetch('/api/whisper/detect');
       if (!res.ok) throw new Error(`detect failed: HTTP ${res.status}`);
-      setDetect((await res.json()) as DetectResp);
+      const body = (await res.json()) as DetectResp;
+      setDetect(body);
+      return body;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
   }, []);
 
-  /* A new choice starts the card over; a running download is still followed. */
+  /* A new choice starts the card over; a running download is still followed.
+     The key also changes when the engine's restart ends, so a failed library
+     download keeps its reason until the library has arrived. */
   useEffect(() => {
     setError(null);
-    setJob((j) => (j?.status === 'installed' || j?.status === 'error' ? null : j));
-    void doDetect();
+    setJob((j) =>
+      j?.status === 'installed' || (j?.status === 'error' && j.libraryStep !== 'failed') ? null : j,
+    );
+    void doDetect().then((found) => {
+      if (found && found.gpuLibrary !== 'missing') {
+        setJob((j) => (j?.status === 'error' ? null : j));
+      }
+    });
   }, [rereadKey, doDetect]);
 
   useEffect(() => {
@@ -127,7 +137,9 @@ export function WhisperInstall({
   const shownJob = moot ? null : job;
   /* The install state may be from before that job: a full install ends there too. */
   useEffect(() => {
-    if (moot) void doDetect();
+    if (!moot) return;
+    setJob(null);
+    void doDetect();
   }, [moot, doDetect]);
   const libraryStep = shownJob?.libraryStep;
   const jobFirst = libraryStep === 'running' || libraryStep === 'failed';

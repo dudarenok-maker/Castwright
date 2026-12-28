@@ -286,6 +286,49 @@ describe('SpeechCheckItem', () => {
     expect(screen.queryByTestId('whisper-install-error')).not.toBeInTheDocument();
   });
 
+  it('reads the card again when the library arrives from elsewhere', async () => {
+    let gpuLibrary = 'missing';
+    const stub = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url !== '/api/whisper/detect') return stub(url, init);
+      const body = { state: 'ready', installed: true, gpuLibrary };
+      return { ok: true, status: 200, json: async () => body } as Response;
+    });
+    seed(true, 'cuda');
+    const { rerender } = render(<SpeechCheckItem library="missing" mode="gpu" />);
+    await screen.findByRole('button', { name: 'Download' });
+    gpuLibrary = 'present';
+    rerender(<SpeechCheckItem library="present" mode="gpu" />);
+    expect(await screen.findByTestId('whisper-install-ready')).toBeInTheDocument();
+  });
+
+  it('shows the result of its own download when the wizard then reads the library as present', async () => {
+    let gpuLibrary = 'missing';
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const job = { id: 'j1', libraryStep: 'running', step: null, error: null };
+      if (url === '/api/whisper/install/j1') gpuLibrary = 'present';
+      const body =
+        url === '/api/whisper/detect'
+          ? { state: 'ready', installed: true, gpuLibrary }
+          : { ...job, status: init?.method === 'POST' ? 'installing' : 'installed' };
+      return { ok: true, status: 200, json: async () => body } as Response;
+    });
+    seed(true, 'cuda');
+    const view = (library: Library) => (
+      <SpeechCheckItem
+        library={library}
+        mode="gpu"
+        onInstalled={() => rerender(view('present'))}
+      />
+    );
+    const { rerender } = render(view('missing'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    expect(
+      await screen.findByTestId('whisper-install-ready', undefined, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId(/^whisper-install-(error|job|library)/)).not.toBeInTheDocument();
+  });
+
   it('tells the wizard about a saved choice, and not about a refused one', async () => {
     const onSaved = vi.fn();
     await renderItem('missing', { onSaved });

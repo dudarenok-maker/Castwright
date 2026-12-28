@@ -362,6 +362,42 @@ describe('WhisperInstall — the graphics card library (#6319)', () => {
     expect(screen.queryByTestId('whisper-install-error')).not.toBeInTheDocument();
   });
 
+  /* The end of the engine's restart changes the key too. */
+  it('a new rereadKey keeps a failed download while the library is still missing', async () => {
+    server(
+      { installed: true, gpuLibrary: 'missing' },
+      { status: 'error', libraryStep: 'failed', error: 'No space left.' },
+    );
+    chooseDevice('cuda');
+    const { rerender } = render(<WhisperInstall rereadKey="a" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    await screen.findByTestId('whisper-install-error');
+    const reads = () => fetchMock.mock.calls.filter(([url]) => url === '/api/whisper/detect').length;
+    const before = reads();
+    rerender(<WhisperInstall rereadKey="b" />);
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByTestId('whisper-install-error')).toHaveTextContent('No space left.');
+  });
+
+  it('a failed download dropped by the CPU does not come back with the graphics card', async () => {
+    server(
+      { installed: true, gpuLibrary: 'missing' },
+      { status: 'error', libraryStep: 'failed', error: 'x' },
+    );
+    chooseDevice('cuda');
+    const { rerender } = render(<WhisperInstall rereadKey="a" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    await screen.findByTestId('whisper-install-error');
+    chooseDevice('cpu');
+    rerender(<WhisperInstall rereadKey="b" />);
+    await screen.findByTestId('whisper-install-ready');
+    chooseDevice('cuda');
+    rerender(<WhisperInstall rereadKey="c" />);
+    expect(await screen.findByTestId('whisper-install-library-missing')).toBeInTheDocument();
+    expect(screen.queryByTestId('whisper-install-error')).not.toBeInTheDocument();
+  });
+
   it('a new rereadKey clears a start error', async () => {
     server({ installed: true, gpuLibrary: 'missing' });
     const answer = fetchMock.getMockImplementation()!;

@@ -155,7 +155,7 @@ export function SpeechCheckItem({
         )}
       </fieldset>
       {selected && selected !== 'off' && (
-        <WhisperInstall rereadKey={`${selected}-${restarts}`} onInstalled={onInstalled} />
+        <WhisperInstall rereadKey={`${selected}-${restarts}-${library}`} onInstalled={onInstalled} />
       )}
     </section>
   );
