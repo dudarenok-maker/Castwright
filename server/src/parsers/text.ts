@@ -395,9 +395,10 @@ const RUBY_RE = new RegExp(
   'gu',
 );
 
-/* In a Markdown table row every `|` is a cell bar, never the mark that opens a base. */
-function markCellBars(line: string): string {
-  const row = line.trim();
+/* In a Markdown table row every `|` is a cell bar, never the mark that opens a base.
+   `unquote` gives the line without the block quote marks that would hide a row. */
+function markCellBars(line: string, unquote: (s: string) => string): string {
+  const row = unquote(line).trim();
   return row.length > 1 && row.startsWith('|') && row.endsWith('|')
     ? line.replaceAll('|', CELL_BAR)
     : line;
@@ -410,10 +411,10 @@ function rubyText(match: string, ...groups: (string | undefined)[]): string {
   return readingCovers(base, reading!) ? reading! : match;
 }
 
-function dropReadingNotes(text: string): string {
+function dropReadingNotes(text: string, unquote: (s: string) => string): string {
   return text
     .split('\n')
-    .map(markCellBars)
+    .map((line) => markCellBars(line, unquote))
     .join('\n')
     .replace(GAIJI_NOTE_RE, markRepeat)
     .replace(NOTE_RE, '')
@@ -425,8 +426,52 @@ function dropReadingNotes(text: string): string {
 /** The clean-up that `parseText` applies to `text`, for a string that must still be
     found in the result (a PDF outline title). Whether it applies is decided by the
     whole text: a title of kanji alone does not show that the book is Japanese. */
-export function readingNoteCleaner(text: string, extractorVersion: number): (s: string) => string {
-  return extractorVersion >= 9 && isJapaneseText(text) ? dropReadingNotes : (s) => s;
+export function readingNoteCleaner(
+  text: string,
+  extractorVersion: number,
+  unquote: (s: string) => string = (s) => s,
+): (s: string) => string {
+  return extractorVersion >= 9 && isJapaneseText(text)
+    ? (s) => dropReadingNotes(s, unquote)
+    : (s) => s;
+}
+
+/* The block quote marks that open a Markdown line, nested ones included: each `>` may
+   stand behind up to 3 spaces and takes one space after it. */
+const QUOTE_MARKS_RE = /^(?: {0,3}> ?)+/gm;
+
+/* German speech marks `>…<` and `>>…<<` can open a line too. From such a mark this reads
+   to the next angle mark of the paragraph, past HTML tags, a whole inner pair on one line
+   and the `> ` of later lines, and captures the `<` run it stops at. It must be run only
+   from a mark on a character: such a read usually ends by the next line that has an
+   unpaired one, and from an ordinary `> ` line each would run on to the end. The reads do
+   pile up, in quadratic time, over thousands of lines of one paragraph that each have a tag
+   glued between a word and a `>`, and then a closing `<`. */
+const HTML_TAG = String.raw`<(?:!--[^<>\n]*|\/?[A-Za-z][\w:-]*(?:\s[^<>\n=]*=[^<>\n]*|(?:\s*\/)?))>`;
+const NEXT_ANGLE_RE = new RegExp(
+  String.raw`(?:[^<>\n]|${HTML_TAG}|>+(?=\S)[^<>\n]*[^\s<>]<+|\n(?:(?: {0,3}> )+)?(?![^\S\n]*(?:\n|$)))*(<*)`,
+  'y',
+);
+
+/* Removes the block quote marks, and a byte order mark that would hide the first. Of a run
+   of `>` on a character, as many stay as `<` close it, directly after a character. */
+function dropQuoteMarks(text: string): string {
+  return text.replace(/^\uFEFF/, '').replace(QUOTE_MARKS_RE, (marks, at: number, all: string) => {
+    let open = marks.length;
+    while (marks[open - 1] === '>') open--;
+    const run = marks.length - open;
+    const end = at + marks.length;
+    let speech = 0;
+    // `run > 0` changes no result; it is what keeps a long quotation linear (see above).
+    if (run > 0 && /\S/.test(all[end] ?? '')) {
+      NEXT_ANGLE_RE.lastIndex = end;
+      const close = NEXT_ANGLE_RE.exec(all)![1]!.length;
+      if (close <= run && /\S/.test(all[NEXT_ANGLE_RE.lastIndex - close - 1]!)) speech = close;
+    }
+    const quote = marks.slice(0, marks.length - speech);
+    // With no quotation mark before the speech, the line keeps its indent too.
+    return quote.includes('>') ? marks.slice(quote.length) : marks;
+  });
 }
 
 /** `extractorVersion` is the book's (`version.ts`): from version 3 the quote
@@ -436,9 +481,15 @@ export function parseText(
   text: string,
   opts: { fileName?: string; format: 'markdown' | 'plaintext'; extractorVersion: number },
 ): ParsedManuscript {
+  /* From version 12 (#6537) Markdown stores no block quote marks. Headings are still
+     detected on the lines as written, so dropping a mark never makes a new one. */
+  const unquote =
+    opts.format === 'markdown' && opts.extractorVersion >= 12 ? dropQuoteMarks : (s: string) => s;
   // From version 9, before the split, so that headings lose their readings as well.
-  text = readingNoteCleaner(text, opts.extractorVersion)(text);
+  text = readingNoteCleaner(text, opts.extractorVersion, unquote)(text);
   const lines = text.replace(/\r\n/g, '\n').split('\n');
+  // The whole text at once: a speech mark may close on a later line. No newline is removed.
+  const unquoted = unquote(text).replace(/\r\n/g, '\n').split('\n');
   let title = '';
   const chapters: ChapterHint[] = [];
   let buf: string[] = [];
@@ -502,7 +553,7 @@ export function parseText(
         BARE_NUMBERED_HEADING_RE.test(headingText) ||
         BARE_STANDALONE_HEADING_RE.test(headingText)
       ) {
-        const subtitle = findSubtitle(lines, i + 1);
+        const subtitle = findSubtitle(unquoted, i + 1);
         if (subtitle) {
           currentTitle = `${headingText} — ${subtitle.text}`;
           i = subtitle.consumedIndex;
@@ -513,7 +564,7 @@ export function parseText(
       continue;
     }
 
-    buf.push(raw);
+    buf.push(unquoted[i]!);
   }
   flush();
 
@@ -521,7 +572,7 @@ export function parseText(
     // No headings at all — treat the whole thing as one chapter.
     const v = opts.extractorVersion;
     const body = tagHesitantDialog(
-      tagExcitedDialog(tagShoutingDialog(tagMarkdownEmphasis(text.trim()), v), v),
+      tagExcitedDialog(tagShoutingDialog(tagMarkdownEmphasis(unquote(text).trim()), v), v),
       v,
     );
     const fallbackTitle = title || opts.fileName;
