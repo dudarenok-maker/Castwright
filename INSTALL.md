@@ -659,6 +659,8 @@ Coqui XTTS v2 is not installed by default. To add it:
 2. Click **Install** on the Coqui card. The installer runs `pip install coqui-tts==0.27.5 -c base.txt` (respects the shared `transformers>=5.15.1,<5.16` pin) and fetches the model weights (~2 GB) in the background.
 3. Once complete, go to **Admin → Model Manager → Defaults for new books → Voice model** → pick "Coqui XTTS v2". Save.
 
+**Without a graphics card.** Coqui runs on the processor when the computer has no graphics card it can use, or when `COQUI_DEVICE=cpu` is set in `server/.env` (this works on a Mac too). It is slow there: on one Windows laptop the first line, 7 seconds of audio, took 58 seconds, about 18 of them loading the model. The Coqui card in the Model Manager says so. A graphics card that is only full does not move Coqui to the processor; the app reports that there isn't room. On an Apple Silicon Mac Coqui uses the Mac's own graphics by default. Coqui has not been tested on a Mac.
+
 ## Using Gemini for TTS (cloud, free tier)
 
 The same Gemini key configured for the analyzer (see Option B above) doubles as the TTS provider when picked.

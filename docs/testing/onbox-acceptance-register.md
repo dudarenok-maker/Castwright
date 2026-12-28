@@ -65,7 +65,7 @@ A row another lane published to the live view has to be carried by every later p
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 14 |
+| — | **Blocked** (hardware absent) | 15 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
 **64 owed.** Oldest: **2026-06-01** (plan 161, row A11).
@@ -1252,7 +1252,7 @@ Not a hardware prerequisite: the blocker is a real-book fixture this repo's corp
 
 ## Blocked — hardware not available
 
-<!-- next-id: BLK117 -->
+<!-- next-id: BLK118 -->
 
 ### BLK101 · AMD GPU support Phase 2 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335))
 
@@ -1445,6 +1445,22 @@ A Mac stays on PyTorch 2.11.0, and nothing has run on macOS.
 **Setup:** Blocked: no Mac available.
 
 **Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+
+### BLK117 · Coqui speaks on an Apple Silicon Mac, on its graphics and on the processor ([#6605](https://github.com/dudarenok-maker/Castwright/issues/6605)) · **an Apple Silicon Mac**
+
+Coqui is now allowed on the processor, and uses the Mac's graphics by default with processor fallback for operations Metal lacks. The automated tests use a fake device probe, and Coqui has not run on a Mac. This row does not hold the release.
+
+**Owed:**
+
+- **Default settings.** Install Coqui and generate several lines. The log shows the device (`mps`), and the audio is the right words in the right voice, not garbled. Record the time per line.
+- **`COQUI_DEVICE=cpu`.** Set it in `server/.env`, restart and generate the same lines. The log shows `cpu`, the audio is right, and the Model Manager's Coqui card says it is slow. Record the time per line.
+- **A second line with the model loaded.** Under the default, a later line is not refused for lack of room. Record the Mac's memory size.
+
+**Proven so far:** Nothing on macOS. `server/tts-sidecar/tests/test_coqui_cpu_admission.py` proves the admission rules with a fake probe.
+
+**Setup:** Blocked: no Mac available.
+
+**Criteria:** The bullets above; issue [#6605](https://github.com/dudarenok-maker/Castwright/issues/6605).
 
 ---
 

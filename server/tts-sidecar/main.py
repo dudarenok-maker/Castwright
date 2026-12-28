@@ -2145,6 +2145,10 @@ class CoquiEngine(Engine):
         self._language = os.environ.get("COQUI_LANGUAGE", "en")
         self._device = _read_device_env("COQUI_DEVICE") or "auto"  # auto | cpu | cuda | cuda:N
         self._requested_device = self._device  # preserved before any auto-resolution
+        # #6605 — as QwenEngine does: an op Metal lacks runs on the CPU instead
+        # of raising. Set here because torch must not be imported yet.
+        if self._device.strip().lower() in ("auto", "mps"):
+            os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
         # fp16 and DeepSpeed-inference are CUDA-only XTTS speedups. Each ~1.5–2×
         # on top of CUDA itself, no audible quality loss. Defaults flip ON when
         # device resolves to cuda and OFF on cpu — env-var "1"/"0" overrides.
@@ -4628,6 +4632,21 @@ def _engine_env_pin(engine_id: str) -> Optional[str]:
     return None
 
 
+def _coqui_runs_on_cpu(engine_id: str, devices: list[dict], constraint: Optional[str]) -> bool:
+    """#6605 — True when admission must place `engine_id` on the processor.
+    Coqui only: `COQUI_DEVICE=cpu` always, and with `COQUI_DEVICE` unset or
+    `auto` when the probe lists no graphics device and nothing (residency or a
+    pin) names a card. A full card is not "no graphics device"."""
+    if engine_id != "coqui":
+        return False
+    # The raw value, not `_read_device_env`: an unresolvable `cuda-uuid:` pin
+    # reads there as "auto", and it names a card.
+    family, _ = _parse_device(os.environ.get("COQUI_DEVICE"))
+    if family == "cpu":
+        return True
+    return family == "auto" and constraint is None and all(d["kind"] == "cpu" for d in devices)
+
+
 # An X-Device-Hint value is a device KEY ("cuda:1", "cuda-uuid:<36-char
 # uuid>"), never free text. Anything materially longer than the uuid form is
 # not a device key, and admitting it only widens the parser's exposure to
@@ -5863,6 +5882,8 @@ class PlacementController:
         constraint = credit_card if credit_card is not None else (resident if resident is not None else pinned)
         reserve_cap = self.reserve_mb()
         devices = self.probe()
+        if _coqui_runs_on_cpu(engine, devices, constraint):
+            return {"device": "cpu"}
         candidates = self._credit_candidates(self._gpu_candidates(devices, constraint), credit_card, credit_mb)
 
         key = None
@@ -6286,6 +6307,10 @@ class PlacementController:
                     # If preferred is not competitive, drop it
                     if preferred_headroom < 0.75 * winner_headroom:
                         preferred = None
+
+        # #6605 — nothing to hold for a processor run.
+        if _coqui_runs_on_cpu(engine, devices, constraint):
+            return ({"device": "cpu"}, None, resident is not None, None, False, None, None, None)
 
         # #4995 — outside-usage classification for a caller that opted in. It
         # runs BEFORE anything is held or evicted and only ever answers an
