@@ -269,7 +269,7 @@ const parseLegs = (src) =>
 // The two Windows legs are their OWN entries rather than aliases of the
 // Ubuntu ones, because the jobs genuinely differ: Ubuntu's `test:server` runs
 // the fast AND slow suites (hence step_test_server_slow), while the Windows
-// job runs `npm run test:server`, which excludes the slow files -- so a PR
+// job runs the server `test` script, which excludes the slow files -- so a PR
 // touching only a slow test file must not start a Windows leg that cannot
 // execute it. Ubuntu's `test` additionally carries step_test_e2e; Windows
 // runs no e2e.
@@ -411,7 +411,7 @@ test('every derived step carries a parseable # leg:/# supports: marker', () => {
 // pass 3, P4).
 const SYNTHETIC_JOB = [
   'jobs:',
-  '  windows-tests:',
+  '  windows-frontend:',
   '    steps:',
   '      # leg: test:windows',
   '      - name: Marked leg',
@@ -2329,28 +2329,48 @@ test('sharded jobs (#6657): every server, floor and Windows job is in the aggreg
 });
 
 // A matrix that covers 1..N proves the shards exist, not that each one runs its
-// tests and reports the result. So the test steps are pinned line for line
-// (comments and indentation aside): a gate on the shard, `|| true`, `; true` or
-// --passWithNoTests would leave a slice unrun or unreported with the check green.
+// tests and reports the result. So the test steps of the server, floor and
+// Windows jobs are pinned: the `if:` as an exact string (scope key names alone
+// cannot tell `||` from `&&`), and the script line for line (comments and
+// indentation aside). A narrowed gate, `|| true`, `; true` or
+// --passWithNoTests would leave tests unrun or unreported with the check green.
+const SCOPE = 'fromJSON(needs.detect.outputs.scopes)';
+const SERVER_IF = `${SCOPE}.step_test_server || ${SCOPE}.step_test_server_slow || ${SCOPE}.shared`;
 const TEST_STEPS = {
-  'server-tests': [
-    'cd server',
-    'BASE="${{ github.event.pull_request.base.sha }}"',
-    'LOCKFILE_TOUCHED="${{ fromJSON(needs.detect.outputs.scopes).lockfile_touched }}"',
-    'if [ -n "$BASE" ] && [ "$LOCKFILE_TOUCHED" != "true" ]; then',
-    'npx vitest run --changed "$BASE" --shard=${{ matrix.shard }}/3',
-    'npx vitest run --config vitest.config.slow.ts --changed "$BASE" --shard=${{ matrix.shard }}/3',
-    'else',
-    'npx vitest run --shard=${{ matrix.shard }}/3',
-    'npx vitest run --config vitest.config.slow.ts --shard=${{ matrix.shard }}/3',
-    'fi',
-  ],
-  'ffmpeg-floor': [
-    'cd server',
-    'npx vitest run --shard=${{ matrix.shard }}/3',
-    'npx vitest run --config vitest.config.slow.ts --shard=${{ matrix.shard }}/3',
-  ],
-  'windows-server': ['npm --prefix server run test -- --shard=${{ matrix.shard }}/4'],
+  'server-tests': {
+    if: SERVER_IF,
+    run: [
+      'cd server',
+      'BASE="${{ github.event.pull_request.base.sha }}"',
+      'LOCKFILE_TOUCHED="${{ fromJSON(needs.detect.outputs.scopes).lockfile_touched }}"',
+      'if [ -n "$BASE" ] && [ "$LOCKFILE_TOUCHED" != "true" ]; then',
+      'npx vitest run --changed "$BASE" --shard=${{ matrix.shard }}/3',
+      'npx vitest run --config vitest.config.slow.ts --changed "$BASE" --shard=${{ matrix.shard }}/3',
+      'else',
+      'npx vitest run --shard=${{ matrix.shard }}/3',
+      'npx vitest run --config vitest.config.slow.ts --shard=${{ matrix.shard }}/3',
+      'fi',
+    ],
+  },
+  'ffmpeg-floor': {
+    if: `(${SERVER_IF}) && steps.install_ffmpeg.outputs.installed == 'true'`,
+    run: [
+      'cd server',
+      'npx vitest run --shard=${{ matrix.shard }}/3',
+      'npx vitest run --config vitest.config.slow.ts --shard=${{ matrix.shard }}/3',
+    ],
+  },
+  'windows-server': {
+    if: `${SCOPE}.step_test_server || ${SCOPE}.shared`,
+    shell: 'bash',
+    run: ['npm --prefix server run test -- --shard=${{ matrix.shard }}/4'],
+  },
+  'windows-frontend': { if: `${SCOPE}.step_test || ${SCOPE}.shared`, shell: 'bash', run: ['npm test'] },
+  'windows-hooks': {
+    if: `${SCOPE}.step_test_hooks || ${SCOPE}.shared`,
+    shell: 'bash',
+    run: ['npm run test:hooks'],
+  },
 };
 
 const commandLines = (run) =>
@@ -2359,26 +2379,35 @@ const commandLines = (run) =>
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith('#'));
 
-test('sharded jobs (#6657): every shard runs its tests and reports the result', () => {
-  const jobs = jobsOf(source);
+test('test jobs (#6657): every job and shard runs its tests and reports the result', () => {
+  const workflow = yaml.load(source);
+  // `defaults.run.shell` can drop bash's -e, so a red command no longer fails the step.
+  assert.equal(workflow.defaults, undefined, 'workflow-level defaults are not allowed');
   for (const [id, expected] of Object.entries(TEST_STEPS)) {
-    const job = jobs[id];
-    assert.equal(job['continue-on-error'], undefined, `${id}: job-level continue-on-error hides a red shard`);
+    const job = workflow.jobs[id];
+    assert.equal(job.defaults, undefined, `${id}: defaults are not allowed`);
+    assert.equal(job['continue-on-error'], undefined, `${id}: job-level continue-on-error hides a red run`);
     for (const step of job.steps) {
       const label = `${id}, step '${step.name}'`;
-      assert.equal(step['continue-on-error'], undefined, `${label}: continue-on-error hides a red shard`);
+      assert.equal(step['continue-on-error'], undefined, `${label}: continue-on-error hides a red run`);
       assert.doesNotMatch(step.run ?? '', /--passWithNoTests/, `${label}: an empty run would pass`);
       // Only the import-cycle check may run on a single shard.
       if (step.run !== 'npm run check:cycles') {
         assert.doesNotMatch(String(step.if ?? ''), /\bmatrix\b/, `${label}: gated on the matrix`);
       }
     }
-    const testSteps = job.steps.filter((s) => /\bvitest\b|\brun test\b/.test(s.run ?? ''));
-    assert.deepEqual(testSteps.map((s) => commandLines(s.run)), [expected], `${id}: the test commands changed`);
-    // No other key: a `shell:` or `env:` can change what a failure does.
-    const extra = Object.keys(testSteps[0]).filter((k) => !['name', 'if', 'run', 'shell'].includes(k));
+    const testSteps = job.steps.filter((s) => /\bvitest\b|\brun test\b|\bnpm test\b/.test(s.run ?? ''));
+    assert.deepEqual(
+      testSteps.map((s) => commandLines(s.run)),
+      [expected.run],
+      `${id}: the test commands changed`,
+    );
+    const [step] = testSteps;
+    assert.equal(step.if, expected.if, `${id}: the test step's if: changed`);
+    assert.equal(step.shell, expected.shell, `${id}: the test step's shell changed`);
+    // No other key: an `env:` or `working-directory:` can change what runs.
+    const extra = Object.keys(step).filter((k) => !['name', 'if', 'run', 'shell'].includes(k));
     assert.deepEqual(extra, [], `${id}: unexpected key(s) on the test step`);
-    assert.ok([undefined, 'bash'].includes(testSteps[0].shell), `${id}: shell must stay the default or bash`);
   }
 });
 
