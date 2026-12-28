@@ -204,7 +204,9 @@ export const normaliseSpeakerId = (id: string): string => id.trim().normalize('N
 /** The first word of `text` as the drift echo compares it: parser tags cut,
     case-folded, `’` read as `'`. Null when it holds no word. */
 export function normaliseEcho(text: string): string | null {
-  const word = cutTags(text).match(WORD_TOKEN_RE)?.[0];
+  /* #6648 — some books print `It‘s`. `WORD_TOKEN_RE` keeps an apostrophe only between
+     two letters or digits, so a `‘` that opens a quotation stays a quote mark. */
+  const word = cutTags(text).replaceAll('‘', "'").match(WORD_TOKEN_RE)?.[0];
   return word ? word.toLowerCase().replaceAll('’', "'") : null;
 }
 

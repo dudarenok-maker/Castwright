@@ -264,6 +264,16 @@ describe('normaliseEcho', () => {
     expect(normaliseEcho('well-known')).toBe('well');
   });
 
+  it('reads a ‘ between two letters or digits as an apostrophe (#6648)', () => {
+    expect(normaliseEcho('It‘s late.')).toBe("it's");
+    expect(normaliseEcho('"We‘re')).toBe("we're");
+  });
+
+  it('keeps a ‘ that opens a quotation a quote mark', () => {
+    expect(normaliseEcho('‘Stay,’ she said.')).toBe('stay');
+    expect(normaliseEcho('No ‘buts’ today.')).toBe('no');
+  });
+
   it('is null when there is no word', () => {
     expect(normaliseEcho('')).toBeNull();
     expect(normaliseEcho('... [laughs]')).toBeNull();
@@ -295,6 +305,17 @@ describe('classifyEchoes', () => {
 
   it('counts a difference of apostrophe glyph as own', () => {
     expect(classes(['Don’t go.', "Can't stay."], ["Don't", 'Can’t'])).toEqual(['own', 'own']);
+  });
+
+  it('counts the unit said‘Yes, its space missing, as own for the echo said', () => {
+    expect(classes(['said‘Yes, at noon.’'], ['said'])).toEqual(['own']);
+  });
+
+  it("counts a neighbour's first word printed with ‘ as neighbour (#6648)", () => {
+    expect(classes(['It‘s late.', 'Bravo two.'], ['Bravo', "It's"])).toEqual([
+      'neighbour',
+      'neighbour',
+    ]);
   });
 
   it("counts the previous or the next unit's first word as neighbour", () => {
@@ -498,6 +519,26 @@ const coalfall = (() => {
   const reply = replyFor(coalfallBody, units, (i) => speakers[i]!);
   return { units, speakers, reply };
 })();
+
+describe('rehydrateUnitsStage2 on a book that prints It‘s (#6648)', () => {
+  const lines = [
+    'It‘s raining on the pier.',
+    'We‘re late for the ferry.',
+    'It‘s the green boat.',
+    'We‘re nearly there.',
+  ];
+  const { body, units } = lineUnits(lines);
+
+  it.each(["'", '’', '‘'])('accepts echoes that write the apostrophe as %s', (mark) => {
+    const u = ['It', 'We', 'It', 'We'].map((word, i): Entry => {
+      const rest = word === 'It' ? 's' : 're';
+      return [i + 1, `${word}${mark}${rest}`, 'narrator'];
+    });
+    const result = accepted(rebuild(body, units, u));
+    expect(result.echo).toEqual({ own: 4, neighbour: 0, stray: 0 });
+    expect(result.sentences.map((s) => s.text)).toEqual(lines);
+  });
+});
 
 describe('rehydrateUnitsStage2 round trip on Coalfall', () => {
   const { units, speakers, reply } = coalfall;
