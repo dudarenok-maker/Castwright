@@ -71,6 +71,25 @@ describe('WhatsNewBanner', () => {
     expect(screen.getByText(/In-app upgrades/)).toBeInTheDocument();
   });
 
+  it('shows the words of a link, not its address', () => {
+    h.info = {
+      appVersion: '1.6.0',
+      showWhatsNew: true,
+      releaseNotes:
+        '# v1.6.0\n- **Follow [the steps](https://example.com/steps).** And [the fix](https://example.com/fix). Not [this](INSTALL.md).',
+    };
+    render(
+      <Provider store={sharedStore}>
+        <MemoryRouter>
+          <WhatsNewBanner />
+        </MemoryRouter>
+      </Provider>,
+    );
+    expect(screen.getByRole('listitem').textContent).toBe(
+      'Follow the steps. And the fix. Not [this](INSTALL.md).',
+    );
+  });
+
   it('dismiss calls the API and refreshes', async () => {
     h.info = { appVersion: '1.6.0', showWhatsNew: true, releaseNotes: '' };
     render(

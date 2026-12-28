@@ -6,23 +6,33 @@
 
 import { SectionLabel, MixedHeading } from '../components/primitives';
 import { useAppInfo } from '../lib/use-app-info';
-import { parseReleaseNotes } from '../lib/release-notes';
+import { parseReleaseNotes, parseBulletText, type BulletPart } from '../lib/release-notes';
 import { buildInfo } from '../lib/build-info';
 
-/* A bullet may carry a leading **bold** lead-in (the headline). Render the
-   bold runs without pulling in a markdown dependency — split on ** pairs, odd
-   segments are bold. */
+/* A bullet may carry a leading **bold** lead-in (the headline) and
+   [words](address) links. Render both without pulling in a markdown dependency. */
+function renderParts(parts: BulletPart[]) {
+  return parts.map((p, i) =>
+    p.href ? (
+      <a key={i} href={p.href} target="_blank" rel="noreferrer" className="text-magenta underline">
+        {p.text}
+      </a>
+    ) : (
+      p.text
+    ),
+  );
+}
+
 function Bullet({ text }: { text: string }) {
-  const parts = text.split('**');
   return (
-    <li className="text-ink/75 leading-relaxed">
-      {parts.map((p, i) =>
-        i % 2 === 1 ? (
+    <li className="text-ink/75 leading-relaxed break-words">
+      {parseBulletText(text).map((run, i) =>
+        run.bold ? (
           <strong key={i} className="text-ink font-semibold">
-            {p}
+            {renderParts(run.parts)}
           </strong>
         ) : (
-          <span key={i}>{p}</span>
+          <span key={i}>{renderParts(run.parts)}</span>
         ),
       )}
     </li>
