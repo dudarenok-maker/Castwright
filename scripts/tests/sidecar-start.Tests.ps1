@@ -104,7 +104,8 @@ Describe 'start.ps1 SIDECAR_VENV_DIR resolution' {
         $result.Output | Should -Match ([regex]::Escape($missing))
         # #6602 — a release install: a hand-built .venv would be ignored.
         # Write-Error re-wraps the message to the console width.
-        ($result.Output -replace '[\s|]+', ' ') | Should -Match 'Set up the voice engine runtime'
+        # On Linux it also puts colour codes at each wrap, so drop those first.
+        ($result.Output -replace '\x1b\[[0-9;]*m', '' -replace '[\s|]+', ' ') | Should -Match 'Set up the voice engine runtime'
         $result.Output | Should -Not -Match 'launcher'
         $result.Output | Should -Not -Match 'bootstrap-venv'
     }
