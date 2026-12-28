@@ -494,3 +494,51 @@ describe('joinWrappedLines: marks that are no list', () => {
     expect((join(body) as string[])[3]).toBe('- every cask the master had counted and written down.');
   });
 });
+
+/* #6682 — `“` and `«` close German dialogue. In English `“` opens it. */
+describe('a German line that ends in a closing mark', () => {
+  const de = conventionsFor('de')!;
+  const marks: [string, string][] = [
+    ['„', '“'],
+    ['»', '«'],
+  ];
+  const dialogue = (open: string, close: string, behind = '') =>
+    Array.from(
+      { length: 12 },
+      (_, i) => `${behind}${open}Die Lampe Nummer ${10 + i} brennt noch.${close}${behind}`,
+    ).join('\n');
+
+  it.each(marks)('is finished with `de`: %s…%s', (open, close) => {
+    for (const body of [dialogue(open, close), dialogue(open, close, '_')]) {
+      expect(hasWrappedLines(body, 'de')).toBe(false);
+      expect(breaksAreWraps(body, 'de')).toBe(false);
+    }
+  });
+
+  it.each(marks)('stays unended without a language and in English: %s…%s', (open, close) => {
+    for (const body of [dialogue(open, close), dialogue(open, close, '_')]) {
+      for (const language of [undefined, 'en']) {
+        expect(hasWrappedLines(body, language)).toBe(true);
+        expect(breaksAreWraps(body, language)).toBe(true);
+      }
+    }
+  });
+
+  it('leaves German text broken in mid-sentence wrapped', () => {
+    const body = Array(14).fill('und die Boote schlugen leise gegen die').join('\n');
+    expect(hasWrappedLines(body, 'de')).toBe(true);
+    expect(breaksAreWraps(body, 'de')).toBe(true);
+    expect(structureText(body, de)).toEqual({ body, wrapped: true });
+  });
+
+  it.each(marks)('is not wrapped for structureText: %s…%s', (open, close) => {
+    const body = dialogue(open, close);
+    expect(structureText(body, de)).toEqual({ body, wrapped: false });
+  });
+
+  it('keeps an English line that ends in an opening mark unended', () => {
+    const body = Array(12).fill('Then Marta said to the man at the desk, “').join('\n');
+    expect(hasWrappedLines(body, 'en')).toBe(true);
+    expect(breaksAreWraps(body, 'en')).toBe(true);
+  });
+});
