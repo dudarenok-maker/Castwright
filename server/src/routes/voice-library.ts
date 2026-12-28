@@ -10,7 +10,7 @@
 
 import { Router } from 'express';
 import { existsSync } from 'node:fs';
-import { mkdir, copyFile, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, copyFile, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { nanoid } from 'nanoid';
@@ -70,6 +70,7 @@ import { getResolvedSidecarUrl, getResolvedTtsModelKey } from '../workspace/user
 import { bookStateLanguage, bookStateLanguageOrNull } from '../workspace/scan.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { renameWithRetry } from '../workspace/atomic-rename.js';
+import { renameOptionalWithRetry } from '../workspace/rename-optional.js';
 import { withCastLock, withCastLocks, withLibraryVoiceLock } from '../workspace/cast-lock.js';
 import { BOOK_GONE, bookJobKinds, peekBook, withBookOp, withBookOps, type BookHandle } from '../workspace/book-op-lock.js';
 import {
@@ -422,13 +423,13 @@ voiceLibraryRouter.post('/:voiceUuid/redesign/promote', async (req: Request, res
        re-validates its cached prompt against the `.pt` on disk, so a synth
        landing while the base is absent would fail as undesigned (409). */
     await renameWithRetry(qwenVoicePtPath(previewKey), qwenVoicePtPath(storageKey));
-    /* Best-effort: a preview with no `.json` drops the old one rather than
-       pairing the new embedding with the old voice's manifest. */
-    if (existsSync(qwenVoiceSidecarPath(previewKey))) {
-      await renameWithRetry(qwenVoiceSidecarPath(previewKey), qwenVoiceSidecarPath(storageKey)).catch(() => {});
-    } else {
-      await rm(qwenVoiceSidecarPath(storageKey), { force: true }).catch(() => {});
-    }
+    /* Best-effort: a preview with no `.json` (absent even on a recheck, #6665)
+       drops the old one rather than pairing the new embedding with the old voice's
+       manifest. One that cannot be moved keeps the old one, unlike the clip below:
+       see the same step in qwen-voice.ts's promote-voice. */
+    await renameOptionalWithRetry(qwenVoiceSidecarPath(previewKey), qwenVoiceSidecarPath(storageKey))
+      .then((there) => (there ? undefined : rm(qwenVoiceSidecarPath(storageKey), { force: true })))
+      .catch(() => {});
     await stampKeyVoiceId(storageKey).catch(() => {});
     /* #4040 — a promote over an existing base is a redesign: a fresh `rev` makes
        every emotion variant designed against the old base stale, in every book on
@@ -439,12 +440,17 @@ voiceLibraryRouter.post('/:voiceUuid/redesign/promote', async (req: Request, res
        carry the preview's retained reference clip (§2.3) onto the live key too.
        Best-effort like the .json above (only the .pt is required): a voice
        designed before this fix, or one whose sidecar never wrote a clip, has
-       no `-preview__master.wav` to move — must not 409 the whole promote. */
-    await rm(qwenVoiceWavPath(`${storageKey}__master`), { force: true }).catch(() => {});
-    await rename(
+       no `-preview__master.wav` to move — must not 409 the whole promote.
+       #6665 — renamed over the old clip, with retries; the old one is removed
+       only if the preview has none, or has one that cannot be moved. */
+    const clipMoved = await renameOptionalWithRetry(
       qwenVoiceWavPath(`${previewKey}__master`),
       qwenVoiceWavPath(`${storageKey}__master`),
-    ).catch(() => {});
+    ).catch((e) => {
+      console.warn('[voice-library] promote: could not move the preview reference clip', e);
+      return false;
+    });
+    if (!clipMoved) await rm(qwenVoiceWavPath(`${storageKey}__master`), { force: true }).catch(() => {});
 
     /* Drop the stale live + preview auditions (both cached under storageKey) so
        the next "Play" re-synthesises from the promoted `.pt`. */

@@ -2495,9 +2495,8 @@ async function moveStaged(staging: string, target: string): Promise<void> {
   }
   await rm(qwenVoicePtPath(`${target}__1.7b`), { force: true });
   for (const [kind, suffix] of STAGED_FAMILY) {
-    const from = familyPath(kind, `${staging}${suffix}`);
-    if (!(await exists(from))) continue;
-    await renameWithRetry(from, familyPath(kind, `${target}${suffix}`));
+    /* #6665 — skipped only if still absent on a recheck. */
+    await renameOptionalWithRetry(familyPath(kind, `${staging}${suffix}`), familyPath(kind, `${target}${suffix}`));
   }
 }
 
@@ -3614,9 +3613,14 @@ qwenVoiceRouter.post(
       await whileSaving(realVoiceId, () =>
         renameWithRetry(qwenVoicePtPath(previewVoiceId), qwenVoicePtPath(realVoiceId)),
       );
-      /* Best-effort: a preview with no `.json` drops the old one rather than
-         pairing the new embedding with the old voice's manifest. #6665 — absent
-         only after a recheck; a manifest that cannot be moved leaves the old one. */
+      /* Best-effort: a preview with no `.json` (absent even on a recheck, #6665)
+         drops the old one rather than pairing the new embedding with the old voice's
+         manifest. One that cannot be moved keeps the old one, unlike the clip below.
+         A stale clip is the OLD voice's audio, and a later re-derive would rebuild
+         that voice from it, so no clip is better. The manifest holds the `refText`
+         that re-derive needs for the NEW clip (the design's calibration line, usually
+         the same for both) and the language; removing it would leave only the `rev`
+         written below. The cost is an out-of-date `instruct`. */
       await renameOptionalWithRetry(qwenVoiceSidecarPath(previewVoiceId), qwenVoiceSidecarPath(realVoiceId))
         .then((there) => (there ? undefined : rm(qwenVoiceSidecarPath(realVoiceId), { force: true })))
         .catch(() => {});

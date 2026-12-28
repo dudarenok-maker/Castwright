@@ -83,7 +83,8 @@ vi.mock('../workspace/cast-lock.js', async (importOriginal) => {
 /* #6665 — passthrough unless a test names a file: `locked` fails its rename with
    EBUSY, `hidden` fails its first stat or rename with ENOENT (OneDrive). */
 const { fsFault } = vi.hoisted(() => ({
-  fsFault: { locked: '', lockedTimes: 0, hidden: '' },
+  /* `destGone` counts refused renames that found nothing left at the destination. */
+  fsFault: { locked: '', lockedTimes: 0, hidden: '', destGone: 0 },
 }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
@@ -102,6 +103,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     rename: async (...args: Parameters<typeof actual.rename>) => {
       hide(args[0]);
       if (fsFault.locked && String(args[0]).endsWith(fsFault.locked) && fsFault.lockedTimes-- > 0) {
+        await actual.stat(args[1]).catch(() => fsFault.destGone++);
         throw fail('EBUSY');
       }
       return actual.rename(...args);
@@ -503,6 +505,38 @@ describe('POST /api/books/:bookId/cast/:characterId/design-voice', () => {
     expect(landed.voiceId).toBe(res.body.voiceId);
     expect(landed.instruct).toBe('a poised, confident teenage girl');
     expect(landed).toMatchObject({ rev: 'r7', language: 'english' });
+  });
+
+  /* #6665 — a straight design over an existing voice moves the same files. */
+  it.each([
+    ['manifest', '.json'],
+    ['reference clip', '__master.wav'],
+  ])('a briefly hidden staged %s is rechecked and lands', async (_what, suffix) => {
+    const dir = join(workspaceRoot, 'voices', 'qwen');
+    const real = (s: string) => join(dir, `qwen-v_maerin${s}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(real('.pt'), 'OLD-EMBEDDING');
+    writeFileSync(real('.json'), JSON.stringify({ voiceId: 'qwen-v_maerin', instruct: 'old' }));
+    writeFileSync(real('__master.wav'), 'OLD-CLIP');
+    fetchMock.mockImplementationOnce(async (_url: unknown, init: { body: string }) => {
+      const { voiceId } = JSON.parse(init.body);
+      writeFileSync(join(dir, `${voiceId}.json`), JSON.stringify({ voiceId, instruct: 'new' }));
+      writeFileSync(join(dir, `${voiceId}__master.wav`), 'NEW-CLIP');
+      fsFault.hidden = `${voiceId}${suffix}`;
+      return okSidecarResponse();
+    });
+    try {
+      const res = await request(app)
+        .post(`/api/books/${bookId}/cast/maerin/design-voice`)
+        .send(designBody);
+      expect(res.status).toBe(200);
+      expect(res.body.voiceId).toBe('qwen-v_maerin');
+      expect(fsFault.hidden).toBe(''); // the fault fired
+      expect(JSON.parse(readFileSync(real('.json'), 'utf8')).instruct).toBe('new');
+      expect(readFileSync(real('__master.wav'), 'utf8')).toBe('NEW-CLIP');
+    } finally {
+      fsFault.hidden = '';
+    }
   });
 
   it('400s when sampleVoiceId is missing', async () => {
@@ -1220,7 +1254,7 @@ describe('Preview / promote / discard (plan 161 — non-destructive A/B)', () =>
         .post(`/api/books/${bookId}/cast/maerin/promote-voice`)
         .send({ previewVoiceId: PREVIEW, sampleVoiceId: 'v_maerin', modelKey: QWEN_KEY });
     afterEach(() => {
-      Object.assign(fsFault, { locked: '', lockedTimes: 0, hidden: '' });
+      Object.assign(fsFault, { locked: '', lockedTimes: 0, hidden: '', destGone: 0 });
     });
 
     it('a briefly locked reference clip is retried and lands', async () => {
@@ -1228,6 +1262,8 @@ describe('Preview / promote / discard (plan 161 — non-destructive A/B)', () =>
       Object.assign(fsFault, { locked: `${PREVIEW}__master.wav`, lockedTimes: 2 });
       expect((await keep()).status).toBe(200);
       expect(readFileSync(real('__master.wav'), 'utf8')).toBe('NEW-CLIP');
+      /* Renamed over the old clip: it was still there at every refused rename. */
+      expect(fsFault.destGone).toBe(0);
     });
 
     it.each([
@@ -1247,6 +1283,16 @@ describe('Preview / promote / discard (plan 161 — non-destructive A/B)', () =>
       Object.assign(fsFault, { locked: `${PREVIEW}__master.wav`, lockedTimes: Infinity });
       expect((await keep()).status).toBe(200);
       expect(existsSync(real('__master.wav'))).toBe(false);
+    }, 20_000);
+
+    /* Deliberately unlike the clip: the old manifest stays (see the route). */
+    it('a manifest that stays locked leaves the old one, and Keep succeeds', async () => {
+      stageOldAndNew();
+      Object.assign(fsFault, { locked: `${PREVIEW}.json`, lockedTimes: Infinity });
+      expect((await keep()).status).toBe(200);
+      expect(JSON.parse(readFileSync(real('.json'), 'utf8')).instruct).toBe('old');
+      expect(readFileSync(real('.pt'), 'utf8')).toBe('EMBEDDING');
+      expect(readFileSync(real('__master.wav'), 'utf8')).toBe('NEW-CLIP');
     }, 20_000);
 
     it('a preview with no clip and no manifest leaves none of the old voice’s behind', async () => {
