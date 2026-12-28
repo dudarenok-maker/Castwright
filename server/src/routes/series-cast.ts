@@ -33,7 +33,7 @@ seriesCastRouter.get('/:bookId/series-cast', async (req: Request, res: Response)
   if (!bookId) return res.status(400).json({ error: 'bookId is required.' });
 
   try {
-    const records = await scanSeriesFullCharactersForBookId(bookId);
+    const { records } = await scanSeriesFullCharactersForBookId(bookId);
     /* Tag each character with its source book so a future consumer can
        show provenance; the modal only needs the character fields. */
     const byBook = new Map<string, typeof records>();

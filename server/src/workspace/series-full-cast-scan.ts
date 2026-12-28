@@ -20,7 +20,7 @@
    own cast without double-counting it. */
 
 import { existsSync, readdirSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { BOOKS_ROOT, bookDirByDisplay, castJsonPath, ensureWorkspace, stateJsonPath } from './paths.js';
 import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError } from './scan-blind.js';
 import type { BookStateJson } from './scan.js';
@@ -44,10 +44,17 @@ interface CastJson {
   characters?: FullCastCharacter[];
 }
 
-export interface SeriesScanOptions {
-  /** Called for a book whose files cannot be read, which the walk then passes over. Without it
-      the walk throws. */
-  onUnreadable?: (bookDir: string, err: unknown) => void;
+/** A book of the series, or one that may be, whose state.json or cast.json cannot be read.
+    `bookDir` and `error` are for the log, never for a response. */
+export interface UnreadableBook {
+  bookTitle: string;
+  bookDir: string;
+  error: unknown;
+}
+
+export interface SeriesFullCastScan {
+  records: SeriesFullCastEntry[];
+  unreadable: UnreadableBook[];
 }
 
 function listDirs(path: string): string[] {
@@ -61,60 +68,86 @@ function listDirs(path: string): string[] {
   }
 }
 
+/* The author and series folder of a book folder. */
+const seriesFolderOf = (bookDir: string): string => dirname(resolve(bookDir)).toLowerCase();
+
 /* Walk the books/ tree and return every confirmed character whose owning
    book shares the supplied (author, series) pair — full cast.json fidelity.
    `excludeBookId` drops one book (typically the anchor the caller already
-   holds). Standalones are skipped. */
+   holds). Standalones are skipped.
+
+   A book that cannot be read never ends the walk. It is listed in `unreadable`
+   when it is in this series, or may be: a damaged state.json says nothing about
+   its series, so its folder decides, as in `scanSeriesBooksStrict`. */
 export async function scanSeriesFullCharacters(
   author: string,
   series: string,
-  opts: SeriesScanOptions & { excludeBookId?: string } = {},
-): Promise<SeriesFullCastEntry[]> {
+  opts: { excludeBookId?: string } = {},
+): Promise<SeriesFullCastScan> {
   ensureWorkspace();
-  const out: SeriesFullCastEntry[] = [];
+  const records: SeriesFullCastEntry[] = [];
+  const unreadable: UnreadableBook[] = [];
+  const damagedStates: Array<{ bookDir: string; error: unknown }> = [];
+  const seriesFolders = new Set([seriesFolderOf(bookDirByDisplay(author, series, 'book'))]);
+  /* A standalone is in no series, and every standalone shares one folder. */
+  let askedIsStandalone = false;
+  const logPassedOver = (bookDir: string, error: unknown): void =>
+    console.warn(`[series-full-cast-scan] passed over an unreadable book: ${bookDir}`, error);
+
   const readBook = async (bookDir: string): Promise<void> => {
-    const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
-    if (!state || !state.castConfirmed) return;
-    if (state.isStandalone === true) return;
+    let state: BookStateJson | null;
+    try {
+      state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+    } catch (error) {
+      logPassedOver(bookDir, error);
+      damagedStates.push({ bookDir, error });
+      return;
+    }
+    if (!state) return;
+    const excluded = !!opts.excludeBookId && state.bookId === opts.excludeBookId;
+    if (state.isStandalone === true) {
+      if (excluded) askedIsStandalone = true;
+      return;
+    }
     if (state.author !== author || state.series !== series) return;
-    if (opts.excludeBookId && state.bookId === opts.excludeBookId) return;
-    const cast = await readJson<CastJson>(castJsonPath(bookDir));
-    if (!cast?.characters?.length) return;
-    for (const c of cast.characters) {
-      if (!c.id) continue;
-      out.push({ bookId: state.bookId, bookTitle: state.title, character: c });
+    seriesFolders.add(seriesFolderOf(bookDir));
+    if (!state.castConfirmed || excluded) return;
+    try {
+      const cast = await readJson<CastJson>(castJsonPath(bookDir));
+      for (const c of cast?.characters ?? []) {
+        if (!c.id) continue;
+        records.push({ bookId: state.bookId, bookTitle: state.title, character: c });
+      }
+    } catch (error) {
+      logPassedOver(bookDir, error);
+      unreadable.push({ bookTitle: state.title, bookDir, error });
     }
   };
   for (const authorName of listDirs(BOOKS_ROOT)) {
     for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
-        const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
-        try {
-          await readBook(bookDir);
-        } catch (err) {
-          if (!opts.onUnreadable) throw err;
-          opts.onUnreadable(bookDir, err);
-        }
+        await readBook(join(BOOKS_ROOT, authorName, seriesName, titleName));
       }
     }
   }
-  return out;
+  if (askedIsStandalone) return { records, unreadable: [] };
+  /* Only now are all the folders of the series known. */
+  for (const { bookDir, error } of damagedStates) {
+    if (seriesFolders.has(seriesFolderOf(bookDir))) {
+      unreadable.push({ bookTitle: basename(bookDir), bookDir, error });
+    }
+  }
+  return { records, unreadable };
 }
 
 /* Convenience: resolve (author, series) for a bookId and return its
-   series-mates' full casts, excluding the book itself. Returns [] when
+   series-mates' full casts, excluding the book itself. Returns nothing when
    the bookId isn't in the library or its book is a standalone (a
    standalone is in no series, so it has no series-mates to aggregate). */
-export async function scanSeriesFullCharactersForBookId(
-  bookId: string,
-  opts: SeriesScanOptions = {},
-): Promise<SeriesFullCastEntry[]> {
+export async function scanSeriesFullCharactersForBookId(bookId: string): Promise<SeriesFullCastScan> {
   const resolved = await findAuthorSeriesForBookId(bookId);
-  if (!resolved) return [];
-  return scanSeriesFullCharacters(resolved.author, resolved.series, {
-    ...opts,
-    excludeBookId: bookId,
-  });
+  if (!resolved) return { records: [], unreadable: [] };
+  return scanSeriesFullCharacters(resolved.author, resolved.series, { excludeBookId: bookId });
 }
 
 export interface SeriesBook {
@@ -135,9 +168,6 @@ export class DamagedStateError extends Error {
     this.folder = folder;
   }
 }
-
-/* The author and series folder of a book folder. */
-const seriesFolderOf = (bookDir: string): string => dirname(resolve(bookDir)).toLowerCase();
 
 /* #4948 — every book of a series with its whole cast, unconfirmed ones included, for a
    walk whose answer decides a write: a folder that cannot be listed, or a cast that
