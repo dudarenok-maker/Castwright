@@ -4,13 +4,39 @@ The conversion is the product — the last mile out of Castwright shouldn't feel
 
 ## Choose a format
 
-Five top-level ways to get a finished book out: a single chaptered **M4B**, a **zip of per-chapter MP3s**, a shareable **streaming link**, a full **portable bundle** (state, manuscript, audio, and cover together) for moving the whole project to another machine, or **captions** (below). Inside the export picker, AAC (M4A) and Opus (Ogg) are available too, for players that prefer them.
+Five top-level ways to get a finished book out: a single chaptered **M4B**, a **zip of per-chapter MP3s**, a shareable **streaming link**, a **portable bundle** (a backup of one book, to keep or to move to another computer — see [Backing up a book](#backing-up-a-book)), or **captions** (below). Inside the export picker, AAC (M4A) and Opus (Ogg) are available too, for players that prefer them.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/exporting/format-tile-row-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="images/exporting/format-tile-row.png">
   <img alt="The download-a-file tile row — Full audiobook, MP3 ZIP, Streaming link, Portable bundle, Captions" src="images/exporting/format-tile-row.png">
 </picture>
+
+## Backing up a book
+
+Open the book's **Listen** view. Under **Or download a file**, press **Download** on the **Portable bundle** tile. You get one file ending in `.portable.zip`. To bring it back, press **Import portable bundle** in your library (see [Library Management](Library-Management#importing-a-book-backup)).
+
+**What is in a backup:**
+
+- the manuscript and the book's details
+- your text corrections
+- the cast, including which voice each character has
+- the chapter audio
+- the cover
+- the book's change history
+
+**What is not in a backup:**
+
+- **Designed and cloned voices.** The backup remembers which voice each character has, but not the voice itself. On another computer, design or clone those voices again before you make new audio. The audio you already have still plays.
+- your place in the book (where you stopped listening)
+- earlier takes of a chapter that you kept for comparison
+- script review suggestions that you have not applied yet
+
+**Before you back up, confirm the cast.** A book backed up before its cast is confirmed has to be analysed again after you import it.
+
+**Size.** The app can import a backup of up to 4 GB. It refuses a larger one. While it imports, it needs free space of about twice the backup's size, for a short time, on the drive that holds your library.
+
+**Older backups.** A backup made before version 1.19.0 has no cast. Voice choices and text corrections may be missing after you import it. If you still have the book, make a new backup.
 
 ## The Castwright Companion app
 
