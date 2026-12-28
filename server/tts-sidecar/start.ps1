@@ -13,14 +13,23 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $venvDir = if ($env:SIDECAR_VENV_DIR) { $env:SIDECAR_VENV_DIR } else { Join-Path $here ".venv" }
 $venvPython = Join-Path $venvDir "Scripts\python.exe"
 if (-not (Test-Path $venvPython)) {
+    # A release install reads SIDECAR_VENV_DIR, so a hand-built .venv would be ignored.
+    if ($env:SIDECAR_VENV_DIR) {
+        Write-Error @"
+Local TTS sidecar venv not found at $venvPython.
+This install keeps its voice-engine venv there (SIDECAR_VENV_DIR).
+Start Castwright, open Admin, then Open Model Manager, and press
+Set up the voice engine runtime (or Rebuild the runtime, if that is the button shown).
+"@
+    }
     Write-Error @"
 Local TTS sidecar venv not found at $venvPython.
-Run the one-time setup first (see server\tts-sidecar\README.md):
+Run the one-time setup from the Castwright folder (see server\tts-sidecar\README.md):
 
-  cd server\tts-sidecar
-  python -m venv .venv
-  .\.venv\Scripts\python.exe -m pip install -r requirements/manual.txt
-  # Without an NVIDIA card, use requirements/cpu.txt instead.
+  node server\tts-sidecar\scripts\bootstrap-venv.mjs py -3.12
+
+For the CPU only, first run: `$env:ACCELERATOR = "cpu"
+If server\tts-sidecar\.venv already exists, delete it first.
 "@
     exit 1
 }

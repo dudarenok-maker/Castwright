@@ -328,6 +328,18 @@ export const STEPS = [
         // a pip-constraints.mjs-only diff prints [cached] and both tests sit
         // stale-green (ops-17c review, #2115).
         'server/tts-sidecar/scripts/pip-constraints.mjs',
+        // venv-hint.mjs is another: install-qwen3.mjs imports it, and
+        // manual-setup-text.test.mjs imports it directly (#6602).
+        'server/tts-sidecar/scripts/venv-hint.mjs',
+        'server/tts-sidecar/run-tests.ps1',
+        'server/tts-sidecar/run-golden-tests.ps1',
+        'scripts/run-sidecar-tests.mjs',
+        // manual-setup-text.test.mjs (#6602) reads these as TEXT at RUNTIME, so
+        // that putting hand-made venv steps back into any one of them runs it.
+        // The other files it reads are already covered by the entries here.
+        'docs/wiki/Troubleshooting.md',
+        'server/tts-sidecar/README.md',
+        'server/src/tts/venv-bootstrap.ts',
         // pinokio.js sits at the repo root, outside scripts/**, so the
         // widened glob above doesn't reach it — pinokio-entry.test.mjs loads
         // it via createRequire + require('../../pinokio.js') (reproducing
@@ -728,6 +740,8 @@ export const STEPS = [
         'scripts/stop-app.ps1',
         'server/tts-sidecar/run-golden-tests.ps1',
         'server/tts-sidecar/coqui_compat.py',
+        // sidecar-start.Tests.ps1 runs it.
+        'server/tts-sidecar/start.ps1',
       ],
       includeLockfiles: ['root'],
     },

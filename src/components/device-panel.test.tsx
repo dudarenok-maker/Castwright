@@ -61,6 +61,15 @@ describe('DevicePanel', () => {
     expect(screen.queryByText(/Load a voice to confirm/)).not.toBeInTheDocument();
   });
 
+  it('tells an Intel Mac owner it is not supported', () => {
+    h.info = {
+      hardware: { platform: 'darwin', arch: 'x64', appleSilicon: false, label: 'Intel Mac' },
+    };
+    render(<DevicePanel />);
+    expect(screen.getByText(/Intel Macs are not supported/)).toBeInTheDocument();
+    expect(screen.queryByText(/but it works/)).not.toBeInTheDocument();
+  });
+
   it('falls back to capability copy while the probe is pending', () => {
     h.info = {
       hardware: { platform: 'win32', arch: 'x64', appleSilicon: false, label: 'Windows (x64)' },

@@ -57,50 +57,53 @@ Confirm it's available — `py -3.12 --version` should print `Python 3.12.x`.
 
 > **Upgrading from an older install (pre-3.12 venv)?** A venv is bound to the
 > Python it was built with, so a 3.11 venv can't be upgraded in place. Delete it
-> and re-bootstrap (`Remove-Item -Recurse -Force .venv`). Your books and designed
+> and re-bootstrap (`Remove-Item -Recurse -Force server\tts-sidecar\.venv`). Your books and designed
 > voices are **safe** — they live in the workspace dir, not the venv. The app
 > detects a mismatched venv and guides you to reinstall.
 
 ## One-time setup
 
-From the repo root, on Windows / PowerShell. Note: we invoke the venv's
-`python.exe` directly instead of `Activate.ps1`, so this works under the
-default `Restricted` execution policy.
+Run the setup script from the repo root, with Python 3.12. It creates
+`server/tts-sidecar/.venv`, finds your graphics card, installs the packages
+(a few GB on NVIDIA) and records what it built.
 
 ```powershell
-cd server\tts-sidecar
-# Use the Python 3.12 launcher explicitly so the venv binds to 3.12.
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-# Install everything, including PyTorch. torch + torchaudio are EXPLICIT, pinned
-# to a matched pair (recent coqui-tts no longer pulls torch transitively; the
-# sidecar does its audio I/O with the stdlib wave module and NumPy and never calls
-# torchaudio's loader, so torchaudio's 2.9 backend removal doesn't affect it —
-# no torchcodec in this base install; opt-in Coqui installs it separately, see the
-# deps table above).
-# NVIDIA card (driver 580 or newer): manual.txt adds PyTorch's cu132 index.
-.\.venv\Scripts\python.exe -m pip install -r requirements\manual.txt
-# No NVIDIA card: use requirements\cpu.txt instead.
-# (macOS: ./.venv/bin/python -m pip install -r requirements.txt)
+# Windows / PowerShell
+node server\tts-sidecar\scripts\bootstrap-venv.mjs py -3.12
 ```
 
-The NVIDIA download is a few GB. `pip install -r requirements.txt` alone stops on Windows and Linux with "No matching distribution found for torch==2.14.1+cu132", because PyPI has no `+cu132` build.
+```bash
+# macOS / Linux
+node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12
+```
 
-If the venv was created against the wrong Python (e.g. 3.11/3.14), delete the
-folder first: `Remove-Item -Recurse -Force .venv`.
+Don't build the venv with `pip` by hand: Kokoro then runs on the CPU. If `.venv`
+was made by hand, press **Rebuild the runtime** in the Model Manager. If the app
+does not start, or `.venv` was made for another Python (e.g. 3.11/3.14), delete
+it first: `Remove-Item -Recurse -Force server\tts-sidecar\.venv`.
 
-### Forcing a CPU-only torch build (optional)
+### Choosing the CPU (optional)
 
-For CPU-only torch on a machine with an NVIDIA card, pre-install the CPU pair and
-then use the CPU overlay. A `+cpu` build does not satisfy the pin in
-`nvidia-cuda.txt`:
+To set up for the CPU on a machine with a graphics card, set `ACCELERATOR` for
+the script. If `.venv` already exists, delete it first.
 
 ```powershell
-# CPU-only (smaller; no CUDA libs):
-.\.venv\Scripts\python.exe -m pip install torch==2.14.1 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cpu
-# …then:
-.\.venv\Scripts\python.exe -m pip install -r requirements\cpu.txt
+# Windows / PowerShell (lasts until you close the window)
+$env:ACCELERATOR = "cpu"
+node server\tts-sidecar\scripts\bootstrap-venv.mjs py -3.12
 ```
+
+```bash
+# Linux
+ACCELERATOR=cpu node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12
+```
+
+On Linux the script finds the card with `lspci`.
+NVIDIA card but no `lspci`, or WSL: put `ACCELERATOR=nvidia` in front of the
+command.
+
+The commands further down that start with `.\.venv\` are run from
+`server\tts-sidecar`.
 
 ## GPU install (NVIDIA)
 
@@ -109,8 +112,8 @@ seconds of compute). On a modern NVIDIA GPU with the CUDA PyTorch wheel
 plus `COQUI_HALF=1` and `COQUI_DEEPSPEED=1`, RTF drops to ~0.1–0.2× —
 **10–25× faster** for the same code path.
 
-The NVIDIA requirements install (`requirements/manual.txt` by hand; setup does it
-for you) gives you the CUDA 13.2 (`cu132`) build of torch. It needs NVIDIA driver
+The setup script (see [One-time setup](#one-time-setup)) gives you the CUDA 13.2
+(`cu132`) build of torch. It needs NVIDIA driver
 580 or newer and a GTX 16 series, RTX 20 series or newer card; on an older card
 Kokoro runs on the CPU. Run `nvidia-smi` to see your driver version.
 
@@ -135,7 +138,8 @@ Restart the sidecar (`npm run tts:sidecar`). The startup log should show:
 
 Run `nvidia-smi` while a synth is in flight — `python.exe` should appear
 with ~2–3 GB of VRAM and >50% GPU-Util. If it doesn't, the venv still has
-the CPU wheel; re-run the uninstall + install above.
+the CPU wheel: delete `server\tts-sidecar\.venv` and run the
+[setup script](#one-time-setup) again.
 
 ### GPU clock / power floor (keep the card from down-clocking)
 
@@ -265,6 +269,7 @@ way. Plan ~30 min wall time the first time.
 3. **`wheel` package in the sidecar venv** — pip needs `bdist_wheel` to
    build deepspeed from source, and a fresh `python -m venv` skips it:
    ```powershell
+   cd server\tts-sidecar
    .\.venv\Scripts\python.exe -m pip install wheel
    ```
 
@@ -357,12 +362,11 @@ new accounts. Compared to XTTS:
 
 ### Install
 
-The Python deps land via `requirements.txt` (already added). The model
+The Python packages come with [One-time setup](#one-time-setup). The model
 weights (~330 MB) are gitignored and downloaded by a helper script:
 
 ```powershell
 cd server\tts-sidecar
-.\.venv\Scripts\python.exe -m pip install -r requirements\manual.txt   # no NVIDIA card: requirements\cpu.txt
 powershell -ExecutionPolicy Bypass -File scripts\install-kokoro.ps1
 ```
 
