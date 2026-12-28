@@ -3729,6 +3729,32 @@ describe('a series write from a row that borrows its link and holds a slot on th
     }
   });
 
+  it('a book that cannot be read and may hold her voice leads to a copy', async () => {
+    writePt('qwen-wren-uuid', 'WREN-VOICE');
+    writeBook('Book One', 1, [designed('bob', 'bob-uuid'), herOwn()]);
+    /* Her series, not confirmed: the rebaseline's own series scan does not read its cast. */
+    writeBook('Broken', 3, []);
+    const state = join(bookDir('Broken'), '.audiobook', 'state.json');
+    writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), castConfirmed: false }));
+    writeFileSync(join(bookDir('Broken'), '.audiobook', 'cast.json'), '{ not json');
+    try {
+      await rebaseline();
+      expect(keyOf('Book One', 'wren')).not.toBe('qwen-wren-uuid');
+      expect(heard('Book One', 'wren')).toBe('WREN-VOICE');
+    } finally {
+      rmSync(bookDir('Broken'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
+  it('a borrower with no uuid and nobody else on the file keeps her voice as a copy', async () => {
+    writePt('qwen-bob', 'BOB-VOICE');
+    const slot = { ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-bob' } } };
+    writeBook('Book One', 1, [row('wren', { voiceId: 'bob', ...oldAssign, ...slot })]);
+    await rebaseline();
+    expect(keyOf('Book One', 'wren')).not.toBe('qwen-wren');
+    expect(heard('Book One', 'wren')).toBe('BOB-VOICE');
+  });
+
   it('a voice that cannot be copied is refused, and nothing is written', async () => {
     world();
     /* A folder where a file of the voice should be: the copy fails. */
