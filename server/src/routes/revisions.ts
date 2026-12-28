@@ -159,8 +159,11 @@ export async function computeRevisionsForBook(
   for (const ch of state.chapters) scanTitleById.set(ch.id, ch.title);
   const drift: DriftEvent[] = [];
   /* #6429 -- a voice copied for a row that moved sounds as the one it was copied from: a chapter
-     rendered under an earlier key has not drifted. Read only for a name that differs. A chapter
-     finished after the copy was made may hold the key's new voice, so it is reported. */
+     rendered under an earlier key has not drifted. Read only for a name that differs. A character
+     fully rendered after the copy was made may hold the key's new voice, so it is reported. The
+     time is that full render's (`renderedAt`): a partial write moves the chapter's
+     `synthesizedAt` and leaves the other lines as they were. A chapter from before `renderedAt`
+     has only `synthesizedAt`, so a partial write there is still reported. */
   const copies = new Map<string, Promise<[string[], Record<string, string>]>>();
   const earlierNamesOf = async (voice: string, renderedAt: string | undefined): Promise<string[]> => {
     let record = copies.get(voice);
@@ -221,7 +224,7 @@ export async function computeRevisionsForBook(
         const renderedNames = renderedVoices.length > 0 ? renderedVoices : [snapshot.resolvedVoiceName!];
         const earlier =
           currentEngine === 'qwen' && renderedNames.some((v) => v !== currentName)
-            ? await earlierNamesOf(currentName, seg.synthesizedAt)
+            ? await earlierNamesOf(currentName, snapshot.renderedAt ?? seg.synthesizedAt)
             : [];
         const staleVoice = renderedNames.find((v) => v !== currentName && !earlier.includes(v));
         pushHardDrift(

@@ -175,6 +175,7 @@ function render() {
     voiceEngine: 'qwen',
     modelKey: QWEN_KEY,
     resolvedVoiceName: voice,
+    renderedAt: '2025-06-01T00:00:00Z',
   });
   slugs.forEach((slug, i) => {
     writeFileSync(join(bookDir(TITLE), 'audio', `${slug}.mp3`), 'mp3');
@@ -195,6 +196,43 @@ function render() {
       }),
     );
   });
+}
+
+/** Gives the rendered chapters audio a real volume change can rewrite. */
+async function renderAudio(): Promise<void> {
+  const rate = 24_000;
+  const pcm = Buffer.alloc(rate * 2 * 2);
+  for (let i = 0; i < pcm.length / 2; i += 1) {
+    pcm.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * 180 * i) / rate)), i * 2);
+  }
+  const { encodePcmToAudio } = await import('../tts/mp3.js');
+  const mp3 = await encodePcmToAudio(pcm, rate, { format: 'mp3', quality: 2 });
+  for (const slug of ['01-one', '02-two']) {
+    const path = join(bookDir(TITLE), 'audio', slug);
+    writeFileSync(`${path}.mp3`, mp3);
+    const file = JSON.parse(readFileSync(`${path}.segments.json`, 'utf8'));
+    writeFileSync(
+      `${path}.segments.json`,
+      JSON.stringify({
+        ...file,
+        bookId: originalId,
+        durationSec: 2,
+        sampleRate: rate,
+        modelKey: QWEN_KEY,
+        segments: [
+          { characterId: 'designed', voiceName: 'qwen-u_uuid' },
+          { characterId: 'second', voiceName: 'qwen-u_two' },
+        ].map((segment, i) => ({
+          ...segment,
+          groupIndex: i,
+          resolvedCharacterId: segment.characterId,
+          sentenceIds: [i + 1],
+          startSec: i,
+          endSec: i + 1,
+        })),
+      }),
+    );
+  }
 }
 
 /** The characters the book reports as changed since a chapter was rendered. */
@@ -270,6 +308,7 @@ beforeAll(async () => {
   app.use('/api/books', routes.portableExportRouter);
   app.use('/api/import', routes.portableImportRouter);
   app.use('/api/books', (await import('./revisions.js')).revisionsRouter);
+  app.use('/api/books', (await import('./chapter-splice.js')).chapterSpliceRouter);
 }, 120_000);
 
 beforeEach(() => {
@@ -353,6 +392,31 @@ describe('a portable bundle imported beside its original (#6396)', () => {
     expect(await driftedIn(copyId)).toEqual(['designed', 'designed']);
     expect(await driftedIn(originalId)).toEqual([]);
   });
+
+  it('reports no changed voice in the copy after one character is made louder there', async () => {
+    seed();
+    render();
+    await renderAudio();
+    const res = await importBundle(await exportBundle());
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const copyId = res.body.bookId as string;
+    const segmentsPath = join(bookDir(COPY), 'audio', '02-two.segments.json');
+
+    const splice = await request(app)
+      .post(`/api/books/${copyId}/chapters/2/splice`)
+      .send({ mode: 'remix', characterId: 'designed', gainDb: 3 });
+    expect(splice.status, splice.text).toBe(200);
+    const written = JSON.parse(readFileSync(segmentsPath, 'utf8'));
+    /* A partial write: the chapter's time moves, no character's full render does. */
+    expect(written.synthesizedAt, splice.text).not.toBe('2025-06-01T00:00:00Z');
+    expect(written.characterSnapshots.designed.renderedAt).toBe('2025-06-01T00:00:00Z');
+    expect(await driftedIn(copyId)).toEqual([]);
+
+    /* A full render after the copy that still used the original's voice is reported. */
+    written.characterSnapshots.second.renderedAt = '2999-01-01T00:00:00Z';
+    writeFileSync(segmentsPath, JSON.stringify(written));
+    expect(await driftedIn(copyId)).toEqual(['second']);
+  }, 60_000);
 
   it('places the cast byte for byte when the original is not in the library', async () => {
     const odd = `\uFEFF${CAST}\n`;
