@@ -398,7 +398,9 @@ async function main(): Promise<void> {
   /* #6599 — copy the analysis cache of an older install into the library.
      AWAITED, and first: before anything reads the cache, and before the upgrade
      coordinator below prunes the old releases it is copied from. Never throws. */
-  await pickUpAnalysisCache(repoRoot);
+  await pickUpAnalysisCache(repoRoot, {
+    readLastRunVersion: async () => (await readUserSettings()).lastSeenAppVersion,
+  });
 
   /* #3711 — drop portable-bundle staging left behind by a crashed import. AWAITED,
      and before either listenWithAutoRebind() call below, so it finishes before the
