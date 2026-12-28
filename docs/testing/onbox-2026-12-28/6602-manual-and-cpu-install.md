@@ -1,0 +1,24 @@
+# A manual install and a CPU install of v1.19.0, 2026-12-28
+
+Plan [313](../../features/313-cuda-13.md), "Manual acceptance walkthrough", steps 8 and 10 ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319)). Run by Claude (Opus 5.6) on Windows 11 with an RTX 4070 Laptop (8 GB). A v1.19.0 zip built from `main` before the tag, unpacked in an empty folder, with a throwaway library.
+
+## Step 10: the commands from INSTALL.md
+
+**With the steps as they were** (`python -m venv`, `pip install -r requirements/manual.txt`): everything installed, `pip check` was clean, and Kokoro, an older Qwen voice and a new Qwen design spoke. But Kokoro ran on the CPU, and the app did not say so ([#6602](https://github.com/dudarenok-maker/Castwright/issues/6602)). Those steps install no `onnxruntime-gpu` and write no `.venv-stamp.json`, so the server chose the CPU. Adding the GPU package by hand did not change that.
+
+**With the setup script** (`node server\tts-sidecar\scripts\bootstrap-venv.mjs`, now in INSTALL.md): 11 minutes, profile `nvidia`, `pip check` clean. **Passed:** Kokoro on the card, `cuda_verified: true`. Qwen was not run again on this runtime.
+
+| Second of two lines, about 6 s of audio | Kokoro ran on | Time |
+|---|---|---|
+| Old steps | CPU | 2.1 s |
+| Old steps, plus `install-ort.mjs` by hand | CPU | 2.7 s |
+| Setup script | the card | 0.7 s |
+
+## Step 8: a fresh install with `ACCELERATOR=cpu`
+
+`$env:ACCELERATOR = 'cpu'`, then `node server\tts-sidecar\scripts\bootstrap-venv.mjs py -3.12`: 6.5 minutes, profile `cpu`, no NVIDIA packages, `pip check` clean. The app was then started without the variable.
+
+- **Kokoro: passed.** On the CPU, 5.2 s for 5.8 s of audio.
+- **Coqui: failed.** It installed through the app, but a line was refused with a 503 (`noCapacity`): the capacity check has no CPU case for Coqui ([#6605](https://github.com/dudarenok-maker/Castwright/issues/6605)). With `SEG_CAPACITY_ADMISSION=0` it spoke on the CPU: 58 s for 7 s of audio, about 18 s of it loading.
+
+A Whisper transcription of one line each from Kokoro on the card, Kokoro on the CPU and Coqui on the CPU gave the right words, except "lamplighter" in two of them.

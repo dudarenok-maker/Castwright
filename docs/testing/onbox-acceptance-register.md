@@ -754,10 +754,9 @@ CI builds the runtime but renders nothing with it.
 
 **Owed:**
 
-- **A CPU install.** With `ACCELERATOR=cpu`, a fresh install renders with Kokoro, and with Coqui after its opt-in install.
-- **The manual commands.** Run the commands from `INSTALL.md` in an empty folder.
+- **Coqui on a CPU install.** With `ACCELERATOR=cpu`, Coqui renders after its opt-in install. Waits for [#6605](https://github.com/dudarenok-maker/Castwright/issues/6605): today it is always refused there.
 
-**Proven so far:** On 2026-12-28 the NVIDIA container ran Kokoro, Qwen and Whisper on the card, and the manual Linux run with ACCELERATOR=nvidia was green ([evidence](onbox-2026-12-28/6319-cuda13.md)).
+**Proven so far:** On 2026-12-28 the NVIDIA container ran Kokoro, Qwen and Whisper on the card, and the manual Linux run with ACCELERATOR=nvidia was green ([evidence](onbox-2026-12-28/6319-cuda13.md)). The same day a fresh `ACCELERATOR=cpu` install rendered with Kokoro, and the setup script that `INSTALL.md` now uses put Kokoro on the card in an empty folder ([evidence](onbox-2026-12-28/6602-manual-and-cpu-install.md)).
 
 **Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
 
