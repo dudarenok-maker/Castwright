@@ -106,6 +106,14 @@ const CONTAINER_REFUSAL = {
   code: 'container',
 };
 
+/* #6595 -- outside a releases/ layout, launch.mjs would switch to shared folders
+   the install never had, so the restarted app would open an empty library. */
+const PLAIN_FOLDER_REFUSAL = {
+  error:
+    "This copy of Castwright can't update itself. With Pinokio, press Update there. Otherwise, install the new version in a new folder and keep your library.",
+  code: 'plain-folder',
+};
+
 upgradeRouter.get('/state', (req: Request, res: Response) => {
   const p = paths();
   const busy = anyJobInFlight();
@@ -127,6 +135,7 @@ upgradeRouter.get('/state', (req: Request, res: Response) => {
 
 upgradeRouter.post('/stage', (req: Request, res: Response) => {
   if (isContainer()) return res.status(409).json(CONTAINER_REFUSAL);
+  if (!paths().isVersioned) return res.status(409).json(PLAIN_FOLDER_REFUSAL);
   const busy = anyJobInFlight();
   if (busy.busy) {
     return res.status(409).json({ error: 'A generation or analysis job is in flight.', ...busy });
@@ -188,6 +197,7 @@ upgradeRouter.post('/abort', (_req: Request, res: Response) => {
 upgradeRouter.post('/apply', async (_req: Request, res: Response) => {
   if (isContainer()) return res.status(409).json(CONTAINER_REFUSAL);
   const p = paths();
+  if (!p.isVersioned) return res.status(409).json(PLAIN_FOLDER_REFUSAL);
   const busy = anyJobInFlight();
   if (busy.busy) {
     return res.status(409).json({ error: 'A generation or analysis job is in flight.', ...busy });

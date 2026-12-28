@@ -16175,6 +16175,11 @@ export interface operations {
                     "application/json": {
                         repairEpoch?: string | null;
                         /**
+                         * @description True when the server is not in a versioned install, where
+                         *     the in-app updater is off.
+                         */
+                        plainFolder?: boolean;
+                        /**
                          * @description Why Kokoro has no GPU support, as `RuntimeStatus.kokoroCpuReason`.
                          * @enum {string|null}
                          */

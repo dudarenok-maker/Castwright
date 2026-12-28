@@ -8305,6 +8305,7 @@ export function buildMockAppInfo(releaseNotes: string): AppInfo {
     releaseNotes,
     /* e2e-only: see mockGetSetupReadiness's container hatch. */
     container: globalThis.sessionStorage?.getItem('mock-container') === 'true',
+    plainFolder: false,
     hardware: { platform: 'win32', arch: 'x64', appleSilicon: false, label: 'Windows (x64)' },
     devices: { kokoro: 'cuda', coqui: 'cuda', qwen: 'cuda' },
     devicesState: 'ready',

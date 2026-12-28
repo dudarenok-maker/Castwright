@@ -64,6 +64,12 @@ vi.mock('../tts/venv-bootstrap.js', () => ({
   getRunningVenvBootstrapJob: () => getRunningVenvBootstrapJob(),
 }));
 
+/* Path resolution has its own test (upgrade/paths.test.ts). */
+const isVersioned = vi.fn(() => true);
+vi.mock('../upgrade/paths.js', () => ({
+  resolveUpgradePaths: () => ({ isVersioned: isVersioned() }),
+}));
+
 let app: Express;
 
 beforeEach(async () => {
@@ -213,6 +219,15 @@ describe('GET /api/info', () => {
     vi.stubEnv('CASTWRIGHT_CONTAINER', value);
     const res = await request(app).get('/api/info');
     expect(res.body.container).toBe(expected);
+  });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])('reports plainFolder for a versioned install = %s (#6595)', async (versioned, expected) => {
+    isVersioned.mockReturnValueOnce(versioned);
+    const res = await request(app).get('/api/info');
+    expect(res.body.plainFolder).toBe(expected);
   });
 
   it('reports host hardware for the device panel (fs-43)', async () => {

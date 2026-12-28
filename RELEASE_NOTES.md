@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **Castwright no longer offers to update itself where that can't work.** If you installed it in one plain folder, or through Pinokio, the Application updates card now says what to do instead: press **Update** in Pinokio, or install the new version in a new folder and keep your library. (#6595)
 - **The Assign button on a My voices card now works.** Pick a book, then a character, and Castwright asks before it replaces a voice or switches that character to Qwen. In a series, you choose whether every book gets the voice or only this one. Emotion variants are not offered for a voice from My voices. Chapters you have already made keep the old voice until you generate them again. (#4948)
 - **A voice you keep different in one book of a series now stays that way.** Designing or saving a voice in another book no longer undoes it. Saving a character who uses one of your voices also no longer sends them back to their old voice. (#4948)
 - **When an answer gives all the dialogue in a passage to the narrator, Castwright now asks one more time.** It takes the new answer only if it finds more of your cast in at least as many spoken lines, and is as close to the passage in length. This works for books with quoted speech too, including English, German, Japanese and Chinese. (#6494)
