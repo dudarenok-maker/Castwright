@@ -1329,7 +1329,7 @@ export const KNOBS: ConfigKnob[] = [
     env: 'STRUCTURE_ENGINE',
     group: 'analyzer-structure',
     label: 'Structure engine',
-    help: 'Deterministic dialogue-structure pass that corrects tag-proven attributions and derives honest confidence. Off = pre-engine behaviour.',
+    help: 'Deterministic dialogue-structure pass that checks attributions against speech tags and derives honest confidence. Off = pre-engine behaviour.',
     type: 'boolean',
     default: true,
     apply: 'live', risk: 'medium',
