@@ -6462,7 +6462,9 @@ class PlacementController:
                     )
             if held is None:
                 card = self.kept_tier_card(engine, model, cfg)
-                if card is not None and any(key == card for key, _, _ in fresh):
+                # Not over another op's live booking: that shortfall clears when
+                # it releases, so the refusal (and Node's retry) stands.
+                if card is not None and not self.ledger.reserved_mb(card) and any(key == card for key, _, _ in fresh):
                     held = self.ledger.hold(card, peak, engine)
                     log.warning(
                         "admission (%s): loading model=%s over the soft recycle threshold on %s: "
