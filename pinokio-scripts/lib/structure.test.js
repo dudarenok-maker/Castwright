@@ -125,12 +125,9 @@ test('install and update fetch the cover fonts after the build, best-effort (#40
     const fonts = steps.findIndex(
       (p) => p.message === 'node dist/cover/font-install-cli.js --best-effort',
     );
-    // install.js has two build steps (the helper one and its fallback, #6548).
-    const builds =
-      name === 'install'
-        ? ['node pinokio-scripts/lib/run-step.js build --retry-action Install', 'npm run build']
-        : ['npm run build'];
-    for (const message of builds) {
+    // Both scripts have two build steps: the helper one and its fallback (#6548).
+    const suffix = name === 'install' ? ' --retry-action Install' : '';
+    for (const message of [`node pinokio-scripts/lib/run-step.js build${suffix}`, 'npm run build']) {
       const build = steps.findIndex((p) => p.message === message);
       assert.ok(build >= 0 && fonts > build, `${name}.js: the font step must follow "${message}"`);
     }
@@ -197,49 +194,59 @@ test('install.js falls back to bare npm ci, under the negated condition, next to
   );
 });
 
-// #6548 — Pinokio reads no exit code, so Install runs these steps through run-step.js,
-// which prints the line that stops it. Same fallback rule as npm ci above.
+// #6548 — Pinokio reads no exit code, so Install and Update run these steps through
+// run-step.js, which prints the line that stops them. Same fallback rule as npm ci above.
 const STEP_HELPER_EXISTS =
   "exists('lib/run-step.js') || exists('pinokio-scripts/lib/run-step.js')";
-const STEP_PAIRS = [
-  ['build', 'npm run build'],
-  ['venv', 'node server/tts-sidecar/scripts/bootstrap-venv.mjs python'],
-  ['lan-certs', 'node scripts/setup-lan-certs.mjs --best-effort'],
-].map(([name, fallback]) => [
-  name,
-  `node pinokio-scripts/lib/run-step.js ${name} --retry-action Install`,
-  fallback,
-]);
+const BUILD_STEP = ['build', 'npm run build'];
+const VENV_STEP = ['venv', 'node server/tts-sidecar/scripts/bootstrap-venv.mjs python'];
+const LAN_CERTS_STEP = ['lan-certs', 'node scripts/setup-lan-certs.mjs --best-effort'];
+const stepPairs = (steps, suffix) =>
+  steps.map(([name, fallback]) => [
+    name,
+    `node pinokio-scripts/lib/run-step.js ${name}${suffix}`,
+    fallback,
+  ]);
+// Update has no certificate step, and the helper's default button is already Update.
+const STEP_PAIRS = {
+  install: stepPairs([BUILD_STEP, VENV_STEP, LAN_CERTS_STEP], ' --retry-action Install'),
+  update: stepPairs([BUILD_STEP, VENV_STEP], ''),
+};
 
-test('install.js runs the build, venv and certificate steps through run-step.js, with a bare fallback next to each (#6548)', () => {
-  const steps = scriptSteps('install');
-  for (const [, helper, fallback] of STEP_PAIRS) {
-    const at = steps.findIndex((s) => s.params.message === helper);
-    assert.ok(at >= 0, `install.js: no "${helper}" step`);
-    assert.equal(steps[at].method, 'shell.run');
-    assert.equal(steps[at].when, `{{${STEP_HELPER_EXISTS}}}`);
-    assert.equal(steps[at].params.path, '..');
-    const next = steps[at + 1];
-    assert.equal(next.method, 'shell.run');
-    assert.equal(next.when, `{{!(${STEP_HELPER_EXISTS})}}`, `"${fallback}" fallback condition`);
-    assert.deepEqual(next.params, { ...steps[at].params, message: fallback });
+test('install.js and update.js run their build, venv and certificate steps through run-step.js, with a bare fallback next to each (#6548)', () => {
+  for (const [script, pairs] of Object.entries(STEP_PAIRS)) {
+    const steps = scriptSteps(script);
+    for (const [, helper, fallback] of pairs) {
+      const at = steps.findIndex((s) => s.params.message === helper);
+      assert.ok(at >= 0, `${script}.js: no "${helper}" step`);
+      assert.equal(steps[at].method, 'shell.run');
+      assert.equal(steps[at].when, `{{${STEP_HELPER_EXISTS}}}`);
+      assert.equal(steps[at].params.path, '..');
+      const next = steps[at + 1];
+      assert.ok(next, `${script}.js: no step after "${helper}"`);
+      assert.equal(next.method, 'shell.run');
+      assert.equal(next.when, `{{!(${STEP_HELPER_EXISTS})}}`, `${script}.js: "${fallback}" fallback condition`);
+      assert.deepEqual(next.params, { ...steps[at].params, message: fallback });
+    }
   }
 });
 
-test('install.js has no bare build, venv or certificate step outside the guarded fallbacks (#6548)', () => {
-  const bare = scriptSteps('install')
-    .map((s) => s.params.message)
-    .filter((m) => m && !m.includes('run-step.js'))
-    .filter((m) => /npm run build|bootstrap-venv\.mjs|setup-lan-certs\.mjs/.test(m));
-  assert.deepEqual(
-    bare,
-    STEP_PAIRS.map(([, , fallback]) => fallback),
-  );
+test('install.js and update.js have no bare build, venv or certificate step outside the guarded fallbacks (#6548)', () => {
+  for (const [script, pairs] of Object.entries(STEP_PAIRS)) {
+    const bare = scriptSteps(script)
+      .map((s) => s.params.message)
+      .filter((m) => m && !m.includes('run-step.js'))
+      .filter((m) => /npm run build|bootstrap-venv\.mjs|setup-lan-certs\.mjs/.test(m));
+    assert.deepEqual(
+      bare,
+      pairs.map(([, , fallback]) => fallback),
+      `${script}.js`,
+    );
+  }
 });
-
 test('run-step.js runs the same commands as the install.js fallbacks (#6548)', () => {
   const { STEPS } = require('./run-step.js');
-  for (const [name, , fallback] of STEP_PAIRS) {
+  for (const [name, , fallback] of STEP_PAIRS.install) {
     assert.equal([STEPS[name].command, ...STEPS[name].args].join(' '), fallback, name);
   }
 });
