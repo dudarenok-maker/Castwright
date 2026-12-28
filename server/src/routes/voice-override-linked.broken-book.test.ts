@@ -296,3 +296,59 @@ describe('the other users of the series walk, beside a broken book', () => {
     expect(rows('Book One')).toHaveLength(2);
   });
 });
+
+/* The run-start name heal is what carries a "Don't reuse" mark from one row to another. A voice
+   it lands on must still read as a "Don't reuse" one when the book holding the mark cannot. */
+describe('a "Don\'t reuse" mark the analysis heal carried, then its book breaks (#6601)', () => {
+  const OWN = { voiceUuid: 'u_three', overrideTtsVoices: { qwen: { name: 'qwen-u_three' } } };
+
+  async function heal(title: string) {
+    const { materialisePriorAtRunStart } = await import('../workspace/analysis-cast-io.js');
+    await materialisePriorAtRunStart({
+      bookDir: bookDir(title),
+      bookId: bookId(title),
+      staleLinkKeys: new Set(),
+      runOwnedIds: new Set(),
+      ledger: {},
+    });
+  }
+
+  /* Book Three's marked duplicate folds onto its voiced row, whose voice is a copy's (an
+     unflagged stamp); Book Two follows that row. */
+  async function healed() {
+    const { recordSeparatedVoice, UNNAMED_OWN_STAMP } = await import('../workspace/separated-voices.js');
+    writeBook('Book One');
+    writeBook('Book Three', {}, [wren(OWN), wren({ id: 'wren-2', declinedVoiceFrom: [bookId('Book One')] })]);
+    writeBook('Book Two', {}, [
+      wren({ ...OWN, matchedFrom: { bookId: bookId('Book Three'), characterId: 'wren' } }),
+    ]);
+    await recordSeparatedVoice('u_three', UNNAMED_OWN_STAMP);
+    await heal('Book Three');
+    expect(rows('Book Three')).toHaveLength(1);
+    expect(rows('Book Three')[0].declinedVoiceFrom).toEqual([bookId('Book One')]);
+  }
+
+  it.each([
+    ['cast.json', castFile],
+    ['state.json', stateFile],
+  ] as const)('keeps the follower on its voice with a broken %s', async (_name, file) => {
+    await healed();
+    writeFileSync(file('Book Three'), BROKEN);
+
+    const res = await revoice();
+
+    expect(res.body.unreadableBooks).toEqual(['Book Three']);
+    expect(voiceOf('Book One')).toBe('wren-designed');
+    expect(voiceOf('Book Two')).toBe('qwen-u_three');
+  });
+
+  it('records nothing for an ordinary shared voice', async () => {
+    const { isSeparatedVoice } = await import('../workspace/separated-voices.js');
+    writeBook('Book Three', {}, [wren({ ...OWN, voiceUuid: 'u_plain' }), wren({ id: 'wren-2', declinedVoiceFrom: ['x'] })]);
+
+    await heal('Book Three');
+
+    expect(rows('Book Three')[0].declinedVoiceFrom).toEqual(['x']);
+    expect(await isSeparatedVoice('u_plain')).toBe(false);
+  });
+});

@@ -37,6 +37,7 @@ import { StaleRunEpochError } from '../analyzer/errors.js';
 import { currentRunEpochFence, staleRunWriteDropped } from '../store/analysis-run-epoch.js';
 import { readJson, writeJsonAtomic } from './state-io.js';
 import { writeJsonAtomicOrdered } from './ordered-write.js';
+import { isSeparatedVoice, markDeclineSeparatedVoice } from './separated-voices.js';
 import { withCastLock } from './cast-lock.js';
 import { withBookLock } from './book-lock.js';
 import { applyMergeTombstones, tombstoneKeys } from './merge-tombstones.js';
@@ -298,6 +299,25 @@ function remapSuggestions(list: ReadonlyArray<StoredSuggestion>, idMap: Readonly
   });
 }
 
+/* #6601 -- the name heal can carry a "Don't reuse" mark onto a row whose voice record is a
+   stamp without the decline flag. Flag it, so the voice still reads as a "Don't reuse" one when
+   this book cannot be read. A voice with no record is an ordinary shared one and gets none.
+   Returns the undos, for a failed cast write. */
+async function flagCarriedDeclines(before: Rows, after: Rows): Promise<Array<() => Promise<void>>> {
+  const marks = (row: object | undefined): string[] =>
+    (row as { declinedVoiceFrom?: string[] } | undefined)?.declinedVoiceFrom ?? [];
+  const undo: Array<() => Promise<void>> = [];
+  for (const row of after) {
+    const { voiceUuid } = row as { voiceUuid?: string };
+    const had = marks(before.find((c) => c.id === row.id));
+    if (!voiceUuid || marks(row).every((id) => had.includes(id))) continue;
+    if (!(await isSeparatedVoice(voiceUuid))) continue;
+    const u = await markDeclineSeparatedVoice(voiceUuid);
+    if (u) undo.push(u);
+  }
+  return undo;
+}
+
 /** Run start. Under the cast lock: re-read the prior (cast.json, else the
     carryover) -> prune the stale reuse links named by `staleLinkKeys` -> heal
     identical-name duplicates (re-reading the open suggestions and the dismissals
@@ -335,7 +355,14 @@ export async function materialisePriorAtRunStart(a: {
       healDropped = healed.dropped;
     }
     const changed = snap.source === 'carryover' ? rows.length > 0 : !sameJson(rows, before);
-    if (changed) await writeJsonAtomic(castJsonPath(a.bookDir), { characters: rows });
+    /* Recorded before the mark lands, as a decline does. */
+    const undo = await flagCarriedDeclines(before, rows);
+    try {
+      if (changed) await writeJsonAtomic(castJsonPath(a.bookDir), { characters: rows });
+    } catch (e) {
+      for (const u of undo) await u();
+      throw e;
+    }
     return {
       prior: rows,
       healRetirements,
