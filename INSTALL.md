@@ -688,7 +688,14 @@ Build/sideload instructions for the app live in [`apps/android/README.md`](apps/
 
 ## Updating
 
-Upgrading is one click in the app: open **Account → Application updates**, pick
+First check which kind of install you have:
+
+- **Pinokio:** press **Update** in Pinokio. The rest of this section isn't for you.
+- **Docker:** see [Update](#update) in the Docker section.
+- **An install folder with a `releases` folder in it:** update in the app, as described just below.
+- **One plain folder** (no `releases` folder): this is what the Install steps in this guide make. The app can't update itself there. Follow [Updating a plain folder](#updating-a-plain-folder).
+
+With a `releases` folder, upgrading is one click in the app: open **Account → Application updates**, pick
 the new `castwright-vX.Y.Z.zip`, confirm the version delta, and the app stages,
 validates, swaps, reinstalls dependencies, migrates your book data (with an
 automatic backup first), and restarts itself. No terminal commands.
@@ -698,8 +705,7 @@ lives in its own `releases/vX.Y.Z/` folder, a stable `launch.mjs` at the install
 root always runs the current one, and your data lives in shared siblings outside
 the release folders. An upgrade extracts the new release into a *fresh* folder and
 only flips a pointer once it's ready — the running version is never touched, so a
-failed upgrade just keeps running the previous one. A fresh install already ships
-this machinery, so there is nothing to convert.
+failed upgrade just keeps running the previous one.
 
 ```
 <install>/
@@ -776,4 +782,27 @@ node launch.mjs
 ```
 
 Your `workspace/` and `models/` are untouched. `venv/` is updated in place.
+
+### Updating a plain folder
+
+A plain folder is one where you extracted the zip and ran the Install steps right there. It has no `releases` folder inside. You set up the new version in a new folder and keep your library.
+
+> **Don't delete the old folder until you have done step 8.** Your books may be inside it.
+
+1. **Stop the old Castwright.** Open a terminal in the old folder and run `npm run stop:prod`.
+2. **Extract the new zip into a new folder**, not over the old one. Keep the old folder until the new one works.
+3. **Set up the new folder.** Check the Prerequisites at the top of this page, because a new version can need newer software. Then do steps 1 to 3 of the Install section for your system: [Windows](#install--windows), [macOS](#install--macos) or [Linux](#install--linux). For Kokoro in step 3, use the terminal command (Option B), or install it in the app after step 6. Don't start the app yet.
+4. **Instead of Install step 4, copy your old settings.** Copy `server/.env` from the old folder into the `server` folder of the new one. If the old folder has a `server/handoff` folder, copy that too: it holds analysis progress, and without it a half-analysed book has to be analysed again. On macOS, press Cmd+Shift+. in Finder to see `.env`.
+5. **Tell the new version where your library is.** Open the new `server/.env` in a text editor and find the line that starts with `WORKSPACE_DIR=`.
+   - If it says `../castwright-workspace`, or there is no such line, your library is the `castwright-workspace` folder **inside the old folder**. Write that folder's full path, for example `WORKSPACE_DIR=C:\Castwright\castwright-workspace`. Without this, the new version opens an empty library.
+   - If it is another path that doesn't start with a drive letter or `/`, it is counted from the old folder's `server` folder. Write the full path instead.
+   - If it is already a full path, leave it.
+   - If you chose the library folder in the app's settings, that choice carries over by itself and is used instead of this line.
+6. **Start the new version.** Run `npm run start:prod` in the new folder and check that your books are there. If the library is empty, stop it and check step 5.
+7. **Add the extras again.** If you used Coqui, install it again in **Admin → Model Manager**. Do the same for Qwen if its card says it isn't installed. A paired phone or tablet needs pairing again.
+8. **Before you delete the old folder, move your library out of it.**
+
+   > **You can lose your books here.** If your library is inside the old folder, deleting that folder deletes your books and voices.
+
+   Stop Castwright (`npm run stop:prod` in the new folder). Move the `castwright-workspace` folder somewhere else. Change `WORKSPACE_DIR` to its new full path (or change the setting in the app, if that is where you chose the folder). Start Castwright and check your books. Only then delete the old folder.
 
