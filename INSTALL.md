@@ -717,10 +717,14 @@ install folder) and carry over automatically; copy your old `server/.env` into
 
 ### From 1.16 on Windows with an NVIDIA card
 
+These steps are for an install folder that contains `releases` and `venv`.
+
 Version 1.16's updater can't replace the voice engine's packages on Windows with an NVIDIA card. One command makes it skip a step it doesn't need, and after that you can update in the app as usual. This also works if an update has already failed.
 
-1. Quit Castwright.
-2. Open Windows PowerShell in the install folder (the one with `launch.mjs` in it) and run:
+We tested this from 1.16.0. On 1.15 or older, use the manual steps below instead; we haven't tested those from 1.15 or older.
+
+1. Restart the computer, and don't open Castwright until step 3.
+2. Open Windows PowerShell in the install folder (the one that contains `releases` and `venv`) and run:
 
    ```powershell
    (Get-Content venv\.venv-stamp.json | Out-String | ConvertFrom-Json).reqHash | Set-Content venv\.req-hash
@@ -729,17 +733,21 @@ Version 1.16's updater can't replace the voice engine's packages on Windows with
 3. Start Castwright and update to 1.18.0 with [`castwright-v1.18.0.zip`](https://github.com/dudarenok-maker/Castwright/releases/tag/v1.18.0). If Qwen didn't work before this, it still won't on 1.18.0; the next step repairs it.
 4. Update to the newest version.
 
-We tested this from 1.16.0. On 1.15 or older, use the manual steps below instead; we haven't tested those from 1.15 or older.
+If the update to 1.18.0 still stops, use the manual steps below. This can happen if version 1.15 or older first set up your voice engine.
 
 ### Manual fallback (any version)
 
+These steps are for an install folder that contains `releases` and `venv`.
+
 The in-app flow is just orchestration — you can always swap by hand. Put `castwright-vX.Y.Z.zip` in the install folder and replace `X.Y.Z` below with the new version.
 
-1. Stop Castwright.
+1. Restart the computer, and don't open Castwright until step 5.
 2. Extract the zip into `releases` and name the new folder `releases/vX.Y.Z`.
 3. Install the app's packages in that folder.
 4. From the install folder, update the voice engine's packages. Don't skip this step: the app does not do it by itself when it starts.
 5. Write the new version to `.current-version` and start the app.
+
+Run the lines below one at a time, and stop at the first error. The old version stays current until `.current-version` changes.
 
 Windows (PowerShell), from the install folder:
 
@@ -756,7 +764,7 @@ Set-Content .current-version X.Y.Z
 node launch.mjs
 ```
 
-macOS / Linux, from the install folder:
+macOS / Linux, from the install folder. We haven't tested these commands.
 
 ```bash
 unzip castwright-vX.Y.Z.zip -d releases

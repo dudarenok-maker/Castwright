@@ -73,7 +73,7 @@ Nobody listened to the clips. The test run transcribed the clips of both v1.18.0
 
 - Linux.
 - v1.15 or older.
-- A machine with no NVIDIA card.
+- A machine with no NVIDIA card. Updating v1.16.0 there is owed in the on-box register, row A157.
 - The container with a Coqui install (plan 315, "Manual acceptance", step 5). Owed in the on-box register, row A156.
 - The `INSTALL.md` commands for macOS and Linux.
 - The `INSTALL.md` by-hand commands on a broken install.

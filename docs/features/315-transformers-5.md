@@ -6,7 +6,7 @@ owner: null
 
 # Transformers 5 for the voice engine (#1228)
 
-> Status: active (implemented on the branch; manual acceptance 1 to 4 run on 2026-12-28; step 5 (register row A156) and other on-box checks owed)
+> Status: active (implemented on the branch; manual acceptance 1 to 4 run on 2026-12-28 except step 3 without an NVIDIA card (register row A157); step 5 (register row A156) and other on-box checks owed)
 > Key files: `server/tts-sidecar/requirements/{base,speaker-qa,nvidia-cuda,amd-rocm}.txt`, `docker/constraints.txt`, `server/tts-sidecar/scripts/install-qwen3.mjs`, `server/tts-sidecar/scripts/qwen-dist-cleanup.mjs` (new), `server/tts-sidecar/coqui_compat.py` (new), `server/tts-sidecar/scripts/install-coqui.mjs`, `server/src/index.ts`, `server/tts-sidecar/main.py`
 > URL surface: none
 > OpenAPI ops: none
@@ -195,7 +195,7 @@ Run on 2026-12-26 on the RTX 4070 Laptop (8 GB), torch 2.11.0+cu128 in both runt
 
 ## Manual acceptance
 
-**1 to 4 run before the v1.19.0 tag, and a failure holds the tag.** Users update with their old release's updater, so nothing can be fixed for them afterwards. Build a release-candidate zip from `main` and stage it into a real installed release. Keep the pip output, and `pip list` before and after the first start, in the register row. They were run on 2026-12-28 and are recorded in the [evidence](../testing/onbox-2026-12-28/6590-updates-from-v116-and-v118.md), not in a register row.
+**1 to 4 run before the v1.19.0 tag, and a failure holds the tag.** Users update with their old release's updater, so nothing can be fixed for them afterwards. Build a release-candidate zip from `main` and stage it into a real installed release. Keep the pip output, and `pip list` before and after the first start, in the register row. They were run on 2026-12-28 on the NVIDIA card and are recorded in the [evidence](../testing/onbox-2026-12-28/6590-updates-from-v116-and-v118.md). Step 3 on a Windows computer with no NVIDIA card was not run: it is owed in the on-box register, row A157.
 
 1. From v1.18.0 with Coqui installed: the update finishes, the log has no import error, and `pip list` shows `qwen-tts-hf` but not `qwen-tts` after the first start.
 2. In that install, in one session: a chapter on Qwen with voices designed on v1.18, a line on Coqui, then a new Qwen voice. Restart and do Coqui first, then Qwen.

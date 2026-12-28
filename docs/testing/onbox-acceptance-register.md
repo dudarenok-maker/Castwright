@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 39 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 40 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 14 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**63 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**64 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A157 -->
+<!-- next-id: A158 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -791,6 +791,21 @@ Coqui is an optional install, and nobody has installed it in the NVIDIA containe
 **Setup:** The GPU box with Docker Desktop, the NVIDIA container with `--gpus all`, throwaway volumes.
 
 **Criteria:** Plan 315, "Manual acceptance" 5; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
+
+### A157 · Updating v1.16.0 to 1.19.0 on a Windows computer with no NVIDIA card ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **the GPU box with ACCELERATOR=cpu, a real installed v1.16.0**
+
+Plan 315 makes this part of the checks that must pass before the v1.19.0 tag. The 2026-12-28 update tests ran with the NVIDIA card only.
+
+**Owed:**
+
+- **The update straight to 1.19.0 with the voice engine on.** Record `pip list` before and after, and whether Kokoro still speaks.
+- **If it fails.** The old version stays current, and the update works with the voice engine stopped. Record the same two things after each try.
+
+**Proven so far:** Nothing without an NVIDIA card. The updates from v1.16.0 on the NVIDIA card are in the [evidence](onbox-2026-12-28/6590-updates-from-v116-and-v118.md).
+
+**Setup:** The GPU box with `ACCELERATOR=cpu`, a real installed v1.16.0 with its own runtime and workspace, and a release-candidate zip from `main`.
+
+**Criteria:** Plan 315, "Manual acceptance" 3; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
 
 ## Group B — local Ollama analyzer only
 
