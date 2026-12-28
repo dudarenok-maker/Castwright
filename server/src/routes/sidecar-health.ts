@@ -672,6 +672,8 @@ sidecarHealthRouter.post('/load', async (req: Request, res: Response) => {
       {
         engine,
         signal: controller.signal,
+        qwenTier:
+          engine !== 'qwen' ? undefined : (req.body as { model?: unknown } | undefined)?.model === '1.7b' ? '1.7b' : '0.6b',
         onOutsidePhase: (state) => {
           if (state === 'start') {
             spentMs += Date.now() - sliceStart;

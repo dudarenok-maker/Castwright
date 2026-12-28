@@ -445,6 +445,7 @@ export class SidecarTtsProvider implements TtsProvider {
       pollMs: this.capacityPollMs,
       maxAttempts: this.maxCapacityAttempts,
       isRenderSynth: renderSynth === true,
+      qwenTier: this.engine !== 'qwen' ? undefined : modelKey === 'qwen3-tts-1.7b' ? '1.7b' : '0.6b',
       evictIdleTts: (deviceKey, quiet) => evictIdleQwenBase({ modelKey, deviceKey, signal, quiet }),
       freeKokoroForRender:
         renderSynth === true ? () => freeKokoroForRenderSynth({ modelKey, isRenderSynth: true, signal }) : undefined,

@@ -948,6 +948,23 @@ describe('withCapacityRetry — design-resident extended wait (#2678 Task 3)', (
     );
   });
 
+  it('#6417: a refused Qwen op names the other resident tier, only on the denied card', async () => {
+    setProbeSidecarHealthProvider(async () => ({ qwenLoaded: true, qwenBase17Loaded: true, qwenDeviceKey: 'cuda:0' }));
+    const give = (deviceKey: string) =>
+      withCapacityRetry(vi.fn(async () => noCapacityResponse(6_144, deviceKey)), {
+        engine: 'qwen',
+        qwenTier: '1.7b',
+        capacityProbe: { read: async () => fakeDevices(deviceKey, 100) },
+        analyzerEvictWouldHelp: async () => false,
+        pollMs: 0,
+        maxAttempts: 2,
+      });
+    await expect(give('cuda:0')).rejects.toThrow(/standard Qwen voice model is loaded — .*press Stop on "Qwen"/);
+    await expect(give('cuda:1')).rejects.toThrow(
+      'Not enough GPU memory for qwen (6144MB) — free VRAM or attach a second GPU.',
+    );
+  });
+
   it("#4533: a mint / design that itself gives up is not told to wait for itself, and a base on another card is not named", async () => {
     setProbeSidecarHealthProvider(async () => ({ qwenLoaded: true, qwenBase17Loaded: true, qwenDeviceKey: 'cuda:0' }));
     const give = (

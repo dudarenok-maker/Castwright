@@ -373,9 +373,13 @@ export interface CapacityRetryOpts {
       calls here), so the give-up error subtracts it rather than telling the op to
       wait for itself. */
   purpose?: 'design' | 'mint';
+  /** #6417 — the tier of a Qwen synth, `/load` or clone, so the give-up
+      message can name the other resident tier. Unset for a design or mint. */
+  qwenTier?: '0.6b' | '1.7b';
   /** #4066 — true when the blocked op is a chapter render's own synth call
       (`SidecarTtsProvider`). The render is then the one asking for capacity,
-      so the give-up message never names it as what holds the model. */
+      so the give-up message never names it as what holds the model
+      (#6417: except the other Qwen tier, see `qwenTier`). */
   isRenderSynth?: boolean;
   /** Injected "is a VoiceDesign currently resident/in-flight on the SAME
       device this admission was denied on" check — defaults to
@@ -416,6 +420,8 @@ interface BlockerMessageContext {
   inFlightDesignMint: () => { design: number; mint: number };
   /** #4533 — the caller's own purpose, subtracted from the counts above. */
   purpose?: 'design' | 'mint';
+  /** #6417 — the refused Qwen op's tier. */
+  qwenTier?: '0.6b' | '1.7b';
 }
 
 /* #4066 — the effective "Preload Kokoro at startup" setting, so a resident
@@ -462,6 +468,7 @@ async function defaultDescribeBlockers(
       repairCount: ctx.inFlightRepairCount(),
       blockedOpIsRender: ctx.isRenderSynth,
       blockedEngine: ctx.engine,
+      blockedQwenTier: sameDevice ? ctx.qwenTier : undefined,
       qwenLoaded: health.qwenLoaded,
       qwenBase17Loaded: health.qwenBase17Loaded,
       // Qualified by deviceKey (#2678 review finding F1), same as
@@ -560,6 +567,7 @@ export async function withCapacityRetry(
     engine: opts.engine,
     inFlightDesignMint: opts.inFlightDesignMint ?? inFlightDesignMintCounts,
     purpose: opts.purpose,
+    qwenTier: opts.qwenTier,
   };
   const describeBlockers =
     opts.describeBlockers ?? ((deviceKey: string) => defaultDescribeBlockers(deviceKey, undefined, messageCtx));
