@@ -182,10 +182,10 @@ export function createPortableImportRouter(maxUploadBytes: number = MAX_BUNDLE_B
        answer never finds it. */
     let uploadDir: string | undefined;
     const removeUpload = async (): Promise<void> => {
-      const dir = uploadDir;
-      if (!dir) return;
+      const stagingDir = uploadDir;
+      if (!stagingDir) return;
       uploadDir = undefined;
-      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch((err) =>
+      await rm(stagingDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch((err) =>
         console.warn('[portable-import] could not remove the upload', err),
       );
     };
