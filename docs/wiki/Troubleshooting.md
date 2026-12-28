@@ -52,9 +52,16 @@ After editing `server/.env`, click **Try again** in the app — it resumes from 
 
 ### "No matching distribution found for torch==2.14.1+cu132"
 
-**When updating from v1.16 or older:** an NVIDIA machine cannot go straight to 1.19.0. The update stops before it changes a voice engine package, and your old version keeps running. Update to v1.18.0 first, using the `castwright-v1.18.0.zip` file from its [GitHub release](https://github.com/dudarenok-maker/Castwright/releases/tag/v1.18.0), then update to 1.19.0.
+**When updating from v1.16 or older:** an NVIDIA machine cannot go straight to 1.19.0. The update stops before it changes a voice engine package, and your old version keeps running. Pinokio users don't need these steps: just press **Update**.
+
+- **On Windows:** follow [From 1.16 on Windows with an NVIDIA card](Installing-Castwright#from-116-on-windows-with-an-nvidia-card) on the install page.
+- **On Linux:** update to v1.18.0 first, using the `castwright-v1.18.0.zip` file from its [GitHub release](https://github.com/dudarenok-maker/Castwright/releases/tag/v1.18.0), then update to 1.19.0.
 
 **After `pip install -r requirements.txt` by hand:** use `pip install -r requirements/manual.txt` instead. It adds PyTorch's `cu132` index.
+
+### Updating from v1.16 on Windows: "nvidia-cuda.txt exited 1" or "onnxruntime-gpu>=1.26,<1.27 exited 1"
+
+The app shows `nvidia-cuda.txt exited 1` when the voice engine was on. The server log then has `[WinError 5] Access is denied`, naming `onnxruntime_providers_shared.dll`. Version 1.16's updater can't replace the voice engine's packages on Windows with an NVIDIA card. Follow [From 1.16 on Windows with an NVIDIA card](Installing-Castwright#from-116-on-windows-with-an-nvidia-card) on the install page. It works after a failed update too. Pinokio users don't need this: just press **Update**.
 
 ### Going back to v1.18 by hand
 
