@@ -233,14 +233,20 @@ every heavy GPU op:
   explicit `ASR_DEVICE=cuda` opt-in), rather than silently demoting to CPU.
 - **Load admission against the soft recycle threshold (#6417):**
   - `/synthesize-batch` admits only when it would load a model (`_will_load_model`);
-    a warm batch takes no reservation.
+    a warm batch takes no reservation. It never answers `noCapacity` and does not
+    read `X-Capacity-Foreign`: a load that does not fit goes ahead with a warning.
   - A load adds two steps to the ladder (`_add_load_steps`): an idle Kokoro
     (`kokoro`), then an idle Qwen 0.6B Base (`qwen.base`), on the target card,
     immediately before `coqui` (last if there is no Coqui step). The 0.6B step is
-    offered only to another engine's load or a plain 1.7B synth.
+    offered only to another engine's load.
+  - The two Qwen tiers never evict each other (owner, 2026-12-28): a 0.6B load
+    also drops the `qwen.base17` step, freeing the 0.6B keeps a resident 1.7B's
+    `__1.7b` prompts, and a synth, `/load` or clone load that does not fit beside
+    the other tier is admitted with a warning (`_kept_qwen_tier_card`).
   - A load still over the soft threshold after the ladder is admitted with a
-    warning. Only a load that does not fit the usual (raw) rule is `noCapacity`,
-    as before (comment 8130654735). A Kokoro load is CPU-capable, so it runs no
+    warning. Apart from the two cases above (the batch route and the kept Qwen
+    tier), a load that does not fit the usual (raw) rule is `noCapacity`, as
+    before (comment 8130654735). A Kokoro load is CPU-capable, so it runs no
     ladder, and falls to CPU instead of `noCapacity`.
   - The `coqui` step keeps its 30 s idle TTL and admission does not wait it out:
     a load within 30 s of Coqui's last use is admitted beside Coqui.

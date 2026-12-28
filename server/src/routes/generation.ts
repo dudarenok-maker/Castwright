@@ -2257,8 +2257,8 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
          "wait until ready" on top). Honours the run abort. */
       await ensureReadyOrPause(engine, chapterSignal);
       /* #4995 — a CHECK-ONLY outside-usage probe for the Qwen tier this render uses, because
-         /synthesize-batch has no admission and the gate above never loads. It loads and evicts
-         nothing of the sidecar's: the model still loads lazily as before. Never fails or
+         /synthesize-batch's admission never asks that question and the gate above never loads.
+         It loads and evicts nothing of the sidecar's: the model still loads lazily as before. Never fails or
          changes the render (it logs and carries on); only a Pause/cancel propagates. */
       if (qwenInUse && !qwenUnavailable) {
         const preflightModel = qwenPreflightModel(usedQwenTiers, resolveForEngine('qwen').modelKey);
