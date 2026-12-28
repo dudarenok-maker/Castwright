@@ -389,7 +389,6 @@ export interface VoiceGroup {
   members: LinkFollower[];
   /** A key some follower was already moved to, when a move stopped half way. */
   movedTo?: string;
-  hasVariants: boolean;
 }
 
 export interface VoiceGroups {
@@ -483,7 +482,6 @@ export async function planVoiceGroups(
       key,
       members: [{ dir: book.dir, bookId: book.bookId!, characterId: row.id }, ...followers],
       movedTo: moved && keyOf(moved),
-      hasVariants: [row, ...rows].some((c) => !!c.overrideTtsVoices?.qwen?.variants),
     };
   };
   const has = (g: VoiceGroup, dir: string, id: string): boolean =>

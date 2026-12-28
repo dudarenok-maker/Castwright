@@ -28,6 +28,7 @@
 import { readFile } from 'node:fs/promises';
 import { nanoid } from 'nanoid';
 import { qwenVoicePtPath, qwenVoiceSidecarPath } from './paths.js';
+import { EMOTIONS } from '../handoff/schemas.js';
 import { readJson, writeJsonAtomic } from './state-io.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 
@@ -127,15 +128,20 @@ export async function readCopyRecord(key: string): Promise<{ from: string[]; gro
   return { from, ...(open ? { groupRoot: root as string } : {}) };
 }
 
-/* Does `source` still hold the voice `key` was copied from? Its `rev` must be the copy's. A
-   voice designed once has none, and then the base files' bytes decide. A source that cannot
-   be read, or has no base file, answers no: the row on the copy keeps a voice of its own. */
+/* Does `source` still hold everything on `key`, the copy made from it? Its `rev` must be the
+   copy's, and its base file and every mood file the same bytes, so finishing a move onto the
+   copy can never destroy the last one of a voice. Equal `rev`s are not enough: a base can land
+   without its json, and a mood changes no `rev`. A file that cannot be read, a source with no
+   base file, or a mood only one side has answers no: the row on the copy keeps a voice of its
+   own. */
 async function stillSameVoice(source: string | undefined, key: string, rev: unknown): Promise<boolean> {
   if (!source) return false;
   try {
     const json = await readJson<Record<string, unknown>>(qwenVoiceSidecarPath(source));
     if (json?.rev !== rev) return false;
-    if (rev !== undefined) return true;
+    const mood = (k: string, e: string) =>
+      readFile(qwenVoicePtPath(`${k}__${e}`)).catch((x) => (x?.code === 'ENOENT' ? Buffer.alloc(0) : Promise.reject(x)));
+    for (const e of EMOTIONS) if (!(await mood(source, e)).equals(await mood(key, e))) return false;
     const [was, copy] = await Promise.all([readFile(qwenVoicePtPath(source)), readFile(qwenVoicePtPath(key))]);
     return was.equals(copy);
   } catch {
