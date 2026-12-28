@@ -7,6 +7,7 @@
 - **In Chinese books, spoken lines now stay with the person who says them.** A line could go to whoever spoke next. Analyse a book again to get this. (#6491)
 - **Kokoro no longer stops the voice engine when Castwright is in a folder with a long path, and it now works when your Windows user name or folder has accents or other special letters.** (#6394)
 - **A short book's Manuscript page no longer opens empty.** (#6398)
+- **In Pinokio, an Install or Reset that stopped before it finished now shows Install again, not a Start that cannot work.** (#6538)
 - **The Manuscript page now opens on the first chapter that isn't excluded, not on chapter 3.** (#6488)
 - **Spanish and French lines with a tag in the middle are handled better.** In lines like "said Ana" between two halves of what she says, the narrator now gets the tag more reliably, and Spanish words that follow a question's tag stay with the speaker. Your cast list no longer gains a second, broken entry with a dash stuck to a name. Analyse a book again to get this. (#6493)
 - **Amber notes are readable again in dark mode.** Several warning boxes, on screens such as Cast and Generate, showed light text on a pale cream background. They now have a dark background. Faded amber text on other notes and install panels is brighter, and amber buttons stay readable when you point at them. The previous and next issue buttons on the player bar now show up in dark mode too. (#6443)
