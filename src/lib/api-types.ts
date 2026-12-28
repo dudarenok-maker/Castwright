@@ -14228,6 +14228,10 @@ export interface operations {
              *     files that cannot be moved into place. A fixed, path-free sentence;
              *     nothing was replaced. Close any program using the book's folder,
              *     check free disk space and the folder's permissions, and retry.
+             *     Also `{ error: import_retry, message }` (#6396) when the bundle is
+             *     imported as a copy of a book in the library and one of the voices it
+             *     needs a copy of is being saved, or the library changed twice during
+             *     the import. Nothing was imported.
              */
             409: {
                 headers: {

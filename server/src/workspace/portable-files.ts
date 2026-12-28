@@ -2,6 +2,8 @@
    a portable bundle, and the two checks they must pass. One list, used by the
    packer and the importer. */
 
+import type { CastCharacter } from '../tts/synthesise-chapter.js';
+
 /** In the order they are written into the bundle; all live under `.audiobook/`. */
 export const PORTABLE_CAST_FILES = [
   'cast.json',
@@ -48,6 +50,13 @@ export function checkPortableCast(bytes: Buffer): string | null {
   if (!Array.isArray(characters)) return 'has no characters array';
   const good = characters.every((row) => isObject(row) && typeof row.id === 'string' && row.id !== '');
   return good ? null : 'has a character without an id';
+}
+
+/** The parsed file when it passes `checkPortableCast`, else null. */
+export function readPortableCast(bytes: Buffer): { characters: CastCharacter[] } | null {
+  const read = parseObject(bytes);
+  if ('problem' in read || checkPortableCast(bytes) !== null) return null;
+  return read.value as unknown as { characters: CastCharacter[] };
 }
 
 /** null = fine, else what is wrong. */

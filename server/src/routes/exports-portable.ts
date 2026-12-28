@@ -8,6 +8,9 @@
         → multipart/form-data with `file` carrying the bundle.
         → 201 { bookId, targetPath, importedFiles, restored } on success.
         → 400 with { error, reason } on a malformed bundle.
+        → 409 with { error: 'import_retry', message } when a voice the copy of a
+              book needs is being saved, or the library changed twice under the
+              import (#6396). Nothing is placed.
         → 409 with { error, code: 'take_repair_pending' } when a pending chapter
               take of the overwrite's target cannot be moved into place.
         → 409 with { error: 'bundle_conflict', message } when
@@ -39,6 +42,7 @@ import {
   BookStateUnreadableError,
   withBookOpRetry,
 } from '../workspace/book-op-lock.js';
+import { RetryableForkError } from '../workspace/voice-uuid-fork.js';
 import { bookJobKinds, runBookJob } from '../workspace/book-jobs.js';
 import {
   PendingRestructureJournalError,
@@ -187,6 +191,10 @@ portableImportRouter.post(
           error: `This book is busy (${[...new Set(e.kinds)].join(', ')}). Wait for it to finish, then import again.`,
           code: 'book_busy',
         });
+      }
+      if (e instanceof RetryableForkError) {
+        /* #6396 -- its sentence is fixed and path-free. */
+        return res.status(409).json({ error: 'import_retry', message: e.message });
       }
       if (e instanceof InvalidBundleError) {
         return res

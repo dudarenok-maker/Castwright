@@ -1,0 +1,353 @@
+/* #6396 — a portable bundle imported beside its original gets its own voices
+   (plan 316 section 4), end to end through the export, import and design routes.
+   Real voice files in a temp workspace; the sidecar is a mock that writes
+   distinct bytes per design. */
+
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import {
+  mkdtempSync,
+  rmSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  existsSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import express, { type Express } from 'express';
+import request from 'supertest';
+import { withCapacityRetry } from '../gpu/capacity-retry.js';
+
+vi.mock('undici', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('undici')>();
+  return {
+    ...actual,
+    fetch: (...args: unknown[]) =>
+      (globalThis.fetch as unknown as (...a: unknown[]) => unknown)(...args),
+  };
+});
+vi.mock('../tts/index.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../tts/index.js')>();
+  return { ...actual, selectTtsProvider: vi.fn(() => ({ synthesize: vi.fn() })) };
+});
+vi.mock('../gpu/gpu-load.js', () => ({
+  withGpuLoad: (fn: () => Promise<unknown>) => fn(),
+  GpuBusyError: class GpuBusyError extends Error {
+    code = 'GPU_BUSY';
+  },
+}));
+vi.mock('../gpu/sidecar-vram-sample.js', () => ({ maybeSampleSidecarEngine: async () => {} }));
+vi.mock('../gpu/capacity-retry.js', () => ({ withCapacityRetry: vi.fn() }));
+
+/* Runs under the path claim, before the importer asks its question again. */
+const claim = vi.hoisted(() => ({ before: null as null | (() => void) }));
+vi.mock('../workspace/book-op-lock.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/book-op-lock.js')>();
+  const withBookPathClaim: typeof actual.withBookPathClaim = (fn) =>
+    actual.withBookPathClaim(async () => {
+      claim.before?.();
+      return fn();
+    });
+  return { ...actual, withBookPathClaim };
+});
+
+const AUTHOR = 'Della Renwick';
+const SERIES = 'Standalones';
+const TITLE = 'Book One';
+const QWEN_KEY = 'qwen3-tts-0.6b';
+const SAVING = 'That voice is being saved right now; try again.';
+const CHANGED = 'The library changed while this book was being imported; try again.';
+
+let root: string;
+let app: Express;
+let qwen: typeof import('./qwen-voice.js');
+let originalId: string;
+let counter = 0;
+const fetchMock = vi.fn();
+
+const qwenDir = () => join(root, 'voices', 'qwen');
+const listDir = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).sort() : []);
+const voices = () =>
+  Object.fromEntries(
+    listDir(qwenDir()).map((n) => [n, readFileSync(join(qwenDir(), n), 'latin1')]),
+  );
+const records = () => listDir(join(root, 'voices', 'separated'));
+const bookDir = (title: string) => join(root, 'books', AUTHOR, SERIES, title);
+const books = () => listDir(join(root, 'books', AUTHOR, SERIES));
+const file = (title: string, name: string) => join(bookDir(title), '.audiobook', name);
+const rowsOf = (title: string, name = 'cast.json') =>
+  Object.fromEntries(
+    (JSON.parse(readFileSync(file(title, name), 'utf8')).characters as any[]).map((r) => [r.id, r]),
+  ) as Record<string, any>;
+
+const person = {
+  role: 'supporting',
+  color: 'sky',
+  voiceStyle: 'a bright voice',
+  evidence: [{ quote: '"Hello there."' }],
+  gender: 'female',
+  ageRange: 'adult',
+};
+const designed = (id: string, uuid: string) => ({
+  ...person,
+  id,
+  name: id,
+  voiceUuid: uuid,
+  overrideTtsVoices: { qwen: { name: `qwen-${uuid}` } },
+});
+const ROWS = [
+  designed('designed', 'u_uuid'),
+  designed('second', 'u_two'),
+  { ...person, id: 'fresh', name: 'fresh', voiceId: 'fresh' },
+];
+const CAST = JSON.stringify({ characters: ROWS });
+
+/** The original book: its state, its voice files and the given `.audiobook` files. */
+function seed(files: Record<string, string> = { 'cast.json': CAST }) {
+  mkdirSync(join(bookDir(TITLE), '.audiobook'), { recursive: true });
+  writeFileSync(
+    file(TITLE, 'state.json'),
+    JSON.stringify({
+      bookId: originalId,
+      manuscriptId: 'mns_original',
+      title: TITLE,
+      author: AUTHOR,
+      series: SERIES,
+      seriesPosition: null,
+      isStandalone: true,
+      manuscriptFile: 'manuscript.txt',
+      castConfirmed: true,
+      chapters: [],
+      language: 'en',
+      coverGradient: ['#000', '#fff'],
+      createdAt: '2025-01-01T00:00:00Z',
+      updatedAt: '2025-01-01T00:00:00Z',
+    }),
+  );
+  writeFileSync(join(bookDir(TITLE), 'manuscript.txt'), 'placeholder');
+  for (const [name, text] of Object.entries(files)) writeFileSync(file(TITLE, name), text);
+  mkdirSync(qwenDir(), { recursive: true });
+  for (const uuid of ['u_uuid', 'u_two']) {
+    writeFileSync(join(qwenDir(), `qwen-${uuid}.pt`), `PT-${uuid}`);
+  }
+}
+
+const exportBundle = async (): Promise<Buffer> => {
+  const res = await request(app)
+    .get(`/api/books/${originalId}/export/portable`)
+    .buffer(true)
+    .parse((response, callback) => {
+      const chunks: Buffer[] = [];
+      response.on('data', (c: Buffer) => chunks.push(c));
+      response.on('end', () => callback(null, Buffer.concat(chunks)));
+    });
+  expect(res.status).toBe(200);
+  return res.body as Buffer;
+};
+const importBundle = async (bundle: Buffer, onConflict = 'rename') =>
+  await request(app)
+    .post(`/api/import/portable?onConflict=${onConflict}`)
+    .attach('file', bundle, 'book.zip');
+
+/* The original out of the library and back, so its bookId is free or taken. */
+const away = () => join(root, 'away');
+const hideOriginal = () => renameSync(bookDir(TITLE), away());
+const showOriginal = () => renameSync(away(), bookDir(TITLE));
+
+beforeAll(async () => {
+  process.env.CASTWRIGHT_VRAM_SAMPLE = '0';
+  root = mkdtempSync(join(tmpdir(), 'castwright-portable-copy-'));
+  process.env.WORKSPACE_DIR = root;
+  process.env.USER_SETTINGS_FILE = join(root, 'user-settings.json');
+  vi.stubGlobal('fetch', fetchMock);
+  qwen = await import('./qwen-voice.js');
+  const routes = await import('./exports-portable.js');
+  originalId = (await import('../workspace/paths.js')).makeBookId(AUTHOR, SERIES, TITLE);
+  app = express();
+  app.use(express.json());
+  app.use('/api/books', qwen.qwenVoiceRouter);
+  app.use('/api/books', routes.portableExportRouter);
+  app.use('/api/import', routes.portableImportRouter);
+}, 120_000);
+
+beforeEach(() => {
+  claim.before = null;
+  for (const dir of ['books', 'voices', 'away']) {
+    rmSync(join(root, dir), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+  fetchMock.mockReset();
+  fetchMock.mockImplementation(async (url: unknown, init: { body?: string } | undefined) => {
+    let voiceId: string | undefined;
+    try {
+      const b = JSON.parse(init?.body ?? '{}');
+      voiceId = b.variantVoiceId ?? b.voiceId;
+    } catch {
+      /* not JSON */
+    }
+    if (voiceId && String(url).includes('/qwen/') && !String(url).includes('evict')) {
+      mkdirSync(qwenDir(), { recursive: true });
+      writeFileSync(join(qwenDir(), `${voiceId}.pt`), `DESIGN-${++counter}`);
+    }
+    const bytes = new Uint8Array(24_000 * 2 * 0.3);
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers({ 'Content-Type': 'audio/L16', 'X-Sample-Rate': '24000' }),
+      arrayBuffer: async () => bytes.buffer,
+      json: async () => ({}),
+    };
+  });
+  vi.mocked(withCapacityRetry).mockReset();
+  vi.mocked(withCapacityRetry).mockImplementation((doPost, opts) => doPost(opts.signal));
+});
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  delete process.env.WORKSPACE_DIR;
+  delete process.env.USER_SETTINGS_FILE;
+});
+
+describe('a portable bundle imported beside its original (#6396)', () => {
+  const COPY = `${TITLE} (imported)`;
+
+  it.each(['original', 'copy'])('a design in the %s leaves the other book as it was', async (from) => {
+    seed();
+    const res = await importBundle(await exportBundle());
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const [mine, theirs] = from === 'copy' ? [COPY, TITLE] : [TITLE, COPY];
+    const myId = from === 'copy' ? (res.body.bookId as string) : originalId;
+    const theirCast = readFileSync(file(theirs, 'cast.json'), 'utf8');
+    const theirKey = rowsOf(theirs).designed.overrideTtsVoices.qwen.name as string;
+    const theirBytes = voices()[`${theirKey}.pt`];
+
+    const design = await request(app)
+      .post(`/api/books/${myId}/cast/designed/design-voice`)
+      .send({ sampleVoiceId: 'v_designed', modelKey: QWEN_KEY });
+    expect(design.status, JSON.stringify(design.body)).toBe(200);
+
+    expect(readFileSync(file(theirs, 'cast.json'), 'utf8')).toBe(theirCast);
+    expect(voices()[`${theirKey}.pt`]).toBe(theirBytes);
+    const myKey = rowsOf(mine).designed.overrideTtsVoices.qwen.name as string;
+    expect(myKey).not.toBe(theirKey);
+    expect(voices()[`${myKey}.pt`]).toMatch(/^DESIGN-/);
+  });
+
+  it('places the cast byte for byte when the original is not in the library', async () => {
+    const odd = `\uFEFF${CAST}\n`;
+    seed({ 'cast.json': odd });
+    const bundle = await exportBundle();
+    hideOriginal();
+    const before = voices();
+    expect((await importBundle(bundle)).status).toBe(201);
+    expect(readFileSync(file(TITLE, 'cast.json'))).toEqual(Buffer.from(odd));
+    expect(voices()).toEqual(before);
+    expect(records()).toEqual([]);
+  });
+
+  it.each([
+    ['no cast.json', {}],
+    ['a cast.json without characters', { 'cast.json': '{"characters": []}' }],
+  ])('gives the carryover rows their own voices when there is %s', async (_, cast) => {
+    const carry = 'cast-reuse-carryover.json';
+    seed({ ...(cast as Record<string, string>), [carry]: CAST });
+    const res = await importBundle(await exportBundle());
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const row = rowsOf(COPY, carry).designed;
+    expect(row.voiceUuid).not.toBe('u_uuid');
+    expect(row.declinedVoiceFrom).toEqual([originalId]);
+    expect(voices()[`qwen-${row.voiceUuid}.pt`]).toBe('PT-u_uuid');
+    expect(readFileSync(file(TITLE, carry), 'utf8')).toBe(CAST);
+    if ('cast.json' in cast) {
+      expect(readFileSync(file(COPY, 'cast.json'), 'utf8')).toBe('{"characters": []}');
+    }
+  });
+
+  it('answers 409 while a voice is being saved, placing no book and leaving no copies', async () => {
+    seed();
+    const bundle = await exportBundle();
+    const before = voices();
+    const res = await qwen.whileSaving('qwen-u_two', () => importBundle(bundle));
+    expect(res.status).toBe(409);
+    expect(res.body.message).toBe(SAVING);
+    expect(books()).toEqual([TITLE]);
+    expect(voices()).toEqual(before);
+    expect(records()).toEqual([]);
+  });
+
+  it('leaves no copies when the import fails after they were made', async () => {
+    seed();
+    const bundle = await exportBundle();
+    const before = voices();
+    let made = 0;
+    claim.before = () => {
+      made = Object.keys(voices()).length;
+    };
+    const res = await importBundle(bundle, 'fail');
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('bundle_conflict');
+    expect(made).toBeGreaterThan(Object.keys(before).length);
+    expect(voices()).toEqual(before);
+    expect(records()).toEqual([]);
+  });
+
+  it('starts over when the original arrives before the claim', async () => {
+    seed();
+    const bundle = await exportBundle();
+    const before = voices();
+    hideOriginal();
+    let claims = 0;
+    claim.before = () => {
+      claims += 1;
+      if (claims === 1) showOriginal();
+    };
+    const res = await importBundle(bundle);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(claims).toBe(2);
+    expect(rowsOf(COPY).designed.voiceUuid).not.toBe('u_uuid');
+    /* One set of copies: designed and second. */
+    expect(Object.keys(voices()).filter((n) => n.endsWith('.pt'))).toHaveLength(
+      Object.keys(before).length + 2,
+    );
+    expect(records()).toHaveLength(3);
+  });
+
+  it('starts over when the original leaves before the claim, removing the copies', async () => {
+    seed();
+    const bundle = await exportBundle();
+    const before = voices();
+    let claims = 0;
+    claim.before = () => {
+      claims += 1;
+      if (claims === 1) hideOriginal();
+    };
+    const res = await importBundle(bundle);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(claims).toBe(2);
+    expect(readFileSync(file(TITLE, 'cast.json'), 'utf8')).toBe(CAST);
+    expect(voices()).toEqual(before);
+    expect(records()).toEqual([]);
+  });
+
+  it('refuses with "try again" when the library changes twice', async () => {
+    seed();
+    const bundle = await exportBundle();
+    const before = voices();
+    let claims = 0;
+    claim.before = () => {
+      claims += 1;
+      if (claims === 1) hideOriginal();
+      else showOriginal();
+    };
+    const res = await importBundle(bundle);
+    expect(res.status).toBe(409);
+    expect(res.body.message).toBe(CHANGED);
+    expect(claims).toBe(2);
+    expect(books()).toEqual([TITLE]);
+    expect(voices()).toEqual(before);
+    expect(records()).toEqual([]);
+  });
+});

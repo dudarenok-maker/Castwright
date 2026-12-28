@@ -27,6 +27,8 @@
    #6396 (plan 316 §3) — a fresh/`rename` import restores the cast files and
    manuscript-edits.json byte for byte, and `restored` says how complete the
    restore is. An 'overwrite' ignores those files.
+   §4: a fresh/`rename` import of a book whose bundle bookId another book here
+   already has gets its own Qwen voice files, so its cast is then rewritten.
 
    #3711 — bookIds are unique: a bundle's own id is kept only when nothing in
    the workspace carries it; otherwise a fresh one is minted (`mintBookId`).
@@ -114,7 +116,10 @@ import {
   checkPortableCast,
   checkPortableEdits,
   isPortableJson,
+  readPortableCast,
 } from '../workspace/portable-files.js';
+import { RetryableForkError } from '../workspace/voice-uuid-fork.js';
+import { mintVoicesForBookCopy } from '../routes/qwen-voice.js';
 
 export type ConflictStrategy = 'rename' | 'overwrite' | 'fail';
 
@@ -133,6 +138,8 @@ export interface ImportPortableBundleResult {
 /** How complete the restore is: `no-cast` = a confirmed book whose bundle has no
     cast.json; `not-confirmed` = the cast was never confirmed. */
 export type RestoredLevel = 'complete' | 'no-cast' | 'not-confirmed';
+
+const LIBRARY_CHANGED = 'The library changed while this book was being imported; try again.';
 
 export class BundleConflictError extends Error {
   readonly existingPath: string;
@@ -548,9 +555,46 @@ export async function importPortableBundle(
         ? state.bookId
         : mintBookIdFrom(ids, author, series, title);
 
+    /* #6396 (plan 316 §4) -- the rows a copy needs voices of its own for: those
+       of cast.json, or of the carryover when cast.json is absent or empty. */
+    const voiceRows = (['cast.json', 'cast-reuse-carryover.json'] as const)
+      .map((name) => {
+        const bytes = entries.get(name);
+        return { name, bytes, file: bytes && readPortableCast(bytes) };
+      })
+      .find((candidate) => candidate.file && candidate.file.characters.length > 0);
+    /* Another book here has the bundle's id, so this one is a copy beside it. */
+    const isCopy = (ids: TakenIds): boolean =>
+      !!state.bookId && bookIdTakenIn(ids, state.bookId);
+    /* Stages those rows: on voices of their own for a copy, else byte for byte.
+       Returns what removes the voices again. */
+    const stageVoiceRows = async (copy: boolean): Promise<() => Promise<void>> => {
+      if (!voiceRows?.file || !voiceRows.bytes) return async () => {};
+      const dest = join(dotAudiobook(stage), voiceRows.name);
+      if (!copy) {
+        await writeFile(dest, voiceRows.bytes);
+        return async () => {};
+      }
+      const made = await mintVoicesForBookCopy(voiceRows.file.characters, state.bookId);
+      const undo = (): Promise<void> =>
+        made.undo().catch((e) => console.warn('[portable-import] could not remove copied voices', e));
+      try {
+        await writeFile(
+          dest,
+          JSON.stringify({ ...voiceRows.file, characters: made.rows }, null, 2),
+          'utf8',
+        );
+      } catch (e) {
+        await undo();
+        throw e;
+      }
+      return undo;
+    };
+
     /* Fresh / `rename` import. Under the claim ONLY: collision check -> bookId ->
-       mkdir the parents -> one directory rename of the staged tree into place. */
-    const placeFresh = (): Promise<ImportPortableBundleResult> =>
+       mkdir the parents -> one directory rename of the staged tree into place.
+       null = `copy`, decided before the claim, no longer holds: nothing placed. */
+    const placeStaged = (copy: boolean): Promise<ImportPortableBundleResult | null> =>
       withBookPathClaim(async () => {
         let bookDir = bookDirByDisplay(author, series, baseTitle);
         let title = baseTitle;
@@ -565,6 +609,7 @@ export async function importPortableBundle(
         }
         /* ONE walk under the claim answers the bookId and manuscriptId decisions. */
         const ids = await takenBookIds();
+        if (voiceRows && isCopy(ids) !== copy) return null;
         const bookId = idForNewBook(ids, title, renamedTo === undefined);
         const manuscriptId = await freshManuscriptId(ids);
         await writeStagedState(
@@ -585,6 +630,24 @@ export async function importPortableBundle(
           ...(renamedTo ? { conflict: { strategy: 'rename' as const, renamedTo } } : {}),
         };
       });
+
+    /* #6396 -- the voices of a copy are made before the claim, on an unlocked
+       look at the library, and removed unless the book was placed. A library that
+       changed by the time of the claim starts this over once. */
+    const placeFresh = async (): Promise<ImportPortableBundleResult> => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const copy = voiceRows !== undefined && isCopy(await takenBookIds());
+        const undo = await stageVoiceRows(copy);
+        let placed: ImportPortableBundleResult | null = null;
+        try {
+          placed = await placeStaged(copy);
+        } finally {
+          if (!placed) await undo();
+        }
+        if (placed) return placed;
+      }
+      throw new RetryableForkError(LIBRARY_CHANGED);
+    };
 
     /* 'overwrite' into an existing folder, under the claim: re-check the target
        still carries `expectedId` (null = it carried none), else it is a conflict;

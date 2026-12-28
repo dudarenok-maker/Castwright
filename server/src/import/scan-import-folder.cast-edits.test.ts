@@ -97,7 +97,13 @@ describe('portable import: cast and text corrections (#6396)', () => {
     const state = stateOf('Renamed Copy');
     const bundle = await bundleOf(state, { 'cast.json': CAST, 'manuscript-edits.json': EDITS });
     await importPortableBundle(bundle);
-    const second = await importPortableBundle(bundle);
+    /* Another book of the same title: the folder is taken, the bookId is free.
+       A copy beside its own original gets new voices instead (plan 316 §4,
+       exports-portable.book-copy.test.ts). */
+    const other = { ...state, bookId: `${state.bookId}-other` };
+    const second = await importPortableBundle(
+      await bundleOf(other, { 'cast.json': CAST, 'manuscript-edits.json': EDITS }),
+    );
     expect(second.targetPath).toBe(targetOf(state, 'Renamed Copy (imported)'));
     expect(readFileSync(local(second.targetPath, 'cast.json'))).toEqual(Buffer.from(CAST));
     expect(readFileSync(local(second.targetPath, 'manuscript-edits.json'), 'utf8')).toBe(EDITS);
