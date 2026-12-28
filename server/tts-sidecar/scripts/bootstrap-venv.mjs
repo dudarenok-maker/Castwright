@@ -40,7 +40,12 @@ import {
   resolveRequired,
   overlayFileForProfile,
 } from './venv-migration.mjs';
-import { resolveInstallProfile, amdPathProblem, ROCM_PACKAGES } from './accelerator-profile.mjs';
+import {
+  resolveInstallProfile,
+  amdPathProblem,
+  PROFILES,
+  ROCM_PACKAGES,
+} from './accelerator-profile.mjs';
 import { planTorchPreinstall } from './install-torch.mjs';
 import {
   planOrtSwap,
@@ -578,15 +583,24 @@ export function main({ runPip, runPython, ortLoads, driverProbe, macHost, longPa
   const stamp = checkOnly ? null : readStamp(venvDir);
   // Effective profile: ACCELERATOR override → the existing venv's stamped profile
   // (carry-forward, so an existing install is never force-migrated) → detection.
+  const setting = process.env.ACCELERATOR ?? null;
   const profile = resolveInstallProfile({
-    envOverride: process.env.ACCELERATOR ?? null,
+    envOverride: setting,
     stampProfile: stamp?.profile ?? null,
     platform,
+    venvDir,
   });
   if (checkOnly) {
     checkMac(macHost);
     if (profile === 'nvidia') checkDriver(driverProbe, true);
     return;
+  }
+  // Only the fallback marker makes a valid setting lose (see resolveInstallProfile).
+  if (PROFILES.includes(setting) && setting !== profile) {
+    log(
+      'the AMD card could not be used earlier, so this runtime stays on the CPU. ' +
+        'Rebuild it to try the card again.',
+    );
   }
   const required = resolveRequired(SIDECAR_DIR, profile);
   const { action } = classifyVenvState({ venvExists, stamp, required });

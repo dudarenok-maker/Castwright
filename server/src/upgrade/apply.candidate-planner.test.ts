@@ -22,7 +22,7 @@ vi.mock('../../tts-sidecar/scripts/venv-migration.mjs', async (importOriginal) =
   };
 });
 
-import { resolveRequired } from '../../tts-sidecar/scripts/venv-migration.mjs';
+import { resolveRequired, writeStamp } from '../../tts-sidecar/scripts/venv-migration.mjs';
 import { applyUpgrade, createApplySteps, type ApplyContext, type ApplySteps } from './apply.js';
 import { CandidatePlannerError } from './candidate-planner.js';
 import { installCandidatePlanner } from './test-support/candidate-fixture.js';
@@ -564,5 +564,44 @@ describe('createApplySteps: AMD on Windows, the real candidate planners (#6340)'
     expect(run).not.toHaveBeenCalled();
     expect(steps.flipPointer).not.toHaveBeenCalled();
     expect(execSync).toHaveBeenCalledWith(REG_QUERY, expect.anything());
+  });
+
+  it('after a fallback to the CPU, the update installs the cpu requirements and does not ask for a reinstall', async () => {
+    const venvDir = mkdtempSync(join(tmpdir(), 'cand-plan-fallback-venv-'));
+    dirs.push(venvDir);
+    writeStamp(venvDir, { pythonTag: 'cp312', profile: 'cpu', reqHash: 'old' });
+    writeFileSync(
+      join(venvDir, '.accelerator-fallback.json'),
+      JSON.stringify({ requested: 'amd', effective: 'cpu', reason: 'card-unsupported' }),
+    );
+    process.env.ACCELERATOR = 'amd';
+    process.env.SIDECAR_VENV_DIR = venvDir;
+    const releasesDir = mkdtempSync(join(tmpdir(), 'cand-plan-releases-'));
+    dirs.push(releasesDir);
+    const candidate = join(releasesDir, 'v1.6.0');
+    installCandidatePlanner(candidate);
+    const req = join(scriptsOf(candidate), '..', 'requirements');
+    mkdirSync(req, { recursive: true });
+    for (const f of ['cpu.txt', 'amd-rocm.txt']) writeFileSync(join(req, f), 'foo>=1\n');
+    const run = vi.fn(async (_py: string, _args: string[]) => {});
+    const real = createApplySteps(
+      { venvDir, log: () => {} },
+      { run, markerDel: () => {}, markerWrite: () => {}, holdSidecar: (fn: () => Promise<unknown>) => fn() } as never,
+    );
+    const steps = fakeSteps([], {
+      loadPlanner: real.loadPlanner,
+      readStamp: real.readStamp,
+      resolveRequired: real.resolveRequired,
+      pipInstall: real.pipInstall,
+    });
+
+    const res = await applyUpgrade({ ...ctx(), releasesDir }, steps);
+
+    expect(res.phase).not.toBe('needs-reinstall');
+    expect(res.ok).toBe(true);
+    expect(vi.mocked(resolveRequired).mock.calls.map((c) => c[1])).toEqual(['cpu']);
+    const args = run.mock.calls.flatMap((c) => c[1]);
+    expect(args.some((a) => a.endsWith('cpu.txt'))).toBe(true);
+    expect(args.some((a) => a.endsWith('amd-rocm.txt') || a.includes('rocm'))).toBe(false);
   });
 });

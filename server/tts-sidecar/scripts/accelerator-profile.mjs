@@ -7,7 +7,7 @@
 // scripts/lib/ to a temp dir, imports from there, and deletes it before any function here runs. So this
 // file may import only `node:` builtins and files under those two dirs — no npm packages, no other
 // relative path, no module-relative read and no lazy import() at call time.
-// accelerator-profile.mjs — pure resolver for the GPU accelerator profile.
+// accelerator-profile.mjs — resolver for the GPU accelerator profile.
 // Source of truth for: vendor detection parsing, profile precedence, per-engine
 // runtime backend, ONNX Runtime provider list, and install recipe. Plain Node
 // ESM so both the server runtime and the install scripts can consume it; tested
@@ -15,8 +15,8 @@
 // Side-effect-guarded (see the bottom) so importing it is inert.
 
 import { execSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { win32 } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, win32 } from 'node:path';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
 import {
   TORCH_VERSION,
@@ -103,6 +103,16 @@ export function resolveProfile({ envOverride, wizardChoice, detected }) {
   return 'cpu';
 }
 
+/** The card the installer gave up on in this runtime folder, or null. */
+function fallbackCard(venvDir) {
+  if (!venvDir) return null;
+  try {
+    return JSON.parse(readFileSync(join(venvDir, '.accelerator-fallback.json'), 'utf8')).requested;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Resolve the effective install profile for the venv build/upgrade path.
  * Precedence: the ACCELERATOR env override → the existing venv's stamped profile
@@ -111,19 +121,34 @@ export function resolveProfile({ envOverride, wizardChoice, detected }) {
  * NEVER force-migrated by a hardware re-detect on upgrade — only an explicit
  * ACCELERATOR override switches it. `stampProfile` is null on a fresh install
  * (no venv yet), so detection drives a clean box. `probe` is injectable for
- * tests; it defaults to a real subprocess GPU probe. Pure precedence over
- * resolveProfile + detectVendor.
+ * tests; it defaults to a real subprocess GPU probe.
+ *
+ * One exception (#6340): when the fallback marker in `venvDir` names the same
+ * card as the override, that card already fell back to the CPU and the stamp
+ * wins, or every update would ask for a reinstall. A Rebuild removes the stamp
+ * and the marker, so it tries the card again. `venvDir` defaults to
+ * SIDECAR_VENV_DIR because older releases do not pass it.
  * @param {{envOverride: string|null, stampProfile: string|null, platform: string,
- *          probe?: (cmd: string) => string}} a
+ *          probe?: (cmd: string) => string, venvDir?: string|null}} a
  * @returns {'nvidia'|'amd'|'apple'|'cpu'}
  */
-export function resolveInstallProfile({ envOverride, stampProfile, platform, probe }) {
+export function resolveInstallProfile({
+  envOverride,
+  stampProfile,
+  platform,
+  probe,
+  venvDir = process.env.SIDECAR_VENV_DIR,
+}) {
   const detected = detectVendor({
     platform,
     probe: probe ?? ((cmd) => execSync(cmd, { encoding: 'utf8', windowsHide: true })),
   });
+  const fellBack =
+    Boolean(envOverride) &&
+    PROFILES.includes(stampProfile) &&
+    fallbackCard(venvDir) === envOverride;
   return resolveProfile({
-    envOverride: envOverride ?? null,
+    envOverride: fellBack ? null : (envOverride ?? null),
     wizardChoice: stampProfile ?? null, // carry-forward occupies the wizard slot
     detected,
   });

@@ -2,7 +2,9 @@
    directly), so importing it here is inert. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
 import { parseVendorFromProbe, detectVendor, resolveProfile, resolveInstallProfile, runtimeBackend, ortProviders, installRecipe, describeResolved, windowsLongPathsOn, amdPathProblem, AMD_WIN_LONGEST_FILE, AMD_WIN_MAX_VENV_DIR, ROCM_PACKAGES } from '../../tts-sidecar/scripts/accelerator-profile.mjs';
 
@@ -83,6 +85,14 @@ describe('resolveInstallProfile (venv build/upgrade precedence: env → stamp ca
   const amdExec = () => 'AMD Radeon RX 7900 XTX';
   const nvExec = () => 'NVIDIA GeForce RTX 4070';
 
+  // `venvDir` defaults to this; the machine running the test may have it set.
+  beforeEach(() => {
+    vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('ACCELERATOR env override wins over the stamp AND detection', () => {
     expect(
       resolveInstallProfile({ envOverride: 'amd', stampProfile: 'nvidia', platform: 'win32', probe: nvExec }),
@@ -119,6 +129,62 @@ describe('resolveInstallProfile (venv build/upgrade precedence: env → stamp ca
     expect(
       resolveInstallProfile({ envOverride: 'banana', stampProfile: 'cpu', platform: 'win32', probe: nvExec }),
     ).toBe('cpu');
+  });
+
+  describe('a card that already fell back to the CPU (#6340)', () => {
+    const marker = JSON.stringify({ requested: 'amd', effective: 'cpu', reason: 'card-unsupported' });
+    let venvDir: string;
+    const writeMarker = (text: string) =>
+      writeFileSync(join(venvDir, '.accelerator-fallback.json'), text);
+    const resolve = (over: Record<string, unknown> = {}) =>
+      resolveInstallProfile({
+        envOverride: 'amd',
+        stampProfile: 'cpu',
+        platform: 'win32',
+        probe: amdExec,
+        venvDir,
+        ...over,
+      });
+
+    beforeEach(() => {
+      venvDir = mkdtempSync(join(tmpdir(), 'accel-fallback-'));
+    });
+    afterEach(() => {
+      rmSync(venvDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    });
+
+    it('keeps the stamp when the marker names the card the setting asks for', () => {
+      writeMarker(marker);
+      expect(resolve()).toBe('cpu');
+    });
+
+    it('finds the runtime folder in SIDECAR_VENV_DIR, as an older release passes none', () => {
+      writeMarker(marker);
+      vi.stubEnv('SIDECAR_VENV_DIR', venvDir);
+      expect(resolve({ venvDir: undefined })).toBe('cpu');
+    });
+
+    it.each([
+      ['there is no marker', null],
+      ['the marker cannot be read', '{ not json'],
+      ['the marker is not an object', 'null'],
+      ['the marker is for another card', JSON.stringify({ requested: 'nvidia', reason: 'x' })],
+    ])('keeps the setting when %s', (_name, text) => {
+      if (text !== null) writeMarker(text);
+      expect(resolve()).toBe('amd');
+    });
+
+    it('keeps the setting when there is no stamp', () => {
+      writeMarker(marker);
+      // Detection answers another card, so only the setting can give 'amd'.
+      expect(resolve({ stampProfile: null, probe: nvExec })).toBe('amd');
+    });
+
+    it('changes nothing without a setting', () => {
+      writeMarker(marker);
+      expect(resolve({ envOverride: null, stampProfile: 'nvidia' })).toBe('nvidia');
+      expect(resolve({ envOverride: null, stampProfile: null })).toBe('amd');
+    });
   });
 });
 
