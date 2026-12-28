@@ -395,9 +395,10 @@ const RUBY_RE = new RegExp(
   'gu',
 );
 
-/* In a Markdown table row every `|` is a cell bar, never the mark that opens a base. */
-function markCellBars(line: string): string {
-  const row = line.trim();
+/* In a Markdown table row every `|` is a cell bar, never the mark that opens a base.
+   `unquote` gives the line without the block quote marks that would hide a row. */
+function markCellBars(line: string, unquote: (s: string) => string): string {
+  const row = unquote(line).trim();
   return row.length > 1 && row.startsWith('|') && row.endsWith('|')
     ? line.replaceAll('|', CELL_BAR)
     : line;
@@ -410,10 +411,10 @@ function rubyText(match: string, ...groups: (string | undefined)[]): string {
   return readingCovers(base, reading!) ? reading! : match;
 }
 
-function dropReadingNotes(text: string): string {
+function dropReadingNotes(text: string, unquote: (s: string) => string): string {
   return text
     .split('\n')
-    .map(markCellBars)
+    .map((line) => markCellBars(line, unquote))
     .join('\n')
     .replace(GAIJI_NOTE_RE, markRepeat)
     .replace(NOTE_RE, '')
@@ -425,8 +426,14 @@ function dropReadingNotes(text: string): string {
 /** The clean-up that `parseText` applies to `text`, for a string that must still be
     found in the result (a PDF outline title). Whether it applies is decided by the
     whole text: a title of kanji alone does not show that the book is Japanese. */
-export function readingNoteCleaner(text: string, extractorVersion: number): (s: string) => string {
-  return extractorVersion >= 9 && isJapaneseText(text) ? dropReadingNotes : (s) => s;
+export function readingNoteCleaner(
+  text: string,
+  extractorVersion: number,
+  unquote: (s: string) => string = (s) => s,
+): (s: string) => string {
+  return extractorVersion >= 9 && isJapaneseText(text)
+    ? (s) => dropReadingNotes(s, unquote)
+    : (s) => s;
 }
 
 /* The block quote marks that open a Markdown line, nested ones included: each `>` may
@@ -440,15 +447,15 @@ export function parseText(
   text: string,
   opts: { fileName?: string; format: 'markdown' | 'plaintext'; extractorVersion: number },
 ): ParsedManuscript {
-  // From version 9, before the split, so that headings lose their readings as well.
-  text = readingNoteCleaner(text, opts.extractorVersion)(text);
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
   /* From version 12 (#6537) Markdown stores no block quote marks. Headings are still
      detected on the lines as written, so dropping a mark never makes a new one. */
   const unquote =
     opts.format === 'markdown' && opts.extractorVersion >= 12
       ? (s: string) => s.replace(QUOTE_MARKS_RE, '')
       : (s: string) => s;
+  // From version 9, before the split, so that headings lose their readings as well.
+  text = readingNoteCleaner(text, opts.extractorVersion, unquote)(text);
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
   const unquoted = lines.map(unquote);
   let title = '';
   const chapters: ChapterHint[] = [];

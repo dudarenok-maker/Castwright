@@ -100,7 +100,8 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         (`straight-single.ts`). Books pinned to 10 keep their text.
    - 12: #6537: a Markdown manuscript's leading block quote marks (`>`, nested ones
         too) are dropped from the body and from a subtitle merged into a heading; a
-        line of marks alone becomes blank. Headings are detected as before. Only
+        line of marks alone becomes blank. Headings are detected as before, and a
+        quoted Japanese table row keeps its bars (`markCellBars`). Only
         Markdown changes at 12; books pinned to 1-11 keep their text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
 export const MANUSCRIPT_EXTRACTOR_VERSION = 12;

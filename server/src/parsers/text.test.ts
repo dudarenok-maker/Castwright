@@ -869,4 +869,19 @@ describe('parseText — Markdown block quote marks (#6537)', () => {
       '彼はながいあいだ待っていた。\n\n港町の灯。',
     );
   });
+
+  const TABLE = '彼はながいあいだ待っていた。\n\n> |漢字《かんじ》|よみ|\n>> |灯《ひ》|ひ|';
+
+  it('keeps the bars of a quoted table row beside a reading', () => {
+    expect(body(TABLE)).toBe('彼はながいあいだ待っていた。\n\n|漢字|よみ|\n|灯|ひ|');
+  });
+
+  it.each([
+    ['Markdown at extractor version 11', 'markdown', 11],
+    ['plain text', 'plaintext', MANUSCRIPT_EXTRACTOR_VERSION],
+  ] as const)('reads a quoted table row as before in %s', (_name, format, version) => {
+    expect(parse(TABLE, format, version).sourceText).toBe(
+      '彼はながいあいだ待っていた。\n\n> 漢字|よみ|\n>> 灯|ひ|',
+    );
+  });
 });
