@@ -678,6 +678,7 @@ test('stepTouchedByDiff: a scripts/*.mts diff matches test:hooks via globs (#221
 for (const file of [
   'server/tts-sidecar/scripts/mac-support.mjs',
   'server/tts-sidecar/scripts/nvidia-driver.mjs',
+  'server/tts-sidecar/scripts/accelerator-profile.mjs',
   'scripts/git-env.mjs',
   'server/.env.example',
   'public/icon-512.png',

@@ -1010,6 +1010,74 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     expect(readStamp(d)!.reqHash).not.toBe('old');
   });
 
+  /* Rebuild and Pinokio Reset run `--check` before they remove the runtime. */
+  describe('--check before a runtime is removed', () => {
+    const SENTENCE =
+      'The folder of the voice engine runtime has a path of 77 characters. ' +
+      "AMD's files need 76 or fewer. Move Castwright to a folder with a shorter path, or turn on " +
+      'long paths in Windows, then try again. The voice engine was not changed.';
+
+    function check(d: string, longPathProbe: () => string = LONG_PATHS_OFF) {
+      process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', '--check'];
+      const pip = fakePip();
+      const stamp = readStamp(d);
+      let exit = 0;
+      try {
+        main({ runPip: pip.run, longPathProbe });
+      } catch (err) {
+        exit = Number(/^exit (\d+)$/.exec((err as Error).message)![1]);
+      }
+      expect(pip.calls).toEqual([]);
+      expect(readStamp(d)).toEqual(stamp);
+      return exit;
+    }
+
+    function restamp(d: string, profile: 'cpu' | 'nvidia') {
+      writeStamp(d, { ...readStamp(d)!, profile });
+    }
+
+    it.each(['amd', 'nvidia'] as const)(
+      'too long over a runtime stamped %s: exit 1 with the sentence',
+      (profile) => {
+        const d = amdRuntime(77);
+        if (profile !== 'amd') restamp(d, profile);
+        expect(check(d)).toBe(1);
+        expect(stderr).toBe(`[bootstrap-venv] ${SENTENCE}\n`);
+      },
+    );
+
+    it('control: 76 characters passes', () => {
+      expect(check(amdRuntime(76))).toBe(0);
+      expect(stderr).toBe('');
+    });
+
+    it('control: long paths on passes', () => {
+      expect(check(amdRuntime(77), () => '0x1')).toBe(0);
+      expect(stderr).toBe('');
+    });
+
+    it('control: a runtime stamped cpu passes', () => {
+      const d = amdRuntime(77);
+      restamp(d, 'cpu');
+      expect(check(d)).toBe(0);
+      expect(stderr).toBe('');
+    });
+
+    it('control: no runtime passes', () => {
+      const d = amdRuntime(77);
+      rmSync(d, { recursive: true, force: true });
+      expect(check(d)).toBe(0);
+      expect(stderr).toBe('');
+    });
+
+    it('control: ACCELERATOR=cpu passes', () => {
+      const d = amdRuntime(77);
+      vi.stubEnv('ACCELERATOR', 'cpu');
+      expect(check(d)).toBe(0);
+      expect(stderr).toBe('');
+    });
+  });
+
   const OLD_TORCH = 'torch-2.8.0a0+gitfc14c65.dist-info';
   const NEW_TORCH = 'torch-2.11.0+rocm7.14.1.dist-info';
   const NOT_CHANGED =

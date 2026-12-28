@@ -16,7 +16,8 @@ const APP_ROOT = path.resolve(__dirname, '..', '..');
 const SIDECAR_DIR = path.join(APP_ROOT, 'server', 'tts-sidecar');
 const PREFIX = '[bootstrap-venv] ';
 const NOTHING_CHANGED = 'The voice engine was not changed.';
-// The sentences of mac-support.mjs and nvidia-driver.mjs; the tests hold them to those files.
+// The sentences of mac-support.mjs, nvidia-driver.mjs and accelerator-profile.mjs; the tests
+// hold them to those files.
 const MAC_SENTENCES = [
   "This Mac's macOS is older than version 14, which this release needs. " +
     `Update macOS, then try again. ${NOTHING_CHANGED}`,
@@ -24,11 +25,14 @@ const MAC_SENTENCES = [
     NOTHING_CHANGED,
 ];
 const DRIVER_SENTENCE = /Your NVIDIA driver is version /;
-// Replaces the check's own hint: Reset reads no in-app choice, only its environment.
-const CPU_ROUTE =
-  'If there is no such driver for your card, add the line ACCELERATOR=cpu to the ENVIRONMENT ' +
-  'file of this app (Settings, then Edit file, on its page in Pinokio), then press Reset again. ' +
-  'Everything then runs on the CPU.';
+const PATH_SENTENCE = /The folder of the voice engine runtime has a path of /;
+// Reset reads no in-app choice, only its environment.
+const ADD_CPU_LINE =
+  'add the line ACCELERATOR=cpu to the ENVIRONMENT file of this app (Settings, then Edit file, ' +
+  'on its page in Pinokio), then press Reset again. Everything then runs on the CPU.';
+// Replaces the check's own hint.
+const DRIVER_CPU_ROUTE = `If there is no such driver for your card, ${ADD_CPU_LINE}`;
+const PATH_CPU_ROUTE = `To use the CPU instead, ${ADD_CPU_LINE}`;
 const GOES_ON = '[reset-guard] The computer check did not stop Reset. Going on.\n';
 
 /** The refusal in the check's result, or null when it did not clearly refuse. */
@@ -62,14 +66,16 @@ function runResetGuard({
     if (!result.error && result.status === 0) return 0;
     const sentence = refusalIn(result);
     if (sentence !== null) {
-      // The check's text up to here; what follows is the hint CPU_ROUTE replaces.
+      // The check's text up to here; what follows is the hint DRIVER_CPU_ROUTE replaces.
       const stated = sentence.slice(0, sentence.indexOf(NOTHING_CHANGED) + NOTHING_CHANGED.length);
       let stop = null;
       if (MAC_SENTENCES.some((mac) => stated.includes(mac))) stop = stated;
+      // `--check` refuses a path only while there is a runtime to lose (#6340).
+      else if (PATH_SENTENCE.test(stated)) stop = `${stated} ${PATH_CPU_ROUTE}`;
       // Reset deletes the runtime and its stamp, so setup then resolves the profile
       // `--check` did: whatever built this runtime, a refused driver would lose it.
       else if (DRIVER_SENTENCE.test(stated) && exists(path.join(SIDECAR_DIR, '.venv'))) {
-        stop = `${stated} ${CPU_ROUTE}`;
+        stop = `${stated} ${DRIVER_CPU_ROUTE}`;
       }
       if (stop !== null) {
         write(`Error: Reset stopped, nothing was removed. ${stop}\n`);

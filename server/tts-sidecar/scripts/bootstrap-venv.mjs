@@ -7,8 +7,10 @@
 //
 // With `--check` in place of the python command it only asks whether a fresh
 // install would be refused: an unsupported Mac, for every profile (#6562), or an
-// old NVIDIA driver, for nvidia (#6319). It changes nothing and exits 0 or 1.
-// Rebuild runs that before it removes the runtime.
+// old NVIDIA driver, for nvidia (#6319). For amd it also refuses when AMD's files
+// would not fit in the folder of a runtime that is not a CPU one (#6340). It
+// changes nothing and exits 0 or 1. Rebuild and Pinokio Reset run that before
+// they remove the runtime.
 //
 // What it does (Phase 1 — detect-and-reinstall, NO in-place rebuild):
 //   1. Resolve the venv directory (SIDECAR_VENV_DIR env or the canonical
@@ -515,8 +517,9 @@ function checkDriver(probe, freshSetup) {
   }
 }
 
-/** Stop an in-place update whose new AMD files would not fit in the runtime
- *  folder (#6340), so the working runtime stays as it is. */
+/** Stop an in-place update, or the removal of a runtime, when the new AMD files
+ *  would not fit in the runtime folder (#6340), so the working runtime stays as
+ *  it is. */
 function checkAmdPath(venvDir, platform, longPathProbe) {
   const problem = amdPathProblem({ profile: 'amd', platform, venvDir, longPathProbe });
   if (problem) fail(problem);
@@ -578,7 +581,7 @@ export function main({ runPip, runPython, ortLoads, driverProbe, macHost, longPa
     process.env.SIDECAR_VENV_DIR || join(REPO_ROOT, 'server', 'tts-sidecar', '.venv');
   const platform = process.platform;
   const venvExists = venvAlreadyBootstrapped(venvDir, platform);
-  // `--check` asks about the runtime a Rebuild would build: no stamp.
+  // `--check` asks about the runtime a Rebuild would build: no stamp in the profile.
   const checkOnly = process.argv[2] === '--check';
   const stamp = checkOnly ? null : readStamp(venvDir);
   // Effective profile: ACCELERATOR override → the existing venv's stamped profile
@@ -593,6 +596,12 @@ export function main({ runPip, runPython, ortLoads, driverProbe, macHost, longPa
   if (checkOnly) {
     checkMac(macHost);
     if (profile === 'nvidia') checkDriver(driverProbe, true);
+    // A fresh install would take the CPU instead, so only a runtime that is not a
+    // CPU one is lost (#6340). The stamp is read for this question alone.
+    if (profile === 'amd') {
+      const built = readStamp(venvDir)?.profile;
+      if (built && built !== 'cpu') checkAmdPath(venvDir, platform, longPathProbe);
+    }
     return;
   }
   // Only the fallback marker makes a valid setting lose (see resolveInstallProfile).
