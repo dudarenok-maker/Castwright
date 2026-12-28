@@ -21,7 +21,9 @@
  * file presence.
  *
  * #6170: "Try the GPU again" is this same job. It runs past "Already installed."
- * while the CPU-reason reader says the GPU support is `not-installed`.
+ * while the CPU-reason reader says the GPU support is `not-installed`. On a
+ * runtime older than the app such a retry ends at once: nothing is stopped or
+ * run (#6319).
  *
  * Dependency-injectable (`spawnFn`, `detectFn`, `holdSidecarFn`, `restoreOrtFn`)
  * so the route's vitest harness runs the whole machine offline with no real download.
@@ -34,6 +36,8 @@ import { detectKokoroInstalledOnDisk } from './kokoro-install-detect.js';
 import { resolveVenvRuntimeProfile } from './spawn-sidecar.js';
 import { readKokoroCpuReason, type KokoroCpuReason } from './kokoro-cpu-reason.js';
 import { restoreOrtRuntime, ORT_LOAD_CHECK_ARGS, type OrtRestoreOutcome } from './ort-restore.js';
+// @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
+import { ortSwapFitsRuntime } from '../../tts-sidecar/scripts/install-ort.mjs';
 import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
 import { isAnyGenerationActive } from '../gpu/active-generation-gate.js';
 import {
@@ -97,6 +101,9 @@ export interface KokoroInstallOptions {
       installer runs although the weights are on disk (#6170). Defaults to
       kokoro-cpu-reason.ts against repoRoot. */
   kokoroCpuReasonFn?: () => KokoroCpuReason | null;
+  /** False when the installed PyTorch is older than the app's, so a GPU retry
+      can do nothing (#6319). Defaults to ortSwapFitsRuntime on the sidecar venv. */
+  runtimeFitsFn?: () => boolean;
   /** Proves `from kokoro_onnx import Kokoro` works in the sidecar venv, run
       inside the hold after the installer and the ORT restore; rejects with
       the import's own error when it does not. install-kokoro.mjs only
@@ -135,6 +142,7 @@ export class KokoroInstallBootstrap {
   private readonly importBrokenFn: () => boolean | Promise<boolean>;
   private readonly importKnownBrokenFn: () => boolean | Promise<boolean>;
   private readonly kokoroCpuReasonFn: () => KokoroCpuReason | null;
+  private readonly runtimeFitsFn: () => boolean;
   private readonly verifyImportFn: () => Promise<void>;
   private readonly installArgs: readonly string[];
   private readonly holdSidecarFn: <T>(fn: () => Promise<T>) => Promise<T>;
@@ -154,6 +162,9 @@ export class KokoroInstallBootstrap {
     this.importBrokenFn = opts.importBrokenFn ?? (() => false);
     this.importKnownBrokenFn = opts.importKnownBrokenFn ?? (() => false);
     this.kokoroCpuReasonFn = opts.kokoroCpuReasonFn ?? (() => readKokoroCpuReason(this.repoRoot));
+    this.runtimeFitsFn =
+      opts.runtimeFitsFn ??
+      (() => ortSwapFitsRuntime(resolveSidecarVenvDir(this.repoRoot)) as boolean);
     this.verifyImportFn = opts.verifyImportFn ?? (() => this.verifyImportInSidecarVenv());
     this.installArgs = opts.installArgs ?? [];
     this.holdSidecarFn = opts.holdSidecarFn ?? defaultHoldSidecar;
@@ -220,6 +231,16 @@ export class KokoroInstallBootstrap {
     job.gpuRetry = before && this.kokoroCpuReasonFn() === 'not-installed';
     if (before && !job.gpuRetry && !(await this.importBrokenFn())) {
       this.transition(job, 'installed', { step: 'Already installed.' });
+      return;
+    }
+    /* Asked before the generation check and the hold: on a runtime older than
+       the app a retry changes nothing, so nothing may be stopped for it
+       (#6319). A missing or broken install still runs. */
+    if (job.gpuRetry && !this.runtimeFitsFn() && !(await this.importBrokenFn())) {
+      this.transition(job, 'installed', {
+        step: 'Already installed.',
+        ortOutcome: 'runtime-outdated',
+      });
       return;
     }
     const knownBroken = job.gpuRetry && (await this.importKnownBrokenFn());
@@ -321,7 +342,7 @@ export class KokoroInstallBootstrap {
        often SUCCEEDED, and named the wrong repair (#3043 S1). */
     if (ort.installerError) {
       this.transition(job, 'error', {
-        error:
+        error: (
           `${ort.installerError.message} ` +
           (ort.restoreError
             ? `Restoring the GPU ONNX runtime afterwards also failed: ${ort.restoreError.message} ` +
@@ -330,7 +351,10 @@ export class KokoroInstallBootstrap {
               'Then retry the install.'
             : ort.restoreOutcome === 'cpu-fallback'
               ? `${job.gpuRetry ? '' : 'Kokoro will run on the CPU, because its GPU support could not be installed. '}Retry the install.`
-              : 'The GPU ONNX runtime was checked and is intact. Retry the install.'),
+              : ort.restoreOutcome === 'runtime-outdated'
+                ? ''
+                : 'The GPU ONNX runtime was checked and is intact. Retry the install.')
+        ).trimEnd(),
       });
       return;
     }

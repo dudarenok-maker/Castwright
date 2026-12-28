@@ -31,16 +31,35 @@ const getRunningVenvBootstrapJob = vi.fn((): unknown => null);
 const readKokoroCpuReason = vi.fn((_repoRoot: string, _live?: object): string | null => null);
 
 // Mock the I/O seams so the route is deterministic.
-vi.mock('../tts/kokoro-cpu-reason.js', () => ({
-  readKokoroCpuReason: (repoRoot: string, live?: object) => readKokoroCpuReason(repoRoot, live),
-}));
+/* The route's helper is the real one, over the stubbed file reader. */
+vi.mock('../tts/kokoro-cpu-reason.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../tts/kokoro-cpu-reason.js')>();
+  return {
+    ...actual,
+    readShownKokoroCpuReason: (
+      repoRoot: string,
+      state: Parameters<typeof actual.readShownKokoroCpuReason>[1],
+    ) =>
+      actual.readShownKokoroCpuReason(
+        repoRoot,
+        state,
+        (root, live) => readKokoroCpuReason(root, live) as 'no-build' | 'not-installed' | null,
+      ),
+  };
+});
+const kokoroFiles = vi.fn(() => true);
+const runtimeProfile = vi.fn(() => 'nvidia');
+vi.mock('../tts/spawn-sidecar.js', () => ({ resolveVenvRuntimeProfile: () => runtimeProfile() }));
 vi.mock('../tts/runtime-rebuild.js', () => ({
   readRuntimeRebuildInfo: () => readRuntimeRebuildInfo(),
 }));
 vi.mock('../tts/venv-bootstrap.js', () => ({
   getRunningVenvBootstrapJob: () => getRunningVenvBootstrapJob(),
 }));
-vi.mock('../diagnostics/venv.js', () => ({ runtimeState: () => runtimeState() }));
+vi.mock('../diagnostics/venv.js', () => ({
+  runtimeState: () => runtimeState(),
+  resolveSidecarVenvDir: () => '/repo/venv',
+}));
 vi.mock('../tts/sidecar-supervisor.js', () => ({ getActiveSupervisor: () => getActiveSupervisor() }));
 vi.mock('../gpu/device-total.js', () => ({ getDeviceTotalVramMb: () => 8192 }));
 vi.mock('./sidecar-health.js', () => ({ probeSidecarHealth: () => probeSidecarHealth() }));
@@ -49,7 +68,7 @@ vi.mock('./sidecar-health.js', () => ({ probeSidecarHealth: () => probeSidecarHe
    interpreter-hunt subprocess in a unit test. */
 vi.mock('../tts/python-discovery.js', () => ({ findPython312: () => findPython312() }));
 vi.mock('../tts/kokoro-install-detect.js', () => ({
-  kokoroPackageInstalled: () => true, detectKokoroInstalledOnDisk: () => true,
+  kokoroPackageInstalled: () => true, detectKokoroInstalledOnDisk: () => kokoroFiles(),
 }));
 vi.mock('../tts/qwen-install-detect.js', () => ({
   qwenPackageInstalled: () => false, qwenWeightsPresent: () => false,
@@ -134,6 +153,42 @@ describe('computeModelsStatus', () => {
 
     expect(s.runtime.kokoroCpuReason).toBeNull();
     readKokoroCpuReason.mockReturnValue(null);
+  });
+
+  it.each([
+    ['every condition holds', {}, 'not-working'],
+    ['CUDA verified', { health: { cudaVerified: true } }, null],
+    ['CUDA not tried yet', { health: { cudaVerified: null } }, null],
+    ['the voice files are missing', { files: false }, null],
+    ['the package is missing', { health: { cudaVerified: false, kokoroPackageInstalled: false } }, null],
+    ['the import failed', { health: { cudaVerified: false, kokoroImportOk: false } }, null],
+    ['the profile is cpu', { profile: 'cpu' }, null],
+    ['the profile is amd', { profile: 'amd' }, null],
+    ['the device setting is cpu', { device: 'cpu' }, null],
+    ['a runtime job runs', { job: true }, null],
+  ] as const)("'not-working' when %s (#6319)", async (_name, over, expected) => {
+    const c: {
+      health?: object;
+      files?: boolean;
+      profile?: string;
+      device?: string;
+      job?: boolean;
+    } = over;
+    vi.stubEnv('KOKORO_DEVICE', c.device);
+    kokoroFiles.mockReturnValue(c.files ?? true);
+    runtimeProfile.mockReturnValue(c.profile ?? 'nvidia');
+    if (c.job) getRunningVenvBootstrapJob.mockReturnValue({ id: '1', status: 'bootstrapping' });
+    probeSidecarHealth.mockResolvedValue({
+      status: 'reachable',
+      ...(c.health ?? { cudaVerified: false }),
+    });
+
+    const s = await computeModelsStatus('/repo');
+
+    expect(s.runtime.kokoroCpuReason).toBe(expected);
+    vi.unstubAllEnvs();
+    kokoroFiles.mockReturnValue(true);
+    runtimeProfile.mockReturnValue('nvidia');
   });
 
   it('does not mark Qwen unavailable for a card the probe has not named (#433)', async () => {

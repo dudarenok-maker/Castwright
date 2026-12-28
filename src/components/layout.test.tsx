@@ -7698,3 +7698,39 @@ describe('Layout mounts the banner for a Whisper model load failure (#2131)', ()
     expect(screen.queryByText(/basee-layout-2131/)).not.toBeInTheDocument();
   });
 });
+
+describe('Layout mounts the Whisper graphics card notice (#6319)', () => {
+  afterEach(() => {
+    vi.mocked(api.getSidecarHealth).mockResolvedValue({ status: 'unreachable', url: '(test)' });
+  });
+
+  it('renders the line with no engine pill on screen', async () => {
+    vi.mocked(api.getSidecarHealth).mockResolvedValue({
+      status: 'reachable',
+      url: '(test)',
+      whisperGpu: { status: 'missing', message: 'Whisper needs one more download, layout test.' },
+    });
+    const store = makeStore();
+    store.dispatch(accountSlice.actions.setDefaultTtsModelKey('gemini-2.5-flash'));
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/books']}>
+          <Routes>
+            <Route path="/books" element={<Layout />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    expect(await screen.findByText(/one more download, layout test/)).toBeInTheDocument();
+    expect(screen.queryByTestId('status-pill')).toBeNull();
+  });
+
+  it('re-reads health once an install has started', () => {
+    const source = readFileSync(join(process.cwd(), 'src', 'components', 'layout.tsx'), 'utf8');
+    const mount = source.indexOf('<TtsNoticeBanner');
+    const props = source.slice(mount, source.indexOf('/>', mount));
+    expect(props).toContain('onWhisperInstallStarted={ttsLifecycle.refreshHealth}');
+  });
+});

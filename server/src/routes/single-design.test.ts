@@ -258,6 +258,8 @@ describe('single-design job — first design', () => {
       { engine: 'qwen', name: 'qwen-c1' },
       expect.anything(),
       bookDir, // fs-61 — book-scoped fallback when there's no seriesFilter
+      undefined, // no own-slot rule: that is the bulk job's
+      { bookDir, characterId: 'c1' }, // #4948 — the row the write starts at
     );
   });
 });
@@ -270,7 +272,7 @@ describe('single-design job — F8: an unconfirmed book persists its slot in thi
 
   it('the core shared the design (confirmed cast): the slot goes series-wide', async () => {
     expect((await run()).status).toBe(200);
-    expect(applyOverrideStub).toHaveBeenCalledWith('c1', { engine: 'qwen', name: 'qwen-c1' }, { author: AUTHOR, series: SERIES }, bookDir);
+    expect(applyOverrideStub).toHaveBeenCalledWith('c1', { engine: 'qwen', name: 'qwen-c1' }, { author: AUTHOR, series: SERIES }, bookDir, undefined, { bookDir, characterId: 'c1' });
   });
 
   it('the core did not (cast not confirmed): no series scope, so no linked earlier book takes the slot', async () => {
@@ -282,7 +284,7 @@ describe('single-design job — F8: an unconfirmed book persists its slot in thi
       seriesShared: false,
     });
     expect((await run()).status).toBe(200);
-    expect(applyOverrideStub).toHaveBeenCalledWith('c1', { engine: 'qwen', name: 'qwen-u-c1' }, undefined, bookDir);
+    expect(applyOverrideStub).toHaveBeenCalledWith('c1', { engine: 'qwen', name: 'qwen-u-c1' }, undefined, bookDir, undefined, { bookDir, characterId: 'c1' });
   });
 });
 

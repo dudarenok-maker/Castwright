@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -192,6 +193,34 @@ def test_onednn_primitive_cache_capacity_default():
     # assertion on a non-integer value rather than erroring inside int().
     assert raw.lstrip("-").isdigit(), f"non-integer ONEDNN_PRIMITIVE_CACHE_CAPACITY {raw!r}"
     assert int(raw) >= 0
+
+
+# --- #6319: torch 2.14's Triton kernels are off (no C compiler needed) ---
+
+
+@pytest.mark.parametrize("operator, seen", [(None, "1"), ("0", "0")])
+def test_torch_native_jit_is_off_before_the_first_torch_import(tmp_path, operator, seen):
+    """torch reads TORCH_DISABLE_NATIVE_JIT once, at `import torch`, so what
+    counts is the value at that moment. A stand-in `torch` records it, in a
+    fresh process: this one has imported main (and maybe torch) already.
+    """
+    (tmp_path / "torch.py").write_text(
+        "import os\nSEEN = os.environ.get('TORCH_DISABLE_NATIVE_JIT')\n", encoding="utf-8"
+    )
+    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    env.pop("TORCH_DISABLE_NATIVE_JIT", None)
+    if operator is not None:
+        env["TORCH_DISABLE_NATIVE_JIT"] = operator
+    result = subprocess.run(
+        [sys.executable, "-c", "import main, torch; print(torch.SEEN)"],
+        cwd=str(SIDECAR_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == seen
 
 
 # --- side-11: env-gated MKLDNN disable (variable-shape host-leak probe) ---

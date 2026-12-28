@@ -43,6 +43,11 @@ describe('VenvBootstrap — controlled idle states', () => {
     // decision-Z: both Windows and macOS/Linux instructions must be visible
     expect(screen.getByText(/py -3\.12/i)).toBeInTheDocument();
     expect(screen.getByText(/python3\.12 -m venv/i)).toBeInTheDocument();
+    // #6319: a plain requirements install cannot find the +cu132 build.
+    expect(screen.getAllByText(/pip install -r requirements\/manual\.txt/)).toHaveLength(2);
+    expect(screen.getByTestId('venv-bootstrap-manual')).toHaveTextContent(
+      'Without an NVIDIA card, use requirements/cpu.txt instead of requirements/manual.txt.',
+    );
     expect(screen.getByRole('button', { name: /re-check/i })).toBeInTheDocument();
   });
 

@@ -75,7 +75,7 @@ function reset() {
   rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(root, 'books'), { recursive: true });
 }
-const empty = { followers: [], heldElsewhere: false, holderBookIds: new Set<string>(), unreadableDirs: [] };
+const empty = { books: [], followers: [], heldElsewhere: false, holderBookIds: new Set<string>(), unreadableDirs: [] };
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'voice-uuid-fork-test-'));

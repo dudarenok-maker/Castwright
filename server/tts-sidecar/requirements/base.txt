@@ -46,6 +46,9 @@ psutil>=5.9
 # repo ends as "Cannot find an appropriate cached snapshot folder" — the same text as
 # a network outage, which cannot be told apart by message (#2131).
 faster-whisper>=1.2,<2.0
+# Whisper on the graphics card loads CTranslate2's cuBLAS 12 (#6319); a new major
+# may ask for another one.
+ctranslate2<5
 
 # Shared transformers lockstep, on Transformers 5 (#1228): Qwen (qwen-tts-hf) needs
 # >=5.15.1, and 5.16 moves `rope_theta`, which can break other models in the same

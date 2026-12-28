@@ -34,8 +34,31 @@ vi.mock('../workspace/repaired-book-gate.js', () => ({
    tts/venv-bootstrap.test.ts). */
 const readKokoroCpuReason = vi.fn((_repoRoot: string, _live?: object): string | null => null);
 const getRunningVenvBootstrapJob = vi.fn((): unknown => null);
-vi.mock('../tts/kokoro-cpu-reason.js', () => ({
-  readKokoroCpuReason: (repoRoot: string, live?: object) => readKokoroCpuReason(repoRoot, live),
+/* The route's helper is the real one, over the stubbed file reader. */
+vi.mock('../tts/kokoro-cpu-reason.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../tts/kokoro-cpu-reason.js')>();
+  return {
+    ...actual,
+    readShownKokoroCpuReason: (
+      repoRoot: string,
+      state: Parameters<typeof actual.readShownKokoroCpuReason>[1],
+    ) =>
+      actual.readShownKokoroCpuReason(
+        repoRoot,
+        state,
+        (root, live) => readKokoroCpuReason(root, live) as 'no-build' | 'not-installed' | null,
+      ),
+  };
+});
+const kokoroFiles = vi.fn(() => false);
+vi.mock('../tts/kokoro-install-detect.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  detectKokoroInstalledOnDisk: () => kokoroFiles(),
+}));
+const runtimeProfile = vi.fn(() => 'cpu');
+vi.mock('../tts/spawn-sidecar.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  resolveVenvRuntimeProfile: () => runtimeProfile(),
 }));
 vi.mock('../tts/venv-bootstrap.js', () => ({
   getRunningVenvBootstrapJob: () => getRunningVenvBootstrapJob(),
@@ -147,6 +170,39 @@ describe('GET /api/info', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => body })));
     await request(app).get('/api/info');
     expect(readKokoroCpuReason).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining(live));
+  });
+
+  it.each([
+    ['every condition holds', {}, 'not-working'],
+    ['CUDA verified', { health: { cuda_verified: true } }, null],
+    ['CUDA not tried yet', { health: { cuda_verified: null } }, null],
+    ['the voice files are missing', { files: false }, null],
+    ['the package is missing', { health: { cuda_verified: false, kokoro_package_installed: false } }, null],
+    ['the import failed', { health: { cuda_verified: false, kokoro_import_ok: false } }, null],
+    ['the profile is cpu', { profile: 'cpu' }, null],
+    ['the profile is amd', { profile: 'amd' }, null],
+    ['the device setting is cpu', { device: 'cpu' }, null],
+    ['a runtime job runs', { job: true }, null],
+  ] as const)("'not-working' when %s (#6319)", async (_name, over, expected) => {
+    const c: {
+      health?: object;
+      files?: boolean;
+      profile?: string;
+      device?: string;
+      job?: boolean;
+    } = over;
+    vi.stubEnv('KOKORO_DEVICE', c.device);
+    kokoroFiles.mockReturnValue(c.files ?? true);
+    runtimeProfile.mockReturnValue(c.profile ?? 'nvidia');
+    if (c.job) getRunningVenvBootstrapJob.mockReturnValueOnce({ id: '1', status: 'bootstrapping' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, json: async () => c.health ?? { cuda_verified: false } })),
+    );
+    const res = await request(app).get('/api/info');
+    expect(res.body.kokoroCpuReason).toBe(expected);
+    kokoroFiles.mockReturnValue(false);
+    runtimeProfile.mockReturnValue('cpu');
   });
 
   it.each([

@@ -135,6 +135,22 @@ function manifestPath(voiceUuid: string): string {
   return join(entryDir(voiceUuid), 'voice.json');
 }
 
+/** Is `uuid` a My voices entry's? Asked of the folder, not the manifest, so an entry whose
+    manifest cannot be read still counts. */
+export function isLibraryVoiceUuid(uuid: string | null | undefined): boolean {
+  if (!uuid) return false;
+  try {
+    return existsSync(entryDir(uuid));
+  } catch {
+    return false;
+  }
+}
+
+/** Is this entry a clone, or a copy of one? Its voice is never handed on or copied. */
+export function isCloneEntry(entry: VoiceLibraryEntry): boolean {
+  return entry.provenance === 'cloned' || !!entry.consent || !!entry.clonedFrom;
+}
+
 /** Read one entry's manifest. Returns null when the manifest is missing,
     unparseable, or fails the minimal structural check. */
 export async function readEntry(voiceUuid: string): Promise<VoiceLibraryEntry | null> {

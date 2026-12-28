@@ -309,7 +309,7 @@ describe('the rows a voice route answers with (#6259)', () => {
       .send({ slice: 'cast', patch: { characters: linked } });
     expect(res.status).toBe(200);
     const voice = { ttsEngine: 'qwen', voiceUuid: 'u-src', overrideTtsVoices: design };
-    expect(res.body.castVoices).toEqual([{ id: 'eliza', ...voice, borrowedVoice: voice }]);
+    expect(res.body.castVoices).toEqual([{ id: 'eliza', voiceId: 'eliza', ...voice, borrowedVoice: voice }]);
     const now = client.withSavedVoices(linked, linked, res.body.castVoices);
     expect(await voicesOf(S, 'Later', now, 'kokoro')).toEqual({ eliza: 'qwen-u-src' });
   });

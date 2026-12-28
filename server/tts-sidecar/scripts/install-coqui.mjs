@@ -344,9 +344,10 @@ function main() {
     step('        python -m venv .venv');
     step(
       process.platform === 'win32'
-        ? '        .venv\\Scripts\\pip install -r requirements.txt'
-        : '        .venv/bin/pip install -r requirements.txt',
+        ? '        .venv\\Scripts\\pip install -r requirements\\manual.txt'
+        : '        .venv/bin/pip install -r requirements/manual.txt',
     );
+    step('      Without an NVIDIA card, use requirements/cpu.txt instead.');
     process.exit(1);
   }
   step(`Using venv python: ${python}`);

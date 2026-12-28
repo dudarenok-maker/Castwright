@@ -32,7 +32,7 @@ import { getDuplicateBookIdRepairs } from '../workspace/duplicate-bookid-sweep.j
 import { currentRepairEpoch } from '../workspace/repaired-book-gate.js';
 import { getCachedUpdateStatus, refreshUpdateStatusInBackground } from './updates.js';
 import { getRunningVenvBootstrapJob } from '../tts/venv-bootstrap.js';
-import { readKokoroCpuReason, type KokoroLive } from '../tts/kokoro-cpu-reason.js';
+import { readShownKokoroCpuReason, type KokoroLive } from '../tts/kokoro-cpu-reason.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 /* server/{src,dist}/routes → repoRoot is three levels up. RELEASE_NOTES.md ships
@@ -178,10 +178,11 @@ infoRouter.get('/', async (_req: Request, res: Response) => {
     /* #6170 — why Kokoro runs on the CPU. Null while a runtime job runs (the plain
        build is in place for a while), when the CUDA session verified, and when the
        package is known not to load. */
-    kokoroCpuReason:
-      getRunningVenvBootstrapJob() !== null || sidecar.cudaVerified === true
-        ? null
-        : readKokoroCpuReason(REPO_ROOT, sidecar.kokoroLive),
+    kokoroCpuReason: readShownKokoroCpuReason(REPO_ROOT, {
+      live: sidecar.kokoroLive,
+      cudaVerified: sidecar.cudaVerified,
+      jobRunning: getRunningVenvBootstrapJob() !== null,
+    }),
     activeEngine: engineForModelKey(getResolvedTtsModelKey()),
     /* fe-27 — in-app update notifier. Cached GitHub-Releases check, read
        non-blocking (null while cold/unreachable → notifier stays dark). */

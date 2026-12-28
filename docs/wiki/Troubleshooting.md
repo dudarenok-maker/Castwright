@@ -27,7 +27,7 @@ The sidecar logs to `logs/server.log` (the Node server captures sidecar stdout).
 
 ### GPU not detected
 
-Sidecar will fall back to CPU and log it. **On Windows / Linux (NVIDIA):** verify `nvidia-smi` works at the OS level — driver mismatches (e.g. CUDA 11.x runtime on a 12.x driver) are the common culprit; reinstall the matching CUDA runtime from <https://developer.nvidia.com/cuda-downloads>. **On macOS (Apple Silicon):** the GPU is used automatically via Metal — no driver setup is needed, and the sidecar log should show `device=mps`. **On AMD (experimental):** if `/about` shows the engines on CPU and a `.accelerator-fallback.json` sits in the sidecar venv, the ROCm install didn't take — update your AMD driver (latest Adrenalin) and confirm your GPU is ROCm-supported, then reinstall (delete the venv and re-bootstrap). AMD support is a preview; if it won't accelerate, set `ACCELERATOR=cpu` to silence the warning, or run a supported NVIDIA/Apple machine for full speed. Force a device with `QWEN_DEVICE=cpu` (or `mps`) in `server/.env` if you need to override the auto-detection.
+Sidecar will fall back to CPU and log it. **On Windows / Linux (NVIDIA):** check the driver with `nvidia-smi`: it must run, and report driver 580 or newer. The app installs its own CUDA libraries, so you do not need a CUDA download from NVIDIA; after updating the driver, **Rebuild** the voice engine runtime in the Model Manager. **On macOS (Apple Silicon):** the GPU is used automatically via Metal — no driver setup is needed, and the sidecar log should show `device=mps`. **On AMD (experimental):** if `/about` shows the engines on CPU and a `.accelerator-fallback.json` sits in the sidecar venv, the ROCm install didn't take — update your AMD driver (latest Adrenalin) and confirm your GPU is ROCm-supported, then reinstall (delete the venv and re-bootstrap). AMD support is a preview; if it won't accelerate, set `ACCELERATOR=cpu` to silence the warning, or run a supported NVIDIA/Apple machine for full speed. Force a device with `QWEN_DEVICE=cpu` (or `mps`) in `server/.env` if you need to override the auto-detection.
 
 ### "Cannot find module '../../dist/index.html'"
 
@@ -43,6 +43,34 @@ Two ways around it:
 - **Go fully local (most robust for copyrighted manuscripts).** Switch to Local Ollama in Admin → Model Manager, run Ollama with `ollama pull qwen3.5:4b`. Local models apply no content filter at all. See [Installing Castwright](Installing-Castwright).
 
 After editing `server/.env`, click **Try again** in the app — it resumes from the first uncached chapter.
+
+## NVIDIA machines and CUDA 13 (1.19.0)
+
+### "Your NVIDIA driver is version …"
+
+1.19.0 needs NVIDIA driver 580 or newer. Update the driver, then try again. The message means the voice engine was not changed.
+
+### "No matching distribution found for torch==2.14.1+cu132"
+
+**When updating from v1.16 or older:** an NVIDIA machine cannot go straight to 1.19.0. The update stops before it changes a voice engine package, and your old version keeps running. Update to v1.18.0 first, using the `castwright-v1.18.0.zip` file from its [GitHub release](https://github.com/dudarenok-maker/Castwright/releases/tag/v1.18.0), then update to 1.19.0.
+
+**After `pip install -r requirements.txt` by hand:** use `pip install -r requirements/manual.txt` instead. It adds PyTorch's `cu132` index.
+
+### Going back to v1.18 by hand
+
+On the 1.19.0 voice engine runtime, v1.18 still runs Kokoro and Qwen, but not Coqui, and its installers put CUDA 12 packages into the runtime, after which PyTorch no longer loads. After you switch back, delete the voice engine's `venv` folder and run setup again. In a release install that folder is `venv` in the install folder; in a source checkout it is `server/tts-sidecar/.venv`. Your books and voices are kept.
+
+### Pinokio: the update refused your driver
+
+Pinokio has already fetched the new app when the driver check refuses, and the voice engine is still the old one. The message shows only in Pinokio's window. Update the NVIDIA driver, then press **Update** again.
+
+### An update stopped and the voice engine does not start
+
+Free some disk space, then update again. As a last resort, delete the `venv` folder (see "Going back to v1.18 by hand" for where it is) and run setup.
+
+### Whisper runs on the CPU
+
+Whisper uses the CPU unless you set it to the graphics card. On the card it needs one more library (about 600 MB): press **Download** in the notice, or **Try again** if the install failed. If the notice says Whisper could not use the graphics card, the server log has the details. After an error during a transcription, Whisper stays on the CPU until the voice engine restarts. On Linux on ARM it always runs on the CPU.
 
 ## Failures the app can name
 
