@@ -2602,6 +2602,35 @@ describe('SetupRoute — re-reads readiness while the voice engine is starting (
     expect(shown()).toBe('pass / pass');
   });
 
+  /* #6319 — the app-wide Whisper line has the Download button too. */
+  it('reads again when the app-wide Whisper line says its library is installed', async () => {
+    const read = vi.spyOn(api, 'getSetupReadiness').mockResolvedValue(answer('pass'));
+    const store = makeStore();
+    const view = (status: string) => (
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/setup']}>
+          <Routes>
+            <Route
+              element={
+                <Outlet
+                  context={{ ttsLifecycle: { sidecarHealth: { whisperGpu: { status } } } }}
+                />
+              }
+            >
+              <Route path="/setup" element={<SetupRoute />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </Provider>
+    );
+    const { rerender } = render(view('installing'));
+    await tick(0);
+    expect(read).toHaveBeenCalledTimes(1);
+    rerender(view('installed'));
+    await tick(0);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it('stops polling on unmount', async () => {
     const read = vi.spyOn(api, 'getSetupReadiness').mockResolvedValue(answer('unreachable-transient'));
     const view = await renderSetup();

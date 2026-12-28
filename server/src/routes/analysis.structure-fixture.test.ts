@@ -375,13 +375,13 @@ describe('#2254 1A — recovery on vs off on a merged paragraph', () => {
     return { result, det: st.deterministic[0], reason, flagged };
   }
 
-  it('Arm 1, recovery ON: an in-roster wrong id is corrected to the tag speaker (tag-correct, 0.9, unflagged)', async () => {
+  it('Arm 1, recovery ON: an in-roster wrong id is kept and marked against the tag (#6492)', async () => {
     const { result, det, reason, flagged } = await runWithWrongTurn('tobias');
     expect(result.structureReport?.alignedPct).toBe(100);
-    expect(det.characterId).toBe('mairin');
-    expect(reason).toBe('tag-correct:mairin');
-    expect(det.confidence).toBe(CONFIDENCE.TAG_CORRECT);
-    expect(flagged).toBe(false);
+    expect(det.characterId).toBe('tobias');
+    expect(reason).toBe('tag-keep-flag:tobias-vs-mairin');
+    expect(det.confidence).toBe(CONFIDENCE.TAG_KEEP_FLAG);
+    expect(flagged).toBe(true);
   });
 
   it('Arm 1, recovery OFF: the in-roster wrong id is kept and flagged below 0.75', async () => {

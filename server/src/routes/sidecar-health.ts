@@ -25,6 +25,7 @@ import { setLastKnownCoquiVersion } from '../tts/coqui-version-state.js';
 import { asrEnabled } from '../tts/segment-asr-qa.js';
 import { getActiveSupervisor, SidecarHoldRefusedError } from '../tts/sidecar-supervisor.js';
 import { getCoquiExtrasNotice } from '../tts/coqui-extras-autoinstall.js';
+import { getWhisperGpuNotice } from '../tts/whisper-gpu-notice.js';
 import { setLastKnownVram } from '../gpu/vram-state.js';
 import {
   setLastKnownEngineDevices,
@@ -158,6 +159,9 @@ interface SidecarHealthBody {
      an older sidecar → false / null below. */
   asr_loaded?: boolean;
   asr_device?: string | null;
+  /* #6319 — whether Whisper can use the card. null while the sidecar cannot
+     say (or the setting does not ask for it); absent on an older sidecar. */
+  asr_gpu_ready?: boolean | null;
   /* #2131 — the name of the Whisper model that last failed to load in this
      running sidecar process. Sticky engine state, not a lint of the config
      (owner decision 1): cleared when a load succeeds, empty again after any
@@ -428,6 +432,8 @@ export interface SidecarHealthResult {
   asrEnabled?: boolean;
   asrLoaded?: boolean;
   asrDevice?: string | null;
+  /* #6319 — forwarded from asr_gpu_ready; null on an older sidecar too. */
+  asrGpuReady?: boolean | null;
   /* #2131 — the sidecar's sticky record of the Whisper model that last
      failed to load, forwarded from the body's asr_load_failed_model. null
      when no load has failed, on an older sidecar, or on wire garbage
@@ -548,6 +554,7 @@ export async function probeSidecarHealth(): Promise<SidecarHealthResult> {
       asrEnabled: asrEnabled(),
       asrLoaded: body.asr_loaded === true,
       asrDevice: typeof body.asr_device === 'string' ? body.asr_device : null,
+      asrGpuReady: typeof body.asr_gpu_ready === 'boolean' ? body.asr_gpu_ready : null,
       /* #2131 — forward the name of the model that last failed to load. A
          non-empty string passes through; everything else (the sidecar's own
          null for "no failure", an absent key on an older sidecar, non-string
@@ -612,7 +619,15 @@ sidecarHealthRouter.get('/health', async (_req: Request, res: Response) => {
      (not in probeSidecarHealth, which /api/diagnostics reuses) and is attached
      to unreachable replies too: the install runs BEFORE the sidecar is up. */
   const coquiExtras = getCoquiExtrasNotice();
-  res.json({ ...(await probeSidecarHealth()), ...(coquiExtras ? { coquiExtras } : {}) });
+  const health = await probeSidecarHealth();
+  /* #6319 — where Whisper's graphics card library stands. Not part of the probe
+     either: it is this server's own state, known without the voice engine. */
+  const whisperGpu = await getWhisperGpuNotice(health);
+  res.json({
+    ...health,
+    ...(coquiExtras ? { coquiExtras } : {}),
+    ...(whisperGpu ? { whisperGpu } : {}),
+  });
 });
 
 /* POST /api/sidecar/load — proxies to the sidecar's /load endpoint with a

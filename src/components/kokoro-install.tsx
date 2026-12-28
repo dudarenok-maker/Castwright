@@ -13,7 +13,7 @@
 import { useState } from 'react';
 import { PrimaryButton } from './primitives';
 import { useInstallJobPoll } from '../hooks/use-install-job-poll';
-import type { KokoroCpuReason } from './kokoro-cpu-notice';
+import { KOKORO_CPU_SENTENCE, type KokoroCpuReason } from './kokoro-cpu-notice';
 import type { EngineHealthState, PackageFault } from '../lib/api';
 
 export interface KokoroInstallJob {
@@ -22,7 +22,13 @@ export interface KokoroInstallJob {
   step: string | null;
   error: string | null;
   /** What the ONNX runtime restore did (#6170). */
-  ortOutcome?: 'not-needed' | 'already-in-place' | 'swapped' | 'cpu-fallback' | null;
+  ortOutcome?:
+    | 'not-needed'
+    | 'already-in-place'
+    | 'swapped'
+    | 'cpu-fallback'
+    | 'runtime-outdated'
+    | null;
   /** The job was "Try the GPU again" on an installed Kokoro (#6170). */
   gpuRetry?: boolean;
   /** Whether Kokoro still works after a failed retry; null when unknown. */
@@ -72,13 +78,19 @@ export function KokoroInstall({
   const packageFaulty =
     status.packageBroken || status.packageFault !== 'ok' || status.state === 'package-missing';
 
-  /* Only `not-installed` can be retried: on ARM (`no-build`) every install ends
-     `cpu-fallback`, and trying again cannot help. */
+  /* Only `not-installed` can be retried: on a processor with no GPU build
+     (`no-build`) every install ends `cpu-fallback`, and on `not-working` the
+     GPU files are already installed, so trying again cannot help. */
   const gpuSupportFailed =
     cpuReason === 'not-installed' && job?.ortOutcome === 'cpu-fallback' ? (
       <p className="text-xs text-amber-800">
         The GPU support could not be installed. Check your internet connection and free disk space,
         then try again. The server log has the details.
+      </p>
+    ) : cpuReason === 'not-installed' && job?.ortOutcome === 'runtime-outdated' ? (
+      <p className="text-xs text-amber-800">
+        The voice engine runtime is older than the app. Rebuild it in the Model Manager to use the
+        graphics card.
       </p>
     ) : null;
 
@@ -108,6 +120,9 @@ export function KokoroInstall({
           </div>
           {cpuReason === 'no-build' && (
             <p className="text-xs text-amber-800">It runs on the CPU on this machine.</p>
+          )}
+          {cpuReason === 'not-working' && (
+            <p className="text-xs text-amber-800">{KOKORO_CPU_SENTENCE['not-working']}</p>
           )}
           {cpuReason === 'not-installed' && (
             <div className="flex items-center gap-3 flex-wrap">

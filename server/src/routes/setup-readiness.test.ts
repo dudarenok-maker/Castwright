@@ -3,6 +3,8 @@ import { describe, it, expect } from 'vitest';
 import { buildSetupReadiness } from './setup-readiness.js';
 import type { BlockerDiagnosis } from './setup-readiness.js';
 
+const speechCheck = { mode: 'off', library: 'not-needed' } as const;
+
 function pass(message = 'ok'): BlockerDiagnosis {
   return { status: 'pass', cause: 'pass', message, remediation: '' };
 }
@@ -16,6 +18,7 @@ function warn(message = 'no backup'): BlockerDiagnosis {
 describe('buildSetupReadiness', () => {
   it('is ready when all four blockers pass', () => {
     const r = buildSetupReadiness({
+      speechCheck,
       sidecar: pass(), ffmpeg: pass(), tts: pass(), analyzer: pass(), gpu: 'cuda', vramTotalMb: 8192,
     });
     expect(r.ready).toBe(true);
@@ -24,6 +27,7 @@ describe('buildSetupReadiness', () => {
 
   it('is not ready when the sidecar blocker fails', () => {
     const r = buildSetupReadiness({
+      speechCheck,
       sidecar: fail('venv-missing'), ffmpeg: pass(), tts: pass(), analyzer: pass(), gpu: 'cuda', vramTotalMb: 8192,
     });
     expect(r.ready).toBe(false);
@@ -32,6 +36,7 @@ describe('buildSetupReadiness', () => {
 
   it('is not ready when the tts blocker fails', () => {
     const r = buildSetupReadiness({
+      speechCheck,
       sidecar: pass(), ffmpeg: pass(), tts: fail('no-engine-installed'), analyzer: pass(), gpu: 'cuda', vramTotalMb: 8192,
     });
     expect(r.ready).toBe(false);
@@ -39,6 +44,7 @@ describe('buildSetupReadiness', () => {
 
   it('is not ready when the ffmpeg blocker fails', () => {
     const r = buildSetupReadiness({
+      speechCheck,
       sidecar: pass(), ffmpeg: fail('both-missing'), tts: pass(), analyzer: pass(), gpu: 'cuda', vramTotalMb: 8192,
     });
     expect(r.ready).toBe(false);
@@ -46,6 +52,7 @@ describe('buildSetupReadiness', () => {
 
   it('is not ready when the analyzer blocker fails', () => {
     const r = buildSetupReadiness({
+      speechCheck,
       sidecar: pass(), ffmpeg: pass(), tts: pass(), analyzer: fail('no-gemini-key'), gpu: 'cuda', vramTotalMb: 8192,
     });
     expect(r.ready).toBe(false);
@@ -53,6 +60,7 @@ describe('buildSetupReadiness', () => {
 
   it('surfaces the gpu info string and passes through completedAt', () => {
     const r = buildSetupReadiness({
+      speechCheck,
       sidecar: pass(), ffmpeg: pass(), tts: pass(), analyzer: pass(), gpu: 'cuda · 1.2/8.0 GB',
       vramTotalMb: 8192,
       completedAt: '2026-01-01T00:00:00.000Z',
@@ -63,6 +71,7 @@ describe('buildSetupReadiness', () => {
 
   it('defaults completedAt to null when omitted', () => {
     const r = buildSetupReadiness({
+      speechCheck,
       sidecar: pass(), ffmpeg: pass(), tts: pass(), analyzer: pass(), gpu: '', vramTotalMb: null,
     });
     expect(r.completedAt).toBeNull();
@@ -70,6 +79,7 @@ describe('buildSetupReadiness', () => {
 
   it('ready=true when the only non-pass blocker is analyzer warn', () => {
     const r = buildSetupReadiness({
+      speechCheck,
       sidecar: pass(), ffmpeg: pass(), tts: pass(), analyzer: warn(), gpu: '', vramTotalMb: null,
     });
     expect(r.ready).toBe(true);
@@ -77,6 +87,7 @@ describe('buildSetupReadiness', () => {
 
   it('ready=false on analyzer fail', () => {
     const r = buildSetupReadiness({
+      speechCheck,
       sidecar: pass(), ffmpeg: pass(), tts: pass(), analyzer: fail('no-gemini-key'), gpu: '', vramTotalMb: null,
     });
     expect(r.ready).toBe(false);
@@ -84,6 +95,7 @@ describe('buildSetupReadiness', () => {
 
   it('buildSetupReadiness carries vramTotalMb through info', () => {
     const r = buildSetupReadiness({
+      speechCheck,
       sidecar: pass(), ffmpeg: pass(), tts: pass(), analyzer: pass(),
       gpu: 'cuda', vramTotalMb: 8192, completedAt: null,
     });
@@ -92,6 +104,7 @@ describe('buildSetupReadiness', () => {
 
   it('carries a null vramTotalMb through when there is no GPU', () => {
     const r = buildSetupReadiness({
+      speechCheck,
       sidecar: pass(), ffmpeg: pass(), tts: pass(), analyzer: pass(),
       gpu: 'CPU — no GPU detected', vramTotalMb: null,
     });

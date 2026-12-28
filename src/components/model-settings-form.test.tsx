@@ -69,6 +69,7 @@ function readinessWith(analyzer: BlockerDiagnosis): SetupReadiness {
     completedAt: null,
     blockers: { sidecar: PASS, ffmpeg: PASS, tts: PASS, analyzer },
     info: { gpu: '', vramTotalMb: null },
+    speechCheck: { mode: 'off', library: 'not-needed' },
   };
 }
 
