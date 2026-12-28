@@ -27,7 +27,8 @@ const DRIVER_SENTENCE = /Your NVIDIA driver is version /;
 // Replaces the check's own hint: Reset reads no in-app choice, only its environment.
 const CPU_ROUTE =
   'If there is no such driver for your card, add the line ACCELERATOR=cpu to the ENVIRONMENT ' +
-  'file of this app (Configure in Pinokio), then press Reset again. Everything then runs on the CPU.';
+  'file of this app (Settings, then Edit file, on its page in Pinokio), then press Reset again. ' +
+  'Everything then runs on the CPU.';
 const GOES_ON = '[reset-guard] The computer check did not stop Reset. Going on.\n';
 
 /** The refusal in the check's result, or null when it did not clearly refuse. */

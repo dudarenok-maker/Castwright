@@ -495,6 +495,7 @@ export const STEPS = [
         'server/tts-sidecar/scripts/nvidia-driver.mjs',
         'scripts/git-env.mjs',
         'server/.env.example',
+        'public/icon-512.png',
       ],
       includeLockfiles: [],
     },

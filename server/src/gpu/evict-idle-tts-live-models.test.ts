@@ -72,9 +72,9 @@ describe('evictIdleQwenBase keeps what another live design or mint uses (#4533)'
     expect(keep).toMatchObject({ keep06: false, keep17: true });
   });
 
-  it('a mint calling its own lever alone frees the 0.6B only (count-minus-self, its own 1.7B keep is unchanged)', async () => {
+  it('a mint calling its own lever alone keeps both tiers (#6417)', async () => {
     const keep = await ask({ design: 0, mint: 1 }, { modelKey: 'qwen3-tts-0.6b', purpose: 'mint' });
-    expect(keep).toMatchObject({ keep06: false, keep17: true });
+    expect(keep).toMatchObject({ keep06: true, keep17: true });
   });
 
   it('a mint while ANOTHER design is live AND resident keeps the 0.6B too', async () => {

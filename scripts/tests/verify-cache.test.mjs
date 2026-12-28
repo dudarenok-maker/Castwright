@@ -680,6 +680,7 @@ for (const file of [
   'server/tts-sidecar/scripts/nvidia-driver.mjs',
   'scripts/git-env.mjs',
   'server/.env.example',
+  'public/icon-512.png',
 ]) {
   test(`stepTouchedByDiff: a ${file} diff matches test:pinokio (#6562)`, () => {
     assert.equal(stepTouchedByDiff(stepByName['test:pinokio'], [file]), true);

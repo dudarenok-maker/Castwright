@@ -96,7 +96,7 @@ On the 1.19.0 voice engine runtime, v1.18 still runs Kokoro and Qwen, but not Co
 
 ### Pinokio: the update refused your driver
 
-Pinokio has already fetched the new app when the driver check refuses, and the voice engine is still the old one. The message shows only in Pinokio's window. Update the NVIDIA driver, then press **Update** again. **Reset** also stops on such a driver, before it removes anything. If there is no newer driver for your card, add the line `ACCELERATOR=cpu` to the `ENVIRONMENT` file of the app (**Configure** in Pinokio), then press **Reset** again: everything then runs on the CPU.
+Pinokio has already fetched the new app when the driver check refuses, and the voice engine is still the old one. The message shows only in Pinokio's window. Update the NVIDIA driver, then press **Update** again. **Reset** also stops on such a driver, before it removes anything. If there is no newer driver for your card, add the line `ACCELERATOR=cpu` to the `ENVIRONMENT` file of the app (**Settings**, then **Edit file**, on its page in Pinokio), then press **Reset** again: everything then runs on the CPU.
 
 ### An update stopped and the voice engine does not start
 

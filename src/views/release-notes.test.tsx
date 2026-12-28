@@ -33,4 +33,40 @@ describe('ReleaseNotesView', () => {
     render(<ReleaseNotesView />);
     expect(screen.getByText(/on this version/i)).toBeInTheDocument();
   });
+
+  it('shows http links as links, in bold and plain text, several per bullet', () => {
+    h.info = {
+      appVersion: '1.7.0',
+      releaseNotes:
+        '# Castwright 1.7.0\n- **Follow [the steps](https://example.com/steps) first.** See [the fix](https://example.com/fix).',
+    };
+    render(<ReleaseNotesView />);
+    const steps = screen.getByRole('link', { name: 'the steps' });
+    expect(steps).toHaveAttribute('href', 'https://example.com/steps');
+    expect(steps).toHaveAttribute('target', '_blank');
+    expect(steps).toHaveAttribute('rel', 'noreferrer');
+    expect(steps.closest('strong')).not.toBeNull();
+    const fix = screen.getByRole('link', { name: 'the fix' });
+    expect(fix).toHaveAttribute('href', 'https://example.com/fix');
+    expect(fix.closest('strong')).toBeNull();
+    expect(screen.getByRole('listitem')).toHaveTextContent('Follow the steps first. See the fix.');
+  });
+
+  it('leaves a non-http address as text', () => {
+    h.info = {
+      appVersion: '1.7.0',
+      releaseNotes: '# Castwright 1.7.0\n- Open [this](javascript:alert(1)).',
+    };
+    render(<ReleaseNotesView />);
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByRole('listitem')).toHaveTextContent('Open [this](javascript:alert(1)).');
+  });
+
+  /* jsdom has no layout, and the bundled notes may hold no long word for the
+     phone e2e spec to trip on, so pin the wrap class itself. */
+  it('lets a bullet break a long unbreakable word', () => {
+    h.info = { appVersion: '1.7.0', releaseNotes: NOTES };
+    render(<ReleaseNotesView />);
+    for (const li of screen.getAllByRole('listitem')) expect(li).toHaveClass('break-words');
+  });
 });

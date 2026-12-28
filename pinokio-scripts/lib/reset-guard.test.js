@@ -28,7 +28,8 @@ const DRIVER_STOP =
   'Your NVIDIA driver is version 551.61. This release needs version 580 or newer. ' +
   'Update the driver, then try again. The voice engine was not changed. ' +
   'If there is no such driver for your card, add the line ACCELERATOR=cpu to the ENVIRONMENT ' +
-  'file of this app (Configure in Pinokio), then press Reset again. Everything then runs on the CPU.';
+  'file of this app (Settings, then Edit file, on its page in Pinokio), then press Reset again. ' +
+  'Everything then runs on the CPU.';
 
 const refused = (sentence) => ({ status: 1, stdout: '', stderr: `[bootstrap-venv] ${sentence}\n` });
 
