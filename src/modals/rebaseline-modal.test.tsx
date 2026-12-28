@@ -67,7 +67,11 @@ const getBookState = vi.fn(async (_bookId: string, _signal?: AbortSignal) => nul
 /* The whole-series aggregation fetch. Default: no series-mates (single-book
    workspace), so the modal works from the anchor cast alone — the pre-
    aggregation baseline. Individual tests override it to inject siblings. */
-const getSeriesCast = vi.fn(async (_bookId: string) => ({ characters: [] as Character[] }));
+const getSeriesCast = vi.fn(
+  async (_bookId: string): Promise<{ characters: Character[]; unreadableBooks?: string[] }> => ({
+    characters: [],
+  }),
+);
 
 vi.mock('../lib/api', () => ({
   api: {
@@ -1824,4 +1828,109 @@ describe('RebaselineModal - a row linked to an earlier book, with a voice of its
     expect(second).toMatchObject({ ...link, voiceId: 'marlow', sharedVoiceId: 'marlow' });
     expect(second.ownVoiceId).toBeUndefined();
   });
+});
+
+describe('RebaselineModal — a book of the series cannot be read (#6601)', () => {
+  const ONE =
+    'Castwright can\'t read "Book Three", so its characters aren\'t listed and its voices won\'t change. Restore that book from a backup or import it again, then re-voice the series once more.';
+  const MORE =
+    "Castwright can't read these books, so their characters aren't listed and their voices won't change: Book Three, Book Four. Restore them from a backup or import them again, then re-voice the series once more.";
+  const FAILED =
+    "The other books of this series could not be loaded, so only this book's characters are listed. A voice you approve is still used in the other books. Close this window and open it again to try once more.";
+
+  /* clearAllMocks keeps queued one-time answers, so a failing test would hand its own to the next. */
+  beforeEach(() => {
+    getSeriesCast.mockReset();
+    getSeriesCast.mockResolvedValue({ characters: [] });
+  });
+
+  const modal = (store: ReturnType<typeof makeStore>, bookId: string) => (
+    <Provider store={store}>
+      <RebaselineModalContainer bookId={bookId} />
+    </Provider>
+  );
+
+  it.each([
+    ['one book', ['Book Three'], ONE],
+    ['two books', ['Book Three', 'Book Four'], MORE],
+  ])('names %s above the list in the first step, and Propose still works', async (_n, titles, text) => {
+    getSeriesCast.mockResolvedValue({ characters: [], unreadableBooks: titles });
+    render(modal(makeStore(CHARACTERS, VOICES), 'book-1'));
+    await waitForReady();
+    const notice = screen.getByTestId('rebaseline-notice');
+    expect(notice.textContent).toBe(text);
+    expect(notice).toHaveAttribute('role', 'status');
+    const list = screen.getByTestId('rebaseline-row-maerin').closest('ul')!;
+    expect(notice.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    expect(await screen.findByTestId('rebaseline-proposal-maerin')).toBeInTheDocument();
+    expect(screen.queryByTestId('rebaseline-notice')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['no unreadableBooks in the answer', { characters: [] as Character[] }],
+    ['an empty list', { characters: [] as Character[], unreadableBooks: [] as string[] }],
+  ])('shows no notice with %s', async (_n, answer) => {
+    getSeriesCast.mockResolvedValue(answer);
+    render(modal(makeStore(CHARACTERS, VOICES), 'book-1'));
+    await waitForReady();
+    expect(screen.queryByTestId('rebaseline-notice')).not.toBeInTheDocument();
+  });
+
+  it("says the other books could not be loaded, and still lists the open book's characters", async () => {
+    getSeriesCast.mockRejectedValue(new Error('scan blew up'));
+    render(modal(makeStore(CHARACTERS, VOICES), 'book-1'));
+    await waitForReady();
+    expect(screen.getByTestId('rebaseline-notice').textContent).toBe(FAILED);
+    expect(screen.getByLabelText('Rebaseline Maerin')).toBeInTheDocument();
+    expect(screen.getByLabelText('Rebaseline Marlow')).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      'the first named a book and the second fails',
+      () => getSeriesCast.mockResolvedValueOnce({ characters: [], unreadableBooks: ['Book Three'] }),
+      () => getSeriesCast.mockRejectedValueOnce(new Error('scan blew up')),
+      FAILED,
+    ],
+    [
+      'the first failed and the second succeeds',
+      () => getSeriesCast.mockRejectedValueOnce(new Error('scan blew up')),
+      () => getSeriesCast.mockResolvedValueOnce({ characters: [] }),
+      null,
+    ],
+  ])('drops the earlier notice for another book: %s', async (_n, first, second, expected) => {
+    first();
+    second();
+    const store = makeStore(CHARACTERS, VOICES);
+    const view = render(modal(store, 'book-1'));
+    expect(await screen.findByTestId('rebaseline-notice')).toBeInTheDocument();
+    view.rerender(modal(store, 'book-2'));
+    await waitFor(() => expect(getSeriesCast).toHaveBeenCalledWith('book-2'));
+    await waitFor(() => expect(screen.queryByTestId('rebaseline-loading')).not.toBeInTheDocument());
+    if (expected === null) expect(screen.queryByTestId('rebaseline-notice')).not.toBeInTheDocument();
+    else expect(screen.getByTestId('rebaseline-notice').textContent).toBe(expected);
+  });
+
+  it.each(['answers', 'fails'])(
+    'ignores the first book when its request %s late',
+    async (how) => {
+      let settle!: () => void;
+      getSeriesCast.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            settle = () =>
+              how === 'answers'
+                ? resolve({ characters: [], unreadableBooks: ['Book Three'] })
+                : reject(new Error('scan blew up'));
+          }),
+      );
+      const store = makeStore(CHARACTERS, VOICES);
+      const view = render(modal(store, 'book-1'));
+      view.rerender(modal(store, 'book-2'));
+      await waitFor(() => expect(screen.queryByTestId('rebaseline-loading')).not.toBeInTheDocument());
+      await act(async () => settle());
+      expect(screen.queryByTestId('rebaseline-notice')).not.toBeInTheDocument();
+    },
+  );
 });

@@ -456,6 +456,8 @@ export interface SeriesRosterResponse {
    Each character also carries `sourceBookId`/`sourceBookTitle` provenance. */
 export interface SeriesCastResponse {
   characters: import('./types').Character[];
+  /* Titles of the series' books that cannot be read (#6601). An older server does not send it. */
+  unreadableBooks?: string[];
 }
 /* POST /api/books/:bookId/cast/add-from-roster — add a new local
    character pulled from a prior series-mate's cast. Used by the
