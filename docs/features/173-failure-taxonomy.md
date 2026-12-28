@@ -34,7 +34,12 @@ owner: null
 5. Analysis-side signatures are `source: 'analysis'` — the generation scan never
    sees them and its match ORDER is byte-identical to the pre-split table.
 6. `failure-remediations.ts` imports nothing (the frontend bundles it directly).
-7. The analysis classifier (`classifyAnalysisFailure`) carries its own copy for
+7. `voice-load-failed` (#6423) is `fatal: false` and matches by error name only
+   (`VoiceLoadFailedError`), ahead of every other generation entry. Its copy is
+   built from the error (voice id, and character names when set), like the
+   pin-blocked `vram-spill` copy; the `failure-remediations.ts` entry is the
+   nameless form that Help shows.
+8. The analysis classifier (`classifyAnalysisFailure`) carries its own copy for
    `disk-full` (`ANALYSIS_DISK_FULL_MESSAGE` / `ANALYSIS_DISK_FULL_REMEDIATION`)
    and for a permanent fs fault (`ANALYSIS_PERMANENT_FS_REMEDIATION`), because
    the `disk-full` entry in `failure-remediations.ts` is written for audio

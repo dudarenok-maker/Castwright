@@ -256,6 +256,13 @@ export function getActiveSupervisor(): SidecarSupervisor | null {
   return _activeSupervisor;
 }
 
+/** #6426 — true once the supervisor has stopped trying to bring the sidecar
+    back (respawn budget spent, or the code-43 streak held it down), so waiting
+    for readiness cannot succeed until someone restarts the voice engine. */
+export function isTtsGivenUp(supervisor = getActiveSupervisor()): boolean {
+  return supervisor !== null && (supervisor.exhaustedEvent() || supervisor.tripEvent() !== null);
+}
+
 /* Synchronous in-flight guard (module-level). Set before the first `await`
    below and cleared in `finally` — because JS has no preemption between
    awaits, this closes a race a `supervisor.recycling()`-only check would

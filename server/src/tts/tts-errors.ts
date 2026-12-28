@@ -51,3 +51,19 @@ export class NoCapacityError extends Error {
     this.pinBlocked = pinBlocked;
   }
 }
+
+/* #6423 — the sidecar's `voice_load_failed` 409: the voice's cached file is there
+   but cannot be loaded. Not transient: the same file fails the same way again. */
+export class VoiceLoadFailedError extends Error {
+  readonly voiceName: string;
+  /* Empty at the throw site, which knows only the voice id. */
+  readonly characterNames: string[] = [];
+  readonly status = 409;
+  readonly transient = false;
+
+  constructor(voiceName: string) {
+    super(`Voice '${voiceName}' could not be loaded.`);
+    this.name = 'VoiceLoadFailedError';
+    this.voiceName = voiceName;
+  }
+}

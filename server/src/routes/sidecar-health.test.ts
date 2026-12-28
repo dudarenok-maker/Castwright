@@ -2086,6 +2086,56 @@ describe('GET /api/sidecar/health — coquiExtras notice (#4961)', () => {
   });
 });
 
+describe('GET /api/sidecar/health — ttsDown once the supervisor has given up (#6426)', () => {
+  const stubSupervisor = (exhausted: boolean, trip: unknown = null) =>
+    vi.mocked(supervisorMod.getActiveSupervisor).mockReturnValue({
+      exhaustedEvent: () => exhausted,
+      tripEvent: () => trip,
+    } as unknown as ReturnType<typeof supervisorMod.getActiveSupervisor>);
+  const unreachable = () => fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
+  const reachable = () =>
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+  afterEach(() => {
+    vi.mocked(supervisorMod.getActiveSupervisor).mockReturnValue(null);
+  });
+
+  it('sets ttsDown when the respawn budget is spent and the sidecar is unreachable', async () => {
+    stubSupervisor(true);
+    unreachable();
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body).toMatchObject({ status: 'unreachable', ttsDown: true });
+    expect(res.body).not.toHaveProperty('ttsTripped');
+  });
+
+  it('sets ttsDown when a code-43 trip holds the unreachable sidecar down', async () => {
+    stubSupervisor(false, { kind: 'trip' });
+    unreachable();
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body).toMatchObject({ ttsDown: true, ttsTripped: true });
+  });
+
+  it('omits ttsDown when given up but the sidecar answers', async () => {
+    stubSupervisor(true);
+    reachable();
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body.status).toBe('reachable');
+    expect(res.body).not.toHaveProperty('ttsDown');
+  });
+
+  it('omits ttsDown when unreachable but the supervisor is still trying', async () => {
+    stubSupervisor(false);
+    unreachable();
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body).not.toHaveProperty('ttsDown');
+  });
+});
+
 describe('GET /api/sidecar/health — whisperGpu (#6319)', () => {
   beforeEach(() => {
     vi.stubEnv('ASR_DEVICE', 'cuda');
