@@ -57,8 +57,8 @@
    takes the claim, re-checks the target still carries that id (else
    BundleConflictError), renames the staged files outside `audio/` over the live
    ones (per-file atomic, not bundle-atomic — a crash after the first rename but
-   before the last leaves a half-imported book; operators recover by deleting
-   the partial target dir and re-importing), and installs each chapter's take
+   before the last leaves a half-imported book, which importing again repairs),
+   and installs each chapter's take
    through the take module (`replaceTakesFromBundle`), which replaces that
    chapter's local live and previous takes whole. A crash leaves an orphan
    `.staging/<nonce>` which the startup sweep removes after an hour. */
