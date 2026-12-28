@@ -29,7 +29,9 @@ import {
   ensureSidecarEngineReady,
   reconcileResidentQwenTiers,
   UNLOAD_DISPATCHER,
+  SidecarDownError,
 } from './ensure-sidecar-loaded.js';
+import { registerActiveSupervisor, type SidecarSupervisor } from './sidecar-supervisor.js';
 
 /* reconcileResidentQwenTiers' /unload moved to undici's fetch — it needs
    UNLOAD_DISPATCHER plus its own ceiling, because that call waits on the
@@ -432,5 +434,51 @@ describe('ensureSidecarEngineReady — withGpuLoad gate', () => {
     const { ensureSidecarEngineReady: ensureReady } = await import('./ensure-sidecar-loaded.js');
     await ensureReady('gemini' as never);
     expect(gate).not.toHaveBeenCalled();
+  });
+});
+
+/* #6426 — once the supervisor has given up, waiting cannot help. */
+describe('ensureSidecarEngineReady when the supervisor has given up (#6426)', () => {
+  const supervisor = (exhausted: boolean, tripped: boolean) =>
+    ({
+      exhaustedEvent: () => exhausted,
+      tripEvent: () => (tripped ? { devices: [] } : null),
+    }) as unknown as SidecarSupervisor;
+  afterEach(() => registerActiveSupervisor(null));
+
+  const unreachable = () => vi.fn().mockRejectedValue(new Error('ECONNREFUSED'));
+
+  it.each([
+    ['exhausted', true, false],
+    ['tripped', false, true],
+  ])('rejects after one poll when %s and unreachable', async (_label, exhausted, tripped) => {
+    registerActiveSupervisor(supervisor(exhausted, tripped));
+    const f = unreachable();
+    global.fetch = f as unknown as typeof fetch;
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(ensureSidecarEngineReady('qwen', undefined, FAST)).rejects.toBeInstanceOf(
+      SidecarDownError,
+    );
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(forceSidecarRecycleMock).not.toHaveBeenCalled();
+  });
+
+  it('uses a sidecar that answers ready, whatever the supervisor says', async () => {
+    registerActiveSupervisor(supervisor(true, true));
+    global.fetch = vi.fn().mockResolvedValue(readyResp) as unknown as typeof fetch;
+    await expect(ensureSidecarEngineReady('qwen', undefined, FAST)).resolves.toBeUndefined();
+  });
+
+  it('keeps polling an unreachable sidecar while the supervisor has not given up', async () => {
+    registerActiveSupervisor(supervisor(false, false));
+    const f = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('ECONNREFUSED'))
+      .mockRejectedValueOnce(new Error('ECONNREFUSED'))
+      .mockResolvedValue(readyResp);
+    global.fetch = f as unknown as typeof fetch;
+    await expect(ensureSidecarEngineReady('qwen', undefined, PATIENT)).resolves.toBeUndefined();
+    expect(f).toHaveBeenCalledTimes(3);
   });
 });

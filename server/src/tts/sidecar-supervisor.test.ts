@@ -13,6 +13,7 @@ import {
   createSidecarSupervisor,
   registerActiveSupervisor,
   forceSidecarRecycle,
+  isTtsGivenUp,
   type SidecarSupervisorOpts,
   type SidecarSupervisor,
 } from './sidecar-supervisor.js';
@@ -263,6 +264,30 @@ describe('sidecar supervisor (srv-15)', () => {
       await sup.resetAndRespawn();
       expect(sup.exhaustedEvent()).toBe(false);
       expect(spawnFn.mock.calls.length).toBeGreaterThan(beforeRecovery);
+    });
+
+    it('isTtsGivenUp() is false when fresh, true after the refusal cap, false again after resetAndRespawn() (#6426)', async () => {
+      const spawnFn = vi.fn(async (opts: SpawnSidecarOpts) => {
+        opts.onSpawnRefused?.('foreign listener on :9000');
+        return null;
+      });
+      const sup = createSidecarSupervisor({
+        buildOpts: async () => BASE_OPTS,
+        spawnFn,
+        delayFn: async () => {},
+        warn: vi.fn(),
+        log: vi.fn(),
+        backoffsMs: [10],
+        maxConsecutiveFailures: 2,
+      });
+      expect(isTtsGivenUp(sup)).toBe(false);
+
+      await sup.start();
+      await vi.waitFor(() => expect(spawnFn).toHaveBeenCalledTimes(3));
+      expect(isTtsGivenUp(sup)).toBe(true);
+
+      await sup.resetAndRespawn();
+      expect(isTtsGivenUp(sup)).toBe(false);
     });
 
     it('a SLOW refusal (an attempt outliving QUICK_DEATH_MS) still exhausts the budget — attempt latency must not reset the counter (#2106 step 2)', async () => {

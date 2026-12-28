@@ -439,19 +439,18 @@ def test_batch_of_one_matches_single_call(qwen_batch_runtime) -> None:
     assert batched.pcms[0] == single.pcm
 
 
-def test_undesigned_voice_fails_whole_batch_with_index(qwen_batch_runtime) -> None:
+def test_undesigned_voice_fails_whole_batch_naming_the_voice(qwen_batch_runtime) -> None:
     engine = qwen_batch_runtime["engine"]
     _design(engine, "a")
 
-    with pytest.raises(RuntimeError) as excinfo:
+    with pytest.raises(main.VoiceLoadFailedError) as excinfo:
         engine.synthesize_batch(
             "0.6b",
             [{"voice": "a", "text": "ok"}, {"voice": "ghost", "text": "boom"}],
         )
-    msg = str(excinfo.value)
-    assert "1" in msg          # the offending item index
-    assert "ghost" in msg      # the offending voice
-    assert "design" in msg.lower()
+    assert excinfo.value.voice == "ghost"  # the offending voice, typed (#6423)
+    assert isinstance(excinfo.value.__cause__, main.VoiceNotDesignedError)
+    assert "design" in str(excinfo.value.__cause__).lower()
 
 
 def test_empty_batch_raises(qwen_batch_runtime) -> None:
@@ -1296,13 +1295,13 @@ def test_route_validates_items(qwen_batch_runtime) -> None:
     )
 
 
-def test_route_500s_on_undesigned_voice(qwen_batch_runtime) -> None:
+def test_route_409s_on_undesigned_voice(qwen_batch_runtime) -> None:
     client = TestClient(main.app)
     resp = client.post(
         "/synthesize-batch",
         json={"engine": "qwen", "model": "0.6b", "items": [{"voice": "ghost", "text": "x"}]},
     )
-    assert resp.status_code == 500
+    _assert_load_failed(resp, "ghost")
 
 
 def test_frame_splits_on_first_newline_only(qwen_batch_runtime, monkeypatch) -> None:
@@ -2689,3 +2688,150 @@ def test_synthesize_batch_start_line_written_once_per_batch_in_order(
     starts = _msgs(caplog, _START_PREFIX)
     assert len(starts) == 2
     assert " items=1 " in starts[0] and " items=2 " in starts[1]
+
+
+# ── #6423 — a voice file that cannot be loaded names the voice ────────────
+
+
+def _break_load(engine, monkeypatch, voice_key: str, exc: BaseException) -> None:
+    """Drop the warm prompt caches and make the fake `torch.load` raise `exc`
+    for this one voice's .pt, leaving every other voice loadable."""
+    engine._prompt_cache.clear()
+    engine._prompt_cache_sig.clear()
+    engine._prompt17_base.clear()
+    bad_path, _ = engine._voice_paths(voice_key)
+    fake_torch = sys.modules["torch"]
+    good_load = fake_torch.load
+
+    def _load(path: str, **kwargs: Any) -> Any:
+        if str(path) == str(bad_path):
+            raise exc
+        return good_load(path, **kwargs)
+
+    monkeypatch.setattr(fake_torch, "load", _load)
+
+
+def _post_batch(voices: list[str], model: str = "0.6b"):
+    return TestClient(main.app).post(
+        "/synthesize-batch",
+        json={
+            "engine": "qwen",
+            "model": model,
+            "items": [{"voice": v, "text": "hello"} for v in voices],
+        },
+    )
+
+
+def _assert_load_failed(resp, voice: str) -> None:
+    assert resp.status_code == 409
+    assert resp.json() == {
+        "detail": f"Voice '{voice}' could not be loaded.",
+        "code": "voice_load_failed",
+        "voice": voice,
+    }
+
+
+def test_route_batch_corrupt_pt_names_the_failing_voice(qwen_batch_runtime, monkeypatch) -> None:
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    _design(engine, "b")
+    _break_load(engine, monkeypatch, "b", RuntimeError("PytorchStreamReader failed"))
+    _assert_load_failed(_post_batch(["a", "b"]), "b")
+
+
+def test_route_single_corrupt_pt_names_the_voice(qwen_batch_runtime, monkeypatch) -> None:
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    _break_load(engine, monkeypatch, "a", RuntimeError("PytorchStreamReader failed"))
+    resp = TestClient(main.app).post(
+        "/synthesize", json={"engine": "qwen", "model": "0.6b", "voice": "a", "text": "hello"}
+    )
+    _assert_load_failed(resp, "a")
+
+
+def test_route_single_absent_pt_stays_voice_not_designed(qwen_batch_runtime) -> None:
+    resp = TestClient(main.app).post(
+        "/synthesize", json={"engine": "qwen", "model": "0.6b", "voice": "ghost", "text": "hello"}
+    )
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "voice_not_designed"
+
+
+def test_route_batch_1_7b_absent_pt_names_the_voice(qwen_batch_runtime, monkeypatch) -> None:
+    engine = qwen_batch_runtime["engine"]
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    _assert_load_failed(_post_batch(["ghost"], "1.7b"), "ghost")
+
+
+def _fake_base17_that_can_derive(engine, monkeypatch) -> None:
+    fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
+    # The derive decodes the base's ref_code, a scalar marker in this fake.
+    fake17.model.speech_tokenizer.decode = lambda _codes: ([np.zeros(1)], 24000)
+    monkeypatch.setattr(engine, "_base17", fake17)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+
+
+def test_route_batch_corrupt_1_7b_pt_is_rebuilt_from_the_base(
+    qwen_batch_runtime, monkeypatch
+) -> None:
+    """`<voice>__1.7b.pt` is a cache: a corrupt one is re-derived, as an absent one is."""
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    derived, _ = engine._voice_paths("a__1.7b")
+    Path(derived).write_bytes(b"corrupt")
+    _fake_base17_that_can_derive(engine, monkeypatch)
+    _break_load(engine, monkeypatch, "a__1.7b", RuntimeError("PytorchStreamReader failed"))
+    assert _post_batch(["a"], "1.7b").status_code == 200
+    assert Path(derived).read_bytes() != b"corrupt"
+
+
+def test_route_batch_corrupt_base_pt_on_1_7b_names_the_voice(
+    qwen_batch_runtime, monkeypatch
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    monkeypatch.setattr(engine, "_base17", _BatchFakeQwen("qwen3-1.7b-fake"))
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    _break_load(engine, monkeypatch, "a", RuntimeError("PytorchStreamReader failed"))
+    _assert_load_failed(_post_batch(["a"], "1.7b"), "a")
+
+
+@pytest.mark.parametrize(
+    "exc", [MemoryError("out of host memory"), PermissionError("file is locked")]
+)
+def test_route_batch_load_resource_error_is_not_a_voice_failure(
+    qwen_batch_runtime, monkeypatch, exc
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    _break_load(engine, monkeypatch, "a", exc)
+    resp = _post_batch(["a"])
+    assert resp.status_code == 500
+    assert resp.json() == {"detail": "Internal error."}
+
+
+def test_route_batch_1_7b_cache_resource_error_is_not_rebuilt(
+    qwen_batch_runtime, monkeypatch
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    derived, _ = engine._voice_paths("a__1.7b")
+    Path(derived).write_bytes(b"locked")
+    # With a working 1.7B model, so a wrongly taken re-derive would answer 200.
+    _fake_base17_that_can_derive(engine, monkeypatch)
+    _break_load(engine, monkeypatch, "a__1.7b", PermissionError("file is locked"))
+    assert _post_batch(["a"], "1.7b").status_code == 500
+    assert Path(derived).read_bytes() == b"locked"
+
+
+def test_route_batch_load_cuda_error_still_poisons(qwen_batch_runtime, monkeypatch) -> None:
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    _break_load(engine, monkeypatch, "a", RuntimeError("CUDA error: unknown error"))
+    main._reset_poison_for_test()
+    try:
+        resp = _post_batch(["a"])
+        assert resp.status_code == 503
+        assert resp.json()["poisoned"] is True
+    finally:
+        main._reset_poison_for_test()
