@@ -4190,7 +4190,7 @@ export interface components {
             viaFallback?: boolean;
             /** @description variant_designed only */
             fallbackReason?: string;
-            /** @description variant_designed only (#6259) — the voices of the book's rows after the variant was recorded. Absent when they could not be read back. */
+            /** @description character_designed (#6429) and variant_designed (#6259) — the voices of the book's rows after the design. Absent when they could not be read back. */
             castVoices?: components["schemas"]["CastVoice"][];
             /**
              * @description character_skipped only — present exactly when the skip is the clone-protection guard; absent for every other skip cause.
@@ -4311,6 +4311,8 @@ export interface components {
             voiceId?: string;
             /** @description designed only. */
             url?: string;
+            /** @description designed only (#6429) — the voices of the book's rows after the design, which may have moved other rows. Absent when they could not be read back. */
+            castVoices?: components["schemas"]["CastVoice"][];
             /**
              * @description error only. `language_unset` (Task 6, #2246) fires when the
              *     book never stated a language — the honest pre-work abort
@@ -6360,6 +6362,11 @@ export interface components {
          */
         CastVoice: {
             id: string;
+            /**
+             * @description #6429 — the row's linked id. Null when it has none, for example after
+             *     a design dropped a borrowed one.
+             */
+            voiceId?: string | null;
             ttsEngine?: components["schemas"]["Character"]["ttsEngine"];
             overrideTtsVoices?: components["schemas"]["Character"]["overrideTtsVoices"];
             voiceUuid?: components["schemas"]["Character"]["voiceUuid"];
@@ -11588,7 +11595,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @description #6259 — the voices of the book's rows after an emotion variant was recorded. No other design carries it. Absent when they could not be read back. */
+                        /** @description #6259, #6429 — the voices of the book's rows after the design: an emotion variant was recorded, or other rows moved onto a copy of the voice they keep. Absent for a preview, and when the rows could not be read back. */
                         castVoices?: components["schemas"]["CastVoice"][];
                     };
                 };
@@ -11658,7 +11665,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": Record<string, never>;
+                    "application/json": {
+                        /** @description #6429 — the voices of the book's rows after Keep, which may have moved other rows. Absent when they could not be read back. */
+                        castVoices?: components["schemas"]["CastVoice"][];
+                    };
                 };
             };
             /** @description previewVoiceId, sampleVoiceId or modelKey missing/invalid */

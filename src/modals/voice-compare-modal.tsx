@@ -15,6 +15,10 @@
    closed drawer does today). */
 
 import { useState } from 'react';
+import { useStore } from 'react-redux';
+import { useAppDispatch, type RootState } from '../store';
+import { selectHoldsBook } from '../store/open-book';
+import { takeCastVoices } from '../store/take-cast-voices';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
 import { IconPlay, IconPause, IconSpinner, IconRefresh, IconSparkle, IconCheck } from '../lib/icons';
 import { Avatar } from '../components/primitives';
@@ -64,6 +68,8 @@ export function VoiceCompareModal({
   /* #3084 W4 — owned here, not by the opener, so a pending prompt dies with the compare. */
   const { guard, modal: guardModal } = useLocalAnalyzerGuard({ purpose: 'design' });
   const playback = useSamplePlayback();
+  const dispatch = useAppDispatch();
+  const store = useStore<RootState>();
   const [persona, setPersona] = useState(initial.persona);
   const [proposed, setProposed] = useState({ voiceId: initial.voiceId, previewUrl: initial.previewUrl });
   const [personaBusy, setPersonaBusy] = useState(false);
@@ -187,11 +193,14 @@ export function VoiceCompareModal({
       /* Commit the staged preview onto the character's stable voiceId, then
          hand the REAL id + persona back to the drawer to stage; the drawer's
          Save persists the override series-scoped. */
-      const { voiceId, url, voiceUuid } = await api.promoteQwenVoice(bookId, character.id, {
+      const before = store.getState().cast.characters;
+      const { voiceId, url, voiceUuid, castVoices } = await api.promoteQwenVoice(bookId, character.id, {
         previewVoiceId: proposed.voiceId,
         sampleVoiceId,
         modelKey: designModelKey,
       });
+      /* #6429 — Keep may have moved other rows of this book. */
+      if (castVoices && selectHoldsBook(store.getState(), bookId)) dispatch(takeCastVoices(before, castVoices));
       onApprove({ voiceId, persona: persona.trim(), previewUrl: url, voiceUuid });
     } catch (e) {
       setError((e as Error).message || 'Could not keep the proposed voice.');
