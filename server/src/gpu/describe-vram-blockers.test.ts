@@ -312,3 +312,35 @@ describe('describeVramBlockers names a base a live design or mint holds (#4533)'
     expect(out.map((b) => b.model)).toEqual(['The standard Qwen voice model']);
   });
 });
+
+describe('describeVramBlockers — the other Qwen tier of a refused Qwen op (#6417)', () => {
+  const both = { qwenLoaded: true, qwenBase17Loaded: true, blockedEngine: 'qwen' } as const;
+
+  it.each([
+    ['1.7b', 'The standard Qwen voice model', '"Qwen"'],
+    ['0.6b', 'The Quality Qwen voice model', '"Qwen 1.7B"'],
+  ] as const)('a refused %s op lists %s with its Stop control', (blockedQwenTier, model, control) => {
+    expect(describeVramBlockers({ ...both, blockedQwenTier })).toEqual([
+      { model, remedy: `If it is busy, wait for it to finish; otherwise press Stop on ${control} in the Status menu.` },
+    ]);
+  });
+
+  it('lists nothing when the other tier is not resident, or the refused tier is unknown', () => {
+    expect(describeVramBlockers({ qwenBase17Loaded: true, blockedEngine: 'qwen', blockedQwenTier: '1.7b' })).toEqual([]);
+    expect(describeVramBlockers(both)).toEqual([]);
+  });
+
+  it("during a render, the render's own synth is told to pause before pressing Stop", () => {
+    const out = describeVramBlockers({ ...both, blockedQwenTier: '1.7b', generationActive: true, blockedOpIsRender: true });
+    expect(out.map((b) => b.model)).toEqual(['The standard Qwen voice model']);
+    expect(out[0].remedy).toMatch(/pause the render, press Stop on "Qwen"/);
+  });
+
+  it('during a repair, waits — unless the refused op is the only repair’s own synth', () => {
+    const repair = { ...both, blockedQwenTier: '0.6b', generationActive: true, repairOnly: true } as const;
+    const own = describeVramBlockers({ ...repair, blockedOpIsRender: true, repairCount: 1 });
+    expect(own[0].remedy).toMatch(/press Stop on "Qwen 1\.7B"/);
+    const second = describeVramBlockers({ ...repair, blockedOpIsRender: true, repairCount: 2 });
+    expect(second[0].remedy).not.toMatch(/Stop/);
+  });
+});

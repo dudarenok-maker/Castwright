@@ -48,6 +48,39 @@ export function parseReleaseNotes(md: string): ReleaseNote[] {
   return notes;
 }
 
+/** A stretch of bullet text; `href` is set when it is a link's words. */
+export interface BulletPart {
+  text: string;
+  href?: string;
+}
+
+export interface BulletRun {
+  bold: boolean;
+  parts: BulletPart[];
+}
+
+/* [words](http(s) address), allowing one level of parentheses in the address. */
+const LINK_RE = /\[([^[\]]+)\]\((https?:\/\/[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)\)/gi;
+
+/** Split a bullet into bold / plain runs (odd `**` segments are bold) and, within
+ *  each, into text and links. Anything but a well-formed http(s) link stays text. */
+export function parseBulletText(text: string): BulletRun[] {
+  return text
+    .split('**')
+    .map((segment, i) => {
+      const parts: BulletPart[] = [];
+      let end = 0;
+      for (const match of segment.matchAll(LINK_RE)) {
+        parts.push({ text: segment.slice(end, match.index) });
+        parts.push({ text: match[1], href: match[2] });
+        end = match.index + match[0].length;
+      }
+      parts.push({ text: segment.slice(end) });
+      return { bold: i % 2 === 1, parts: parts.filter((p) => p.text !== '') };
+    })
+    .filter((run) => run.parts.length > 0);
+}
+
 /** The newest section (first in the file), or null if the notes are empty. */
 export function latestReleaseNote(md: string): ReleaseNote | null {
   return parseReleaseNotes(md)[0] ?? null;

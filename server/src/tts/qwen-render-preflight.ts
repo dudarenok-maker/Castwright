@@ -1,6 +1,6 @@
 /* Qwen render pre-flight (#4995 T6, check-only since the fix round). A default Qwen book
-   render synthesises through the sidecar's `/synthesize-batch`, which has NO capacity
-   admission, and the readiness gate (ensure-sidecar-loaded.ts) deliberately never `/load`s —
+   render synthesises through the sidecar's `/synthesize-batch`, whose admission (#6417)
+   never refuses and ignores the outside-usage header, and the readiness gate (ensure-sidecar-loaded.ts) deliberately never `/load`s —
    so the Qwen model loads lazily inside a call that can never trigger the outside-usage
    unload. This pre-flight is the one admission-CHECKED question asked before a chapter starts
    synthesising: "would a real Qwen `/load` for this tier be refused because OTHER processes

@@ -28,6 +28,18 @@ describe('DevicePanel', () => {
     expect(screen.getByText(/Metal GPU automatically/)).toBeInTheDocument();
   });
 
+  it('says a Mac without Apple Silicon cannot install the voice engine', () => {
+    h.info = {
+      hardware: { platform: 'darwin', arch: 'x64', appleSilicon: false, label: 'Intel Mac' },
+    };
+    render(<DevicePanel />);
+    expect(
+      screen.getByText(
+        "On a Mac, the voice engine needs Apple Silicon (M1 or newer). It can't be installed on an Intel Mac.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('shows the GPU/CPU note on Windows', () => {
     h.info = {
       hardware: { platform: 'win32', arch: 'x64', appleSilicon: false, label: 'Windows (x64)' },

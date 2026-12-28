@@ -5,26 +5,15 @@
    Account → Application updates. */
 
 import { SectionLabel, MixedHeading } from '../components/primitives';
+import { ReleaseNoteText } from '../components/release-note-text';
 import { useAppInfo } from '../lib/use-app-info';
 import { parseReleaseNotes } from '../lib/release-notes';
 import { buildInfo } from '../lib/build-info';
 
-/* A bullet may carry a leading **bold** lead-in (the headline). Render the
-   bold runs without pulling in a markdown dependency — split on ** pairs, odd
-   segments are bold. */
 function Bullet({ text }: { text: string }) {
-  const parts = text.split('**');
   return (
-    <li className="text-ink/75 leading-relaxed">
-      {parts.map((p, i) =>
-        i % 2 === 1 ? (
-          <strong key={i} className="text-ink font-semibold">
-            {p}
-          </strong>
-        ) : (
-          <span key={i}>{p}</span>
-        ),
-      )}
+    <li className="text-ink/75 leading-relaxed break-words">
+      <ReleaseNoteText text={text} />
     </li>
   );
 }

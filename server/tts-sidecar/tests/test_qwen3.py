@@ -2446,7 +2446,7 @@ def test_synth_17b_calls_ensure_base17_and_derives_native_prompt(
     monkeypatch.setattr(
         eng,
         "_ensure_base17_loaded",
-        lambda: (ensure17_calls.append("called"), real_ensure17())[1],
+        lambda device=None: (ensure17_calls.append("called"), real_ensure17())[1],
     )
 
     # Reset counters after design_voice (which may call _base.generate_voice_clone
@@ -3210,7 +3210,7 @@ def test_synthesize_1_7b_honours_the_caller_supplied_language(
         lambda v: ([_types.SimpleNamespace(ref_code=None, ref_text="calib")], "English", True),
     )
     eng._base17 = type(eng._base)("1.7b")
-    monkeypatch.setattr(eng, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(eng, "_ensure_base17_loaded", lambda device=None: None)
     seen = _spy_clone_language(monkeypatch, eng._base17)
 
     eng.synthesize("1.7b", "tara", "Der alte Leuchtturm.", language="German")
