@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 
 // pinokio.js sits at the repo root and MUST be genuine CommonJS: Pinokio's
 // own kernel loads app scripts via a plain synchronous `require(filepath)`
@@ -56,8 +59,87 @@ for (const [script, text] of [
   });
 }
 
+// The pre-marker migration writes into the folder pinokio.js sits in, so these cases run
+// a copy in a temp folder, never the repo root.
+const MARKER = '.castwright-installed';
+const STARTED = '.castwright-install-started';
+const BUILT = ['node_modules', 'server/.env', 'dist'];
+
+function scratchApp(t, present) {
+  const dir = mkdtempSync(join(tmpdir(), 'cw-pinokio-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  mkdirSync(join(dir, 'pinokio-scripts', 'lib'), { recursive: true });
+  for (const file of ['pinokio.js', 'pinokio-scripts/lib/menu.js']) {
+    copyFileSync(new URL(`../../${file}`, import.meta.url), join(dir, file));
+  }
+  for (const path of present) {
+    if (path === 'node_modules' || path === 'dist') mkdirSync(join(dir, path));
+    else {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), 'x');
+    }
+  }
+  const config = require(join(dir, 'pinokio.js'));
+  const menu = async (runningScript) => {
+    const items = await config.menu(
+      {},
+      {
+        exists: (path) => existsSync(join(dir, path)),
+        running: (path) => path === runningScript,
+        local: () => null,
+      },
+    );
+    return items.map((i) => i.text);
+  };
+  return { menu, marked: () => existsSync(join(dir, MARKER)) };
+}
+
+const INSTALLED_MENU = ['Start', 'Update', 'Reset'];
+
+for (const [state, present, texts, marked] of [
+  ['a fresh folder', [], ['Install'], false],
+  ['a finished Install', [...BUILT, MARKER, STARTED], INSTALLED_MENU, true],
+  ['a Reset interrupted after npm ci', ['node_modules', 'server/.env', STARTED], ['Install'], false],
+  ['an Install stopped after the build', [...BUILT, STARTED], ['Install'], false],
+  ['a marked folder with no dist/', ['node_modules', 'server/.env', MARKER], ['Install'], true],
+]) {
+  test(`pinokio.js menu() reads ${state} correctly`, async (t) => {
+    const app = scratchApp(t, present);
+    assert.deepEqual(await app.menu(), texts);
+    assert.equal(app.marked(), marked);
+  });
+}
+
+test('pinokio.js menu() treats a pre-marker install as installed and writes the marker', async (t) => {
+  const app = scratchApp(t, BUILT);
+  assert.deepEqual(await app.menu(), INSTALLED_MENU);
+  assert.equal(app.marked(), true);
+  assert.deepEqual(await app.menu(), INSTALLED_MENU);
+});
+
+for (const [script, text] of [
+  ['pinokio-scripts/install.js', 'Installing…'],
+  ['pinokio-scripts/update.js', 'Updating…'],
+  ['pinokio-scripts/reset.js', 'Resetting…'],
+]) {
+  test(`pinokio.js menu() writes no marker while ${script} runs`, async (t) => {
+    const app = scratchApp(t, BUILT);
+    assert.deepEqual(await app.menu(script), [text]);
+    assert.equal(app.marked(), false);
+  });
+}
+
+test('pinokio.js menu() still shows the installed menu when the marker cannot be written', async (t) => {
+  const app = scratchApp(t, BUILT);
+  t.mock.method(require('node:fs'), 'writeFileSync', () => {
+    throw new Error('EPERM');
+  });
+  assert.deepEqual(await app.menu(), INSTALLED_MENU);
+  assert.equal(app.marked(), false);
+});
+
 // Where a failed Install can leave the folder. reset.js keeps server/.env, so a Reset
-// that leaves node_modules behind reads as installed and the menu has no Install.
+// that leaves node_modules behind must still show Install: there is no dist/ and no marker.
 for (const [state, present] of [
   ['a failed fresh Install', []],
   ['a Reset that removed node_modules', ['server/.env']],
