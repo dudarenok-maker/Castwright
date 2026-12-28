@@ -15,8 +15,8 @@ owner: dudarenok
 ## Benefit / Rationale
 
 - **User:** Move a complete in-progress (or finished) book between machines without re-uploading the manuscript, re-running analysis, choosing the cast's voices again, or re-rendering chapter audio. Voice files stay out: on another computer, designed and cloned voices must be designed or cloned again before new audio is made. A book whose cast was not confirmed is analysed again. Closes the gap between "I generated this on my desktop GPU" and "I want it on my laptop" — and gives the same artifact a second life as a per-book backup.
-- **Technical:** A single .zip captures every load-bearing artifact under `books/<Author>/<Series>/<Book>/`: state.json, manuscript, audio/*, .audiobook/cover.*, .audiobook/change-log.json, .audiobook/manuscript-hints.json, the cast files, .audiobook/manuscript-edits.json, audio/<slug>.peaks.json, audio/<slug>.segments.json. `MANIFEST.json` carries schemaVersion and sha256 hashes of state.json, the manuscript and the cover. The importer checks schemaVersion only; it reads no hash.
-- **Architectural:** Establishes a versioned bundle format (`PORTABLE_SCHEMA_VERSION`) the workspace tree can be projected into and rehydrated from. Every entry is staged under `<workspace>/.staging/` first. A new book is put in place by one folder rename. An overwrite renames file by file, so a crash part-way is repaired by importing again.
+- **Technical:** A single .zip captures every load-bearing artifact under `books/<Author>/<Series>/<Book>/`: state.json, manuscript, audio/*, .audiobook/cover.jpg, .audiobook/change-log.json, .audiobook/manuscript-hints.json, the cast files, .audiobook/manuscript-edits.json, audio/<slug>.peaks.json, audio/<slug>.segments.json. `MANIFEST.json` carries schemaVersion and sha256 hashes of state.json, the manuscript and the cover. The importer checks schemaVersion only; it reads no hash.
+- **Architectural:** Establishes a versioned bundle format (`PORTABLE_SCHEMA_VERSION`) the workspace tree can be projected into and rehydrated from. Every file the import keeps is first written under `<workspace>/.staging/`. A new book is put in place by one folder rename. An overwrite renames file by file, so a crash part-way is repaired by importing again with `onConflict=overwrite`.
 
 ## Architectural impact
 
@@ -34,12 +34,13 @@ owner: dudarenok
 
 ## Bundle internal layout
 
+Entry names are relative to the root of the zip.
+
 ```
-portable-book/
   MANIFEST.json
   state.json
   manuscript.<ext>
-  cover.<ext>           (optional — .jpg, .png, ...)
+  cover.jpg             (optional)
   change-log.json       (optional)
   manuscript-hints.json (optional, #3703)
   cast.json             (optional, #6396)
@@ -49,7 +50,7 @@ portable-book/
   cast-reuse-carryover.json   (optional)
   manuscript-edits.json (optional — the text corrections)
   audio/
-    <chapter-slug>.mp3         (or .m4a / .ogg / .opus, mirroring disk)
+    <chapter-slug>.mp3         (or .m4a / .ogg, mirroring disk)
     <chapter-slug>.segments.json
     <chapter-slug>.peaks.json  (when present)
 ```
@@ -91,7 +92,7 @@ Deterministic entry order: MANIFEST first → state.json → manuscript → cove
 - Listening stats and the analyzer cache.
 - `.audiobook/analysis-state.json` — in-flight analyzer scratch.
 - `.audiobook/dropped-quotes.json` — operator-audit only, large, not needed to re-create the book.
-- `.audiobook/exports/` — staged export artifacts.
+- `exports/` and `.audiobook/exports/` — staged export artifacts.
 - `.audiobook/state.json.bak.*` — rotating backups; the live state.json is the authoritative copy.
 - `audio/<slug>.previous.mp3` / `.previous.segments.json` — rollback-only artifacts; not portable.
 - Staged or set-aside takes, and each chapter's loudness, embedding and verdict sidecars.
@@ -104,7 +105,7 @@ When the target `books/<Author>/<Series>/<Title>/` directory already exists:
 |---|---|
 | `rename` (default) | Appends ` (imported)`, then ` (imported 2)`, ` (imported 3)`, … to the title until the slug-based directory is free. state.json gets the new `title` and a newly minted `bookId`. The response includes `conflict: { strategy: 'rename', renamedTo: '<new path>' }`. Capped at 100 attempts. |
 | `overwrite` | Writes into the existing directory, which keeps its `bookId`, replacing files by path. Each chapter the bundle carries audio for has its take replaced whole. Other files not in the bundle are LEFT IN PLACE (listen-progress.json survives), with these exceptions. A local `manuscript-hints.json` the bundle does not carry is deleted (#3703). A bundle with `cast.json` or `cast-reuse-carryover.json` replaces the cast files as a set, removing the ones it does not carry. A bundle with a cast or edits removes the local pending script review, clears the analyzer cache, and removes local edits it does not carry. Refused with 409 `book_busy` while a long job runs on the book. API only. |
-| `fail` | Returns HTTP 409 with `{ error: 'bundle_conflict', message }` without touching disk. The message names no path. |
+| `fail` | Returns HTTP 409 with `{ error: 'bundle_conflict', message }`. It imports nothing and the existing book is not changed. The message names no path. |
 
 Whatever the strategy, an imported book that keeps an id other than the bundle's, while another book in the library has the bundle's, gets its own copies of the Qwen voice files, and its cast is rewritten to name them (plan 316 §4). Library (My voices) and cloned voices are not copied.
 
@@ -116,7 +117,7 @@ The upload is written to a file under `<workspace>/.staging/`, and audio entries
 
 For any fixture book exported via `buildPortableBundle` and re-imported via `importPortableBundle`, the following are byte-identical:
 
-- the cast files and manuscript-edits.json, on a fresh or `rename` import (a copy beside its original has its `cast.json` or carryover rewritten)
+- the cast files and manuscript-edits.json, on a fresh or `rename` import (a copy beside its original has its `cast.json` or carryover rewritten; a cast file that is not valid JSON is dropped)
 - manuscript.<ext>
 - every `audio/<slug>.<ext>`
 - change-log.json, when present
@@ -124,9 +125,9 @@ For any fixture book exported via `buildPortableBundle` and re-imported via `imp
 
 state.json is NOT byte-identical: it is re-serialised with a new `editEpoch`, an explicit `language` key, and whatever `title`, `bookId` and `manuscriptId` the import decided.
 
- The cover is the one exception: it is re-encoded to a clean JPEG (quality 85) on import and stored as `cover.jpg`, so it is visually the same image but not byte-identical (#3535).
+The cover is not byte-identical either: it is re-encoded to a clean JPEG (quality 85) on import and stored as `cover.jpg`, so it is visually the same image (#3535).
 
-Pinned by `server/src/import/scan-import-folder.test.ts` "round-trip" case. The MANIFEST `exportedAt` field is the one expected non-deterministic field; everything else in MANIFEST is hash-derived and stable.
+The manuscript and audio bytes are pinned by the "round-trip" case in `server/src/import/scan-import-folder.test.ts`, the cast files and edits by `scan-import-folder.cast-edits.test.ts`. The MANIFEST `exportedAt` field is the one expected non-deterministic field; everything else in MANIFEST comes from the book and the server version, and is the same for the same input.
 
 ## Invariants to preserve
 
