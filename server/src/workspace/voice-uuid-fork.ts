@@ -392,7 +392,9 @@ export async function voiceFileRenderedOutside(
   writes: ReadonlyMap<string, readonly string[]>,
 ): Promise<boolean> {
   const key = qwenStorageKey(row, row.id);
-  const holds: VoiceHolds = (y) => hasSlot(y as never) && rendersStorageKey(y) && qwenStorageKey(y, y.id) === key;
+  /* A row holds it by its uuid whether or not it has a slot: its next design writes that file. */
+  const holds: VoiceHolds = (y) =>
+    (!!y.voiceUuid || hasSlot(y as never)) && rendersStorageKey(y) && qwenStorageKey(y, y.id) === key;
   let scan: VoiceScan;
   try {
     scan = await scanVoiceHolders(bookDir, row, holds);

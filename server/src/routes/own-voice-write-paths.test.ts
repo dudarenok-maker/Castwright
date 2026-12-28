@@ -3791,6 +3791,127 @@ describe('a series write from a row that borrows its link and holds a slot on th
     expect(heard('Book One', 'bob')).toBe('BOB-VOICE');
   });
 
+  /* Design both, his first: her design must leave what he got. */
+  const designBothLeavesHis = async (hisBook = 'Book One') => {
+    const his = await post(hisBook, 'bob/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'bob' });
+    expect(his.status).toBe(200);
+    writePt(keyOf(hisBook, 'bob'), 'BOB-NEW');
+    expect((await designWren()).status).toBe(200);
+    expect(keyOf('Book One', 'wren')).not.toBe(keyOf(hisBook, 'bob'));
+    expect(heard(hisBook, 'bob')).toBe('BOB-NEW');
+  };
+
+  it('a source on a My voice gets a uuid of her own and keeps the voice', async () => {
+    writePt('qwen-bob-uuid', 'BOB-VOICE');
+    await libraryEntry();
+    writePt('qwen-lib-1', 'LIB-VOICE');
+    const slot = { qwen: { name: 'qwen-lib-1', libraryUuid: 'lib-1', provenance: 'designed' } };
+    const hers = designed('wren', 'bob-uuid', { voiceId: 'bob', ...oldAssign, ttsEngine: 'kokoro', overrideTtsVoices: slot });
+    writeBook('Book One', 1, [designed('bob', 'bob-uuid'), hers]);
+    await rebaseline();
+    expect(readRow('Book One', 'wren').voiceUuid).not.toBe('bob-uuid');
+    expect(readRow('Book One', 'wren').overrideTtsVoices.qwen).toEqual(slot.qwen);
+    await designBothLeavesHis();
+  });
+
+  it('a borrowed voice whose file is gone leaves her a new uuid with no file', async () => {
+    world();
+    rmSync(qwenVoicePtPath('qwen-bob-uuid'));
+    await rebaseline();
+    expect(keyOf('Book One', 'wren')).not.toBe('qwen-bob-uuid');
+    expect(keyOf('Book Two', 'wren')).toBe(keyOf('Book One', 'wren'));
+    await designBothLeavesHis();
+    expect(keyOf('Book One', 'bob')).toBe('qwen-bob-uuid');
+  });
+
+  it('a source with no Qwen slot is moved off a uuid he holds', async () => {
+    writePt('qwen-bob-uuid', 'BOB-VOICE');
+    writeBook('Book One', 1, [designed('bob', 'bob-uuid'), designed('wren', 'bob-uuid', { voiceId: 'bob', ...oldAssign })]);
+    const linked = { matchedFrom: { bookId: bookId('Book One'), characterId: 'wren', confidence: 1 } };
+    writeBook('Book Two', 2, [row('wren', { voiceUuid: 'bob-uuid', ttsEngine: 'kokoro', ...linked })]);
+    const res = await post('Book Two', 'wren/voice-override-linked', {
+      override: { engine: 'qwen', name: 'qwen-bob-uuid' },
+    });
+    expect([res.status, res.body.failed]).toEqual([200, []]);
+    for (const t of ['Book One', 'Book Two']) {
+      expect(keyOf(t, 'wren')).not.toBe('qwen-bob-uuid');
+      expect(heard(t, 'wren')).toBe('BOB-VOICE');
+    }
+    await designBothLeavesHis();
+  });
+
+  it('his row with no Qwen slot still holds his uuid', async () => {
+    writePt('qwen-bob-uuid', 'BOB-VOICE');
+    const bob = row('bob', { voiceUuid: 'bob-uuid', ttsEngine: 'kokoro' });
+    writeBook('Book One', 1, [bob, designed('wren', 'bob-uuid', { voiceId: 'bob', ...oldAssign })]);
+    await rebaseline();
+    const hers = keyOf('Book One', 'wren');
+    expect(hers).not.toBe('qwen-bob-uuid');
+    await designBothLeavesHis();
+    expect(keyOf('Book One', 'bob')).toBe('qwen-bob-uuid');
+  });
+
+  const refused = async (words: string) => {
+    const before = readRows('Book One');
+    const res = await post('Book One', 'wren/voice-override-linked', {
+      override: { engine: 'qwen', name: slotName('Book One', 'wren') },
+    });
+    expect(res.status).toBe(207);
+    expect(res.body.updated).toEqual([]);
+    expect(res.body.failed[0].error).toContain(words);
+    expect(readRows('Book One')).toEqual(before);
+  };
+
+  it('a voices folder that is away is refused, and nothing is written', async () => {
+    world();
+    const folder = dirname(qwenVoicePtPath('qwen-bob-uuid'));
+    renameSync(folder, `${folder}-away`);
+    try {
+      await refused('voices folder');
+    } finally {
+      renameSync(`${folder}-away`, folder);
+    }
+    expect(heard('Book One', 'bob')).toBe('BOB-VOICE');
+  });
+
+  it('an emotion file left without its base is kept, and the write refused', async () => {
+    world();
+    writePt('qwen-bob-uuid__angry', 'BOB-ANGRY');
+    rmSync(qwenVoicePtPath('qwen-bob-uuid'));
+    await refused('could not be read');
+    expect(readPt('qwen-bob-uuid__angry')).toBe('BOB-ANGRY');
+  });
+
+  it('a cloned My voice is never copied to an ordinary uuid', async () => {
+    await writeEntry({
+      voiceUuid: 'clone-1',
+      name: 'A Clone',
+      provenance: 'designed',
+      clonedFrom: 'someone',
+      tags: [],
+      pinned: false,
+      engines: {},
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    writePt('qwen-clone-1', 'CLONE-VOICE');
+    writeBook('Book One', 1, [designed('bob', 'clone-1'), designed('wren', 'clone-1')]);
+    const folder = dirname(qwenVoicePtPath('qwen-clone-1'));
+    const files = readdirSync(folder).sort();
+    await refused('cannot be copied');
+    expect(readdirSync(folder).sort()).toEqual(files);
+  });
+
+  it('a preview waiting on the old key learns where the row went', async () => {
+    world();
+    const { previewVoiceIdFor } = await import('../tts/preview-voice-id.js');
+    /* The manifest sits beside the preview's `.pt`. */
+    const manifest = qwenVoicePtPath(previewVoiceIdFor('qwen-bob-uuid', bookId('Book One'), 'wren')).replace(/\.pt$/, '.json');
+    writeFileSync(manifest, '{}');
+    await rebaseline();
+    expect(JSON.parse(readFileSync(manifest, 'utf8')).rowMovedTo).toBe(keyOf('Book One', 'wren'));
+  });
+
   it('"All books" gives a borrower a fresh uuid, so a book left alone keeps its voice', async () => {
     writePt('qwen-wren-uuid', 'WREN-VOICE');
     writeBook('Book One', 1, [designed('bob', 'bob-uuid'), herOwn()]);

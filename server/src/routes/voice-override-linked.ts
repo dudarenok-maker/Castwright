@@ -41,13 +41,25 @@ import { withCastLock } from '../workspace/cast-lock.js';
 import { itemFailureReason, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { declinerUuidsOf, inGroup } from '../workspace/series-voice-group.js';
-import { voiceFileRenderedOutside } from '../workspace/voice-uuid-fork.js';
-import { mintVoiceCopy, VoiceFilesMissingError, type VoiceCopy } from './qwen-voice.js';
+import { RetryableForkError, voiceFileRenderedOutside } from '../workspace/voice-uuid-fork.js';
+import {
+  mintVoiceCopy,
+  notePreviewRowMoved,
+  VARIANT_EMOTIONS,
+  VoiceFilesMissingError,
+  type VoiceCopy,
+} from './qwen-voice.js';
+import { existsSync } from 'node:fs';
+import { nanoid } from 'nanoid';
+import { qwenVoicePtPath } from '../workspace/paths.js';
+import { isCloneEntry, isLibraryVoiceUuid, readEntry } from '../workspace/voice-library.js';
+import { forgetSeparatedVoice, recordSeparatedVoice, UNNAMED_OWN_STAMP } from '../workspace/separated-voices.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import {
   asRejoining,
   borrowsVoiceLink,
   hasSlot,
+  voiceFileGone,
   voiceLinkId,
   withoutVoiceLink,
 } from '../workspace/borrowed-voice-link.js';
@@ -152,6 +164,8 @@ voiceOverrideLinkedRouter.post(
           left,
         );
         for (const { id, saved } of wrote) {
+          /* As after a design that moves a row: Keep still takes a preview waiting on the old key. */
+          if (left?.copy) await notePreviewRowMoved(left.fromKey, left.copy.key, w.bookId, id);
           updated.push({ bookId: w.bookId, bookTitle: w.bookTitle, characterId: id, saved });
         }
       } catch (err) {
@@ -249,34 +263,36 @@ voiceOverrideLinkedRouter.post(
          the whole fan-out before the source (or any mate) is written. */
       if (await refuseUnreadRepairedBooks([...byBook.keys()], req, res)) return res;
 
-      /* #6585 -- the rows this write leaves on one voice must not leave it on a file somebody
-         else renders too, or the next design of one overwrites the other's. Then they take a
-         copy. A row with no uuid whose link id changes needs one too, to keep its voice. A
-         library slot plays its own file, and a clone is refused below. */
+      /* #6585 -- the rows this write leaves on one voice must not leave it on a uuid somebody
+         else holds too, or the next design of one overwrites the other's. Then they take
+         another. A row with no uuid whose link id changes needs one too, to keep its voice. A
+         clone is refused below. */
       let uuid = canonicalVoiceUuid;
       let name = override?.name;
       let left: LeftVoice | undefined;
       const slot = source.overrideTtsVoices?.qwen;
-      if (hasSlot(source) && !slot?.libraryUuid && !characterHasClonedSlot(source)) {
+      const moves =
+        hasSlot(source) && !source.voiceUuid && !slot?.libraryUuid && canonicalVoiceId !== (source.voiceId ?? source.id);
+      if ((canonicalVoiceUuid || moves) && !characterHasClonedSlot(source)) {
         try {
           const writes = new Map([...byBook].map(([id, b]) => [id, b.ids]));
           writes.set(bookId, sourceIds);
           const fromKey = qwenStorageKey(source, source.id);
-          const moves = !source.voiceUuid && canonicalVoiceId !== (source.voiceId ?? source.id);
           if (moves || (await voiceFileRenderedOutside(sourceLocated.bookDir, sourceCast.characters, source, writes))) {
-            /* A clear leaves them no voice, so there is nothing to copy. A voice with no
-               file has nothing to copy either, and nothing to lose. */
-            const copy = override ? await mintVoiceCopy(fromKey, true, true).catch(ifMissing) : undefined;
-            if (!override || copy) {
-              left = { fromKey, fromUuid: source.voiceUuid, copy };
-              uuid = copy?.voiceUuid;
-              if (copy && [fromKey, slot?.name].some((n) => n?.toLowerCase() === override!.name.toLowerCase())) {
-                name = copy.key;
-              }
+            /* A clear leaves them no voice, so there is nothing to take. */
+            const played =
+              sourceCast.characters.some((c) => sourceIds.includes(c.id) && hasSlot(c)) ||
+              [...byBook].some(([id, b]) => bookRows.get(id)?.some((c) => b.ids.includes(c.id) && hasSlot(c)));
+            const copy = override ? await voiceToLeaveWith(source, fromKey, played) : undefined;
+            left = { fromKey, fromUuid: source.voiceUuid, copy };
+            uuid = copy?.voiceUuid;
+            const sent = override?.name.toLowerCase();
+            if (copy && !slot?.libraryUuid && [fromKey, slot?.name].some((n) => n?.toLowerCase() === sent)) {
+              name = copy.key;
             }
           }
         } catch (err) {
-          const error = `"${source.name ?? source.id}" shares a voice file that could not be copied, so nothing was changed. ${requestFailureMessageFs(
+          const error = `"${source.name ?? source.id}" shares a voice that could not be copied, so nothing was changed. ${requestFailureMessageFs(
             err,
             err instanceof Error ? err.message : String(err),
           )}`;
@@ -365,10 +381,33 @@ interface SavedRow {
   qwen?: NonNullable<PersistedCharacter['overrideTtsVoices']>['qwen'];
 }
 
-const ifMissing = (e: unknown): undefined => {
-  if (e instanceof VoiceFilesMissingError) return undefined;
-  throw e;
-};
+/* #6585 -- the voice the written rows take when `row`'s is somebody else's too: a copy of its
+   file, or a new uuid with no file when it has none to copy (a My voice plays the library's
+   file; a voice whose file is gone). A clone is never copied, and a voice that cannot be read
+   is not one that is gone, unless no written row plays one (`played`). */
+async function voiceToLeaveWith(row: PersistedCharacter, key: string, played: boolean): Promise<VoiceCopy> {
+  if (!row.overrideTtsVoices?.qwen?.libraryUuid) {
+    if (isLibraryVoiceUuid(row.voiceUuid)) {
+      const entry = await readEntry(row.voiceUuid!);
+      if (!entry || isCloneEntry(entry)) {
+        throw new RetryableForkError('It is a My voices file that cannot be copied. Assign the character a voice again.');
+      }
+    }
+    try {
+      return await mintVoiceCopy(key, true, true);
+    } catch (e) {
+      if (!(e instanceof VoiceFilesMissingError)) throw e;
+      /* Only a file that is gone: not a voices folder that is away, nor an emotion left alone. */
+      const emotionLeft = VARIANT_EMOTIONS.some((emotion) => existsSync(qwenVoicePtPath(`${key}__${emotion}`)));
+      if (emotionLeft || (played && !(await voiceFileGone(key)))) {
+        throw new RetryableForkError('Its voice file could not be read. Check that the voices folder is there.');
+      }
+    }
+  }
+  const voiceUuid = nanoid();
+  await recordSeparatedVoice(voiceUuid, UNNAMED_OWN_STAMP);
+  return { voiceUuid, key: `qwen-${voiceUuid}`, emotions: [], undo: () => forgetSeparatedVoice(voiceUuid) };
+}
 
 /* #6585 -- `qwen`, with each name under the key left behind on the copy's. A variant the copy
    does not carry goes. */
@@ -623,7 +662,7 @@ async function applyToBookLocked(
       next.ttsEngine = override.engine;
     }
     delete next.overrideTtsVoice; // fold away the legacy singular field
-    if (left?.copy && next.overrideTtsVoices?.qwen) {
+    if (left?.copy && next.overrideTtsVoices?.qwen && !next.overrideTtsVoices.qwen.libraryUuid) {
       next.overrideTtsVoices = { ...next.overrideTtsVoices, qwen: onCopy(next.overrideTtsVoices.qwen, left) };
     }
     dirty = true;
