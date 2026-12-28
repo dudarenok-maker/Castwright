@@ -3,7 +3,7 @@
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, expect, it, vi } from 'vitest';
 import { ZipFile } from 'yazl';
 import type { BookStateJson } from '../workspace/scan.js';
 
@@ -19,7 +19,10 @@ const workspace = await vi.hoisted(async () => {
 });
 
 import { BOOKS_ROOT, dotAudiobook, stateJsonPath } from '../workspace/paths.js';
-import { InvalidBundleError, importPortableBundle } from './scan-import-folder.js';
+import { InvalidBundleError, importPortableBundle as importFromSource } from './scan-import-folder.js';
+import { describeForms, inCurrentForm } from '../test-utils/portable-import-forms.js';
+
+const importPortableBundle = inCurrentForm(importFromSource);
 
 afterAll(async () => {
   const { rmSync } = await import('node:fs');
@@ -82,7 +85,7 @@ const readState = (bookDir: string): BookStateJson =>
   JSON.parse(readFileSync(stateJsonPath(bookDir), 'utf8')) as BookStateJson;
 const tree = (): string[] => (readdirSync(workspace.root, { recursive: true }) as string[]).sort();
 
-describe('portable import: cast and text corrections (#6396)', () => {
+describeForms('portable import: cast and text corrections (#6396)', () => {
   it('restores every cast file and the edits byte for byte', async () => {
     const state = stateOf('Byte Copy');
     const files = { ...EVERY_CAST_FILE, 'manuscript-edits.json': EDITS };

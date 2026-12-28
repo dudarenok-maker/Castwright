@@ -1,6 +1,7 @@
 /* Portable book bundle reader — inverse of server/src/export/build-portable-book.ts.
 
-   Accepts a zip buffer produced by `buildPortableBundle`, validates its
+   Accepts a zip produced by `buildPortableBundle` -- as a Buffer, or as a file
+   on disk (#6462, plan 316 §6) -- validates its
    MANIFEST.json schema version, and lays the entries down under the
    workspace's books/<Author>/<Series>/<Book>/ tree. Returns the new bookId
    + the on-disk target path.
@@ -40,6 +41,10 @@
    #3711 — bookIds are unique: a bundle's own id is kept only when nothing in
    the workspace carries it; otherwise a fresh one is minted (`mintBookId`).
 
+   Memory: `audio/` entries are streamed into the staging folder; every other
+   entry is read into memory and may not exceed 100 MB. The zip is closed before
+   the staging folder is removed.
+
    Staging + atomicity: every entry is first written under
    `<workspace>/.staging/<nonce>/` (outside `books/`, same volume), with no lock
    held. A fresh/`rename` import then takes the path claim only for the
@@ -59,7 +64,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { nanoid } from 'nanoid';
 import { dirname, join, relative, sep } from 'node:path';
-import { fromBuffer as yauzlFromBuffer, type ZipFile, type Entry } from 'yauzl';
+import type { Entry } from 'yauzl';
 import {
   STANDALONES_SERIES,
   audioDir,
@@ -130,6 +135,13 @@ import {
   isPortableJson,
   readPortableCast,
 } from '../workspace/portable-files.js';
+import {
+  forEachEntry,
+  openBundleZip,
+  readEntryBuffer,
+  writeEntryToFile,
+  type BundleSource,
+} from './portable-zip.js';
 import { RetryableForkError } from '../workspace/voice-uuid-fork.js';
 import { mintVoicesForBookCopy } from '../routes/qwen-voice.js';
 
@@ -137,7 +149,12 @@ export type ConflictStrategy = 'rename' | 'overwrite' | 'fail';
 
 export interface ImportPortableBundleOptions {
   onConflict?: ConflictStrategy;
+  /** The largest a non-audio entry may be, in bytes. Audio is streamed and has
+      no such limit. */
+  maxEntryBytes?: number;
 }
+
+const MAX_ENTRY_BYTES = 100 * 1024 * 1024;
 
 export interface ImportPortableBundleResult {
   bookId: string;
@@ -210,39 +227,59 @@ async function replayBeforeOverwrite(
   }
 }
 
-/** Read every entry from a yauzl ZipFile into memory. The bundle is bounded
-    by the multipart upload limit (50 MB by default), so loading the whole
-    thing into RAM keeps the import path simple. For larger bundles this
-    becomes streaming territory — out of scope for v1. */
-async function readAllEntries(zipBuffer: Buffer): Promise<Map<string, Buffer>> {
-  return new Promise((resolve, reject) => {
-    yauzlFromBuffer(zipBuffer, { lazyEntries: true }, (err, zipFile) => {
-      if (err || !zipFile) return reject(err ?? new Error('yauzl: empty zipFile'));
-      const out = new Map<string, Buffer>();
-      const z = zipFile as ZipFile;
-      z.on('error', reject);
-      z.on('end', () => resolve(out));
-      z.on('entry', (entry: Entry) => {
-        /* Directory entries end in '/'. We skip them — the writer
-           creates parent dirs implicitly via mkdir({ recursive: true }). */
-        if (entry.fileName.endsWith('/')) {
-          z.readEntry();
-          return;
-        }
-        z.openReadStream(entry, (rsErr, rs) => {
-          if (rsErr || !rs) return reject(rsErr ?? new Error('yauzl: empty read stream'));
-          const chunks: Buffer[] = [];
-          rs.on('data', (c: Buffer) => chunks.push(c));
-          rs.on('end', () => {
-            out.set(entry.fileName, Buffer.concat(chunks));
-            z.readEntry();
-          });
-          rs.on('error', reject);
-        });
-      });
-      z.readEntry();
-    });
+/** An opened bundle: what is not audio in memory, the audio still in the zip. */
+interface OpenBundle {
+  entries: Map<string, Buffer>;
+  audio: Map<string, Entry>;
+  writeAudio: (entry: Entry, dest: string) => Promise<void>;
+  /** Resolves once the source file is closed. */
+  close: () => Promise<void>;
+}
+
+/* What reading the zip threw, as the importer reports it. A file system error
+   (it has a `syscall`, and its message a path) is not the bundle's fault. */
+function zipFailure(err: unknown): unknown {
+  if (err instanceof InvalidBundleError || (err as NodeJS.ErrnoException).syscall) return err;
+  return new InvalidBundleError(
+    'malformed_zip',
+    `Bundle could not be read as a zip archive: ${(err as Error).message}`,
+  );
+}
+
+async function openBundle(source: BundleSource, maxEntryBytes: number): Promise<OpenBundle> {
+  const { zip, close } = await openBundleZip(source).catch((e: unknown) => {
+    throw zipFailure(e);
   });
+  const entries = new Map<string, Buffer>();
+  const audio = new Map<string, Entry>();
+  try {
+    await forEachEntry(zip, async (entry) => {
+      if (entry.fileName.startsWith('audio/')) {
+        audio.set(entry.fileName, entry);
+        return;
+      }
+      /* The declared size is enforced by yauzl while the entry is read. */
+      if (entry.uncompressedSize > maxEntryBytes) {
+        throw new InvalidBundleError(
+          'entry_too_large',
+          `Bundle entry "${entry.fileName}" is too large to import.`,
+        );
+      }
+      entries.set(entry.fileName, await readEntryBuffer(zip, entry));
+    });
+  } catch (e) {
+    await close();
+    throw zipFailure(e);
+  }
+  return {
+    entries,
+    audio,
+    writeAudio: (entry, dest) =>
+      writeEntryToFile(zip, entry, dest).catch((e: unknown) => {
+        throw zipFailure(e);
+      }),
+    close,
+  };
 }
 
 /** Append " (imported)" / " (imported 2)" / … to the title until the
@@ -274,22 +311,23 @@ function resolveRenamedTarget(
 }
 
 export async function importPortableBundle(
-  zipBuffer: Buffer,
+  source: BundleSource,
   opts: ImportPortableBundleOptions = {},
 ): Promise<ImportPortableBundleResult> {
   ensureWorkspace();
-  const strategy: ConflictStrategy = opts.onConflict ?? 'rename';
-
-  let entries: Map<string, Buffer>;
+  const bundle = await openBundle(source, opts.maxEntryBytes ?? MAX_ENTRY_BYTES);
   try {
-    entries = await readAllEntries(zipBuffer);
-  } catch (e) {
-    throw new InvalidBundleError(
-      'malformed_zip',
-      `Bundle could not be read as a zip archive: ${(e as Error).message}`,
-    );
+    return await importOpenBundle(bundle, opts.onConflict ?? 'rename');
+  } finally {
+    await bundle.close();
   }
+}
 
+async function importOpenBundle(
+  bundle: OpenBundle,
+  strategy: ConflictStrategy,
+): Promise<ImportPortableBundleResult> {
+  const { entries } = bundle;
   /* MANIFEST + state.json are mandatory. Missing either → InvalidBundleError
      with a precise reason so the route can return a 400 with copy that
      doesn't say "something went wrong". */
@@ -370,7 +408,7 @@ export async function importPortableBundle(
     /* A bundle-supplied name (state.manuscriptFile, an audio/ entry) must land
        inside `root`. yauzl already refuses `..` entry names, but that is a
        dependency default this write must not lean on. */
-    const stageFile = async (rel: string, buf: Buffer, root: string = stage): Promise<void> => {
+    const stagedDest = async (rel: string, root: string = stage): Promise<string> => {
       const dest = join(stage, rel);
       try {
         assertContained(root, dest);
@@ -381,7 +419,10 @@ export async function importPortableBundle(
         );
       }
       await mkdir(dirname(dest), { recursive: true });
-      await writeFile(dest, buf);
+      return dest;
+    };
+    const stageFile = async (rel: string, buf: Buffer): Promise<void> => {
+      await writeFile(await stagedDest(rel), buf);
       stagedRel.push(rel);
     };
     const stateRel = relative(stage, stateJsonPath(stage));
@@ -409,7 +450,6 @@ export async function importPortableBundle(
     for (const [name, buf] of entries.entries()) {
       if (name === 'MANIFEST.json' || name === 'state.json') continue;
       if (name === state.manuscriptFile) continue;
-      if (name.startsWith('audio/')) continue;
       /* Cover, change-log, manuscript-hints, the cast files and the edits land
          in .audiobook/, everything else top-level is unexpected — log + skip rather than fail, so a
          forward-compat writer adding fields doesn't break older importers. */
@@ -465,11 +505,12 @@ export async function importPortableBundle(
 
     /* Audio entries — audio/<slug>.<ext>. Restored into <bookDir>/audio/. */
     const audioRoot = audioDir(stage);
-    for (const [name, buf] of entries.entries()) {
-      if (!name.startsWith('audio/')) continue;
+    for (const [name, entry] of bundle.audio) {
       const relPath = name.slice('audio/'.length);
       if (!relPath) continue;
-      await stageFile(relative(stage, join(audioRoot, relPath)), buf, audioRoot);
+      const rel = relative(stage, join(audioRoot, relPath));
+      await bundle.writeAudio(entry, await stagedDest(rel, audioRoot));
+      stagedRel.push(rel);
     }
 
     /* #4320 -- the overwrite installs these through the take module, never
@@ -912,6 +953,8 @@ export async function importPortableBundle(
     }
     return await placeFresh();
   } finally {
+    /* Before the removal: Windows keeps an open file. */
+    await bundle.close();
     await rm(stage, { recursive: true, force: true }).catch(() => undefined);
   }
 }

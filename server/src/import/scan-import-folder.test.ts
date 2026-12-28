@@ -13,8 +13,11 @@ import { buildPortableBundle } from '../export/build-portable-book.js';
 import {
   BundleConflictError,
   InvalidBundleError,
-  importPortableBundle,
+  importPortableBundle as importFromSource,
 } from './scan-import-folder.js';
+import { describeForms, inCurrentForm } from '../test-utils/portable-import-forms.js';
+
+const importPortableBundle = inCurrentForm(importFromSource);
 import { ZipFile } from 'yazl';
 
 /* #3625 — widens the unlocked check-then-mkdir window so the concurrency tests
@@ -165,7 +168,7 @@ function targetDirFor(state: BookStateJson, title?: string): string {
   return join(BOOKS_ROOT, state.author, state.series, title ?? state.title);
 }
 
-describe('importPortableBundle', () => {
+describeForms('importPortableBundle', () => {
   it('writes state.json, manuscript, cover, change-log, and audio files to the workspace', async () => {
     const state = fixtureState({ title: 'Import Basic Test' });
     const bundle = await makeBundleFixture(state, await tinyImage('jpeg'));

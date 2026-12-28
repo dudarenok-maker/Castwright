@@ -4,7 +4,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, expect, it, vi } from 'vitest';
 import { ZipFile } from 'yazl';
 import type { BookStateJson } from '../workspace/scan.js';
 
@@ -50,7 +50,10 @@ import { withCastLock } from '../workspace/cast-lock.js';
 import { withCastIdHistoryLock } from '../store/cast-id-history.js';
 import { cachePath } from '../store/analysis-cache.js';
 import { readStateJsonWithRecovery } from '../workspace/state-migrate.js';
-import { importPortableBundle } from './scan-import-folder.js';
+import { importPortableBundle as importFromSource } from './scan-import-folder.js';
+import { describeForms, inCurrentForm } from '../test-utils/portable-import-forms.js';
+
+const importPortableBundle = inCurrentForm(importFromSource);
 
 beforeEach(() => {
   fail.rename = null;
@@ -155,7 +158,7 @@ async function target(title: string, files: Record<string, string> = LOCAL) {
 const overwrite = async (state: BookStateJson, extra: Record<string, string>) =>
   importPortableBundle(await bundleOf(state, extra), { onConflict: 'overwrite' });
 
-describe('portable overwrite: cast and text corrections (#6396)', () => {
+describeForms('portable overwrite: cast and text corrections (#6396)', () => {
   it('replaces the cast files as a set and the edits, and clears the analysis cache', async () => {
     const { state, dir, cache } = await target('Whole Set');
     const result = await overwrite(state, FULL);

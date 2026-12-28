@@ -19,7 +19,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { ZipFile } from 'yazl';
-import { importPortableBundle } from './scan-import-folder.js';
+import { importPortableBundle as importFromSource } from './scan-import-folder.js';
+import { describeForms, inCurrentForm } from '../test-utils/portable-import-forms.js';
+
+const importPortableBundle = inCurrentForm(importFromSource);
 import { BOOKS_ROOT, manuscriptEditsJsonPath, stateJsonPath } from '../workspace/paths.js';
 import type { BookStateJson } from '../workspace/scan.js';
 import type { Analyzer, AnalyzerSelection } from '../analyzer/index.js';
@@ -190,7 +193,7 @@ const alreadyMarked = (s: BookStateJson) => {
   s.sentencesPredateChapters = true;
 };
 
-describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
+describeForms('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
   it.each([
     ['a retitled chapter', 'Title', retitleChapter2],
     ['a renumbered chapter', 'Id', renumberChapter2],
