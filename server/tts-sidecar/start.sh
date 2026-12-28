@@ -12,9 +12,18 @@ venv_dir="${SIDECAR_VENV_DIR:-$here/.venv}"
 venv_python="$venv_dir/bin/python"
 if [ ! -x "$venv_python" ]; then
   echo "Local TTS sidecar venv not found at $venv_python." >&2
-  echo "Run the one-time setup first (see server/tts-sidecar/README.md):" >&2
-  echo "  cd server/tts-sidecar && python3.12 -m venv .venv && ./.venv/bin/python -m pip install -r requirements/manual.txt" >&2
-  echo "Without an NVIDIA card, use requirements/cpu.txt instead." >&2
+  # A release install reads SIDECAR_VENV_DIR, so a hand-built .venv would be ignored.
+  if [ -n "${SIDECAR_VENV_DIR:-}" ]; then
+    echo "This install keeps its voice-engine venv there (SIDECAR_VENV_DIR)." >&2
+    echo "Start Castwright, open Admin, then Open Model Manager, and press" >&2
+    echo "Set up the voice engine runtime (or Rebuild the runtime, if that is the button shown)." >&2
+    exit 1
+  fi
+  echo "Run the one-time setup from the Castwright folder (see server/tts-sidecar/README.md):" >&2
+  echo "  node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12" >&2
+  echo "For the CPU only, put ACCELERATOR=cpu in front of the command." >&2
+  echo "NVIDIA card but no lspci, or WSL: put ACCELERATOR=nvidia in front of the command." >&2
+  echo "If server/tts-sidecar/.venv already exists, delete it first." >&2
   exit 1
 fi
 

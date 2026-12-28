@@ -21,6 +21,29 @@ The sidecar logs to `logs/server.log` (the Node server captures sidecar stdout).
 
 **The voice engine stops at the first Kokoro sentence, and Castwright is in a folder with a long path or with special letters.** eSpeak, which Kokoro uses for pronunciation, cannot hold a path longer than about 230 bytes on Windows, or 160 on macOS and Linux. On Windows it also cannot open a path with accents or other letters outside plain English ones, such as `Müller` in your user name. In both cases it ends the whole voice engine. On older versions the download can be complete and re-running the installer does not help. **v1.19.0 handles this:** it copies eSpeak's data (about 18 MB) to `.castwright/espeak` in your home folder and uses the copy. On Windows, when your home folder's path is such a path too, it uses a folder of your Windows account's own under `Castwright\espeak` in `%ProgramData%` instead. It checks the copy each time Kokoro loads and replaces a damaged one. If no folder will do, or the copy cannot be made, Kokoro fails to load. The app shows only a general error; the reason is in `logs/server.log`. **On an older version**, move Castwright to a folder with a short path without accents or other special letters.
 
+### Kokoro runs on the CPU although you have an NVIDIA card
+
+This happens when the voice engine was set up by hand, with `python -m venv` and `pip install`. Earlier install steps said to do that. To fix it:
+
+1. Open **Admin**, then **Open Model Manager**.
+2. Press **Rebuild the runtime**, then **Rebuild runtime** to confirm.
+3. Wait. It takes about 10 minutes, plus the time to download.
+
+The rebuild checks your graphics driver before it removes anything. Your books and voices are kept. The voice engine's packages are downloaded again. If you had added Coqui, install it again from the Model Manager. If Whisper ran on the graphics card, its extra library goes too, and the app downloads it again by itself. Anything else you added to the voice engine by hand, such as DeepSpeed, is gone.
+
+On Linux without `lspci`, or on WSL: before the steps above, add the line `ACCELERATOR=nvidia` to `server/.env`, then stop Castwright and start it again.
+
+If Castwright does not start, delete the `server/tts-sidecar/.venv` folder. Then run the setup script from the Castwright folder:
+
+```bash
+# Windows
+node server\tts-sidecar\scripts\bootstrap-venv.mjs py -3.12
+# Linux
+node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12
+```
+
+The script finds your graphics card. It does not read `server/.env`: to choose the card yourself, set `ACCELERATOR` to `nvidia` or `cpu` in the terminal before you run it.
+
 ### Installing Coqui or Qwen fails — "Constraints cannot have extras"
 
 **Fixed in v1.14.0.** An older build's Coqui/Qwen installer passed the sidecar's `requirements/base.txt` directly as a pip `-c` constraints file, but that file legitimately carries an extra (`uvicorn[standard]`) — which pip forbids in a constraints file, aborting the whole install with `ERROR: Constraints cannot have extras` before it even started. Update to v1.14.0 or newer and re-run the install/repair from **Admin → Model Manager**; the installer now strips extras into a sanitized constraints file first.
@@ -57,7 +80,7 @@ After editing `server/.env`, click **Try again** in the app — it resumes from 
 - **On Windows:** follow [From 1.16 on Windows with an NVIDIA card](Installing-Castwright#from-116-on-windows-with-an-nvidia-card) on the install page.
 - **On Linux:** update to v1.18.0 first, using the `castwright-v1.18.0.zip` file from its [GitHub release](https://github.com/dudarenok-maker/Castwright/releases/tag/v1.18.0), then update to 1.19.0.
 
-**After `pip install -r requirements.txt` by hand:** use `pip install -r requirements/manual.txt` instead. It adds PyTorch's `cu132` index.
+**After `pip install -r requirements.txt` by hand:** follow [Kokoro runs on the CPU although you have an NVIDIA card](#kokoro-runs-on-the-cpu-although-you-have-an-nvidia-card): the fix is the same. If the Model Manager shows **Set up the voice engine runtime** and no rebuild button, press that.
 
 ### Updating from v1.16 on Windows: "nvidia-cuda.txt exited 1" or "onnxruntime-gpu>=1.26,<1.27 exited 1"
 

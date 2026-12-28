@@ -4,6 +4,7 @@
 // sibling verify-cache.*.test.mjs files (split by topic, #3701, so node:test
 // runs them in parallel).
 
+import { MANUAL_SETUP_FILES } from './manual-setup-files.mjs';
 import { SCAN_GLOBS } from '../lib/rm-retries-scan.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -478,6 +479,11 @@ test('stepTouchedByDiff: a run-golden-tests.ps1 diff matches test:scripts via ex
   assert.equal(stepTouchedByDiff(stepByName['test:scripts'], [f]), true, f);
 });
 
+test('stepTouchedByDiff: a start.ps1 diff matches test:scripts via extraFiles (sidecar-start.Tests.ps1 runs it)', () => {
+  const f = 'server/tts-sidecar/start.ps1';
+  assert.equal(stepTouchedByDiff(stepByName['test:scripts'], [f]), true, f);
+});
+
 test('stepTouchedByDiff: a coqui_compat.py diff matches test:scripts via extraFiles (the Coqui probe imports it at runtime, #1228)', () => {
   const f = 'server/tts-sidecar/coqui_compat.py';
   assert.equal(stepTouchedByDiff(stepByName['test:scripts'], [f]), true, f);
@@ -633,6 +639,14 @@ test('stepTouchedByDiff: a .gitignore diff matches test:hooks via extraFiles (gi
   const diff = ['.gitignore'];
   assert.equal(stepTouchedByDiff(stepByName['test:hooks'], diff), true);
 });
+
+// #6602 — manual-setup-text.test.mjs reads these as TEXT: a change to any one of
+// them alone must run it.
+for (const file of MANUAL_SETUP_FILES) {
+  test(`stepTouchedByDiff: a ${file} diff matches test:hooks (manual-setup-text reads it)`, () => {
+    assert.equal(stepTouchedByDiff(stepByName['test:hooks'], [file]), true);
+  });
+}
 
 // #2216 review round 3 — git-scrub.test.mjs is the first hooks test whose
 // scan surface reaches outside scripts/** (it walks pinokio-scripts/** too),

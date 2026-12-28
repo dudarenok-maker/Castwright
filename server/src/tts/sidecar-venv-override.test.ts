@@ -5,6 +5,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { venvCorePackageInstalled } from './venv-core-package.js';
 import { kokoroPackageInstalled } from './kokoro-install-detect.js';
@@ -104,16 +106,21 @@ describe.each(installers)('%s findVenvPython / venvDir', (_name, mod) => {
     expect(mod.findVenvPython({}, sidecarDir)).toBe(py);
   });
 
-  it('the failure hint on a versioned install points at the launcher, not a hand-built .venv', () => {
+  it('the failure hint on a versioned install points at the in-app setup, not a hand-built .venv', () => {
     const hint = mod.venvMissingHint({ SIDECAR_VENV_DIR: join(mk(), 'venv') }).join('\n');
-    expect(hint).toMatch(/launcher/);
-    expect(hint).not.toMatch(/python -m venv/);
+    expect(hint).toMatch(/Open Model Manager[\s\S]*Set up the voice engine runtime/);
+    expect(hint).not.toMatch(/launcher/);
+    expect(hint).not.toMatch(/bootstrap-venv/);
   });
 
-  it('the failure hint on a dev checkout keeps the python -m venv .venv advice', () => {
+  it('the failure hint on a dev checkout names the setup script and where to run it', () => {
     const hint = mod.venvMissingHint({}).join('\n');
-    expect(hint).toMatch(/python -m venv \.venv/);
-    expect(hint).toMatch(/pip install -r requirements[\\/]manual\.txt/);
+    expect(hint).toMatch(/from the Castwright folder/);
+    expect(hint).toMatch(
+      process.platform === 'win32'
+        ? /node server\\tts-sidecar\\scripts\\bootstrap-venv\.mjs py -3\.12/
+        : /node server\/tts-sidecar\/scripts\/bootstrap-venv\.mjs python3\.12/,
+    );
   });
 
   it('treats an empty SIDECAR_VENV_DIR as unset', () => {
@@ -121,7 +128,7 @@ describe.each(installers)('%s findVenvPython / venvDir', (_name, mod) => {
     const py = seedPython(join(sidecarDir, '.venv'));
     expect(mod.venvDir({ SIDECAR_VENV_DIR: '' }, sidecarDir)).toBe(join(sidecarDir, '.venv'));
     expect(mod.findVenvPython({ SIDECAR_VENV_DIR: '' }, sidecarDir)).toBe(py);
-    expect(mod.venvMissingHint({ SIDECAR_VENV_DIR: '' }).join('\n')).toMatch(/python -m venv \.venv/);
+    expect(mod.venvMissingHint({ SIDECAR_VENV_DIR: '' }).join('\n')).toMatch(/bootstrap-venv\.mjs/);
   });
 
   it('defaults to <sidecar>/.venv when SIDECAR_VENV_DIR is unset', () => {
@@ -138,3 +145,24 @@ describe('install-coqui.mjs empty SIDECAR_VENV_DIR', () => {
     expect(coquiInstaller.venvDir({ SIDECAR_VENV_DIR: '' })).toBe(coquiInstaller.venvDir({}));
   });
 });
+
+/* #6602 — what each installer actually prints when the venv has no python. It
+   exits before any pip step, so the real script is safe to run. */
+describe.each(['install-coqui.mjs', 'install-qwen3.mjs', 'install-whisper.mjs'])(
+  '%s run without a venv python',
+  (name) => {
+    it('on a versioned install points at the in-app setup, not the setup script', () => {
+      const script = fileURLToPath(new URL(`../../tts-sidecar/scripts/${name}`, import.meta.url));
+      const run = spawnSync(process.execPath, [script], {
+        env: { ...process.env, SIDECAR_VENV_DIR: join(mk(), 'venv') },
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      expect(run.status).toBe(1);
+      expect(run.stdout).toContain('Set up the voice engine runtime');
+      expect(run.stdout).not.toContain('launcher');
+      expect(run.stdout).not.toContain('bootstrap-venv');
+      expect(run.stdout).not.toContain('.venv');
+    });
+  },
+);

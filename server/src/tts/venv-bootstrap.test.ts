@@ -113,6 +113,41 @@ describe('VenvBootstrap', () => {
     expect(spawned).toBe(0);
   });
 
+  /* #6602 — the first advice works on every install; the by-hand command only
+     where a .venv beside the code is what the app reads. */
+  async function noPythonError(): Promise<string> {
+    const b = new VenvBootstrap({
+      repoRoot: '/repo',
+      detectVenvFn: () => 'absent',
+      findPythonFn: () => null,
+      spawnFn: () => makeFakeChild(0) as never,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'error');
+    return b.getJob(job.id)!.error!;
+  }
+
+  it('NO python: says to install it and Try again, before the by-hand command', async () => {
+    vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+    const error = await noPythonError();
+    /* The "Setup failed" card that shows this has a Try again button, no Re-check. */
+    expect(error).not.toContain('Re-check');
+    expect(error.indexOf('press Try again')).toBeGreaterThan(0);
+    expect(error.indexOf('press Try again')).toBeLessThan(error.indexOf('bootstrap-venv.mjs'));
+    expect(error).toContain('restart Castwright');
+    vi.unstubAllEnvs();
+  });
+
+  it('NO python on a release install: no by-hand command', async () => {
+    vi.stubEnv('SIDECAR_VENV_DIR', '/install/venv');
+    const error = await noPythonError();
+    expect(error).toContain('press Try again');
+    expect(error).toContain('Set up the voice engine runtime');
+    expect(error).not.toContain('launcher');
+    expect(error).not.toMatch(/bootstrap-venv|\.venv/);
+    vi.unstubAllEnvs();
+  });
+
   it('[bootstrap-venv] stdout line updates job.step', async () => {
     const b = new VenvBootstrap({
       repoRoot: '/repo',
