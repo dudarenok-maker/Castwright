@@ -53,7 +53,14 @@ import {
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { isCloneEntry, isLibraryVoiceUuidOnRecheck, readEntry } from '../workspace/voice-library.js';
 import { renameWithRetry, RENAME_RETRY_DELAYS_MS, RETRYABLE_CODES } from '../workspace/atomic-rename.js';
-import { ABSENT_RECHECK_MS, existsOnRecheck, onRecheck, renameOptionalWithRetry } from '../workspace/rename-optional.js';
+import {
+  ABSENT_RECHECK_MS,
+  existsOnRecheck,
+  onRecheck,
+  onRecheckSync,
+  renameOptionalWithRetry,
+  sleepSync,
+} from '../workspace/rename-optional.js';
 import { withCastLock, withCastLocks } from '../workspace/cast-lock.js';
 import {
   borrowsVoiceLink,
@@ -476,14 +483,6 @@ function variantOnMintedKey(
   return shaOnRecheck(join(dir, `${dest}.pt`)) ? dest : null;
 }
 
-/* #6665 -- `onRecheck`, synchronous, like the callers inside a cast lock's transform. */
-function onRecheckSync<T>(look: () => T): T {
-  const first = look();
-  if (first) return first;
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ABSENT_RECHECK_MS);
-  return look();
-}
-
 const shaOnRecheck = (path: string): string | null => onRecheckSync(() => fileSha(path));
 
 /* A sidecar json's `rev` / `baseRev` (variant-base-rev.ts), read synchronously for a
@@ -496,7 +495,7 @@ function jsonField(dir: string, key: string, field: 'rev' | 'baseRev'): string |
       text = read();
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ABSENT_RECHECK_MS); // #6665
+      sleepSync(ABSENT_RECHECK_MS); // #6665
       text = read();
     }
     const v = (JSON.parse(text) as Record<string, unknown>)[field];

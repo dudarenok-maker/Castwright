@@ -10,7 +10,23 @@
 import { stat } from 'node:fs/promises';
 import { renameWithRetry } from './atomic-rename.js';
 
-export const ABSENT_RECHECK_MS = 50;
+/* 50 ms. The server suite sets a shorter wait once, in test-setup.ts, on a global: that
+   outlives vi.resetModules, which module state does not. */
+export const ABSENT_RECHECK_MS: number =
+  (globalThis as { castwrightAbsentRecheckMs?: number }).castwrightAbsentRecheckMs ?? 50;
+
+/** Blocks the thread: for a caller inside a cast lock's synchronous transform. */
+export function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** `onRecheck`, synchronous. */
+export function onRecheckSync<T>(look: () => T): T {
+  const first = look();
+  if (first) return first;
+  sleepSync(ABSENT_RECHECK_MS);
+  return look();
+}
 
 const isAbsent = (path: string): Promise<boolean> =>
   stat(path).then(
