@@ -948,6 +948,23 @@ describe('withCapacityRetry — design-resident extended wait (#2678 Task 3)', (
     );
   });
 
+  it('#6417: a refused Qwen op names the other resident tier, only on the denied card', async () => {
+    setProbeSidecarHealthProvider(async () => ({ qwenLoaded: true, qwenBase17Loaded: true, qwenDeviceKey: 'cuda:0' }));
+    const give = (deviceKey: string) =>
+      withCapacityRetry(vi.fn(async () => noCapacityResponse(6_144, deviceKey)), {
+        engine: 'qwen',
+        qwenTier: '1.7b',
+        capacityProbe: { read: async () => fakeDevices(deviceKey, 100) },
+        analyzerEvictWouldHelp: async () => false,
+        pollMs: 0,
+        maxAttempts: 2,
+      });
+    await expect(give('cuda:0')).rejects.toThrow(/standard Qwen voice model is loaded — .*press Stop on "Qwen"/);
+    await expect(give('cuda:1')).rejects.toThrow(
+      'Not enough GPU memory for qwen (6144MB) — free VRAM or attach a second GPU.',
+    );
+  });
+
   it("#4533: a mint / design that itself gives up is not told to wait for itself, and a base on another card is not named", async () => {
     setProbeSidecarHealthProvider(async () => ({ qwenLoaded: true, qwenBase17Loaded: true, qwenDeviceKey: 'cuda:0' }));
     const give = (
@@ -1708,5 +1725,55 @@ describe('withCapacityRetry — Kokoro exception on a card other than Kokoro (#4
     expect(freeKokoroForRender).toHaveBeenCalledTimes(1);
     expect(freeKokoroForRender).toHaveBeenCalledWith('cuda:1');
     expect(doPost).toHaveBeenCalledTimes(4);
+  });
+});
+
+/* #6417 pass 3 — refuse first, allow on retry: the sidecar admits a Qwen op
+   beside the other resident Qwen tier only on a post carrying
+   `X-Capacity-Retry: 1`, which Node sends once its levers have nothing more to
+   free. */
+describe('withCapacityRetry: the retry marker (#6417)', () => {
+  const markerOf = (call: unknown[]) => (call[1] as Record<string, string> | undefined)?.['X-Capacity-Retry'];
+
+  it('a first noCapacity runs the free-up, and the retry after it carries the marker', async () => {
+    const answers = [noCapacityResponse(2_000, 'cuda:0'), noCapacityResponse(2_000, 'cuda:0'), okResponse()];
+    const doPost = vi.fn(async (_s?: AbortSignal, _h?: Record<string, string>) => answers.shift()!);
+    const evictOllama = vi.fn(async () => {});
+
+    const result = await withCapacityRetry(doPost, {
+      engine: 'qwen',
+      capacityProbe: { read: async () => fakeDevices('cuda:0', 500) },
+      evictOllama,
+      analyzerEvictWouldHelp: async () => true,
+      isAnalysisInFlight: () => false,
+      evictEndpoints: async () => ({ attempted: 0, unloaded: 0 }),
+      pollMs: 1,
+      maxAttempts: 5,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(evictOllama).toHaveBeenCalledTimes(1);
+    // The first post, and the one straight after freeing the analyzer (more
+    // levers may still run), carry no marker; the post after the wait does.
+    expect(doPost.mock.calls.map(markerOf)).toEqual([undefined, undefined, '1']);
+  });
+
+  it('with nothing to free, the first retry carries the marker, and every later one', async () => {
+    const doPost = vi.fn(async (_s?: AbortSignal, _h?: Record<string, string>) => noCapacityResponse(4_000, 'cuda:0'));
+
+    await withCapacityRetry(doPost, {
+      engine: 'qwen',
+      capacityProbe: { read: async () => fakeDevices('cuda:0', 100) },
+      evictOllama: vi.fn(async () => {}),
+      analyzerEvictWouldHelp: async () => false,
+      isAnalysisInFlight: () => false,
+      evictEndpoints: async () => ({ attempted: 0, unloaded: 0 }),
+      pollMs: 0,
+      maxAttempts: 3,
+    }).catch(() => null);
+
+    expect(doPost.mock.calls.map(markerOf)).toEqual([undefined, '1', '1']);
+    // The outside-usage opt-in still rides along.
+    expect(doPost.mock.calls[1][1]).toMatchObject({ 'X-Capacity-Foreign': 'refuse', 'X-Capacity-Retry': '1' });
   });
 });

@@ -8,7 +8,7 @@ import { getLastTtsAutoFree, resetTtsAutoFreeForTests } from './tts-auto-free-no
    is in flight anywhere (see evict-idle-tts.ts for the full rationale). */
 
 describe('evictIdleQwenBase', () => {
-  it('frees the OTHER Qwen tier when no render is in flight', async () => {
+  it('#6417: a Quality op keeps BOTH Qwen tiers', async () => {
     const reconcile = vi.fn().mockResolvedValue(true); // actually issued an /unload
     const freed = await evictIdleQwenBase({
       modelKey: 'qwen3-tts-1.7b',
@@ -18,11 +18,11 @@ describe('evictIdleQwenBase', () => {
     });
 
     expect(freed).toBe(true);
-    /* Keep the tier this op needs, drop the other. */
-    expect(reconcile).toHaveBeenCalledWith({ keep06: false, keep17: true }, undefined, expect.any(Array));
+    /* The two tiers never evict each other. */
+    expect(reconcile).toHaveBeenCalledWith({ keep06: true, keep17: true }, undefined, expect.any(Array));
   });
 
-  it('keeps the 0.6B base when that is the tier being asked for', async () => {
+  it('#6417: a Standard op keeps BOTH Qwen tiers', async () => {
     const reconcile = vi.fn().mockResolvedValue(true);
     await evictIdleQwenBase({
       modelKey: 'qwen3-tts-0.6b',
@@ -30,10 +30,10 @@ describe('evictIdleQwenBase', () => {
       _isAnyGenerationActive: () => false,
     });
 
-    expect(reconcile).toHaveBeenCalledWith({ keep06: true, keep17: false }, undefined);
+    expect(reconcile).toHaveBeenCalledWith({ keep06: true, keep17: true }, undefined);
   });
 
-  it('#1839 finding 1: reports false when the tier to drop was never resident (nothing actually freed)', async () => {
+  it('#1839 finding 1: reports false when nothing was actually freed', async () => {
     /* reconcileResidentQwenTiers ran successfully — it's not a wiring/network
        failure — but had nothing to unload (e.g. the op asked to keep both
        tiers, or the other tier was never loaded). Before the fix this still
@@ -49,7 +49,7 @@ describe('evictIdleQwenBase', () => {
     });
 
     expect(freed).toBe(false);
-    expect(reconcile).toHaveBeenCalledWith({ keep06: false, keep17: true }, undefined, expect.any(Array));
+    expect(reconcile).toHaveBeenCalledWith({ keep06: true, keep17: true }, undefined, expect.any(Array));
   });
 
   it('does nothing while any render is in flight', async () => {
@@ -150,7 +150,7 @@ describe('evictIdleQwenBase', () => {
     expect(getLastTtsAutoFree()).toBeNull();
   });
 
-  describe('#4066 — a voice design or a Quality (1.7B) op frees the standard Qwen and Kokoro first', () => {
+  describe('#4066 — a voice design frees the Qwen bases and Kokoro first, a Quality (1.7B) op Kokoro only', () => {
     beforeEach(() => resetTtsAutoFreeForTests());
 
     /* A reconcile stand-in that reports (through the out-param) what it
@@ -198,7 +198,7 @@ describe('evictIdleQwenBase', () => {
       expect(getLastTtsAutoFree()).toMatchObject({ models: ['Kokoro'], purpose: 'voice design' });
     });
 
-    it('a Quality (1.7B) op frees the 0.6B base and a GPU Kokoro together', async () => {
+    it('a Quality (1.7B) op frees a GPU Kokoro and keeps both Qwen tiers', async () => {
       const reconcile = reconcileFreeing(['Qwen 0.6B', 'Kokoro'], true);
       await evictIdleQwenBase({
         modelKey: 'qwen3-tts-1.7b',
@@ -208,7 +208,7 @@ describe('evictIdleQwenBase', () => {
       });
 
       expect(reconcile).toHaveBeenCalledWith(
-        { keep06: false, keep17: true, keepKokoro: false },
+        { keep06: true, keep17: true, keepKokoro: false },
         undefined,
         expect.any(Array),
       );

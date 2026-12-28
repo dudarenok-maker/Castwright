@@ -121,14 +121,14 @@ def degen_runtime(monkeypatch):
     engine._base17 = None
     engine._design = None
 
-    def _fake_ensure_base() -> None:
+    def _fake_ensure_base(device=None) -> None:
         # Cold-load only on the None→instance transition (matches the real
         # _ensure_base_loaded fast-path), so `loads` counts real reloads.
         if engine._base is None:
             engine._base = _ScriptedBase(state)
             state["loads"] += 1
 
-    def _fake_ensure_base17() -> None:
+    def _fake_ensure_base17(device=None) -> None:
         if engine._base17 is None:
             engine._base17 = _ScriptedBase(state)
             state["loads"] += 1
@@ -251,7 +251,7 @@ def test_the_retry_reload_still_runs_outside_the_synth_lock(degen_runtime, monke
     reload_count = {"n": 0}
     lock_was_held_during_retry_reload: list[bool] = []
 
-    def spy_ensure_base() -> None:
+    def spy_ensure_base(device=None) -> None:
         if engine._base is None:
             reload_count["n"] += 1
             if reload_count["n"] == 2:
@@ -301,7 +301,7 @@ def test_each_retry_attempt_reloads_exactly_once(degen_runtime, monkeypatch) -> 
 
     reload_count = {"n": 0}
 
-    def spy_ensure_base() -> None:
+    def spy_ensure_base(device=None) -> None:
         if engine._base is None:
             reload_count["n"] += 1
             engine._base = _ScriptedBase(state)

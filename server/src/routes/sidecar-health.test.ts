@@ -978,6 +978,21 @@ describe('POST /api/sidecar/load', () => {
     );
   });
 
+  it('#6417: tells withCapacityRetry which Qwen tier the /load is for, and no tier for another engine', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ status: 'ready' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    for (const body of [{ engine: 'qwen', model: '1.7b' }, { engine: 'qwen' }, { engine: 'coqui' }]) {
+      await request(makeApp()).post('/api/sidecar/load').send(body);
+    }
+
+    expect(mockWithCapacityRetry.mock.calls.map((c) => c[1].qwenTier)).toEqual(['1.7b', '0.6b', undefined]);
+  });
+
   it('a doPost that returns a noCapacity 503 once then ok succeeds after the (simulated) evict/retry', async () => {
     let calls = 0;
     fetchMock.mockImplementation(async () => {
