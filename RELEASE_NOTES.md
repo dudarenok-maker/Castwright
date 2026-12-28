@@ -9,7 +9,7 @@
 - **In Chinese books, spoken lines now stay with the person who says them.** A line could go to whoever spoke next. Analyse a book again to get this. (#6491)
 - **Kokoro no longer stops the voice engine when Castwright is in a folder with a long path, and it now works when your Windows user name or folder has accents or other special letters.** (#6394)
 - **A short book's Manuscript page no longer opens empty.** (#6398)
-- **In Pinokio, an Install or Update that fails part-way now stops and says which step failed, instead of carrying on.** For Update, this applies from the update after the one that brings it. (#6548)
+- **In Pinokio, if building the app or setting up the voice engine fails during an Install or Update (or setting up the LAN certificate during an Install), it now stops and says which step failed, instead of carrying on.** For Update, this applies from the update after the one that brings it. (#6548)
 - **In Pinokio, an Install or Reset that stopped before it finished now shows Install again, not a Start that cannot work.** (#6538)
 - **The Manuscript page now opens on the first chapter that isn't excluded, not on chapter 3.** (#6488)
 - **Spanish and French lines with a tag in the middle are handled better.** When "said Ana" sits between two halves of what she says, French books now give those words to the narrator more often. In Spanish books, words that follow a question's tag stay with the speaker; who reads the tag itself rarely changes yet. Your cast list no longer gains a second, broken entry with a dash stuck to a name. Analyse a book again to get this. (#6493)

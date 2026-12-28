@@ -1195,12 +1195,14 @@ The menu guard and the retry are unit-tested with fake Pinokio accessors and a f
 - **The marker after a fresh Install.** When Install finishes, `<app>\.castwright-installed` and `<app>\.castwright-install-started` exist, `git -C <app> status --short` lists neither once a release carrying #6538 is checked out, and the menu shows Start, Update and Reset.
 - **A failed Reset-Install.** On a release carrying #6538, press Reset. Reset deletes `node_modules`, so make the hold after its deletes, while Install is still on the conda or resolve-release step: create the folder if it is missing (`New-Item -ItemType Directory -Force '<app>\node_modules'`), then create `<app>\node_modules\hold.txt` and hold it open in PowerShell with `$h = [IO.File]::Open('<app>\node_modules\hold.txt','OpenOrCreate','ReadWrite','None')`, so that `npm ci` fails on every attempt. While it runs and after it stops, `.castwright-installed` is absent, and the menu afterwards shows Install, not Start. Release the file with `$h.Close()`, run Install: the marker is back and Start is offered.
 - **An upgraded pre-change install.** Update an install made before #6538 (neither file present) to a release carrying it: the menu still shows Start, Update and Reset, `.castwright-installed` now exists and `.castwright-install-started` does not.
+- **A forced build failure stops Install.** On a release carrying #6548, add the file `<app>\server\src\zz-forced-failure.ts` containing `const forced: number = 'no';` before an Install (or before a Reset, which ends in Install; the file is untracked, so the release checkout keeps it), then run it. The server build fails with `error TS2322:`, which Pinokio's `/error:/i` does not match. The terminal shows the TypeScript error, then `Error: The app build failed (exit N). Check the messages above, then run Install again.`; no later step runs; `<app>\.castwright-installed` does not exist; the menu shows Install. Delete the file, run Install again: it completes.
+- **A forced build failure stops Update.** Same file, on an install already on a release carrying #6548, press Update: it stops with `Error: The app build failed (exit N). Check the messages above, then run Update again.`, and the voice engine setup step does not run.
 
 **Proven so far:** Not yet run.
 
 **Setup:** A Windows box with Pinokio and Castwright installed; no GPU. The retry lives in `update.js`, and Pinokio runs the `update.js` of the release being updated FROM, so the retry bullets need an install already on a release carrying #6460 (update once to get there, then test on the next Update).
 
-**Criteria:** The bullets above; issues [#6460](https://github.com/dudarenok-maker/Castwright/issues/6460) and [#6538](https://github.com/dudarenok-maker/Castwright/issues/6538).
+**Criteria:** The bullets above; issues [#6460](https://github.com/dudarenok-maker/Castwright/issues/6460), [#6538](https://github.com/dudarenok-maker/Castwright/issues/6538) and [#6548](https://github.com/dudarenok-maker/Castwright/issues/6548).
 
 ## Group G — GitHub Actions itself
 
