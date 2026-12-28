@@ -494,6 +494,9 @@ describe('the halves of a run', () => {
   it('refuses the rest before the halfway check, and halves of the pilot', async () => {
     const over = { lists: halvedLists, engine: 'gemini' as const };
     await expect(runMatrix(options({ ...over, half: 'rest' }))).rejects.toThrow(/halfway\.json is missing/);
+    await expect(runMatrix(options({ ...over, half: 'rest', halfway }))).rejects.toThrow(
+      /of build 348808911e5ce52b/,
+    );
     await expect(runMatrix(options({ ...over, half: 'first', group: 'pilot' }))).rejects.toThrow(/not halved/);
     expect(log).toEqual([]);
   });

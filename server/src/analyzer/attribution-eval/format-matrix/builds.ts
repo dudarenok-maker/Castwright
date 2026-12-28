@@ -1,13 +1,20 @@
 /* Where each server build's results, saved calls and cards are (plan 308,
    "Reusing saved replies"). Reachable from nothing in the app. */
 
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { keyPath } from './cards.js';
 import type { SavedCall } from './reuse.js';
-import { callsPath, readJsonl, resultsPath, type Engine, type ResultLine } from './runner.js';
+import {
+  callsPath,
+  FIRST_BUILD,
+  readJsonl,
+  resultsPath,
+  type Engine,
+  type ResultLine,
+} from './runner.js';
 
-/* The build of every result made before builds had folders of their own. */
-export const FIRST_BUILD = '348808911e5ce52b';
+export { FIRST_BUILD, halfwayPath } from './runner.js';
 
 const BUILD_NAME = /^[0-9a-f]{16}$/;
 
@@ -48,6 +55,21 @@ export function savedSources(corpus: string, engine: Engine, build: string): Sav
     }
   }
   return paths.map((path) => readJsonl<SavedCall>(path)).filter((calls) => calls.length);
+}
+
+/** The card set of this name that another build made last, for a set drawn after it. */
+export function previousCards(
+  corpus: string,
+  build: string,
+  set: string,
+): { build: string; folder: string } | null {
+  const made = buildsIn(corpus)
+    .filter((b) => b.build !== build)
+    .map((b) => ({ build: b.build, dir: cardsDirOf(corpus, b.build) }))
+    .filter((b) => existsSync(keyPath(b.dir, set)))
+    .map((b) => ({ ...b, at: statSync(keyPath(b.dir, set)).mtimeMs }))
+    .sort((a, b) => b.at - a.at)[0];
+  return made ? { build: made.build, folder: join(made.dir, set) } : null;
 }
 
 /** The arms any build but this one has a result of, as `<passage> <format> <pass>`. */

@@ -1,6 +1,7 @@
 /* The decision rule of the stage-2 format test, and its check on simulated data
-   (plan 308, "Decision rule"). Applied per engine and language. The bars may not
-   change after the first scored run. Reachable from nothing in the app. */
+   (plan 308, "Decision rule"). Applied per engine and language. The owner changed
+   rows 3, 4 and 8 on 2026-12-27/28, after results were seen. Reachable from
+   nothing in the app. */
 
 import { bootstrap, seeded, type Measurement, type PassageScore } from './score.js';
 
@@ -14,24 +15,27 @@ export interface Decision {
 
 export type DecisionInput = Pick<
   Measurement,
-  'planned' | 'finished' | 'interval' | 'shortCalls' | 'fallbacks' | 'tokenRatio' | 'lost' | 'failed'
-> & { accuracy: { counted: { score: number } } };
+  'planned' | 'finished' | 'interval' | 'timeRatio' | 'lost' | 'failed'
+> & {
+  accuracy: { counted: { score: number } };
+  /** Nothing more is run for this engine and language: it ends on or off. */
+  final?: boolean;
+};
 
 /* Keeps a value that sits exactly on a bar from crossing it by rounding. */
 const EPS = 1e-9;
 
 export function decide(m: DecisionInput): Decision {
   const { score } = m.accuracy.counted;
-  const fallbacks = Object.values(m.fallbacks).reduce((n, x) => n + x, 0);
 
   if (!m.planned || m.finished / m.planned < 0.8 - EPS) return { outcome: 'undecided', row: 1 };
   if (score <= -0.5 + EPS && m.interval.high < 0) return { outcome: 'off', row: 2 };
-  if (fallbacks > 0.2 * m.shortCalls + EPS) return { outcome: 'off', row: 3 };
-  if (m.tokenRatio > 0.7 + EPS) return { outcome: 'off', row: 4 };
+  if (m.timeRatio >= 1 - EPS) return { outcome: 'off', row: 3 };
   if (m.lost.compact - m.lost.full > 0.1 + EPS) return { outcome: 'off', row: 5 };
   if ((m.failed.compact - m.failed.full) / m.planned > 0.02 + EPS) return { outcome: 'off', row: 6 };
   if (m.interval.low >= -1.5 - EPS) return { outcome: 'on', row: 7 };
-  return { outcome: 'undecided', row: 8 };
+  if (!m.final) return { outcome: 'undecided', row: 8 };
+  return { outcome: score >= -2 - EPS ? 'on' : 'off', row: 8 };
 }
 
 export const SWAP_RATES = [0, 1 / 60, 1 / 30, 1 / 15];
@@ -63,8 +67,8 @@ export interface SimulationRow extends Shares {
   worse: number;
   swapRate: number;
   /** Both checks together: the rule on the first half, then, where that is
-      undecided, the same rule on the whole sample. `first` is the percent the
-      first check settled. */
+      undecided, the rule on the whole sample. `first` is the percent the first
+      check settled. */
   halfway?: Shares & { first: number };
 }
 
@@ -91,7 +95,7 @@ function drawPassages(
 }
 
 /* The rule's answer on simulated passages: every row but the accuracy ones met. */
-function outcomeOf(scores: PassageScore[], draws: number, seed: number): Outcome {
+function outcomeOf(scores: PassageScore[], draws: number, seed: number, final: boolean): Outcome {
   let diff = 0;
   let words = 0;
   for (const p of scores) {
@@ -103,11 +107,10 @@ function outcomeOf(scores: PassageScore[], draws: number, seed: number): Outcome
     finished: scores.length,
     accuracy: { counted: { score: (100 * diff) / words } },
     interval: bootstrap(scores, draws, seed),
-    shortCalls: scores.length,
-    fallbacks: {},
-    tokenRatio: 0,
+    timeRatio: 0,
     lost: { full: 0, compact: 0 },
     failed: { full: 0, compact: 0 },
+    final,
   }).outcome;
 }
 
@@ -125,9 +128,9 @@ export function simulate({ trials = 1000, draws = 2000, seed = 308 } = {}): Simu
         let settled = 0;
         for (let t = 0; t < trials; t++) {
           const scores = drawPassages(random, passages, books, swapRate, worse);
-          const all = outcomeOf(scores, draws, seed + t);
+          const all = outcomeOf(scores, draws, seed + t, true);
           /* Books take turns, so the first half of the list holds every book. */
-          const half = outcomeOf(scores.slice(0, passages / 2), draws, seed + t);
+          const half = outcomeOf(scores.slice(0, passages / 2), draws, seed + t, false);
           whole[all]++;
           both[half === 'undecided' ? all : half]++;
           if (half !== 'undecided') settled++;

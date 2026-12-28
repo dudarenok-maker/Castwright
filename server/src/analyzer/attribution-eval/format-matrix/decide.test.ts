@@ -7,9 +7,7 @@ const GOOD: DecisionInput = {
   finished: 100,
   accuracy: { counted: { score: 0 } },
   interval: { low: -1, high: 1 },
-  shortCalls: 100,
-  fallbacks: {},
-  tokenRatio: 0.3,
+  timeRatio: 0.3,
   lost: { full: 0.4, compact: 0.4 },
   failed: { full: 0, compact: 0 },
 };
@@ -19,8 +17,7 @@ const run = (change: Partial<DecisionInput>) => decide({ ...GOOD, ...change });
 /* What makes each off row fire, on its own. */
 const OFF: Array<[number, string, Partial<DecisionInput>]> = [
   [2, 'a loss with its whole interval below 0', { accuracy: score(-0.5), interval: { low: -1, high: -0.1 } }],
-  [3, 'too many fallbacks', { fallbacks: { 'invalid-output': 15, truncated: 6 } }],
-  [4, 'too many output tokens', { tokenRatio: 0.71 }],
+  [3, 'no time saved', { timeRatio: 1 }],
   [5, 'more lost words', { lost: { full: 0.4, compact: 0.51 } }],
   [6, 'more outright failures', { failed: { full: 1, compact: 4 } }],
 ];
@@ -42,8 +39,7 @@ describe('decide', () => {
       { accuracy: score(-0.5), interval: { low: -1, high: 0 } },
     ];
     for (const change of notRow2) expect(run(change)).toEqual({ outcome: 'on', row: 7 });
-    expect(run({ fallbacks: { x: 20 } })).toEqual({ outcome: 'on', row: 7 });
-    expect(run({ tokenRatio: 0.7 })).toEqual({ outcome: 'on', row: 7 });
+    expect(run({ timeRatio: 0.99 })).toEqual({ outcome: 'on', row: 7 });
     expect(run({ lost: { full: 0.2, compact: 0.3 } })).toEqual({ outcome: 'on', row: 7 });
     expect(run({ failed: { full: 1, compact: 3 } })).toEqual({ outcome: 'on', row: 7 });
   });
@@ -53,13 +49,22 @@ describe('decide', () => {
     expect(run({ interval: { low: -1.51, high: 1 } })).toEqual({ outcome: 'undecided', row: 8 });
   });
 
+  it('ends an uncertain result of the whole sample on at -2.0 or higher, else off', () => {
+    const uncertain = (points: number, final: boolean) =>
+      run({ accuracy: score(points), interval: { low: -3, high: 1 }, final });
+    expect(uncertain(-2, true)).toEqual({ outcome: 'on', row: 8 });
+    expect(uncertain(-2.01, true)).toEqual({ outcome: 'off', row: 8 });
+    expect(uncertain(-2.01, false)).toEqual({ outcome: 'undecided', row: 8 });
+    expect(run({ final: true, finished: 79 })).toEqual({ outcome: 'undecided', row: 1 });
+  });
+
   it.each(OFF)('row 1 comes before row %i (%s)', (_row, _why, change) => {
     expect(run({ ...change, finished: 79 })).toEqual({ outcome: 'undecided', row: 1 });
   });
 
   it('names the first off row when several fire', () => {
     for (let i = 0; i + 1 < OFF.length; i++) {
-      expect(run({ ...OFF[i + 1][2], ...OFF[i][2] }).row).toBe(OFF[i][0]);
+      expect(run({ ...OFF[i + 1][2], ...OFF[i][2], final: true }).row).toBe(OFF[i][0]);
     }
   });
 });
@@ -71,6 +76,8 @@ describe('simulate', () => {
     expect(SWAP_RATES).toEqual([0, 1 / 60, 1 / 30, 1 / 15]);
     expect(rows).toHaveLength(2 * 3 * 4);
     for (const r of rows) expect(r.on + r.off + r.undecided).toBeCloseTo(100, 10);
+    /* The whole sample always ends on or off. */
+    for (const r of rows) expect(r.undecided).toBe(0);
   });
 
   it('is never wrong without noise between equal formats, and repeats exactly', () => {

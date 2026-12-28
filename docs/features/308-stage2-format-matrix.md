@@ -119,26 +119,30 @@ Test less where the evidence is already clear: run half of each sample, check, a
   | Other language | 2 | 1 in 30 | 1.5 / 19.2 / 79.3 | 6.7 / 21.3 / 72 (11.8) |
   | Other language | 2 | 1 in 15 | 0.3 / 13.2 / 86.5 | 4 / 16.6 / 79.4 (11.2) |
 
-- Rows 3 to 6 need no reading. If one of them already says **off** at halfway, no cards are made for that language.
+- Rows 3, 5 and 6 need no reading. If one of them already says **off** at halfway, no cards are made for that language.
 - The second pass over ten English passages is dropped for Gemini. It was reported, never scored.
-- The outcomes of the halfway check are kept in `halfway.json` beside the manifest and are not looked at again.
+- The outcomes of the halfway check belong to the build they were measured on and are not looked at again: `halfway.json` beside the manifest holds build `348808911e5ce52b`'s, `halfway.<build>.json` a later build's. `run --half rest`, the halfway check and the report refuse another build's outcomes.
 
 ## Decision rule
 
-Applied by `decide()`, for each engine and language, in this order:
+Applied by `decide()`, for each engine and language, in this order. **Rows 3, 4 and 8 were changed on 2026-12-27/28 by the owner, after results were seen.** The first rule is under "The first rule" below.
 
 | # | Outcome | When |
 |---|---|---|
 | 1 | **undecided** | fewer than 80% of the planned passages finished |
-| 2 | **off** | the score is −0.5 or lower **and** its whole interval is below 0 |
-| 3 | **off** | more than 20% of short calls fell back |
-| 4 | **off** | compact's output tokens, fallbacks included, are over 70% of full's |
+| 2 | **off** | the score is −0.5 or lower **and** its whole interval is below 0 (a clear loss) |
+| 3 | **off** | compact saves no time: its time is that of full or more |
 | 5 | **off** | compact's share of lost words is over full's by more than 0.1 points |
 | 6 | **off** | `compact` failed outright on more passages than `full`, by over 2 points of the sample |
 | 7 | **on** | the interval's low end is −1.5 or higher |
-| 8 | **undecided** | anything else |
+| 8 | **on**, **off** or **undecided** | anything else. Where nothing more is run (local English, and a language whose second half is in): **on** if the score is −2.0 or higher, else **off** until the reason is known. At halfway: **undecided**, and the rest is run |
 
-**Undecided** leaves the default as it is, and the report says what sample would settle it. Tokens stand in for time, because wall time on Gemini includes rate-limit waits.
+- **Rejected replies** (the old rows 3 and 4: more than 20% of short calls falling back, or compact's output tokens over 70% of full's) no longer switch a language off. They count through row 3: they cost time.
+- **Time** is the wall time of the arms of the scored passages, without rate-limit waits, with every second request, fallback and failed try. A reused call counts with the time it took when it was made ("Reusing saved replies").
+
+**The first rule**, in force until 2026-12-27: rows 1, 2, 5, 6 and 7 as above; row 3 switched off for fallbacks in more than 20% of short calls, row 4 for output tokens over 70% of full's, and row 8 was always **undecided**.
+
+**Undecided** leaves the default as it is, and the report says what sample would settle it.
 
 Lost speakers and weak styles do not decide anything on their own: a good format would trip a "none allowed" rule by chance more often than not. A tag scoring below −2 points, or 3 or more speakers lost net of those `full` loses, is put at the top of the report for the owner.
 
@@ -153,7 +157,9 @@ Lost speakers and weak styles do not decide anything on their own: a good format
 
 So a wrong **off** or a wrong **on** is rare, and **undecided** is common. For English, undecided means the short format stays on.
 
-The bars may be changed until the first scored run, with the owner's agreement; not after.
+The bars were to be fixed from the first scored run on. The owner changed rows 3, 4 and 8 after it (2026-12-27/28), so the outcomes of the new rule are a decision taken with the results in view, not the test as it was set up.
+
+**The new rule on simulated data** (`simulate`, both checks, run 2026-12-28; accuracy noise only). Nothing ends **undecided**. A format really 2 points worse ends **on** in about half the runs for another language (47 to 53%) and in 15 to 51% for English; an equal format ends **off** in up to 11% (another language) and 4% (English).
 
 ## Revision 2026-12-26: the short format was fixed (#6294)
 
@@ -168,7 +174,7 @@ The bars may be changed until the first scored run, with the owner's agreement; 
 Main's parser and engine changes (#6491, #6492, #6494, #6301/#6489, #6490) now apply to both formats. Results made before the merge came from another build.
 
 - The runner already refuses to add to results of another build. The scorer, the cards and the report now refuse mixed builds as well. A card key states its build; a key without one is read as build `348808911e5ce52b`, the only build of the results made before 2026-12-28. The report states the server code of each engine's results.
-- `halfway.json` states no build, and its settled outcomes override new numbers in the report. A run on new code needs that settled by hand.
+- `halfway.json` states no build: it is read as build `348808911e5ce52b`'s. A later build makes its own check.
 - A Chinese or Japanese line ending in `。！？」』）】》］` is a finished line for `hasWrappedLines`.
 
 ## Reusing saved replies (2026-12-28)
@@ -181,6 +187,15 @@ A later server build gets its own results without repeating calls that have not 
 - **Time.** A reused call keeps the time the original call took, so a format's time is the time its calls took when they were made. No reused call counts as zero.
 - **The first build's results saved no requests.** `index --src <old server/src>` runs that build's own code over its saved replies, records each request it sends, and keeps only the arms whose sentences it reproduces: local 628 of 628 (854 requests), Gemini 580 of 580 (987). The time of each call was not saved, so an arm's time is shared among its calls by output tokens. A reply's finish reason was not saved either: a reply that is not JSON and was its call's only reply is read as cut off at the output limit. The pilot is not indexed: it comes from another build and is not scored.
 - **After the next change on main** nothing needs doing: run `reuse` to see the missing calls, then `run`.
+
+## Cards of a later build
+
+A later build's card sets are drawn after the earlier ones, so that cards already read are not read again.
+
+- **The same card** means the same passage, the same marked line, the same text around it and the same speaker from each format. Only then, and only where the earlier readers had settled it, are its answers carried over.
+- **The draw stays random.** The new disagreements are split into those the earlier set could have drawn and those it could not (and, at a later build still, by the groups of the set before). Each group gets its share of 80 cards by size, at least one. The cards the earlier set drew are kept, being a random draw of their group, and the rest of the share is drawn at random from the group's undrawn ones. Each card then counts for its group's size over its group's cards. A set can hold more than 80 cards, when the kept ones exceed a group's share.
+- A set made before the population was recorded is drawn again from its own results. Where that does not give the same set, every card is read afresh.
+- The reader test measures the readers, not the code, and is not repeated.
 
 ## How the default is stored
 

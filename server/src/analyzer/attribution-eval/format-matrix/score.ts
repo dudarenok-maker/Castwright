@@ -252,6 +252,9 @@ export interface Measurement {
   fallbacks: Record<string, number>;
   /** compact's output tokens over full's, fallbacks included. */
   tokenRatio: number;
+  /** compact's time over full's, without rate-limit waits, with every second
+      request and failed try of the scored passages. */
+  timeRatio: number;
   /** Calls of the scored passages that reported no output tokens. */
   callsWithoutTokens: number;
   /** Words of the passages the reply does not hold, in percent. */
@@ -303,6 +306,7 @@ export function measure(input: MeasureInput): Measurement {
   const failed = { full: 0, compact: 0 };
   const tokens = { full: 0, units: 0 };
   const lost = { full: 0, units: 0 };
+  const scoredIds = new Set<string>();
   let words = 0;
   let shortCalls = 0;
   let callsWithoutTokens = 0;
@@ -324,6 +328,7 @@ export function measure(input: MeasureInput): Measurement {
     const verdicts = input.score?.(passage);
     const truth = verdicts ? [] : truthOf(passageTokens, input.labels(passage));
     words += passageTokens.length;
+    scoredIds.add(passage.id);
 
     const counts = {} as Record<Arm, ArmCount>;
     for (const line of [full, units]) {
@@ -349,10 +354,16 @@ export function measure(input: MeasureInput): Measurement {
   }
 
   if (passages.length && (!tokens.full || !tokens.units)) {
-    throw new Error('the results record no output tokens, so the token row cannot be applied');
+    throw new Error('the results record no output tokens');
   }
   if (!input.score && passages.length && passages.every((p) => p.total === 0)) {
     throw new Error('the labels mark no speech in any scored passage');
+  }
+  const time = { full: 0, units: 0 };
+  for (const line of input.results) {
+    if (line.pass === 1 && scoredIds.has(line.passageId)) {
+      time[line.arm] += line.wallMs - line.throttleMs;
+    }
   }
   return {
     planned: input.planned.length,
@@ -363,6 +374,7 @@ export function measure(input: MeasureInput): Measurement {
     shortCalls,
     fallbacks,
     tokenRatio: tokens.full ? tokens.units / tokens.full : 0,
+    timeRatio: time.full ? time.units / time.full : 0,
     callsWithoutTokens,
     lost: { full: points(lost.full, words), compact: points(lost.units, words) },
     failed,

@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   buildCardSet,
   buildReaderTest,
+  carriedAnswers,
+  priorFrom,
   collectDisagreements,
   judgeReaderTest,
   readAnswers,
@@ -14,11 +16,14 @@ import {
   writeCardSet,
   writeSplitBatches,
   type Answer,
+  type Answers,
   type CardInput,
   type Collected,
   type Disagreement,
   type FormatKeyEntry,
+  type PriorSet,
 } from './cards.js';
+import { verdictScores } from './report.js';
 import { sha256, type Arm, type Passage, type ResultLine } from './runner.js';
 
 /* Invented text. */
@@ -254,6 +259,143 @@ describe('scoreCards', () => {
     });
     /* (100 - 50) words x 200/80, over 2200 speech words. */
     expect(scoreCards(set.key, verdicts).score).toBeCloseTo((100 * 125) / 2200, 10);
+  });
+});
+
+describe('a card set drawn after an earlier one', () => {
+  const people = (n: number) =>
+    Array.from({ length: n }, (_, i) => passage(`p${String(i).padStart(3, '0')}`));
+  const draw = (collected: Collected, prior?: PriorSet) =>
+    buildCardSet('s', collected, people(400), input([], []), undefined, prior);
+  /* The disagreements `from` up to `to` of `many(to)`, the ones from `changed` on
+     now between other speakers. */
+  const population = (from: number, to: number, changed = to): Collected => {
+    const all = many(to);
+    return {
+      ...all,
+      disagreements: all.disagreements
+        .slice(from)
+        .map((d, i) => (from + i < changed ? d : { ...d, full: 'narrator' })),
+    };
+  };
+  const priorOf = (collected: Collected, prior?: PriorSet): PriorSet => {
+    const { population: all, drawn } = draw(collected, prior).key;
+    return { population: all!, drawn: drawn! };
+  };
+  const entries = (set: ReturnType<typeof draw>) => set.key.cards as FormatKeyEntry[];
+  const isNew = (e: FormatKeyEntry) => Number(e.passageId.slice(1)) >= 200;
+
+  it('keeps every card and its letters where nothing changed', () => {
+    const first = draw(many(60));
+    const next = draw(many(60), priorOf(many(60)));
+    const letters = (set: typeof first) =>
+      new Map(entries(set).map((e) => [e.passageId, e.compact]));
+    expect(letters(next)).toEqual(letters(first));
+    expect(next.key.strata).toEqual([{ total: 60, cards: 60 }]);
+  });
+
+  it('draws the unchanged and the new disagreements apart, keeping the cards already drawn', () => {
+    const prior = priorOf(many(200));
+    /* 20 are gone, and 40 are new: 220, of which 180 were there before. */
+    const next = draw(population(20, 240, 200), prior);
+    const old = entries(next).filter((e) => !isNew(e));
+    const before = entries(draw(many(200))).filter((e) => Number(e.passageId.slice(1)) >= 20);
+
+    for (const card of before) {
+      expect(old.find((e) => e.passageId === card.passageId)?.compact).toBe(card.compact);
+    }
+    expect(next.key.strata).toEqual([
+      { total: 180, cards: Math.max(before.length, 65) },
+      { total: 40, cards: 15 },
+    ]);
+    expect(entries(next).filter(isNew)).toHaveLength(15);
+    for (const e of entries(next)) expect(e.stratum).toBe(isNew(e) ? 1 : 0);
+  });
+
+  it('draws at least one card of a few new disagreements', () => {
+    const next = draw(population(0, 201, 200), priorOf(many(200)));
+    expect(next.key.strata![1]).toEqual({ total: 1, cards: 1 });
+  });
+
+  it('keeps the two groups apart when drawing again', () => {
+    const changed = population(0, 240, 200);
+    const second = priorOf(changed, priorOf(many(200)));
+    const third = draw(changed, second);
+    expect(third.key.strata!.map((s) => s.total)).toEqual([200, 40]);
+    expect(entries(third).map((e) => e.passageId).sort()).toEqual(
+      entries(draw(changed, priorOf(many(200))))
+        .map((e) => e.passageId)
+        .sort(),
+    );
+  });
+
+  it('scales each card within its own group, in the score and in the rule', () => {
+    const planned = people(100);
+    const results = planned.flatMap((p) => [
+      line(p.id, 'full'),
+      line(p.id, 'units', reply('bram', 'bram')),
+    ]);
+    const source = input(planned, results);
+    const before = collectDisagreements({ ...source, planned: planned.slice(0, 90) });
+    const first = buildCardSet('s', before, planned, source).key;
+    const set = buildCardSet('s', collectDisagreements(source), planned, source, undefined, {
+      population: first.population!,
+      drawn: first.drawn!,
+    });
+    const cards = set.key.cards as FormatKeyEntry[];
+    /* The 80 drawn of the 90 old ones, and 8 of the 10 new ones. */
+    expect(set.key.strata).toEqual([
+      { total: 90, cards: 80 },
+      { total: 10, cards: 8 },
+    ]);
+    const verdicts = answers(cards.map((k) => [k.n, k.stratum === 1 ? k.compact : 'neither']));
+    /* 8 cards of 5 words, each standing for 10/8. */
+    expect(scoreCards(set.key, verdicts).score).toBeCloseTo((100 * 50) / set.key.speechWords, 10);
+    const of = verdictScores(source, planned, results, { key: set.key, verdicts });
+    const right = planned.reduce((n, p) => n + of(p).compact.right, 0);
+    expect(right).toBeCloseTo(50, 10);
+  });
+
+  it('carries the answers of the cards that are unchanged and settled, and no others', () => {
+    const old = draw(many(4));
+    const [a, b, c, d] = entries(old).map((e) => e.n);
+    const prior = priorOf(many(4));
+    /* The last disagreement is now between other speakers. */
+    const set = draw(population(0, 4, 3), prior);
+    const gone = entries(old).find((e) => e.passageId === 'p003')!.n;
+    const said: Answers = {
+      first: new Map([a, b, c, d].map((n) => [n, 'A' as Answer])),
+      second: new Map([a, b, c, d].map((n) => [n, 'A' as Answer])),
+      third: new Map(),
+    };
+    /* One card is split with no third reader. */
+    const split = [a, b, c, d].find((n) => n !== gone)!;
+    said.second.set(split, 'B');
+
+    const carried = carriedAnswers(set.key, old.key, said);
+
+    const numbers = entries(set)
+      .filter((e) => e.passageId !== 'p003' && entries(old)[split - 1].passageId !== e.passageId)
+      .map((e) => e.n);
+    expect(Object.keys(carried.first).map(Number).sort()).toEqual(numbers.sort());
+    expect(carried.second).toEqual(carried.first);
+    expect(carried.third).toEqual({});
+
+    const dir = scratch();
+    writeCardSet(dir, set, carried);
+    const folder = join(dir, 's');
+    const unread = readFileSync(join(folder, 'batch-1.md'), 'utf8').match(/^## Card \d+/gm)!;
+    expect(unread).toHaveLength(4 - numbers.length);
+    expect([...readAnswers(folder).first.keys()].sort()).toEqual(numbers);
+  });
+
+  it('rebuilds what an earlier key did not record, or says it cannot', () => {
+    const set = draw(many(100));
+    const { population: all, drawn, ...legacy } = set.key;
+    expect(priorFrom(legacy, () => set.key)).toEqual({ population: all, drawn });
+    expect(priorFrom(set.key, () => null)).toEqual({ population: all, drawn });
+    expect(priorFrom({ ...legacy, total: 99 }, () => set.key)).toBeNull();
+    expect(priorFrom(legacy, () => null)).toBeNull();
   });
 });
 

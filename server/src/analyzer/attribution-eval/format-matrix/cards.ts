@@ -166,6 +166,8 @@ export interface FormatKeyEntry {
   words: number;
   /** The letter of the short format's answer. */
   compact: Letter;
+  /** Which of the key's `strata` the card was drawn from. */
+  stratum?: number;
 }
 
 export interface ReaderKeyEntry {
@@ -184,6 +186,19 @@ export interface CardKey {
       was recorded name none. */
   builds?: string[];
   cards: Array<FormatKeyEntry | ReaderKeyEntry>;
+  /** Every disagreement drawn from, by identity, with its stratum. */
+  population?: Array<[string, number]>;
+  /** The drawn cards by identity, with the letter of the short format's answer. */
+  drawn?: Array<[string, Letter]>;
+  /** The earlier set this one was drawn after, and each stratum's size and cards. */
+  prior?: PriorSet;
+  strata?: Array<{ total: number; cards: number }>;
+}
+
+/** What an earlier set of the same group drew from, and what it drew. */
+export interface PriorSet {
+  population: Array<[string, number]>;
+  drawn: Array<[string, Letter]>;
 }
 
 export interface CardSet {
@@ -239,19 +254,76 @@ function numbered(head: Omit<CardKey, 'cards'>, drafts: Draft[]): CardSet {
   };
 }
 
-/** Up to 80 of the disagreements, drawn at random with a seed, in random order. */
+interface Member {
+  d: Disagreement;
+  /* One card: its passage, its place, the text it shows and both speakers. */
+  id: string;
+}
+
+/* The disagreements an earlier set could have drawn are drawn apart from the new
+   ones, and apart by the group the earlier set had them in. Its cards are a random
+   draw within each group, so keeping them and drawing the rest of the group's
+   share at random leaves a random draw of the group (plan 308, "Cards of a later
+   build"). */
+function drawAfter(members: Member[], prior: PriorSet, random: () => number) {
+  const before = new Map(prior.population);
+  const drawn = new Set(prior.drawn.map(([id]) => id));
+  const groups = new Map<number, Member[]>();
+  for (const member of members) {
+    const label = before.get(member.id) ?? Infinity;
+    groups.set(label, [...(groups.get(label) ?? []), member]);
+  }
+  const share = (size: number) =>
+    members.length <= CARDS_PER_SET
+      ? size
+      : Math.max(1, Math.round((CARDS_PER_SET * size) / members.length));
+  const stratum = new Map<string, number>();
+  const chosen: Member[] = [];
+  const strata = [...groups.keys()]
+    .sort((a, b) => a - b)
+    .map((label, i) => {
+      const group = groups.get(label)!;
+      for (const member of group) stratum.set(member.id, i);
+      const kept = group.filter((m) => drawn.has(m.id));
+      const others = shuffled(
+        group.filter((m) => !drawn.has(m.id)),
+        random,
+      );
+      const more = others.slice(0, Math.max(0, share(group.length) - kept.length));
+      chosen.push(...kept, ...more);
+      return { total: group.length, cards: kept.length + more.length };
+    });
+  return { chosen: shuffled(chosen, random), stratum, strata };
+}
+
+/** Up to 80 of the disagreements, drawn at random with a seed, in random order.
+    After an earlier set, its unchanged cards are kept, so there can be more. */
 export function buildCardSet(
   set: string,
   collected: Collected,
   passages: Passage[],
   source: CardSource,
   seed = CARD_SEED,
+  prior?: PriorSet,
 ): CardSet {
   const random = seeded(seed);
   const byId = new Map(passages.map((p) => [p.id, p]));
-  const drawn = shuffled(collected.disagreements, random).slice(0, CARDS_PER_SET);
-  const drafts = drawn.map((d) => {
-    const compact: Letter = random() < 0.5 ? 'A' : 'B';
+  const members: Member[] = collected.disagreements.map((d) => {
+    const { card } = draftOf(d, byId.get(d.passageId)!, source, [d.full, d.compact], {
+      language: 'en',
+      truth: 'neither',
+    });
+    return { d, id: sha256(JSON.stringify([d.passageId, d.from, card.text, card.a, card.b])) };
+  });
+  const after = prior && drawAfter(members, prior, random);
+  const chosen = after ? after.chosen : shuffled(members, random).slice(0, CARDS_PER_SET);
+  const letters = new Map(prior?.drawn);
+  const drawn: Array<[string, Letter]> = [];
+  const drafts = chosen.map(({ d, id }) => {
+    /* Drawn for a kept card too, so that the others do not depend on it. */
+    const toss: Letter = random() < 0.5 ? 'A' : 'B';
+    const compact = letters.get(id) ?? toss;
+    drawn.push([id, compact]);
     const ids: [string, string] = compact === 'A' ? [d.compact, d.full] : [d.full, d.compact];
     return draftOf(d, byId.get(d.passageId)!, source, ids, {
       passageId: d.passageId,
@@ -259,18 +331,61 @@ export function buildCardSet(
       from: d.from,
       words: d.words,
       compact,
+      ...(after ? { stratum: after.stratum.get(id)! } : {}),
     });
   });
   return numbered(
     {
       set,
       kind: 'formats',
-      total: collected.disagreements.length,
+      total: members.length,
       speechWords: collected.speechWords,
       builds: collected.builds,
+      population: members.map((m) => [m.id, after?.stratum.get(m.id) ?? 0]),
+      drawn,
+      ...(after ? { prior, strata: after.strata } : {}),
     },
     drafts,
   );
+}
+
+/** Whether a stored key is the draw `rebuilt` gives. A key made before the
+    population was recorded has none to compare. */
+export function sameDraw(stored: CardKey, rebuilt: CardKey): boolean {
+  const of = ({ builds: _, population, drawn, ...key }: CardKey) =>
+    JSON.stringify({ ...key, ...(stored.population ? { population, drawn } : {}) });
+  return of(stored) === of(rebuilt);
+}
+
+/** What a later build draws after. For a key that recorded none, `rebuild` draws
+    the set again from its own results; null where that is not the same set. */
+export function priorFrom(stored: CardKey, rebuild: () => CardKey | null): PriorSet | null {
+  if (stored.population) return { population: stored.population, drawn: stored.drawn! };
+  const made = rebuild();
+  if (!made || !sameDraw(stored, made)) return null;
+  return { population: made.population!, drawn: made.drawn! };
+}
+
+export type CarriedAnswers = Record<keyof Answers, Record<number, Answer>>;
+
+/** The answers of an earlier set for the cards that are unchanged, where that set
+    had settled them. */
+export function carriedAnswers(next: CardKey, old: CardKey, answers: Answers): CarriedAnswers {
+  const numbers = new Map(old.drawn?.map(([id, letter], i) => [`${id} ${letter}`, old.cards[i].n]));
+  const out: CarriedAnswers = { first: {}, second: {}, third: {} };
+  next.drawn?.forEach(([id, letter], i) => {
+    const n = numbers.get(`${id} ${letter}`);
+    if (n === undefined) return;
+    const a = answers.first.get(n);
+    const b = answers.second.get(n);
+    const c = answers.third.get(n);
+    if (!a || !b || (a !== b && !c)) return;
+    const at = next.cards[i].n;
+    out.first[at] = a;
+    out.second[at] = b;
+    if (c) out.third[at] = c;
+  });
+  return out;
 }
 
 export interface ReaderTestPool {
@@ -357,8 +472,9 @@ function writeBatches(folder: string, stem: string, cards: string[]): string[] {
 export const keyPath = (cardsDir: string, set: string) => join(cardsDir, 'keys', `${set}.json`);
 
 /** Writes `<cards>/<set>/batch-N.md` and, apart from them, `<cards>/keys/<set>.json`.
-    A set already made is left alone: saved answers belong to its numbers. */
-export function writeCardSet(cardsDir: string, set: CardSet): string[] {
+    A card with a carried answer is in no batch: its answers are written beside
+    them. A set already made is left alone: saved answers belong to its numbers. */
+export function writeCardSet(cardsDir: string, set: CardSet, carried?: CarriedAnswers): string[] {
   const key = keyPath(cardsDir, set.key.set);
   if (existsSync(key)) {
     throw new Error(`the card set ${set.key.set} already exists; move ${key} and its folder first`);
@@ -366,7 +482,13 @@ export function writeCardSet(cardsDir: string, set: CardSet): string[] {
   const folder = join(cardsDir, set.key.set);
   mkdirSync(folder, { recursive: true });
   mkdirSync(dirname(key), { recursive: true });
-  const names = writeBatches(folder, 'batch', set.cards.map(render));
+  const unread = set.cards.filter((card) => !carried?.first[card.n]);
+  const names = writeBatches(folder, 'batch', unread.map(render));
+  if (unread.length < set.cards.length) {
+    for (const [i, reader] of (['first', 'second', 'third'] as const).entries()) {
+      writeFileSync(join(folder, `reader${i + 1}-carried.json`), JSON.stringify(carried![reader]));
+    }
+  }
   writeFileSync(key, JSON.stringify(set.key, null, 1));
   return names;
 }
@@ -449,10 +571,20 @@ export interface CardScore {
   unclear: number;
   compactWords: number;
   fullWords: number;
-  /** What a drawn card stands for. */
+  /** What a drawn card stands for, on average: in a set drawn after an earlier one
+      it differs between the two groups. */
   scale: number;
   /** (compact right − full right) ÷ all speech words, in points. */
   score: number;
+}
+
+/** What a card stands for: the disagreements of its stratum over the cards of it. */
+export function scaleOf(key: CardKey): (card: FormatKeyEntry) => number {
+  const all = key.cards.length ? key.total / key.cards.length : 1;
+  return (card) => {
+    const stratum = key.strata?.[card.stratum!];
+    return stratum ? stratum.total / stratum.cards : all;
+  };
 }
 
 export function scoreCards(key: CardKey, verdicts: Map<number, Answer>): CardScore {
@@ -469,6 +601,8 @@ export function scoreCards(key: CardKey, verdicts: Map<number, Answer>): CardSco
     scale: cards.length ? key.total / cards.length : 1,
     score: 0,
   };
+  const scale = scaleOf(key);
+  let net = 0;
   for (const card of cards) {
     const verdict = verdicts.get(card.n);
     if (!verdict) throw new Error(`card ${card.n} of ${key.set} has no verdict`);
@@ -477,14 +611,14 @@ export function scoreCards(key: CardKey, verdicts: Map<number, Answer>): CardSco
     else if (verdict === card.compact) {
       out.compactRight++;
       out.compactWords += card.words;
+      net += card.words * scale(card);
     } else {
       out.fullRight++;
       out.fullWords += card.words;
+      net -= card.words * scale(card);
     }
   }
-  if (key.speechWords) {
-    out.score = (100 * (out.compactWords - out.fullWords) * out.scale) / key.speechWords;
-  }
+  if (key.speechWords) out.score = (100 * net) / key.speechWords;
   return out;
 }
 

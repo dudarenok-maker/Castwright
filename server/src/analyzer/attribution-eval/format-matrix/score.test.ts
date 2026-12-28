@@ -229,6 +229,20 @@ describe('measure', () => {
     expect(m.accuracy.counted.score).toBe(0);
   });
 
+  it('compares the time of the two formats without the waits, failed tries included', () => {
+    const m = measure(
+      input(
+        [passage('p1')],
+        [
+          line('p1', 'full', { wallMs: 1000, throttleMs: 200 }),
+          line('p1', 'units', { status: 'failed', reason: 'Boom', wallMs: 200 }),
+          line('p1', 'units', { wallMs: 500, throttleMs: 100 }),
+        ],
+      ),
+    );
+    expect(m.timeRatio).toBe(0.75);
+  });
+
   it('refuses a text the results were not made from, and results without tokens', () => {
     const results = [line('p1', 'full'), line('p1', 'units')];
     expect(() =>

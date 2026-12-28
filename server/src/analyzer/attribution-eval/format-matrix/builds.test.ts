@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -6,6 +6,8 @@ import {
   armsMade,
   buildsIn,
   FIRST_BUILD,
+  halfwayPath,
+  previousCards,
   resultsDirOf,
   savedContextSize,
   savedSources,
@@ -58,6 +60,30 @@ describe('results by build', () => {
       ['other'],
       ['index'],
     ]);
+  });
+
+  it('keeps a halfway file for each build, the first one under its old name', () => {
+    expect(halfwayPath(corpus, FIRST_BUILD)).toBe(join(corpus, 'halfway.json'));
+    expect(halfwayPath(corpus, OWN)).toBe(join(corpus, `halfway.${OWN}.json`));
+  });
+
+  it('finds the card set made last by another build', () => {
+    const made = (path: string, at: number) => {
+      put(path, { set: path });
+      utimesSync(join(corpus, path), at, at);
+    };
+    expect(previousCards(corpus, OWN, 'local-de')).toBeNull();
+    put('runs/local/results.jsonl', result(FIRST_BUILD, 1, '2026'));
+    made('cards/keys/local-de.json', 2000);
+    put(`builds/${OTHER}/local/results.jsonl`, result(OTHER, 1, '2026'));
+    made(`builds/${OTHER}/cards/keys/local-de.json`, 3000);
+    put(`builds/${OWN}/local/results.jsonl`, result(OWN, 1, '2026'));
+    made(`builds/${OWN}/cards/keys/local-de.json`, 4000);
+
+    expect(previousCards(corpus, OWN, 'local-de')).toEqual({
+      build: OTHER,
+      folder: join(corpus, 'builds', OTHER, 'cards', 'local-de'),
+    });
   });
 
   it('gives the arms the other builds have a result of', () => {

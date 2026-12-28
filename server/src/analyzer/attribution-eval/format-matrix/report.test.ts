@@ -129,7 +129,7 @@ describe('buildReport', () => {
   it('gives each engine and language its outcome and the row that decided', () => {
     /* e5 loses 6 of 55 speech words: -10.91 points over five books. */
     expect(rowOf(report(), '| local | en |')).toContain('| 5 of 5 | -10.91 |');
-    expect(rowOf(report(), '| local | en |')).toContain('| undecided | 8 |');
+    expect(rowOf(report(), '| local | en |')).toContain('| off | 8 |');
     /* d1: compact was right on its one card, 6 of 22 speech words. */
     expect(rowOf(report(), '| local | de |')).toContain('| +27.27 |');
     expect(rowOf(report(), '| local | de |')).toContain('| on | 7 |');
@@ -166,7 +166,8 @@ describe('buildReport', () => {
     expect(text).toContain('by compact 1, by full 0');
     expect(text).toContain('full 0.00%, compact 54.55%');
     expect(text).toContain('| English | 2 | 1 in 30 | 1% | 33% | 66% |');
-    expect(text).toMatch(/about \d+ passages would settle it/);
+    /* Local English had run in full: it ends on or off, with nothing left to settle. */
+    expect(text).not.toContain('would settle it');
     expect(text).toContain('Russian');
     expect(text).toContain('contemporary');
   });
@@ -195,6 +196,13 @@ describe('buildReport', () => {
     expect(rowOf(text, '| novel-1 |')).toContain('| 1 of 10: truncated 1 |');
   });
 
+  it('says what sample would settle a result that is not final', () => {
+    const engines = [{ engine: 'gemini' as const, results: [...RESULTS, ...REPEAT] }];
+    const text = buildReport(input({ engines, cards: () => null }));
+    expect(rowOf(text, '| gemini | en |')).toContain('| undecided | 8 |');
+    expect(text).toMatch(/about \d+ passages would settle it/);
+  });
+
   it('puts 3 or more speakers lost net at the top', () => {
     const results = ENGLISH.flatMap((p, i) => [
       line(p, 'full'),
@@ -209,7 +217,7 @@ describe('buildReport', () => {
     for (const readerTest of [readers(false), null]) {
       const text = buildReport(input({ readerTest }));
       expect(rowOf(text, '| local | de |')).toContain('| not decided |');
-      expect(rowOf(text, '| local | en |')).toContain('| undecided | 8 |');
+      expect(rowOf(text, '| local | en |')).toContain('| off | 8 |');
     }
   });
 

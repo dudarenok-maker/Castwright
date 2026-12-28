@@ -1,9 +1,15 @@
 /* The halfway check of the stage-2 format test (plan 308, "Halfway check"): the
-   cards of one half, and the rule on each first half, kept in `halfway.json`.
-   Reachable from nothing in the app. */
+   cards of one half, and the rule on each first half, kept in one file for each
+   build. Reachable from nothing in the app. */
 
 import { existsSync, writeFileSync } from 'node:fs';
-import { buildCardSet, collectDisagreements, type CardSet, type CardSource } from './cards.js';
+import {
+  buildCardSet,
+  collectDisagreements,
+  type CardSet,
+  type CardSource,
+  type PriorSet,
+} from './cards.js';
 import { decide, type Decision } from './decide.js';
 import {
   halfPassages,
@@ -15,6 +21,7 @@ import {
   type ReportInput,
 } from './report.js';
 import {
+  buildsOf,
   MAX_TRIES,
   SetupError,
   type Engine,
@@ -27,10 +34,10 @@ import { measure, type Measurement } from './score.js';
 
 const ENGINES: Engine[] = ['local', 'gemini'];
 
-/* Rows 3 to 6 of the rule need no reading. */
-const offUnread = (d: Decision) => d.row >= 3 && d.row <= 6;
+/* Rows 3, 5 and 6 of the rule need no reading. */
+const offUnread = (d: Decision) => d.outcome === 'off' && [3, 5, 6].includes(d.row);
 
-/* The rule on passages whose cards are not read: only rows 1 and 3 to 6 mean
+/* The rule on passages whose cards are not read: only rows 1, 3, 5 and 6 mean
    anything. */
 function beforeReading(planned: Passage[], results: ResultLine[], source: CardSource) {
   const m = measure({
@@ -48,6 +55,8 @@ export interface HalfCardsInput extends CardSource {
   manifest: Passage[];
   /** The result lines of one engine. */
   results: ResultLine[];
+  /** What the set of an earlier build drew from. */
+  prior?: PriorSet;
 }
 
 export type HalfCards =
@@ -73,14 +82,25 @@ export function halfCards(
   if (!collected.speechWords) return { kind: 'unfinished' };
   return {
     kind: 'cards',
-    set: buildCardSet(halfSetName(engine, lang, half), collected, planned, source),
+    set: buildCardSet(
+      halfSetName(engine, lang, half),
+      collected,
+      planned,
+      source,
+      undefined,
+      input.prior,
+    ),
   };
 }
 
 export type HalfwayInput = Pick<
   ReportInput,
   'manifest' | 'labels' | 'cards' | 'readerTest' | 'draws' | 'readPassage' | 'readRoster'
-> & { results: Record<Engine, ResultLine[]> };
+> & {
+  results: Record<Engine, ResultLine[]>;
+  /** The build the check is of. */
+  build: string;
+};
 
 /* Arms of the passages that are neither done nor given up. */
 function unfinishedArms(planned: Passage[], results: ResultLine[]): number {
@@ -103,7 +123,7 @@ function lineOf(name: string, m: Measurement, scored: boolean, d: Decision): str
   const interval = scored ? `${signed(m.interval.low)} to ${signed(m.interval.high)}` : '—';
   return (
     `${name}: ${m.finished} of ${m.planned} passages, score ${score}, interval ${interval}, ` +
-    `fallbacks ${fallbacks} of ${m.shortCalls}, token share ${(100 * m.tokenRatio).toFixed(1)}%, ` +
+    `fallbacks ${fallbacks} of ${m.shortCalls}, time share ${(100 * m.timeRatio).toFixed(1)}%, ` +
     `${d.outcome} (row ${d.row})`
   );
 }
@@ -119,7 +139,13 @@ export function checkHalfway(input: HalfwayInput): { halfway: Halfway; lines: st
   const others = [
     ...new Set(input.manifest.filter((p) => p.group === 'other').map((p) => p.language)),
   ].sort();
-  const halfway: Halfway = {};
+  const other = buildsOf([...input.results.local, ...input.results.gemini]).find(
+    (b) => b !== input.build,
+  );
+  if (other) {
+    throw new SetupError(`results of build ${other} make no halfway check of build ${input.build}`);
+  }
+  const halfway: Halfway = { build: input.build };
   const lines: string[] = [];
   const missing: string[] = [];
   for (const engine of ENGINES) {

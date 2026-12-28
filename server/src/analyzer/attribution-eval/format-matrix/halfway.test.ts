@@ -61,7 +61,8 @@ function result(id: string, arm: Arm, lost = 0, extra: Partial<ResultLine> = {})
     pass: 1,
     status: 'ok',
     textSha256: p.sha256,
-    wallMs: 1000,
+    wallMs: arm === 'full' ? 1000 : 400,
+    throttleMs: 0,
     calls: [{ shape: arm, usage: { outputTokens: arm === 'full' ? 100 : 40 } }],
     shortCalls: arm === 'units' ? 10 : 0,
     fallbacks: [],
@@ -135,6 +136,7 @@ function input(change: { gemini?: ResultLine[]; local?: ResultLine[] } = {}): Ha
           : null,
     readerTest: passed(true),
     draws: 400,
+    build: 'b',
   };
 }
 const english = (first: ResultLine[]) =>
@@ -150,11 +152,11 @@ const halfwayPath = () => {
 describe('checkHalfway', () => {
   it('rules on each first half, and not on local English', () => {
     const { halfway, lines: printed } = checkHalfway(input());
-    expect(halfway).toEqual({ local: { de: 'off' }, gemini: { en: 'on', de: 'on' } });
+    expect(halfway).toEqual({ build: 'b', local: { de: 'off' }, gemini: { en: 'on', de: 'on' } });
     expect(printed).toHaveLength(3);
     expect(printed[1]).toBe(
       'gemini en: 2 of 2 passages, score +0.00, interval +0.00 to +0.00, ' +
-        'fallbacks 0 of 20, token share 40.0%, on (row 7)',
+        'fallbacks 0 of 20, time share 40.0%, on (row 7)',
     );
     expect(printed[0]).toContain('local de: 2 of 2 passages, score -10.00');
     expect(printed[0]).toContain('off (row 2)');
@@ -174,16 +176,16 @@ describe('checkHalfway', () => {
     expect(checkHalfway(english(both(FIRST_EN, () => 200))).halfway.gemini!.en).toBe('off');
   });
 
-  it('needs no cards where rows 3 to 6 already say off', () => {
+  it('needs no cards where rows 3, 5 and 6 already say off', () => {
     const local = FIRST_DE.flatMap((id) => [
       result(id, 'full'),
-      result(id, 'units', 0, { fallbacks: Array(5).fill('truncated') }),
+      result(id, 'units', 0, { wallMs: 1000 }),
     ]);
     const { halfway, lines: printed } = checkHalfway({ ...input({ local }), cards: () => null,
       manifest: MANIFEST.filter((p) => p.language === 'de'),
       results: { local, gemini: local },
     });
-    expect(halfway).toEqual({ local: { de: 'off' }, gemini: { de: 'off' } });
+    expect(halfway).toEqual({ build: 'b', local: { de: 'off' }, gemini: { de: 'off' } });
     expect(printed[0]).toContain('score —, interval —');
     expect(printed[0]).toContain('off (row 3)');
   });
@@ -241,6 +243,19 @@ describe('writeHalfway', () => {
   });
 });
 
+describe('the halfway outcomes of a build', () => {
+  const made = (build: string) =>
+    input().results.gemini.map((l) => ({ ...l, header: { build } }) as ResultLine);
+
+  it('name the build they were made on', () => {
+    expect(checkHalfway(input({ gemini: made('b') })).halfway.build).toBe('b');
+  });
+
+  it('are not made from results of another build', () => {
+    expect(() => checkHalfway(input({ gemini: made('c') }))).toThrow(/results of build c/);
+  });
+});
+
 describe('halfCards', () => {
   const source = { manifest: MANIFEST, readPassage, readRoster };
   const results = input().results.gemini;
@@ -259,13 +274,13 @@ describe('halfCards', () => {
     }
   });
 
-  it('writes none for a first half that rows 3 to 6 switch off', () => {
+  it('writes none for a first half that rows 3, 5 and 6 switch off', () => {
     const costly = results.map((l) =>
-      l.arm === 'units' ? { ...l, calls: [{ shape: l.arm, usage: { outputTokens: 71 } }] } : l,
+      l.arm === 'units' ? { ...l, wallMs: 1000 } : l,
     );
     expect(halfCards({ ...source, results: costly }, 'gemini', 'de', 'first')).toEqual({
       kind: 'off',
-      row: 4,
+      row: 3,
     });
     expect(halfCards({ ...source, results: costly }, 'gemini', 'de', 'rest').kind).toBe('cards');
   });
@@ -324,6 +339,20 @@ describe('buildReport after the halfway check', () => {
     expect(rowOf(text, '| gemini | de |')).toContain('| 4 of 4 | +88.24 |');
     expect(text).toContain('Cards (first half): 80 of 160 disagreements: compact right 80');
     expect(text).toContain('Cards (rest): 10 of 10 disagreements: compact right 0, full right 10');
+  });
+
+  it('refuses the outcomes of another build', () => {
+    const results = gemini.map((l) => ({ ...l, header: { build: 'c' } }) as ResultLine);
+    const of = (build?: string) =>
+      report({
+        engines: [{ engine: 'gemini', results }],
+        halfway: { build, gemini: { de: 'off' } },
+        cards: () => null,
+      });
+    /* A file that names no build is of the first one. */
+    expect(() => of()).toThrow(/of build 348808911e5ce52b/);
+    expect(() => of('b')).toThrow(/of build b/);
+    expect(() => of('c')).not.toThrow();
   });
 
   it('is not read while a set of an undecided language is missing', () => {

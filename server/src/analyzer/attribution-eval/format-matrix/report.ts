@@ -6,6 +6,8 @@
 import {
   buildCardSet,
   collectDisagreements,
+  sameDraw,
+  scaleOf,
   scoreCards,
   type Answer,
   type CardKey,
@@ -16,6 +18,7 @@ import {
 import { decide, type Decision, type SimulationRow } from './decide.js';
 import {
   buildsOf,
+  requireSameBuild,
   rosterPassages,
   type Engine,
   type Half,
@@ -101,20 +104,28 @@ export function verdictScores(
 ): NonNullable<MeasureInput['score']> {
   const source = { readPassage: input.readPassage, readRoster: input.readRoster };
   const collected = collectDisagreements({ planned, results, ...source });
-  const { builds = [], ...now } = buildCardSet(read.key.set, collected, planned, source).key;
-  const { builds: then = [UNNAMED_CARD_BUILD], ...stored } = read.key;
+  const now = buildCardSet(
+    read.key.set,
+    collected,
+    planned,
+    source,
+    undefined,
+    read.key.prior,
+  ).key;
+  const builds = now.builds ?? [];
+  const then = read.key.builds ?? [UNNAMED_CARD_BUILD];
   /* The same speakers at the same places still name other text after a code change. */
   const otherCode = builds.length > 0 && builds.join() !== then.join();
-  if (otherCode || JSON.stringify(now) !== JSON.stringify(stored)) {
+  if (otherCode || !sameDraw(read.key, now)) {
     throw new Error(`the cards of ${read.key.set} were made from other results`);
   }
-  const { scale } = scoreCards(read.key, read.verdicts);
+  const scale = scaleOf(read.key);
   const right = new Map<string, { full: number; compact: number }>();
   for (const card of read.key.cards as FormatKeyEntry[]) {
     const verdict = read.verdicts.get(card.n);
     if (verdict !== 'A' && verdict !== 'B') continue;
     const at = right.get(card.passageId) ?? { full: 0, compact: 0 };
-    at[verdict === card.compact ? 'compact' : 'full'] += card.words * scale;
+    at[verdict === card.compact ? 'compact' : 'full'] += card.words * scale(card);
     right.set(card.passageId, at);
   }
   const speech = new Map<string, number>();
@@ -286,7 +297,10 @@ function section(
     });
   const m = measured(planned, input.draws);
 
-  const decision = decide(m);
+  /* Local English had run in full, and an undecided language runs its rest:
+     either way the whole sample is all there will be. */
+  const final = halfway === 'undecided' || (engine === 'local' && lang === 'en');
+  const decision = decide({ ...m, final });
   const unfinished = decision.row === 1;
   let outcome: string = decision.outcome;
   let row = String(decision.row);
@@ -379,6 +393,7 @@ function section(
       ...cardLines,
       `Fallbacks: ${fellBack(m)} short calls: ${counts(m.fallbacks)}`,
       `Wall time: full ${wall('full')} s, compact ${wall('units')} s`,
+      `Time without rate-limit waits, failed tries included: compact ${(100 * m.timeRatio).toFixed(1)}% of full`,
       `Output tokens: full ${output('full')}, compact ${output('units')} (${(100 * m.tokenRatio).toFixed(1)}%); calls that reported none: ${m.callsWithoutTokens}`,
       `Text loss (words of the passage the reply does not hold): full ${percent(m.lost.full)}, compact ${percent(m.lost.compact)}`,
       `Lost speakers (named by one format in a passage, not by the other): by compact ${lost.compact}, by full ${lost.full}`,
@@ -394,6 +409,13 @@ function section(
 }
 
 export function buildReport(input: ReportInput): string {
+  if (input.halfway) {
+    for (const { results } of input.engines) {
+      for (const build of buildsOf(results.filter((l) => l.status === 'ok'))) {
+        requireSameBuild(input.halfway, build);
+      }
+    }
+  }
   const others = [
     ...new Set(input.manifest.filter((p) => p.group === 'other').map((p) => p.language)),
   ].sort();

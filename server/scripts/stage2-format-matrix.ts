@@ -13,7 +13,7 @@
      npx tsx server/scripts/stage2-format-matrix.ts status
      npx tsx server/scripts/stage2-format-matrix.ts simulate
      npx tsx server/scripts/stage2-format-matrix.ts cards --engine <local|gemini>
-         --lang <de|es|fr|zh|ja|contemporary> [--half first|rest]
+         --lang <de|es|fr|zh|ja|contemporary> [--half first|rest] [--dry-run]
      npx tsx server/scripts/stage2-format-matrix.ts cards --reader-test
      npx tsx server/scripts/stage2-format-matrix.ts score --answers <card set folder>
      npx tsx server/scripts/stage2-format-matrix.ts halfway
@@ -31,7 +31,10 @@
    model.
    `cards --half` makes the set `<engine>-<lang>` from the first half, or
    `<engine>-<lang>-rest` from the rest. `halfway` applies the rule to each first
-   half and writes `halfway.json`, once.
+   half and writes the build's halfway file, once: `halfway.json` for the first
+   build, `halfway.<build>.json` for a later one. Another build's is not used.
+   A card set drawn after another build's keeps that set's answers for the cards
+   whose text and speakers are unchanged; `--dry-run` counts without writing.
    `cards` writes batches of 40 under `<corpus>/cards/<set>/` and their key under
    `<corpus>/cards/keys/`. A reader's answers go into the set folder as
    `reader<1|2|3>-batch-N.json`, mapping a card number to A, B, neither or
@@ -49,7 +52,7 @@
    `halfway` and `report`.
    `run` stops starting new arms at the time limit; running it again continues.
    `--half first` takes the first half of the sample, `--half rest` the rest of
-   what `halfway.json`, beside the manifest, lists as undecided.
+   what the build's halfway file, beside the manifest, lists as undecided.
    Passage texts, rosters, raw replies and results stay under the corpus folder.
    The Gemini key is read from GEMINI_API_KEY only and is never printed. A local
    run needs its own Ollama already listening (OLLAMA_URL, default port 11435).
@@ -71,7 +74,7 @@ const USAGE =
   '       stage2-format-matrix.ts rosters [--group pilot] --max-minutes <m> [--half first|rest]\n' +
   '       stage2-format-matrix.ts status\n' +
   '       stage2-format-matrix.ts simulate\n' +
-  '       stage2-format-matrix.ts cards --engine <local|gemini> --lang <language|contemporary> [--half first|rest]\n' +
+  '       stage2-format-matrix.ts cards --engine <local|gemini> --lang <language|contemporary> [--half first|rest] [--dry-run]\n' +
   '       stage2-format-matrix.ts cards --reader-test\n' +
   '       stage2-format-matrix.ts score --answers <card set folder>\n' +
   '       stage2-format-matrix.ts halfway\n' +
@@ -87,6 +90,7 @@ const { values, positionals } = parseArgs({
     half: { type: 'string' },
     lang: { type: 'string' },
     'reader-test': { type: 'boolean' },
+    'dry-run': { type: 'boolean' },
     answers: { type: 'string' },
     src: { type: 'string' },
     build: { type: 'string' },
@@ -152,7 +156,12 @@ function readList(name: string): Passage[] {
 }
 
 const lists = { manifest: readList('manifest.json'), pilot: readList('pilot.json') };
-const readHalfway = () => runner.readHalfway(join(values.lists, 'halfway.json'));
+/* A build's own outcomes; another build's are not used. */
+const readHalfway = (build = BUILD) => {
+  const found = runner.readHalfway(runner.halfwayPath(values.lists, build));
+  if (found) runner.requireSameBuild(found, build);
+  return found;
+};
 const HALF = values.half === 'first' || values.half === 'rest' ? values.half : undefined;
 /* A `--half` that is not one of the two, or one asked of the pilot. */
 const badHalf = values.half !== undefined && (!HALF || values.group === 'pilot');
@@ -162,7 +171,7 @@ function printStatus(engine: Engine, only?: string): void {
   const shown = only ? [{ build: only, dir: builds.resultsDirOf(corpus, only) }] : found;
   for (const { build, dir } of shown) {
     console.log(`build ${build}${build === BUILD ? ' (current)' : ''}`);
-    for (const s of runner.statusOf(dir, engine, lists, readHalfway())) {
+    for (const s of runner.statusOf(dir, engine, lists, readHalfway(build))) {
       console.log(
         `${engine} ${s.group}: ${s.passages} passages, ${s.arms} arms: ${s.ok} done, ` +
           `${s.failed} given up, ${s.left} left (${s.retrying} to retry)`,
@@ -418,8 +427,14 @@ async function scoring() {
     ) as import('../src/analyzer/attribution-eval/format-matrix/score.js').LabelledSpan[];
   /* A card set's verdicts, or null while cards or answers are missing. */
   const read = (set: string) => {
-    if (!existsSync(cards.keyPath(cardsDir, set))) return null;
-    const folder = join(cardsDir, set);
+    let dir = cardsDir;
+    /* The reader test measures the readers, not the code: a build without one of
+       its own uses the first build's. */
+    if (set === 'reader-test' && !existsSync(cards.keyPath(dir, set))) {
+      dir = builds.cardsDirOf(corpus, builds.FIRST_BUILD);
+    }
+    if (!existsSync(cards.keyPath(dir, set))) return null;
+    const folder = join(dir, set);
     const key = cards.readKey(folder);
     const answers = cards.readAnswers(folder);
     if (key.cards.some((c) => !answers.first.has(c.n) || !answers.second.has(c.n))) return null;
@@ -432,6 +447,42 @@ async function scoring() {
   return { cards, report, score, resultsOf, labels, read };
 }
 
+/* The set of the same name that another build made last: what it drew from, and
+   the answers it has. */
+async function earlierSet(engine: Engine, lang: string, name: string) {
+  const { cards, report } = await scoring();
+  const found = builds.previousCards(corpus, READ_BUILD, name);
+  if (!found) return null;
+  const key = cards.readKey(found.folder);
+  const rebuild = () => {
+    const results = runner.readJsonl<
+      import('../src/analyzer/attribution-eval/format-matrix/runner.js').ResultLine
+    >(runner.resultsPath(builds.resultsDirOf(corpus, found.build), engine, 'all'));
+    const source = { readPassage, readRoster };
+    const groups = HALF
+      ? [report.halfPassages(lists.manifest, lang, HALF)]
+      : [
+          report.passagesOf(lists.manifest, lang),
+          report.halfPassages(lists.manifest, lang, 'first'),
+        ];
+    for (const planned of groups) {
+      const collected = cards.collectDisagreements({ planned, results, ...source });
+      const made = cards.buildCardSet(name, collected, planned, source).key;
+      if (cards.sameDraw(key, made)) return made;
+    }
+    return null;
+  };
+  const prior = cards.priorFrom(key, rebuild);
+  if (!prior) {
+    console.log(
+      `[format-matrix] ${name}: the set of build ${found.build} cannot be drawn again, ` +
+        'so every card is read afresh',
+    );
+    return null;
+  }
+  return { prior, key: { ...key, drawn: prior.drawn }, answers: cards.readAnswers(found.folder) };
+}
+
 async function makeCards(): Promise<number> {
   const { cards, report, resultsOf, labels } = await scoring();
   const source = { readPassage, readRoster };
@@ -440,6 +491,7 @@ async function makeCards(): Promise<number> {
     return 1;
   }
   let set: import('../src/analyzer/attribution-eval/format-matrix/cards.js').CardSet;
+  let before: Awaited<ReturnType<typeof earlierSet>> = null;
   if (values['reader-test']) {
     const english = report.passagesOf(lists.manifest, 'en');
     const { parseLabelledChapter } = await import('../src/analyzer/attribution-eval/schema.js');
@@ -475,11 +527,16 @@ async function makeCards(): Promise<number> {
       console.error(USAGE);
       return 1;
     }
+    before = await earlierSet(
+      engine,
+      lang,
+      HALF ? report.halfSetName(engine, lang, HALF) : report.setName(engine, lang),
+    );
     if (HALF) {
       const { halfCards } =
         await import('../src/analyzer/attribution-eval/format-matrix/halfway.js');
       const made = halfCards(
-        { manifest: lists.manifest, results: resultsOf(engine), ...source },
+        { manifest: lists.manifest, results: resultsOf(engine), prior: before?.prior, ...source },
         engine,
         lang,
         HALF,
@@ -508,12 +565,28 @@ async function makeCards(): Promise<number> {
         console.error(`[format-matrix] no passage of ${lang} is finished on ${engine}`);
         return 1;
       }
-      set = cards.buildCardSet(report.setName(engine, lang), collected, planned, source);
+      set = cards.buildCardSet(
+        report.setName(engine, lang),
+        collected,
+        planned,
+        source,
+        undefined,
+        before?.prior,
+      );
     }
   }
-  const batches = cards.writeCardSet(cardsDir, set);
+  const carried = before ? cards.carriedAnswers(set.key, before.key, before.answers) : undefined;
+  const kept = Object.keys(carried?.first ?? {}).length;
+  const counted =
+    `[format-matrix] ${set.key.set}: ${set.cards.length} cards, ${kept} answered before, ` +
+    `${set.cards.length - kept} to read `;
+  if (values['dry-run']) {
+    console.log(`${counted}(of ${set.key.total} disagreements); nothing written`);
+    return 0;
+  }
+  const batches = cards.writeCardSet(cardsDir, set, carried);
   console.log(
-    `[format-matrix] ${set.key.set}: ${set.cards.length} cards ` +
+    counted +
       `(${set.key.total} ${values['reader-test'] ? 'English ' : ''}disagreements to draw from), ` +
       `${batches.length} batches in ${join(cardsDir, set.key.set)}`,
   );
@@ -566,7 +639,7 @@ async function printReport(): Promise<number> {
       cards: read,
       readerTest: test ? cards.judgeReaderTest(test.key, test.verdicts) : null,
       simulation: simulate(),
-      halfway: readHalfway(),
+      halfway: readHalfway(READ_BUILD),
     }),
   );
   return 0;
@@ -576,10 +649,11 @@ async function checkAtHalfway(): Promise<number> {
   const { cards, resultsOf, labels, read } = await scoring();
   const { writeHalfway } =
     await import('../src/analyzer/attribution-eval/format-matrix/halfway.js');
-  const path = join(values.lists, 'halfway.json');
+  const path = runner.halfwayPath(values.lists, READ_BUILD);
   const lines = writeHalfway(path, () => {
     const test = read('reader-test');
     return {
+      build: READ_BUILD,
       manifest: lists.manifest,
       results: { local: resultsOf('local'), gemini: resultsOf('gemini') },
       readPassage,

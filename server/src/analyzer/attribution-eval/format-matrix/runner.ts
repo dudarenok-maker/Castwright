@@ -74,12 +74,33 @@ export type Half = 'first' | 'rest';
 const HALF_SEED = 6180;
 
 const Outcomes = z.record(z.string(), z.enum(['on', 'off', 'undecided']));
-/** `halfway.json`: what the halfway check answered, by engine and language. */
-export const HalfwaySchema = z.strictObject({ local: Outcomes.optional(), gemini: Outcomes.optional() });
+/* The build of every result made before builds had folders of their own, and of
+   a `halfway.json` that names none. */
+export const FIRST_BUILD = '348808911e5ce52b';
+
+/** `halfway.json`: what the halfway check answered on one build, by engine and language. */
+export const HalfwaySchema = z.strictObject({
+  build: z.string().optional(),
+  local: Outcomes.optional(),
+  gemini: Outcomes.optional(),
+});
 export type Halfway = z.infer<typeof HalfwaySchema>;
 
 export function readHalfway(path: string): Halfway | undefined {
   return existsSync(path) ? HalfwaySchema.parse(JSON.parse(readFileSync(path, 'utf8'))) : undefined;
+}
+
+/** Each build has its own file: an outcome holds only for the code it was measured on. */
+export const halfwayPath = (listsDir: string, build: string) =>
+  join(listsDir, build === FIRST_BUILD ? 'halfway.json' : `halfway.${build}.json`);
+
+export function requireSameBuild(halfway: Halfway, build: string): void {
+  const of = halfway.build ?? FIRST_BUILD;
+  if (of !== build) {
+    throw new SetupError(
+      `the halfway outcomes are of build ${of}: they are not used for build ${build}`,
+    );
+  }
 }
 
 export function requireHalfway(halfway: Halfway | undefined): Halfway {
@@ -613,7 +634,7 @@ export async function runMatrix(opts: RunOptions): Promise<RunSummary> {
   const path = resultsPath(opts.resultsDir, opts.engine, opts.group);
   mkdirSync(join(opts.resultsDir, opts.engine), { recursive: true });
 
-  if (opts.half === 'rest') requireHalfway(opts.halfway);
+  if (opts.half === 'rest') requireSameBuild(requireHalfway(opts.halfway), opts.header.build);
   const work = workList(opts.lists, opts.group, opts.engine, opts.half, opts.halfway);
   const loaded = new Map<string, Loaded>();
   for (const { passage } of work) {
