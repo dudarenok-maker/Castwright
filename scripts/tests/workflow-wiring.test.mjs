@@ -19,6 +19,7 @@ import { readdirSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import yaml from 'js-yaml';
 import { computeScopes } from '../ci-scope.mjs';
 import { readNormalized } from '../lib/read-normalized.mjs';
 
@@ -1996,8 +1997,8 @@ test('ffmpeg floor leg (#4461): the two suites are bare commands (no `|| true` t
   const { steps } = ffmpegFloorJob();
   const step = steps.find((s) => /npx vitest run/.test(s));
   assert.ok(step, 'ffmpeg-floor has no `npx vitest run` step');
-  assert.match(step, /^\s*npx vitest run\s*$/m, 'plain `npx vitest run` has trailing text (e.g. `|| true`); a failing suite would stay green');
-  assert.match(step, /^\s*npx vitest run --config vitest\.config\.slow\.ts\s*$/m, 'slow-suite `npx vitest run --config ...` has trailing text (e.g. `|| true`); a failing suite would stay green');
+  assert.match(step, /^\s*npx vitest run --shard=\$\{\{ matrix\.shard \}\}\/\d+\s*$/m, 'plain `npx vitest run` has trailing text (e.g. `|| true`); a failing suite would stay green');
+  assert.match(step, /^\s*npx vitest run --config vitest\.config\.slow\.ts --shard=\$\{\{ matrix\.shard \}\}\/\d+\s*$/m, 'slow-suite `npx vitest run --config ...` has trailing text (e.g. `|| true`); a failing suite would stay green');
 });
 
 test('ffmpeg floor leg (#4461): test step runs the full fast and slow suites, never --changed', () => {
@@ -2198,6 +2199,127 @@ test('the Windows frontend leg stays an unscoped `npm test` (#4875)', () => {
   const m = /# leg: test:windows\n\s+- name: Frontend tests\n(?:\s+if: .*\n)?\s+shell: bash\n\s+run: (.*)\n/.exec(source);
   assert.ok(m, 'could not find the test:windows leg');
   assert.equal(m[1].trim(), 'npm test');
+});
+
+// ---------------------------------------------------------------------------
+// Sharded jobs (#6657). A shard missing from a matrix is a slice of the suite
+// that silently never runs while the required check stays green, so the matrix
+// must be exactly 1..N for the N in every --shard=<i>/N the job runs.
+// ---------------------------------------------------------------------------
+
+// Job id -> shard count. Named, so dropping --shard from a job (every matrix
+// entry then runs the whole suite) or a job losing its matrix is seen too.
+const SHARDED_JOBS = { 'server-tests': 3, 'ffmpeg-floor': 3, 'windows-server': 4, e2e: 8 };
+// The jobs whose every vitest invocation (fast AND slow config) must be sharded.
+const SHARDED_SERVER_JOBS = ['server-tests', 'ffmpeg-floor', 'windows-server'];
+
+const SHARD_ARG = /--shard=(\$\{\{[^}]*\}\}|\d+)\/(\d+)/g;
+const VITEST_COMMAND = /(?:\bvitest run\b|\brun test(?::server)?\b)[^\n;]*/g;
+
+const jobsOf = (src) => yaml.load(src).jobs;
+const runsOf = (job) => (job.steps ?? []).map((s) => s.run ?? '').join('\n');
+
+function shardProblems(src) {
+  const problems = [];
+  const jobs = jobsOf(src);
+  const sharded = new Set(Object.keys(SHARDED_JOBS));
+  for (const [id, job] of Object.entries(jobs)) {
+    if (/--shard\b/.test(runsOf(job)) || job.strategy?.matrix?.shard) sharded.add(id);
+  }
+  for (const id of sharded) {
+    const job = jobs[id];
+    if (!job) {
+      problems.push(`${id}: job not found`);
+      continue;
+    }
+    const args = [...runsOf(job).matchAll(SHARD_ARG)];
+    const counts = [...new Set(args.map(([, , n]) => Number(n)))];
+    if (args.length === 0 || counts.length !== 1) {
+      problems.push(`${id}: expected --shard=<i>/N with one N, found N = [${counts.join(', ')}]`);
+      continue;
+    }
+    const n = counts[0];
+    if (SHARDED_JOBS[id] !== undefined && n !== SHARDED_JOBS[id]) {
+      problems.push(`${id}: runs ${n} shards, expected ${SHARDED_JOBS[id]}`);
+    }
+    if (args.some(([, index]) => index.replace(/\s+/g, '') !== '${{matrix.shard}}')) {
+      problems.push(`${id}: a --shard index is not \${{ matrix.shard }}`);
+    }
+    const want = Array.from({ length: n }, (_, i) => i + 1);
+    const got = job.strategy?.matrix?.shard;
+    if (JSON.stringify(got) !== JSON.stringify(want)) {
+      problems.push(`${id}: matrix.shard is ${JSON.stringify(got)}, must be ${JSON.stringify(want)}`);
+    }
+    if (Object.keys(job.strategy?.matrix ?? {}).join() !== 'shard') {
+      problems.push(`${id}: the matrix may only carry 'shard' (include/exclude can drop one)`);
+    }
+    if (job.strategy?.['fail-fast'] !== false) problems.push(`${id}: fail-fast must be false`);
+    if (!String(job.name).includes(`/${n}`)) problems.push(`${id}: name does not show shard i/${n}`);
+    if (SHARDED_SERVER_JOBS.includes(id)) {
+      for (const [command] of runsOf(job).matchAll(VITEST_COMMAND)) {
+        if (!/--shard=/.test(command)) problems.push(`${id}: unsharded command: ${command.trim()}`);
+      }
+    }
+  }
+  return problems;
+}
+
+test('sharded jobs (#6657): each matrix is exactly 1..N for the N in its --shard=i/N', () => {
+  assert.deepEqual(shardProblems(source), []);
+});
+
+test('sharded jobs (#6657): the guard sees a dropped shard, a changed N and an unsharded command', () => {
+  const synthetic = (matrix, runs) =>
+    [
+      'jobs:',
+      '  server-tests:',
+      '    name: s ${{ matrix.shard }}/3',
+      '    strategy:',
+      '      fail-fast: false',
+      '      matrix:',
+      `        shard: ${matrix}`,
+      '    steps:',
+      '      - run: |',
+      ...runs.map((r) => `          ${r}`),
+    ].join('\n');
+  const sharded = 'npx vitest run --shard=${{ matrix.shard }}/3';
+  const found = (matrix, runs) =>
+    shardProblems(synthetic(matrix, runs))
+      .filter((p) => p.startsWith('server-tests:'))
+      .join('\n');
+  assert.equal(found('[1, 2, 3]', [sharded]), '');
+  assert.match(found('[1, 3]', [sharded]), /matrix\.shard is \[1,3\]/);
+  assert.match(found('[1, 2, 3]', [sharded.replace('/3', '/4')]), /runs 4 shards/);
+  assert.match(
+    found('[1, 2, 3]', [sharded, 'npx vitest run --config vitest.config.slow.ts']),
+    /unsharded command/,
+  );
+});
+
+// npm does not forward a flag appended to the root "test:server" script (it
+// calls "npm --prefix server run test" itself), so every shard would run the
+// whole suite. The exact command also keeps Windows on the fast suite only.
+test('sharded jobs (#6657): the Windows server leg shards the fast suite only, past npm', () => {
+  const runs = jobsOf(source)['windows-server']?.steps.map((s) => s.run).filter(Boolean);
+  assert.deepEqual(runs, ['npm --prefix server run test -- --shard=${{ matrix.shard }}/4']);
+});
+
+test('sharded jobs (#6657): the import-cycle check runs once, not once per shard', () => {
+  const steps = Object.entries(jobsOf(source)).flatMap(([id, job]) =>
+    (job.steps ?? []).filter((s) => /check:cycles/.test(s.run ?? '')).map((s) => ({ id, job, step: s })),
+  );
+  assert.equal(steps.length, 1, 'check:cycles must be exactly one step');
+  const [{ id, job, step }] = steps;
+  if (job.strategy?.matrix) {
+    assert.match(String(step.if), /^matrix\.shard == 1 && \(/, `check:cycles in matrix job ${id} must be pinned to shard 1`);
+  }
+});
+
+test('sharded jobs (#6657): every server, floor and Windows job is in the aggregator needs:', () => {
+  const needs = jobsOf(source).verify.needs;
+  for (const id of ['server-tests', 'ffmpeg-floor', 'windows-server', 'windows-frontend', 'windows-hooks']) {
+    assert.ok(needs.includes(id), `${id} is not in the aggregator needs: (${needs.join(', ')})`);
+  }
 });
 
 test('docker leg (#433): the smoke step cannot swallow a failed smoke test', () => {

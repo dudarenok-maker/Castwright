@@ -44,7 +44,14 @@ name: Verify
 # slowest shards ~559s and ~516s respectively. This is a real 31–36% improvement
 # in wall-clock time (which is set by the slowest shard), with no queuing.
 # See docs/superpowers/specs/2026-09-01-verify-scope-branch-timing-design.md
-# Decision D. Visual baselines were pulled into
+# Decision D.
+#
+# THE SERVER SUITE IS SHARDED TOO (#6657): server-tests and ffmpeg-floor run
+# 3 shards each, windows-server 4, and the Windows frontend and hooks suites
+# have jobs of their own. Vitest assigns files to shards by a hash of the
+# path, not by duration, so a single long file sets the floor for its shard.
+# scripts/tests/workflow-wiring.test.mjs pins each matrix to exactly 1..N for
+# the N in its --shard=i/N. Visual baselines were pulled into
 # their own job in the same change: they used to run as a serial step after
 # test:e2e in the same job specifically to avoid racing test:e2e's dev server
 # — moot once e2e lives in separate shard jobs, so visual now runs concurrently
@@ -366,10 +373,14 @@ jobs:
           npm run test:a11y
 
   server-tests:
-    name: Server tests (fast + slow)
+    name: Server tests (fast + slow) — shard ${{ matrix.shard }}/3
     needs: detect
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -412,6 +423,12 @@ jobs:
       # job would otherwise re-derive — reuse it rather than a second
       # merge-base/git diff call, and force the full (non-`--changed`) run
       # whenever it is set, even on a PR.
+      #
+      # Each shard runs its slice of both configs. With `--changed` a shard can
+      # get no files (the diff selected fewer files than there are shards, or
+      # none); vitest turns passWithNoTests on for `--changed`, so that shard
+      # passes while a failing test or a startup error still fails it. Do not
+      # add --passWithNoTests: on the full run it would hide an empty run.
       # leg: test:server
       - name: Server tests (fast + slow)
         if: fromJSON(needs.detect.outputs.scopes).step_test_server || fromJSON(needs.detect.outputs.scopes).step_test_server_slow || fromJSON(needs.detect.outputs.scopes).shared
@@ -421,11 +438,11 @@ jobs:
           LOCKFILE_TOUCHED="${{ fromJSON(needs.detect.outputs.scopes).lockfile_touched }}"
           # On a manual dispatch BASE is empty (no PR) → run the full suite.
           if [ -n "$BASE" ] && [ "$LOCKFILE_TOUCHED" != "true" ]; then
-            npx vitest run --changed "$BASE"
-            npx vitest run --config vitest.config.slow.ts --changed "$BASE"
+            npx vitest run --changed "$BASE" --shard=${{ matrix.shard }}/3
+            npx vitest run --config vitest.config.slow.ts --changed "$BASE" --shard=${{ matrix.shard }}/3
           else
-            npx vitest run
-            npx vitest run --config vitest.config.slow.ts
+            npx vitest run --shard=${{ matrix.shard }}/3
+            npx vitest run --config vitest.config.slow.ts --shard=${{ matrix.shard }}/3
           fi
 
       # #2053: madge's --circular pass over server/src's import graph isn't
@@ -433,18 +450,19 @@ jobs:
       # owner decision on the issue) rather than a pre-push/pre-commit leg.
       # Asserts the cycle LIST against the committed allowlist
       # (server/madge-cycles-allowlist.json), not just a count — a count is
-      # blind to a swapped cycle.
+      # blind to a swapped cycle. It reads the whole graph, so it runs on
+      # shard 1 only.
       # leg: check:cycles
       - name: Import-cycle allowlist (madge)
-        if: fromJSON(needs.detect.outputs.scopes).step_check_cycles || fromJSON(needs.detect.outputs.scopes).shared
+        if: matrix.shard == 1 && (fromJSON(needs.detect.outputs.scopes).step_check_cycles || fromJSON(needs.detect.outputs.scopes).shared)
         run: npm run check:cycles
 
   # #4461: `package.json` declares `castwright.ffmpeg.minimum` (6.0) as "the
   # oldest ffmpeg we test against", but since ubuntu-latest moved to 26.04 and
   # #4455 pinned a static 8.1.3, no CI leg ran 6.x. This job installs ffmpeg
   # from APT on ubuntu-24.04 (ships 6.1.1) and runs the whole server suite
-  # against it, so the declared floor is actually exercised (the loudnorm JSON
-  # contract is the version-sensitive risk).
+  # against it (across its 3 shards), so the declared floor is actually
+  # exercised (the loudnorm JSON contract is the version-sensitive risk).
   #
   # Why apt and not ./.github/actions/install-ffmpeg: that action installs the
   # pinned static 8.1.3 build and is guarded to contain no apt/dpkg (#4453).
@@ -455,10 +473,14 @@ jobs:
   # leg it is gated at STEP level (never job level) so a docs-only PR gets a
   # green job rather than a `skipped` one the aggregator would fail on.
   ffmpeg-floor:
-    name: Server tests on the ffmpeg floor (ubuntu-24.04 apt)
+    name: Server tests on the ffmpeg floor (ubuntu-24.04 apt) — shard ${{ matrix.shard }}/3
     needs: detect
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -524,8 +546,8 @@ jobs:
         if: (fromJSON(needs.detect.outputs.scopes).step_test_server || fromJSON(needs.detect.outputs.scopes).step_test_server_slow || fromJSON(needs.detect.outputs.scopes).shared) && steps.install_ffmpeg.outputs.installed == 'true'
         run: |
           cd server
-          npx vitest run
-          npx vitest run --config vitest.config.slow.ts
+          npx vitest run --shard=${{ matrix.shard }}/3
+          npx vitest run --config vitest.config.slow.ts --shard=${{ matrix.shard }}/3
 
   sidecar-tests:
     name: Sidecar tests (pytest)
@@ -709,7 +731,7 @@ jobs:
         if: fromJSON(needs.detect.outputs.scopes).step_build || fromJSON(needs.detect.outputs.scopes).shared
         run: npm run build
 
-  # Windows leg (ops-73 / #3049, commit-gate rebalance design Part 5).
+  # Windows legs (ops-73 / #3049, commit-gate rebalance design Part 5).
   # Detection latency, not new coverage: cross-os.yml already runs the full
   # `verify:quick` battery on windows-latest twice weekly, and release.yml
   # gates every tag on Windows. This moves Windows detection from <=3.5 days
@@ -718,8 +740,12 @@ jobs:
   # co-running batteries, and this runner is single-tenant, so it structurally
   # cannot reproduce here.
   #
+  # Three jobs (#6657): windows-server (4 shards), windows-frontend and
+  # windows-hooks. One job ran the three suites in turn and set the PR's wall
+  # time.
+  #
   # Scope conditions sit on STEPS, never the job — a job-level `if:` would
-  # leave this job (and therefore the aggregator's `needs:` entry for it)
+  # leave the job (and therefore the aggregator's `needs:` entry for it)
   # PERMANENTLY SKIPPED on every docs-only PR, and the aggregator fails on
   # `'skipped'` below, which would block merge forever. No other leg in this
   # file uses a job-level `if:`; this one doesn't either.
@@ -731,11 +757,76 @@ jobs:
   # Every step pins `shell: bash` explicitly: this file sets no workflow- or
   # job-level `defaults: run: shell:`, so a bare `run:` on windows-latest
   # would default to pwsh, not bash.
-  windows-tests:
-    name: Windows (test + test:server + test:hooks)
+  windows-server:
+    name: Windows server tests — shard ${{ matrix.shard }}/4
     needs: detect
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node + deps
+        uses: ./.github/actions/setup
+
+      # ffmpeg is needed by the server MP3 encoder (server/src/tts/mp3.ts
+      # shells out to it). See .github/actions/install-ffmpeg-windows for why
+      # this installs via choco with a winget fallback and a bounded retry.
+      # The Windows steps carry their OWN leg identifiers, not the Ubuntu
+      # ones: the two legs genuinely differ in scope. Ubuntu's `test:server`
+      # runs the fast AND slow suites, so it is gated on step_test_server_slow
+      # too; windows-server runs the server `test` script, which EXCLUDES the slow
+      # files, so a PR touching only a slow test file must not start a Windows
+      # leg that cannot execute it. Only windows-server installs it: no frontend
+      # or hooks test runs ffmpeg. Marker values also stay inside the wiring
+      # guard's grammar (lowercase, digits, `:` and `-` only) -- a ` (Windows)`
+      # suffix parses as nothing at all, which left both steps outside every
+      # guard in scripts/tests/workflow-wiring.test.mjs (#3053 review).
+      # supports: test:server:windows
+      - name: Install ffmpeg (Windows)
+        if: fromJSON(needs.detect.outputs.scopes).step_test_server || fromJSON(needs.detect.outputs.scopes).shared
+        uses: ./.github/actions/install-ffmpeg-windows
+
+      # Called past the root `test:server` script: npm does not forward a flag
+      # appended to it, so every shard would run the whole suite. A full run,
+      # never `--changed`.
+      # leg: test:server:windows
+      - name: Server tests
+        if: fromJSON(needs.detect.outputs.scopes).step_test_server || fromJSON(needs.detect.outputs.scopes).shared
+        shell: bash
+        run: npm --prefix server run test -- --shard=${{ matrix.shard }}/4
+
+  windows-frontend:
+    name: Windows frontend tests
+    needs: detect
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node + deps
+        uses: ./.github/actions/setup
+
+      # leg: test:windows
+      - name: Frontend tests
+        if: fromJSON(needs.detect.outputs.scopes).step_test || fromJSON(needs.detect.outputs.scopes).shared
+        shell: bash
+        run: npm test
+
+  windows-hooks:
+    name: Windows hooks tests
+    needs: detect
+    runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -749,35 +840,6 @@ jobs:
       - name: Setup Node + deps
         uses: ./.github/actions/setup
 
-      # ffmpeg is needed by the server MP3 encoder (server/src/tts/mp3.ts
-      # shells out to it). See .github/actions/install-ffmpeg-windows for why
-      # this installs via choco with a winget fallback and a bounded retry.
-      # The Windows steps carry their OWN leg identifiers, not the Ubuntu
-      # ones: the two legs genuinely differ in scope. Ubuntu's `test:server`
-      # runs the fast AND slow suites, so it is gated on step_test_server_slow
-      # too; this job runs `npm run test:server`, which EXCLUDES the slow
-      # files, so a PR touching only a slow test file must not start a Windows
-      # leg that cannot execute it. Marker values also stay inside the wiring
-      # guard's grammar (lowercase, digits, `:` and `-` only) -- a ` (Windows)`
-      # suffix parses as nothing at all, which left both steps outside every
-      # guard in scripts/tests/workflow-wiring.test.mjs (#3053 review).
-      # supports: test:server:windows
-      - name: Install ffmpeg (Windows)
-        if: fromJSON(needs.detect.outputs.scopes).step_test_server || fromJSON(needs.detect.outputs.scopes).shared
-        uses: ./.github/actions/install-ffmpeg-windows
-
-      # leg: test:windows
-      - name: Frontend tests
-        if: fromJSON(needs.detect.outputs.scopes).step_test || fromJSON(needs.detect.outputs.scopes).shared
-        shell: bash
-        run: npm test
-
-      # leg: test:server:windows
-      - name: Server tests
-        if: fromJSON(needs.detect.outputs.scopes).step_test_server || fromJSON(needs.detect.outputs.scopes).shared
-        shell: bash
-        run: npm run test:server
-
       # `scripts/tests/reap-stale-batteries.test.mjs` carries one win32-guarded
       # case (`C3`) that drives the real `collectProcessSnapshot()` against a
       # real `Get-CimInstance Win32_Process` query rather than an injected
@@ -786,7 +848,7 @@ jobs:
       # `lint-and-checks` job above, but that job is `runs-on: ubuntu-latest`,
       # where the case's own `{ skip: process.platform !== 'win32' ... }`
       # unconditionally skips it -- so no CI leg has ever executed it. This
-      # job is the only Windows runner in the file. Gated identically to the
+      # job is where it runs. Gated identically to the
       # Ubuntu `test:hooks` leg (same scope key, no `shared`-only widening),
       # so a PR outside that scope pays nothing extra here either.
       # leg: test:hooks:windows
@@ -877,7 +939,9 @@ jobs:
         e2e,
         e2e-visual,
         build,
-        windows-tests,
+        windows-server,
+        windows-frontend,
+        windows-hooks,
         docker,
       ]
     runs-on: ubuntu-latest

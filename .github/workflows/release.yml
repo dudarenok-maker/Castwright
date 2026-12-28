@@ -88,8 +88,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     # 45 (not 25): same verify:quick + build as cross-os.yml (no Audit step
     # here), whose Windows Verify step grew from 10.8 to 17.8 min (job 12.8 ->
-    # ~20.3 min) and hit the old cap; keeps both level with verify.yml's
-    # windows-tests cap, now 45 (#3696, #5225).
+    # ~20.3 min) and hit the old cap; keeps both at 45 or more
+    # (#3696, #5225; cross-os-ffmpeg-install.test.mjs).
     timeout-minutes: 45
     strategy:
       fail-fast: false
