@@ -388,6 +388,10 @@ export interface ClonedVoiceRequest {
   wrongEngine: boolean;
   /** true when the character DOES route to `engine`, but `engine` is unavailable this run. */
   engineUnavailable: boolean;
+  /** #6423 — the sidecar could not load the `.pt` that is on disk, so re-derive
+      it as if it were missing. A missing retained recording is then left to the
+      load error rather than reported Broken. */
+  unloadable?: boolean;
 }
 
 /** A thrown error's numeric transport status, if present (SidecarDesignError
@@ -488,6 +492,7 @@ export async function resolveClonedVoicesForChapter(
     }
 
     const { characterName, characterId, libraryUuid, engine, wrongEngine, engineUnavailable } = request;
+    const { unloadable } = request;
 
     if (!libraryUuid) {
       broken.push({ name: characterName, reason: 'misconfigured' });
@@ -510,13 +515,14 @@ export async function resolveClonedVoicesForChapter(
       engine,
       wrongEngine,
       engineUnavailable,
-      ptExists,
+      ptExists: ptExists && !unloadable,
       currentArtifactVersion,
     });
 
     if (classification.state === 'healthy') continue;
 
     if (classification.state === 'broken') {
+      if (unloadable && classification.reason === 'missing-master') continue;
       broken.push({
         name: characterName,
         reason: classification.reason!,
@@ -551,7 +557,17 @@ export async function resolveClonedVoicesForChapter(
          engine-agnostic: any derive failure is fail-loud). */
       if (engine === 'coqui') await deps.beforeFirstDerive?.();
       else if (engine === 'qwen') await deps.beforeFirstQwenDerive?.();
-      const { pcm, sampleRate, refText } = await deps.readMasterPcm(libraryUuid, entry);
+      const recording = await deps.readMasterPcm(libraryUuid, entry).catch((err) => {
+        if (!unloadable) throw err;
+        console.warn(
+          `[clone-voice-resolver] cloned voice "${characterName}" (${libraryUuid}) is unloadable and ` +
+            `its retained recording could not be read:`,
+          err,
+        );
+        return null;
+      });
+      if (!recording) continue;
+      const { pcm, sampleRate, refText } = recording;
       const result = await deps.deriveEngineArtifact(
         libraryUuid,
         engine,

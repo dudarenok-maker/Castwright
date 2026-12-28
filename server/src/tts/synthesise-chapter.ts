@@ -2411,28 +2411,35 @@ export async function synthesiseChapter(
     err.characterNames.splice(0, err.characterNames.length, ...names);
   }
 
-  /* #6423 — a designed voice's derived XTTS file that is current but corrupt
-     passes the pre-pass, so it is re-derived when the load fails. Memoised: the
+  /* #6423 — a designed or cloned voice's derived XTTS file that is current but
+     corrupt passes the pre-pass, so it is re-derived when the load fails. Memoised: the
      chapter's concurrent calls share one derive per voice. Resolves false when
      `voiceName` is not such a slot. */
   const xttsRepairs = new Map<string, Promise<boolean>>();
   function repairDerivedXtts(voiceName: string): Promise<boolean> {
     let repair = xttsRepairs.get(voiceName);
     if (!repair) {
-      const request = designedVoiceRequests.find(
-        (r) =>
-          r.engine === 'coqui' &&
-          r.libraryUuid !== undefined &&
-          cloneStorageKey('coqui', r.libraryUuid) === voiceName,
-      );
-      repair = request
-        ? withVoicePrepareHeartbeat(() =>
-            resolveDesignedVoicesForChapter(
-              [{ ...request, unloadable: true }],
-              designedResolverDeps!,
-            ),
-          ).then(() => true)
-        : Promise.resolve(false);
+      const isSlot = (r: { engine: CloneEngine; libraryUuid: string | undefined }): boolean =>
+        r.engine === 'coqui' &&
+        r.libraryUuid !== undefined &&
+        cloneStorageKey('coqui', r.libraryUuid) === voiceName;
+      /* Cloned first: that resolver is the one that checks revocation. */
+      const cloned = clonedVoiceRequests.find(isSlot);
+      const designed = designedVoiceRequests.find(isSlot);
+      if (cloned) {
+        repair = withVoicePrepareHeartbeat(() =>
+          resolveClonedVoicesForChapter([{ ...cloned, unloadable: true }], cloneResolverDeps!),
+        ).then(() => true);
+      } else if (designed) {
+        repair = withVoicePrepareHeartbeat(() =>
+          resolveDesignedVoicesForChapter(
+            [{ ...designed, unloadable: true }],
+            designedResolverDeps!,
+          ),
+        ).then(() => true);
+      } else {
+        repair = Promise.resolve(false);
+      }
       xttsRepairs.set(voiceName, repair);
     }
     return repair;

@@ -1092,3 +1092,103 @@ describe('synthesiseChapter — designed slot whose library entry is a revoked c
     expect(provider.calls).toHaveLength(0);
   });
 });
+
+/* #6423 — the cloned twin of "a corrupt derived xtts file": the clone resolver
+   finds the present `.pt` healthy, so the repair comes from the load failure. */
+describe('synthesiseChapter — a cloned voice with a corrupt derived xtts file (#6423)', () => {
+  const run = async (opts: { badLoads: number; recording?: 'none' | 'unreadable' }) => {
+    setLastKnownCoquiInstallState('ready');
+    fetchMock.mockResolvedValue({ ok: true }); // the Qwen evict ahead of a Coqui derive.
+    const provider = makeProvider();
+    const synth = provider.synthesize.bind(provider);
+    let bad = opts.badLoads;
+    provider.synthesize = async (input) => {
+      const out = await synth(input);
+      if (bad-- > 0) throw new VoiceLoadFailedError(input.voiceName);
+      return out;
+    };
+    const entry = {
+      voiceUuid: 'lib-clone',
+      name: 'Wren clone',
+      provenance: 'cloned' as const,
+      tags: [],
+      pinned: false,
+      engines: { xtts: { status: 'ready' as const } },
+      master: opts.recording === 'none' ? undefined : { durationSeconds: 8 },
+      consent: {
+        personName: 'Real Person',
+        relationship: 'self' as const,
+        permittedUse: 'personal' as const,
+        attestedAt: '2026-01-01T00:00:00.000Z',
+        attestedBy: 'Real Person',
+      },
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+    const deriveEngineArtifact = vi.fn(async (..._args: unknown[]) => ({
+      previewPcm: Buffer.alloc(10),
+      sampleRate: 24000,
+      coquiVersion: 'v2.0.5',
+      modelId: '',
+    }));
+    const outcome = await synthesiseChapter({
+      sentences: [sentence(1, 'wren')],
+      cast: [
+        {
+          id: 'wren',
+          name: 'Wren',
+          overrideTtsVoices: {
+            coqui: { name: 'xtts-lib-clone', libraryUuid: 'lib-clone', provenance: 'cloned' },
+          },
+        },
+      ],
+      provider,
+      modelKey: 'coqui-xtts-v2',
+      engine: 'coqui',
+      cloneResolverDepsOverride: {
+        readEntry: vi.fn(async () => entry) as unknown as ResolveChapterDeps['readEntry'],
+        ptExists: vi.fn(async () => true),
+        readMasterPcm: vi.fn(async () => {
+          if (opts.recording === 'unreadable') throw new Error('ENOENT: master.wav');
+          return { pcm: Buffer.alloc(1000), sampleRate: 24000, refText: '' };
+        }),
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveChapterDeps['deriveEngineArtifact'],
+        updateEntry: vi.fn(async () => entry) as unknown as ResolveChapterDeps['updateEntry'],
+      },
+    }).then(
+      (result) => ({ result, error: undefined }),
+      (error: Error) => ({ result: undefined, error }),
+    );
+    return { ...outcome, provider, deriveEngineArtifact };
+  };
+
+  it('is re-derived from the retained recording and the load retried', async () => {
+    const { error, result, provider, deriveEngineArtifact } = await run({ badLoads: 1 });
+
+    expect(error).toBeUndefined();
+    expect(deriveEngineArtifact).toHaveBeenCalledTimes(1);
+    expect(deriveEngineArtifact.mock.calls[0].slice(0, 2)).toEqual(['lib-clone', 'coqui']);
+    expect(provider.calls.map((c) => c.voiceName)).toEqual(['xtts-lib-clone', 'xtts-lib-clone']);
+    expect(result!.segments.length).toBeGreaterThan(0);
+  });
+
+  it('surfaces voice_load_failed when the re-derived file fails too, after one retry', async () => {
+    const { error, provider, deriveEngineArtifact } = await run({ badLoads: Infinity });
+
+    expect(error).toBeInstanceOf(VoiceLoadFailedError);
+    expect((error as VoiceLoadFailedError).characterNames).toEqual(['Wren']);
+    expect(deriveEngineArtifact).toHaveBeenCalledTimes(1);
+    expect(provider.calls).toHaveLength(2);
+  });
+
+  it.each(['none', 'unreadable'] as const)(
+    'surfaces voice_load_failed when the retained recording is %s',
+    async (recording) => {
+      const { error, deriveEngineArtifact } = await run({ badLoads: Infinity, recording });
+
+      expect(error).toBeInstanceOf(VoiceLoadFailedError);
+      expect(deriveEngineArtifact).not.toHaveBeenCalled();
+    },
+  );
+});
