@@ -17,6 +17,8 @@ import { revisionsSlice } from './revisions-slice';
 import { analysisSlice } from './analysis-slice';
 import { queueSlice, type QueueEntry } from './queue-slice';
 import { accountSlice } from './account-slice';
+import { setQueuePaused } from './queue-thunks';
+import type { AppDispatch } from './index';
 import { notificationsSlice } from './notifications-slice';
 import { generationStreamMiddleware } from './generation-stream-middleware';
 import { queueDispatcherMiddleware } from './queue-dispatcher-middleware';
@@ -37,6 +39,12 @@ vi.mock('../lib/api', () => ({
 
 let queueEntries: QueueEntry[] = [];
 let fetchMock: ReturnType<typeof vi.fn>;
+/* The pause flag every mock queue snapshot carries, as the server's would. */
+let serverPaused = false;
+/* Set to a URL suffix to hold that one response back: it is computed when the request is sent and
+   delivered when `releaseHeld` is called. */
+let holdUrlSuffix: string | null = null;
+let releaseHeld: (() => void) | null = null;
 
 function jsonResp(body: unknown, status = 200) {
   return {
@@ -49,6 +57,9 @@ function jsonResp(body: unknown, status = 200) {
 
 beforeEach(() => {
   queueEntries = [];
+  serverPaused = false;
+  holdUrlSuffix = null;
+  releaseHeld = null;
   streamGenerationMock.mockClear();
   cancelMock.mockClear();
   fetchMock = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
@@ -75,12 +86,19 @@ beforeEach(() => {
       const id = u.split('/').pop();
       queueEntries = queueEntries.filter((e) => e.id !== id);
     }
-    return jsonResp({ entries: queueEntries, paused: false });
+    const res = jsonResp({ entries: queueEntries, paused: serverPaused });
+    if (holdUrlSuffix && u.endsWith(holdUrlSuffix)) {
+      holdUrlSuffix = null;
+      return new Promise((resolve) => {
+        releaseHeld = () => resolve(res);
+      });
+    }
+    return res;
   });
   vi.stubGlobal('fetch', fetchMock);
 });
 
-function makeStore() {
+function makeStore(generationWorkers = 2) {
   let runner: StreamRunner | null = null;
   const getRunner = (): StreamRunner => runner!;
   const store = configureStore({
@@ -98,7 +116,7 @@ function makeStore() {
       notifications: notificationsSlice.reducer,
     },
     preloadedState: {
-      account: { ...accountSlice.getInitialState(), generationWorkers: 2 },
+      account: { ...accountSlice.getInitialState(), generationWorkers },
     },
     middleware: (gd) =>
       gd({ serializableCheck: false }).concat(
@@ -173,5 +191,156 @@ describe('queue-driven generation integration (plan 111)', () => {
     expect(queueEntries).toHaveLength(0);
     expect(streamGenerationMock).toHaveBeenCalledTimes(2);
     expect(store.getState().chapters.activeStreams).toEqual({});
+  });
+
+  it('a queue_paused tick stops the next queued chapter from opening (#6420)', async () => {
+    const { store } = makeStore(1);
+    store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
+    holdChapterRows(store, 'b1');
+    store.dispatch(chaptersSlice.actions.setChapters([ch(1), ch(2)]));
+    queueEntries = [1, 2].map(
+      (chapterId, order) =>
+        ({
+          id: `e${chapterId}`,
+          bookId: 'b1',
+          chapterId,
+          scope: 'this',
+          addedAt: '2026-12-28T00:00:00.000Z',
+          status: 'queued',
+          order,
+        }) as QueueEntry,
+    );
+    store.dispatch(queueSlice.actions.setSnapshot({ entries: queueEntries, paused: false }));
+    await flush();
+    expect(streamGenerationMock).toHaveBeenCalledTimes(1);
+
+    const first = streamGenerationMock.mock.calls[0][0] as {
+      onTick: (e: GenerationTick) => void;
+    };
+    first.onTick({
+      type: 'chapter_failed',
+      chapterId: 1,
+      errorReason: 'The voice engine keeps restarting.',
+      errorCode: 'recycle-storm',
+    } as GenerationTick);
+    /* The server has written the pause before it sends the tick. */
+    serverPaused = true;
+    first.onTick({ type: 'queue_paused', errorCode: 'recycle-storm' } as GenerationTick);
+    first.onTick({ type: 'idle' } as GenerationTick);
+    await flush();
+
+    expect(streamGenerationMock.mock.calls.map((c) => (c[0] as { chapterIds: number[] }).chapterIds)).toEqual([[1]]);
+  });
+
+  /* Three queued chapters of one book, claimed by `workers` dispatcher workers. */
+  async function startThreeChapters(workers: number) {
+    const { store } = makeStore(workers);
+    store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
+    holdChapterRows(store, 'b1');
+    store.dispatch(chaptersSlice.actions.setChapters([ch(1), ch(2), ch(3)]));
+    queueEntries = [1, 2, 3].map(
+      (chapterId, order) =>
+        ({
+          id: `e${chapterId}`,
+          bookId: 'b1',
+          chapterId,
+          scope: 'this',
+          addedAt: '2026-12-28T00:00:00.000Z',
+          status: 'queued',
+          order,
+        }) as QueueEntry,
+    );
+    store.dispatch(queueSlice.actions.setSnapshot({ entries: queueEntries, paused: false }));
+    await flush();
+    expect(streamGenerationMock).toHaveBeenCalledTimes(workers);
+    return store;
+  }
+
+  const send = (call: number, tick: Record<string, unknown>) =>
+    (streamGenerationMock.mock.calls[call][0] as { onTick: (e: GenerationTick) => void }).onTick(
+      tick as unknown as GenerationTick,
+    );
+  const finishChapter = (call: number, chapterId: number) => {
+    send(call, { type: 'chapter_complete', chapterId });
+    send(call, { type: 'idle' });
+  };
+  const stormFailure = (chapterId: number) => ({
+    type: 'chapter_failed',
+    chapterId,
+    errorReason: 'The voice engine kept restarting while rendering this chapter.',
+    errorCode: 'recycle-storm',
+    queueEntryId: `e${chapterId}`,
+  });
+  const queuePausedTick = { type: 'queue_paused', errorCode: 'recycle-storm' };
+  const openedChapters = () =>
+    streamGenerationMock.mock.calls.map((c) => (c[0] as { chapterIds: number[] }).chapterIds);
+
+  it('two workers: a sibling closing before queue_paused arrives claims no third chapter (#6420)', async () => {
+    await startThreeChapters(2);
+    /* The server has written the pause before it sends any frame about the storm. */
+    serverPaused = true;
+    send(0, stormFailure(1));
+    finishChapter(1, 2);
+    await flush();
+    send(0, queuePausedTick);
+    send(0, { type: 'idle' });
+    await flush();
+
+    expect(openedChapters()).toEqual([[1], [2]]);
+  });
+
+  it('two workers: a sibling closing after queue_paused claims no third chapter (#6420)', async () => {
+    await startThreeChapters(2);
+    serverPaused = true;
+    send(0, queuePausedTick);
+    send(0, stormFailure(1));
+    finishChapter(1, 2);
+    send(0, { type: 'idle' });
+    await flush();
+
+    expect(openedChapters()).toEqual([[1], [2]]);
+  });
+
+  it('a snapshot requested before the storm cannot undo the pause; a later one can (#6420)', async () => {
+    /* e2's /start is answered with the pre-pause snapshot, and late. */
+    holdUrlSuffix = '/api/queue/e2/start';
+    const store = await startThreeChapters(2);
+    serverPaused = true;
+    send(0, stormFailure(1));
+    releaseHeld!();
+    await flush();
+    expect(store.getState().queue.paused).toBe(true);
+    finishChapter(1, 2);
+    await flush();
+    expect(openedChapters()).toEqual([[1], [2]]);
+
+    /* The server stays the source of truth: the user's Resume is a later request. */
+    serverPaused = false;
+    await (store.dispatch as unknown as AppDispatch)(setQueuePaused(false));
+    await flush();
+    expect(openedChapters()).toEqual([[1], [2], [3]]);
+  });
+
+  it('three storms on one book, with two Resumes, raise one paused toast each (#6420)', async () => {
+    const store = await startThreeChapters(1);
+    for (let n = 0; n < 3; n++) {
+      expect(streamGenerationMock).toHaveBeenCalledTimes(n + 1);
+      serverPaused = true;
+      send(n, queuePausedTick);
+      send(n, stormFailure(n + 1));
+      send(n, { type: 'idle' });
+      await flush();
+      const messages = store.getState().notifications.toasts.map((t) => t.message);
+      expect(messages.filter((m) => /paused/i.test(m))).toEqual([
+        expect.stringMatching(/^Queue paused/),
+      ]);
+      if (n === 2) break;
+      for (const t of store.getState().notifications.toasts) {
+        store.dispatch(notificationsSlice.actions.dismissToast(t.id));
+      }
+      serverPaused = false;
+      await (store.dispatch as unknown as AppDispatch)(setQueuePaused(false));
+      await flush();
+    }
   });
 });
