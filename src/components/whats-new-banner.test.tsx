@@ -152,4 +152,17 @@ describe('WhatsNewBanner', () => {
     // No flag in the response → the store's flag is untouched, not clobbered to undefined.
     expect(sharedStore.getState().account.corruptSettingsFile).toBe(true);
   });
+
+  // jsdom has no layout, so pin the wrap class itself.
+  it('lets a bullet break a long unbreakable word', () => {
+    h.info = { appVersion: '1.7.0', showWhatsNew: true, releaseNotes: '# Castwright 1.7.0\n- One.' };
+    render(
+      <Provider store={sharedStore}>
+        <MemoryRouter>
+          <WhatsNewBanner />
+        </MemoryRouter>
+      </Provider>,
+    );
+    expect(screen.getByRole('listitem')).toHaveClass('break-words');
+  });
 });

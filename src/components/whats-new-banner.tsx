@@ -73,7 +73,7 @@ export function WhatsNewBanner() {
           <>
             <ul className="mt-2 space-y-1 list-disc pl-4 text-xs text-ink/75">
               {latest.bullets.slice(0, 5).map((b, i) => (
-                <li key={i}>
+                <li key={i} className="break-words">
                   {parseBulletText(b)
                     .flatMap((run) => run.parts.map((p) => p.text))
                     .join('')}
