@@ -7,7 +7,8 @@ export interface SpanEvidence {
   end: number;
   /** set on speech spans only. `strength: 'weak'` marks a low-confidence
       tag-name (a beat-only quote-gap reclassification) that Wave 3 lets the
-      model contest; absence = strong (the immutable tag-name invariant). */
+      model contest and gives no fill; absence = strong. Neither replaces a cast
+      member the model named (#6492). */
   speaker?: { characterId: string; source: EvidenceSource; strength?: 'weak' };
   windowId?: number;
   turnIndex?: number;
@@ -56,6 +57,11 @@ export interface LanguageConventions {
   /** Coordinating conjunctions introducing a bystander clause after the verb
       (`a voice said and Valkyrie turned`). */
   tagClauseConjunctions?: string[];
+  /** #6491, Chinese: words whose following name is the person ADDRESSED (`A对B道：`).
+      PRESENCE switches on the colon-tag rule of `anchorSpansFromTags`, for a language
+      that names the speaker before the speech.
+      Not `addresseePrepositions`: findSubjectName needs spaces between words. */
+  colonAddresseeMarkers?: string[];
   /** Words whose trailing period does not end a sentence (`Mr`, `Dr`), without
       the period, case-sensitive. Read by `splitUnitSentences` (#2366). */
   abbreviations?: string[];

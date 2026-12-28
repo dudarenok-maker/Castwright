@@ -4190,7 +4190,7 @@ export interface components {
             viaFallback?: boolean;
             /** @description variant_designed only */
             fallbackReason?: string;
-            /** @description variant_designed only (#6259) — the voices of the book's rows after the variant was recorded. Absent when they could not be read back. */
+            /** @description character_designed (#6429) and variant_designed (#6259) — the voices of the book's rows after the design. Absent when they could not be read back. */
             castVoices?: components["schemas"]["CastVoice"][];
             /**
              * @description character_skipped only — present exactly when the skip is the clone-protection guard; absent for every other skip cause.
@@ -4311,6 +4311,8 @@ export interface components {
             voiceId?: string;
             /** @description designed only. */
             url?: string;
+            /** @description designed only (#6429) — the voices of the book's rows after the design, which may have moved other rows. Absent when they could not be read back. */
+            castVoices?: components["schemas"]["CastVoice"][];
             /**
              * @description error only. `language_unset` (Task 6, #2246) fires when the
              *     book never stated a language — the honest pre-work abort
@@ -6360,6 +6362,11 @@ export interface components {
          */
         CastVoice: {
             id: string;
+            /**
+             * @description #6429 — the row's linked id. Null when it has none, for example after
+             *     a design dropped a borrowed one.
+             */
+            voiceId?: string | null;
             ttsEngine?: components["schemas"]["Character"]["ttsEngine"];
             overrideTtsVoices?: components["schemas"]["Character"]["overrideTtsVoices"];
             voiceUuid?: components["schemas"]["Character"]["voiceUuid"];
@@ -8404,6 +8411,19 @@ export interface components {
                 gpu: string;
                 vramTotalMb: number | null;
             };
+            /** @description How the speech check is set. Never a blocker; `ready` does not read it. */
+            speechCheck: {
+                /**
+                 * @description `off` when `qa.asr.enabled` is false; otherwise the kind of device Whisper is set to. `cpu` also when it is set to the card on a runtime that cannot use it.
+                 * @enum {string}
+                 */
+                mode: "off" | "cpu" | "gpu";
+                /**
+                 * @description The graphics card library for Whisper on this machine, whatever `mode` is.
+                 * @enum {string}
+                 */
+                library: "not-needed" | "present" | "missing" | "unsupported";
+            };
         };
         SetupCompleteResponse: {
             /** @description ISO-8601 timestamp just written. */
@@ -8479,13 +8499,15 @@ export interface components {
             /**
              * @description Why Kokoro runs on the CPU although the runtime is for an NVIDIA card.
              *     `no-build`: there is no GPU build of ONNX Runtime for this machine.
-             *     `not-installed`: its GPU support is not installed. Null otherwise,
+             *     `not-installed`: its GPU support is not installed. `not-working`:
+             *     the voice engine reports that Kokoro could not use the card, and no
+             *     other reason applies. Null otherwise,
              *     while Kokoro's voice files are not installed, while the voice engine
              *     reports the Kokoro package missing or failing to import, while a
              *     runtime job runs, and when the voice engine verified CUDA.
              * @enum {string|null}
              */
-            kokoroCpuReason: "no-build" | "not-installed" | null;
+            kokoroCpuReason: "no-build" | "not-installed" | "not-working" | null;
         };
         EngineStatus: {
             /** @enum {string} */
@@ -11573,7 +11595,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @description #6259 — the voices of the book's rows after an emotion variant was recorded. No other design carries it. Absent when they could not be read back. */
+                        /** @description #6259, #6429 — the voices of the book's rows after the design: an emotion variant was recorded, or other rows moved onto a copy of the voice they keep. Absent for a preview, and when the rows could not be read back. */
                         castVoices?: components["schemas"]["CastVoice"][];
                     };
                 };
@@ -11643,7 +11665,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": Record<string, never>;
+                    "application/json": {
+                        /** @description #6429 — the voices of the book's rows after Keep, which may have moved other rows. Absent when they could not be read back. */
+                        castVoices?: components["schemas"]["CastVoice"][];
+                    };
                 };
             };
             /** @description previewVoiceId, sampleVoiceId or modelKey missing/invalid */
@@ -16045,7 +16070,7 @@ export interface operations {
                          * @description Why Kokoro has no GPU support, as `RuntimeStatus.kokoroCpuReason`.
                          * @enum {string|null}
                          */
-                        kokoroCpuReason?: "no-build" | "not-installed" | null;
+                        kokoroCpuReason?: "no-build" | "not-installed" | "not-working" | null;
                     } & {
                         [key: string]: unknown;
                     };

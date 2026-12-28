@@ -20,7 +20,7 @@ const CARRIES_ON_RE = /^[\s\p{Ps}\p{Pi}\p{Pd}"'*_….]*\p{Ll}/u;
 
 /** Whether a chapter body has line breaks inside its paragraphs (PDF,
     hard-wrapped text). A unit would end at each, so such a chapter runs
-    full text unless its lines are joined first (`joinForUnits`). Two signs,
+    full text unless its lines are joined first (`joinWrappedLines`). Two signs,
     either is enough, both only after an unended line: the next one starts
     lowercase, or (with no blank line between) most lines do this whatever
     follows. Calibrated in plan 298, "Wrapped text". */
@@ -70,6 +70,13 @@ const OPENS_STRAIGHT_RE = /^[\s\p{Ps}\p{Pd}*_….]*['‘]/u;
 const LEADS_IN_RE = /[:—–-]$/u;
 const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
 const CAPITAL_START_RE = /^\P{L}*\p{Lu}/u;
+/* Markdown block marks, read from the text whatever the format. A heading or a table row
+   starts afresh, and a heading or a whole table row also ends there. */
+const STARTS_BLOCK_RE = /^(?:#{1,6}\s|\|)/;
+/* A list mark. A mark that repeats (`* * *`, `- - -`) is a scene break or an omission.
+   A number has two digits at most, so that a year is not one. */
+const LIST_ITEM_RE = /^(?:([-*+])\s(?!\s*\1(?:\s|$))|\d{1,2}[.)]\s)/;
+const ENDS_BLOCK_RE = /^(?:#{1,6}\s|\|.*\|$)/;
 
 interface Line {
   text: string;
@@ -257,15 +264,28 @@ export function joinWrappedLines(
   const straightSingle = english && usesStraightSingleQuotes(body);
   const opensSingle = straightSingle ? OPENS_STRAIGHT_RE : OPENS_SINGLE_RE;
   let open: Quote[] = [];
+  /* A list mark opens an item after a finished line or a lead-in, or inside a list. In the
+     middle of a sentence it is a spaced dash or a number the wrap put first. */
+  let inList = false;
   const parts: string[] = [];
   breaks.forEach((b, i) => {
     open = quotesOpenAfter(open, b.line.bare, straightSingle);
+    const item =
+      LIST_ITEM_RE.test(b.next.bare) &&
+      WORD_CHAR_RE.test(b.next.bare) &&
+      (inList || b.ended || LEADS_IN_RE.test(b.line.bare) || LIST_ITEM_RE.test(b.line.bare));
+    inList = item || (inList && !b.next.blankBefore);
     const join = ((): boolean => {
       if (furniture[i] || furniture[i + 1]) return false;
+      if (item || ENDS_BLOCK_RE.test(b.line.bare) || STARTS_BLOCK_RE.test(b.next.bare)) {
+        return false;
+      }
       if (!WORD_CHAR_RE.test(b.line.bare) || !WORD_CHAR_RE.test(b.next.bare)) return false;
       if (!b.full) return false;
       if (blankBetween && b.next.blankBefore) return !b.ended && b.lowercase;
-      if (b.next.indent > b.line.indent + 1) return false;
+      /* An indent starts a paragraph, except under a list item that stops mid-sentence. */
+      const hangs = LIST_ITEM_RE.test(b.line.bare) && !b.ended && b.lowercase;
+      if (b.next.indent > b.line.indent + 1 && !hangs) return false;
       if (!b.ended && b.lowercase) return true;
       if (blankBetween) return true;
       const leadsIn = LEADS_IN_RE.test(b.line.bare);

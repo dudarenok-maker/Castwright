@@ -9,12 +9,12 @@ torch dependency tree doesn't leak into Node tooling.
 | Component | Version | Notes |
 |---|---|---|
 | **Python** | **3.12** (exactly) | bootstrap probes for 3.12 and refuses anything else; venv stamped `cp312` |
-| **PyTorch** | **`torch==2.11.0` + `torchaudio==2.11.0`** (matched pair, pinned in `requirements/nvidia-cuda.txt`) | needed by Coqui + Qwen (Kokoro doesn't use torch); the sidecar does its audio I/O with the stdlib `wave` module and NumPy and never calls `torchaudio`'s loader, so torchaudio's 2.9 backend removal doesn't affect it (no torchcodec) |
-| → NVIDIA GPU | PyPI default = CUDA-bundled wheel; or pre-install `--index-url https://download.pytorch.org/whl/cu128` for **CUDA 12.8** | ~2.5 GB |
-| → CPU / macOS | PyPI default = CPU / MPS build | |
+| **PyTorch** | **`torch==2.14.1+cu132` + `torchaudio==2.11.1+cu132`** on NVIDIA (matched pair, pinned in `requirements/nvidia-cuda.txt`; macOS stays on 2.11.0; `cpu.txt` uses 2.14.1 / 2.11.1) | needed by Coqui + Qwen (Kokoro doesn't use torch); the sidecar does its audio I/O with the stdlib `wave` module and NumPy and never calls `torchaudio`'s loader, so torchaudio's 2.9 backend removal doesn't affect it (no torchcodec) |
+| → NVIDIA GPU | **CUDA 13.2** build from `https://download.pytorch.org/whl/cu132`, with six NVIDIA libraries; driver 580 or newer, GTX 16 / RTX 20 series or newer | about 3.5 GB of downloads on the first update |
+| → CPU / macOS | CPU / MPS build (`whl/cpu` index on Linux, PyPI on Windows and macOS) | |
 | coqui-tts | **`==0.27.5`**, pinned in `install-coqui.mjs` (`base.txt` carries no `coqui-tts` line), **no `[codec]` extra** | 0.27.5 dropped its transitive torch (torch now explicit). `[codec]` is avoided in the manifest, but torchcodec is still installed by `install-coqui.mjs` (next row). Pinned because 0.28.0 and later store the XTTS weights in the Hugging Face cache, where neither weights detector looks (#6136); raising the pin means updating both. A version that moves the XTTS reference loader is also caught by `install-coqui.mjs`'s post-install verification step (#1967) and, failing that, by a raise at derive time |
 | **torchcodec** | **not in the manifest; installed by `install-coqui.mjs`** (opt-in Coqui only, `--no-deps`) | coqui-tts 0.27.5 presence-checks torchcodec at **import** on torch≥2.9 (`find_spec`, not a functional import) and raises `ImportError` without it. It need only be PRESENT: XTTS's own reference loader — the one thing in this codebase that would otherwise reach `torchaudio.load` — is patched out on the clone path (`xtts_audio_io.py`, #1967), and stock inference uses manifest-speaker latents, so torchcodec's FFmpeg decode path (which can't load its shared libs against a static FFmpeg 8 build) is never actually invoked. Standard engines (Kokoro/Qwen) don't get it. See #1586, #1967 |
-| kokoro-onnx | `>=0.5.0,<0.6.0` (plain, **no `[gpu]`**) | overlay lands core `onnxruntime` (CPU); `install-ort.mjs` swaps in `onnxruntime-gpu` on the nvidia profile. `[gpu]` is avoided — it coexists with the core dep and can silently leave CPU onnxruntime winning. No torch |
+| kokoro-onnx | `>=0.5.0,<0.6.0` (plain, **no `[gpu]`**) | overlay lands core `onnxruntime` (CPU); `install-ort.mjs` swaps in `onnxruntime-gpu>=1.32,<1.33` on the nvidia profile. `[gpu]` is avoided — it coexists with the core dep and can silently leave CPU onnxruntime winning. No torch |
 | transformers | `>=5.15.1,<5.16` | Qwen (`qwen-tts-hf`) needs 5.15.1 or later; 5.16 moves `rope_theta`, which can break other models in the same process. Coqui needs the stand-in in `coqui_compat.py` on this range (#1228) |
 
 ## Accelerator profiles (NVIDIA / AMD / CPU / Apple)
@@ -28,8 +28,8 @@ profile** knob (a change rebuilds the venv).
 
 | Profile | Overlay | torch | Kokoro (ONNX) |
 |---|---|---|---|
-| `nvidia` (default) | `nvidia-cuda.txt` | PyPI CUDA wheel | `onnxruntime-gpu` |
-| `cpu` / `apple` | `cpu.txt` / nvidia-cuda | PyPI cpu/mps wheel | `onnxruntime` (CPU/CoreML) |
+| `nvidia` (default) | `nvidia-cuda.txt` | `cu132` wheel from PyTorch's index | `onnxruntime-gpu` |
+| `cpu` / `apple` | `cpu.txt` / nvidia-cuda | cpu/mps wheel | `onnxruntime` (CPU/CoreML) |
 | `amd` *(experimental preview)* | `amd-rocm.txt` | **ROCm** preview wheels (repo.radeon.com), pre-installed by `install-torch.mjs` | **CPU** — see below |
 
 **AMD notes:** Qwen/Coqui run on **ROCm** torch (`torch.version.hip` → reported as
@@ -72,35 +72,34 @@ cd server\tts-sidecar
 # Use the Python 3.12 launcher explicitly so the venv binds to 3.12.
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
-# Install everything, including PyTorch. torch + torchaudio are now EXPLICIT,
-# pinned to the matched 2.11.0 pair (recent coqui-tts no longer pulls torch
-# transitively; the sidecar does its audio I/O with the stdlib wave module and
-# NumPy and never calls torchaudio's loader, so torchaudio's 2.9 backend removal
-# doesn't affect it —
+# Install everything, including PyTorch. torch + torchaudio are EXPLICIT, pinned
+# to a matched pair (recent coqui-tts no longer pulls torch transitively; the
+# sidecar does its audio I/O with the stdlib wave module and NumPy and never calls
+# torchaudio's loader, so torchaudio's 2.9 backend removal doesn't affect it —
 # no torchcodec in this base install; opt-in Coqui installs it separately, see the
-# deps table above). On Windows / Linux x86_64 PyPI gives the CUDA-bundled wheel; on macOS
-# the CPU/MPS build. No separate torch step is needed for the common case.
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# deps table above).
+# NVIDIA card (driver 580 or newer): manual.txt adds PyTorch's cu132 index.
+.\.venv\Scripts\python.exe -m pip install -r requirements\manual.txt
+# No NVIDIA card: use requirements\cpu.txt instead.
+# (macOS: ./.venv/bin/python -m pip install -r requirements.txt)
 ```
 
-The CUDA-bundled torch download is ~2.5 GB.
+The NVIDIA download is a few GB. `pip install -r requirements.txt` alone stops on Windows and Linux with "No matching distribution found for torch==2.14.1+cu132", because PyPI has no `+cu132` build.
 
 If the venv was created against the wrong Python (e.g. 3.11/3.14), delete the
 folder first: `Remove-Item -Recurse -Force .venv`.
 
-### Forcing a specific torch build (optional)
+### Forcing a CPU-only torch build (optional)
 
-The requirements install pulls the PyPI-default `torch==2.11.0` (CUDA-bundled on
-Windows/Linux, CPU/MPS on macOS), which is what most setups want. If you need a
-**specific** build — e.g. CPU-only torch on a GPU box, or a particular CUDA
-toolkit — pre-install the **matched 2.11.0 pair** BEFORE the requirements (pip then
-leaves the `==2.11.0` pins satisfied):
+For CPU-only torch on a machine with an NVIDIA card, pre-install the CPU pair and
+then use the CPU overlay. A `+cpu` build does not satisfy the pin in
+`nvidia-cuda.txt`:
 
 ```powershell
 # CPU-only (smaller; no CUDA libs):
-.\.venv\Scripts\python.exe -m pip install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cpu
+.\.venv\Scripts\python.exe -m pip install torch==2.14.1 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cpu
 # …then:
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements\cpu.txt
 ```
 
 ## GPU install (NVIDIA)
@@ -110,27 +109,16 @@ seconds of compute). On a modern NVIDIA GPU with the CUDA PyTorch wheel
 plus `COQUI_HALF=1` and `COQUI_DEEPSPEED=1`, RTF drops to ~0.1–0.2× —
 **10–25× faster** for the same code path.
 
-**On Windows / Linux x86_64 the default requirements install already gives you a
-CUDA-bundled torch** (the PyPI-default wheel), so GPU works out of the box — no
-separate step. You only need the explicit index below to pick a **specific** CUDA
-toolkit version.
+The NVIDIA requirements install (`requirements/manual.txt` by hand; setup does it
+for you) gives you the CUDA 13.2 (`cu132`) build of torch. It needs NVIDIA driver
+580 or newer and a GTX 16 series, RTX 20 series or newer card; on an older card
+Kokoro runs on the CPU. Run `nvidia-smi` to see your driver version.
 
-### Picking a specific CUDA build (e.g. CUDA 12.8)
+Whisper on the graphics card is optional. It needs one CUDA 12 library that is not
+part of the runtime (about 600 MB); the app downloads it when Whisper is set to the
+graphics card. On Linux on ARM Whisper runs on the CPU.
 
-PyTorch ships per-CUDA wheels behind `--index-url`. Pre-install the **matched
-2.11.0 pair** for your toolkit BEFORE the requirements (pip then leaves the
-`==2.11.0` pins satisfied). Run `nvidia-smi` first to confirm a GPU.
-
-```powershell
-# Replace any default torch first if you want to switch CUDA builds:
-.\.venv\Scripts\python.exe -m pip uninstall -y torch torchaudio
-# CUDA 12.8 (the validated pair):
-.\.venv\Scripts\python.exe -m pip install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu128
-# (for a different CUDA toolkit, swap cu128 for the matching index from pytorch.org/get-started/previous-versions)
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-The CUDA download is ~2.5 GB. After install, flip the env (in `server/.env`):
+After install, flip the env (in `server/.env`):
 
 ```
 COQUI_DEVICE=cuda
@@ -254,6 +242,8 @@ dozen Windows-specific bugs that have to be worked around manually. The
 procedure below is the _actually-working_ recipe we figured out the hard
 way. Plan ~30 min wall time the first time.
 
+> **Note:** the sidecar now installs PyTorch built for CUDA 13.2. This recipe was written for CUDA 12 builds and has not been tried with the new one.
+
 #### Prerequisites
 
 1. **NVIDIA CUDA Toolkit 12.4** — must match the torch wheel's CUDA major.
@@ -372,7 +362,7 @@ weights (~330 MB) are gitignored and downloaded by a helper script:
 
 ```powershell
 cd server\tts-sidecar
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements\manual.txt   # no NVIDIA card: requirements\cpu.txt
 powershell -ExecutionPolicy Bypass -File scripts\install-kokoro.ps1
 ```
 

@@ -17,7 +17,7 @@ import { VOICE_ENGINES, type VoiceEngineId } from '../tts/voice-engine-registry.
 import { runtimeState } from '../diagnostics/venv.js';
 import { readRuntimeRebuildInfo } from '../tts/runtime-rebuild.js';
 import { getRunningVenvBootstrapJob } from '../tts/venv-bootstrap.js';
-import { readKokoroCpuReason } from '../tts/kokoro-cpu-reason.js';
+import { readShownKokoroCpuReason } from '../tts/kokoro-cpu-reason.js';
 import { jobForClient } from '../lan-paths.js';
 import { probePython312Cached } from './setup-diagnosis.js';
 import { probeSidecarHealth, type SidecarHealthResult } from './sidecar-health.js';
@@ -104,13 +104,14 @@ export async function computeModelsStatus(repoRoot: string): Promise<ModelsStatu
       ...rebuild,
       job,
       // A running job has the plain build in place for a while; a verified CUDA session wins.
-      kokoroCpuReason:
-        job !== null || health.cudaVerified === true
-          ? null
-          : readKokoroCpuReason(repoRoot, {
-              importOk: health.kokoroImportOk,
-              packageInstalled: health.kokoroPackageInstalled,
-            }),
+      kokoroCpuReason: readShownKokoroCpuReason(repoRoot, {
+        live: {
+          importOk: health.kokoroImportOk,
+          packageInstalled: health.kokoroPackageInstalled,
+        },
+        cudaVerified: health.cudaVerified,
+        jobRunning: job !== null,
+      }),
     },
     engines,
     info: { gpu: gpuDetail(health, bootTotalMb), vramTotalMb: bootTotalMb },

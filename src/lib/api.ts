@@ -629,6 +629,8 @@ export interface PromoteQwenVoiceArgs {
 export interface PromoteQwenVoiceResponse {
   /** The committed (stable) voiceId. */
   voiceId: string;
+  /** #6429 — the voices of the book's rows: Keep may have moved other rows. */
+  castVoices?: CastVoice[];
   /** URL of the audition cached under the committed id. */
   url: string;
   /** srv-43 — immutable per-voice identity returned by the promote route.
@@ -2583,8 +2585,8 @@ async function realPromoteQwenVoice(
   }
   /* srv-43: voiceUuid is now in the promote response so the drawer can
      stamp the in-memory voice and /sample resolves the uuid-keyed cache. */
-  const data = (await res.json()) as { voiceId?: string; url?: string; voiceUuid?: string };
-  return { voiceId: data.voiceId ?? '', url: data.url ?? '', voiceUuid: data.voiceUuid };
+  const data = (await res.json()) as { voiceId?: string; url?: string; voiceUuid?: string; castVoices?: CastVoice[] };
+  return { voiceId: data.voiceId ?? '', url: data.url ?? '', voiceUuid: data.voiceUuid, castVoices: data.castVoices };
 }
 
 async function realDiscardQwenPreview(
@@ -7229,7 +7231,7 @@ export interface CastDesignCallbacks {
   onHeartbeat?: (e: { characterId: string }) => void;
   /** A character was designed + persisted; `voiceId` is the bespoke qwen name.
       srv-43: `voiceUuid` is present when the single-design SSE path emits it. */
-  onCharacterDesigned?: (e: { characterId: string; voiceId: string; voiceUuid?: string; separated?: boolean }) => void;
+  onCharacterDesigned?: (e: { characterId: string; voiceId: string; voiceUuid?: string; separated?: boolean; castVoices?: CastVoice[] }) => void;
   /** fe-32 — a designed emotion VARIANT was persisted (bulk job). */
   onVariantDesigned?: (e: { characterId: string; emotion: Emotion; voiceId: string; viaFallback?: boolean; fallbackReason?: 'not-installed' | 'corrupt'; castVoices?: CastVoice[] }) => void;
   /** A character was skipped (already had a Qwen voice when its turn came). */
@@ -7389,6 +7391,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
             voiceId: e.voiceId,
             voiceUuid: e.voiceUuid,
             separated: e.separated,
+            ...(e.castVoices ? { castVoices: e.castVoices } : {}),
           });
         break;
       case 'preview_ready':
@@ -7421,7 +7424,11 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
         break;
       case 'character_designed':
         if (typeof e.characterId === 'string' && typeof e.voiceId === 'string')
-          cb.onCharacterDesigned?.({ characterId: e.characterId, voiceId: e.voiceId });
+          cb.onCharacterDesigned?.({
+            characterId: e.characterId,
+            voiceId: e.voiceId,
+            ...(e.castVoices ? { castVoices: e.castVoices } : {}),
+          });
         break;
       case 'variant_designed':
         if (
@@ -7759,6 +7766,15 @@ export interface SidecarHealth {
      SudachiPy). Present only when it ran; also on `unreachable` replies, since
      it runs before the sidecar is spawned. */
   coquiExtras?: { status: 'installing' | 'installed' | 'failed'; message: string };
+  /* #6319 — where the graphics card library for Whisper stands. Present only
+     when Whisper is set to the card and there is something to say. */
+  whisperGpu?: {
+    status: 'missing' | 'installing' | 'installed' | 'failed' | 'not-working';
+    message: string;
+  };
+  /* #6319 — the voice engine's own answer: can Whisper use the card. null on an
+     older sidecar, or when it is set to the CPU. */
+  asrGpuReady?: boolean | null;
   /* Load-state surface added when the sidecar grew /load + /unload endpoints
      (see server/tts-sidecar/main.py). Older sidecars don't ship these, so
      the proxy defaults them to `false` / `null` and the UI can treat them
@@ -7979,6 +7995,15 @@ async function realGetSidecarHealth(): Promise<SidecarHealth> {
      parse from the Node route as having come from the sidecar layer, so
      the UI's distinguisher logic stays clean. */
   return { ...body, proxy: body.proxy ?? 'sidecar' };
+}
+
+/* #6319 — start the Whisper install (only the graphics card library when that
+   is all that is missing). A refusal carries the server's own sentence. */
+async function realInstallWhisper(): Promise<void> {
+  const res = await fetch('/api/whisper/install', { method: 'POST' });
+  if (res.ok) return;
+  const body = (await res.json().catch(() => null)) as { error?: string } | null;
+  throw new Error(body?.error ?? `The install could not be started (HTTP ${res.status}).`);
 }
 
 /* fs-23 — Model Manager inventory. The Node route does the FS sizing + probe
@@ -9665,6 +9690,13 @@ const mockFfmpegMissingInContainer: BlockerDiagnosis = {
   action: { kind: 'ffmpeg-install', label: 'Install ffmpeg' },
 };
 
+/** As the server's setup-readiness route derives it from the config (#6319). */
+function mockSpeechCheckMode(): SetupReadiness['speechCheck']['mode'] {
+  if (!MOCK_CONFIG_VALUES['qa.asr.enabled']?.effective) return 'off';
+  const device = String(MOCK_CONFIG_VALUES['qa.asr.device']?.effective ?? '');
+  return device.trim().toLowerCase().startsWith('cuda') ? 'gpu' : 'cpu';
+}
+
 export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
   if (window.location.hash.includes('setup=notready')) {
     sessionStorage.setItem('mock-setup-readiness', 'notready');
@@ -9694,12 +9726,14 @@ export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
           analyzer: mockBlocker('fail'),
         },
         info: { gpu: 'CPU — no GPU detected', vramTotalMb: null },
+        speechCheck: { mode: mockSpeechCheckMode(), library: 'not-needed' },
       }
     : {
         ready: true,
         completedAt: '2026-06-12T00:00:00.000Z',
         blockers: { sidecar: mockBlocker('pass'), ffmpeg: mockBlocker('pass'), tts: mockBlocker('pass'), analyzer: mockBlocker('pass') },
         info: { gpu: 'cuda · 1.2 / 8.0 GB reserved', vramTotalMb: 8192 },
+        speechCheck: { mode: mockSpeechCheckMode(), library: 'missing' },
       };
 }
 
@@ -9836,6 +9870,19 @@ export async function mockGetSidecarHealth(): Promise<SidecarHealth> {
         ? 'cuda'
         : null,
     ...seeded,
+  };
+}
+
+/* #6319 — moves a seeded Whisper graphics card line to "installing". */
+async function mockInstallWhisper(): Promise<void> {
+  await wait(80);
+  const seeded = (globalThis as unknown as { __SEED_SIDECAR_HEALTH__?: Partial<SidecarHealth> })
+    .__SEED_SIDECAR_HEALTH__;
+  if (!seeded?.whisperGpu) return;
+  seeded.whisperGpu = {
+    status: 'installing',
+    message:
+      'Downloading what Whisper needs to run on the graphics card (about 600 MB). Until it is done, Whisper runs on the CPU.',
   };
 }
 
@@ -11893,6 +11940,7 @@ const real = {
   subscribeSingleDesign: realSubscribeSingleDesign,
   getSingleDesignStatus: realGetSingleDesignStatus,
   getSidecarHealth: realGetSidecarHealth,
+  installWhisper: realInstallWhisper,
   getModelInventory: realGetModelInventory,
   removeModel: realRemoveModel,
   getGpuQueueState: realGetGpuQueueState,
@@ -12249,6 +12297,7 @@ const mock = {
   subscribeSingleDesign: mockSubscribeSingleDesign,
   getSingleDesignStatus: mockGetSingleDesignStatus,
   getSidecarHealth: mockGetSidecarHealth,
+  installWhisper: mockInstallWhisper,
   getModelInventory: mockGetModelInventory,
   removeModel: mockRemoveModel,
   getGpuQueueState: mockGetGpuQueueState,

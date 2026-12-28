@@ -24,6 +24,7 @@ import {
   normaliseSpeakerId,
   orderUnitEntries,
   rehydrateUnitsStage2,
+  applyReviewMarks,
   SH_RUN_LENGTH,
   splitUnitSentences,
   UNIT_LANGUAGES,
@@ -476,9 +477,9 @@ const replyFor = (
   who: (i: number) => string = () => 'narrator',
 ): Entry[] => units.map((unit, i): Entry => [i + 1, echoOf(body, unit), who(i)]);
 /* `a` and `b` are the made-up speakers of the split cases. */
-const ROSTER_IDS: ReadonlySet<string> = new Set(['narrator', ...roster.map((c) => c.id), 'a', 'b']);
+const ROSTER = [...roster, { id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
 const rebuild = (body: string, units: Stage2Unit[], u: Entry[]) =>
-  rehydrateUnitsStage2(body, 7, units, stage2UnitsSchema.parse({ u }), ROSTER_IDS);
+  rehydrateUnitsStage2(body, 7, units, stage2UnitsSchema.parse({ u }), ROSTER);
 const accepted = (result: ReturnType<typeof rebuild>) => {
   if (!result.ok) throw new Error(`rejected ${result.reason}: ${result.detail}`);
   return result;
@@ -653,15 +654,107 @@ describe('rehydrateUnitsStage2 splits', () => {
     );
 
   it.each([
-    ['in the barn', 'split-not-found'],
-    ['Alpha ran', 'split-not-found'],
-    ['...', 'split-not-found'],
     ['ran', 'split-ambiguous'],
   ])('rejects the split start %s as %s', (start, reason) => {
     const result = withStart(start);
     expect(result.reason).toBe(reason);
     expect(result.evRun).not.toBeNull();
     expect(result.echo).toEqual({ own: 2, neighbour: 0, stray: 0 });
+  });
+});
+
+describe('rehydrateUnitsStage2 a split that splits nothing (#6490)', () => {
+  const { body, units } = lineUnits(['Alpha ran and ran home.', 'Bravo hid in the barn.']);
+  const withSplit = (start: string, who = 'b', echo = 'Alpha') =>
+    rebuild(body, units, [
+      [1, echo, 'a', { split: { start, who } }],
+      [2, 'Bravo', 'a'],
+    ]);
+
+  it.each([
+    ['its own line starts there', 'Alpha ran', 'b'],
+    ['the next line starts there', 'Bravo hid', 'b'],
+    ['the next line starts there, in other case', 'bravo', 'b'],
+    ['it runs from its own start into the next line', 'Alpha ran and ran home. Bravo', 'b'],
+    ['both speakers are the same and the start is nowhere', 'in the sea', 'a'],
+    ['both speakers are the same and the start is twice', 'ran', 'a'],
+  ])('ignores the split when %s, and keeps the line’s own speaker', (_name, start, who) => {
+    const result = accepted(withSplit(start, who));
+    expect(result.splits).toBe(0);
+    expect(result.sentences.map((s) => [s.characterId, s.text])).toEqual([
+      ['a', 'Alpha ran and ran home.'],
+      ['a', 'Bravo hid in the barn.'],
+    ]);
+    /* Ignored, not dropped as found nowhere. */
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
+  });
+
+  it('does not take a start longer than a short next line for that line’s start', () => {
+    const { body: short, units: two } = lineUnits(['Alpha ran and ran home.', '“No.”']);
+    const u: Entry[] = [
+      [1, 'Alpha', 'a', { split: { start: 'No where to', who: 'b' } }],
+      [2, 'No', 'a'],
+    ];
+    expect(accepted(rebuild(short, two, u)).sentences.filter((s) => 'review' in s)).toHaveLength(1);
+  });
+
+  it('still rejects a start that is twice in the line', () => {
+    expect(rejected(withSplit('ran')).reason).toBe('split-ambiguous');
+  });
+
+  it('still rejects a drifted reply that carries such a split', () => {
+    const many = synthetic(10);
+    const u = many.reply.map((entry, i): Entry => [entry[0], `Word${(i + 1) % 10}`, 'a']);
+    u[0] = [1, 'Word1', 'a', { split: { start: 'Word0', who: 'b' } }];
+    expect(rejected(rebuild(many.body, many.units, u)).reason).toBe('shifted');
+  });
+});
+
+describe('rehydrateUnitsStage2 a split found nowhere (#6490)', () => {
+  const lost = { split: { start: 'in the sea', who: 'b' } };
+  const withLost = (count: number, at: number[]) => {
+    const set = synthetic(count);
+    const u = set.reply.map((entry, i): Entry => (at.includes(i) ? [i + 1, entry[1], 'a', lost] : entry));
+    return rebuild(set.body, set.units, u);
+  };
+
+  it('keeps the line whole with its own speaker, and marks it for review', () => {
+    const result = accepted(withLost(10, [3]));
+    expect(result.splits).toBe(0);
+    expect(result.sentences[3]).toMatchObject({ characterId: 'a', text: 'Word3 was said.' });
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([result.sentences[3]]);
+
+    applyReviewMarks(result.sentences);
+    expect(result.sentences[3].confidence).toBe(0.5);
+    expect(result.sentences[2].confidence).toBe(0.9);
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
+  });
+
+  it('only ever lowers the confidence of a marked line', () => {
+    const marked = (confidence?: number) => ({
+      id: 1,
+      chapterId: 1,
+      characterId: 'a',
+      text: 'Word was said.',
+      ...(confidence === undefined ? {} : { confidence }),
+      review: 'split' as const,
+    });
+    const lines = [marked(0.3), marked()];
+    applyReviewMarks(lines);
+    expect(lines.map((line) => line.confidence)).toEqual([0.3, 0.5]);
+  });
+
+  it('accepts as many as 5% of the lines and rejects one more', () => {
+    expect(accepted(withLost(40, [3, 9])).sentences).toHaveLength(40);
+    expect(rejected(withLost(40, [3, 9, 20]))).toMatchObject({ reason: 'split-not-found' });
+    expect(rejected(withLost(10, [3, 5]))).toMatchObject({ reason: 'split-not-found' });
+  });
+
+  it('still rejects a drifted reply that carries one', () => {
+    const many = synthetic(10);
+    const u = many.reply.map((entry, i): Entry => [entry[0], `Word${(i + 1) % 10}`, 'a']);
+    u[4] = [5, 'Word5', 'a', lost];
+    expect(rejected(rebuild(many.body, many.units, u)).reason).toBe('shifted');
   });
 });
 
@@ -805,7 +898,7 @@ describe('rehydrateUnitsStage2 unknown speakers (U2)', () => {
     expect(accepted(rebuild(short.body, short.units, u)).unknownSpeakers).toBe(1);
   });
 
-  it.each(['Narrator', 'narrator ', 'Wren'])('compares ids exactly: %j is unknown', (who) => {
+  it.each(['Narrator', 'narrator ', 'Stranger'])('counts %j as unknown', (who) => {
     const u = first([1, 'Word0', who]);
     expect(accepted(rebuild(short.body, short.units, u)).unknownSpeakers).toBe(1);
   });
@@ -814,6 +907,275 @@ describe('rehydrateUnitsStage2 unknown speakers (U2)', () => {
     const u = strangers(limit + 1);
     u[limit + 1] = [u[limit + 1][0], u[limit + 1][1], ' '];
     expect(rejected(rebuild(coalfallBody, units, u)).reason).toBe('empty-speaker');
+  });
+});
+
+describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
+  const person = (id: string, name: string, ...aliases: string[]) => ({ id, name, aliases });
+  const CAST = [
+    person('narrator', 'Tamsin Vell', 'Tam'),
+    person('harriet-smith', 'Harriet Smith'),
+    person('noah-claypole', 'Noah Claypole'),
+    person('mrs-adeline-archer', 'Mrs. Adeline Archer'),
+    person('newland-archer', 'Newland Archer'),
+    person('old-man-gorse', 'Old Man Gorse', 'The Old Man of the Quay'),
+    person('elsie-lark', 'Elsie Lark', "Noah's mother"),
+    person('unknown-male', 'Unknown male'),
+    person('анна-орлова', 'Анна Орлова', 'Пётрова'),
+    person('林晓梅', '林晓梅', '小梅'),
+  ];
+  const short = synthetic(10);
+  const rebuildWith = (cast: typeof CAST, u: Entry[], units = short.units) =>
+    accepted(rehydrateUnitsStage2(short.body, 7, units, stage2UnitsSchema.parse({ u }), cast));
+  const speakerOf = (who: string, cast = CAST) => {
+    const result = rebuildWith(cast, [[1, 'Word0', who], ...short.reply.slice(1)]);
+    return [result.sentences[0].characterId, result.unknownSpeakers];
+  };
+
+  it.each([
+    ['harriet', 'harriet-smith'],
+    ['Harriet-Smith', 'harriet-smith'],
+    ['claypole', 'noah-claypole'],
+    ['mrs-archer', 'mrs-adeline-archer'],
+    ['adeline', 'mrs-adeline-archer'],
+    ['gorse', 'old-man-gorse'],
+    ['tam', 'narrator'],
+    ['vell', 'narrator'],
+    ['анна', 'анна-орлова'],
+    ['пётрова', 'анна-орлова'],
+    ['小梅', '林晓梅'],
+  ])('reads %j as %s, the one member it fits', (who, id) => {
+    expect(speakerOf(who)).toEqual([id, 0]);
+  });
+
+  it.each([
+    'archer', // two people
+    'noah', // Noah Claypole, and in `Noah's mother`
+    'mrs', // a title, though one member alone has it
+    'the-old-man', // titles and articles alone
+    'mr-archer', // nobody has that title
+    'harriet-claypole', // words of two different people
+    'narr', // part of a word
+    '林', // part of a word
+    'unknown-female',
+    'stranger',
+  ])('leaves %j as it is and counts it unknown', (who) => {
+    expect(speakerOf(who)).toEqual([who, 1]);
+  });
+
+  it('never reads an unknown bucket or the narrator as another member', () => {
+    const cast = [person('quill', 'Quill', 'Unknown female', 'The Narrator')];
+    expect(speakerOf('unknown-female', cast)).toEqual(['unknown-female', 1]);
+    expect(speakerOf('Narrator', cast)).toEqual(['Narrator', 1]);
+    expect(speakerOf('narrator', cast)).toEqual(['narrator', 0]);
+  });
+
+  it('keeps an exact id, though the same words are part of another name', () => {
+    const cast = [...CAST, person('harriet', 'Harriet')];
+    expect(speakerOf('harriet', cast)).toEqual(['harriet', 0]);
+  });
+
+  it('does not take the owner in a possessive alias for that member', () => {
+    const cast = CAST.filter((c) => c.id !== 'noah-claypole');
+    expect(speakerOf('noah', cast)).toEqual(['noah', 1]);
+    expect(speakerOf('mother', cast)).toEqual(['mother', 1]);
+  });
+
+  it.each([
+    ['sam', 'sam-brace-s-wife', "Sam Brace's Wife"],
+    ['therese', 'therese-de-vitre-s-father', "Thérèse De Vitré's Father"],
+    ['harriet', 'quill', "Harriet Smith's mother"],
+    ['smith', 'quill', "Harriet Smith's mother"],
+    ['harriet', 'quill', 'Friend of Harriet'],
+    ['james', 'quill', "James' wife"],
+    ['collins', 'mr-collins-father', 'Mr Collins Father'],
+    ['harriet', 'harriet-s-spaniel', "Harriet's Spaniel"], // the id has lost the apostrophe
+    ['walter', 'quill', 'The Walter Cousin'],
+    ['walter', 'quill', 'Walter Cousin'], // ends in a relation
+    ['cheshire', 'quill', 'The Cheshire Cat'],
+  ])('does not take %j for the %s, known as %j', (who, id, alias) => {
+    expect(speakerOf(who, [person(id, alias)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['madame', 'Madame Olenska'],
+    ['monsieur', 'Hercule Poirot'],
+    ['signora', 'Signora Bertolini'],
+    ['admiral', 'Admiral Crawford'],
+    ['brother', 'Brother Cadfael'],
+    ['sister', 'Sister Clodagh'],
+    ['nurse', 'Nurse Thingummy'],
+    ['husband', "Angela's Husband"],
+    ['male', 'Unknown male'],
+    ['unknown', 'Unknown male'],
+    ['van', 'Luther Van Dross'],
+    ['weston', 'Mr. Weston'], // a surname behind a title is shared by a family
+    ['stanfort', 'M. Stanfort'],
+    ['e', 'Mr. E.'],
+    ['k', 'Josef K'], // an initial
+  ])('leaves %j, which is no name of the member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['waiter', 'The Waiter'], // a whole alias, its article aside
+    ['the-waiter', 'The Waiter'],
+    ['admiral', 'Admiral'],
+    ['mr-weston', 'Mr. John Weston'],
+    ['frank', 'Mr. Frank Churchill'],
+    ['samuel', 'Samuel S. Smith'], // an initial, not a possessive
+  ])('reads %j as the one member known as %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
+  });
+
+  it('takes a middle initial for no possessive', () => {
+    const cast = [
+      person('samuel-s-smith', 'Samuel S. Smith'),
+      person('samuel-jones', 'Samuel Jones'),
+    ];
+    expect(speakerOf('samuel', cast)).toEqual(['samuel', 1]);
+  });
+
+  /* A form that cannot name its member by part still makes that part doubtful. */
+  it.each([
+    ['weston', person('mr-weston', 'Mr. Weston', 'Weston'), person('mrs-weston', 'Mrs. Weston')],
+    ['collins', person('mr-collins', 'Mr. Collins', 'Collins'), person('quill', 'Mr Collins Father')],
+    ['lady', person('quill', 'The Lady'), person('lady-otway', 'Lady Otway')],
+  ])('leaves %j, which two members have, though only one may match it', (who, a, b) => {
+    expect(speakerOf(who, [a, b])).toEqual([who, 1]);
+  });
+
+  /* A member a form cannot name still has its words: leaving them out would hand the
+     name to whoever is left. */
+  it.each([
+    ['anne', person('anne-of-cleves', 'Anne of Cleves'), person('anne-boleyn', 'Anne Boleyn')],
+    ['james', person('james-fingers-malone', "James 'Fingers' Malone"), person('james-carter', 'James Carter')],
+    ['tom', person('quill', "Tom (Harriet's brother)"), person('tom-jones', 'Tom Jones')],
+    ['vicar', person('vicar-of-st-peter-s', "Vicar of St Peter's"), person('the-vicar', 'The Vicar')],
+    [
+      'solicitor',
+      person('brenda-s-solicitor', "Brenda's Solicitor"),
+      person('the-soliciter', 'The Soliciter', 'The Solicitor'),
+    ],
+    ['sam', person('sam-brace', 'Sam Brace'), person('sam-brace-s-wife', "Sam Brace's Wife")],
+  ])('leaves %j, which two members have, one of them in a description', (who, a, b) => {
+    expect(speakerOf(who, [a, b])).toEqual([who, 1]);
+  });
+
+  it('counts the words of an id that no name or alias spells', () => {
+    const cast = [person('tom-gorse', 'Tom'), person('ann-gorse', 'Ann Gorse')];
+    expect(speakerOf('gorse', cast)).toEqual(['gorse', 1]);
+  });
+
+  it('does not reach the narrator through its id', () => {
+    expect(speakerOf('the-narrator')).toEqual(['the-narrator', 1]);
+  });
+
+  it('resolves split.who too', () => {
+    const u: Entry[] = [
+      [1, 'Word0', 'harriet', { split: { start: 'said', who: 'gorse' } }],
+      ...short.reply.slice(1),
+    ];
+    const result = rebuildWith(CAST, u);
+    expect(result.sentences.slice(0, 2).map((s) => s.characterId)).toEqual([
+      'harriet-smith',
+      'old-man-gorse',
+    ]);
+    expect(result.unknownSpeakers).toBe(0);
+  });
+
+  it('compares tag evidence with the resolved id', () => {
+    const who = (i: number) => (i % 2 ? 'claypole' : 'harriet');
+    const units = short.units.map((unit, i) => ({
+      ...unit,
+      evidence: i % 2 ? 'harriet-smith' : 'noah-claypole',
+    }));
+    const u = short.reply.map(([n, w], i): Entry => [n, w, who(i)]);
+    const result = rehydrateUnitsStage2(short.body, 7, units, stage2UnitsSchema.parse({ u }), CAST);
+    expect(rejected(result).reason).toBe('shifted');
+  });
+});
+
+describe('classifyEchoes of a line that opens with punctuation (#6490)', () => {
+  it.each([
+    ['“Leave it,”', '“'],
+    ['«Reste ici.»', '«'],
+    ['¿Vienes mañana?', '¿'],
+    ['—Ya voy.', '—'],
+    ['... and then nothing.', '...'],
+  ])('counts the unit %s as own for the echo %s', (unit, echo) => {
+    expect(classes([unit, 'He left.'], [echo, 'He'])).toEqual(['own', 'own']);
+  });
+
+  const quoted = (count: number) => Array.from({ length: count }, (_, i) => `“Word${i}.”`);
+  const marked = (lines: string[]) => lines.map((line) => (line.startsWith('“') ? '“' : line.split(' ')[0]));
+  const kinds = (lines: string[]) => classes(lines, marked(lines));
+
+  it('counts a run of three such echoes neither way and a longer one as strays', () => {
+    const narration = Array.from({ length: 12 }, (_, i) => `Line${i} was read.`);
+    expect(kinds([...quoted(3), ...narration]).slice(0, 3)).toEqual(Array(3).fill('silent'));
+    expect(kinds([...quoted(4), ...narration]).slice(0, 4)).toEqual(Array(4).fill('stray'));
+  });
+
+  it('counts them as strays when short runs make up more than a fifth of the lines', () => {
+    const block = (i: number) => [`“Go${i}.”`, `“No${i}.”`, `Line${i} was read.`];
+    const lines = Array.from({ length: 6 }, (_, i) => block(i)).flat();
+    expect(kinds(lines).filter((k) => k === 'stray')).toHaveLength(12);
+  });
+
+  /* Two quoted lines, then a narrated one, `blocks` times, padded with narration to `total`. */
+  const pairs = (blocks: number, total: number) => {
+    const lines = Array.from({ length: blocks }, (_, i) => [
+      `“Go${i}.”`,
+      `“No${i}.”`,
+      `Line${i} was read.`,
+    ]).flat();
+    while (lines.length < total) lines.push(`Pad${lines.length} was read.`);
+    return kinds(lines).filter((k) => k === 'silent').length;
+  };
+
+  it('allows a fifth of the lines and no more', () => {
+    expect(pairs(4, 40)).toBe(8);
+    expect(pairs(5, 40)).toBe(0);
+  });
+
+  it('allows three in a call too short for its fifth to be three', () => {
+    const lines = ['“Go.”', '“No.”', 'He left.', '“Now.”', 'She sat.', 'It rained.'];
+    expect(kinds(lines).filter((k) => k === 'silent')).toHaveLength(2);
+    expect(kinds(['“A.”', '“B.”', '“C.”', 'He left.']).slice(0, 3)).toEqual(Array(3).fill('silent'));
+    expect(kinds(['“A.”', '“B.”', 'He left.', '“C.”', '“D.”']).filter((k) => k === 'stray')).toHaveLength(4);
+  });
+
+  it('rejects a long run of dialogue moved by one line that echoes only quote marks', () => {
+    const lines = [...Array.from({ length: 24 }, (_, i) => `Line${i} was read.`), ...quoted(24)];
+    const { body: long, units: many } = lineUnits(lines);
+    const echoes = marked(lines);
+    const u = many.map((_, i): Entry => [i + 1, echoes[i], i < 24 ? 'narrator' : i % 2 ? 'b' : 'a']);
+    expect(rejected(rebuild(long, many, u)).reason).toBe('echo-mismatch');
+  });
+
+  it('stays a stray when the line does not open with it', () => {
+    expect(classes(['He left.', '“Go.”'], ['“', 'Go'])).toEqual(['stray', 'own']);
+    expect(classes(['“Go.”', 'He left.'], ['—', 'He'])).toEqual(['stray', 'own']);
+  });
+
+  /* Every second line is speech, so no quote echo has a neighbour that opens alike. */
+  const { body, units } = lineUnits(
+    Array.from({ length: 20 }, (_, i) => (i % 2 ? `Word${i} was said.` : `“Word${i}.”`)),
+  );
+  const marks: Entry[] = units.map((_, i): Entry => [i + 1, i % 2 ? `Word${i}` : '“', 'a']);
+
+  it('accepts a reply that echoes the quote mark, leaving a silent echo out of the counts', () => {
+    expect(accepted(rebuild(body, units, marks)).echo).toEqual({
+      own: 20,
+      neighbour: 0,
+      stray: 0,
+    });
+  });
+
+  it('still rejects the same reply moved by one line', () => {
+    const u = marks.map((entry, i): Entry => [entry[0], (marks[i + 1] ?? entry)[1], 'a']);
+    expect(rejected(rebuild(body, units, u)).reason).toBe('echo-mismatch');
   });
 });
 

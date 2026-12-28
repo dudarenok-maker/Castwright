@@ -39,6 +39,10 @@ from pathlib import Path
 
 SIDECAR_ROOT = Path(__file__).resolve().parents[2]  # server/tts-sidecar
 
+# This script does not import main.py, so it sets this itself, as main.py does:
+# without it torch 2.14 on Linux needs a C compiler to generate (#6319).
+os.environ.setdefault("TORCH_DISABLE_NATIVE_JIT", "1")
+
 
 def _qwen_weights_present() -> bool:
     """Mirror of conftest._qwen_weights_present — inlined so the script needs

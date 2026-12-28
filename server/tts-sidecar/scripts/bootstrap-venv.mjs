@@ -5,6 +5,10 @@
 //
 // Cross-platform Node ESM (Windows + macOS + Linux).
 //
+// With `--check` in place of the python command it only asks whether a fresh
+// install would pass the NVIDIA driver check, changes nothing and exits 0 or 1
+// (#6319). Rebuild runs that before it removes the runtime.
+//
 // What it does (Phase 1 — detect-and-reinstall, NO in-place rebuild):
 //   1. Resolve the venv directory (SIDECAR_VENV_DIR env or the canonical
 //      <repoRoot>/server/tts-sidecar/.venv).
@@ -45,6 +49,7 @@ import {
   ortSwapComplete,
   ORT_LOAD_CHECK,
 } from './install-ort.mjs';
+import { assertNvidiaDriver } from './nvidia-driver.mjs';
 import { coquiPipInstallSteps } from './install-coqui.mjs';
 import { writeSanitizedConstraintsFile } from './pip-constraints.mjs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
@@ -140,8 +145,8 @@ function indexPreinstallArgs(torch, profile) {
 }
 
 /** Turn a failed ROCm attempt into a working CPU install. The ROCm torch goes
- *  first: `2.11.0+rocm7.2` satisfies `torch==2.11.0`, so it would otherwise stay
- *  (16 GB) under a `cpu` stamp. */
+ *  first, with its triton-rocm: nothing in the CPU overlay would remove that,
+ *  and the ROCm files (16 GB) must not stay under a `cpu` stamp. */
 function installCpuFallback(runPip, platform) {
   if (!runPip(['uninstall', '-y', 'torch', 'torchaudio', 'triton-rocm'])) return false;
   const torch = planTorchPreinstall('cpu', platform);
@@ -249,13 +254,20 @@ export function installForProfile(
     return 'cpu';
   }
 
-  // Some profiles need torch pre-installed from a dedicated index BEFORE the
-  // overlay (nvidia: cu128, because PyPI's default torch is CPU-only on Windows;
-  // cpu on linux: the cpu index, because PyPI's default there is the CUDA build).
-  // Isolated `--index-url` for torch/torchaudio only — the overlay's pinned
-  // `torch==X` is then already satisfied by the index build. A failure here is
-  // fatal: better to fail loudly than install the wrong build from PyPI.
+  // Some profiles need torch pre-installed BEFORE the overlay, from a dedicated
+  // index (nvidia: cu132 with the CUDA libraries, because PyPI's default torch is
+  // CPU-only on Windows; cpu on linux: the cpu index, because PyPI's default there
+  // is the CUDA build). The overlay's pins are then already satisfied. A failure
+  // here is fatal: better to fail loudly than install the wrong build from PyPI,
+  // or a torch that cannot load beside the libraries it got.
   const torch = planTorchPreinstall(profile, platform);
+  if (torch.action === 'install') {
+    log(`pre-installing torch and its libraries for the ${profile} overlay`);
+    // No --no-cache-dir: a second try must not download everything again.
+    if (!runPip(['install', ...torch.wheels])) {
+      throw new Error(`torch pre-install failed for the ${profile} overlay`);
+    }
+  }
   if (torch.action === 'install-index') {
     const args = indexPreinstallArgs(torch, profile);
     if (args) {
@@ -335,6 +347,20 @@ function fail(message) {
   process.exit(1);
 }
 
+const CPU_HINT =
+  'If there is no such driver for your card, choose CPU only under GPU accelerator, or set the ' +
+  'environment variable ACCELERATOR to cpu, and try again. Everything then runs on the CPU.';
+
+/** Stop on an NVIDIA driver too old for CUDA 13 (#6319). `freshSetup` adds the way
+ *  out through the CPU, which an update cannot take: it would ask for a reinstall. */
+function checkDriver(probe, freshSetup) {
+  try {
+    assertNvidiaDriver({ probe, log });
+  } catch (err) {
+    fail(freshSetup ? `${err.message} ${CPU_HINT}` : err.message);
+  }
+}
+
 /** Run the venv's python for the Coqui update: `capture` returns stdout, else the
     output goes to the console. Injectable for tests. */
 function defaultRunPython(venvPy, args, { capture = false } = {}) {
@@ -367,14 +393,16 @@ function updateCoquiPackages(venvPy, runPython = defaultRunPython) {
   }
 }
 
-/** `runPip` and `ortLoads` (see installForProfile) and `runPython` (the Coqui
-    update) are injectable for tests. */
-export function main({ runPip, runPython, ortLoads } = {}) {
+/** `runPip` and `ortLoads` (see installForProfile), `runPython` (the Coqui
+    update) and `driverProbe` (see nvidia-driver.mjs) are injectable for tests. */
+export function main({ runPip, runPython, ortLoads, driverProbe } = {}) {
   const venvDir =
     process.env.SIDECAR_VENV_DIR || join(REPO_ROOT, 'server', 'tts-sidecar', '.venv');
   const platform = process.platform;
   const venvExists = venvAlreadyBootstrapped(venvDir, platform);
-  const stamp = readStamp(venvDir);
+  // `--check` asks about the runtime a Rebuild would build: no stamp.
+  const checkOnly = process.argv[2] === '--check';
+  const stamp = checkOnly ? null : readStamp(venvDir);
   // Effective profile: ACCELERATOR override → the existing venv's stamped profile
   // (carry-forward, so an existing install is never force-migrated) → detection.
   const profile = resolveInstallProfile({
@@ -382,6 +410,10 @@ export function main({ runPip, runPython, ortLoads } = {}) {
     stampProfile: stamp?.profile ?? null,
     platform,
   });
+  if (checkOnly) {
+    if (profile === 'nvidia') checkDriver(driverProbe, true);
+    return;
+  }
   const required = resolveRequired(SIDECAR_DIR, profile);
   const { action } = classifyVenvState({ venvExists, stamp, required });
 
@@ -400,6 +432,10 @@ export function main({ runPip, runPython, ortLoads } = {}) {
     );
     process.exit(1);
   }
+
+  // Before anything is created or changed: an unfinished runtime folder would
+  // block the next attempt, and a deleted ORT marker would outlive the refusal.
+  if (profile === 'nvidia') checkDriver(driverProbe, action === 'fresh-bootstrap');
 
   if (action === 'pip-in-place') {
     const venvPy = venvPythonPath(venvDir, platform);

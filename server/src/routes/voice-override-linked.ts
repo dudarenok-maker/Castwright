@@ -540,13 +540,20 @@ async function applyToBookLocked(
       delete next.overrideTtsVoices;
     } else {
       /* Spread the existing slot (voices.ts:781's shape) so a re-baseline
-         doesn't drop libraryUuid/provenance for a designed/imported voice —
-         only `name` (and, for qwen, the resolver's storage key derived from
-         it) is what this write is meant to change. */
-      next.overrideTtsVoices = {
-        ...(c.overrideTtsVoices ?? {}),
-        [override.engine]: { ...(c.overrideTtsVoices?.[override.engine] ?? {}), name: override.name },
-      };
+         keeps what it does not change. #6429 -- except a library entry under a
+         name that is not its own: the render would still play the entry. A clone
+         is left to its own guard above. */
+      const slot = { ...(c.overrideTtsVoices?.[override.engine] ?? {}), name: override.name };
+      if (
+        slot.libraryUuid &&
+        slot.provenance !== 'cloned' &&
+        isCloneEngine(override.engine) &&
+        override.name !== cloneStorageKey(override.engine, slot.libraryUuid)
+      ) {
+        delete slot.libraryUuid;
+        delete slot.provenance;
+      }
+      next.overrideTtsVoices = { ...(c.overrideTtsVoices ?? {}), [override.engine]: slot };
       next.ttsEngine = override.engine;
     }
     delete next.overrideTtsVoice; // fold away the legacy singular field

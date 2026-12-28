@@ -3,11 +3,13 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { planTorchPreinstall, torchPreinstallPipArgs } from '../../tts-sidecar/scripts/install-torch.mjs';
 
 describe('planTorchPreinstall', () => {
-  it('nvidia → install-index from the cu128 index (PyPI default torch is CPU-only on Windows)', () => {
-    expect(planTorchPreinstall('nvidia', 'win32')).toEqual({
-      action: 'install-index',
-      url: 'https://download.pytorch.org/whl/cu128',
-    });
+  // `install`, not a new action: v1.17 and v1.18 updaters hand the list to pip.
+  it('nvidia → one install of eight specs from the cu132 index', () => {
+    const p = planTorchPreinstall('nvidia', 'win32');
+    expect(p.action).toBe('install');
+    expect(p.wheels).toHaveLength(10);
+    expect(p.wheels.slice(0, 2)).toEqual(['torch==2.14.1+cu132', 'torchaudio==2.11.1+cu132']);
+    expect(p.wheels.slice(-2)).toEqual(['--index-url', 'https://download.pytorch.org/whl/cu132']);
   });
 
   it('cpu on linux → install-index from the cpu index; win32 and apple → skip', () => {
@@ -69,5 +71,15 @@ describe('torchPreinstallPipArgs (the standalone CLI)', () => {
     expect(
       torchPreinstallPipArgs({ action: 'install-index', url: 'u', specs: ['torch==2'] }, ['torch==1']),
     ).toEqual(['install', '--no-cache-dir', 'torch==2', '--index-url', 'u']);
+  });
+});
+
+describe('planTorchPreinstall and the NVIDIA driver (#6319)', () => {
+  it('nvidia asks the injected probe first and refuses a driver below 580', () => {
+    const probe = vi.fn(() => '572.16\r\n');
+    expect(() => planTorchPreinstall('nvidia', 'linux', { probe })).toThrow(
+      'Your NVIDIA driver is version 572.16. This release needs version 580 or newer.',
+    );
+    expect(probe).toHaveBeenCalledTimes(1);
   });
 });

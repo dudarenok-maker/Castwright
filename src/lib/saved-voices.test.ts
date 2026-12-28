@@ -24,6 +24,21 @@ describe('withSavedVoices (#6259)', () => {
     expect(withSavedVoices(before, before, [{ id: 'a' }])).toEqual([row('a')]);
   });
 
+  it('drops a voice id the answer says is gone, and keeps one the answer does not mention', () => {
+    const before = [row('a'), row('b')];
+    const next = withSavedVoices(before, before, [{ id: 'a', ...design, voiceId: null }, { id: 'b', ...design }]);
+    expect(next[0].voiceId).toBeUndefined();
+    expect(next[1].voiceId).toBe('v_shared');
+    /* The id is the only change the answer brings. */
+    const same = [row('a', design)];
+    expect(withSavedVoices(same, same, [{ id: 'a', ...design, voiceId: null }])[0].voiceId).toBeUndefined();
+  });
+
+  it('keeps a voice id changed while the request ran', () => {
+    const now = [row('a', { voiceId: 'picked' })];
+    expect(withSavedVoices(now, [row('a')], [{ id: 'a', ...design, voiceId: null }])).toBe(now);
+  });
+
   it.each([
     ['voice', { overrideTtsVoices: { kokoro: { name: 'bf_emma' } } }],
     ['link', { matchedFrom: { bookId: 'b0', characterId: 'x' } }],

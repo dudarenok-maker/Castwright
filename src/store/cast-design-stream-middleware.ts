@@ -119,11 +119,16 @@ export function createCastDesignMiddleware(): Middleware {
         dispatch(castDesignActions.tick({ bookId, currentName: name, lastTickAt: Date.now() })),
       onHeartbeat: () =>
         dispatch(castDesignActions.heartbeat({ bookId, lastTickAt: Date.now() })),
-      onCharacterDesigned: ({ characterId, voiceId }) => {
+      onCharacterDesigned: ({ characterId, voiceId, castVoices }) => {
         /* Mirror the persisted override into the cast slice so the row flips
-           "Needs voice" → "Designed" live. */
+           "Needs voice" → "Designed" live. #6429 — and take the rows the design moved. */
         if (holdsBook(bookId)) {
-          dispatch(castActions.setQwenOverrideName({ characterId, voiceId }));
+          (dispatch as AppDispatch)(
+            takeCastVoices(before, castVoices, () =>
+              dispatch(castActions.setQwenOverrideName({ characterId, voiceId })),
+            ),
+          );
+          before = castRows();
         }
         dispatch(castDesignActions.charDone({ bookId, lastTickAt: Date.now() }));
       },
@@ -237,6 +242,7 @@ export function createCastDesignMiddleware(): Middleware {
     const buildSingleCallbacks = (
       bookId: string,
       controller: AbortController,
+      before = castRows(),
     ): CastDesignCallbacks => ({
       signal: controller.signal,
       /* Reload re-attach: open the single snapshot from the server replay. */
@@ -260,15 +266,19 @@ export function createCastDesignMiddleware(): Middleware {
         ),
       onHeartbeat: () =>
         dispatch(castDesignActions.heartbeat({ bookId, lastTickAt: Date.now() })),
-      onCharacterDesigned: ({ characterId: cid, voiceId, voiceUuid, separated }) => {
+      onCharacterDesigned: ({ characterId: cid, voiceId, voiceUuid, separated, castVoices }) => {
         /* Mirror the persisted override into the cast slice so the row flips
            "Needs voice" → "Designed" live. (The `designed` event may carry an
            extra `url` now — ignored; we don't auto-play on first design in v1.) */
         if (holdsBook(bookId)) {
-          dispatch(castActions.setQwenOverrideName({ characterId: cid, voiceId }));
-          /* srv-43: mirror the voiceUuid so "Play 12s" right after a first design
-             resolves the uuid-keyed cache entry without waiting for a cast refetch. */
-          if (voiceUuid) mirrorVoiceUuid(cid, voiceUuid, separated);
+          (dispatch as AppDispatch)(
+            takeCastVoices(before, castVoices, () => {
+              dispatch(castActions.setQwenOverrideName({ characterId: cid, voiceId }));
+              /* srv-43: mirror the voiceUuid so "Play 12s" right after a first design
+                 resolves the uuid-keyed cache entry without waiting for a cast refetch. */
+              if (voiceUuid) mirrorVoiceUuid(cid, voiceUuid, separated);
+            }),
+          );
         }
         dispatch(
           notificationsActions.pushToast({

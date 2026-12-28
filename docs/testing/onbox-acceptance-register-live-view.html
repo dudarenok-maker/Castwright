@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="283" data-publish-id="a604a081044a"></div>
+  <div hidden data-published-as="286" data-publish-id="d64e5d7b9c97"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,9 +201,9 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">58</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">63</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
-    <div class="stat"><div class="n blk">11</div><div class="l">Blocked</div></div>
+    <div class="stat"><div class="n blk">14</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
     <div class="stat"><div class="n">6</div><div class="l">Still owed in A1 (of 60)</div></div>
     <div class="stat"><div class="n">06-01</div><div class="l">Oldest debt</div></div>
@@ -214,8 +214,8 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->35<!-- END GENERATED:glance:A --></td></tr>
-      <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->7<!-- END GENERATED:glance:B --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->39<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->8<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
       <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->14<!-- END GENERATED:glance:E --></td></tr>
@@ -230,7 +230,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">35 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">39 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -851,12 +851,67 @@
         <ul>
           <li><strong>From v1.18.0 with Coqui installed.</strong> The update finishes, the log has no import error, and <code>pip list</code> shows <code>qwen-tts-hf</code> but not <code>qwen-tts</code> after the first start.</li>
           <li><strong>Both engines in that install, in one session.</strong> A chapter on Qwen with voices designed on v1.18, a line on Coqui, then a new Qwen voice. Restart and do Coqui first, then Qwen.</li>
-          <li><strong>The same update from v1.16.0.</strong> Its updater runs pip while the voice engine is running, which can fail on Windows whatever this change does (<a href="https://github.com/dudarenok-maker/Castwright/issues/5770">#5770</a>, fixed in v1.17). If it fails that way, the old release must stay current, and the update must work with the voice engine stopped. Record what the failed attempt left behind (<code>pip list</code>) and whether Qwen still loads on v1.16 at that point.</li>
+          <li><strong>The same update from v1.16.0.</strong> On an NVIDIA machine (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>) it stops at pip, <code>pip list</code> is unchanged except for our <code>onnxruntime</code> marker, v1.16 stays current and Qwen still loads there; then the update through v1.18.0 works. On other machines: its updater runs pip while the voice engine is running, which can fail on Windows whatever this change does (<a href="https://github.com/dudarenok-maker/Castwright/issues/5770">#5770</a>, fixed in v1.17). If it fails that way, the old release must stay current, and the update must work with the voice engine stopped. Record what the failed attempt left behind (<code>pip list</code>) and whether Qwen still loads on v1.16 at that point.</li>
           <li><strong>Held back after pip has run.</strong> Hold the update back, look at what v1.18 shows, then update again. Qwen and Coqui both work.</li>
         </ul>
         <p><strong>Proven so far:</strong> The trial ran the old updater&#39;s pip command on a copy of a v1.18 runtime, and Qwen loaded (plan 315, &quot;Trial&quot;). The update itself has not been tried from any old release.</p>
         <p><strong>Setup:</strong> Build a release-candidate zip from <code>main</code> and stage it into a real installed release. Keep the pip output, and <code>pip list</code> before and after the first start, in this row. During these runs, count the <code>meta tensor</code> and <code>recovered on in-process retry</code> lines in the log.</p>
         <p><strong>Criteria:</strong> Plan 315, &quot;Manual acceptance&quot; 1 to 4; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A150</span><span class="iname">Updating an installed release to CUDA 13 works, and a stopped update is repaired</span><span class="risk">the GPU box, real installed v1.18.0 and v1.16.0 releases, network</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>Users update with their old release's updater, so nothing can be fixed for them afterwards. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>The update from v1.16.0.</strong> It stops at pip and v1.16.0 keeps running. Then update it through v1.18.0.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> On 2026-12-28 the real updater took a v1.18.0 install to 1.19.0 with every engine on the card, using 7.12 GB of extra disk at most, and it finished after an update stopped three times in a row, and after one killed in the middle of installing (<code>docs/testing/onbox-2026-12-28/6319-cuda13.md</code>).</p>
+        <p><strong>Setup:</strong> The GPU box with throwaway runtimes and workspaces, never the real ones.</p>
+        <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", step 7; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A151</span><span class="iname">Whisper gets its graphics card library after a rebuild, a fresh install and a failed download</span><span class="risk">the GPU box, a throwaway voice engine runtime, network</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>Whisper on the graphics card needs one CUDA 12 library that a new runtime does not have. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>A blocked download.</strong> The notice offers <strong>Try again</strong>, a chapter with the speech check on completes, and Whisper is on the CPU.</li>
+          <li><strong>A fresh install.</strong> Choose the graphics card in the wizard's Speech check, and transcribe at least one chapter on the GPU with any CUDA toolkit hidden from <code>PATH</code>.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> On 2026-12-28, after a rebuild with no CUDA toolkit in reach, the library installed without a click and Whisper moved from the CPU to the card in the same voice engine process (<code>docs/testing/onbox-2026-12-28/6319-cuda13.md</code>).</p>
+        <p><strong>Setup:</strong> The GPU box with throwaway runtimes and workspaces, never the real ones.</p>
+        <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", steps 3 and 4; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A152</span><span class="iname">Kokoro, Qwen and Coqui sound right on CUDA 13 on both cards</span><span class="risk">the 2-card boot (RTX 4070 and RTX 5070 Ti)</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>The trial ran on one RTX 4070 only. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>The second card.</strong> The same Kokoro and Qwen lines on the RTX 5070 Ti.</li>
+          <li><strong>Golden audio.</strong> <code>npm run test:golden-audio</code> for Kokoro, Qwen and Coqui on the finished branch.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Golden-audio tests passed on a copy of an updated runtime in the trial, before the branch was finished.</p>
+        <p><strong>Setup:</strong> The GPU box with throwaway runtimes and workspaces, never the real ones.</p>
+        <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", steps 5 and 9; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A154</span><span class="iname">CPU installs and the manual commands work on the new versions</span><span class="risk">the GPU box</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>CI builds the runtime but renders nothing with it. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>A CPU install.</strong> With <code>ACCELERATOR=cpu</code>, a fresh install renders with Kokoro, and with Coqui after its opt-in install.</li>
+          <li><strong>The manual commands.</strong> Run the commands from <code>INSTALL.md</code> in an empty folder.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> On 2026-12-28 the NVIDIA container ran Kokoro, Qwen and Whisper on the card, and the manual Linux run with ACCELERATOR=nvidia was green (<code>docs/testing/onbox-2026-12-28/6319-cuda13.md</code>).</p>
+        <p><strong>Setup:</strong> The GPU box with throwaway runtimes and workspaces, never the real ones.</p>
+        <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", steps 8 and 10; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
       </div>
     </details>
 
@@ -865,7 +920,7 @@
   <!-- B -->
   <section class="group" id="gb">
     <header>
-      <h3 class="gtitle"><span class="gtag">B</span> Local Ollama analyzer only <span class="gcount">7 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">B</span> Local Ollama analyzer only <span class="gcount">8 rows</span></h3>
       <p class="setup">
         A real Ollama daemon and a long (about 110,000 characters) chapter. No TTS engine resident. B1 has a
         <strong>CPU-only sub-case</strong>, the only check here that wants the analyzer off the GPU.
@@ -977,11 +1032,24 @@
         <li><code>compact</code> on the same chapters. Record wall clock per chapter, the count of <code>fallback</code> lines, and the narrator share against a run with the knob at <code>full</code>. Run the walkthrough&#39;s steps 2 to 4.</li>
         <li>Endpoint leg: <code>shadow</code> then <code>compact</code> on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.</li>
         <li>Read the speech units that differ between units and fullA, up to 50, picked by script, the two answers in random order (reported to the owner, not a bar).</li>
-        <li>Gate legs, each after clearing the handoff directory (the first three passed in run 1; the gate code has changed since, so run all five; the fourth and fifth, for the wrapped-lines gate, are new and have not been run): with the knob at <code>compact</code>, a Russian chapter logs <code>skipped: language=ru engine=local</code> once and writes no <code>stagec2-ch*</code> file; with <code>prompt.sentenceAttribution</code> forked, the fork skip line appears once and no <code>stagec2-ch*</code> file is written; with <code>analyzer.structure.enabled</code> off, <code>skipped: analyzer.structure.enabled is off</code> appears once and no <code>stagec2-ch*</code> file is written; with the knob at <code>compact</code>, one prose chapter of an English PDF logs <code>skipped: line breaks inside paragraphs ch=&lt;id&gt; (source)</code> once and writes no <code>stagec2-ch*</code> file; with the knob at <code>compact</code>, one prose chapter of an English hard-wrapped <code>.txt</code> with blank lines between its paragraphs logs <code>joined wrapped lines ch=&lt;id&gt;</code> once, writes a <code>stagec2-ch*</code> file, and the sentences shown for it are whole: none is cut at a line end of the file, and none has a stray hyphen.</li>
+        <li>Gate legs, each after clearing the handoff directory (the first three passed in run 1; the gate code has changed since, so run all five; the fourth and fifth, for the wrapped-lines gate, are new and have not been run): with the knob at <code>compact</code>, a Russian chapter logs <code>skipped: language=ru engine=local</code> once and writes no <code>stagec2-ch*</code> file; with <code>prompt.sentenceAttribution</code> forked, the fork skip line appears once and no <code>stagec2-ch*</code> file is written; with <code>analyzer.structure.enabled</code> off, <code>skipped: analyzer.structure.enabled is off</code> appears once and no <code>stagec2-ch*</code> file is written; with the knob at <code>compact</code>, one prose chapter of an English PDF logs <code>joined wrapped lines ch=&lt;id&gt;</code> once, writes a <code>stagec2-ch*</code> file, and the sentences shown for it are whole; with the knob at <code>compact</code>, one prose chapter of an English hard-wrapped <code>.txt</code> with blank lines between its paragraphs logs <code>joined wrapped lines ch=&lt;id&gt;</code> once, writes a <code>stagec2-ch*</code> file, and the sentences shown for it are whole: none is cut at a line end of the file, and none has a stray hyphen.</li>
         <li>Pass (the go bars, as defined in the plan&#39;s "Rollout"; the script&#39;s verdict is not <code>insufficient</code>): reject rate ≤ 5%; pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA + 0.5 points; zero <code>shift</code> runs in accepted replies (every run, not only the longest); no lost speaker (bar 5, each case read by a person); no stored sentence carries a <code>[tag]</code>; pooled output-token ratio ≤ 0.40 with reasoning off, fallbacks and rejects included. Wall clock and with-reasoning figures are reported, not bars.</li>
         </ul>
         <p>Setup: The eGPU box, local analyzer at its usual context size (model recorded), structure engine on, <code>allowCloudFallback</code> off, two English books the operator owns. Reasoning off. Every measured run on a copy of the book.</p>
         <p class="src">a real local model on the eGPU box, no TTS sidecar &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/2366">#2366</a>, plan 298 &#183; run sheet <code>docs/testing/2366-stage2-units-onbox-acceptance.md</code> (section 4); every figure from <code>npx tsx server/scripts/stage2-units-aggregate.ts</code></p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">B114</span><span class="iname">Script review keeps a speaker the engine kept against the structure</span><span class="risk">a real local Ollama review model; a scratch copy of an analysed book; no TTS</span><span class="chev">&#8250;</span></summary>
+      <div class="body">
+        <p>The analysis now keeps a cast member the model named when a tag, a pronoun or turn-taking points to somebody else, and script review gets <code>[structure: speech, structure names &lt;Name&gt;]</code> with an instruction to keep the current speaker unless the text clearly shows otherwise. Unit tests pin the hint; how a real review model acts on that wording is not measured.</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+        <li>Analyse an English book, then run script review on a chapter short enough to be reviewed in one call. In <code>server/handoff/inbox/&lt;manuscript&gt;-stagereview-ch&lt;N&gt;.md</code>, count the lines that hold <code>structure names</code> (<code>grep -c "structure names"</code> on that file). A chapter reviewed in several parts leaves only the last part in that file, so there the count covers that part only. Find each counted line among the reassigns the review proposes, and read each proposal against the text: how many of them are right. Record the review model, the build, the number of counted lines, the number reassigned and the number right.</li>
+        <li>The hint is on a line where the current speaker is a cast member and the structure names somebody else from a speech tag, an action-beat tag, a pronoun tag or turn-taking, provided that the named person has a clear speech tag somewhere in the chapter. The count takes all of these together; the app does not show which kind a line is.</li>
+        </ul>
+        <p>Setup: a local Ollama analyzer (model recorded) with the structure engine on, <code>allowCloudFallback</code> off, no TTS. Work on a scratch copy of the workspace; never write to the owner&#39;s library.</p>
+        <p class="src">a real local Ollama review model, no TTS sidecar &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/6492">#6492</a> &#183; PR <a href="https://github.com/dudarenok-maker/Castwright/pull/6536">#6536</a> &#183; pass: right reassignments outnumber wrong ones, or there are none</p>
       </div>
     </details>
   </section>
@@ -1281,7 +1349,7 @@
 
   <section class="group is-blocked" id="blocked">
     <header>
-      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">11 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">14 rows</span></h3>
     </header>
     <details class="item">
       <summary><span class="num">BLK101</span><span class="iname">AMD GPU support Phase 2</span><span class="risk">Dormant, not broken</span><span class="chev">›</span></summary>
@@ -1369,16 +1437,16 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">BLK110</span><span class="iname">Setup finishes with Kokoro on the CPU on Linux on ARM with an NVIDIA GPU</span><span class="risk">Needs a Linux ARM machine with an NVIDIA GPU</span><span class="chev">›</span></summary>
+      <summary><span class="num">BLK110</span><span class="iname">Kokoro uses the card on Linux on ARM with an NVIDIA GPU</span><span class="risk">Needs a Linux ARM machine with an NVIDIA GPU</span><span class="chev">›</span></summary>
       <div class="body">
-        <p><code>onnxruntime-gpu</code> 1.26 has no <code>aarch64</code> wheel for Python 3.12, so the GPU swap fails there every time. Setup should now finish with Kokoro on the CPU. The reporter of <a href="https://github.com/dudarenok-maker/Castwright/issues/6170">#6170</a> was asked to try v1.19.</p>
+        <p><code>onnxruntime-gpu</code> 1.26 had no <code>aarch64</code> wheel for Python 3.12; the CUDA 13 move pins 1.32, which the design expects to work there with driver 580 or newer. Nobody has tried it. The reporter of <a href="https://github.com/dudarenok-maker/Castwright/issues/6170">#6170</a> was asked to try v1.19. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
         <p><strong>Owed:</strong></p>
         <ul>
-        <li><strong>Setup finishes.</strong> On a Linux ARM machine with an NVIDIA GPU, run setup, or <strong>Rebuild the runtime</strong> on a runtime that stopped at this step. It finishes and Qwen uses the GPU.</li>
-        <li><strong>The app says why.</strong> The banner and the runtime card say Kokoro&#39;s GPU support is not available for ARM processors yet, the Kokoro card has no <strong>Try the GPU again</strong> button, and a Kokoro line renders.</li>
+          <li><strong>Kokoro on the card.</strong> On a Linux ARM machine with an NVIDIA GPU, run setup, or <strong>Rebuild the runtime</strong> on an older runtime. Kokoro reports <code>cuda</code> after a line.</li>
+          <li><strong>The other engines.</strong> Qwen still uses the card, and Whisper says that it runs on the CPU.</li>
         </ul>
         <p><strong>Setup:</strong> Blocked on a Linux ARM machine with an NVIDIA GPU, which this box is not.</p>
-        <p><strong>Criteria:</strong> The bullets above; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6170">#6170</a>.</p>
+        <p><strong>Criteria:</strong> The bullets above; plan 313, "Blocked here"; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6170">#6170</a>.</p>
       </div>
     </details>
     <details class="item">
@@ -1422,6 +1490,45 @@
         <p><strong>Proven so far:</strong> Nothing on macOS.</p>
         <p><strong>Setup:</strong> Blocked: no Mac available.</p>
         <p><strong>Criteria:</strong> The bullets above; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6394">#6394</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">BLK114</span><span class="iname">A driver from the 580 branch runs CUDA 13</span><span class="risk">a machine with an NVIDIA driver 580.x</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>580 is the oldest driver the check accepts, and nothing has run on one. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>Speech on a 580 driver.</strong> Install, then Kokoro and Qwen speak a line on the card.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> The trial ran on driver 621.47.</p>
+        <p><strong>Setup:</strong> Blocked: this box has a newer driver.</p>
+        <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">BLK115</span><span class="iname">A card older than GTX 16 gets Kokoro on the CPU and says so</span><span class="risk">a card older than the GTX 16 series</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>These cards are dropped, and none has been tried. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>The CPU fallback.</strong> Kokoro speaks a line on the CPU, <code>cuda_verified</code> is <code>false</code>, and the app says that Kokoro is on the CPU.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Unit tests only.</p>
+        <p><strong>Setup:</strong> Blocked: no such card.</p>
+        <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">BLK116</span><span class="iname">CUDA 13 changes nothing on a Mac</span><span class="risk">a Mac</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>A Mac stays on PyTorch 2.11.0, and nothing has run on macOS. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>One start and one line.</strong> The updated app starts the voice engine and Kokoro speaks a line.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Nothing on macOS.</p>
+        <p><strong>Setup:</strong> Blocked: no Mac available.</p>
+        <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
       </div>
     </details>
   </section>
