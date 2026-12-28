@@ -28,6 +28,18 @@ describe('DevicePanel', () => {
     expect(screen.getByText(/Metal GPU automatically/)).toBeInTheDocument();
   });
 
+  it('says a Mac without Apple Silicon cannot install the voice engine', () => {
+    h.info = {
+      hardware: { platform: 'darwin', arch: 'x64', appleSilicon: false, label: 'Intel Mac' },
+    };
+    render(<DevicePanel />);
+    expect(
+      screen.getByText(
+        "On a Mac, the voice engine needs Apple Silicon (M1 or newer). It can't be installed on an Intel Mac.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('shows the GPU/CPU note on Windows', () => {
     h.info = {
       hardware: { platform: 'win32', arch: 'x64', appleSilicon: false, label: 'Windows (x64)' },
@@ -59,15 +71,6 @@ describe('DevicePanel', () => {
     expect(screen.getByText('Qwen3-TTS')).toBeInTheDocument();
     // the hedge is replaced by ground truth
     expect(screen.queryByText(/Load a voice to confirm/)).not.toBeInTheDocument();
-  });
-
-  it('tells an Intel Mac owner it is not supported', () => {
-    h.info = {
-      hardware: { platform: 'darwin', arch: 'x64', appleSilicon: false, label: 'Intel Mac' },
-    };
-    render(<DevicePanel />);
-    expect(screen.getByText(/Intel Macs are not supported/)).toBeInTheDocument();
-    expect(screen.queryByText(/but it works/)).not.toBeInTheDocument();
   });
 
   it('falls back to capability copy while the probe is pending', () => {

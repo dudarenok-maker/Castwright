@@ -226,11 +226,26 @@ test('install.js writes the marker as its very last step and nowhere else (#6538
 
 test('reset.js removes the marker first, records that it began, then reinstalls (#6538)', () => {
   const steps = scriptSteps('reset');
-  assertRemoves(steps[0], MARKER_PATH, 'reset.js step 0 must remove the marker');
-  assertWrites(steps[1], STARTED_PATH, 'reset.js step 1 must write the started file');
+  assertRemoves(steps[1], MARKER_PATH, 'reset.js step 1 must remove the marker');
+  assertWrites(steps[2], STARTED_PATH, 'reset.js step 2 must write the started file');
   assert.equal(writesOf(steps, MARKER_PATH).length, 0, 'reset.js must not write the marker');
   assert.equal(steps.at(-1).method, 'script.start');
   assert.deepEqual(steps.at(-1).params, { uri: 'install.js' });
+});
+
+// #6562 — a computer this release cannot run on is refused while its runtime is still there.
+test('reset.js runs the guard first, before every step that removes or writes (#6562)', () => {
+  const steps = scriptSteps('reset');
+  assert.equal(steps[0].method, 'shell.run', 'reset.js step 0 must be the guard');
+  assert.equal(steps[0].when, undefined);
+  assert.deepEqual(steps[0].params, {
+    path: '..',
+    conda: { path: 'env', python: '3.12' },
+    message: 'node pinokio-scripts/lib/reset-guard.js',
+  });
+  assert.ok(existsSync(path.join(LAUNCHER_DIR, 'lib', 'reset-guard.js')));
+  const changing = steps.flatMap((s, i) => (['fs.rm', 'fs.write'].includes(s.method) ? [i] : []));
+  assert.ok(changing.length > 0 && Math.min(...changing) > 0, 'a step changes the app before the guard');
 });
 
 test('install.js and reset.js use exactly the file names pinokio.js reads (#6538)', () => {

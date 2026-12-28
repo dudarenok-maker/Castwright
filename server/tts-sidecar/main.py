@@ -1893,7 +1893,10 @@ class Engine:
 
     name: str
 
-    def synthesize(self, model: str, voice: str, text: str, language: Optional[str] = None) -> SynthResult:
+    def synthesize(
+        self, model: str, voice: str, text: str, language: Optional[str] = None,
+        device: Optional[str] = None,
+    ) -> SynthResult:
         raise NotImplementedError
 
 
@@ -2799,14 +2802,18 @@ class CoquiEngine(Engine):
         self._reclaim_after_drop(torch_module, reason="freed (idle)")
         return True
 
-    def synthesize(self, model: str, voice: str, text: str, language: Optional[str] = None) -> SynthResult:
+    def synthesize(
+        self, model: str, voice: str, text: str, language: Optional[str] = None,
+        device: Optional[str] = None,
+    ) -> SynthResult:
         # Load OUTSIDE the lock: a cold XTTS pull is ~90 s and must not hold
         # off /unload (the Stop button) for its duration. `_ensure_loaded`
         # single-flights it under `_cold_load_lock` (Wave 3c Task 8) and takes
         # `_synth_lock` only to publish (#1918), so calling it here rather than
         # inside the `with self._synth_lock:` blocks below keeps those blocks a
-        # fresh, non-reentrant acquisition.
-        self._ensure_loaded(model)
+        # fresh, non-reentrant acquisition. `device` (#6417) is the admitted
+        # card for a cold load, here and in the re-ensure below.
+        self._ensure_loaded(model, device=device)
         # Claim BEFORE the acquire (#1894). The counter alone is NOT enough and
         # neither is the timestamp — `QwenEngine.design_voice` spells out the
         # same TOCTOU for Qwen: an evict can read a stale `_last_used` and free
@@ -2857,7 +2864,7 @@ class CoquiEngine(Engine):
                 # explicit `/unload` (the user pressing Stop) can win it, and
                 # both forwards below re-read `self._tts` under the lock and
                 # fail LOUD rather than asserting if they lost that race.
-                self._ensure_loaded(model)
+                self._ensure_loaded(model, device=device)
                 return self._synthesize_degen_guarded(model, voice, text, language)
             finally:
                 self._last_used = time.monotonic()
@@ -3694,6 +3701,13 @@ class KokoroEngine(Engine):
         self._kokoro: Any = None
         self._loading: bool = False
         self._load_lock: asyncio.Lock = asyncio.Lock()
+        # #6417 — `_drop_lock` is held only to drop the model, never across a
+        # load or a forward. Re-entrant: `_in_flight` shares it, and
+        # `maybe_free_idle` reads `busy` while holding it, so a synth cannot
+        # claim between that read and the `unload()`.
+        self._drop_lock = threading.RLock()
+        self._in_flight = InFlightCounter(lock=self._drop_lock)
+        self._last_used = 0.0
         # Default weight paths live next to this file under voices/kokoro/.
         # The install-kokoro.ps1 script downloads them there. Env overrides
         # let the user park the ~330 MB of weights on a different drive.
@@ -4065,10 +4079,10 @@ class KokoroEngine(Engine):
             providers = self._resolve_ort_providers() or self._default_ort_providers(resolved_device)
         # #2643: resolve THIS LOAD's real intent before the load runs, for
         # `_engine_actual_card` to publish below. `family` above still reads
-        # "auto" whenever nothing pinned/admitted a concrete device -- which
-        # is every real generation path (KOKORO_DEVICE unset, and neither
-        # `synthesize`, the PRELOAD_KOKORO warm path, nor the admission-off
-        # `/load` branch ever pass `device=`). `_engine_actual_card` compares
+        # "auto" whenever nothing pinned/admitted a concrete device -- with
+        # KOKORO_DEVICE unset, the PRELOAD_KOKORO warm path and every
+        # admission-off `synthesize` and `/load` (with admission on, those two
+        # routes pass the admitted card as `device=`). `_engine_actual_card` compares
         # this published intent against "cuda" literally, so a comparison
         # left at the literal string "auto" can never equal "cuda" and
         # `fell_back` was structurally dead on that path.
@@ -4302,63 +4316,89 @@ class KokoroEngine(Engine):
         }
         log.info("Kokoro model unloaded.")
 
-    def synthesize(self, model: str, voice: str, text: str, language: Optional[str] = None) -> SynthResult:
+    def maybe_free_idle(self, ttl_seconds: float) -> bool:
+        """Free the model when no synth is in flight and none has finished in
+        the last `ttl_seconds`. Returns True if it freed. Driven only by the
+        model-load step of the admission ladder (#6417, `_add_load_steps`)."""
+        if self._kokoro is None or self._in_flight.busy:
+            return False
+        if time.monotonic() - self._last_used < ttl_seconds:
+            return False
+        with self._drop_lock:
+            if self._kokoro is None or self._in_flight.busy:
+                return False
+            if time.monotonic() - self._last_used < ttl_seconds:
+                return False
+            self.unload()
+        _reclaim_host_and_vram()
+        return True
+
+    def synthesize(
+        self, model: str, voice: str, text: str, language: Optional[str] = None,
+        device: Optional[str] = None,
+    ) -> SynthResult:
         # Resident-VRAM exclusion: never let this Kokoro forward overlap a
         # VoiceDesign forward (the three-way 8 GB spill). Held around load+create
         # so a design can't evict Kokoro out from under an in-flight synth.
         with _VD_KOKORO.kokoro_synth():
-            self._ensure_loaded(model)
-            assert self._kokoro is not None
+            # #6417 — claimed around load and forward so `maybe_free_idle`
+            # declines; `_last_used` is stamped before the claim ends.
+            with self._in_flight.claim():
+                try:
+                    self._ensure_loaded(model, device=device)
+                    assert self._kokoro is not None
 
-            # Pre-flight voice validation. Non-English voice IDs (ef_*, ff_*,
-            # etc.) or unknown names fall back to FALLBACK_VOICE. The Node
-            # side reads X-Voice-Substituted-From and surfaces a warning so
-            # the upstream catalog can be fixed.
-            actual_voice = voice
-            substituted_from: Optional[str] = None
-            if self._voices and voice not in self._voices:
-                substituted_from = voice
-                actual_voice = (
-                    self.FALLBACK_VOICE
-                    if self.FALLBACK_VOICE in self._voices
-                    else self._voices[0]
-                )
-                log.warning(
-                    "Voice '%s' not in Kokoro English subset — substituting '%s'. "
-                    "Valid sample: %s",
-                    voice, actual_voice, ", ".join(self._voices[:8]),
-                )
+                    # Pre-flight voice validation. Non-English voice IDs (ef_*, ff_*,
+                    # etc.) or unknown names fall back to FALLBACK_VOICE. The Node
+                    # side reads X-Voice-Substituted-From and surfaces a warning so
+                    # the upstream catalog can be fixed.
+                    actual_voice = voice
+                    substituted_from: Optional[str] = None
+                    if self._voices and voice not in self._voices:
+                        substituted_from = voice
+                        actual_voice = (
+                            self.FALLBACK_VOICE
+                            if self.FALLBACK_VOICE in self._voices
+                            else self._voices[0]
+                        )
+                        log.warning(
+                            "Voice '%s' not in Kokoro English subset — substituting '%s'. "
+                            "Valid sample: %s",
+                            voice, actual_voice, ", ".join(self._voices[:8]),
+                        )
 
-            # kokoro-onnx's create() returns (samples, sample_rate). samples is
-            # a numpy float32 array in [-1, 1]; sample_rate is the model's
-            # native rate (24 kHz for v1). Wrap defensively in case a future
-            # release changes the return shape.
-            gen_start = time.perf_counter()
-            result = self._kokoro.create(
-                text,
-                voice=actual_voice,
-                speed=1.0,
-                lang=self._language,
-            )
-            gen_ms = (time.perf_counter() - gen_start) * 1000.0
-            if isinstance(result, tuple) and len(result) == 2:
-                audio, sample_rate = result
-            else:
-                audio = result
-                sample_rate = self.NATIVE_SAMPLE_RATE
-            audio_ms = _audio_duration_ms(audio, int(sample_rate))
-            log.info(
-                "kokoro synth: voice=%s text_len=%d gen_ms=%.0f audio_ms=%.0f rtf=%.2f",
-                actual_voice, len(text), gen_ms, audio_ms,
-                (gen_ms / audio_ms if audio_ms > 0 else 0.0),
-            )
-            pcm = _float_audio_to_int16_le(audio)
-            self._recheck_cuda_after_line()
-            return SynthResult(
-                pcm=pcm,
-                sample_rate=int(sample_rate),
-                substituted_from=substituted_from,
-            )
+                    # kokoro-onnx's create() returns (samples, sample_rate). samples is
+                    # a numpy float32 array in [-1, 1]; sample_rate is the model's
+                    # native rate (24 kHz for v1). Wrap defensively in case a future
+                    # release changes the return shape.
+                    gen_start = time.perf_counter()
+                    result = self._kokoro.create(
+                        text,
+                        voice=actual_voice,
+                        speed=1.0,
+                        lang=self._language,
+                    )
+                    gen_ms = (time.perf_counter() - gen_start) * 1000.0
+                    if isinstance(result, tuple) and len(result) == 2:
+                        audio, sample_rate = result
+                    else:
+                        audio = result
+                        sample_rate = self.NATIVE_SAMPLE_RATE
+                    audio_ms = _audio_duration_ms(audio, int(sample_rate))
+                    log.info(
+                        "kokoro synth: voice=%s text_len=%d gen_ms=%.0f audio_ms=%.0f rtf=%.2f",
+                        actual_voice, len(text), gen_ms, audio_ms,
+                        (gen_ms / audio_ms if audio_ms > 0 else 0.0),
+                    )
+                    pcm = _float_audio_to_int16_le(audio)
+                    self._recheck_cuda_after_line()
+                    return SynthResult(
+                        pcm=pcm,
+                        sample_rate=int(sample_rate),
+                        substituted_from=substituted_from,
+                    )
+                finally:
+                    self._last_used = time.monotonic()
 
 
 def _float_audio_to_int16_le(audio: Any) -> bytes:
@@ -4613,19 +4653,40 @@ def _engine_env_pin(engine_id: str) -> Optional[str]:
     (`PlacementController._device_key`, built from `probe_capacity()`'s
     `kind`) are "rocm:N" on that box, and a pin left at "cuda:N" can never
     match one -- every pinned engine would report permanent `noCapacity`."""
-    env_var = {
-        "coqui": "COQUI_DEVICE",
-        "kokoro": "KOKORO_DEVICE",
-        "qwen": "QWEN_DEVICE",
-        "asr": "ASR_DEVICE",
-        "spk": "SPK_DEVICE",
-    }.get(engine_id)
+    env_var = _ENGINE_DEVICE_ENV.get(engine_id)
     if env_var is None:
         return None
     fam, idx = _parse_device(_read_device_env(env_var))
     if fam in ("cuda", "rocm") and idx is not None:
         return _report_rocm_device_key(f"{fam}:{idx}")
     return None
+
+
+_ENGINE_DEVICE_ENV = {
+    "coqui": "COQUI_DEVICE",
+    "kokoro": "KOKORO_DEVICE",
+    "qwen": "QWEN_DEVICE",
+    "asr": "ASR_DEVICE",
+    "spk": "SPK_DEVICE",
+}
+
+
+def _engine_env_cpu(engine_id: str) -> bool:
+    """#6417 — True when the engine's env setting is `cpu`. Its routes then skip
+    GPU admission and hand the engine no device, as the ASR and SPK routes do:
+    an admitted card would otherwise win over the operator's setting."""
+    env_var = _ENGINE_DEVICE_ENV.get(engine_id)
+    return env_var is not None and _parse_device(_read_device_env(env_var))[0] == "cpu"
+
+
+def _capacity_retry(req: Request) -> bool:
+    """#6417 — `X-Capacity-Retry: 1`: Node's retry after a `noCapacity`, sent
+    once its levers have nothing more to free. Only this retry may be admitted
+    beside the other resident Qwen tier. NEVER RAISES."""
+    try:
+        return (req.headers.get("X-Capacity-Retry") or "").strip() == "1"
+    except Exception:
+        return False
 
 
 # An X-Device-Hint value is a device KEY ("cuda:1", "cuda-uuid:<36-char
@@ -5161,13 +5222,26 @@ def _device_reserve_mb(total_mb: int, cap: int) -> int:
     return min(round(0.05 * total_mb), cap)
 
 
+def _soft_capacity_mib(total_mib: int) -> Optional[int]:
+    """#6417 — the soft recycle threshold of a card with `total_mib` of VRAM,
+    in MiB, or None when it is disabled. `_vram_recycle_soft_threshold_mb`
+    works in DECIMAL MB (bytes / 1e6), admission in MiB, so convert both ways."""
+    soft_mb = _vram_recycle_soft_threshold_mb(total_mib * 1048576 / 1e6)
+    if not (math.isfinite(soft_mb) and soft_mb > 0):
+        return None
+    return int(soft_mb * 1e6 / 1048576)
+
+
 class ReservationLedger:
     """Per-device VRAM reservations held for the duration of a load/synth
     op. All mutation and reads go through this class's own `threading.Lock`
     — callers never hold it across a model load or synth forward."""
 
-    def __init__(self) -> None:
+    def __init__(self, soft_capacity_mib: Optional[Callable[[int], Optional[int]]] = None) -> None:
         self._lock = threading.Lock()
+        # #6417 — card total (MiB) -> soft capacity (MiB) or None. Applies only
+        # to a `load=True` fit check.
+        self._soft_capacity_mib = soft_capacity_mib
         self._by_device: dict[str, dict[int, tuple[int, str]]] = {}
         self._next_token_id = 1
 
@@ -5189,6 +5263,14 @@ class ReservationLedger:
         with self._lock:
             self._by_device.get(device_key, {}).pop(token_id, None)
 
+    def card_held_by(self, engine: str) -> Optional[str]:
+        """#6417 — a card on which `engine` holds a reservation, or None."""
+        with self._lock:
+            for key, held in self._by_device.items():
+                if any(e == engine for _, e in held.values()):
+                    return key
+            return None
+
     def engines_holding(self, device_key: str) -> set[str]:
         """Engine keys with a live reservation on `device_key`.
 
@@ -5202,18 +5284,29 @@ class ReservationLedger:
         with self._lock:
             return {engine for _, engine in self._by_device.get(device_key, {}).values()}
 
-    def _headroom(self, key: str, free_mb: int, total_mb: int, reserve_cap: int) -> int:
+    def soft_capacity(self, total_mb: int) -> Optional[int]:
+        """The soft capacity in MiB a load aims to stay under, or None."""
+        return None if self._soft_capacity_mib is None else self._soft_capacity_mib(total_mb)
+
+    def _headroom(self, key: str, free_mb: int, total_mb: int, reserve_cap: int, load: bool = False) -> int:
         """Available headroom for `key` given its live free/total and the
         reservations already held on it. The safety cushion subtracted is
         PER-DEVICE — `_device_reserve_mb(total_mb, reserve_cap)`, i.e. 5% of
         this device's own VRAM capped at `reserve_cap` — not a flat number
-        applied to every candidate regardless of size. Caller MUST hold
-        `self._lock`."""
+        applied to every candidate regardless of size. `load` (#6417) is an op
+        that loads a model: on a GPU the cushion then also covers everything
+        above the soft capacity. Caller MUST hold `self._lock`."""
         reserved = sum(mb for mb, _ in self._by_device.get(key, {}).values())
-        return min(free_mb, total_mb - reserved) - _device_reserve_mb(total_mb, reserve_cap)
+        cushion = _device_reserve_mb(total_mb, reserve_cap)
+        if load and key.startswith(("cuda:", "rocm:")):
+            soft = self.soft_capacity(total_mb)
+            if soft is not None:
+                cushion = max(cushion, total_mb - soft)
+        return min(free_mb, total_mb - reserved) - cushion
 
     def try_hold(
-        self, candidates: list[tuple[str, int, int]], peak: int, reserve_cap: int, engine: str
+        self, candidates: list[tuple[str, int, int]], peak: int, reserve_cap: int, engine: str,
+        *, load: bool = False,
     ) -> Optional[tuple[str, int]]:
         """Atomically pick the roomiest candidate that fits `peak` and hold it
         for `engine`. `candidates` = [(device_key, freeMb, totalMb), ...].
@@ -5227,7 +5320,7 @@ class ReservationLedger:
             best_key: Optional[str] = None
             best_headroom = -1
             for key, free_mb, total_mb in candidates:
-                headroom = self._headroom(key, free_mb, total_mb, reserve_cap)
+                headroom = self._headroom(key, free_mb, total_mb, reserve_cap, load)
                 if headroom >= peak and headroom > best_headroom:
                     best_key, best_headroom = key, headroom
             if best_key is None:
@@ -5238,7 +5331,8 @@ class ReservationLedger:
             return (best_key, token_id)
 
     def best_fit(
-        self, candidates: list[tuple[str, int, int]], peak: int, reserve_cap: int
+        self, candidates: list[tuple[str, int, int]], peak: int, reserve_cap: int,
+        *, load: bool = False,
     ) -> Optional[str]:
         """Read-only twin of `try_hold`: the device_key that would win, or None,
         WITHOUT holding. For the pure `admit()` decision (e.g. /load placement) —
@@ -5249,18 +5343,20 @@ class ReservationLedger:
             best_key: Optional[str] = None
             best_headroom = -1
             for key, free_mb, total_mb in candidates:
-                headroom = self._headroom(key, free_mb, total_mb, reserve_cap)
+                headroom = self._headroom(key, free_mb, total_mb, reserve_cap, load)
                 if headroom >= peak and headroom > best_headroom:
                     best_key, best_headroom = key, headroom
             return best_key
 
-    def get_headroom(self, device_key: str, free_mb: int, total_mb: int, reserve_cap: int) -> int:
+    def get_headroom(
+        self, device_key: str, free_mb: int, total_mb: int, reserve_cap: int, *, load: bool = False
+    ) -> int:
         """Get the available headroom for a device, accounting for reservations
         already held on it. For tolerance comparisons that need actual headroom
         values (not just best-fit selection) — e.g. device-hint tolerances
         that compare against unconstrained placement."""
         with self._lock:
-            return self._headroom(device_key, free_mb, total_mb, reserve_cap)
+            return self._headroom(device_key, free_mb, total_mb, reserve_cap, load)
 
 
 # #1993 review (n11) — `gc.collect()` + `empty_cache()` failures are
@@ -5576,8 +5672,24 @@ class PlacementController:
         reclaim: Optional[Callable[[str], bool]] = None,
         own_resident_tier: Optional[Callable[[str, Optional[str], Optional[dict]], tuple[Optional[str], int, Optional[str]]]] = None,
         any_model_resident: Optional[Callable[[str], bool]] = None,
+        will_load: Optional[Callable[[str, Optional[str], Optional[dict]], bool]] = None,
+        add_load_steps: Optional[
+            Callable[[str, str, Optional[str], Optional[dict], list["EvictStep"]], list["EvictStep"]]
+        ] = None,
+        kept_tier_card: Optional[Callable[[str, Optional[str], Optional[dict]], Optional[tuple]]] = None,
     ) -> None:
         self.probe = probe
+        # #6417 — what `_kept_qwen_tier_card` reports about a resident model this
+        # op must not evict and may be admitted beside, else None.
+        self.kept_tier_card = kept_tier_card if kept_tier_card is not None else (lambda engine, model, cfg: None)
+        # #6417 — extra eviction steps, run for a model load only.
+        self.add_load_steps = (
+            add_load_steps if add_load_steps is not None
+            else (lambda device_key, engine, model, cfg, steps: steps)
+        )
+        # #6417 — True when admitting this op would load a model; such an op
+        # aims to stay under the ledger's soft capacity.
+        self.will_load = will_load if will_load is not None else (lambda engine, model, cfg: False)
         # #4079 — `(evict_step_name, weights_mb, card)` for the request's OWN tier
         # when it is already resident, else `(None, 0, None)`. The step is never
         # run on the request's behalf (it would unload the model the request is
@@ -5662,17 +5774,22 @@ class PlacementController:
 
     def _live_credit(
         self, engine: str, model: Optional[str], cfg: Optional[dict],
-        protect: Optional[str], credit_card: Optional[str], credit_mb: int,
+        protect: str | tuple[str, ...] | None, credit_card: Optional[str], credit_mb: int,
     ) -> int:
         """#4102 — the credit to add to a RE-probe: re-read residency, because the
         idle watchdog runs on its own thread and may free a credited model during
         a ladder step. The re-probe then already counts the freed weights, so the
         up-front credit would count them twice. A changed tier or card drops the
-        credit; a partly freed one (e.g. only the 0.6B base) shrinks it."""
+        credit; a partly freed one (e.g. only the 0.6B base) shrinks it. So the
+        tiers are compared without `qwen.base`, which `_qwen_protect` adds or
+        drops as the 0.6B comes and goes."""
         if credit_card is None or credit_mb <= 0:
             return credit_mb
         now_protect, now_mb, now_card = self.own_resident_tier(engine, model, cfg)
-        if now_protect != protect or now_card != credit_card:
+        def tier(steps):
+            return [s for s in (steps if isinstance(steps, tuple) else (steps,)) if s not in (None, "qwen.base")]
+
+        if tier(now_protect) != tier(protect) or now_card != credit_card:
             return 0
         return min(now_mb, credit_mb)
 
@@ -5709,7 +5826,14 @@ class PlacementController:
         return best_key
 
     async def _evict_until(
-        self, device_key: str, engine: str, fits: Callable[[], Any], protect: Optional[str] = None
+        self,
+        device_key: str,
+        engine: str,
+        fits: Callable[[], Any],
+        protect: str | tuple[str, ...] | None = None,
+        model: Optional[str] = None,
+        cfg: Optional[dict] = None,
+        load: bool = False,
     ) -> Any:
         """Run eviction steps one at a time, re-probing after each, and stop the
         moment `fits()` reports success (#1920A).
@@ -5732,8 +5856,14 @@ class PlacementController:
         (`:6703`, `:6706`, `:6764`, `:6840`), which already offload these
         same methods so the event loop and /health stay live.
         """
-        for step in self.idle_evict_steps(device_key, engine):
-            if step.name == protect or self._protected_steps.get(step.name, 0) > 0:
+        steps = self.idle_evict_steps(device_key, engine)
+        # #6417 — the two Qwen tiers never evict each other, warm op or load.
+        if engine == "qwen" and "1.7b" not in (model or ""):
+            steps = [step for step in steps if step.name != "qwen.base17"]
+        if load:
+            steps = self.add_load_steps(device_key, engine, model, cfg, steps)
+        for step in steps:
+            if step.name in _step_names(protect) or self._protected_steps.get(step.name, 0) > 0:
                 # #4079 — a resident tier an admitted op (or this request) is
                 # about to use: evicting it would unload the model it needs.
                 continue
@@ -5890,7 +6020,7 @@ class PlacementController:
                     peak, reserve_cap,
                 )
 
-            key = await self._evict_until(worst, engine, _fits, protect)
+            key = await self._evict_until(worst, engine, _fits, protect, model, cfg, load=False)
             if key is not None:
                 return {"device": key}
             worst = constraint if constraint is not None else self._worst_device_key(self.probe())
@@ -6154,6 +6284,11 @@ class PlacementController:
         peak = self.footprints.peak_mb(engine, model, cfg, resident is not None)
         protect, credit_mb, credit_card = self.own_resident_tier(engine, model, cfg)
         constraint = credit_card if credit_card is not None else (resident if resident is not None else pinned)
+        if constraint is None and engine == "qwen":
+            # #6417 — the Qwen models share one engine-wide card. While another
+            # Qwen op holds a booking (its cold load still running, so nothing
+            # is resident yet), this op is admitted to that card too.
+            constraint = self.ledger.card_held_by("qwen")
         reserve_cap = self.reserve_mb()
         devices = self.probe()
         candidates = self._credit_candidates(self._gpu_candidates(devices, constraint), credit_card, credit_mb)
@@ -6204,7 +6339,8 @@ class PlacementController:
         pinned: Optional[str],
         preferred: Optional[str] = None,
         foreign: Optional[dict] = None,
-    ) -> tuple[dict, Optional[tuple], bool, Optional[int], bool, Optional[int], Optional[str], Optional[int]]:
+        retry: bool = False,
+    ) -> tuple[dict, Optional[tuple], bool, Optional[int], bool, Optional[int], tuple[str, ...], Optional[int]]:
         """The probe -> try_hold -> evict -> resolve body of `reservation()`
         (plan 273, T4) — extracted so `reservation()` can run it under
         `_admit_lock` while keeping the `yield`/`finally` (release) OUTSIDE
@@ -6248,6 +6384,9 @@ class PlacementController:
         (
             resident, peak, protect, credit_mb, credit_card, constraint, reserve_cap, devices, candidates,
         ) = self._admission_view(engine, model, cfg, pinned)
+        # #6417 — only the fit checks that decide what is HELD take `load`; the
+        # hints and the outside-usage classification keep the raw rule.
+        load = self.will_load(engine, model, cfg)
 
         # #3061 review C3 — `preferred` is an ADVISORY placement preference
         # (today: the X-Device-Hint header on /xtts/clone-voice). One extra
@@ -6306,7 +6445,7 @@ class PlacementController:
                                 "foreignMb": outside["foreignMb"],
                             }
                         },
-                        None, resident is not None, None, False, None, None, None,
+                        None, resident is not None, None, False, None, (), None,
                     )
                 if outside["deviceKey"] in (foreign.get("allow") or ()):
                     self._log_foreign_admit(engine, outside["deviceKey"], outside["foreignMb"])
@@ -6314,10 +6453,10 @@ class PlacementController:
         held: Optional[tuple] = None
         if preferred is not None and constraint is None:
             held = self.ledger.try_hold(
-                [c for c in candidates if c[0] == preferred], peak, reserve_cap, engine
+                [c for c in candidates if c[0] == preferred], peak, reserve_cap, engine, load=load
             )
         if held is None:
-            held = self.ledger.try_hold(candidates, peak, reserve_cap, engine)
+            held = self.ledger.try_hold(candidates, peak, reserve_cap, engine, load=load)
         if held is None and not (cpu_capable and not heavy):
             worst = constraint if constraint is not None else self._worst_device_key(devices)
             if worst is not None:
@@ -6326,10 +6465,10 @@ class PlacementController:
                     live = self._live_credit(engine, model, cfg, protect, credit_card, credit_mb)
                     return self.ledger.try_hold(
                         self._credit_candidates(self._gpu_candidates(probed, constraint), credit_card, live),
-                        peak, reserve_cap, engine,
+                        peak, reserve_cap, engine, load=load,
                     )
 
-                held = await self._evict_until(worst, engine, _fits, protect)
+                held = await self._evict_until(worst, engine, _fits, protect, model, cfg, load=load)
             if held is None:
                 devices = self.probe()
                 # Last resort before noCapacity (#1976) — see `admit()`'s twin
@@ -6340,18 +6479,75 @@ class PlacementController:
                 # reclaim + one re-probe + one re-`try_hold`, only here on the
                 # failure path, so a stranded pool can never by itself cause
                 # a refusal.
-                reclaim_key = credit_card if credit_card is not None else (
-                    resident if resident is not None else (
-                        pinned if pinned is not None else self._worst_device_key(devices)
-                    )
-                )
+                reclaim_key = constraint if constraint is not None else self._worst_device_key(devices)
                 if reclaim_key is not None:
                     await self._reclaim_stranded_cache(reclaim_key)
                     devices = self.probe()
                     live = self._live_credit(engine, model, cfg, protect, credit_card, credit_mb)
                     held = self.ledger.try_hold(
                         self._credit_candidates(self._gpu_candidates(devices, constraint), credit_card, live),
-                        peak, reserve_cap, engine,
+                        peak, reserve_cap, engine, load=load,
+                    )
+
+        # #6417 — the soft capacity is a target, never a refusal line: a load
+        # that still misses it is held on the raw rule, as any op is.
+        if load and held is None:
+            devices = self.probe()
+            live = self._live_credit(engine, model, cfg, protect, credit_card, credit_mb)
+            fresh = self._credit_candidates(self._gpu_candidates(devices, constraint), credit_card, live)
+            # Read before holding: afterwards our own hold would count.
+            over_soft = self.ledger.best_fit(fresh, peak, reserve_cap, load=True) is None
+            if preferred is not None and constraint is None:
+                held = self.ledger.try_hold(
+                    [c for c in fresh if c[0] == preferred], peak, reserve_cap, engine
+                )
+            if held is None:
+                held = self.ledger.try_hold(fresh, peak, reserve_cap, engine)
+            if held is not None and over_soft:
+                total_mb = next(total for key, _, total in fresh if key == held[0])
+                soft = self.ledger.soft_capacity(total_mb)
+                if soft is not None:
+                    log.warning(
+                        "admission (%s): loading model=%s over the soft recycle threshold on %s: "
+                        "needs %d MiB, soft capacity %d MiB; admitted anyway",
+                        engine, model, held[0], max(peak - credit_mb, 0), soft,
+                    )
+
+        # #6417 — warm op or load: the ladder above never frees the other Qwen
+        # tier. The numbers cannot tell whether that tier or something else
+        # (another program, the analyzer) is what is short, so an op that does
+        # not fit beside it answers noCapacity first and Node frees what it
+        # can. Only Node's retry (`retry`, sent once its levers have nothing
+        # more to free; `/synthesize-batch` passes it at once, as it never
+        # refuses) is admitted beside the other tier, and only when that tier
+        # is what stops it fitting.
+        if held is None and retry:
+            kept = self.kept_tier_card(engine, model, cfg)
+            if kept is not None:
+                card, other, other_mb, own_warm_mb, own_load_mb = kept
+                rows = [c for c in self._gpu_candidates(devices, constraint) if c[0] == card]
+                own_mb = self._live_credit(engine, model, cfg, protect, credit_card, credit_mb) + own_warm_mb
+                # Three tests. No other op's booking (that clears on release).
+                # Nothing is freed here, so weights still to be loaded must fit
+                # in what is free now. And the op must fit once the other
+                # tier's memory (and its own resident weights) count as free.
+                if (
+                    rows
+                    and not self.ledger.reserved_mb(card)
+                    and rows[0][1] >= own_load_mb
+                    and self.ledger.best_fit(
+                        self._credit_candidates(rows, card, own_mb + other_mb), peak, reserve_cap
+                    )
+                ):
+                    held = self.ledger.hold(card, peak, engine)
+                    _, free_mb, total_mb = rows[0]
+                    log.warning(
+                        "admission (%s): %s model=%s over the soft recycle threshold on %s: needs %d MiB "
+                        "beside the loaded Qwen %s model (~%d MiB), which is never unloaded for it, and "
+                        "~%d MiB more in use on the card (other programs, the analyzer, other models); "
+                        "admitted anyway",
+                        engine, "loading" if load else "running", model, card, max(peak - credit_mb, 0),
+                        other, other_mb, max(total_mb - free_mb - own_mb - other_mb, 0),
                     )
 
         mem_before_mb: Optional[int] = None
@@ -6414,9 +6610,7 @@ class PlacementController:
         elif cpu_capable and not heavy:
             admission = {"device": "cpu"}
         else:
-            device_key = credit_card if credit_card is not None else (
-                resident if resident is not None else (pinned if pinned is not None else self._worst_device_key(devices))
-            )
+            device_key = constraint if constraint is not None else self._worst_device_key(devices)
             # A credited refusal reports what must be free BESIDE the resident
             # weights on the credited card, which is what Node compares against
             # that card's raw free memory (#4079).
@@ -6441,7 +6635,7 @@ class PlacementController:
                 room = self.ledger.best_fit(others, peak, reserve_cap)
                 if room is not None:
                     admission["noCapacity"].update(pinBlocked=True, roomDeviceKey=room)
-        protected_step: Optional[str] = None
+        protected_step: tuple[str, ...] = ()
         if held is not None and protect is not None:
             # From the hold until release, no OTHER admission's ladder may
             # evict the tier this op was admitted against (#4079): the op only
@@ -6449,12 +6643,25 @@ class PlacementController:
             # Registered here, under the same lock and from the same read as the
             # credit, so nothing can raise between the hold and `reservation()`'s
             # `try`.
-            protected_step = protect
-            self._protected_steps[protect] = self._protected_steps.get(protect, 0) + 1
+            protected_step = _step_names(protect)
+            for name in protected_step:
+                self._protected_steps[name] = self._protected_steps.get(name, 0) + 1
         return (
             admission, held, resident is not None, mem_before_mb, foreign_before, warm_before_mb, protected_step,
             peak_baseline_mb,
         )
+
+    @contextmanager
+    def protect_steps(self, *names: str):
+        """#6417 — keep these ladder steps off every admission's ladder for the
+        span, as an admitted op's `protect` does from its hold to its release."""
+        for name in names:
+            self._protected_steps[name] = self._protected_steps.get(name, 0) + 1
+        try:
+            yield
+        finally:
+            for name in names:
+                self._protected_steps[name] -= 1
 
     @asynccontextmanager
     async def reservation(
@@ -6467,6 +6674,7 @@ class PlacementController:
         pinned: Optional[str] = None,
         preferred: Optional[str] = None,
         foreign: Optional[dict] = None,
+        retry: bool = False,
     ):
         """Atomically admits AND holds the peak reservation for the op, yields
         the Admission, and on exit (success OR exception) releases the hold and
@@ -6481,6 +6689,9 @@ class PlacementController:
         `noCapacity`. Residency and `pinned` both outrank it. See
         `_resolve_admission` for the mechanics and `_parse_device_hint` for
         why the X-Device-Hint header takes this parameter and not `pinned`.
+        `retry` (#6417) is Node's retry after a `noCapacity`
+        (`X-Capacity-Retry: 1`, `_capacity_retry`): only then is a Qwen op
+        admitted beside the other resident Qwen tier.
 
         Async since plan 273 (T4): the admission-RESOLUTION phase
         (`_resolve_admission` — probe/try_hold/evict) runs under
@@ -6502,12 +6713,14 @@ class PlacementController:
             (
                 admission, held, resident, mem_before_mb, foreign_before, warm_before_mb, protected_step,
                 peak_baseline_mb,
-            ) = await self._resolve_admission(engine, model, cfg, cpu_capable, heavy, pinned, preferred, foreign)
+            ) = await self._resolve_admission(
+                engine, model, cfg, cpu_capable, heavy, pinned, preferred, foreign, retry
+            )
         try:
             yield admission
         finally:
-            if protected_step is not None:
-                self._protected_steps[protected_step] -= 1
+            for name in protected_step:
+                self._protected_steps[name] -= 1
             if held is not None:
                 device_key = held[0]
                 # #2094 review — ASR-specific free-memory-DELTA measurement,
@@ -6727,8 +6940,9 @@ async def _qwen_load_probe(model: Optional[str], policy: dict) -> JSONResponse:
     branches: runs ONLY the outside-usage classification for the op a real
     `/load` of this tier would request (same engine / tier / pin arguments as
     that branch's `reservation()`), loads nothing and holds nothing. Advisory
-    503 when the card is full of outside usage, else 200 `probe`."""
-    if _capacity_admission_enabled():
+    503 when the card is full of outside usage, else 200 `probe`. A `cpu`
+    setting never needs the card (#6417, `_engine_env_cpu`)."""
+    if _capacity_admission_enabled() and not _engine_env_cpu("qwen"):
         nc = await _placement.foreign_probe("qwen", model, {}, _engine_env_pin("qwen"), policy)
         if nc is not None:
             return _no_capacity({"noCapacity": nc})
@@ -6800,6 +7014,13 @@ def _is_resident(engine_id: str) -> Optional[str]:
     engine = named.get(engine_id)
     if engine is None:
         return None
+    # #6417 — Qwen keeps ONE `_device` for all its models, so ANY resident one
+    # (the 1.7B alone included, which `_engine_actual_card` does not see) holds
+    # every Qwen admission to that card; else a second tier loads on another card.
+    if engine_id == "qwen":
+        key = _qwen_resident_device_key(engine)
+        if key is not None:
+            return key
     card = _engine_actual_card(engine)
     if card is None:
         return None
@@ -7059,6 +7280,30 @@ def _idle_evict_steps(device_key: str, engine: str) -> list["EvictStep"]:
     return steps
 
 
+def _add_load_steps(
+    device_key: str, engine: str, model: Optional[str], cfg: Optional[dict], steps: list["EvictStep"]
+) -> list["EvictStep"]:
+    """#6417 — PlacementController.add_load_steps: the steps only a model load
+    runs, on top of `_idle_evict_steps`: an idle Kokoro, then an idle Qwen 0.6B
+    Base, on the target card. Both go immediately before Coqui (last when there
+    is no Coqui step).
+
+    The two Qwen tiers never evict each other: the 0.6B step is offered to
+    another engine's load only (`_evict_until` drops `qwen.base17`)."""
+    added: list["EvictStep"] = []
+    kokoro = ENGINES.get("kokoro")
+    if engine != "kokoro" and kokoro is not None and _same_card(_is_resident("kokoro"), device_key):
+        added.append(EvictStep("kokoro", "kokoro", lambda: kokoro.maybe_free_idle(0.0)))
+    qwen = ENGINES.get("qwen")
+    if engine != "qwen" and isinstance(qwen, QwenEngine) and _same_card(qwen._device, device_key):
+        # `reserved_key=None` for the reason given on the other Qwen steps.
+        added.append(EvictStep(
+            "qwen.base", None, lambda: qwen.maybe_free_idle_base(0.0, "evicted for admission")
+        ))
+    at = next((i for i, step in enumerate(steps) if step.name == "coqui"), len(steps))
+    return [*steps[:at], *added, *steps[at:]]
+
+
 def _module_weights_mb(loaded: Any) -> int:
     """Parameter + buffer bytes of a loaded model's `.model` (or the object
     itself) in MB, 0 when it cannot be read (#4079, the 1.7B-Base weights
@@ -7092,6 +7337,14 @@ _QWEN_DESIGN_WEIGHTS_MB = 3400
 _QWEN_BASE_WEIGHTS_MB = 1200
 
 
+def _step_names(protect: str | tuple[str, ...] | None) -> tuple[str, ...]:
+    """#6417 — an `own_resident_tier` `protect` as step names: none, one, or
+    several (a mint or design also keeps the resident 0.6B)."""
+    if protect is None:
+        return ()
+    return (protect,) if isinstance(protect, str) else tuple(protect)
+
+
 def _own_resident_qwen_card(engine: str, model: Optional[str]) -> Optional[tuple[str, int]]:
     """`(card, weights_mb)` when a 1.7b Qwen request finds the 1.7B-Base
     resident (card from `_qwen_resident_device_key`), else None."""
@@ -7110,9 +7363,10 @@ def _own_resident_design(engine: str, model: Optional[str]) -> tuple[Optional[st
     """`(protect, weights_mb, card)` for a 1.7b Qwen design (#4102). VoiceDesign
     resident: `protect` is `qwen.design`, credited with the resident 0.6B audition
     base too, which the design itself uses and its peak already contains. VoiceDesign
-    cold but the 0.6B resident (#4237, mirroring `_own_resident_mint`): `protect`
-    None (no ladder step frees the 0.6B), credited with the 0.6B alone, since
-    `design_voice` reuses it. `(None, 0, None)` when neither is resident."""
+    cold but the 0.6B resident (#4237, mirroring `_own_resident_mint`): credited
+    with the 0.6B alone, since `design_voice` reuses it. A resident 0.6B adds
+    `qwen.base` to `protect` (#6417): another engine's load must not free it
+    before the design claims it. `(None, 0, None)` when neither is resident."""
     if engine != "qwen" or "1.7b" not in (model or "").lower():
         return (None, 0, None)
     qwen = ENGINES.get("qwen")
@@ -7130,7 +7384,7 @@ def _own_resident_design(engine: str, model: Optional[str]) -> tuple[Optional[st
         weights += getattr(qwen, "_design_weights_mb", 0) or _QWEN_DESIGN_WEIGHTS_MB
     if has06:
         weights += getattr(qwen, "_base_weights_mb", 0) or _QWEN_BASE_WEIGHTS_MB
-    return ("qwen.design" if has_design else None, weights, card)
+    return (_qwen_protect("qwen.design" if has_design else None, has06), weights, card)
 
 
 def _own_resident_mint(engine: str, model: Optional[str]) -> tuple[Optional[str], int, Optional[str]]:
@@ -7138,8 +7392,8 @@ def _own_resident_mint(engine: str, model: Optional[str]) -> tuple[Optional[str]
     (`qwen.1.7b.mint`) co-loads the 0.6B audition base with the 1.7B-Base, and
     both stay resident after it, so both are credited (fit check only) the way
     `_own_resident_design` credits VoiceDesign + the 0.6B. `protect` is
-    `qwen.base17` when the 1.7B-Base is resident, else None: the evict ladder
-    has no 0.6B step to protect. `(None, 0, None)` when nothing is resident."""
+    `qwen.base17` when the 1.7B-Base is resident, plus `qwen.base` when the 0.6B
+    is (#6417). `(None, 0, None)` when nothing is resident."""
     if engine != "qwen" or "1.7b" not in (model or "").lower():
         return (None, 0, None)
     qwen = ENGINES.get("qwen")
@@ -7157,7 +7411,14 @@ def _own_resident_mint(engine: str, model: Optional[str]) -> tuple[Optional[str]
         weights += getattr(qwen, "_base17_weights_mb", 0) or _QWEN_BASE17_WEIGHTS_MB
     if has06:
         weights += getattr(qwen, "_base_weights_mb", 0) or _QWEN_BASE_WEIGHTS_MB
-    return ("qwen.base17" if has17 else None, weights, card)
+    return (_qwen_protect("qwen.base17" if has17 else None, has06), weights, card)
+
+
+def _qwen_protect(step: Optional[str], has06: bool) -> str | tuple[str, ...] | None:
+    """`step`, plus `qwen.base` when the 0.6B is resident (#6417)."""
+    if not has06:
+        return step
+    return "qwen.base" if step is None else (step, "qwen.base")
 
 
 def _own_resident_tier(
@@ -7166,16 +7427,19 @@ def _own_resident_tier(
     """PlacementController.own_resident_tier: `("qwen.base17", weights_mb, card)`
     for a 1.7b Qwen synth while the 1.7B-Base is resident, else `(None, 0, None)`.
     A mint (`op == "mint"`, #4102/#4237) is `_own_resident_mint`: the same, with
-    the resident 0.6B added to the weights, and a 0.6B-only state credited with
-    protect None. `card` is the device Qwen is on
+    the resident 0.6B added to the weights, and `qwen.base` added to `protect`
+    (#6417, so `protect` may name two steps). `card` is the device Qwen is on
     (`_qwen_resident_device_key`, which sees `_base17` where `_is_resident` does
     not); `weights_mb` is the footprint measured at load, else the fallback. It
     is credited in the fit check only; the ledger books the FULL peak.
     A design (`op == "design"`, #4102) with VoiceDesign resident protects
     `qwen.design` the same way, and credits a resident 0.6B with VoiceDesign cold
-    too, protect None (`_own_resident_design`).
+    too; a resident 0.6B adds `qwen.base` (`_own_resident_design`).
     A resident GPU ASR or SPK (ECAPA) model (#4102) is protected on its card
-    with NO credit (`("asr"|"spk", 0, card)`); the warm booking covers it."""
+    with NO credit (`("asr"|"spk", 0, card)`); the warm booking covers it.
+    So is a resident 0.6B for a 0.6B synth, `/load` or clone (#6417,
+    `("qwen.base", 0, card)`): another engine's load must not free it before
+    the op's worker thread claims it."""
     if engine in ("asr", "spk"):
         card = _is_resident(engine)
         return (engine, 0, card) if card is not None else (None, 0, None)
@@ -7183,11 +7447,68 @@ def _own_resident_tier(
         return _own_resident_design(engine, model)
     if (cfg or {}).get("op") == "mint":
         return _own_resident_mint(engine, model)
+    if engine == "qwen" and "1.7b" not in (model or "").lower():
+        qwen = ENGINES.get("qwen")
+        if isinstance(qwen, QwenEngine) and qwen._base is not None:
+            card = _qwen_resident_device_key(qwen)
+            if card is not None:
+                return ("qwen.base", 0, card)
     found = _own_resident_qwen_card(engine, model)
     if found is None:
         return (None, 0, None)
     card, weights = found
     return ("qwen.base17", weights, card)
+
+
+def _kept_qwen_tier_card(
+    engine: str, model: Optional[str], cfg: Optional[dict]
+) -> Optional[tuple[str, str, int, int, int]]:
+    """#6417 — PlacementController.kept_tier_card: for a synth, `/load` or clone
+    op while the OTHER Qwen tier is resident, `(card, other_tier, other_mb,
+    own_warm_mb, own_load_mb)`, else None. `other_mb` is what the other tier
+    holds. The op's own weights are `own_load_mb` when still to be loaded, else
+    `own_warm_mb` when resident and not already in `_own_resident_tier`'s credit
+    (the 0.6B; the 1.7B is)."""
+    if engine != "qwen" or (cfg or {}).get("op") not in (None, "clone"):
+        return None
+    qwen = ENGINES.get("qwen")
+    if not isinstance(qwen, QwenEngine):
+        return None
+    mb06 = getattr(qwen, "_base_weights_mb", 0) or _QWEN_BASE_WEIGHTS_MB
+    mb17 = getattr(qwen, "_base17_weights_mb", 0) or _QWEN_BASE17_WEIGHTS_MB
+    wants17 = "1.7b" in (model or "")
+    own, other = (qwen._base17, qwen._base) if wants17 else (qwen._base, qwen._base17)
+    card = None if other is None else _qwen_resident_device_key(qwen)
+    if card is None:
+        return None
+    own_mb = mb17 if wants17 else mb06
+    return (
+        card,
+        "0.6B" if wants17 else "1.7B",
+        mb06 if wants17 else mb17,
+        own_mb if own is not None and not wants17 else 0,
+        own_mb if own is None else 0,
+    )
+
+
+def _will_load_model(engine: str, model: Optional[str], cfg: Optional[dict]) -> bool:
+    """#6417 — PlacementController.will_load: True when admitting this op would
+    load a model. ASR, SPK, an unknown engine and any error answer False."""
+    try:
+        if engine == "kokoro":
+            return ENGINES["kokoro"]._kokoro is None
+        if engine == "coqui":
+            return ENGINES["coqui"]._tts is None
+        if engine == "qwen":
+            qwen = ENGINES["qwen"]
+            if "1.7b" not in (model or "").lower():
+                return qwen._base is None
+            if (cfg or {}).get("op") == "design":
+                return qwen._design is None
+            return qwen._base17 is None
+        return False
+    except Exception:
+        return False
 
 
 # Module-level admission instance /synthesize reserves against when the flag
@@ -7197,12 +7518,15 @@ def _own_resident_tier(
 _placement = PlacementController(
     probe=probe_capacity,
     footprints=FootprintTable(),
-    ledger=ReservationLedger(),
+    ledger=ReservationLedger(soft_capacity_mib=_soft_capacity_mib),
     reserve_mb=lambda: int(os.environ.get("GPU_RESERVE_MB", 500)),
     idle_evict_steps=_idle_evict_steps,
     is_resident=_is_resident,
     own_resident_tier=_own_resident_tier,
     any_model_resident=_engine_any_model_resident,
+    will_load=_will_load_model,
+    add_load_steps=_add_load_steps,
+    kept_tier_card=_kept_qwen_tier_card,
 )
 
 
@@ -7773,6 +8097,11 @@ class QwenEngine(Engine):
         #      while holding this lock, and neither `_ensure_device_resolved` nor
         #      `_load_qwen_model` re-acquires it.
         self._cold_load_lock = threading.Lock()
+        # #6417 — the 0.6B Base's in-flight guard and last-use stamp, mirroring
+        # the 1.7B-Base pair below. Only a model load's admission frees it
+        # (`maybe_free_idle_base`); there is deliberately no idle watchdog.
+        self._base_last_used: float = 0.0
+        self._base_in_flight = InFlightCounter()
         # Idle-lifecycle bookkeeping for the resident 1.7B-Base (issue #1024).
         # mint_variant() + the 1.7B synth/batch paths keep it WARM across
         # back-to-back calls (the old per-mint unload/reload fragmented the CUDA
@@ -8241,6 +8570,50 @@ class QwenEngine(Engine):
         log.info("Qwen 1.7B-Base unloaded (%s).", reason)
         return True
 
+    @contextmanager
+    def _base_activity(self):
+        """#6417 — `_base17_activity()` for the 0.6B Base. Enter it BEFORE
+        `_ensure_base_loaded()`, so the model can't be freed between the load
+        and the forward that uses it."""
+        self._base_last_used = time.monotonic()
+        with self._base_in_flight.claim():
+            try:
+                yield
+            finally:
+                self._base_last_used = time.monotonic()
+
+    def maybe_free_idle_base(self, ttl_seconds: float, reason: str = "idle watchdog") -> bool:
+        """#6417 — free the resident 0.6B Base if nothing is using it. Returns
+        True if it freed. Also declines while the 1.7B-Base or VoiceDesign is in
+        flight, because mint and design use the 0.6B. Same re-check under
+        `_synth_lock` as `maybe_free_idle_base17`."""
+
+        def in_use() -> bool:
+            return (
+                self._base is None
+                or self._base_in_flight.busy
+                or self._base17_in_flight.busy
+                or self._design_in_flight.busy
+                or time.monotonic() - self._base_last_used <= ttl_seconds
+            )
+
+        if in_use():
+            return False
+        with self._synth_lock:
+            if in_use():
+                return False
+            self._base = None
+            # Cached clone-prompt tensors hold GPU memory, as in `unload()`.
+            # A resident 1.7B-Base keeps its own `__1.7b` entries.
+            keep17 = self._base17 is not None
+            with self._cache_lock:
+                for key in list(self._prompt_cache):
+                    if not (keep17 and key.endswith("__1.7b")):
+                        del self._prompt_cache[key]
+        _reclaim_host_and_vram()
+        log.info("Qwen 0.6B Base unloaded (%s).", reason)
+        return True
+
     def _icl_instruct_synth(
         self,
         prompt_items: list,
@@ -8502,11 +8875,12 @@ class QwenEngine(Engine):
         between the anchored reference and an emotion-variant synthesis.
 
         Requires the 0.6B Base model to be loaded (`_ensure_base_loaded`)."""
-        self._ensure_base_loaded()
-        m = self._base.model
-        ea = m.extract_speaker_embedding(audio=_resample24k(wav_a, sr_a), sr=24000)
-        eb = m.extract_speaker_embedding(audio=_resample24k(wav_b, sr_b), sr=24000)
-        return cosine_distance(ea.detach().cpu().float().numpy(), eb.detach().cpu().float().numpy())
+        with self._base_activity():
+            self._ensure_base_loaded()
+            m = self._base.model
+            ea = m.extract_speaker_embedding(audio=_resample24k(wav_a, sr_a), sr=24000)
+            eb = m.extract_speaker_embedding(audio=_resample24k(wav_b, sr_b), sr=24000)
+            return cosine_distance(ea.detach().cpu().float().numpy(), eb.detach().cpu().float().numpy())
 
     def _ensure_design_loaded(self, device: Optional[str] = None) -> None:
         # Fast path: already loaded, no lock needed (the assignment below is the
@@ -9205,35 +9579,36 @@ class QwenEngine(Engine):
         # old "reload and proceed" shape. Keep it here too: the in-lock
         # re-ensure below is a cheap no-op on the (overwhelming) common path
         # and only pays the cold-reload cost in the rare gap.
-        self._ensure_base_loaded(device=device)
-        with self._synth_lock:
+        with self._base_activity():
             self._ensure_base_loaded(device=device)
-            # 1. distil the caller's clip into a reusable clone prompt.
-            prompt = self._base.create_voice_clone_prompt(
-                ref_audio=(ref_audio, ref_sr), ref_text=ref_text
-            )
-            # 2. cache prompt + manifest to disk (workspace-shared, keyed by voiceId).
-            os.makedirs(self._voices_dir, exist_ok=True)
-            pt_path, json_path = self._voice_paths(voice_id)
-            _atomic_torch_save(torch, prompt, pt_path)
-            import json as _json
-            with open(json_path, "w", encoding="utf-8") as fh:
-                _json.dump(
-                    {
-                        "voiceId": voice_id,
-                        "voiceUuid": voice_uuid,
-                        "refText": ref_text,
-                        "language": lang,
-                        "baseModel": self.BASE_MODEL,
-                        "designModel": None,
-                        "clone": True,
-                    },
-                    fh, ensure_ascii=False, indent=2,
+            with self._synth_lock:
+                self._ensure_base_loaded(device=device)
+                # 1. distil the caller's clip into a reusable clone prompt.
+                prompt = self._base.create_voice_clone_prompt(
+                    ref_audio=(ref_audio, ref_sr), ref_text=ref_text
                 )
-            # 3. audition preview — speak the audition line in the cloned voice.
-            wavs, sr = self._base.generate_voice_clone(
-                text=[audition], language=[lang], voice_clone_prompt=prompt
-            )
+                # 2. cache prompt + manifest to disk (workspace-shared, keyed by voiceId).
+                os.makedirs(self._voices_dir, exist_ok=True)
+                pt_path, json_path = self._voice_paths(voice_id)
+                _atomic_torch_save(torch, prompt, pt_path)
+                import json as _json
+                with open(json_path, "w", encoding="utf-8") as fh:
+                    _json.dump(
+                        {
+                            "voiceId": voice_id,
+                            "voiceUuid": voice_uuid,
+                            "refText": ref_text,
+                            "language": lang,
+                            "baseModel": self.BASE_MODEL,
+                            "designModel": None,
+                            "clone": True,
+                        },
+                        fh, ensure_ascii=False, indent=2,
+                    )
+                # 3. audition preview — speak the audition line in the cloned voice.
+                wavs, sr = self._base.generate_voice_clone(
+                    text=[audition], language=[lang], voice_clone_prompt=prompt
+                )
         # Warm the in-memory cache + drop any stale 1.7B-native prompt, OUTSIDE
         # the synth lock (mirrors design_voice's post-lock cache handling).
         sig = _pt_file_sig(self._voice_paths(voice_id)[0])
@@ -9407,12 +9782,13 @@ class QwenEngine(Engine):
         # audition phase below silently reload on the same shape of race —
         # one `mint_variant` call runs two different policies back to back;
         # don't be surprised by it.
-        self._ensure_base_loaded()
-        with self._synth_lock:
+        with self._base_activity():
             self._ensure_base_loaded()
-            prompt = self._base.create_voice_clone_prompt(
-                ref_audio=(emo_wav, emo_sr), ref_text=ref_text
-            )
+            with self._synth_lock:
+                self._ensure_base_loaded()
+                prompt = self._base.create_voice_clone_prompt(
+                    ref_audio=(emo_wav, emo_sr), ref_text=ref_text
+                )
         distil_ms = (time.perf_counter() - _t) * 1000.0
         os.makedirs(self._voices_dir, exist_ok=True)
         pt_path, json_path = self._voice_paths(variant_voice_id)
@@ -9452,12 +9828,13 @@ class QwenEngine(Engine):
         _t = time.perf_counter()
         # Re-ensure BEFORE the lock (#2021 — same rationale as the distil
         # phase above): reload-and-proceed, not raise-on-race.
-        self._ensure_base_loaded()
-        with self._synth_lock:
+        with self._base_activity():
             self._ensure_base_loaded()
-            wavs, sr = self._base.generate_voice_clone(
-                text=[audition_text], language=[lang], voice_clone_prompt=prompt
-            )
+            with self._synth_lock:
+                self._ensure_base_loaded()
+                wavs, sr = self._base.generate_voice_clone(
+                    text=[audition_text], language=[lang], voice_clone_prompt=prompt
+                )
         audition_ms = (time.perf_counter() - _t) * 1000.0
         # Structured timing line, mirroring design_voice. Field map:
         #   load_ms      Kokoro-evict + (cold) 1.7B-Base load
@@ -9834,7 +10211,10 @@ class QwenEngine(Engine):
         # a static analyzer sees a definite return on every path.
         raise AssertionError("unreachable: degeneracy loop exited without returning")
 
-    def synthesize(self, model: str, voice: str, text: str, language: Optional[str] = None) -> SynthResult:
+    def synthesize(
+        self, model: str, voice: str, text: str, language: Optional[str] = None,
+        device: Optional[str] = None,
+    ) -> SynthResult:
         """`voice` is a designed voiceId. Loads its cached clone prompt and
         reuses it — identical identity across the book. Fails fast (no
         catalog fallback) if the voice hasn't been designed.
@@ -9864,7 +10244,7 @@ class QwenEngine(Engine):
             # `_base17_activity()` keeps it warm across the book's batches and
             # stops the idle watchdog freeing it mid-generate (issue #1024).
             with self._base17_activity():
-                self._ensure_base17_loaded()
+                self._ensure_base17_loaded(device=device)
                 load_start = time.perf_counter()
                 prompt, lang, cache_hit = self._load_voice_prompt_17b(voice)
                 # #1951 — the caller's language WINS over the manifest's when
@@ -9911,13 +10291,14 @@ class QwenEngine(Engine):
         lang = language or lang
         load_ms = (time.perf_counter() - load_start) * 1000.0
 
-        self._ensure_base_loaded()
-        # Guarded forward (re-ensures BEFORE `_synth_lock` is taken, each attempt;
-        # serialises the forward itself under the lock; reloads and retries once,
-        # then self-recycles, on a silent degenerate-load).
-        audio, sr, gen_ms, audio_ms = self._guarded_base_synth(
-            "_base", self._ensure_base_loaded, self.BASE_MODEL, text, lang, prompt,
-        )
+        with self._base_activity():
+            self._ensure_base_loaded(device=device)
+            # Guarded forward (re-ensures BEFORE `_synth_lock` is taken, each attempt;
+            # serialises the forward itself under the lock; reloads and retries once,
+            # then self-recycles, on a silent degenerate-load).
+            audio, sr, gen_ms, audio_ms = self._guarded_base_synth(
+                "_base", self._ensure_base_loaded, self.BASE_MODEL, text, lang, prompt,
+            )
         log.info(
             "qwen synth: voice=%s text_len=%d cache=%s load_ms=%.1f "
             "gen_ms=%.0f audio_ms=%.0f rtf=%.2f",
@@ -9931,7 +10312,7 @@ class QwenEngine(Engine):
         )
 
     def synthesize_batch(
-        self, model: str, items: list[dict], live_instruct: bool = False
+        self, model: str, items: list[dict], live_instruct: bool = False, device: Optional[str] = None
     ) -> SynthBatchResult:
         """TRUE batching (plan 112): synth N sentences in ONE batched forward.
 
@@ -10003,7 +10384,7 @@ class QwenEngine(Engine):
             prompt_lists: list[Any] = []
             instructs: list[str] = []
             with self._base17_activity():
-                self._ensure_base17_loaded()
+                self._ensure_base17_loaded(device=device)
                 for i, item in enumerate(items):
                     voice = item.get("voice")
                     text = item.get("text")
@@ -10155,50 +10536,51 @@ class QwenEngine(Engine):
             # retry wrapper (see the NOTE #1593 comment near the top of this
             # method), so a raise here fails the WHOLE batch, not one sentence —
             # still the right fix; the alternative is the defect.
-            self._ensure_base_loaded()
-            # Serialise the forward — see `_synth_lock` in __init__. Without this,
-            # two concurrent batches of different sizes (e.g. a full 8 overlapping a
-            # 7-item remainder, which GPU_VRAM_BUDGET>1 schedules in parallel) race
-            # on shared model state → "size of tensor a (8) must match tensor b (7)".
-            gen_start = time.perf_counter()
-            cap = _qwen_max_new_tokens(texts)  # #5578 — depends only on texts
-            with self._synth_lock:
-                base = self._base
-                if base is None:
-                    raise RuntimeError(
-                        "Qwen Base model was unloaded before this batch render "
-                        "started — reload it and retry."
-                    )
-                # #5874 — start line first (see the 1.7B branch).
-                _log_batch_synth_start(model, items, texts, langs)
-                # #5578 — read inside the lock, past the lazy load (see 1.7B).
-                _vram_before = _cuda_vram_mb()
-                # #5874 — the peak is sampled every `_VRAM_PEAK_POLL_S` plus once
-                # after the forward, so a spike shorter than that can be missed; it
-                # is process-wide on the current card: anything else loading or
-                # running there during the forward (a concurrent other-tier load,
-                # a QA model) is included.
-                _sampler = _VramPeakSampler()
-                _sampler.start()
-                try:
-                    try:
-                        with _codec_compiled_for_batch(base):
-                            wavs, sr = base.generate_voice_clone(
-                                text=texts, language=langs, voice_clone_prompt=prompts,
-                                max_new_tokens=cap,
-                            )
-                    except Exception as e:
-                        _log_batch_synth_failed(
-                            model, items, texts, langs, load_ms, gen_start,
-                            _vram_before, _sampler.stop(), e
+            with self._base_activity():
+                self._ensure_base_loaded(device=device)
+                # Serialise the forward — see `_synth_lock` in __init__. Without this,
+                # two concurrent batches of different sizes (e.g. a full 8 overlapping a
+                # 7-item remainder, which GPU_VRAM_BUDGET>1 schedules in parallel) race
+                # on shared model state → "size of tensor a (8) must match tensor b (7)".
+                gen_start = time.perf_counter()
+                cap = _qwen_max_new_tokens(texts)  # #5578 — depends only on texts
+                with self._synth_lock:
+                    base = self._base
+                    if base is None:
+                        raise RuntimeError(
+                            "Qwen Base model was unloaded before this batch render "
+                            "started — reload it and retry."
                         )
-                        raise
-                    # Read inside the lock, right after the forward (see 1.7B).
-                    _vram_after = _cuda_vram_mb()
-                    _peak = _sampler.stop()
-                finally:
-                    _sampler.stop()  # idempotent; covers BaseException and every other exit
-            gen_ms = (time.perf_counter() - gen_start) * 1000.0
+                    # #5874 — start line first (see the 1.7B branch).
+                    _log_batch_synth_start(model, items, texts, langs)
+                    # #5578 — read inside the lock, past the lazy load (see 1.7B).
+                    _vram_before = _cuda_vram_mb()
+                    # #5874 — the peak is sampled every `_VRAM_PEAK_POLL_S` plus once
+                    # after the forward, so a spike shorter than that can be missed; it
+                    # is process-wide on the current card: anything else loading or
+                    # running there during the forward (a concurrent other-tier load,
+                    # a QA model) is included.
+                    _sampler = _VramPeakSampler()
+                    _sampler.start()
+                    try:
+                        try:
+                            with _codec_compiled_for_batch(base):
+                                wavs, sr = base.generate_voice_clone(
+                                    text=texts, language=langs, voice_clone_prompt=prompts,
+                                    max_new_tokens=cap,
+                                )
+                        except Exception as e:
+                            _log_batch_synth_failed(
+                                model, items, texts, langs, load_ms, gen_start,
+                                _vram_before, _sampler.stop(), e
+                            )
+                            raise
+                        # Read inside the lock, right after the forward (see 1.7B).
+                        _vram_after = _cuda_vram_mb()
+                        _peak = _sampler.stop()
+                    finally:
+                        _sampler.stop()  # idempotent; covers BaseException and every other exit
+                gen_ms = (time.perf_counter() - gen_start) * 1000.0
         # Hard invariant: one wav per input item, in order. A mismatch means a
         # library API drift — fail loudly rather than silently misalign audio
         # with sentences (which would scramble the chapter).
@@ -13609,7 +13991,7 @@ async def load_model(req: Request) -> JSONResponse:
                 return JSONResponse({"status": "ready"})
             kokoro._loading = True
             try:
-                if _capacity_admission_enabled():
+                if _capacity_admission_enabled() and not _engine_env_cpu("kokoro"):
                     cap = _ENGINE_CAPACITY_PROFILE.get("kokoro", {"cpu_capable": True, "heavy": False})
                     async with _placement.reservation(
                         "kokoro", None, {},
@@ -13650,13 +14032,14 @@ async def load_model(req: Request) -> JSONResponse:
                     return JSONResponse({"status": "ready"})
                 qwen._loading = True
                 try:
-                    if _capacity_admission_enabled():
+                    if _capacity_admission_enabled() and not _engine_env_cpu("qwen"):
                         cap = _ENGINE_CAPACITY_PROFILE.get("qwen", {"cpu_capable": False, "heavy": True})
                         async with _placement.reservation(
                             "qwen", "1.7b", {},
                             cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
                             pinned=_engine_env_pin("qwen"),
                             foreign=_foreign_policy(req),
+                            retry=_capacity_retry(req),
                         ) as adm:
                             if "noCapacity" in adm:
                                 return _no_capacity(adm)
@@ -13678,13 +14061,14 @@ async def load_model(req: Request) -> JSONResponse:
                 return JSONResponse({"status": "ready"})
             qwen._loading = True
             try:
-                if _capacity_admission_enabled():
+                if _capacity_admission_enabled() and not _engine_env_cpu("qwen"):
                     cap = _ENGINE_CAPACITY_PROFILE.get("qwen", {"cpu_capable": False, "heavy": True})
                     async with _placement.reservation(
                         "qwen", None, {},
                         cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
                         pinned=_engine_env_pin("qwen"),
                         foreign=_foreign_policy(req),
+                        retry=_capacity_retry(req),
                     ) as adm:
                         if "noCapacity" in adm:
                             return _no_capacity(adm)
@@ -13720,7 +14104,7 @@ async def load_model(req: Request) -> JSONResponse:
             return JSONResponse({"status": "ready"})
         coqui._loading = True
         try:
-            if _capacity_admission_enabled():
+            if _capacity_admission_enabled() and not _engine_env_cpu("coqui"):
                 cap = _ENGINE_CAPACITY_PROFILE.get("coqui", {"cpu_capable": False, "heavy": True})
                 async with _placement.reservation(
                     "coqui", None, {},
@@ -13957,7 +14341,7 @@ async def qwen_design_voice(req: Request) -> Response:
         # ON, opt-out with =0). Held across the (possibly cold) VoiceDesign + Base load AND the
         # design forward, released on exit either way. Flag-OFF leaves the call
         # byte-for-byte unchanged (no device arg).
-        if _capacity_admission_enabled():
+        if _capacity_admission_enabled() and not _engine_env_cpu("qwen"):
             async with _placement.reservation(
                 "qwen", "1.7b", {"op": "design"},
                 cpu_capable=False, heavy=True,
@@ -14091,12 +14475,13 @@ async def qwen_clone_voice(req: Request) -> Response:
     global _inflight_synth
     _inflight_synth += 1
     try:
-        if _capacity_admission_enabled():
+        if _capacity_admission_enabled() and not _engine_env_cpu("qwen"):
             async with _placement.reservation(
                 "qwen", "0.6b", {"op": "clone"},
                 cpu_capable=False, heavy=True,
                 pinned=_engine_env_pin("qwen"),
                 foreign=_foreign_policy(req),
+                retry=_capacity_retry(req),
             ) as adm:
                 if "noCapacity" in adm:
                     return _no_capacity(adm)
@@ -14188,7 +14573,7 @@ async def qwen_mint_variant(req: Request) -> Response:
         # so it reserves its OWN `qwen.1.7b.mint` footprint rather than sharing —
         # and being drowned in — the synth-dominated window (#1738). Flag-OFF
         # leaves the call byte-for-byte unchanged (no device arg).
-        if _capacity_admission_enabled():
+        if _capacity_admission_enabled() and not _engine_env_cpu("qwen"):
             async with _placement.reservation(
                 "qwen", "1.7b", {"op": "mint"},
                 cpu_capable=False, heavy=True,
@@ -14426,7 +14811,7 @@ async def xtts_clone_voice(req: Request) -> Response:
     global _inflight_synth
     _inflight_synth += 1
     try:
-        if _capacity_admission_enabled():
+        if _capacity_admission_enabled() and not _engine_env_cpu("coqui"):
             cap = _ENGINE_CAPACITY_PROFILE.get("coqui", {"cpu_capable": False, "heavy": True})
             async with _placement.reservation(
                 "coqui", None, {},
@@ -14651,17 +15036,22 @@ async def synthesize(req: Request) -> Response:
         # peak is held before the call starts (#4079: a resident 1.7B-Base only
         # changes this request's own fit check, never the booking, and the
         # reservation keeps other admissions from evicting that base until
-        # release). Off (the default): unchanged behaviour.
-        if _capacity_admission_enabled():
+        # release). Off (the default): unchanged behaviour. An engine set to
+        # `cpu` is not admitted to a GPU (#6417, `_engine_env_cpu`).
+        if _capacity_admission_enabled() and not _engine_env_cpu(engine_id):
             cap = _ENGINE_CAPACITY_PROFILE.get(engine_id, {"cpu_capable": False, "heavy": True})
             async with _placement.reservation(
                 engine_id, model, {}, cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
                 pinned=_engine_env_pin(engine_id),
                 foreign=_foreign_policy(req),
+                retry=_capacity_retry(req),
             ) as adm:
                 if "noCapacity" in adm:
                     return _no_capacity(adm)
-                result = await asyncio.to_thread(engine.synthesize, model, voice, text, language)
+                # A cold lazy load goes to the card the reservation is on.
+                result = await asyncio.to_thread(
+                    engine.synthesize, model, voice, text, language, adm["device"]
+                )
         else:
             result = await asyncio.to_thread(engine.synthesize, model, voice, text, language)
     except VoiceLanguageUnsupportedError as exc:
@@ -15082,9 +15472,52 @@ async def synthesize_batch(req: Request) -> Response:
     try:
         # Offload like /synthesize so /health stays responsive while the
         # (potentially multi-second) batched forward runs on a worker thread.
-        result = await asyncio.to_thread(
-            engine.synthesize_batch, model, items, live_instruct
-        )
+        #
+        # #6417 — this is normally where a render's Qwen model loads, so a batch
+        # that would load one frees idle models first. This route never refuses
+        # a load: one that still does not fit goes ahead with a warning, and one
+        # beside the other Qwen tier is admitted at once (`retry=True`: no Node
+        # retry is coming). A warm batch takes no reservation, and neither does
+        # a `cpu` setting (`_engine_env_cpu`).
+        if (
+            _capacity_admission_enabled()
+            and not _engine_env_cpu("qwen")
+            and _placement.will_load("qwen", model, {})
+        ):
+            cap = _ENGINE_CAPACITY_PROFILE.get("qwen", {"cpu_capable": False, "heavy": True})
+            async with _placement.reservation(
+                "qwen", model, {}, cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
+                pinned=_engine_env_pin("qwen"),
+                retry=True,
+            ) as adm:
+                if "noCapacity" in adm:
+                    log.warning(
+                        "admission (qwen): loading model=%s over the soft recycle threshold: "
+                        "needs %d MiB and does not fit %s; loading anyway",
+                        model, adm["noCapacity"]["neededMb"], adm["noCapacity"]["deviceKey"],
+                    )
+                # A refusal carries no "device": the engine's own pref then applies.
+                result = await asyncio.to_thread(
+                    engine.synthesize_batch, model, items, live_instruct, adm.get("device")
+                )
+        else:
+            # #6417 — a warm batch holds no reservation, so its model is kept
+            # before the thread hop: another engine's load must not free it
+            # ahead of the engine's own claim. The 0.6B is claimed. The 1.7B
+            # is kept off other admissions' ladders instead: a claim here would
+            # be held while `synthesize_batch` waits for an in-flight design
+            # (`unload_design`), and that design waits for the claim to clear
+            # (`unload_base17`), so the design would time out.
+            if not isinstance(engine, QwenEngine):
+                claim = nullcontext()
+            elif model == "1.7b":
+                claim = _placement.protect_steps("qwen.base17")
+            else:
+                claim = engine._base_activity()
+            with claim:
+                result = await asyncio.to_thread(
+                    engine.synthesize_batch, model, items, live_instruct
+                )
     except VoiceLoadFailedError as exc:
         # #6423 — same shape as /synthesize; also covers an absent file in a
         # batch. No poison marking, no exception text in the body.

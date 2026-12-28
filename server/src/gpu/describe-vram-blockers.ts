@@ -3,12 +3,14 @@
 
    Lists models the USER controls whose VRAM admission has not freed for the
    refused op (a model in use, or that the sidecar's ladder exempts). An
-   IDLE resident Qwen base is excluded on purpose: evict-idle-tts.ts
-   already frees an idle one, so naming it here would be noise on top of an
-   action already taken — and (since finding 5) that holds regardless of
-   whether the blocked op is itself Qwen or a non-Qwen engine (Coqui/Kokoro):
-   evictIdleQwenBase now reclaims BOTH idle Qwen tiers for a non-Qwen op, not
-   just the one tier a Qwen op's own elevate-only rule would free.
+   IDLE resident Qwen base is excluded: evict-idle-tts.ts frees both for a
+   non-Qwen op (Coqui/Kokoro, finding 5) and for a voice design. For a Qwen
+   synth or mint it frees neither (#6417: the tiers never evict each other).
+   So for a refused Qwen synth, `/load` or clone (`blockedQwenTier`) the OTHER
+   resident tier is listed, with its Stop control; a mint needs both tiers, so
+   none is listed for it. During a render or repair the remedy is to wait, or
+   for the render's own synth to pause first; the only repair's own synth gets
+   the Stop (#5162).
 
    Coqui XTTS is named whenever it is resident on the GPU (#5000, owner
    decision); a Coqui reported on the CPU holds no VRAM and is skipped, as
@@ -52,8 +54,9 @@
    off). For every op, a Kokoro reported on the CPU holds no VRAM and is not
    listed.
 
-   #4066 — a voice design or a Quality op now auto-frees the standard Qwen
-   base and an on-GPU Kokoro (./evict-idle-tts.ts), EXCEPT while a render is
+   #4066 — a voice design auto-frees the standard Qwen base and an on-GPU
+   Kokoro, and a Quality op the Kokoro only (#6417: the Qwen tiers never evict
+   each other; ./evict-idle-tts.ts), EXCEPT while a render is
    in flight, where that model may be in use. In that one case the standard
    Qwen model IS the blocker and the honest remedy is to wait or pause, so it
    is named when `generationActive` is set.
@@ -121,7 +124,7 @@ export interface VramBlockerHealth {
   repairCount?: number;
   /** #4066 — the blocked op is that render's own synth call, so the render is
       the one asking for capacity and is never named as what holds the Qwen
-      model. Kokoro still gets the wait remedy during a render, except when the
+      model (#6417: except the other Qwen tier, see `blockedQwenTier`). Kokoro still gets the wait remedy during a render, except when the
       op is itself a Kokoro one (#5180, see `blockedEngine`), or when
       `repairOnly` is also set and `repairCount === 1` (#5162: the repair's own
       synth has failed, so there is nothing to wait for). Coqui gets the wait
@@ -139,6 +142,9 @@ export interface VramBlockerHealth {
       is never told to stop Kokoro or turn off its preload, because stopping
       unloads the model the op has to reload. */
   blockedEngine?: string;
+  /** #6417 — the tier of the refused Qwen synth, `/load` or clone. The other
+      tier, when resident, is listed: nothing frees it for this op but the user. */
+  blockedQwenTier?: '0.6b' | '1.7b';
   /** #4533 — a voice design is in flight, so the lever held the standard Qwen
       base back for it. */
   designInFlight?: boolean;
@@ -214,6 +220,23 @@ export function describeVramBlockers(health: VramBlockerHealth): VramBlocker[] {
       model: 'The Quality Qwen voice model',
       remedy: 'It is in use by the voice variant being made — wait for the variant to finish, then try again.',
     });
+  }
+  const tier = health.blockedQwenTier;
+  if (tier && (tier === '1.7b' ? health.qwenLoaded : health.qwenBase17Loaded)) {
+    const model = tier === '1.7b' ? 'The standard Qwen voice model' : 'The Quality Qwen voice model';
+    const control = tier === '1.7b' ? '"Qwen"' : '"Qwen 1.7B"';
+    const ownRepair = health.blockedOpIsRender && health.repairOnly && health.repairCount === 1;
+    if (!out.some((b) => b.model === model)) {
+      out.push({
+        model,
+        remedy:
+          !health.generationActive || ownRepair
+            ? `If it is busy, wait for it to finish; otherwise press Stop on ${control} in the Status menu.`
+            : health.blockedOpIsRender && !health.repairOnly
+              ? `A chapter render is in progress and may be using it — pause the render, press Stop on ${control} in the Status menu, then try again.`
+              : inUseWait,
+      });
+    }
   }
   /* The in-flight design above already says to wait for the design: don't list it twice. */
   if (health.qwenDesignResident && !(health.designInFlight && health.qwenLoaded)) {
