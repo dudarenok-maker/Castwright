@@ -2070,6 +2070,38 @@ describe('parser — #6493 a tag inside a line (es, fr)', () => {
     ]);
   });
 
+  it.each([
+    ['es', '«¿Vienes?», preguntó Ana. «No lo sé —respondió—, mañana veremos», dijo Juan.'],
+    ['fr', '« Viens-tu ? » demanda Ana. « Je ne sais pas, répondit-il, nous verrons », dit Juan.'],
+  ])('%s: the closing tag of a cut quotation beats the tag before it', (lang, line) => {
+    const index = buildNameIndex(roster, conventionsFor(lang)!);
+    const spans = spansOf(parseChapterStructure(line, index));
+    expect(spans.filter((s) => s.kind === 'speech').map((s) => s.speaker?.characterId)).toEqual([
+      'ana',
+      'juan',
+      'juan',
+    ]);
+  });
+
+  it('what an earlier tag gives the first piece holds for the whole line', () => {
+    const index = buildNameIndex(roster, conventionsFor('es')!);
+    const line = 'Ana contestó: «Vale,—preguntó—. ¿Vienes?»';
+    const spans = spansOf(parseChapterStructure(line, index));
+    expect(spans.filter((s) => s.kind === 'speech').map((s) => s.speaker?.characterId)).toEqual([
+      'ana',
+      'ana',
+    ]);
+  });
+
+  it('a piece that a tag named keeps its own name within one turn', () => {
+    const index = buildNameIndex(roster, conventionsFor('es')!);
+    const spans = spansOf(parseChapterStructure('—No,—dijo Ana—, nunca,—gritó Juan.', index));
+    expect(spans.filter((s) => s.kind === 'speech').map((s) => s.speaker?.characterId)).toEqual([
+      'ana',
+      'juan',
+    ]);
+  });
+
   it('leaves other dash languages alone', () => {
     const line = '— Да —сказал Антон—. Нет.';
     expect(spansOf(parseChapterStructure(line, idx)).map((s) => s.kind)).toEqual(['speech']);

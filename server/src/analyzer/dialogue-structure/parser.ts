@@ -231,6 +231,8 @@ export function anchorSpansFromTags(
   for (const i of tagIdx) if (!introduces(spans[i])) applyTag(spans[i], precedingSpeech(i));
   /* A speech that stood in front of a colon tag is not an earlier tag's to take. */
   const beforeColonTag = new Set(colonIdx.map(precedingSpeech));
+  /* #6493 — what a line's own tag said covers the whole line before an earlier tag reaches. */
+  shareAcrossCuts(spans);
   for (const i of tagIdx) {
     /* A narration gap is here only for Chinese: `introduces` is false elsewhere. */
     const end = spans.findIndex(
@@ -352,17 +354,24 @@ function parseDialogueSpans(text: string, base: number, openLen: number, index: 
   cuts.push(...inlineTagCuts(text, conv.language));
   cuts.sort((a, b) => a.at - b.at);
 
+  const verbs = [...conv.speechVerbStems, ...conv.beatVerbStems];
+  const hasListedVerb = (tag: SpanEvidence): boolean =>
+    hasStem(text.slice(tag.start - base, tag.end - base), verbs);
   let state: 'speech' | 'tag' = 'speech';
   let segStart = openLen;
   let inline = false;
   /* #6493 — the speech resumed behind a tag goes on from the speech before it, where
-     the tag names nobody or only the es and fr cuts resume it. */
+     the tag names nobody, only the es and fr cuts resume it, or the older verb lists do
+     not hold the tag's verb (so the line was one piece before the cuts). */
   let resumedInline = false;
   const push = (end: number) => {
     if (end <= segStart) return;
     const [before, tag] = [spans.at(-2), spans.at(-1)];
     const sameTurn =
-      state === 'speech' && before?.kind === 'speech' && (tag?.noAnchor || resumedInline);
+      state === 'speech' &&
+      before?.kind === 'speech' &&
+      tag !== undefined &&
+      (tag.noAnchor || resumedInline || !hasListedVerb(tag));
     spans.push({
       ...(sameTurn ? { sameTurn: true as const } : {}),
       kind: state,
@@ -395,7 +404,6 @@ function parseDialogueSpans(text: string, base: number, openLen: number, index: 
   /* Validate tag spans: a "tag" with no speech/beat verb was a mis-toggle →
      downgrade: whole text reverts to a single unanchored speech span. */
   const tagSpans = spans.filter((s) => s.kind === 'tag');
-  const verbs = [...conv.speechVerbStems, ...conv.beatVerbStems];
   const opensWithVerb = (tag: string): boolean =>
     conv.language in INLINE_DASH_OPEN &&
     leadingTagVerb(tag.replace(/^(?:\s|--|[—–-])+/u, ''), conv.language) !== null;

@@ -225,11 +225,13 @@ full commit history):
    to seed alternation that turned narration into speech). Where `TAG_OPEN` cuts at the same place
    (`—¡Ya!—gritó Ana.`), its tag is the one kept, and it names its speaker as before.
    **The pieces around a tag are one turn** (`sameTurn` on the later piece) where the tag carries
-   `noAnchor`, or where only these cuts resume the speech behind it: what another tag says about
-   one piece holds for all, and `resolveWindows` alternates over turns, not pieces. A speech
-   resumed behind a full stop after a `TAG_OPEN` tag (`? —preguntó. —Z`) is its own turn, as
-   before. A `noAnchor` tag does not end the reach of an earlier tag. Both the structure engine and
-   the stage-2 unit builder read these spans.
+   `noAnchor`, where only these cuts resume the speech behind it, or where the older verb lists do
+   not hold the tag's verb (that line was one piece before the cuts). What the line's own tags say
+   about one piece holds for all of them, and is shared before an earlier tag reaches forward;
+   `resolveWindows` alternates over turns, not pieces. Speech resumed behind a full stop after a
+   `TAG_OPEN` tag whose verb the older lists hold (`? —preguntó. —Z`) is still its own turn. A
+   `noAnchor` tag does not end the reach of an earlier tag. Both the structure engine and the
+   stage-2 unit builder read these spans.
 
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 

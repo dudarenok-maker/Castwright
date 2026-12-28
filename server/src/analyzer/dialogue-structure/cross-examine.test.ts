@@ -803,6 +803,85 @@ describe('crossExamine — speech around a cut tag (#6493)', () => {
     });
   });
 
+  /* An earlier tag in the paragraph must not take a line its own tag speaks for. */
+  describe.each([
+    [
+      'es, pronoun',
+      'es',
+      '«Hola», dijo Ana.\n«¿Vienes?», preguntó Juan. «No lo sé —añadió—, pero mañana veremos», dijo ella.',
+      'No lo sé',
+      'pero mañana veremos',
+      'ana',
+    ],
+    [
+      'fr, pronoun',
+      'fr',
+      '« Bonjour », dit Marie.\n« Viens-tu ? » demanda Juan. « Je ne sais pas, répondit-elle, nous verrons. » Elle sourit.',
+      'Je ne sais pas,',
+      'nous verrons.',
+      'marie',
+    ],
+  ])('%s: a cut quotation behind another tag', (_name, lang, body, first, second, right) => {
+    it.each(EVERY)('model says %s', (says) => {
+      const answer = said(says, right, 'juan');
+      const expected =
+        says === 'wrong'
+          ? { speaker: 'juan', confidence: CONFIDENCE.PRONOUN_KEEP_FLAG, reason: `pronoun-keep-flag:juan-vs-${right}`, flagged: true }
+          : says === 'right'
+            ? { speaker: right, confidence: CONFIDENCE.PRONOUN_CONFIRM, reason: `pronoun-confirm:${right}`, flagged: false }
+            : { speaker: right, confidence: CONFIDENCE.PRONOUN_CORRECT, reason: `pronoun-correct:${right}`, flagged: false };
+      expect(examine(lang, body, [[first, answer], [second, answer]])).toEqual([expected, expected]);
+    });
+  });
+
+  describe.each([
+    [
+      'es',
+      '«¿Vienes?», preguntó Ana. «No lo sé —respondió—, pero mañana veremos», dijo Juan.',
+      'No lo sé',
+      'pero mañana veremos',
+    ],
+    [
+      'fr',
+      '« Viens-tu ? » demanda Marie. « Je ne sais pas, répondit-il, nous verrons », dit Juan.',
+      'Je ne sais pas,',
+      'nous verrons',
+    ],
+  ])('%s: the named closing tag of a cut quotation names both halves', (lang, body, first, second) => {
+    it.each(EVERY)('model says %s', (says) => {
+      const answer = said(says, 'juan', 'ana');
+      expect(examine(lang, body, [[first, answer], [second, answer]])).toEqual([
+        tagged(says, 'juan', 'ana'),
+        tagged(says, 'juan', 'ana'),
+      ]);
+    });
+  });
+
+  /* `replicó` is a verb only the cuts know, so this line was one piece before them. */
+  it.each(['narrator', MALE_BUCKET_ID])(
+    'a line cut at a newly known verb takes one turn, model says %s',
+    (answer) => {
+      const lines = [
+        '—¿Vienes? —preguntó Ana.',
+        '—¡No! —gritó Juan.',
+        '—¿No vienes? —replicó.—Te espero.',
+        '—Bien.',
+        '—Adiós.',
+      ];
+      const texts = ['¿No vienes?', 'Te espero.', 'Bien.', 'Adiós.'];
+      expect(
+        examine('es', lines.join('\n'), texts.map((t): [string, string] => [t, answer])),
+      ).toEqual(
+        ['ana', 'ana', 'juan', 'ana'].map((id) => ({
+          speaker: id,
+          confidence: CONFIDENCE.ALT_CORRECT_FLAG,
+          reason: `alt-correct-flag:${id}`,
+          flagged: true,
+        })),
+      );
+    },
+  );
+
   /* Turn-taking: the two halves of the fourth line are one turn. */
   describe.each([
     [
