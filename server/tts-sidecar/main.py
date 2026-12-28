@@ -5644,11 +5644,11 @@ class PlacementController:
         add_load_steps: Optional[
             Callable[[str, str, Optional[str], Optional[dict], list["EvictStep"]], list["EvictStep"]]
         ] = None,
-        kept_tier_card: Optional[Callable[[str, Optional[str], Optional[dict]], Optional[str]]] = None,
+        kept_tier_card: Optional[Callable[[str, Optional[str], Optional[dict]], Optional[tuple]]] = None,
     ) -> None:
         self.probe = probe
-        # #6417 — the card of a resident model this op must not evict and is
-        # admitted beside even when it does not fit, else None.
+        # #6417 — what `_kept_qwen_tier_card` reports about a resident model this
+        # op must not evict and may be admitted beside, else None.
         self.kept_tier_card = kept_tier_card if kept_tier_card is not None else (lambda engine, model, cfg: None)
         # #6417 — extra eviction steps, run for a model load only.
         self.add_load_steps = (
@@ -6474,23 +6474,36 @@ class PlacementController:
                         engine, model, held[0], max(peak - credit_mb, 0), soft,
                     )
 
-        # #6417 — warm op or load: never refused for not fitting beside the
-        # other Qwen tier, which the ladder above does not free.
+        # #6417 — warm op or load: the ladder above never frees the other Qwen
+        # tier. When that tier is what stops the op fitting, it is admitted
+        # beside it; any other shortfall answers noCapacity, so Node can free
+        # the analyzer or another model and retry.
         if held is None:
-            card = self.kept_tier_card(engine, model, cfg)
-            # Not over another op's live booking: that shortfall clears when
-            # it releases, so the refusal (and Node's retry) stands.
-            if (
-                card is not None
-                and not self.ledger.reserved_mb(card)
-                and any(key == card for key, _, _ in self._gpu_candidates(devices, constraint))
-            ):
-                held = self.ledger.hold(card, peak, engine)
-                log.warning(
-                    "admission (%s): %s model=%s over the soft recycle threshold on %s: "
-                    "needs %d MiB and does not fit beside the other Qwen tier; admitted anyway",
-                    engine, "loading" if load else "running", model, card, max(peak - credit_mb, 0),
-                )
+            kept = self.kept_tier_card(engine, model, cfg)
+            if kept is not None:
+                card, other, other_mb, own_warm_mb, own_load_mb = kept
+                rows = [c for c in self._gpu_candidates(devices, constraint) if c[0] == card]
+                live = self._live_credit(engine, model, cfg, protect, credit_card, credit_mb)
+                # Three tests. No other op's booking (that clears on release).
+                # Nothing is freed here, so weights still to be loaded must fit
+                # in what is free now. And the op must fit once the other
+                # tier's memory (and its own resident weights) count as free.
+                if (
+                    rows
+                    and not self.ledger.reserved_mb(card)
+                    and rows[0][1] >= own_load_mb
+                    and self.ledger.best_fit(
+                        self._credit_candidates(rows, card, live + own_warm_mb + other_mb), peak, reserve_cap
+                    )
+                ):
+                    held = self.ledger.hold(card, peak, engine)
+                    log.warning(
+                        "admission (%s): %s model=%s over the soft recycle threshold on %s: needs %d MiB "
+                        "beside the loaded Qwen %s model (~%d MiB), which is never unloaded for it; "
+                        "admitted anyway",
+                        engine, "loading" if load else "running", model, card, max(peak - credit_mb, 0),
+                        other, other_mb,
+                    )
 
         mem_before_mb: Optional[int] = None
         peak_baseline_mb: Optional[int] = None
@@ -7359,17 +7372,35 @@ def _own_resident_tier(
     return ("qwen.base17", weights, card)
 
 
-def _kept_qwen_tier_card(engine: str, model: Optional[str], cfg: Optional[dict]) -> Optional[str]:
-    """#6417 — PlacementController.kept_tier_card: the card of the OTHER Qwen
-    tier when it is resident and this is a synth, `/load` or clone op, else
-    None. That op never evicts it, so it is admitted beside it."""
+def _kept_qwen_tier_card(
+    engine: str, model: Optional[str], cfg: Optional[dict]
+) -> Optional[tuple[str, str, int, int, int]]:
+    """#6417 — PlacementController.kept_tier_card: for a synth, `/load` or clone
+    op while the OTHER Qwen tier is resident, `(card, other_tier, other_mb,
+    own_warm_mb, own_load_mb)`, else None. `other_mb` is what the other tier
+    holds. The op's own weights are `own_load_mb` when still to be loaded, else
+    `own_warm_mb` when resident and not already in `_own_resident_tier`'s credit
+    (the 0.6B; the 1.7B is)."""
     if engine != "qwen" or (cfg or {}).get("op") not in (None, "clone"):
         return None
     qwen = ENGINES.get("qwen")
     if not isinstance(qwen, QwenEngine):
         return None
-    other = qwen._base if "1.7b" in (model or "") else qwen._base17
-    return None if other is None else _qwen_resident_device_key(qwen)
+    mb06 = getattr(qwen, "_base_weights_mb", 0) or _QWEN_BASE_WEIGHTS_MB
+    mb17 = getattr(qwen, "_base17_weights_mb", 0) or _QWEN_BASE17_WEIGHTS_MB
+    wants17 = "1.7b" in (model or "")
+    own, other = (qwen._base17, qwen._base) if wants17 else (qwen._base, qwen._base17)
+    card = None if other is None else _qwen_resident_device_key(qwen)
+    if card is None:
+        return None
+    own_mb = mb17 if wants17 else mb06
+    return (
+        card,
+        "0.6B" if wants17 else "1.7B",
+        mb06 if wants17 else mb17,
+        own_mb if own is not None and not wants17 else 0,
+        own_mb if own is None else 0,
+    )
 
 
 def _will_load_model(engine: str, model: Optional[str], cfg: Optional[dict]) -> bool:

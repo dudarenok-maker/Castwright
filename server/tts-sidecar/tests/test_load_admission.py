@@ -486,6 +486,14 @@ _CTX_MB, _BASE_MB, _BASE17_MB = 400, 1800, 4200
 
 
 class _TierQwen(_FakeLoadQwen):
+    def _ensure_base_loaded(self, device: Optional[str] = None) -> None:
+        super()._ensure_base_loaded(device)
+        self._base_weights_mb = _BASE_MB
+
+    def _ensure_base17_loaded(self, device: Optional[str] = None) -> None:
+        super()._ensure_base17_loaded(device)
+        self._base17_weights_mb = _BASE17_MB
+
     def synthesize(self, model, voice, text, language=None, device=None):
         return main.SynthResult(pcm=b"\x00\x00", sample_rate=24000)
 
@@ -522,7 +530,7 @@ def _tier_card(monkeypatch, fake, total_mb: int, outside_mb: int = 0) -> None:
         free = total_mb - _CTX_MB - outside_mb
         free -= _BASE_MB if fake._base is not None else 0
         free -= _BASE17_MB if fake._base17 is not None else 0
-        return [{"kind": "cuda", "index": 0, "label": "g0", "totalMb": total_mb, "freeMb": free}]
+        return [{"kind": "cuda", "index": 0, "label": "g0", "totalMb": total_mb, "freeMb": max(free, 0)}]
 
     monkeypatch.setattr(main._placement, "probe", probe)
 
@@ -554,13 +562,13 @@ def test_mixed_tier_batches_never_evict_a_qwen_tier(monkeypatch, tier_client, or
 
 
 @pytest.mark.parametrize(
-    "first,second",
-    [({}, {"model": "1.7b"}), ({"model": "1.7b"}, {})],
+    "first,second,total_mb",
+    [({}, {"model": "1.7b"}, 8188), ({"model": "1.7b"}, {}, 6144)],
     ids=["17b-beside-06b", "06b-beside-17b"],
 )
-def test_load_keeps_the_other_qwen_tier_on_a_6gb_card(monkeypatch, tier_client, caplog, first, second):
+def test_load_keeps_the_other_qwen_tier(monkeypatch, tier_client, caplog, first, second, total_mb):
     fake = tier_client.fake_qwen
-    _tier_card(monkeypatch, fake, total_mb=6144)
+    _tier_card(monkeypatch, fake, total_mb=total_mb)
     fake._ensure_base_loaded() if not first else fake._ensure_base17_loaded()
 
     with caplog.at_level(logging.WARNING, logger="sidecar"):
@@ -572,10 +580,10 @@ def test_load_keeps_the_other_qwen_tier_on_a_6gb_card(monkeypatch, tier_client, 
     assert _live_reservations() == []
 
 
-@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
-def test_warm_synth_keeps_the_other_qwen_tier_on_a_6gb_card(monkeypatch, tier_client, caplog, model):
+@pytest.mark.parametrize("model,total_mb", [("0.6b", 6144), ("1.7b", 8188)])
+def test_warm_synth_keeps_the_other_qwen_tier(monkeypatch, tier_client, caplog, model, total_mb):
     fake = tier_client.fake_qwen
-    _tier_card(monkeypatch, fake, total_mb=6144)
+    _tier_card(monkeypatch, fake, total_mb=total_mb)
     fake._ensure_base_loaded()
     fake._ensure_base17_loaded()
 
@@ -722,3 +730,46 @@ def test_engine_synthesize_loads_on_the_given_device(monkeypatch, engine_cls):
         engine.synthesize("m", "v", "Hi.", None, device="cuda:1")
 
     assert seen == ["cuda:1"]
+
+
+@pytest.mark.parametrize("route", ["load", "synthesize"])
+def test_kept_tier_admits_and_names_the_other_tier(monkeypatch, tier_client, caplog, route):
+    # 6188 - 400 - 4200 = 1588 MiB free, all of it taken by the 1.7B.
+    fake = tier_client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=6188)
+    fake._ensure_base17_loaded()
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = _post_qwen(tier_client, route, "0.6b")
+
+    assert r.status_code == 200
+    assert [m for m in caplog.messages if "beside the loaded Qwen 1.7B model" in m]
+    assert _live_reservations() == []
+
+
+@pytest.mark.parametrize("route", ["load", "synthesize"])
+def test_outside_usage_beside_the_other_tier_is_no_capacity(monkeypatch, tier_client, route):
+    # 8188 - 400 - 4200 - 3000 = 588 MiB free: not even the 0.6B weights fit.
+    fake = tier_client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=8188, outside_mb=3000)
+    fake._ensure_base17_loaded()
+
+    r = _post_qwen(tier_client, route, "0.6b")
+
+    assert r.status_code == 503
+    assert r.json()["deviceKey"] == "cuda:0"
+    assert fake._base is None
+    assert _live_reservations() == []
+
+
+def test_a_card_too_small_even_without_the_other_tier_is_no_capacity(monkeypatch, tier_client):
+    # The cold 1.7B does not fit 6144 MiB even with the 0.6B's memory free.
+    fake = tier_client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=6144)
+    fake._ensure_base_loaded()
+
+    r = _post_qwen(tier_client, "load", "1.7b")
+
+    assert r.status_code == 503
+    assert fake._base17 is None
+    assert fake._base is not None
