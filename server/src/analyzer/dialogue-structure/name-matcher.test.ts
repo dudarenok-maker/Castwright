@@ -177,6 +177,46 @@ describe('buildNameIndex — alias token gate (#1774)', () => {
   });
 });
 
+describe('buildNameIndex — a name that names someone by their owner (#6680)', () => {
+  const alice = { id: 'alice', name: 'Alice' };
+  const subjectIn = (other: { id: string; name: string; aliases?: string[] }, text: string) =>
+    findSubjectName(text, buildNameIndex([alice, other], en))?.id ?? null;
+
+  it("keeps Alice when the cast holds Alice's Sister", () => {
+    expect(subjectIn({ id: 'sister', name: "Alice's Sister" }, 'said Alice')).toBe('alice');
+  });
+  it('keeps Alice when the other name has a curly apostrophe', () => {
+    expect(subjectIn({ id: 'sister', name: 'Alice’s Sister' }, 'said Alice')).toBe('alice');
+    // The stemmer leaves `’s` in place, so only the index shows that the word was left out.
+    const idx = buildNameIndex([{ id: 'sister', name: 'Alice’s Sister' }], en);
+    expect([...idx.stems.keys()]).toEqual(['sister']);
+  });
+  it("keeps Alice when the other name is wrongly title-cased (Alice'S Sister)", () => {
+    expect(subjectIn({ id: 'sister', name: "Alice'S Sister" }, 'said Alice')).toBe('alice');
+  });
+  it('still finds the sister by her own word', () => {
+    expect(subjectIn({ id: 'sister', name: "Alice's Sister" }, 'said the sister')).toBe('sister');
+  });
+  it('keeps Alice when the owner word is in an alias of another character', () => {
+    const other = { id: 'lorina', name: 'Lorina', aliases: ["Alice's Sister"] };
+    expect(subjectIn(other, 'said Alice')).toBe('alice');
+  });
+  it("still finds a one-word name that ends in 's", () => {
+    const idx = buildNameIndex([{ id: 'fagin', name: "Fagin's" }], en);
+    expect(findSubjectName('said Fagin', idx)?.id).toBe('fagin');
+  });
+  it('leaves a first name shared by two characters ambiguous', () => {
+    const idx = buildNameIndex(
+      [
+        { id: 'brown', name: 'Alice Brown' },
+        { id: 'green', name: 'Alice Green' },
+      ],
+      en,
+    );
+    expect(findSubjectName('said Alice', idx)).toBeNull();
+  });
+});
+
 describe('findSubjectName — other languages', () => {
   const ruIdx = buildNameIndex(
     [{ id: 'anton', name: 'Антон' }, { id: 'valeri', name: 'Валери' }, { id: 'olga', name: 'Ольга' }],

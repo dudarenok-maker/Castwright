@@ -242,6 +242,13 @@ full commit history):
    changed, but a pronoun after a preposition (`vers elle`) also matched. German, Spanish, French
    and Russian therefore still take the name.
 
+8. **A word that names the owner is not a name (#6680).** In a name or alias such as
+   `Alice's Sister`, a word ending in `'s` or `’s` (any case) that is not the last word is left out of
+   `buildNameIndex`. Indexed, `alice` belonged to two characters and was dropped for both, so
+   `said Alice` named nobody. A one-word name such as `Fagin's` is its own last word and stays. On
+   the labelled English passages, after step 7: confident right names 897 → 958, confident wrong
+   names 102 → 96.
+
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
 | Key | Env var | Type | Default | Help |

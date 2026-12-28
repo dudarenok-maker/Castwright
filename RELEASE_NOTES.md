@@ -78,6 +78,7 @@
 - **Links on the release notes page are now links you can tap.** They showed as brackets and a long address, which could make the page wider than a phone screen. The What's new banner shows just the link's words. (#6660)
 - **Keeping a voice preview no longer pauses for several seconds when its optional files are missing.** (#6656)
 - **More spoken lines get the right speaker when the text says “he said” or “she said” and names somebody else just before.** Analyse a book again to get this. (#6679)
+- **A character is recognised again in “said Alice” when the book also has “Alice’s sister”.** Analyse a book again to get this. (#6680)
 
 # Castwright 1.18.0
 

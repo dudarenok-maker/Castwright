@@ -10,6 +10,12 @@ function tokensOf(s: string): string[] {
     .filter(Boolean);
 }
 
+/** #6680 — `Alice's` in `Alice's Sister` names the owner, not this character, and indexing
+    it made `alice` ambiguous. The last word always stays (`Fagin's`). */
+function withoutOwnerWords(toks: string[]): string[] {
+  return toks.filter((tok, i) => i === toks.length - 1 || !/['’]s$/iu.test(tok));
+}
+
 /** A cased-lowercase leading char marks a determiner/common word, not a
     proper-name part. Caseless scripts (Han/Kana) have no case
     (`toUpperCase() === toLowerCase()`), so their tokens are never gated. */
@@ -32,7 +38,7 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
   };
   for (const c of roster) {
     if (c.id === 'narrator') continue;
-    for (const tok of tokensOf(c.name)) add(tok, c.id); // name field: authoritative, unconditional
+    for (const tok of withoutOwnerWords(tokensOf(c.name))) add(tok, c.id); // name field: no case gate
     for (const alias of c.aliases ?? []) {
       // #1774 — a MULTI-word alias is often a relational descriptor
       // ("her mother", "the captain"), not a proper name; its lowercase tokens
@@ -41,7 +47,7 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
       // cause: "her" tokenized out of "her mother"). A single-word alias stays
       // unconditional so a lowercase epithet ("шеф") still anchors.
       const toks = tokensOf(alias);
-      for (const tok of toks) if (toks.length === 1 || !isLowercaseWord(tok)) add(tok, c.id);
+      for (const tok of withoutOwnerWords(toks)) if (toks.length === 1 || !isLowercaseWord(tok)) add(tok, c.id);
     }
   }
   for (const s of ambiguous) stems.delete(s);
