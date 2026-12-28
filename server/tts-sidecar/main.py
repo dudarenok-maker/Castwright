@@ -14908,9 +14908,27 @@ async def synthesize_batch(req: Request) -> Response:
     try:
         # Offload like /synthesize so /health stays responsive while the
         # (potentially multi-second) batched forward runs on a worker thread.
-        result = await asyncio.to_thread(
-            engine.synthesize_batch, model, items, live_instruct
-        )
+        #
+        # #6417 — this is normally where a render's Qwen model loads, so a batch
+        # that would load one is admitted like /synthesize: idle models are freed
+        # first, and a load that does not fit the card is refused. A warm batch
+        # takes no reservation.
+        if _capacity_admission_enabled() and _placement.will_load("qwen", model, {}):
+            cap = _ENGINE_CAPACITY_PROFILE.get("qwen", {"cpu_capable": False, "heavy": True})
+            async with _placement.reservation(
+                "qwen", model, {}, cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
+                pinned=_engine_env_pin("qwen"),
+                foreign=_foreign_policy(req),
+            ) as adm:
+                if "noCapacity" in adm:
+                    return _no_capacity(adm)
+                result = await asyncio.to_thread(
+                    engine.synthesize_batch, model, items, live_instruct
+                )
+        else:
+            result = await asyncio.to_thread(
+                engine.synthesize_batch, model, items, live_instruct
+            )
     except DesignContentionTimeoutError as exc:
         # #2070 — same design-wins eviction policy as /synthesize.
         log.warning(

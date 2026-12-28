@@ -7,6 +7,7 @@ call, and a no-fit probe returns 503 `{noCapacity, neededMb, deviceKey}`
 before the engine is ever asked to load."""
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
 from typing import Optional
@@ -288,3 +289,120 @@ def test_load_qwen_base17_flag_on_favours_roomier_device(monkeypatch, load_clien
     fake = load_client_qwen.fake_qwen
     assert fake.base17_load_calls == ["cuda:1"]
     assert fake.base_load_calls == []
+
+
+# --- `/synthesize-batch` (#6417) ---
+# A Qwen chapter render loads its model lazily on this route, so a batch that
+# would load one is admitted like `/synthesize`. A warm batch is not.
+
+_ROOMY_MB = 20000
+_NO_ROOM_MB = 500
+
+
+class _FakeBatchQwen(_FakeLoadQwen):
+    def __init__(self) -> None:
+        super().__init__()
+        self.batch_calls = 0
+        self.live_reservations_during_batch: list[int] = []
+
+    def synthesize_batch(self, model, items, live_instruct=False):
+        self.batch_calls += 1
+        self.live_reservations_during_batch.append(len(_live_reservations()))
+        return main.SynthBatchResult(pcms=[b"\x00\x00"], sample_rate=24000)
+
+
+def _live_reservations() -> list:
+    return [t for held in main._placement.ledger._by_device.values() for t in held]
+
+
+@pytest.fixture
+def batch_client(monkeypatch):
+    monkeypatch.delenv("QWEN_DEVICE", raising=False)
+    fake = _FakeBatchQwen()
+    monkeypatch.setitem(main.ENGINES, "qwen", fake)
+    monkeypatch.delitem(main.ENGINES, "kokoro", raising=False)
+    monkeypatch.setenv("SEG_CAPACITY_ADMISSION", "1")
+    main._reset_poison_for_test()
+    with TestClient(main.app) as c:
+        c.fake_qwen = fake  # type: ignore[attr-defined]
+        yield c
+    main._reset_poison_for_test()
+
+
+def _fake_card(monkeypatch, free_mb: int, total_mb: int = 24000) -> list[int]:
+    probes: list[int] = []
+
+    def probe():
+        probes.append(1)
+        return [{"kind": "cuda", "index": 0, "label": "g0", "totalMb": total_mb, "freeMb": free_mb}]
+
+    monkeypatch.setattr(main._placement, "probe", probe)
+    # Nothing idle to free, and no real allocator-cache reclaim.
+    monkeypatch.setattr(main._placement, "idle_evict_steps", lambda device_key, engine: [])
+    monkeypatch.setattr(main._placement, "add_load_steps", lambda device_key, engine, model, cfg, steps: steps)
+    monkeypatch.setattr(main._placement, "reclaim", lambda device_key: False)
+    return probes
+
+
+def _post_batch(client):
+    return client.post(
+        "/synthesize-batch",
+        json={"engine": "qwen", "model": "0.6b", "items": [{"voice": "a", "text": "Hi."}]},
+    )
+
+
+def test_batch_load_nocapacity_returns_503(monkeypatch, batch_client):
+    _fake_card(monkeypatch, free_mb=_NO_ROOM_MB, total_mb=8000)
+    inflight_before = main._inflight_synth
+
+    r = _post_batch(batch_client)
+
+    assert r.status_code == 503
+    assert r.json()["noCapacity"] is True
+    assert batch_client.fake_qwen.batch_calls == 0
+    assert main._inflight_synth == inflight_before
+
+
+def test_batch_load_reserves_and_releases(monkeypatch, batch_client):
+    _fake_card(monkeypatch, free_mb=_ROOMY_MB)
+
+    r = _post_batch(batch_client)
+
+    assert r.status_code == 200
+    assert r.content.endswith(b"\x00\x00")
+    assert batch_client.fake_qwen.live_reservations_during_batch == [1]
+    assert _live_reservations() == []
+
+
+def test_batch_load_over_soft_threshold_runs_with_a_warning(monkeypatch, batch_client, caplog):
+    _fake_card(monkeypatch, free_mb=_ROOMY_MB)
+    monkeypatch.setattr(main._placement.ledger, "_soft_capacity_mib", lambda total: 100)
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = _post_batch(batch_client)
+
+    assert r.status_code == 200
+    assert batch_client.fake_qwen.batch_calls == 1
+    assert [m for m in caplog.messages if "soft recycle threshold" in m]
+
+
+def test_batch_warm_model_takes_no_reservation(monkeypatch, batch_client):
+    probes = _fake_card(monkeypatch, free_mb=_NO_ROOM_MB, total_mb=8000)
+    batch_client.fake_qwen._base = object()
+
+    r = _post_batch(batch_client)
+
+    assert r.status_code == 200
+    assert batch_client.fake_qwen.live_reservations_during_batch == [0]
+    assert probes == []
+
+
+def test_batch_flag_off_takes_no_reservation(monkeypatch, batch_client):
+    probes = _fake_card(monkeypatch, free_mb=_NO_ROOM_MB, total_mb=8000)
+    monkeypatch.setenv("SEG_CAPACITY_ADMISSION", "0")
+
+    r = _post_batch(batch_client)
+
+    assert r.status_code == 200
+    assert batch_client.fake_qwen.live_reservations_during_batch == [0]
+    assert probes == []
