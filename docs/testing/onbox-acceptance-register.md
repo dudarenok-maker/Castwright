@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 35 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 36 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 11 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A150 -->
+<!-- next-id: A151 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -733,6 +733,25 @@ Users update with their old release's updater, so nothing can be fixed for them 
 **Setup:** Build a release-candidate zip from `main` and stage it into a real installed release. Keep the pip output, and `pip list` before and after the first start, in this row. During these runs, count the `meta tensor` and `recovered on in-process retry` lines in the log.
 
 **Criteria:** Plan 315, "Manual acceptance" 1 to 4; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
+
+### A150 · Idle voice models are freed before a load would cross the soft recycle threshold ([#6417](https://github.com/dudarenok-maker/Castwright/issues/6417)) · **single 8 GB card**
+
+The capacity rule and the two new eviction steps are unit-tested with fake cards; only a real card shows whether the sidecar stays under its limits. Related rows: A13 (idle Coqui reclaim, whose mixed render failed on this issue) and A132 (0.6B and 1.7B-Base do not fit together).
+
+**Owed:**
+
+- **Coqui chapter, then Qwen chapter.** Render a chapter whose whole cast is on Coqui, then at once a Qwen chapter. The sidecar log shows `evicted step coqui` before Qwen loads, reserved memory stays under the soft threshold (7727 MB on an 8 GB card), and there is no restart. A wait of up to about 30 seconds before Qwen loads is expected (Coqui's idle time).
+- **Standard and Quality characters in one Qwen book, with one Kokoro fallback line.** The log shows the Kokoro or Qwen 0.6B step before the 1.7B-Base loads, never 0.6B, 1.7B and Kokoro resident together, and no restart. Record how many times a Qwen model was reloaded and what that cost in minutes.
+- **Two Coqui chapters in a row.** XTTS loads once, not once per chapter.
+- **The over-threshold warning.** Record every `over the soft recycle threshold` line: the engine, model, needed MiB and soft capacity, what was resident at that moment, and whether a soft or hard recycle followed. It should appear only when nothing idle was left to free.
+- **No new failure.** No chapter fails with a no-capacity error that rendered before. Record any `noCapacity` line, and the sidecar's peak committed memory.
+- **The smallest card at hand.** If a 4 GB or 6 GB card is available, load Coqui on it: it must still be admitted, with the warning if it is over the threshold.
+
+**Proven so far:** Not yet run.
+
+**Setup:** The 8 GB card pinned with `CUDA_VISIBLE_DEVICES=0`, no other program using it. A book with Coqui chapters and Qwen chapters, with at least one character set to Quality and one line that falls back to Kokoro. Run the server from an isolated worktree, not under `tsx watch` in a checkout other sessions use.
+
+**Criteria:** The bullets above; the owner's decision comment on [#6417](https://github.com/dudarenok-maker/Castwright/issues/6417).
 
 ## Group B — local Ollama analyzer only
 
