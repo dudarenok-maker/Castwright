@@ -15,11 +15,19 @@ import {
   // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
 } from '../../tts-sidecar/scripts/bootstrap-venv.mjs';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { ORT_CPU_STEP, ORT_LOAD_CHECK } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { ORT_CPU_STEP, ORT_LOAD_CHECK, writeOrtMarker } from '../../tts-sidecar/scripts/install-ort.mjs';
 import { readStamp, writeStamp, resolveRequired } from '../../tts-sidecar/scripts/venv-migration.mjs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fakeOrtVenv } from './test-support/fake-ort-venv.js';
+import { spawnSync } from 'node:child_process';
+
+// main() probes the GPU and creates the venv through these; neither may run for real.
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:child_process')>()),
+  execSync: vi.fn(() => ''),
+  spawnSync: vi.fn(() => ({ status: 0, stdout: 'cp312\n' })),
+}));
 
 const SIDECAR_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'tts-sidecar');
 const CPU_SENTENCE =
@@ -27,6 +35,19 @@ const CPU_SENTENCE =
   'The other voice engines still use the graphics card.';
 const loads = () => true;
 const loadsNothing = () => false;
+const NVIDIA_PREINSTALL = [
+  'install',
+  'torch==2.14.1+cu132',
+  'torchaudio==2.11.1+cu132',
+  'nvidia-cudnn-cu13==9.24.0.43',
+  'nvidia-cublas==13.4.1.3',
+  'nvidia-cufft==12.2.0.57',
+  'nvidia-cuda-runtime==13.2.86',
+  'nvidia-cuda-nvrtc==13.2.86',
+  'nvidia-nvjitlink==13.2.86',
+  '--index-url',
+  'https://download.pytorch.org/whl/cu132',
+];
 
 /** A fake `runPip` that records every pip arg list and fails the calls whose
     joined args match any `failOn` substring. */
@@ -61,41 +82,36 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
   });
   afterEach(() => stdoutSpy.mockRestore());
 
-  it('nvidia pre-installs cu128 torch, then the overlay, then swaps onnxruntime → onnxruntime-gpu', () => {
+  it('nvidia pre-installs cu132 torch and the CUDA libraries, then the overlay, then swaps onnxruntime → onnxruntime-gpu', () => {
     const pip = fakePip();
     expect(installForProfile('/py', 'nvidia', pip.run, 'win32', null)).toBe('nvidia');
     const joined = pip.calls.map((c) => c.join(' '));
-    // cu128 torch FIRST (PyPI default torch is CPU-only on Windows) — the exact
-    // pins are read from the overlay, so the overlay's torch==X is then satisfied.
-    expect(joined[0]).toMatch(
-      /^install torch==\S+ torchaudio==\S+ --index-url https:\/\/download\.pytorch\.org\/whl\/cu128$/,
-    );
+    // cu132 torch FIRST (PyPI default torch is CPU-only on Windows), in one call
+    // with the libraries it was built with; no --no-cache-dir, so a retry does not
+    // download everything again (#6319).
+    expect(pip.calls[0]).toEqual(NVIDIA_PREINSTALL);
     // overlay next (pulls plain onnxruntime via kokoro-onnx), then the GPU swap —
     // so onnxruntime-gpu unambiguously owns the shared onnxruntime/ namespace.
     expect(joined[1]).toMatch(/install -r .*nvidia-cuda\.txt/);
     // INSTALL BEFORE UNINSTALL (#5771): GPU wheel first, then the plain uninstall, then the same install again.
-    expect(joined[2]).toBe('install --force-reinstall --no-deps onnxruntime-gpu>=1.26,<1.27');
+    expect(joined[2]).toBe('install --force-reinstall --no-deps onnxruntime-gpu>=1.32,<1.33');
     // side-28: the install step now carries an explicit version constraint (see
     // install-ort.mjs's ONNXRUNTIME_GPU_CONSTRAINT) so the runtime isn't whatever
     // happened to be latest on PyPI on install date.
     expect(joined[3]).toBe('uninstall -y onnxruntime');
-    expect(joined[4]).toBe('install --force-reinstall --no-deps onnxruntime-gpu>=1.26,<1.27');
-    // #2600: a final, separate cuDNN(+cublas+cufft+cuda-runtime) install —
-    // deliberately WITHOUT --no-deps (see install-ort.mjs's extraRuntimeSteps)
-    // so onnxruntime-gpu's CUDAExecutionProvider can actually construct an
-    // InferenceSession instead of silently falling back to CPU. cublas is
-    // pinned alongside cuDNN (review finding M2) rather than left to resolve
-    // unpinned. Pass 2 review (N4/N6, PR #2617): cublas is `~=12.8.0`, not
-    // `~=12.9` — floor-plus-cap on the 12.8.x line torch cu128 bundles,
-    // matching install-ort.mjs's own corrected comment — and nvrtc is
-    // dropped entirely (onnxruntime's own DLL list never looks for it on
-    // Windows). cuDNN tightened to `~=9.19.0` and cufft/cuda-runtime added
-    // 2026-08-31 (register row A28, discharged/on-box confirmed) — see
-    // install-ort.mjs's own comment on NVIDIA_CUDNN_CONSTRAINT for the real
-    // torch-breaking regression an unpinned `~=9.0` caused on real hardware.
-    expect(joined[5]).toBe(
-      'install nvidia-cudnn-cu12~=9.19.0 nvidia-cublas-cu12~=12.8.0 nvidia-cufft-cu12~=11.3.3 nvidia-cuda-runtime-cu12~=12.8.0',
-    );
+    expect(joined[4]).toBe('install --force-reinstall --no-deps onnxruntime-gpu>=1.32,<1.33');
+    // #2600: a final, separate install of the libraries, without --no-deps, so the
+    // CUDA execution provider can build a session. The same six exact pins as the
+    // torch pre-install (#6319).
+    expect(pip.calls[5]).toEqual([
+      'install',
+      'nvidia-cudnn-cu13==9.24.0.43',
+      'nvidia-cublas==13.4.1.3',
+      'nvidia-cufft==12.2.0.57',
+      'nvidia-cuda-runtime==13.2.86',
+      'nvidia-cuda-nvrtc==13.2.86',
+      'nvidia-nvjitlink==13.2.86',
+    ]);
     expect(pip.calls).toHaveLength(6);
   });
 
@@ -109,7 +125,7 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
   // Pass 3 review finding N8 (PR #2617): the cuDNN step is named distinctly from
   // the ORT swap steps.
   it('nvidia: a failed cuDNN step (#2600) is fatal when nothing loads, and named correctly', () => {
-    const pip = fakePip(['nvidia-cudnn-cu12']); // only the cuDNN step fails
+    const pip = fakePip(['install nvidia-cudnn-cu13']); // only the cuDNN step fails
     expect(() =>
       installForProfile('/py', 'nvidia', pip.run, 'win32', null, undefined, loadsNothing),
     ).toThrow(/cuDNN\/cublas runtime install failed/);
@@ -238,7 +254,9 @@ describe('installForProfile — AMD pip calls in order (#433)', () => {
     'install torch==2.11.0+rocm7.2 torchaudio==2.11.0+rocm7.2 --index-url https://download.pytorch.org/whl/rocm7.2';
   const UNINSTALL = 'uninstall -y torch torchaudio triton-rocm';
   const CPU_INDEX =
-    'install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cpu';
+    'install torch==2.14.1 ; sys_platform != "darwin" torchaudio==2.11.1 ; sys_platform != "darwin" ' +
+    'torch==2.11.0 ; sys_platform == "darwin" torchaudio==2.11.0 ; sys_platform == "darwin" ' +
+    '--index-url https://download.pytorch.org/whl/cpu';
 
   it('in a container: the ROCm index first, then the amd overlay', () => {
     vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
@@ -402,5 +420,203 @@ describe('installForProfile: Kokoro falls back to the CPU (#6170)', () => {
     const pip = fakePip(['onnxruntime-gpu']);
     main({ runPip: pip.run, ortLoads: loads });
     expect(readStamp(d)).toMatchObject({ profile: 'nvidia', reqHash });
+  });
+});
+
+describe('installForProfile: the NVIDIA pre-install is one pip call (#6319)', () => {
+  const dirs: string[] = [];
+  const realArgv = process.argv;
+  beforeEach(() => {
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
+  });
+  afterEach(() => {
+    process.argv = realArgv;
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    for (const d of dirs.splice(0))
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  /** Run main() on an NVIDIA box, over no venv at all or over an outdated one. */
+  function setUp(kind: 'fresh' | 'in-place', pip: ReturnType<typeof fakePip>) {
+    const d = mkdtempSync(join(tmpdir(), 'venv-'));
+    dirs.push(d);
+    if (kind === 'in-place') {
+      const py = venvPythonPath(d, process.platform);
+      mkdirSync(dirname(py), { recursive: true });
+      writeFileSync(py, '');
+      const { pythonTag } = resolveRequired(SIDECAR_DIR, 'nvidia');
+      writeStamp(d, { pythonTag, profile: 'nvidia', reqHash: 'old' });
+    }
+    vi.stubEnv('SIDECAR_VENV_DIR', d);
+    vi.stubEnv('ACCELERATOR', 'nvidia');
+    vi.stubEnv('PIP_CONSTRAINT', '');
+    process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', 'python'];
+    main({ runPip: pip.run, ortLoads: loads });
+  }
+
+  it.each(['fresh', 'in-place'] as const)('%s: the first pip call is the whole set', (kind) => {
+    const pip = fakePip();
+    setUp(kind, pip);
+    expect(pip.calls[0]).toEqual(NVIDIA_PREINSTALL);
+    expect(pip.calls.filter((c) => c.includes('--index-url'))).toHaveLength(1);
+  });
+
+  it.each(['fresh', 'in-place'] as const)('%s: when it fails, no other pip call runs', (kind) => {
+    const pip = fakePip(['--index-url']);
+    expect(() => setUp(kind, pip)).toThrow('exit 1');
+    expect(pip.calls).toEqual([NVIDIA_PREINSTALL]);
+  });
+
+  it('the error names the step, not the whole pip command', () => {
+    const pip = fakePip(['--index-url']);
+    let message = '';
+    try {
+      installForProfile('/py', 'nvidia', pip.run, 'win32', null);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toBe('torch pre-install failed for the nvidia overlay');
+  });
+});
+
+describe('main(): the NVIDIA driver check (#6319)', () => {
+  const dirs: string[] = [];
+  const realArgv = process.argv;
+  let stderr = '';
+  let stdout = '';
+  const OLD = () => '572.16\n';
+  const SENTENCE =
+    'Your NVIDIA driver is version 572.16. This release needs version 580 or newer. ' +
+    'Update the driver, then try again. The voice engine was not changed.';
+  const HINT =
+    'If there is no such driver for your card, choose CPU only under GPU accelerator, or set the ' +
+    'environment variable ACCELERATOR to cpu, and try again. Everything then runs on the CPU.';
+
+  beforeEach(() => {
+    stderr = '';
+    stdout = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation((c) => {
+      stdout += String(c);
+      return true;
+    });
+    vi.spyOn(process.stderr, 'write').mockImplementation((c) => {
+      stderr += String(c);
+      return true;
+    });
+    vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
+    vi.mocked(spawnSync).mockClear();
+  });
+  afterEach(() => {
+    process.argv = realArgv;
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    for (const d of dirs.splice(0))
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  /** A venv folder that does not exist yet, or an outdated nvidia runtime with an ORT marker. */
+  function runtime(kind: 'fresh' | 'in-place' | 'wrong-python') {
+    const root = mkdtempSync(join(tmpdir(), 'venv-'));
+    dirs.push(root);
+    const d = join(root, '.venv');
+    if (kind !== 'fresh') {
+      mkdirSync(d, { recursive: true });
+      const py = venvPythonPath(d, process.platform);
+      mkdirSync(dirname(py), { recursive: true });
+      writeFileSync(py, '');
+      const { pythonTag, reqHash } = resolveRequired(SIDECAR_DIR, 'nvidia');
+      writeStamp(d, {
+        pythonTag: kind === 'wrong-python' ? 'cp311' : pythonTag,
+        profile: 'nvidia',
+        reqHash: kind === 'wrong-python' ? reqHash : 'old',
+      });
+    }
+    vi.stubEnv('SIDECAR_VENV_DIR', d);
+    vi.stubEnv('ACCELERATOR', 'nvidia');
+    vi.stubEnv('PIP_CONSTRAINT', '');
+    process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', 'python'];
+    return d;
+  }
+
+  it('fresh setup: exit 1 with the sentence and the CPU hint; no venv, no pip', () => {
+    const d = runtime('fresh');
+    const pip = fakePip();
+    expect(() => main({ runPip: pip.run, ortLoads: loads, driverProbe: OLD })).toThrow('exit 1');
+    expect(stderr).toBe(`[bootstrap-venv] ${SENTENCE} ${HINT}\n`);
+    expect(existsSync(d)).toBe(false);
+    expect(spawnSync).not.toHaveBeenCalled();
+    expect(pip.calls).toEqual([]);
+  });
+
+  it('in-place update: exit 1 with the sentence alone; no pip, no marker deleted, stamp kept', () => {
+    const d = runtime('in-place');
+    const sitePackages = join(d, 'Lib', 'site-packages');
+    mkdirSync(sitePackages, { recursive: true });
+    writeOrtMarker(sitePackages, '1.26.0');
+    const marker = join(sitePackages, 'onnxruntime-1.26.0.dist-info');
+    expect(existsSync(marker)).toBe(true);
+    const stamp = readStamp(d);
+    const pip = fakePip();
+    expect(() => main({ runPip: pip.run, ortLoads: loads, driverProbe: OLD })).toThrow('exit 1');
+    expect(stderr).toBe(`[bootstrap-venv] ${SENTENCE}\n`);
+    expect(pip.calls).toEqual([]);
+    expect(spawnSync).not.toHaveBeenCalled();
+    expect(existsSync(marker)).toBe(true);
+    expect(readStamp(d)).toEqual(stamp);
+  });
+
+  it('a runtime that needs a reinstall says that, and does not ask the driver', () => {
+    runtime('wrong-python');
+    const probe = vi.fn(OLD);
+    expect(() => main({ driverProbe: probe })).toThrow('exit 1');
+    expect(stderr).toMatch(/needs a fresh reinstall/);
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('--check refuses an old driver and changes nothing, also for a runtime it could not update', () => {
+    const d = runtime('wrong-python');
+    const stamp = readStamp(d);
+    process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', '--check'];
+    const pip = fakePip();
+    expect(() => main({ runPip: pip.run, driverProbe: OLD })).toThrow('exit 1');
+    expect(stderr).toBe(`[bootstrap-venv] ${SENTENCE} ${HINT}\n`);
+    expect(pip.calls).toEqual([]);
+    expect(spawnSync).not.toHaveBeenCalled();
+    expect(readStamp(d)).toEqual(stamp);
+  });
+
+  /* Rebuild removes the stamp with the runtime, so the profile is the one a fresh
+     install would get: here detection finds no NVIDIA card (execSync answers ''). */
+  it('--check ignores the stamp', () => {
+    runtime('in-place');
+    vi.stubEnv('ACCELERATOR', undefined);
+    process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', '--check'];
+    const probe = vi.fn(OLD);
+    main({ driverProbe: probe });
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('--check with a new driver returns without creating anything', () => {
+    const d = runtime('fresh');
+    process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', '--check'];
+    const pip = fakePip();
+    main({ runPip: pip.run, driverProbe: () => '621.47' });
+    expect(existsSync(d)).toBe(false);
+    expect(spawnSync).not.toHaveBeenCalled();
+    expect(pip.calls).toEqual([]);
+  });
+
+  it('--check logs an unreadable driver and goes on', () => {
+    runtime('fresh');
+    process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', '--check'];
+    main({ driverProbe: () => '' });
+    expect(stdout).toMatch(/\[bootstrap-venv\] .*could not be read/);
   });
 });

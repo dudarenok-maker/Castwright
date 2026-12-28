@@ -216,6 +216,23 @@ full commit history):
    still gives a later name of the list; a title that ends in a marker character hides the
    speaker (`顾问李华说道：`). The colon test is `endsInColon`, shared with the tag-clause guard (#2427).
 
+6. **A tag inside a line (es, fr, #6493).** `TAG_OPEN` wants punctuation before the dash, so
+   `—X —dijo Y—. Z` and `X, dit Paul, Z` were one speech span. `inlineTagCuts` (`parser.ts`) cuts
+   there for `es` and `fr` only, and only where the clause opens with a tag verb. A Spanish tag that
+   no dash closes ends with its first sentence, and is not cut at all where a question or an
+   exclamation comes first: a lost closing dash would otherwise hand speech to the narrator. Such a
+   tag span carries `noAnchor`: it names no speaker (anchoring on it was measured on saved replies
+   to seed alternation that turned narration into speech). Where `TAG_OPEN` cuts at the same place
+   (`—¡Ya!—gritó Ana.`), its tag is the one kept, and it names its speaker as before.
+   **The pieces around a tag are one turn** (`sameTurn` on the later piece) where the tag carries
+   `noAnchor`, where only these cuts resume the speech behind it, or where the older verb lists do
+   not hold the tag's verb (that line was one piece before the cuts). What the line's own tags say
+   about one piece holds for all of them, and is shared before an earlier tag reaches forward;
+   `resolveWindows` alternates over turns, not pieces. Speech resumed behind a full stop after a
+   `TAG_OPEN` tag whose verb the older lists hold (`? —preguntó. —Z`) is still its own turn. A
+   `noAnchor` tag does not end the reach of an earlier tag. Both the structure engine and the
+   stage-2 unit builder read these spans.
+
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
 | Key | Env var | Type | Default | Help |

@@ -220,3 +220,7 @@ artifacts/
 
 # Attribution-eval corpus — copyrighted book text, local-only (spec 2026-07-20)
 server/src/analyzer/attribution-eval/corpus/
+
+# Written by the Pinokio Install and Reset scripts; pinokio.js reads them (#6538)
+/.castwright-installed
+/.castwright-install-started

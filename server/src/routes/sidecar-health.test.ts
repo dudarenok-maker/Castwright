@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { sidecarHealthRouter } from './sidecar-health.js';
+import { registerWhisperInstall, WhisperInstallBootstrap } from '../tts/whisper-install-bootstrap.js';
 import { _resetUserSettingsCache, getLastKnownCoquiInstallState } from '../workspace/user-settings.js';
 import {
   getLastKnownCoquiVersion,
@@ -2131,5 +2132,56 @@ describe('GET /api/sidecar/health — ttsDown once the supervisor has given up (
     unreachable();
     const res = await request(makeApp()).get('/api/sidecar/health');
     expect(res.body).not.toHaveProperty('ttsDown');
+  });
+});
+
+describe('GET /api/sidecar/health — whisperGpu (#6319)', () => {
+  beforeEach(() => {
+    vi.stubEnv('ASR_DEVICE', 'cuda');
+    registerWhisperInstall(
+      new WhisperInstallBootstrap({
+        repoRoot: '/repo',
+        detectFn: () => 'ready',
+        gpuLibraryFn: () => 'missing',
+      }),
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const health = async (body: Record<string, unknown>) => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify(body), { status: 200 }));
+    return (await request(makeApp()).get('/api/sidecar/health')).body;
+  };
+
+  it.each([
+    ['false', { asr_gpu_ready: false }],
+    ['null', { asr_gpu_ready: null }],
+    ['absent (an older sidecar)', {}],
+  ])('says the library is missing, asr_gpu_ready %s', async (_name, body) => {
+    expect((await health(body)).whisperGpu).toEqual({
+      status: 'missing',
+      message:
+        'Whisper is set to run on the graphics card, but it needs one more download (about 600 MB). Until then it runs on the CPU.',
+    });
+  });
+
+  it('says nothing while the voice engine runs Whisper on the card', async () => {
+    const res = await health({ asr_gpu_ready: true });
+    expect(res.status).toBe('reachable');
+    expect(res).not.toHaveProperty('whisperGpu');
+  });
+
+  it('says nothing with Whisper on the CPU', async () => {
+    vi.stubEnv('ASR_DEVICE', 'cpu');
+    expect(await health({ asr_gpu_ready: null })).not.toHaveProperty('whisperGpu');
+  });
+
+  it('is attached when the voice engine is not up', async () => {
+    fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body.status).toBe('unreachable');
+    expect(res.body.whisperGpu?.status).toBe('missing');
   });
 });

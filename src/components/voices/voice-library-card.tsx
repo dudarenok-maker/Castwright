@@ -7,8 +7,8 @@
    `api.sampleLibraryVoice`), and a quiet provenance marker. Tag/pin edits
    dispatch the Task 13 `patchEntry` thunk directly — it's optimistic, so the
    slice applies the patch to the matching entry immediately. Assign/Edit are
-   left to the parent via callback props: Task 16 wires the assign-to-
-   character picker onto `onAssign`; `MyVoicesSection` wires `onEdit` to open
+   left to the parent via callback props: `MyVoicesSection` wires `onAssign`
+   to the assign-to-character picker (#4948); `MyVoicesSection` wires `onEdit` to open
    `RedesignLibraryVoiceModal`. */
 
 import { useState } from 'react';
@@ -123,6 +123,18 @@ export function deriveClonedVoiceState(entry: VoiceLibraryEntry): ClonedVoiceSta
 
 const CLONED_EDIT_HINT = "A cloned voice can't be redesigned. To use a different recording, clone a new voice.";
 
+/* #4948 — why Assign is locked, or null. A linked copy borrows its original's
+   recording, so it has none of its own and can still be assigned. */
+function assignLockedHint(entry: VoiceLibraryEntry): string | null {
+  if (entry.consent?.revokedAt) {
+    return "Consent for this voice has been withdrawn, so it can't be assigned.";
+  }
+  if (entry.provenance === 'cloned' && !entry.master && !entry.clonedFrom) {
+    return "This cloned voice has no recording, so it can't be assigned. Clone the voice again to use it.";
+  }
+  return null;
+}
+
 export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
   const dispatch = useAppDispatch();
   const ttsModelKey = useAppSelector((s) => s.ui.ttsModelKey);
@@ -141,6 +153,8 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
      (still focusable) and the reason is a visible line, not a hover tooltip. */
   const editLocked = entry.provenance === 'cloned';
   const editHintId = `voice-library-edit-hint-${entry.voiceUuid}`;
+  const assignHint = assignLockedHint(entry);
+  const assignHintId = `voice-library-assign-hint-${entry.voiceUuid}`;
   const playing = playback.isPlaying && !!sampleUrl && playback.currentUrl === sampleUrl;
 
   function addTag() {
@@ -322,9 +336,11 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
         {onAssign && (
           <button
             type="button"
-            onClick={() => onAssign(entry)}
+            onClick={assignHint ? undefined : () => onAssign(entry)}
+            aria-disabled={assignHint ? true : undefined}
+            aria-describedby={assignHint ? assignHintId : undefined}
             data-testid={`voice-library-assign-${entry.voiceUuid}`}
-            className="ml-auto px-3 py-1.5 rounded-full text-xs font-semibold text-ink/70 hover:text-ink hover:bg-ink/6 transition-colors min-h-[44px] fine-pointer:min-h-0"
+            className={`ml-auto px-3 py-1.5 rounded-full text-xs font-semibold transition-colors min-h-[44px] fine-pointer:min-h-0 ${assignHint ? 'text-ink/30 cursor-not-allowed' : 'text-ink/70 hover:text-ink hover:bg-ink/6'}`}
           >
             Assign
           </button>
@@ -347,6 +363,11 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
           className="text-[11px] text-ink/60"
         >
           {CLONED_EDIT_HINT}
+        </p>
+      )}
+      {onAssign && assignHint && (
+        <p id={assignHintId} data-testid={assignHintId} className="text-[11px] text-ink/60">
+          {assignHint}
         </p>
       )}
       {sampleError && (

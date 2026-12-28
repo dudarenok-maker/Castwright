@@ -152,6 +152,8 @@ export interface TtsLifecycle {
       devices into the config slice. Optional so existing LayoutContext fixtures still type-check;
       no second poll is added — the pills already read this snapshot. */
   sidecarHealth?: SidecarHealth | null;
+  /** #6319 — re-read /health now, not at the next 30 s tick. */
+  refreshHealth?: () => void;
   /** Task 16/16.5 (#1230 item 2, #2974) — "Auto-reverted: GPU pin for ... was
       reset to auto." (a card-specific code-43 streak was reverted and TTS
       brought back) or "...not tied to a specific GPU card... manual
@@ -489,6 +491,7 @@ export function useTtsLifecycle(): TtsLifecycle {
     dismissNotices,
     gpuQueueDepth: gpuQueue?.queueDepth,
     sidecarHealth,
+    refreshHealth: () => setHealthProbeKey((k) => k + 1),
     tripNotice,
   };
 }

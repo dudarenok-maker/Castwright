@@ -190,3 +190,76 @@ describe('resolveWindows — three+ participants (rule f)', () => {
     expect(speech[1].speaker).toBeUndefined();
   });
 });
+
+/* #6493 — the speech on both sides of a tag that names nobody is one turn. */
+describe('resolveWindows — a line cut by a tag (#6493)', () => {
+  const index = buildNameIndex(
+    [{ id: 'ana', name: 'Ana' }, { id: 'juan', name: 'Juan' }],
+    conventionsFor('es')!,
+  );
+  const speakers = (lines: string[]) => {
+    const paras = parseChapterStructure(lines.join('\n'), index);
+    resolveWindows(paras, { ana: 'female', juan: 'male' }, null);
+    return speechOf(paras).map((s) => `${s.turnIndex} ${s.speaker?.characterId} ${s.speaker?.source}`);
+  };
+
+  it('gives both pieces one turn index and one alternation slot', () => {
+    expect(speakers(['—¿Ya? —preguntó Ana.', '—¡No! —dijo Juan.', '—Espera —dijo—. Ven.', '—Voy.'])).toEqual([
+      '0 ana tag-name',
+      '1 juan tag-name',
+      '2 ana alternation',
+      '2 ana alternation',
+      '3 juan alternation',
+    ]);
+  });
+
+  it('keeps every piece of a line cut twice in one turn', () => {
+    expect(
+      speakers(['—¿Ya? —preguntó Ana.', '—¡No! —dijo Juan.', '—Espera —dijo—. Ven —añadió—. Ahora.', '—Voy.']),
+    ).toEqual([
+      '0 ana tag-name',
+      '1 juan tag-name',
+      '2 ana alternation',
+      '2 ana alternation',
+      '2 ana alternation',
+      '3 juan alternation',
+    ]);
+  });
+
+  it('joins speech an es cut resumes behind a tag that could have named somebody', () => {
+    expect(
+      speakers(['—¿Ya? —preguntó Ana.', '—¡No! —dijo Juan.', '—¿Espera? —preguntó—. Ven.', '—Voy.']),
+    ).toEqual([
+      '0 ana tag-name',
+      '1 juan tag-name',
+      '2 ana alternation',
+      '2 ana alternation',
+      '3 juan alternation',
+    ]);
+  });
+
+  it('joins the pieces around a nameless tag however the speech resumes', () => {
+    const fr = buildNameIndex([], conventionsFor('fr')!);
+    const paras = parseChapterStructure('— Attends — dit-il. — Viens.', fr);
+    resolveWindows(paras, {}, null);
+    expect(speechOf(paras).map((s) => s.turnIndex)).toEqual([0, 0]);
+  });
+
+  it('leaves a turn resumed behind a full stop as its own piece, as before', () => {
+    expect(speakers(['—¿Espera? —preguntó. —Ven.']).map((s) => s.split(' ')[0])).toEqual([
+      '0',
+      '1',
+    ]);
+  });
+
+  it('shares an outer pronoun tag with the first half', () => {
+    expect(
+      speakers(['—¿Ya? —preguntó Ana.', '—¡No! —dijo Juan.', '«No sé —añadió—, pero mañana», dijo ella.']),
+    ).toEqual([
+      '0 ana tag-name',
+      '1 juan tag-name',
+      '2 ana tag-pronoun',
+      '2 ana tag-pronoun',
+    ]);
+  });
+});

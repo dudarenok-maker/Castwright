@@ -22,7 +22,10 @@ that's fine. Read the license before redistributing audio you generate.
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import ctypes.util
 import functools
+import glob
 import gc
 import hashlib
 import importlib.metadata
@@ -34,6 +37,7 @@ import os
 import re
 import shutil
 import sys
+import sysconfig
 import tempfile
 import threading
 import time
@@ -81,6 +85,13 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 # reads the env once at library init — must be set before the first CPU conv;
 # `setdefault` so an operator override (server/.env) wins.
 os.environ.setdefault("ONEDNN_PRIMITIVE_CACHE_CAPACITY", "64")
+
+# #6319 -- torch 2.14 on Linux sends some matmuls (torch/_native, e.g.
+# bmm_outer_product) through Triton kernels that compile C at run time, so
+# without a C compiler (our Docker image, many desktops) every Qwen generation
+# fails with "Failed to find C compiler". torch reads this once, at
+# `import torch`; `setdefault` so an operator override wins.
+os.environ.setdefault("TORCH_DISABLE_NATIVE_JIT", "1")
 
 # Exposed as module constants so the logging-format regression test can
 # assert on the intended format directly, instead of fishing the formatter
@@ -158,6 +169,44 @@ def _measure_nvidia_dll_provenance(onnxruntime) -> Optional[tuple]:
         return None
 
 
+def _optional_dll_load_failures(onnxruntime) -> list[str]:
+    """ONNX Runtime 1.32's `preload_dlls()` prints nothing when a cuDNN, cuFFT
+    or nvrtc DLL fails to load (it calls them optional). Load those the way it
+    does -- the full path under `nvidia/`, then the bare name -- and return a
+    "Failed to load" line for each that neither way finds. Empty when this
+    build or platform has nothing to check.
+    """
+    get_paths = getattr(onnxruntime, "_get_nvidia_dll_paths", None)
+    ort_file = getattr(onnxruntime, "__file__", None)
+    if (
+        not getattr(onnxruntime, "cuda_version", None)
+        or get_paths is None
+        or not ort_file
+        or not sys.platform.startswith(("win32", "linux"))
+    ):
+        return []
+    site_packages = os.path.dirname(os.path.dirname(os.path.abspath(ort_file)))
+    try:
+        dll_paths = get_paths(sys.platform == "win32")
+    except Exception:
+        return []
+    failures = []
+    for parts in dll_paths:
+        name = parts[-1]
+        if not any(kind in name for kind in ("cudnn", "cufft", "nvrtc")):
+            continue
+        full = os.path.join(site_packages, *parts)
+        for candidate in [full, name] if os.path.isfile(full) else [name]:
+            try:
+                ctypes.CDLL(candidate)
+                break
+            except OSError as e:
+                error = e
+        else:
+            failures.append(f"Failed to load {name}: {error}")
+    return failures
+
+
 def _add_nvidia_dll_dirs_to_path() -> list[str]:
     """Castwright#2752-followup / register row A28 (discharged 2026-08-31 on-box run):
     `onnxruntime.preload_dlls()` (below) only preloads the FIXED set of DLLs
@@ -227,10 +276,21 @@ def _add_nvidia_dll_dirs_to_path() -> list[str]:
             e,
         )
         return []
-    candidates = [
-        os.path.join(nvidia_root, pkg_name, "bin") for pkg_name in pkg_names
-    ]
-    candidates = [d for d in candidates if os.path.isdir(d)]
+    candidates = []
+    for pkg_name in pkg_names:
+        bin_dir = os.path.join(nvidia_root, pkg_name, "bin")
+        if not os.path.isdir(bin_dir):
+            continue
+        candidates.append(bin_dir)
+        # #6319: the CUDA 13 packages share one `nvidia/cu<digits>` folder and
+        # keep their DLLs one level down, in `bin/<arch>`.
+        if re.fullmatch(r"cu\d+", pkg_name):
+            try:
+                arch_dirs = [os.path.join(bin_dir, a) for a in sorted(os.listdir(bin_dir))]
+            except OSError as e:
+                log.warning("[ort-preload] failed to list %s (%s)", bin_dir, e)
+                continue
+            candidates.extend(d for d in arch_dirs if os.path.isdir(d))
     if not candidates:
         return []
     # Idempotence (found via a real regression, not speculatively): the docstring's
@@ -299,7 +359,7 @@ def _add_nvidia_dll_dirs_to_path() -> list[str]:
 
 
 def _preload_ort_cuda_dlls() -> str:
-    """#2600 (review finding 1, PR #2617): installing `nvidia-cudnn-cu12` (see
+    """#2600 (review finding 1, PR #2617): installing `nvidia-cudnn-cu13` (see
     install-ort.mjs's `extraRuntimeSteps`) lands the cuDNN DLLs on disk but does
     NOT make them findable — on Windows, `<venv>/Lib/site-packages/nvidia/cudnn/bin`
     is never added to the process DLL search path by anything in the
@@ -325,7 +385,7 @@ def _preload_ort_cuda_dlls() -> str:
     own `preload_dlls()` source (`onnxruntime/__init__.py`) in the live sidecar
     venv: when `directory` is truthy it joins ONLY THE BASENAME of each DLL's
     relative path under that directory, discarding the `nvidia/<pkg>/bin/`
-    components entirely — so the ~1.30 GB `extraRuntimeSteps` installs under
+    components entirely — so what `extraRuntimeSteps` installs under
     `site-packages/nvidia/...` is never even looked at; on this box that path
     resolved 11 of 12 DLLs from `<torch>/lib` and 0 from `nvidia/`, which is the
     same "torch/lib, not the installed cuDNN" shape register row A28 (now
@@ -358,8 +418,10 @@ def _preload_ort_cuda_dlls() -> str:
     onnxruntime release that rewords its per-DLL failure message would fall
     through every branch below and report `preloaded` again with nothing
     having loaded, the exact #2600 symptom reopened inside the guard written
-    to close it. Unreachable at the pinned version; re-check this coupling by
-    hand whenever that constant (`install-ort.mjs`) is bumped.
+    to close it. Both substrings are still in 1.32; re-check this coupling by
+    hand whenever that constant (`install-ort.mjs`) is bumped. 1.32 is built for
+    CUDA 13 and prints no "Failed to load" line for a cuDNN, cuFFT or nvrtc DLL,
+    so `_optional_dll_load_failures` adds those lines.
 
     Returns a status string for tests; not part of any external contract.
     """
@@ -390,6 +452,8 @@ def _preload_ort_cuda_dlls() -> str:
         )
         return "failed"
     output = buf.getvalue()
+    if "Skip loading" not in output:
+        output += "".join(f"{line}\n" for line in _optional_dll_load_failures(onnxruntime))
     for line in output.splitlines():
         if line.strip():
             log.info("[ort-preload] %s", line)
@@ -3681,6 +3745,9 @@ class KokoroEngine(Engine):
         # already maps a falsy value to "auto", which is exactly what routes
         # `_engine_actual_card` into its reconcile-or-"unknown" path.
         self._resolved_device: Optional[str] = None
+        # #6319: whether the loaded session was built with the CUDA provider,
+        # so a rendered line knows to check that it is still there.
+        self._built_with_cuda: bool = False
 
     @staticmethod
     def _resolve_ort_providers() -> list[str]:
@@ -3839,6 +3906,52 @@ class KokoroEngine(Engine):
                 "detail": detail,
             }
 
+    @staticmethod
+    def _card_is_unsupported(device: Optional[str]) -> bool:
+        """#6319: True when ONNX Runtime is built for CUDA 13 or newer and this
+        PyTorch has no code for the chosen card (its capability is below the
+        lowest `sm_` entry of the arch list). ONNX Runtime for CUDA 12, on a
+        runtime that was not updated, still runs on such a card. No torch, no
+        list or any error means "supported": only a readable answer may move
+        Kokoro off the card."""
+        try:
+            import onnxruntime as rt  # type: ignore
+            import torch  # type: ignore
+
+            if int(rt.cuda_version.split(".")[0]) < 13:
+                return False
+            _, index = _parse_device(device)
+            major, minor = torch.cuda.get_device_capability(index or 0)
+            floor = min(
+                int(m.group(1))
+                for m in (re.match(r"sm_(\d+)", a) for a in torch.cuda.get_arch_list())
+                if m
+            )
+            return major * 10 + minor < floor
+        except Exception:
+            return False
+
+    def _recheck_cuda_after_line(self) -> None:
+        """#6319: ONNX Runtime drops CUDAExecutionProvider from a session it
+        moves to the CPU, so the answer is read again after a real line. Only
+        ever lowers the state; a read error changes nothing."""
+        global _cuda_verification_state
+        if not self._built_with_cuda:
+            return
+        try:
+            providers = list(self._kokoro.sess.get_providers())
+        except Exception:
+            return
+        # Still listed leaves the state alone (never back to True); already
+        # False was reported once, so one warning per load.
+        if "CUDAExecutionProvider" in providers:
+            return
+        if _cuda_verification_state["verified"] is False:
+            return
+        detail = "Kokoro was moved to the CPU while rendering."
+        log.warning("%s", detail)
+        _cuda_verification_state = {"verified": False, "detail": detail}
+
     def _ensure_loaded(self, model: str, device: Optional[str] = None) -> None:
         global _cuda_verification_state
         if self._kokoro is not None:
@@ -3994,6 +4107,18 @@ class KokoroEngine(Engine):
         else:
             build_providers, provider_options = providers, None
 
+        # #6319: a card this PyTorch has no code for is not tried. `intent_device`
+        # above stays "cuda", so the CPU landing is reported as a fallback.
+        unsupported_card = (
+            "CUDAExecutionProvider" in build_providers
+            and self._card_is_unsupported(resolved_device)
+        )
+        if unsupported_card:
+            build_providers, provider_options = ["CPUExecutionProvider"], None
+            detail = "This graphics card is not supported by this version of CUDA."
+            log.warning("Kokoro: %s", detail)
+            _cuda_verification_state = {"verified": False, "detail": detail}
+
         if build_providers and hasattr(Kokoro, "from_session"):
             log.debug("Creating ONNX session with providers=%s", build_providers)
             import onnxruntime as rt  # type: ignore
@@ -4004,7 +4129,10 @@ class KokoroEngine(Engine):
             kokoro = Kokoro.from_session(
                 session, self._voices_path, **_espeak_config_kwargs(espeak_data_path)
             )
-            self._cuda_selftest_or_warn(session, build_providers)
+            # An unsupported card already has its answer; the self-test would
+            # overwrite it with "CUDA was not requested".
+            if not unsupported_card:
+                self._cuda_selftest_or_warn(session, build_providers)
             # NOTE: _cuda_verification_state is published here, but self._kokoro
             # is not set until line 3530, creating a narrow window where the state
             # reflects a verdict for a load that hasn't fully completed yet. A
@@ -4093,6 +4221,7 @@ class KokoroEngine(Engine):
             kokoro = self._directml_selftest_or_fallback(Kokoro, kokoro, espeak_data_path)
 
         self._kokoro = kokoro
+        self._built_with_cuda = "CUDAExecutionProvider" in build_providers
         # Publish the admitted device ONLY on success (#2631 review B2) --
         # everything above this line can raise, and a raise must leave
         # `self._device` untouched so `unload()`'s `self._kokoro is None`
@@ -4160,6 +4289,7 @@ class KokoroEngine(Engine):
         # __init__ avoids reintroducing a value that reads as a real
         # placement if that gate is ever loosened.
         self._resolved_device = None
+        self._built_with_cuda = False
         global _cuda_verification_state
         # Clear CUDA verification state to avoid stale reads across unload/reload
         # cycles (#2719). The next load's _ensure_loaded will re-run the self-test
@@ -4223,6 +4353,7 @@ class KokoroEngine(Engine):
                 (gen_ms / audio_ms if audio_ms > 0 else 0.0),
             )
             pcm = _float_audio_to_int16_le(audio)
+            self._recheck_cuda_after_line()
             return SynthResult(
                 pcm=pcm,
                 sample_rate=int(sample_rate),
@@ -10140,6 +10271,64 @@ class AsrModelLoadError(RuntimeError):
     message so the route's CUDA-poison pattern match still sees it."""
 
 
+class AsrDeviceChanged(RuntimeError):
+    """#6319 — the model under `_infer_lock` is not on the device the route
+    decided on (another request loaded or dropped it in between). Internal:
+    `/transcribe` decides once more."""
+
+
+# #6319 — CTranslate2's error for a cuBLAS 12 it cannot load. Matched BEFORE
+# `_CUDA_POISON_RE`, whose `cublas` would call it a broken CUDA context.
+_CUBLAS_LOAD_RE = re.compile(r"is not found or cannot be loaded")
+
+
+def _is_cpu_device(device: str) -> bool:
+    return _parse_device(_normalise_rocm_device_key(device))[0] == "cpu"
+
+
+# #6319 — CTranslate2 is built for CUDA 12, so Whisper on the card needs cuBLAS 12
+# beside the CUDA 13 libraries. `cublas` links against `cublasLt`: that one first.
+def _site_packages_dir() -> str:
+    return sysconfig.get_paths()["purelib"]
+
+
+def _cublas_package_files() -> Optional[list[str]]:
+    """Full paths of the installed `nvidia-cublas-cu12` libraries, in load order,
+    or None when they are not (completely) there. pip writes `RECORD` last, so a
+    half-written package is never loaded."""
+    site = _site_packages_dir()
+    sub, names = (
+        ("bin", ("cublasLt64_12.dll", "cublas64_12.dll"))
+        if sys.platform == "win32"
+        else ("lib", ("libcublasLt.so.12", "libcublas.so.12"))
+    )
+    files = [os.path.join(site, "nvidia", "cublas", sub, name) for name in names]
+    record = os.path.join(glob.escape(site), "nvidia_cublas_cu12-*.dist-info", "RECORD")
+    return files if glob.glob(record) and all(os.path.isfile(f) for f in files) else None
+
+
+def _load_cublas(files: Optional[list[str]]) -> bool:
+    """Load cuBLAS 12 from `files`, or from the machine's own CUDA 12 toolkit when
+    `files` is None. Never raises."""
+    try:
+        if files is None:
+            if sys.platform == "win32":
+                files = [ctypes.util.find_library(n) for n in ("cublasLt64_12", "cublas64_12")]
+                if not all(files):
+                    return False
+            else:
+                files = ["libcublasLt.so.12", "libcublas.so.12"]
+        for path in files:
+            if sys.platform == "win32":
+                ctypes.CDLL(path)
+            else:
+                ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
+        return True
+    except Exception as e:
+        log.warning("Whisper: cuBLAS 12 did not load (%s).", e)  # exc-text-safe: server log only
+        return False
+
+
 class WhisperEngine:
     """ASR (speech-to-text) for the per-sentence content-QA gate (srv-31).
 
@@ -10171,6 +10360,9 @@ class WhisperEngine:
 
     def __init__(self) -> None:
         self._model: Any = None
+        # #6319 — id(model) -> the device it was loaded on. Per model, because
+        # cold loads take no lock, so `self._device` can belong to another one.
+        self._model_devices: dict[int, str] = {}
         self._loading: bool = False
         # Serialises concurrent cold loads (mirrors the synth engines' pattern).
         self._load_lock: asyncio.Lock = asyncio.Lock()
@@ -10185,6 +10377,12 @@ class WhisperEngine:
         self._last_used: float = 0.0
         self._device = (os.environ.get("ASR_DEVICE", "cpu").strip().lower() or "cpu")
         self._requested_device = self._device  # preserved for /health fell_back detection
+        # #6319 — `gpu_ready()` state: a success is remembered for the process; the
+        # failed mark is for a library that loaded and then failed in use;
+        # `_gpu_health` is the last answer /health reports (None = nothing to say).
+        self._gpu_library_loaded = False
+        self._gpu_library_failed = False
+        self._gpu_health: Optional[bool] = None
         self._model_name = (os.environ.get("ASR_MODEL", "base").strip() or "base")
         # #2131 — name of the model whose construction last failed, reported on
         # /health. Only the name: the exception text stays in the log.
@@ -10204,6 +10402,77 @@ class WhisperEngine:
         # operator-facing settings; this mirrors the already-unregistered
         # golden-tier-only env vars like GOLDEN_BLESS/GOLDEN_REBLESS_CONTENT).
         self._model_revision = (os.environ.get("ASR_MODEL_REVISION", "").strip() or None)
+
+    def _requests_cuda(self) -> bool:
+        return _parse_device(_normalise_rocm_device_key(self._requested_device))[0] == "cuda"
+
+    def gpu_ready(self) -> Optional[bool]:
+        """Whether Whisper can use the card: CTranslate2 has CUDA support and
+        cuBLAS 12 loads. None when `ASR_DEVICE` does not ask for cuda. Blocking
+        (imports CTranslate2, loads libraries), so call it off the event loop."""
+        if not self._requests_cuda():
+            return None
+        if self._gpu_library_failed:
+            self._gpu_health = False
+            return False
+        if self._gpu_library_loaded:
+            return True
+        try:
+            import ctranslate2  # type: ignore
+
+            has_cuda = ctranslate2.get_cuda_device_count() > 0
+        except Exception as e:
+            log.warning("Whisper: CTranslate2 cannot report a CUDA device (%s).", e)  # exc-text-safe: server log only
+            has_cuda = False
+        if not has_cuda:
+            self._gpu_health = False
+            return False
+        files = _cublas_package_files()
+        loaded = _load_cublas(files)
+        self._gpu_library_loaded = loaded
+        # A missing package is repaired by a download, so /health says "unknown"
+        # rather than "not working" (#6319).
+        self._gpu_health = True if loaded else (None if files is None else False)
+        return loaded
+
+    def device_for_request(self) -> str:
+        """The device the next transcription runs on: the loaded model's, else
+        the requested one, or "cpu" when the card cannot be used."""
+        model = self._model
+        if model is not None:
+            return self._model_device(model)
+        return "cpu" if self.gpu_ready() is False else self._requested_device
+
+    def _model_device(self, model: Any) -> str:
+        """The device `model` was loaded on."""
+        return self._model_devices.get(id(model), self._device)
+
+    def mark_gpu_library_failed(self) -> None:
+        """cuBLAS failed in use: CPU until the voice engine restarts."""
+        self._gpu_library_failed = True
+        self._gpu_health = False
+
+    def _is_stale_model(self) -> bool:
+        """Whether the loaded model has to go before the next decision: on the
+        card after the library failed, or a CPU fallback that is idle now that
+        the card can be used."""
+        model = self._model
+        if model is None or not self._requests_cuda():
+            return False
+        if not _is_cpu_device(self._model_device(model)):
+            return self._gpu_library_failed
+        return not self._in_flight.busy and self.gpu_ready() is True
+
+    def drop_stale_model(self) -> None:
+        """Unload a stale model, so the next load is on the right device.
+        Blocking — call it off the event loop, without `_infer_lock`."""
+        if not self._is_stale_model():
+            return
+        with self._infer_lock:
+            # Asked again: a transcription may have started while this waited.
+            dropped = self._is_stale_model() and self._drop_model_locked()
+        if dropped:
+            self._reclaim_after_drop()
 
     def _compute_type(self, device: Optional[str] = None) -> str:
         """int8 on CPU (fast, tiny); int8_float16 on GPU (small VRAM, fast).
@@ -10226,8 +10495,13 @@ class WhisperEngine:
         member and silently changed behaviour for anyone who had hand-set
         ASR_COMPUTE_TYPE=auto. The sentinel now lives outside CT2's
         vocabulary, so "auto" falls through and reaches WhisperModel
-        verbatim like any other concrete value."""
+        verbatim like any other concrete value.
+
+        #6319 — on a CPU fallback (cuda requested, cpu loaded) it is always int8:
+        an override meant for the card would raise on the CPU."""
         family, _ = _parse_device(device if device is not None else self._device)
+        if family == "cpu" and self._requests_cuda():
+            return "int8"
         default = "int8_float16" if family == "cuda" else "int8"
         raw = os.environ.get("ASR_COMPUTE_TYPE", "").strip()
         return default if raw in ("", "sidecar-default") else raw
@@ -10308,6 +10582,7 @@ class WhisperEngine:
                     **({"revision": pinned} if pinned else {}),
                     **_ct2_kwargs(dev, self._compute_type(dev)),
                 )
+            self._model_devices[id(model)] = dev  # before the model is visible
             self._model = model
         except Exception as e:
             if not _ASR_MODEL_FAILURE_RE.search(f"{e}"):  # exc-text-safe: pattern match only
@@ -10360,7 +10635,9 @@ class WhisperEngine:
 
         `device` (#1730 gap 2) threads an admitted card straight into the cold
         load, so nothing reads the shared `self._device` across the unlocked
-        route→load gap; `None` is the pre-admission path.
+        route→load gap; `None` is the pre-admission path. A given device that
+        the loaded model does not match (CPU against card) raises
+        `AsrDeviceChanged` (#6319).
 
         Plan 273 T7: the re-ensure below runs BEFORE `_infer_lock` is
         acquired, not inside it. `_ensure_loaded` constructs `WhisperModel(...)`,
@@ -10386,6 +10663,16 @@ class WhisperEngine:
                 self._ensure_loaded(device=device)
                 with self._infer_lock:
                     model = self._model
+                    if device is not None:
+                        # #6319 — never run a card model without admission, nor a
+                        # CPU model under a card booking. A model dropped for the
+                        # failed library is the same change of device.
+                        if model is None:
+                            changed = self._gpu_library_failed and not _is_cpu_device(device)
+                        else:
+                            changed = _is_cpu_device(self._model_device(model)) != _is_cpu_device(device)
+                        if changed:
+                            raise AsrDeviceChanged("Whisper ASR changed device; decide again.")
                     if model is None:
                         # An explicit unload() (or, in principle, an
                         # idle-evict) can still win the narrow gap between
@@ -10443,6 +10730,7 @@ class WhisperEngine:
         """
         if self._model is None:
             return False
+        self._model_devices.pop(id(self._model), None)
         self._model = None
         # Restore the env pref (mirrors CoquiEngine/#1730 gap-3, KokoroEngine/#2631
         # S4): `_ensure_loaded` overwrote `self._device` with the resolved card
@@ -12761,10 +13049,9 @@ def _engine_actual_card(engine: Any) -> Optional[dict]:
     # the regression this `isinstance` carve-out closes (#2647 follow-up).
     # Whisper is routed to the SAME `_requested_device` branch SPK already
     # uses, restoring the pre-#2647 comparison the paragraph above describes.
-    # This isinstance carve-out is defensive against a future regression where
-    # Whisper's requested and actual devices diverge, but no production path
-    # currently reaches it: /transcribe always passes cpu_capable=False, so
-    # admission returns either a GPU key or noCapacity, never a divergence.
+    # The two diverge on a CPU fallback (#6319): the card was requested and
+    # cannot be used, so the model is loaded on the CPU. (Admission itself never
+    # diverges them: /transcribe passes cpu_capable=False.)
     if isinstance(engine, WhisperEngine):
         requested_fam, _ = _parse_device(getattr(engine, "_requested_device", None))
     elif hasattr(engine, "_device"):
@@ -13033,6 +13320,8 @@ def health() -> dict[str, Any]:
         # #2131 — the Whisper model that failed to load, else null.
         "asr_load_failed_model": ASR._load_failed_model if ASR._model is None else None,
         "asr_device": ASR._device,
+        # #6319 — the last `gpu_ready()` answer; /health never loads a library.
+        "asr_gpu_ready": ASR._gpu_health,
         "spk_loaded": SPK._model is not None,
         "spk_device": SPK.device,
         "devices": devices,
@@ -14522,38 +14811,66 @@ async def transcribe(req: Request) -> Response:
     global _inflight_synth
     _inflight_synth += 1
     try:
-        # Capacity-aware placement (task 4, vram-aware-placement plan): only
-        # when ASR is GPU-configured (ASR_DEVICE=cuda/rocm) — the cpu-default
-        # path (zero VRAM) never touches _placement, flag-on or off. A no-fit
-        # probe 503s before the (possibly cold) load ever runs.
-        on_gpu = _parse_device(ASR._device)[0] in ("cuda", "rocm")
-        if on_gpu and _capacity_admission_enabled():
-            async with _placement.reservation(
-                "asr", ASR._model_name, {},
-                cpu_capable=False, heavy=False,
-                pinned=_engine_env_pin("asr"),
-                foreign=_foreign_policy(req),
-            ) as adm:
-                if "noCapacity" in adm:
-                    return _no_capacity(adm)
-                # Thread the admitted card as a param (#1730 gap 2) — the load
-                # honours it under the lock; nothing pre-mutates the shared
-                # ASR._device across the unlocked gap.
-                result = await asyncio.to_thread(
-                    ASR.transcribe, pcm, sample_rate, language, word_timestamps,
-                    adm["device"],
-                )
-        else:
-            result = await asyncio.to_thread(
-                ASR.transcribe, pcm, sample_rate, language, word_timestamps
-            )
+        # #6319: a change of device (another request loaded the model between
+        # the decision and the lock) and a cuBLAS load error each decide once
+        # more, from the start.
+        device_changed = library_failed = False
+        while True:
+            try:
+                # Off the event loop: an unload reclaims, and the first
+                # `device_for_request` loads libraries.
+                await asyncio.to_thread(ASR.drop_stale_model)
+                # Capacity-aware placement (task 4, vram-aware-placement plan): only
+                # when ASR is GPU-configured (ASR_DEVICE=cuda/rocm) — the cpu-default
+                # path (zero VRAM) never touches _placement, flag-on or off. A no-fit
+                # probe 503s before the (possibly cold) load ever runs.
+                # #6319: asked off the event loop — the first call loads libraries.
+                device = await asyncio.to_thread(ASR.device_for_request)
+                on_gpu = _parse_device(device)[0] in ("cuda", "rocm")
+                if on_gpu and _capacity_admission_enabled():
+                    async with _placement.reservation(
+                        "asr", ASR._model_name, {},
+                        cpu_capable=False, heavy=False,
+                        pinned=_engine_env_pin("asr"),
+                        foreign=_foreign_policy(req),
+                    ) as adm:
+                        if "noCapacity" in adm:
+                            return _no_capacity(adm)
+                        # Thread the admitted card as a param (#1730 gap 2) — the load
+                        # honours it under the lock; nothing pre-mutates the shared
+                        # ASR._device across the unlocked gap.
+                        result = await asyncio.to_thread(
+                            ASR.transcribe, pcm, sample_rate, language, word_timestamps,
+                            adm["device"],
+                        )
+                else:
+                    # #6319: a CPU fallback names the device, so the load does not go
+                    # back to the requested card.
+                    fallback = not on_gpu and _parse_device(ASR._requested_device)[0] in ("cuda", "rocm")
+                    result = await asyncio.to_thread(
+                        ASR.transcribe, pcm, sample_rate, language, word_timestamps,
+                        "cpu" if fallback else None,
+                    )
+                break
+            except AsrDeviceChanged:
+                if device_changed:
+                    raise
+                device_changed = True
+            except Exception as e:
+                if library_failed or not _CUBLAS_LOAD_RE.search(f"{e}"):  # exc-text-safe: pattern match only
+                    raise
+                library_failed = True
+                log.warning("Whisper: cuBLAS 12 failed in use; using the CPU until restart.", exc_info=True)
+                ASR.mark_gpu_library_failed()
     except Exception as e:
         # Internal-only — CUDA-poison detection + server-side log, never a body.
         err_str = f"{e}"  # exc-text-safe: err_str is used only for pattern matching (_CUDA_POISON_RE.search) and logging; the response body is hardcoded
         log.exception("transcribe failed (sample_rate=%d bytes=%d)", sample_rate, len(pcm))
         # Same CUDA-poison fence as /synthesize — a device-side assert here
         # corrupts the shared context just the same.
-        if _CUDA_POISON_RE.search(err_str):
+        # #6319 — a cuBLAS load error that survived the CPU retry is still not a
+        # broken CUDA context.
+        if not _CUBLAS_LOAD_RE.search(err_str) and _CUDA_POISON_RE.search(err_str):
             _mark_cuda_poisoned(err_str)
             return JSONResponse({"detail": "Internal error.", "poisoned": True}, status_code=503)
         # #2131 — a model whose name or weights cannot load is permanent, not a

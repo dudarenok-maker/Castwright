@@ -5,7 +5,7 @@
    nowhere to render, so the pill just reverted to idle with no explanation. */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { TtsNoticeBanner } from './tts-notice-banner';
 import { api } from '../lib/api';
 import type { EngineLifecycle } from '../lib/use-tts-lifecycle';
@@ -416,5 +416,109 @@ describe('TtsNoticeBanner — voice engine down (#6426)', () => {
     rerender(<TtsNoticeBanner {...props} />);
     rerender(<TtsNoticeBanner {...props} ttsDown />);
     expect(screen.queryByText('Voice engine restarted.')).not.toBeInTheDocument();
+  });
+});
+
+describe('Whisper graphics card library notice (#6319)', () => {
+  const base = { evictionNotice: null, loadErrorNotice: null, tripNotice: null, onDismiss: vi.fn() };
+  const KEY = 'castwright:dismissedWhisperGpuInstalled';
+  const line = (status: 'missing' | 'installing' | 'installed' | 'failed' | 'not-working') => ({
+    status,
+    message: `Whisper ${status} message.`,
+  });
+  const dismiss = () => screen.queryByRole('button', { name: 'Dismiss Whisper graphics card notice' });
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    localStorage.clear();
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue(new Response('{}', { status: 202 }));
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ['missing', 'status', 'Download', true],
+    ['installing', 'status', null, false],
+    ['installed', 'status', null, true],
+    ['failed', 'alert', 'Try again', true],
+    ['not-working', 'status', null, true],
+  ] as const)('shows the %s line', (status, role, action, dismissable) => {
+    render(<TtsNoticeBanner {...base} whisperGpu={line(status)} />);
+    expect(screen.getByRole(role)).toHaveTextContent(`Whisper ${status} message.`);
+    for (const name of ['Download', 'Try again']) {
+      expect(screen.queryByRole('button', { name }) !== null).toBe(name === action);
+    }
+    expect(dismiss() !== null).toBe(dismissable);
+  });
+
+  it.each([
+    ['missing', 'Download'],
+    ['failed', 'Try again'],
+  ] as const)('%s: a double click posts the install once', async (status, action) => {
+    const onStarted = vi.fn();
+    render(
+      <TtsNoticeBanner {...base} whisperGpu={line(status)} onWhisperInstallStarted={onStarted} />,
+    );
+    const button = screen.getByRole('button', { name: action });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith('/api/whisper/install', { method: 'POST' });
+  });
+
+  it('shows the server sentence when the install is refused', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ error: 'The runtime is busy.' }), { status: 409 }),
+    );
+    render(<TtsNoticeBanner {...base} whisperGpu={line('missing')} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    expect(await screen.findByText('The runtime is busy.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download' })).toBeEnabled();
+  });
+
+  it.each(['missing', 'installed', 'failed', 'not-working'] as const)(
+    'a dismissal of %s hides that status only',
+    (status) => {
+      const other = status === 'missing' ? 'failed' : 'missing';
+      const view = render(<TtsNoticeBanner {...base} whisperGpu={line(status)} />);
+      fireEvent.click(dismiss()!);
+      expect(screen.queryByText(`Whisper ${status} message.`)).not.toBeInTheDocument();
+      view.rerender(<TtsNoticeBanner {...base} whisperGpu={line(other)} />);
+      expect(screen.getByText(`Whisper ${other} message.`)).toBeInTheDocument();
+    },
+  );
+
+  it('shows a status again when it comes back after another one', () => {
+    const view = render(<TtsNoticeBanner {...base} whisperGpu={line('failed')} />);
+    fireEvent.click(dismiss()!);
+    view.rerender(<TtsNoticeBanner {...base} whisperGpu={line('installing')} />);
+    view.rerender(<TtsNoticeBanner {...base} whisperGpu={line('failed')} />);
+    expect(screen.getByText('Whisper failed message.')).toBeInTheDocument();
+  });
+
+  it('keeps the installed dismissal across mounts, and only that one', () => {
+    for (const status of ['missing', 'installed'] as const) {
+      const first = render(<TtsNoticeBanner {...base} whisperGpu={line(status)} />);
+      fireEvent.click(dismiss()!);
+      first.unmount();
+    }
+    expect(localStorage.getItem(KEY)).toBe('1');
+    const installed = render(<TtsNoticeBanner {...base} whisperGpu={line('installed')} />);
+    expect(installed.container).toBeEmptyDOMElement();
+    installed.unmount();
+    render(<TtsNoticeBanner {...base} whisperGpu={line('missing')} />);
+    expect(screen.getByText('Whisper missing message.')).toBeInTheDocument();
+  });
+
+  it('forgets the installed dismissal when another status arrives, not when the line is absent', () => {
+    localStorage.setItem(KEY, '1');
+    const view = render(<TtsNoticeBanner {...base} whisperGpu={null} />);
+    expect(localStorage.getItem(KEY)).toBe('1');
+    view.rerender(<TtsNoticeBanner {...base} whisperGpu={line('installing')} />);
+    expect(localStorage.getItem(KEY)).toBeNull();
+    view.rerender(<TtsNoticeBanner {...base} whisperGpu={line('installed')} />);
+    expect(screen.getByText('Whisper installed message.')).toBeInTheDocument();
   });
 });

@@ -35,10 +35,12 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('KokoroCpuBanner (#6170)', () => {
-  it.each(['no-build', 'not-installed'] as const)('says why for %s', (reason) => {
+  it.each(['no-build', 'not-installed', 'not-working'] as const)('says why for %s', (reason) => {
     h.info = info({ kokoroCpuReason: reason });
     render(<KokoroCpuBanner />);
+    expect(KOKORO_CPU_SENTENCE[reason]).toBeTruthy();
     expect(banner()).toHaveTextContent(KOKORO_CPU_SENTENCE[reason]);
+    expect(screen.queryByRole('button', { name: 'Try the GPU again' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Model Manager' })).toHaveAttribute('href', '#/models');
   });
 
