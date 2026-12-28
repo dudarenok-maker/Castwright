@@ -760,7 +760,7 @@ CI builds the runtime but renders nothing with it.
 
 **Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
 
-**Criteria:** Plan 313, "Manual acceptance walkthrough", steps 8 and 10; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+**Criteria:** Plan 313, "Manual acceptance walkthrough", step 8; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
 ### A155 · A voice assigned from a My voices card renders on the real engine, and "Only this book" stays different ([#4948](https://github.com/dudarenok-maker/Castwright/issues/4948), plan [312](../features/312-assign-my-voices-card.md)) · **the GPU box, a real Qwen sidecar, a real two-book series with a Kokoro character**
 
