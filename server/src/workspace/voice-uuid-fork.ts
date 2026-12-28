@@ -138,8 +138,32 @@ interface OtherBook {
   rows: CastRow[];
 }
 
+/* #6597 -- the rows of a book, from the file they are in now: cast.json, or, when it is
+   absent or has no characters (the book waits to be analysed again), the reuse carryover
+   (`waiting`). Throws when the file that decides cannot be read. */
+export async function readHeldCast<T extends { characters?: unknown[] }>(
+  dir: string,
+): Promise<{ cast: T | null; waiting: boolean }> {
+  const cast = await readJson<T>(castJsonPath(dir));
+  if (cast?.characters?.length) return { cast, waiting: false };
+  const carried = await readJson<T>(castReuseCarryoverJsonPath(dir));
+  return carried?.characters?.length ? { cast: carried, waiting: true } : { cast, waiting: false };
+}
+
+/* readHeldCast for ANOTHER book's scan: UNREADABLE rather than a throw, as readOtherBookCast. */
+async function readOtherBookRows(dir: string): Promise<{ rows: CastRow[]; waiting: boolean } | typeof UNREADABLE> {
+  try {
+    const { cast, waiting } = await readHeldCast<CastFile>(dir);
+    return { rows: cast?.characters ?? [], waiting };
+  } catch (e) {
+    console.warn(`[voice-uuid-fork] skipping unreadable cast in ${dir}: ${(e as Error).message}`);
+    return UNREADABLE;
+  }
+}
+
 /* Every OTHER book's readable cast, with its bookId: one bounded pass over the
-   library. A book whose cast.json OR state.json cannot be read is not in `books`
+   library. A book that waits to be analysed again is in `waiting`, apart from `books`:
+   only a voice group move writes its file. A book whose cast (or carryover) OR state.json cannot be read is not in `books`
    (without its bookId no link can be matched to it) and is reported in
    `unreadableDirs` so each caller decides what not knowing means. #5426 — a
    library folder it cannot list hides every book inside it. With `failClosed` (the
@@ -150,8 +174,9 @@ interface OtherBook {
 async function loadOtherBooks(
   selfDir: string,
   failClosed = false,
-): Promise<{ books: OtherBook[]; unreadableDirs: string[]; unreadable: UnreadableBook[] }> {
+): Promise<{ books: OtherBook[]; waiting: OtherBook[]; unreadableDirs: string[]; unreadable: UnreadableBook[] }> {
   const out: OtherBook[] = [];
+  const waiting: OtherBook[] = [];
   const unreadableDirs: string[] = [];
   const unreadable: UnreadableBook[] = [];
   /* The children of `folder`, or null after recording it as unreadable. */
@@ -169,11 +194,11 @@ async function loadOtherBooks(
       for (const titleName of listOrRecord(join(BOOKS_ROOT, authorName, seriesName)) ?? []) {
         const dir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         if (resolve(dir) === selfDir) continue;
-        const cast = await readOtherBookCast<CastFile>(dir);
+        const held = await readOtherBookRows(dir);
         /* A book folder renamed or pruned since its series was listed reads as no
            cast: blind, not "no characters" (fail-closed scan only). */
-        if (failClosed && !(cast === UNREADABLE) && !cast?.characters?.length) assertBookDirStillThere(dir);
-        if (cast === UNREADABLE) {
+        if (failClosed && held !== UNREADABLE && !held.rows.length) assertBookDirStillThere(dir);
+        if (held === UNREADABLE) {
           unreadableDirs.push(resolve(dir));
           /* F1 — its state.json may still say which book and series it is. */
           try {
@@ -184,21 +209,21 @@ async function loadOtherBooks(
           }
           continue;
         }
-        if (!cast?.characters?.length) continue;
+        if (!held.rows.length) continue;
         let identity: Awaited<ReturnType<typeof readBookIdentity>>;
         try {
           identity = await readBookIdentity(dir);
         } catch (e) {
           console.warn(`[voice-uuid-fork] skipping unreadable state.json in ${dir}: ${(e as Error).message}`);
           unreadableDirs.push(resolve(dir));
-          unreadable.push({ dir: resolve(dir), known: false, rows: cast.characters });
+          unreadable.push({ dir: resolve(dir), known: false, rows: held.rows });
           continue;
         }
-        out.push({ dir, bookId: identity.bookId, series: identity.series, rows: cast.characters });
+        (held.waiting ? waiting : out).push({ dir, bookId: identity.bookId, series: identity.series, rows: held.rows });
       }
     }
   }
-  return { books: out, unreadableDirs, unreadable };
+  return { books: out, waiting, unreadableDirs, unreadable };
 }
 
 export interface LinkFollower {
@@ -243,6 +268,8 @@ async function chainFollowers(
   holds: VoiceHolds,
   others: OtherBook[],
   declined: ReadonlySet<string>,
+  /* X's own rows, when they are not in cast.json. */
+  ownRows?: CastRow[],
 ): Promise<LinkFollower[]> {
   const selfBookId = await readBookId(selfDir);
   if (!selfBookId) return []; // a book with no id cannot be named by a link
@@ -265,7 +292,7 @@ async function chainFollowers(
   const names = async (z: Node, characterId: string): Promise<boolean> =>
     characterId === z.id || (await resolverFor(z.dir, z.rows)).resolve(characterId)?.character.id === z.id;
 
-  const selfRows = async () => (await readJson<CastFile>(castJsonPath(selfDir)))?.characters ?? [];
+  const selfRows = async () => ownRows ?? (await readJson<CastFile>(castJsonPath(selfDir)))?.characters ?? [];
   const queue: Node[] = [{ dir: selfDir, bookId: selfBookId, id: character.id, rows: selfRows }];
   const visited = new Set([rowKey(selfDir, character.id)]);
   const followers: LinkFollower[] = [];
@@ -294,6 +321,9 @@ async function chainFollowers(
 export interface VoiceScan {
   /** Every other book's readable cast, as this scan read it. */
   books: OtherBook[];
+  /** #6597 -- other books that wait to be analysed again, their rows read from the reuse
+      carryover. Kept out of `books`: whoever writes those writes cast.json. */
+  waiting: OtherBook[];
   /** Rows in other books whose link chain leads down to X and that hold its voice: they move with it. */
   followers: LinkFollower[];
   /** A row in another readable book that is NOT a follower holds X's voice. */
@@ -335,7 +365,7 @@ export async function scanVoiceHolders(
   const selfDir = resolve(bookDir);
   /* #5426 — a book moved while the walk ran may sit in a folder it already passed. */
   const endMoveGuard = beginMoveGuard();
-  const { books, unreadableDirs, unreadable } = await loadOtherBooks(selfDir, true);
+  const { books, waiting, unreadableDirs, unreadable } = await loadOtherBooks(selfDir, true);
   const declined = new Set([...(character.declinedVoiceFrom ?? []), ...(fromBookId ? [fromBookId] : [])]);
   const followers = await chainFollowers(selfDir, character, holds, books, declined);
   /* F1 (owner decision: refuse while unreadable) — every link is series-scoped
@@ -377,7 +407,7 @@ export async function scanVoiceHolders(
     }
   }
   endMoveGuard();
-  return { books, followers, heldElsewhere, holderBookIds, unreadableDirs, chainUnreadable, unreadableMayHold, stranded };
+  return { books, waiting, followers, heldElsewhere, holderBookIds, unreadableDirs, chainUnreadable, unreadableMayHold, stranded };
 }
 
 /* #6585 -- does a row a series write does not write render the file `row` renders? `writes` are
@@ -513,6 +543,7 @@ export async function planVoiceGroups(
       books.filter((b) => resolve(b.dir) !== resolve(book.dir)),
       /* Unlike a separation: a row that links to her now is her, whatever she once declined. */
       new Set(),
+      book.rows,
     );
     const rows = followers.map(
       (f) => books.find((b) => b.bookId === f.bookId)!.rows.find((c) => c.id === f.characterId)!,
@@ -558,8 +589,8 @@ const bookLabel = (dir: string, title: string | undefined): string =>
 /* #6429 -- a book with no bookId has a row with a voice of its own that `holds` the voice: it
    cannot be locked, so it cannot be moved. Its label, or null. */
 export async function unmovableHolderBook(bookDir: string, holds: VoiceHolds): Promise<string | null> {
-  const { books } = await loadOtherBooks(resolve(bookDir));
-  const book = books.find((b) => !b.bookId && b.rows.some((r) => hasOwnMark(r) && holds(r)));
+  const { books, waiting } = await loadOtherBooks(resolve(bookDir));
+  const book = [...books, ...waiting].find((b) => !b.bookId && b.rows.some((r) => hasOwnMark(r) && holds(r)));
   if (!book) return null;
   return bookLabel(book.dir, (await readBookState(book.dir))?.title);
 }
@@ -577,7 +608,7 @@ export async function unreadableSeriesBook(bookDir: string, holds: VoiceHolds): 
   for (const title of titles) {
     const dir = join(folder, title);
     if (resolve(dir) === selfDir) continue;
-    const cast = await readOtherBookCast<CastFile>(dir);
+    const held = await readOtherBookRows(dir);
     let state: Awaited<ReturnType<typeof readBookState>> | typeof UNREADABLE;
     try {
       state = await readBookState(dir);
@@ -585,8 +616,7 @@ export async function unreadableSeriesBook(bookDir: string, holds: VoiceHolds): 
       state = UNREADABLE;
     }
     if (state !== UNREADABLE && state?.isStandalone === true) continue;
-    const blocks =
-      cast === UNREADABLE || (state === UNREADABLE && !!cast?.characters?.some(holds));
+    const blocks = held === UNREADABLE || (state === UNREADABLE && held.rows.some(holds));
     if (!blocks) continue;
     return bookLabel(dir, state !== UNREADABLE ? state?.title : undefined);
   }

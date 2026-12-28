@@ -45,6 +45,7 @@ import { runBookJob } from '../workspace/book-jobs.js';
 import { sidecarLanguageName } from '../tts/language.js';
 import {
   castJsonPath,
+  castReuseCarryoverJsonPath,
   qwenVoiceSidecarPath,
   qwenVoicePtPath,
   qwenVoiceWavPath,
@@ -108,6 +109,7 @@ import {
   namedQwenVoices,
   scanVoiceHolders,
   planVoiceGroups,
+  readHeldCast,
   unmovableHolderBook,
   unreadableSeriesBook,
   hasOwnMark,
@@ -901,9 +903,17 @@ async function planGroups(writer: VoiceWriter, leaving = false) {
   const none: VoiceGroups = { holders: [] };
   if (!self) return { scan: undefined, plan: none };
   const scan = await scanVoiceHolders(writer.bookDir, self, (y) => hasOwnMark(y));
-  const plan = await planVoiceGroups(writer.bookDir, writer.characterId, scan.books, readCopyRecord, leaving);
+  const books = [...scan.books, ...scan.waiting];
+  const plan = await planVoiceGroups(writer.bookDir, writer.characterId, books, readCopyRecord, leaving);
   return { scan, plan };
 }
+
+/* #6597 -- a member's row in the file its book's rows are in now (readHeldCast). */
+const heldRow = async (m: { dir: string; characterId: string }): Promise<CastCharacter | undefined> =>
+  (await readHeldCast<CastFile>(m.dir)).cast?.characters?.find((c) => c.id === m.characterId);
+/* A book that waits to be analysed again has the carryover and no cast.json: it is there. */
+const hasCastFile = async (dir: string): Promise<boolean> =>
+  (await exists(castJsonPath(dir))) || (await exists(castReuseCarryoverJsonPath(dir)));
 
 /* #6429 -- move a group onto one copy of its voice, one book-op step per row, the followers before
    the row they follow. A step that fails leaves the rows already moved on the copy and the rest
@@ -911,8 +921,8 @@ async function planGroups(writer: VoiceWriter, leaving = false) {
    `keep`: the writer's own group, which stays one voice even with no file to copy. */
 async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
   const [root, ...followers] = group.members;
-  const rootRow = (await readRows(root.dir)).find((c) => c.id === root.characterId);
-  if (!rootRow && !(await exists(castJsonPath(root.dir)))) throw new HolderBookGoneError();
+  const rootRow = await heldRow(root);
+  if (!rootRow && !(await hasCastFile(root.dir))) throw new HolderBookGoneError();
   if (!rootRow || !hasOwnMark(rootRow) || qwenStorageKey(rootRow, rootRow.id) !== group.key) return;
   let copy: VoiceCopy | undefined;
   if (group.movedTo) {
@@ -939,14 +949,16 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
     for (const m of [...followers].reverse().concat(root)) {
       const stepped = await withBookOp(m.bookId, async ({ bookDir }) =>
         withCastLock(bookDir, async () => {
-          const cast = await readJson<CastFile>(castJsonPath(bookDir));
+          /* #6597 -- chosen under the lock: an analysis may have written cast.json since the plan. */
+          const { cast, waiting } = await readHeldCast<CastFile>(bookDir);
           const row = cast?.characters?.find((c) => c.id === m.characterId);
           if (!cast || !row || qwenStorageKey(row, row.id) !== group.key) return;
           const isRoot = m === root;
           if (isRoot ? !hasOwnMark(row) : !(row as BorrowableRow).matchedFrom?.bookId) return;
           const next = movedMember(row, copy, root.characterId, isRoot, rootRow.voiceId);
           cast.characters[cast.characters.indexOf(row)] = next;
-          await writeJsonAtomic(castJsonPath(bookDir), cast);
+          if (waiting) await writeJsonAtomic(castReuseCarryoverJsonPath(bookDir), cast);
+          else await writeJsonAtomic(castJsonPath(bookDir), cast);
           written = true;
           adopted ||= next.voiceUuid === copy?.voiceUuid;
           await followMovedHolder({ key: group.key, bookId: m.bookId }, next);
@@ -995,9 +1007,9 @@ async function moveOwnGroup(
       const own = plan.own;
       if (!own) return undefined;
       await refuseIfHolderUnmovable(writer, key);
-      const rootRow = (await readRows(own.members[0].dir)).find((c) => c.id === own.members[0].characterId);
+      const rootRow = await heldRow(own.members[0]);
       if (!rootRow) {
-        if (!(await exists(castJsonPath(own.members[0].dir)))) throw new HolderBookGoneError();
+        if (!(await hasCastFile(own.members[0].dir))) throw new HolderBookGoneError();
         return undefined;
       }
       /* A voice with no uuid is under a borrowed name: the row leaves it in any case. */
