@@ -302,11 +302,10 @@ function remapSuggestions(list: ReadonlyArray<StoredSuggestion>, idMap: Readonly
 /* #6601 -- the name heal can carry a "Don't reuse" mark onto a row whose voice record is a
    stamp without the decline flag. Flag it, so the voice still reads as a "Don't reuse" one when
    this book cannot be read. A voice with no record is an ordinary shared one and gets none.
-   Returns the undos, for a failed cast write. */
-async function flagCarriedDeclines(before: Rows, after: Rows): Promise<Array<() => Promise<void>>> {
+   `undo` takes back each flag it set, for a later flag or the cast write that fails. */
+async function flagCarriedDeclines(before: Rows, after: Rows, undo: Array<() => Promise<void>>): Promise<void> {
   const marks = (row: object | undefined): string[] =>
     (row as { declinedVoiceFrom?: string[] } | undefined)?.declinedVoiceFrom ?? [];
-  const undo: Array<() => Promise<void>> = [];
   for (const row of after) {
     const { voiceUuid } = row as { voiceUuid?: string };
     const had = marks(before.find((c) => c.id === row.id));
@@ -315,7 +314,6 @@ async function flagCarriedDeclines(before: Rows, after: Rows): Promise<Array<() 
     const u = await markDeclineSeparatedVoice(voiceUuid);
     if (u) undo.push(u);
   }
-  return undo;
 }
 
 /** Run start. Under the cast lock: re-read the prior (cast.json, else the
@@ -356,8 +354,9 @@ export async function materialisePriorAtRunStart(a: {
     }
     const changed = snap.source === 'carryover' ? rows.length > 0 : !sameJson(rows, before);
     /* Recorded before the mark lands, as a decline does. */
-    const undo = await flagCarriedDeclines(before, rows);
+    const undo: Array<() => Promise<void>> = [];
     try {
+      await flagCarriedDeclines(before, rows, undo);
       if (changed) await writeJsonAtomic(castJsonPath(a.bookDir), { characters: rows });
     } catch (e) {
       for (const u of undo) await u();

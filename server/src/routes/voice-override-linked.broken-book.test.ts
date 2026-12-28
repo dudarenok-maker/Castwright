@@ -7,15 +7,20 @@ import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
-/* Lets one test hold a file open against its read. */
+/* Lets one test hold a file open against its read, or its write. */
 const readFault = vi.hoisted(() => ({ path: '' }));
+const writeFault = vi.hoisted(() => ({ path: '' }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const readFile = ((path: unknown, ...rest: unknown[]) =>
     readFault.path && path === readFault.path
       ? Promise.reject(Object.assign(new Error(`EBUSY: resource busy, open '${String(path)}'`), { code: 'EBUSY', syscall: 'open', path: String(path) }))
       : (actual.readFile as (...a: unknown[]) => Promise<unknown>)(path, ...rest)) as typeof actual.readFile;
-  return { ...actual, default: { ...actual, readFile }, readFile };
+  const writeFile = ((path: unknown, ...rest: unknown[]) =>
+    writeFault.path && path === writeFault.path
+      ? Promise.reject(Object.assign(new Error('EBUSY'), { code: 'EBUSY' }))
+      : (actual.writeFile as (...a: unknown[]) => Promise<unknown>)(path, ...rest)) as typeof actual.writeFile;
+  return { ...actual, default: { ...actual, readFile, writeFile }, readFile, writeFile };
 });
 
 /* Lets one test time out a lock acquisition. */
@@ -454,6 +459,29 @@ describe('a "Don\'t reuse" mark the analysis heal carried, then its book breaks 
     expect(res.body.unreadableBooks).toEqual(['Book Three']);
     expect(voiceOf('Book One')).toBe('wren-designed');
     expect(voiceOf('Book Two')).toBe('qwen-u_three');
+  });
+
+  it('takes the first flag back when the second cannot be written', async () => {
+    const { isDeclineSeparatedVoiceSync, recordSeparatedVoice, UNNAMED_OWN_STAMP } = await import(
+      '../workspace/separated-voices.js'
+    );
+    const { separatedVoicePath } = await import('../workspace/paths.js');
+    const pair = (id: string, name: string, voiceUuid: string): Row[] => [
+      wren({ id, name, voiceUuid, overrideTtsVoices: { qwen: { name: `qwen-${voiceUuid}` } } }),
+      wren({ id: `${id}-2`, name, declinedVoiceFrom: [bookId('Book One')] }),
+    ];
+    writeBook('Book Three', {}, [...pair('wren', 'Wren', 'u_first'), ...pair('cara', 'Cara', 'u_second')]);
+    for (const uuid of ['u_first', 'u_second']) await recordSeparatedVoice(uuid, UNNAMED_OWN_STAMP);
+    const flagged = () => ['u_first', 'u_second'].map((uuid) => isDeclineSeparatedVoiceSync(uuid, false));
+
+    writeFault.path = separatedVoicePath('u_second');
+    await expect(heal('Book Three')).rejects.toThrow('EBUSY');
+    writeFault.path = '';
+    expect(rows('Book Three')).toHaveLength(4);
+    expect(flagged()).toEqual([false, false]);
+
+    await heal('Book Three');
+    expect(flagged()).toEqual([true, true]);
   });
 
   it('records nothing for an ordinary shared voice', async () => {
