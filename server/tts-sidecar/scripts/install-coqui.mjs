@@ -115,7 +115,7 @@ function runCapture(python, pyArgs, env) {
  * Why torchcodec: coqui-tts 0.27.5's TTS/__init__.py raises ImportError at
  * package import when torch>=2.9 and torchcodec is absent — it presence-checks it
  * via transformers' is_torchcodec_available() (a bare `find_spec("torchcodec")`,
- * NOT a functional import). The sidecar venv pins torch 2.11 (CVE bump), so
+ * NOT a functional import). Every torch the sidecar venv pins is 2.9 or newer, so
  * without this `import TTS` (and the prefetch below) fails and Coqui can't load.
  * torchcodec only needs to be PRESENT, never functional: stock XTTS inference uses
  * precomputed manifest-speaker latents, and the one call path that WOULD have

@@ -370,7 +370,7 @@ def test_kokoro_synthesize_acquires_the_arbiter(monkeypatch):
 
     eng._kokoro = _FakeModel()
     eng._voices = ["af_heart"]
-    monkeypatch.setattr(eng, "_ensure_loaded", lambda model: None)
+    monkeypatch.setattr(eng, "_ensure_loaded", lambda model, device=None: None)
 
     eng.synthesize("kokoro", "af_heart", "hello")
     assert seen["in_flight_during_create"] == 1
@@ -392,7 +392,7 @@ def test_qwen_base_synth_not_gated_by_vd_kokoro_arbiter(monkeypatch):
 
     qeng._base = _FakeBase()
     # Patch _ensure_base_loaded so the real model isn't required.
-    monkeypatch.setattr(qeng, "_ensure_base_loaded", lambda: None)
+    monkeypatch.setattr(qeng, "_ensure_base_loaded", lambda device=None: None)
     # Patch _load_voice_prompt so no .pt file is needed on disk.
     monkeypatch.setattr(
         qeng,

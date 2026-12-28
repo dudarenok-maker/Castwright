@@ -473,7 +473,7 @@ Every shortened form of every cast member of that test's 23 English rosters (3,0
 
 **U5, widened.** `classifyEchoes` returns `own` when any of these holds, tested before `neighbour`:
 1. the normalised echo equals the unit's normalised first word (today's rule);
-2. that first word holds an apostrophe, and the echo equals the non-empty part before the first one;
+2. that first word holds an apostrophe, and the echo equals the non-empty part before the first one (since #6648 these forms also make an echo a `neighbour` of the line before or after, so `It` next to `It's` counts toward `shifted`);
 3. the echo holds no word once tags are cut, and its first tag from `AUDIO_TAGS` (`server/src/parsers/audio-tags.ts`) is the tag the unit's own text opens with, quote marks and spaces before it ignored.
 
 The limit, the two-consecutive-neighbours rule and EV-RUN are unchanged. `length-mismatch` is no longer written, but the aggregation script still counts it, so old records stay readable.
@@ -736,7 +736,7 @@ A single disagreement with tag evidence is not a shift; the structure engine cor
 **Owner, 2026-12-11:** option (B), a one-word echo per unit, over (A), accepting EV-RUN's blind spot and relying on the shadow bar alone. Recorded on #2366.
 
 - **Wire:** every entry carries a required `w` as its first element, the unit's first word. Every unit holds a word (N2), so `w` is never legitimately empty. A split carries no echo.
-- **Comparison:** both sides are normalised the same way: tags cut, the first `WORD_TOKEN_RE` token taken, case-folded, `’` read as `'`; exact otherwise, no fuzzy match. So `"Leave`, `[excited] Run`, `Mr.`, `well-known` and `'Tis` echo as `leave`, `run`, `mr`, `well` and `tis`. An echo with no word token is stray. The skill tells the model to skip a leading tag and punctuation.
+- **Comparison:** both sides are normalised the same way: tags cut, the first `WORD_TOKEN_RE` token taken, case-folded, `’` read as `'`; exact otherwise, no fuzzy match. A `‘` between two letters or digits reads as `'` too, on both sides, because some books print `It‘s`; a split's `start` (U3) is matched the same way. Where a `‘` is glued to the word before it (`said‘Yes`), the echo is also accepted with `‘` as printed, and a `start` found nowhere is searched again that way; an ambiguous one is not. **Known limit:** the structure parser can still cut at a `‘` inside a word, in a book that quotes speech with single marks, and in a double-quote book when a `‘` outside double marks has a `’` later on the same line (`It‘s time, and I don’t know.`); an echo of `It's` then does not match (#6648). So `"Leave`, `[excited] Run`, `Mr.`, `well-known` and `'Tis` echo as `leave`, `run`, `mr`, `well` and `tis`. An echo with no word token is stray. The skill tells the model to skip a leading tag and punctuation.
 - **Classes:** a unit's echo is **own** if it matches its own unit's first word token, **neighbour** if it matches unit k−1's or k+1's instead, **stray** if it matches neither. An echo that matches both its own unit and a neighbour counts as own.
 - **U5:** reject `shifted` when 2 consecutive units' echoes are neighbour; reject `echo-mismatch` when more than `max(1, floor(0.05 × N))` units are neighbour or stray, counted together (E6). A few isolated typos up to that line are accepted. U5 runs before U4.
 - **Result:** `rehydrateUnitsStage2` returns `echo: { own, neighbour, stray }` on accept and on reject, for the shadow record.

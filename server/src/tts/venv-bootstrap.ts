@@ -154,10 +154,14 @@ type BootstrapSupervisor = Pick<
   | 'resetAndRespawn'
 >;
 
-/** The sentence bootstrap-venv.mjs prints when the NVIDIA driver is too old
-    (nvidia-driver.mjs, #6319), or null. A job shows it alone. */
+/** The sentence bootstrap-venv.mjs prints when it refuses this machine, or null:
+    an NVIDIA driver that is too old (nvidia-driver.mjs, #6319), or an
+    unsupported Mac (mac-support.mjs, #6562). A job shows it alone.
+    `\x27` is the apostrophe: spawn-windows-hide.test.ts rejects a bare one in a regex. */
 function driverRefusal(stderr: string): string | null {
-  const m = stderr.match(/^\[bootstrap-venv\] (Your NVIDIA driver is version .*)$/m);
+  const m = stderr.match(
+    /^\[bootstrap-venv\] ((?:Your NVIDIA driver is version|This Mac\x27s macOS is older than version|This is an Intel Mac\.) .*)$/m,
+  );
   return m ? m[1].trim() : null;
 }
 
@@ -398,7 +402,7 @@ export class VenvBootstrap {
       this.transition(job, 'error', { error: noPythonInstructions() });
       return;
     }
-    /* The same for a driver the new runtime would refuse (#6319). */
+    /* The same for a driver (#6319) or a Mac (#6562) the new runtime would refuse. */
     await this.checkDriver(job);
     /* Nothing may be awaited between this and the hold. */
     const refusal = busyRefusal?.();
@@ -556,8 +560,9 @@ export class VenvBootstrap {
     });
   }
 
-  /** `bootstrap-venv.mjs --check`: rejects only when it refuses the NVIDIA driver.
-      Any other failure to run the check is logged and the job goes on (#6319). */
+  /** `bootstrap-venv.mjs --check`: rejects only when it refuses the NVIDIA driver
+      (#6319) or the Mac (#6562). Any other failure to run the check is logged and
+      the job goes on. */
   private checkDriver(job: VenvBootstrapJob): Promise<void> {
     return new Promise((resolve, reject) => {
       const goOn = (why: string): void => {
