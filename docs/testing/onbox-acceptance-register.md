@@ -62,13 +62,13 @@ A row another lane published to the live view has to be carried by every later p
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 13 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 11 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**57 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -88,12 +88,12 @@ Voice cloning (ingest, consent, Qwen and Coqui clones, the resolver that refuses
 
 **Owed (6 of the 60 tests in the run sheet; the sheet's §7.1 result lines are the per-test record):**
 
-- **B-03, the audition sounds like the person (by ear).** Play the source clip F-1, then the wizard audition, then the library card's sample (`POST /:uuid/sample`, a fresh synth off the `.pt`). Ask a second listener, blind, if one is available. The audition must be clearly the same speaker (timbre, pitch range, accent), not a stock Qwen or Kokoro voice, with no fragments of the reference transcript spoken. Record the verdict: same speaker, arguably same, or clearly different. The ear kit is staged and complete at `C:\fixtures\fs38\_EARCHECK\LISTEN-fs38-wave12.md` and awaits the owner's verdict.
+- **B-03, the audition sounds like the person (by ear).** Play the source clip F-1, then the wizard audition, then the library card's sample (`POST /:uuid/sample`, a fresh synth off the `.pt`). Ask a second listener, blind, if one is available. The audition must be clearly the same speaker (timbre, pitch range, accent), not a stock Qwen or Kokoro voice, with no fragments of the reference transcript spoken. Record the verdict: same speaker, arguably same, or clearly different. The ear kit is staged and complete at `C:\Claude\Projects\castwright-listening-checks\register-A1-B03-and-E06__fs-38-voice-cloning__clone-sounds-like-person\LISTEN-fs38-wave12.md` and awaits the owner's verdict.
 - **B-05, fidelity-unavailable is advisory.** Make `/embed` fail transiently while `/qwen/clone-voice` still works (fill the GPU with a large render on the same card so `/embed` admission returns 503, then clone), then run the wizard to Save with F-1. The clone must still succeed with 200, the entry and `.pt` must exist, `sampleMeta.qualityChecks` must be `{ cloneFidelityUnavailable: true }` with no `cloneCosine`, and there must be no orphaned `.pt` and no leaked `_candidates\` directory. There is no config knob to fail `/embed` on its own, because the embed client shares `getResolvedSidecarUrl()` with the clone path, so this may be impossible to set up; if so, mark it blocked and rely on `voice-library.test.ts`. Marked blocked on 2026-12-27: there is still no way to fail `/embed` alone without also breaking the clone.
-- **B-11 (iii), listen to the clone on Coqui (by ear).** The API and UI halves of B-11 passed on 2026-12-27. Still owed: play `C:\Claude\Projects\castwright-workspace-onbox-1227\_listen\A1-B11-wren-coqui-clone-ch3.mp3` (chapter 3, Wren rendered on Coqui from the clone after the case (iii) assignment) and say whether her lines are audibly the cloned voice ([#1933](https://github.com/dudarenok-maker/Castwright/issues/1933)).
+- **B-11 (iii), listen to the clone on Coqui (by ear).** The API and UI halves of B-11 passed on 2026-12-27. Still owed: play `C:\Claude\Projects\castwright-listening-checks\register-A1-B11iii__issue-1933__wren-clone-on-coqui\A1-B11-wren-coqui-clone-ch3.mp3` (chapter 3, Wren rendered on Coqui from the clone after the case (iii) assignment) and say whether her lines are audibly the cloned voice ([#1933](https://github.com/dudarenok-maker/Castwright/issues/1933)).
 - **C-13, engine-unavailable contrast.** With Qwen healthy and the book routed to Qwen, stop the sidecar and generate: the failure reason must read `(engine-unavailable)` with the `Re-enable Qwen or restore the missing voice(s)` remedy, visibly different from the `(wrong-engine)` message. Not reproduced on 2026-12-27 (old sidecar packages (Transformers 4), rig commit `ff23cbe59`): with the sidecar port blocked the supervisor gave up (`TTS is DOWN`), but generation still waited out recoveries and failed as `recycle-storm` after about 11 minutes. Blocked on [#6426](https://github.com/dudarenok-maker/Castwright/issues/6426); re-run once it is fixed.
-- **D-02, spot-listen (by ear).** The full-book render passed its other criteria on 2026-12-27. Still owed: play `C:\Claude\Projects\castwright-workspace-onbox-1227\_listen\A1-D02-wren-clone-ch3-ch4.mp3` (all 13 Wren lines of chapters 3 and 4, the whole book apart from two excluded title pages) and confirm the character sounds identical throughout. The export step was not run.
-- **E-06, designed voice on a Coqui book (by ear).** Generate a chapter for a character with a designed Qwen voice and no Coqui artifact, on a Coqui-routed book. This triggers the lazy derive from the retained calibration clip. Listen to the result against the stock Coqui catalogue voice it replaces and record better, worse or about the same, plus any artifacting. It is a recorded verdict, not a pass or fail. The ear kit is staged at `C:\fixtures\fs38\_EARCHECK\LISTEN-fs38-wave12.md`, but its Coqui-derive half could not be produced on 2026-09-06 for lack of GPU memory.
+- **D-02, spot-listen (by ear).** The full-book render passed its other criteria on 2026-12-27. Still owed: play `C:\Claude\Projects\castwright-listening-checks\register-A1-D02__fs-38-voice-cloning__wren-same-voice-whole-book\A1-D02-wren-clone-ch3-ch4.mp3` (all 13 Wren lines of chapters 3 and 4, the whole book apart from two excluded title pages) and confirm the character sounds identical throughout. The export step was not run.
+- **E-06, designed voice on a Coqui book (by ear).** Generate a chapter for a character with a designed Qwen voice and no Coqui artifact, on a Coqui-routed book. This triggers the lazy derive from the retained calibration clip. Listen to the result against the stock Coqui catalogue voice it replaces and record better, worse or about the same, plus any artifacting. It is a recorded verdict, not a pass or fail. The ear kit is staged at `C:\Claude\Projects\castwright-listening-checks\register-A1-B03-and-E06__fs-38-voice-cloning__clone-sounds-like-person\LISTEN-fs38-wave12.md`, but its Coqui-derive half could not be produced on 2026-09-06 for lack of GPU memory.
 
 **Also owed, not counted in the 8:**
 
@@ -178,7 +178,7 @@ The gate's verdict is heavily tested, but no automated layer derives an artifact
 
 **Owed:**
 
-- The ear-check (owner): listen to `C:\Claude\Projects\castwright-workspace-onbox-1227\_listen\A21-aria-lines-qwen-clone.mp3` beside the source clip `C:\Claude\Projects\castwright-workspace-onbox-1227\_listen\A21-source-clip.wav` and confirm the `aria` lines sound like the clone.
+- The ear-check (owner): listen to `C:\Claude\Projects\castwright-listening-checks\register-A21__issue-3360__aria-lines-sound-like-clone\A21-aria-lines-qwen-clone.mp3` beside the source clip `C:\Claude\Projects\castwright-listening-checks\register-A21__issue-3360__aria-lines-sound-like-clone\A21-source-clip.wav` and confirm the `aria` lines sound like the clone.
 
 **Proven so far:** Passed 2026-09-06 against a real HTTPS server, sidecar and throwaway book: the assign-time advisory with the exact #1933 wording, **Add transcript** followed by a render whose `characterSnapshots.aria.resolvedVoiceName` was the clone's own key (`qwen-01e278d6-...`), a forced `derive-failed` stamp plus **Retry derive** re-evaluating to `no-transcript`, and the Coqui control showing no gate. No product defects found. Evidence: run sheet sections 3 to 7. On 2026-12-27, on-box session (Claude, owner-run box), on old sidecar packages (Transformers 4), rig commit `ff23cbe59`: the book was re-rendered and the `aria` segments name the clone; the ear verdict is not given yet.
 
@@ -897,7 +897,7 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E131 -->
+<!-- next-id: E132 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
 
@@ -1106,6 +1106,25 @@ The plan's checks ran on Docker Desktop on Windows, which reaches the GPU anothe
 **Setup:** A native Linux host with an NVIDIA GPU, the NVIDIA Container Toolkit and about 16 GB free for the runtime install, the image published by the first release that carries it, and a phone on the same network.
 
 **Criteria:** The bullets above; plan [307, section "Task 14 - Acceptance register"](../features/307-docker-lean-image.md); plan [306, section "Task 9 - Acceptance register"](../features/306-docker-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
+
+### E131 · Pinokio Update guard: no Start while Install, Update or Reset runs, and npm ci rides out a brief file lock ([#6460](https://github.com/dudarenok-maker/Castwright/issues/6460)) · **a Windows box with Pinokio; no GPU needed**
+
+The menu guard and the retry are unit-tested with fake Pinokio accessors and a fake `npm`; neither test sees a real Pinokio menu or a real Windows lock.
+
+**Owed:**
+
+- **Menu during Update.** On a Pinokio install of a release carrying #6460, press Update. While it runs, the Castwright menu shows only "Updating…" (the Update's terminal): no Start, Update or Reset. After it ends, Start, Update and Reset come back.
+- **Menu during Install.** On a fresh Pinokio install, while Install runs, the menu shows only "Installing…".
+- **Menu during Reset.** On an install of a release carrying #6460, press Reset. Until it finishes the menu shows only "Resetting…" (or "Installing…" once Reset hands over to Install): never Start, Update or Reset.
+- **A fresh Install runs the expected npm ci step and completes.** In the Install terminal, record which step ran for each of the root and `server/` installs: the helper (`node pinokio-scripts/lib/npm-ci-retry.js --retry-action Install`, with `--prefix server` for `server/`) or the bare fallback (`npm ci --include=dev`, `npm --prefix server ci --include=dev`), and that the Install completed. Before a release carrying #6460 is published, a fresh Install checks out v1.18.0, which has no helper and no menu guard: expect the fallback, and the helper and "Installing…" bullets need a published release that carries #6460, where the helper is expected.
+- **A brief lock is retried.** During an Update, hold one file under `node_modules` open without sharing (for example, in PowerShell, `$f=[IO.File]::Open('<app>\node_modules\<any package>\package.json','Open','Read','None')`, then `$f.Close()` about 5 seconds later). The terminal shows `[npm-ci-retry] npm ci hit a Windows file lock (EBUSY)` or `(EPERM)` with a retry line, and the Update completes.
+- **A lock that stays is reported.** Hold the file for the whole Update: after the last attempt the terminal shows the "still hit a file lock … run Update again" line and the Update stops; release the file, run Update again, and it completes. During an Install, including the one a Reset starts, the final line reads "run Install again, or Reset if the menu shows Start instead", so after a Reset it names Reset as well and record the menu after it stops: Install, or Start, Update and Reset, never Resetting… or Installing… alone.
+
+**Proven so far:** Not yet run.
+
+**Setup:** A Windows box with Pinokio and Castwright installed; no GPU. The retry lives in `update.js`, and Pinokio runs the `update.js` of the release being updated FROM, so the retry bullets need an install already on a release carrying #6460 (update once to get there, then test on the next Update).
+
+**Criteria:** The bullets above; issue [#6460](https://github.com/dudarenok-maker/Castwright/issues/6460).
 
 ## Group G — GitHub Actions itself
 

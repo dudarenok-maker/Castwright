@@ -54,6 +54,11 @@ export interface LanguageConventions {
   /** Coordinating conjunctions introducing a bystander clause after the verb
       (`a voice said and Valkyrie turned`). */
   tagClauseConjunctions?: string[];
+  /** #6491, Chinese: words whose following name is the person ADDRESSED (`A对B道：`).
+      PRESENCE switches on the colon-tag rule of `anchorSpansFromTags`, for a language
+      that names the speaker before the speech.
+      Not `addresseePrepositions`: findSubjectName needs spaces between words. */
+  colonAddresseeMarkers?: string[];
   /** Words whose trailing period does not end a sentence (`Mr`, `Dr`), without
       the period, case-sensitive. Read by `splitUnitSentences` (#2366). */
   abbreviations?: string[];

@@ -61,62 +61,80 @@ The last variant is +1.16 points over the long format (95% interval +0.21 to +2.
 
 A repeat in the long format cost 112 to 148 seconds a passage in the PDF run of #6301 (a passage answered in one call took 20 to 24), so these replies are now read. Where an older section disagrees, this one wins.
 
-An unknown speaker is handled as before (U2); reading a reply that names a person the cast lacks is a separate issue.
+An unknown speaker is handled as before (U2); reading a reply that names a person the cast lacks is a separate issue (#6546).
 
 - **A mark as echo (U5).** An echo with no word is `own` when its unit opens with that mark. If a neighbouring unit opens with it too, it proves nothing and counts neither for nor against, but only in runs of at most 3 (`SILENT_RUN_LENGTH`) and on at most a fifth of the call's units or 3, whichever is more (`SILENT_SHARE`). Beyond either limit these echoes are strays.
 - **Broken brackets.** A reply that does not parse or does not validate is read line by line, before the second request (`readUnitsLineByLine`): every number exactly once, every id clean, and the text ending in `]` or `}` so a cut-off reply is never complete. A line with `e` or `c` after `split` is read only when they sit inside the split's own braces and those are complete; otherwise nothing says whose they are, and the reply is not read. All later checks still run.
 - **A split that splits nothing (U3)** is ignored: it starts as its own line or the next line starts, or both speakers are the same. A start longer than that line must be how the text goes on. The line keeps its own `who`.
 - **A split found nowhere (U3)** is dropped, within `echoStrayLimit(N)` per call, and its line is marked for review (confidence 0.5, set after the structure engine). Beyond the limit the reply is rejected `split-not-found`.
 
+A reply accepted by these rules can still be too narrated and get the second opinion of "All dialogue given to the narrator" (#6494). If the first reply is kept, its dropped split's line stays marked; if the second is kept, no mark goes over to it.
+
 Measured on the saved English, German, Spanish and French replies of #6180 (Chinese and Japanese units are not on this branch), this branch against its base:
 
-- Rejections fall from 21 to 9 of 332 (local) and from 61 to 10 of 291 (Gemini). No reply accepted before is rejected, or differs in any field of any sentence (541 replies).
+- Rejections fall from 20 to 8 of 332 (local) and from 61 to 10 of 291 (Gemini). No reply accepted before is rejected, or differs in any field of any sentence (542 replies).
 - Speakers moved by one line over a stretch are caught, over all accepted replies, in 97.8% of cases at 3 lines (base 98.6%), 99.8% at 5 (base 99.8%) and 100% at 10. On the newly accepted replies alone: 91.5% at 3 lines and 100% at 5 and 10.
 - The 10 versions of saved Spanish and French replies with speakers moved inside a long run of quote-mark echoes are all rejected.
 
 ## All dialogue given to the narrator (#6494)
 
-Now and then a reply gives every spoken line of a passage to `narrator`, in either format. The #2325 guard cannot see it where dialogue is quoted, because it needs a dash marker. A second measure now sits beside it (`server/src/analyzer/stage2-quoted-speech.ts`); the dash guard, its numbers and its tests are unchanged.
+Now and then a reply gives every spoken line of a passage to `narrator`, in either format. The #2325 guard cannot see it where dialogue is quoted, because it needs a dash marker. A second measure now sits beside it (`server/src/analyzer/stage2-quoted-speech.ts`). It is not part of the coverage verdict: it buys one second opinion. The dash guard, its numbers and its tests are unchanged.
 
-**The measure.** The source text is read by the dialogue-structure parser. A speech span counts when its paragraph has a tag or has no narration, or when the text inside the marks ends in punctuation (which leaves out quoted titles and terms inside narration). A span goes to whoever speaks most of its letters in the reply. **Breach: at least 8 such spans, and more than 90% of them on `narrator`.** It is off for a language with no conventions table and for a cast of only the narrator, and adds nothing to a take the dash guard, truncation or excess already fails.
+**The measure.** The source text is read by the dialogue-structure parser. A speech span counts when its paragraph has a tag or has no narration, or when the text inside the marks ends like a sentence (a comma is not enough: American typography puts one inside a quoted title). A span goes to whoever speaks most of its letters in the reply; `narrator` and `char-narrator` are the narrator. **Breach: at least 8 such spans, and more than 90% of them on the narrator.** It is off for a language with no conventions table and for a cast of only the narrator.
 
-**Which text it reads.** The text the joiner ("Revision 2026-12-26", below) gives, so that speech running over a line end is counted. By path:
+**What happens on a breach** (`runStage2ChapterChunked`, per section, and only for a reply the coverage check accepted):
+
+- The section is asked for once more, in the full format: one analyzer call, with no coverage retries and no "re-analysing" line in the job log. The transport may repeat its request once (schema retry, `runner/stage-runner.ts`), and the local Ollama transport sets no time limit, so a call that hangs there holds the chapter until the run is stopped.
+- The second reply is kept only if all of these hold, else the first is:
+  - it passes the coverage check;
+  - it gives more of the clear spoken lines to people in the cast than the first;
+  - it places at least as many of those lines;
+  - its coverage ratio (words given against words in the source) is no further from 1 than the first's, so a reply that gives less of the text or gives lines twice does not win by it.
+- In a kept second reply, each sentence whose speaker the run would later move to the narrator is put there at once (`remapCjkHonorificIds`, then `reconcileSentenceCharacterIds`, against the cast the prompt listed), so it adds nothing to the drift count. An id that only `cast.json` holds, or an `unknown-male` / `unknown-female` bucket not in that cast, is moved too.
+- In a chapter of several sections, later sections are called as if there had been no second reply. If the stitched chapter fails its check with a second reply in it (a reply that repeats the context before it, say), the first replies are put back.
+- A call that fails costs only its time, and a user abort still aborts. One log line says which reply was kept, why, and how many sentences were moved (`[analysis:narrated-dialogue]`). A shadow record holds `narratedDialogue` for the units reply.
+- A reply that fails any other check goes the existing way, re-split included.
+
+**Which text it reads.** The text the joiner ("Revision 2026-12-26", below) gives, so that speech running over a line end is counted:
 
 - short format, lines joined (English wrapped chapter): the joined body;
-- the long format after that (fallback, knob change): the same joined body, which is also what the model was sent;
+- the long format after that (second opinion, fallback, knob change): the same joined body, which is also what the model was sent;
 - long format from the start: the model is sent the stored body, and the check joins a copy of it (English only);
-- not joinable (another language, or the joiner refuses): the stored lines, where a quotation that runs over a line end is not counted;
-- chunked chapter: each section by the same rules on its own text, then the stitched sentences against the whole chapter.
+- not joinable (another language, or the joiner refuses): the stored lines, where a quotation that runs over a line end is not counted.
 
-**What happens on a breach.**
+**Why the full format and not a second short call.** On the passage that fails most (R-13-2) a second short call succeeded about 1 time in 3 and costs about 22 s; all three saved full-format replies of it were good, at about 110 s.
 
-- A short reply runs again in full text (`fallback reason=narrated-dialogue`). Retries of that span go straight to full text.
-- A full-text reply is retried by the coverage guard, at most `STAGE2_COVERAGE_RETRIES` times, stopping early when a retry repeats the failure. The span is **not** re-split. The best take is then kept and the chapter flagged `attribution-collapse`, as for the dash guard. In a chapter of several sections the check also runs on the stitched chapter, where one failed section among good ones does not flag it.
-
-**Why the full format and not a second short call.** On the passage that fails most (R-13-2) a second short call succeeded about 1 time in 3 and costs about 22 s; all three saved full-format replies of it were good, at about 110 s. Two short tries that fail would still need the full format, and the fallback already exists.
-
-**Calibration** (1639 saved replies of #6180 and #6301, local and Gemini, both formats, en, de, es, fr, ja, zh). Replies by share of clear spoken spans on the narrator:
+**Calibration** (1283 saved replies of #6180 and #6301 as the model gave them, before the structure engine; local and Gemini, both formats, six languages: en, de, es, fr, ja, zh; Russian has no data). Replies by share of clear spoken spans on the narrator:
 
 | Replies with | 60% or less | 60-70% | 70-80% | 80-90% | over 90% |
 |---|---|---|---|---|---|
-| 8 or more clear spans (1391) | 1359 | 6 | 3 | 5 | 18 |
+| 8 or more clear spans (1053) | 1026 | 6 | 3 | 0 | 18 |
 
-248 replies had fewer than 8 and are never judged. The 18 over 90%:
+230 replies had fewer than 8 and are never judged. Replies saved only after the structure engine are left out: the engine moves the tagged lines off the narrator, so their figures are lower than what the live check reads (R-13-2 reads 32/32 as given and 81% after the engine). The 18 over 90%:
 
 | Passage | Replies | Narrated / spans | Judged |
 |---|---|---|---|
-| R-13-2 (en, short) | 6 | 32/32 | failed: the full format gives 1/32 |
+| R-13-2 (en, short) | 6 | 32/32 | failed: the full format gives speakers |
 | ja-32941-03, -06, -34013-06, -34158-03 | 5 | 12/12 to 29/29 | failed: other replies give speakers |
 | zh-23910-02 (Gemini, full) | 2 | 44/45, 45/45 | failed: local gives 2/45 |
 | fr-2419-05 (local) | 2 | 18/18 | failed: Gemini gives 0/18 |
 | zh-25187-05 (local) | 2 | 14/14 | unsure: Gemini names a speaker for 3 of 14 in one format |
-| R-17-11 (en, short) | 1 | 18/18 | rightly narrated: quoted text that is not dialogue |
+| R-17-11 (en, short) | 1 | 17/17 | rightly narrated: tagged dialogue whose speakers are not in the cast it was given |
 
-Below the limit the highest passage is R-17-11 in its other replies, at 88.9% and 90.0%.
+**When it asks and need not.**
 
-**Known misses.** Failures with fewer than 8 clear spans (seen at 5 and 7), and a reply that names a speaker for more than a tenth of the lines (R-13-2 once at 80.6%).
+- A scene between people who are not in the cast (R-17-11). The second reply is kept only for the lines it gives to someone in the cast.
+- Quoted titles or headlines standing one per line, titles with a full stop inside the marks, and lists opened with dashes. The saved replies are nearly all from novels, so how often this happens is not known.
 
-**Cost of a false alarm.** One full-text call for a short reply, plus the retry the guard makes: about 2 to 4 minutes for one section, on about 1 passage in several hundred in the saved data.
+Each costs one full-format call per section (about 2 minutes) on each analysis.
+
+**What is compared.** Counts, not text: the spoken lines the second reply places and gives to the cast, and the number of words it gives. A reply that left out one paragraph and gave as many words twice elsewhere would pass if it also passed the coverage check.
+
+**Known misses.**
+
+- Failures with fewer than 8 clear spans (seen at 5 and 7), and a chapter whose sections are each under 8.
+- A reply that names a speaker for a tenth of the lines or more.
+- A good second reply that is refused. A short reply gives exactly the source's words, so a full reply after it wins only if it does too. Of 525 saved pairs (short reply and full reply of the same passage and model, both passing the coverage check), 78 full replies, about 1 in 7, would be refused: 34 place fewer spoken lines, 32 give fewer words and 12 give more. 33 of those 44 are within 1% of the source. On one saved Japanese passage (`ja-32941-06`) the refused reply named 9 of 12 lines and also gave three speeches twice, so the passage stays with the narrator.
 
 ## Revision 2026-12-26: joining wrapped lines (#6301)
 

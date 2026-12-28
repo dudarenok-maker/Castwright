@@ -88,9 +88,6 @@ export interface Stage2CoverageVerdict {
       `false` when `truncated` OR `excess` is true — see that check's own
       comment (review round 3 widened the gate to both sides of the band). */
   markersLost: boolean;
-  /** #6494 — set only on a breach: all, or nearly all, of the source's clear
-      spoken spans went to `narrator` (see `narratedQuotesShare`). */
-  narratedQuotes?: NarratedQuotesShare | null;
   /** #5145 — the take's text is not the chapter's own: fewer than 40% of its
       sentences of 24+ characters occur in the chapter's title + body (see
       `measureTakeGrounding`). Applies at every source size, unlike the ratio
@@ -100,13 +97,6 @@ export interface Stage2CoverageVerdict {
 }
 
 import { configValue } from '../config/resolver.js';
-import type { LanguageConventions } from './dialogue-structure/types.js';
-import {
-  isNarratedQuotesBreach,
-  narratedQuotesShare,
-  STAGE2_MAX_NARRATED_QUOTED_PCT,
-  type NarratedQuotesShare,
-} from './stage2-quoted-speech.js';
 import {
   normaliseForProof,
   normaliseSentenceForProof,
@@ -383,9 +373,6 @@ export function validateStage2Coverage(
      so the chunk runner passes the whole chapter's body here. Defaults to
      `bodyText` (the whole chapter), which is every other caller. */
   groundingBody?: string,
-  /* #6494 — the language's conventions, enabling the narrated-quotes check.
-     Omitted: the check is off (no table, or a cast of only the narrator). */
-  quotedSpeech?: LanguageConventions,
 ): Stage2CoverageVerdict {
   const t = resolveThresholds(thresholds);
   const issues: string[] = [];
@@ -518,19 +505,6 @@ export function validateStage2Coverage(
     );
   }
 
-  /* #6494 — beside the dash guard above, never on top of it, and not on a take
-     whose prose is already damaged. */
-  const quotes =
-    quotedSpeech && !truncated && !excess && !dialogueCollapse && !markersLost
-      ? narratedQuotesShare(bodyText, sentences, quotedSpeech)
-      : null;
-  const narratedQuotes = quotes && isNarratedQuotesBreach(quotes) ? quotes : null;
-  if (narratedQuotes) {
-    issues.push(
-      `Dialogue collapse — ${narratedQuotes.narrated}/${narratedQuotes.spans} quoted or spoken lines of the text were attributed to the narrator, above ${STAGE2_MAX_NARRATED_QUOTED_PCT}%; the cast is being ignored.`,
-    );
-  }
-
   /* #5145 — a take whose text is not the chapter's own. Runs at every source
      size: the ratio gates above are suppressed below STAGE2_MIN_EVALUABLE_WORDS,
      which is exactly where an invented take of a tiny chapter slipped through. */
@@ -546,15 +520,7 @@ export function validateStage2Coverage(
   }
 
   return {
-    ok:
-      !noSentences &&
-      !truncated &&
-      !excess &&
-      !duplicatedBlock &&
-      !dialogueCollapse &&
-      !markersLost &&
-      !narratedQuotes &&
-      !ungrounded,
+    ok: !noSentences && !truncated && !excess && !duplicatedBlock && !dialogueCollapse && !markersLost && !ungrounded,
     coverageRatio,
     endingPresent,
     duplicatedBlock,
@@ -563,7 +529,6 @@ export function validateStage2Coverage(
     truncated,
     excess,
     markersLost,
-    narratedQuotes,
     ungrounded,
     issues,
   };
@@ -686,7 +651,6 @@ function verdictTieBreak(v: Stage2CoverageVerdict): number {
       return (v.duplicatedBlock ? 100 : 0) + Math.abs(1 - v.coverageRatio);
     case 0:
       if (v.markersLost) return 200;
-      if (v.narratedQuotes) return v.narratedQuotes.pct;
       return isDialogueCollapseBreach(v.narratedSpeech) ? v.narratedSpeech!.pct : 0;
     default:
       return 0;
@@ -817,8 +781,6 @@ export async function runStage2WithCoverageGuard<
   /** #5145 — the whole chapter's body, when `body` is only a section of it (see
       `validateStage2Coverage`'s `groundingBody`). Defaults to `body`. */
   groundingBody?: string;
-  /** #6494 — the language's conventions, enabling the narrated-quotes check. */
-  quotedSpeech?: LanguageConventions;
   onRetry?: (attempt: number, verdict: Stage2CoverageVerdict) => void;
   /** Fired instead of a further retry when an attempt reproduced the previous
       one's failure signature exactly — i.e. the defect is deterministic here
@@ -841,7 +803,6 @@ export async function runStage2WithCoverageGuard<
     opts.dialogueOpen,
     opts.groundingTitle,
     opts.groundingBody,
-    opts.quotedSpeech,
   );
   let attempts = 1;
   let deterministicFailure = false;
@@ -869,7 +830,6 @@ export async function runStage2WithCoverageGuard<
       opts.dialogueOpen,
       opts.groundingTitle,
       opts.groundingBody,
-      opts.quotedSpeech,
     );
     attempts += 1;
     if (isBetterCoverage(retryCoverage, coverage)) {

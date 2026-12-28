@@ -1001,6 +1001,8 @@ export const shadowRecordSchema = z.object({
   /* `accepted`, a UnitsRejectReason, or the class of an error the units call threw. */
   verdict: z.string(),
   detail: z.string().nullable(),
+  /* #6494 — an accepted units reply that live use would ask a second opinion on. */
+  narratedDialogue: z.boolean().optional(),
   fullA: fullOutcomeSchema,
   fullB: fullOutcomeSchema,
   /* The units call made two transport calls (two `onUsage` fires). */

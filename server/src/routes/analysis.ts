@@ -20,7 +20,7 @@ import {
   endpointIdsForModelIds,
   markEndpointRunActive,
 } from '../analyzer/analyzer-concurrency.js';
-import { applyNarratorIdentity } from '../analyzer/narrator-identity.js';
+import { applyNarratorIdentity, NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
 import { makeThrottledHeartbeat } from './analysis-heartbeat.js';
 import { RunFallbackSwitch, fallbackSwitchKey, type AnalyzerSelection, type Analyzer, type StageCall } from '../analyzer/index.js';
 import {
@@ -3747,6 +3747,8 @@ async function runShadowCall(c: {
   units: Stage2Unit[];
   roster: Stage1Output['characters'];
   unitLines: string;
+  /* #6494 — set when a narrated reply would get a second opinion. */
+  quotedSpeech?: LanguageConventions;
   analyzer: Analyzer;
   unitsPrompt: string;
   fullPrompt: string;
@@ -3858,6 +3860,10 @@ async function runShadowCall(c: {
         unitCount: c.units.length,
         verdict,
         detail,
+        narratedDialogue:
+          rebuilt?.ok && c.quotedSpeech
+            ? isNarratedQuotesBreach(narratedQuotesShare(c.body, rebuilt.sentences, c.quotedSpeech))
+            : undefined,
         fullA: fullAOutcome,
         fullB: fullBOutcome,
         runnerRetry: usage.units.length >= 2,
@@ -4058,17 +4064,15 @@ export async function attributeChapterStage2(opts: {
   const straightSingle =
     fpConventions?.language === 'en' && usesStraightSingleQuotes(chapter.body);
   /* #6494 — only a cast with someone to give a line to can be ignored. */
-  const quotedSpeech = stage1.characters.some((c) => c.id !== 'narrator')
+  const quotedSpeech = stage1.characters.some((c) => !NARRATOR_CHARACTER_IDS.includes(c.id))
     ? (fpConventions ?? undefined)
     : undefined;
-  /* #6494 — sections whose short reply gave the dialogue to the narrator: their
-     retries go straight to full text. */
-  const narratedInShort = new Set<string>();
   const callForBody = async (
     subBody: string,
     preceding: string | null,
     lastSpeakerId: string | null,
     callSeq: number | undefined,
+    fullOnly = false,
   ): Promise<Stage2ChapterOutput> => {
     const buildPrompt = (unitLines?: string) =>
       preceding === null && subBody === chapter.body
@@ -4110,10 +4114,9 @@ export async function attributeChapterStage2(opts: {
       );
 
     const shape = await resolveShape();
-    if (shape === 'full' || wrapped || !fpConventions || !opts.analyzer.runStage2ChapterUnits) {
+    if (fullOnly || shape === 'full' || wrapped || !fpConventions || !opts.analyzer.runStage2ChapterUnits) {
       return fullText();
     }
-    if (narratedInShort.has(subBody)) return fullText();
     const units = buildStage2Units(subBody, stage1.characters, fpConventions, straightSingle);
     if (units.length === 0) return fullText();
     if (shape === 'shadow') {
@@ -4126,6 +4129,7 @@ export async function attributeChapterStage2(opts: {
         units,
         roster: stage1.characters,
         unitLines: shadowLines,
+        quotedSpeech,
         analyzer: opts.analyzer,
         unitsPrompt: buildPrompt(shadowLines),
         fullPrompt: buildPrompt(),
@@ -4175,15 +4179,7 @@ export async function attributeChapterStage2(opts: {
       return fallBack('invalid-output');
     }
     const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply, stage1.characters);
-    if (!rebuilt.ok) return fallBack(rebuilt.reason);
-    if (
-      quotedSpeech &&
-      isNarratedQuotesBreach(narratedQuotesShare(subBody, rebuilt.sentences, quotedSpeech))
-    ) {
-      narratedInShort.add(subBody);
-      return fallBack('narrated-dialogue');
-    }
-    return { sentences: rebuilt.sentences };
+    return rebuilt.ok ? { sentences: rebuilt.sentences } : fallBack(rebuilt.reason);
   };
   const result = await runStage2ChapterChunked({
     body: chapter.body,
@@ -4198,7 +4194,31 @@ export async function attributeChapterStage2(opts: {
        leaving the guard byte-identical to before. */
     dialogueOpen: fpConventions?.dialogueOpen ?? undefined,
     groundingTitle: opts.chapter.title,
-    quotedSpeech,
+    secondOpinion: quotedSpeech && {
+      conventions: quotedSpeech,
+      call: (subBody, preceding, lastSpeakerId, callSeq) => {
+        opts.onStreamReset?.();
+        return callForBody(subBody, preceding, lastSpeakerId, callSeq, true);
+      },
+      /* The same remap and demotion the run applies before its drift count. The
+         cast here is the one the prompt listed. */
+      withoutOffCast: (sentences) => {
+        const cast = new Set(['narrator', ...stage1.characters.map((c) => c.id)]);
+        const repaired = remapCjkHonorificIds(sentences, stage1.characters, cast, {
+          bookLanguage: opts.stageCall.language ?? '',
+        }).sentences;
+        const reconciled = reconcileSentenceCharacterIds(repaired, cast).sentences;
+        return sentences.map((s, i) => (reconciled[i] === repaired[i] ? s : reconciled[i]));
+      },
+      onResult: ({ share, kept, reason, offCast }) =>
+        console.log(
+          `[analysis:narrated-dialogue] ch=${opts.chapter.id} ${share.narrated}/${share.spans} spoken lines on the narrator; asked once more in full text, kept the ${kept} reply (${reason}, ${offCast} sentences outside the cast moved to the narrator)`,
+        ),
+      onStitchedRevert: () =>
+        console.log(
+          `[analysis:narrated-dialogue] ch=${opts.chapter.id} the stitched chapter failed with a second reply in it; kept the first replies`,
+        ),
+    },
     callForBody,
     onRetry: opts.onCoverageRetry,
     onExhausted: opts.onCoverageExhausted,
@@ -4505,10 +4525,7 @@ export function attributeChapterStage2WithEval(
 export function selectStage2FailureCode(verdict: Stage2CoverageVerdict): FailureCode {
   const isIncomplete = verdict.noSentences || verdict.truncated || verdict.excess || !!verdict.duplicatedBlock;
   if (isIncomplete) return 'attribution-incomplete';
-  const isCollapse =
-    verdict.markersLost ||
-    !!verdict.narratedQuotes ||
-    isDialogueCollapseBreach(verdict.narratedSpeech);
+  const isCollapse = verdict.markersLost || isDialogueCollapseBreach(verdict.narratedSpeech);
   return isCollapse ? 'attribution-collapse' : 'attribution-incomplete';
 }
 
