@@ -26,8 +26,30 @@ import {
 } from '../../handoff/schemas.js';
 import type { Analyzer, StageCall } from '../types.js';
 import type { StageRunner } from './stage-runner.js';
-import { stripReasoningControlTokens } from './parse.js';
+import { stripCodeFences, stripReasoningControlTokens, stripThink } from './parse.js';
 import { readUnitsLineByLine } from './units-lines.js';
+import { readSlippedUnits } from './units-slips.js';
+
+function isJson(raw: string): boolean {
+  try {
+    JSON.parse(stripCodeFences(stripThink(raw).text));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/* #6658 — for a units reply the normal parse refused: line by line (#6490), then, if it is
+   not JSON at all, by its entries. */
+function salvageUnits(raw: string, unitLines: string, chapterId: number): Stage2UnitsOutput | null {
+  const byLine = readUnitsLineByLine(raw, unitLines);
+  if (byLine) return byLine;
+  const byEntry = isJson(raw) ? null : readSlippedUnits(raw, unitLines);
+  if (byEntry) {
+    console.warn(`[analyzer] stage2 units ch=${chapterId}: reply with slipped brackets or quotes read by its entries (#6658)`);
+  }
+  return byEntry;
+}
 
 export class TransportAnalyzer implements Analyzer {
   constructor(readonly runner: StageRunner) {}
@@ -82,7 +104,7 @@ export class TransportAnalyzer implements Analyzer {
         promptMd,
         grammarSchema: stage2UnitsGrammarSchema,
         validationSchema: stage2UnitsSchema,
-        salvage: (raw) => readUnitsLineByLine(raw, call.inputBody ?? ''),
+        salvage: (raw) => salvageUnits(raw, call.inputBody ?? '', chapterId),
       },
       call,
     );

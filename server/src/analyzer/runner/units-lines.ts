@@ -6,7 +6,7 @@ import { stripCodeFences, stripThink } from './parse.js';
 
 /* Where a line's tuple opens: a bracket, or the brace written for it, before its number. */
 const TUPLE_OPEN_RE = /[[{](?=\s*\d+\s*,)/g;
-const CLEAN_ID_RE = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_'’.-]*$/u;
+export const CLEAN_ID_RE = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_'’.-]*$/u;
 
 const STRING = String.raw`"(?:[^"\\]|\\.)*"`;
 /* A string (kept), or a bracket or space outside one (dropped). */

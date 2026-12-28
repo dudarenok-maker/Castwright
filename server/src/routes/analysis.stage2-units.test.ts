@@ -840,6 +840,33 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
       ]);
     });
 
+    const slippedReply = () =>
+      JSON.stringify(goodReply(renderUnitLines(BODY, UNITS))).replace('],[2,', '},{"2,');
+
+    it('reads a reply with a slipped quote by its entries, with no second request (#6658)', async () => {
+      const analyzer = await endpointRefusingUnits(200, slippedReply());
+      const warned = vi.spyOn(console, 'warn');
+      const result = await runOn(analyzer);
+
+      const logged = warned.mock.calls.map(String).filter((m) => m.includes('(#6658)'));
+      expect(logged).toEqual([
+        '[analyzer] stage2 units ch=1: reply with slipped brackets or quotes read by its entries (#6658)',
+      ]);
+      expect(posts.filter((p) => p.includes('# Stage 2 '))).toHaveLength(1);
+      expect(result.sentences).toHaveLength(UNITS.length);
+      expect(fallbackLines()).toEqual([]);
+    });
+
+    it('asks again, then in full text, when a slipped reply misses a line (#6658)', async () => {
+      const analyzer = await endpointRefusingUnits(200, slippedReply().replace(/,\[3,[^\]]*\]/, ''));
+      await runOn(analyzer);
+
+      expect(posts.filter((p) => p.includes('# Stage 2 '))).toHaveLength(3);
+      expect(fallbackLines()).toEqual([
+        '[analysis:stage2-units] ch=1 seq=0 fallback reason=invalid-output',
+      ]);
+    });
+
     /* The transport re-sends a 429 itself; its text does not make it a size refusal. */
     it('does not treat a 429 as over the limit', async () => {
       const analyzer = await endpointRefusingUnits(429, 'exceeds the available context size');
