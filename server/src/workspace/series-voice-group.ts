@@ -8,11 +8,11 @@ import { join, resolve } from 'node:path';
 import type { CharacterOutput } from '../handoff/schemas.js';
 import { declinesVoice } from '../store/declined-voice.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
-import { normaliseNameKey } from '../util/safe-id.js';
 import { asRejoining, hasSlot, voiceLinkId, type BorrowableRow } from './borrowed-voice-link.js';
 import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { BOOKS_ROOT, castJsonPath } from './paths.js';
 import { listDirsStrict } from './scan-blind.js';
+import { BUCKET_IDS, intersects, notLinkedToPair, tokensFor } from './same-person.js';
 import { isDeclineSeparatedVoiceSync } from './separated-voices.js';
 import { readJson } from './state-io.js';
 import { readBookId } from './voice-uuid-fork.js';
@@ -31,8 +31,6 @@ export interface GroupSource<T extends GroupRow> {
   /** `declinerUuidsOf` the source book and its series-mates, read once before the walk. */
   declinerUuids: ReadonlySet<string>;
 }
-
-const BUCKET_IDS = new Set(['unknown-male', 'unknown-female', 'narrator']);
 
 /* PR #4109 review pass 3 -- the uuids a decline-marked row holds, in every cast read.
    An OwnStamp record written before the decline flag existed counts as a "Don't reuse"
@@ -85,27 +83,6 @@ export function inGroup<T extends GroupRow>(
   if (notLinkedToPair(source.row, candBookId, cand.id)) return false;
   if (notLinkedToPair(cand, source.bookId, source.row.id)) return false;
   return true;
-}
-
-/* Cross-book match key, shared with plan-94 series-prior dedup +
-   cast-series-patch. Plan 219 moved it to the Unicode-exact `normaliseNameKey`
-   (was `[^a-z0-9]`, which erased Cyrillic). */
-function tokensFor(c: GroupRow): Set<string> {
-  const out = new Set<string>();
-  for (const s of [c.name, ...(c.aliases ?? [])]) {
-    const t = normaliseNameKey(s);
-    if (t) out.add(t);
-  }
-  return out;
-}
-
-function intersects(a: Set<string>, b: Set<string>): boolean {
-  for (const t of a) if (b.has(t)) return true;
-  return false;
-}
-
-function notLinkedToPair(c: GroupRow, otherBookId: string, otherCharacterId: string): boolean {
-  return (c.notLinkedTo ?? []).some((p) => p.bookId === otherBookId && p.characterId === otherCharacterId);
 }
 
 /** The one row a series voice write starts at. */
