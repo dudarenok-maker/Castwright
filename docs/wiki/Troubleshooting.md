@@ -61,11 +61,11 @@ After editing `server/.env`, click **Try again** in the app — it resumes from 
 
 ### Updating from v1.16 on Windows: "nvidia-cuda.txt exited 1" or "onnxruntime-gpu>=1.26,<1.27 exited 1"
 
-The app shows `nvidia-cuda.txt exited 1` when the voice engine was on. The server log then has `[WinError 5] Access is denied`, naming `onnxruntime_providers_shared.dll`. Version 1.16's updater can't replace the voice engine's packages on Windows with an NVIDIA card. Follow [From 1.16 on Windows with an NVIDIA card](Installing-Castwright#from-116-on-windows-with-an-nvidia-card) on the install page. It works after a failed update too. You also see these errors if you try to go straight from 1.16 to 1.19.0. Pinokio users don't need this: just press **Update**. On a plain folder (no `releases` folder), follow [Updating a plain folder](Installing-Castwright#updating-a-plain-folder) instead.
+The app shows `nvidia-cuda.txt exited 1` when the voice engine was on. The server log then has `[WinError 5] Access is denied`, naming `onnxruntime_providers_shared.dll`. Version 1.16's updater can't replace the voice engine's packages on Windows with an NVIDIA card. Follow [From 1.16 on Windows with an NVIDIA card](Installing-Castwright#from-116-on-windows-with-an-nvidia-card) on the install page. It works after a failed update too. You also see these errors if you try to go straight from 1.16 to 1.19.0. Pinokio users don't need this: just press **Update**. On a plain folder (there is a `server` folder right inside it), follow [Updating a plain folder](Installing-Castwright#updating-a-plain-folder) instead.
 
 ### "The installed Python environment is incompatible with this release. A fresh reinstall is required"
 
-You can see this when you update inside the app on a plain folder (an install with no `releases` folder), on version 1.18 or older. The in-app update can't work there. Your old version and your books are unchanged. Follow [Updating a plain folder](Installing-Castwright#updating-a-plain-folder).
+You can see this when you update inside the app on a plain folder (there is a `server` folder right inside it), on version 1.18 or older. The failed update can leave an empty `releases` folder behind; you still have a plain folder. The in-app update can't work there. Your old version and your books are unchanged. Follow [Updating a plain folder](Installing-Castwright#updating-a-plain-folder).
 
 ### Going back to v1.18 by hand
 

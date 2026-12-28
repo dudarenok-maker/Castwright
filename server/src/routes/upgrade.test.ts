@@ -570,7 +570,7 @@ describe('POST /api/upgrade/{stage,apply} on a plain folder (#6595)', () => {
   });
 
   it('refuses /stage with 409 before the staging folder is created', async () => {
-    rmSync(stagingDir, { recursive: true });
+    rmSync(stagingDir, { recursive: true, maxRetries: 5, retryDelay: 100 });
     h.validate = valid;
     const res = await request(app).post('/api/upgrade/stage').attach('zip', Buffer.from('PK'), 'x.zip');
     expect(res.status).toBe(409);
