@@ -29,7 +29,7 @@
 //   node server/tts-sidecar/scripts/bootstrap-venv.mjs python3
 //   node server/tts-sidecar/scripts/bootstrap-venv.mjs py -3.12
 
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,6 +49,7 @@ import {
   fallBackToCpuOrt,
   ortSwapComplete,
   ORT_LOAD_CHECK,
+  sitePackagesDir,
 } from './install-ort.mjs';
 import { assertNvidiaDriver } from './nvidia-driver.mjs';
 import { assertMacSupported } from './mac-support.mjs';
@@ -177,6 +178,21 @@ function removeDownloadCache(cacheDir) {
   }
 }
 
+/** The name of the installed torch's dist-info folder, or '' when there is none.
+ *  It changes exactly when pip replaced torch. */
+function installedTorch(venvDir) {
+  const sp = venvDir ? sitePackagesDir(venvDir) : null;
+  if (!sp) return '';
+  return readdirSync(sp)
+    .filter((d) => /^torch-\d.*\.dist-info$/.test(d))
+    .sort()
+    .join();
+}
+
+const AMD_RUNTIME_KEPT =
+  'The new AMD files could not be installed. The voice engine runtime was not changed. ' +
+  'Check your internet connection and free disk space, then try again.';
+
 /** Turn an AMD runtime that cannot be had into a working CPU install. After a
  *  ROCm attempt, torch and every name in ROCM_PACKAGES go first: torch
  *  2.14.1+rocm7.14 satisfies the `torch==2.14.1` in cpu.txt, nothing in the CPU
@@ -209,6 +225,16 @@ function writeFallbackMarker(venvDir, requested, effective, reason) {
   }
 }
 
+/** An install that ends as `amd` makes an earlier fallback marker false.
+ *  Best-effort, like the write. */
+function deleteFallbackMarker(venvDir) {
+  try {
+    rmSync(join(venvDir, '.accelerator-fallback.json'), { force: true });
+  } catch {
+    /* best-effort */
+  }
+}
+
 /** Record why the AMD card is not used, then install for the CPU. */
 function fallBackFromAmd(runPip, platform, venvDir, reason, options) {
   if (venvDir) writeFallbackMarker(venvDir, 'amd', 'cpu', reason);
@@ -224,7 +250,9 @@ function fallBackFromAmd(runPip, platform, venvDir, reason, options) {
  * files do not fit in the runtime folder, or any amd step fails (the torch step
  * after three tries), it FALLS BACK to a CPU
  * install — the app still works (degraded to CPU, surfaced via the fallback marker
- * + an honest 'cpu' stamp) instead of bricking a fresh AMD install. nvidia/cpu/
+ * + an honest 'cpu' stamp) instead of bricking a fresh AMD install. With
+ * `keepRuntimeOnFailure` (an update of a working amd runtime) a failed step that
+ * left torch as it was throws instead, and nothing else changes. nvidia/cpu/
  * apple install their overlay directly (a failure there is fatal → throws). A
  * failed nvidia ORT swap leaves Kokoro on the CPU and is fatal only when no ONNX
  * Runtime loads (#6170). The torch/ort steps use the same pure planners as the
@@ -252,7 +280,7 @@ export function installForProfile(
     }
     return spawnSync(venvPy, ORT_LOAD_CHECK, { stdio: 'inherit', windowsHide: true }).status === 0;
   },
-  { longPathProbe } = {},
+  { longPathProbe, keepRuntimeOnFailure = false } = {},
 ) {
   const plan = planOrtSwap(profile, platform);
   // Delete FIRST: cpu.txt carries an explicit `onnxruntime` line, and the
@@ -276,6 +304,7 @@ export function installForProfile(
       return fallBackFromAmd(runPip, platform, venvDir, 'path-too-long', { uninstallRocm: false });
     }
     const torch = planTorchPreinstall('amd', platform, { venvDir, longPathProbe });
+    const torchBefore = keepRuntimeOnFailure ? installedTorch(venvDir) : null;
     let ok = true;
     if (torch.action === 'install') {
       log('pre-installing ROCm torch and torchaudio for the amd profile');
@@ -301,7 +330,15 @@ export function installForProfile(
         }
       }
     }
-    if (ok) return 'amd';
+    if (ok) {
+      if (venvDir) deleteFallbackMarker(venvDir);
+      return 'amd';
+    }
+    // With the old torch still there the runtime works as before. A changed torch
+    // cannot be put back, so only then is the CPU the way out.
+    if (keepRuntimeOnFailure && installedTorch(venvDir) === torchBefore) {
+      throw new Error(AMD_RUNTIME_KEPT);
+    }
     // ROCm install failed → degrade to a working CPU install (Auto + CPU fallback).
     log('AMD ROCm install FAILED — falling back to a CPU install so the app still works.');
     log(
@@ -528,7 +565,10 @@ export function main({ runPip, runPython, ortLoads, driverProbe, macHost, longPa
     const venvPy = venvPythonPath(venvDir, platform);
     // installForProfile returns the EFFECTIVE profile — amd may degrade to cpu if
     // the ROCm install fails, so re-stamp the profile + its reqHash accordingly.
-    const effective = runInstall(venvPy, profile, venvDir, runPip, ortLoads, { longPathProbe });
+    const effective = runInstall(venvPy, profile, venvDir, runPip, ortLoads, {
+      longPathProbe,
+      keepRuntimeOnFailure: stamp?.profile === 'amd',
+    });
     const constraintList = process.env.PIP_CONSTRAINT;
     if (constraintList && existsSync(constraintList)) updateCoquiPackages(venvPy, runPython);
     const effReq = resolveRequired(SIDECAR_DIR, effective);

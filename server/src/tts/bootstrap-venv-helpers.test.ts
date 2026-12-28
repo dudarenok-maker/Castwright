@@ -988,4 +988,67 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     expect(readStamp(d)).toMatchObject({ profile: 'amd' });
     expect(readStamp(d)!.reqHash).not.toBe('old');
   });
+
+  const OLD_TORCH = 'torch-2.8.0a0+gitfc14c65.dist-info';
+  const NEW_TORCH = 'torch-2.11.0+rocm7.14.1.dist-info';
+  const NOT_CHANGED =
+    '[bootstrap-venv] FAIL: The new AMD files could not be installed. The voice engine runtime ' +
+    'was not changed. Check your internet connection and free disk space, then try again.\n';
+
+  /** An existing amd runtime with a torch installed. */
+  function amdRuntimeWithTorch() {
+    const d = amdRuntime(70);
+    const site = join(d, 'Lib', 'site-packages');
+    mkdirSync(join(site, OLD_TORCH), { recursive: true });
+    return { d, site };
+  }
+
+  it.each([
+    ['the torch step', 'rocm7.14.1', 3],
+    ['the requirements step', 'amd-rocm.txt', 2],
+  ])(
+    'in place, %s fails and torch is unchanged: exit 1, the runtime is kept',
+    (_name, failOn, pipCalls) => {
+      const { d, site } = amdRuntimeWithTorch();
+      const stamp = readStamp(d);
+      const pip = fakePip([failOn]);
+      expect(() =>
+        main({ runPip: pip.run, ortLoads: loads, longPathProbe: LONG_PATHS_OFF }),
+      ).toThrow('exit 1');
+      expect(stderr).toBe(NOT_CHANGED);
+      expect(pip.calls).toHaveLength(pipCalls);
+      expect(pip.calls.filter((c) => c[0] === 'uninstall')).toEqual([]);
+      expect(readStamp(d)).toEqual(stamp);
+      expect(existsSync(join(d, '.accelerator-fallback.json'))).toBe(false);
+      expect(existsSync(join(site, OLD_TORCH))).toBe(true);
+      expect(stdout).not.toContain('falling back');
+    },
+  );
+
+  it('in place, a step fails after torch changed: the CPU fallback runs', () => {
+    const { d, site } = amdRuntimeWithTorch();
+    const pip = fakePip(['amd-rocm.txt']);
+    const run = (args: string[]) => {
+      if (args.includes('--cache-dir')) {
+        rmSync(join(site, OLD_TORCH), { recursive: true });
+        mkdirSync(join(site, NEW_TORCH));
+      }
+      return pip.run(args);
+    };
+    main({ runPip: run, ortLoads: loads, longPathProbe: LONG_PATHS_OFF });
+    expect(pip.calls.filter((c) => c[0] === 'uninstall')).toHaveLength(1);
+    expect(fallbackMarker(d).reason).toBe('rocm-install-failed');
+    expect(readStamp(d)).toMatchObject({ profile: 'cpu' });
+  });
+
+  it('marker: an install that ends as amd deletes the old fallback marker', () => {
+    const d = folder(70);
+    const marker = join(d, '.accelerator-fallback.json');
+    writeFileSync(
+      marker,
+      '{"requested":"amd","effective":"cpu","reason":"rocm-install-failed"}\n',
+    );
+    expect(install(d, fakePip().run)).toBe('amd');
+    expect(existsSync(marker)).toBe(false);
+  });
 });
