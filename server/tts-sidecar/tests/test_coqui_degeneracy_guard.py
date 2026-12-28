@@ -122,7 +122,7 @@ def degen_runtime(monkeypatch):
     engine._speakers = ["v"]
     engine._use_half = False
     engine._torch = None
-    monkeypatch.setattr(engine, "_ensure_loaded", lambda model: None)
+    monkeypatch.setattr(engine, "_ensure_loaded", lambda model, device=None: None)
 
     yield {"engine": engine, "state": state}
 
@@ -197,7 +197,7 @@ def test_guard_disabled_by_default_in_suite_ships_degenerate_audio_unretried(mon
     engine._speakers = ["v"]
     engine._use_half = False
     engine._torch = None
-    monkeypatch.setattr(engine, "_ensure_loaded", lambda model: None)
+    monkeypatch.setattr(engine, "_ensure_loaded", lambda model, device=None: None)
 
     engine.synthesize("xtts_v2", "v", _SUBSTANTIAL)
 

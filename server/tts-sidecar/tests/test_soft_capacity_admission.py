@@ -280,7 +280,7 @@ def test_kokoro_synthesize_claims_the_counter_for_load_and_forward(monkeypatch):
     k = fake_kokoro(monkeypatch)
     stub = k._kokoro
     busy_during_load = []
-    monkeypatch.setattr(k, "_ensure_loaded", lambda model: busy_during_load.append(k._in_flight.busy))
+    monkeypatch.setattr(k, "_ensure_loaded", lambda model, device=None: busy_during_load.append(k._in_flight.busy))
     k.synthesize("kokoro", "af_heart", "hi")
     assert busy_during_load == [True]
     assert stub.busy_during_create is True

@@ -225,7 +225,8 @@ def test_the_credit_lands_only_on_the_card_base17_is_on(monkeypatch):
     out = {}
 
     async def body():
-        assert main._is_resident("qwen") is None
+        # #6417: the resident 1.7B alone holds Qwen to its card.
+        assert main._is_resident("qwen") == "cuda:0"
         async with pc.reservation("qwen", "1.7b", {}, cpu_capable=False, heavy=True) as a:
             out["a"] = a
             out["held"] = (pc.ledger.reserved_mb("cuda:0"), pc.ledger.reserved_mb("cuda:1"))

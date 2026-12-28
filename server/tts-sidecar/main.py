@@ -1893,7 +1893,10 @@ class Engine:
 
     name: str
 
-    def synthesize(self, model: str, voice: str, text: str, language: Optional[str] = None) -> SynthResult:
+    def synthesize(
+        self, model: str, voice: str, text: str, language: Optional[str] = None,
+        device: Optional[str] = None,
+    ) -> SynthResult:
         raise NotImplementedError
 
 
@@ -2796,14 +2799,18 @@ class CoquiEngine(Engine):
         self._reclaim_after_drop(torch_module, reason="freed (idle)")
         return True
 
-    def synthesize(self, model: str, voice: str, text: str, language: Optional[str] = None) -> SynthResult:
+    def synthesize(
+        self, model: str, voice: str, text: str, language: Optional[str] = None,
+        device: Optional[str] = None,
+    ) -> SynthResult:
         # Load OUTSIDE the lock: a cold XTTS pull is ~90 s and must not hold
         # off /unload (the Stop button) for its duration. `_ensure_loaded`
         # single-flights it under `_cold_load_lock` (Wave 3c Task 8) and takes
         # `_synth_lock` only to publish (#1918), so calling it here rather than
         # inside the `with self._synth_lock:` blocks below keeps those blocks a
-        # fresh, non-reentrant acquisition.
-        self._ensure_loaded(model)
+        # fresh, non-reentrant acquisition. `device` (#6417) is the admitted
+        # card for a cold load, here and in the re-ensure below.
+        self._ensure_loaded(model, device=device)
         # Claim BEFORE the acquire (#1894). The counter alone is NOT enough and
         # neither is the timestamp — `QwenEngine.design_voice` spells out the
         # same TOCTOU for Qwen: an evict can read a stale `_last_used` and free
@@ -2854,7 +2861,7 @@ class CoquiEngine(Engine):
                 # explicit `/unload` (the user pressing Stop) can win it, and
                 # both forwards below re-read `self._tts` under the lock and
                 # fail LOUD rather than asserting if they lost that race.
-                self._ensure_loaded(model)
+                self._ensure_loaded(model, device=device)
                 return self._synthesize_degen_guarded(model, voice, text, language)
             finally:
                 self._last_used = time.monotonic()
@@ -4323,7 +4330,10 @@ class KokoroEngine(Engine):
         _reclaim_host_and_vram()
         return True
 
-    def synthesize(self, model: str, voice: str, text: str, language: Optional[str] = None) -> SynthResult:
+    def synthesize(
+        self, model: str, voice: str, text: str, language: Optional[str] = None,
+        device: Optional[str] = None,
+    ) -> SynthResult:
         # Resident-VRAM exclusion: never let this Kokoro forward overlap a
         # VoiceDesign forward (the three-way 8 GB spill). Held around load+create
         # so a design can't evict Kokoro out from under an in-flight synth.
@@ -4332,7 +4342,7 @@ class KokoroEngine(Engine):
             # declines; `_last_used` is stamped before the claim ends.
             with self._in_flight.claim():
                 try:
-                    self._ensure_loaded(model)
+                    self._ensure_loaded(model, device=device)
                     assert self._kokoro is not None
 
                     # Pre-flight voice validation. Non-English voice IDs (ef_*, ff_*,
@@ -6928,6 +6938,13 @@ def _is_resident(engine_id: str) -> Optional[str]:
     engine = named.get(engine_id)
     if engine is None:
         return None
+    # #6417 — Qwen keeps ONE `_device` for all its models, so ANY resident one
+    # (the 1.7B alone included, which `_engine_actual_card` does not see) holds
+    # every Qwen admission to that card; else a second tier loads on another card.
+    if engine_id == "qwen":
+        key = _qwen_resident_device_key(engine)
+        if key is not None:
+            return key
     card = _engine_actual_card(engine)
     if card is None:
         return None
@@ -10032,7 +10049,10 @@ class QwenEngine(Engine):
         # a static analyzer sees a definite return on every path.
         raise AssertionError("unreachable: degeneracy loop exited without returning")
 
-    def synthesize(self, model: str, voice: str, text: str, language: Optional[str] = None) -> SynthResult:
+    def synthesize(
+        self, model: str, voice: str, text: str, language: Optional[str] = None,
+        device: Optional[str] = None,
+    ) -> SynthResult:
         """`voice` is a designed voiceId. Loads its cached clone prompt and
         reuses it — identical identity across the book. Fails fast (no
         catalog fallback) if the voice hasn't been designed.
@@ -10062,7 +10082,7 @@ class QwenEngine(Engine):
             # `_base17_activity()` keeps it warm across the book's batches and
             # stops the idle watchdog freeing it mid-generate (issue #1024).
             with self._base17_activity():
-                self._ensure_base17_loaded()
+                self._ensure_base17_loaded(device=device)
                 load_start = time.perf_counter()
                 prompt, lang, cache_hit = self._load_voice_prompt_17b(voice)
                 # #1951 — the caller's language WINS over the manifest's when
@@ -10110,7 +10130,7 @@ class QwenEngine(Engine):
         load_ms = (time.perf_counter() - load_start) * 1000.0
 
         with self._base_activity():
-            self._ensure_base_loaded()
+            self._ensure_base_loaded(device=device)
             # Guarded forward (re-ensures BEFORE `_synth_lock` is taken, each attempt;
             # serialises the forward itself under the lock; reloads and retries once,
             # then self-recycles, on a silent degenerate-load).
@@ -14853,7 +14873,10 @@ async def synthesize(req: Request) -> Response:
             ) as adm:
                 if "noCapacity" in adm:
                     return _no_capacity(adm)
-                result = await asyncio.to_thread(engine.synthesize, model, voice, text, language)
+                # A cold lazy load goes to the card the reservation is on.
+                result = await asyncio.to_thread(
+                    engine.synthesize, model, voice, text, language, adm["device"]
+                )
         else:
             result = await asyncio.to_thread(engine.synthesize, model, voice, text, language)
     except VoiceLanguageUnsupportedError as exc:

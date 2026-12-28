@@ -486,7 +486,7 @@ _CTX_MB, _BASE_MB, _BASE17_MB = 400, 1800, 4200
 
 
 class _TierQwen(_FakeLoadQwen):
-    def synthesize(self, model, voice, text, language=None):
+    def synthesize(self, model, voice, text, language=None, device=None):
         return main.SynthResult(pcm=b"\x00\x00", sample_rate=24000)
 
     def synthesize_batch(self, model, items, live_instruct=False, device=None):
@@ -517,9 +517,9 @@ def tier_client(monkeypatch):
     main._reset_poison_for_test()
 
 
-def _tier_card(monkeypatch, fake, total_mb: int) -> None:
+def _tier_card(monkeypatch, fake, total_mb: int, outside_mb: int = 0) -> None:
     def probe():
-        free = total_mb - _CTX_MB
+        free = total_mb - _CTX_MB - outside_mb
         free -= _BASE_MB if fake._base is not None else 0
         free -= _BASE17_MB if fake._base17 is not None else 0
         return [{"kind": "cuda", "index": 0, "label": "g0", "totalMb": total_mb, "freeMb": free}]
@@ -588,3 +588,137 @@ def test_warm_synth_keeps_the_other_qwen_tier_on_a_6gb_card(monkeypatch, tier_cl
     assert fake._base is not None and fake._base17 is not None
     assert [m for m in caplog.messages if "soft recycle threshold" in m]
     assert _live_reservations() == []
+
+
+# --- #6417 review pass 2: two cards, the /synthesize device, the kept-tier cause ---
+
+
+class _SteerQwen(main.QwenEngine):
+    """Fake loads that steer the ONE engine-wide `_device` as the real ones do."""
+
+    name = "qwen"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._device_pref = "cuda:0"
+        self._device = "cuda:0"
+        self.base_card: Optional[str] = None
+        self.base17_card: Optional[str] = None
+
+    def _steer(self, device: Optional[str]) -> str:
+        if device is not None:
+            self._device_pref = device
+        self._device = self._device_pref
+        return self._device
+
+    def _ensure_base_loaded(self, device: Optional[str] = None) -> None:
+        if self._base is None:
+            self.base_card = self._steer(device)
+            self._base = object()
+
+    def _ensure_base17_loaded(self, device: Optional[str] = None) -> None:
+        if self._base17 is None:
+            self.base17_card = self._steer(device)
+            self._base17 = object()
+
+    def _load(self, model: str, device: Optional[str]) -> None:
+        (self._ensure_base17_loaded if model == "1.7b" else self._ensure_base_loaded)(device)
+
+    def synthesize(self, model, voice, text, language=None, device=None):
+        self._load(model, device)
+        return main.SynthResult(pcm=b"\x00\x00", sample_rate=24000)
+
+    def synthesize_batch(self, model, items, live_instruct=False, device=None):
+        self._load(model, device)
+        return main.SynthBatchResult(pcms=[b"\x00\x00"], sample_rate=24000)
+
+
+@pytest.fixture
+def steer_client(monkeypatch, tier_client):
+    fake = _SteerQwen()
+    monkeypatch.setitem(main.ENGINES, "qwen", fake)
+    tier_client.fake_qwen = fake
+    return tier_client
+
+
+def _two_cards(monkeypatch, fake, busy0: int = 0) -> None:
+    """Two 8188 MiB cards; `busy0` is another program's usage on cuda:0."""
+
+    def probe():
+        used = {"cuda:0": _CTX_MB + busy0, "cuda:1": _CTX_MB}
+        if fake._base is not None:
+            used[fake.base_card] += _BASE_MB
+        if fake._base17 is not None:
+            used[fake.base17_card] += _BASE17_MB
+        return [
+            {"kind": "cuda", "index": i, "label": f"g{i}", "totalMb": 8188, "freeMb": 8188 - used[f"cuda:{i}"]}
+            for i in (0, 1)
+        ]
+
+    monkeypatch.setattr(main._placement, "probe", probe)
+
+
+def _post_qwen(client, route: str, model: str):
+    if route == "batch":
+        return _post_batch(client, model=model)
+    if route == "load":
+        return client.post("/load", json={"engine": "qwen", "model": model})
+    return client.post("/synthesize", json={"engine": "qwen", "model": model, "voice": "a", "text": "Hi."})
+
+
+@pytest.mark.parametrize("route", ["batch", "load", "synthesize"])
+def test_quality_then_standard_stay_on_one_card(monkeypatch, steer_client, route):
+    fake = steer_client.fake_qwen
+    _two_cards(monkeypatch, fake)
+
+    for model in ("1.7b", "0.6b"):
+        assert _post_qwen(steer_client, route, model).status_code == 200
+
+    assert fake.base_card == fake.base17_card
+    assert main._qwen_resident_device_key(fake) == fake.base17_card
+
+
+def test_synthesize_loads_on_the_admitted_card(monkeypatch, steer_client):
+    fake = steer_client.fake_qwen
+    _two_cards(monkeypatch, fake, busy0=3000)
+
+    assert _post_qwen(steer_client, "synthesize", "0.6b").status_code == 200
+
+    assert fake.base_card == "cuda:1"
+
+
+@pytest.mark.parametrize("engine_id", ["coqui", "kokoro"])
+def test_synthesize_hands_every_engine_the_admitted_card(monkeypatch, tier_client, engine_id):
+    seen: list[Optional[str]] = []
+
+    class _Recorder:
+        def synthesize(self, model, voice, text, language=None, device=None):
+            seen.append(device)
+            return main.SynthResult(pcm=b"\x00\x00", sample_rate=24000)
+
+    monkeypatch.setitem(main.ENGINES, engine_id, _Recorder())
+    _fake_card(monkeypatch, free_mb=_ROOMY_MB)
+
+    r = tier_client.post("/synthesize", json={"engine": engine_id, "model": "m", "voice": "a", "text": "Hi."})
+
+    assert r.status_code == 200
+    assert seen == ["cuda:0"]
+
+
+@pytest.mark.parametrize("engine_cls", [main.CoquiEngine, main.KokoroEngine])
+def test_engine_synthesize_loads_on_the_given_device(monkeypatch, engine_cls):
+    engine = engine_cls()
+    seen: list[Optional[str]] = []
+
+    class _Stop(Exception):
+        pass
+
+    def ensure(model, device=None):
+        seen.append(device)
+        raise _Stop
+
+    monkeypatch.setattr(engine, "_ensure_loaded", ensure)
+    with pytest.raises(_Stop):
+        engine.synthesize("m", "v", "Hi.", None, device="cuda:1")
+
+    assert seen == ["cuda:1"]
