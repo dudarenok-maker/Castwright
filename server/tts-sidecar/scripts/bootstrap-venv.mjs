@@ -193,6 +193,46 @@ const AMD_RUNTIME_KEPT =
   'The new AMD files could not be installed. The voice engine runtime was not changed. ' +
   'Check your internet connection and free disk space, then try again.';
 
+/** A card test that hangs must end. There is no second try: a stopped test can
+ *  leave a Radeon 780M hung on Windows until a reboot. */
+const AMD_CARD_CHECK_TIMEOUT_MS = 300_000;
+
+/** A small calculation on each card (#6340): detection only sees "AMD" in a name,
+ *  and the ROCm packages install on any machine. Exit 0: a card calculates (or is
+ *  only out of memory), or torch sees no card, so the sidecar uses the CPU anyway.
+ *  Exit 3: every card failed. Exit 4: torch does not import. */
+export const AMD_CARD_CHECK = [
+  'import os, sys',
+  // As main.py does (#6319): the Docker image has no C compiler.
+  "os.environ.setdefault('TORCH_DISABLE_NATIVE_JIT', '1')",
+  'try:',
+  '    import torch',
+  'except Exception:',
+  '    sys.exit(4)',
+  'if not torch.cuda.is_available():',
+  '    sys.exit(0)',
+  'for card in range(torch.cuda.device_count()):',
+  '    try:',
+  "        a = torch.ones((64, 64), device=f'cuda:{card}')",
+  "        b = torch.ones((64, 64), device=f'cuda:{card}')",
+  '        (a @ b).sum().cpu()',
+  '        sys.exit(0)',
+  '    except torch.cuda.OutOfMemoryError:',
+  '        sys.exit(0)',
+  '    except Exception as err:',
+  "        if 'out of memory' in str(err):",
+  '            sys.exit(0)',
+  'sys.exit(3)',
+].join('\n');
+
+/** The fallback reason when the new torch cannot use the AMD card, else null. */
+function amdCardProblem(venvPy, runPython) {
+  const r = runPython(venvPy, ['-c', AMD_CARD_CHECK], { timeout: AMD_CARD_CHECK_TIMEOUT_MS });
+  if (r.status === 0) return null;
+  if (r.status === 3 || r.error?.code === 'ETIMEDOUT') return 'card-unsupported';
+  return 'rocm-install-failed';
+}
+
 /** Turn an AMD runtime that cannot be had into a working CPU install. After a
  *  ROCm attempt, torch and every name in ROCM_PACKAGES go first: torch
  *  2.14.1+rocm7.14 satisfies the `torch==2.14.1` in cpu.txt, nothing in the CPU
@@ -248,7 +288,9 @@ function fallBackFromAmd(runPip, platform, venvDir, reason, options) {
  * Install the engine deps for `profile`, returning the profile ACTUALLY installed.
  * The amd path (ROCm torch → amd overlay → ORT swap) is BEST-EFFORT: if AMD's
  * files do not fit in the runtime folder, or any amd step fails (the torch step
- * after three tries), it FALLS BACK to a CPU
+ * after three tries), or torch cannot calculate on the card (see AMD_CARD_CHECK,
+ * run only when the torch step changed torch or there was none), it FALLS BACK
+ * to a CPU
  * install — the app still works (degraded to CPU, surfaced via the fallback marker
  * + an honest 'cpu' stamp) instead of bricking a fresh AMD install. With
  * `keepRuntimeOnFailure` (an update of a working amd runtime) a failed step that
@@ -256,8 +298,8 @@ function fallBackFromAmd(runPip, platform, venvDir, reason, options) {
  * apple install their overlay directly (a failure there is fatal → throws). A
  * failed nvidia ORT swap leaves Kokoro on the CPU and is fatal only when no ONNX
  * Runtime loads (#6170). The torch/ort steps use the same pure planners as the
- * standalone install scripts. `runPip`, `ortLoads` and `longPathProbe` (see
- * windowsLongPathsOn) are injectable for tests.
+ * standalone install scripts. `runPip`, `ortLoads`, `longPathProbe` (see
+ * windowsLongPathsOn) and `runPython` (the card check) are injectable for tests.
  * @returns {string} the effective profile ('amd', or 'cpu' on an amd→cpu fallback)
  */
 export function installForProfile(
@@ -280,7 +322,7 @@ export function installForProfile(
     }
     return spawnSync(venvPy, ORT_LOAD_CHECK, { stdio: 'inherit', windowsHide: true }).status === 0;
   },
-  { longPathProbe, keepRuntimeOnFailure = false } = {},
+  { longPathProbe, keepRuntimeOnFailure = false, runPython = defaultRunPython } = {},
 ) {
   const plan = planOrtSwap(profile, platform);
   // Delete FIRST: cpu.txt carries an explicit `onnxruntime` line, and the
@@ -304,7 +346,7 @@ export function installForProfile(
       return fallBackFromAmd(runPip, platform, venvDir, 'path-too-long', { uninstallRocm: false });
     }
     const torch = planTorchPreinstall('amd', platform, { venvDir, longPathProbe });
-    const torchBefore = keepRuntimeOnFailure ? installedTorch(venvDir) : null;
+    const torchBefore = installedTorch(venvDir);
     let ok = true;
     if (torch.action === 'install') {
       log('pre-installing ROCm torch and torchaudio for the amd profile');
@@ -314,6 +356,19 @@ export function installForProfile(
       const args = indexPreinstallArgs(torch, 'amd');
       // The wheels list carries its own --timeout; the index call gets the same.
       if (args) ok = installAmdTorch(runPip, venvDir, [...args.slice(1), '--timeout', '120']);
+    }
+    // Only a torch this step brought is tested; where there is no step, none is.
+    const torchChanged = !torchBefore || installedTorch(venvDir) !== torchBefore;
+    if (ok && torch.action !== 'skip' && torchChanged) {
+      const reason = amdCardProblem(venvPy, runPython);
+      if (reason) {
+        log(
+          reason === 'card-unsupported'
+            ? 'the AMD card could not run a test calculation. Installing for the CPU instead.'
+            : 'the new torch could not be tested on the AMD card. Installing for the CPU instead.',
+        );
+        return fallBackFromAmd(runPip, platform, venvDir, reason);
+      }
     }
     if (ok) {
       log('installing requirements (amd-rocm overlay; this can take several minutes)');
@@ -472,9 +527,10 @@ function checkMac(macHost) {
   }
 }
 
-/** Run the venv's python for the Coqui update: `capture` returns stdout, else the
-    output goes to the console. Injectable for tests. */
-function defaultRunPython(venvPy, args, { capture = false } = {}) {
+/** Run the venv's python for the Coqui update and the AMD card check: `capture`
+    returns stdout, else the output goes to the console. `timeout` (ms) ends a run
+    that hangs. Injectable for tests. */
+function defaultRunPython(venvPy, args, { capture = false, timeout } = {}) {
   // #3712: same call-time rule as installForProfile's default runPip.
   if (process.env.VITEST) {
     throw new Error(
@@ -483,6 +539,7 @@ function defaultRunPython(venvPy, args, { capture = false } = {}) {
   }
   return spawnSync(venvPy, args, {
     ...(capture ? { encoding: 'utf8' } : { stdio: 'inherit' }),
+    ...(timeout ? { timeout } : {}),
     windowsHide: true,
   });
 }
@@ -507,7 +564,8 @@ function updateCoquiPackages(venvPy, runPython = defaultRunPython) {
 /** Bring the venv up to what this release requires. An up-to-date venv is left
     alone and never refused; an unsupported Mac is refused before the reinstall
     advice or any change. `runPip` and `ortLoads` (see installForProfile),
-    `runPython` (the Coqui update), `driverProbe` (see nvidia-driver.mjs),
+    `runPython` (the Coqui update and the AMD card check), `driverProbe`
+    (see nvidia-driver.mjs),
     `macHost` (see mac-support.mjs) and `longPathProbe` (see
     accelerator-profile.mjs) are injectable for tests. */
 export function main({ runPip, runPython, ortLoads, driverProbe, macHost, longPathProbe } = {}) {
@@ -568,6 +626,7 @@ export function main({ runPip, runPython, ortLoads, driverProbe, macHost, longPa
     const effective = runInstall(venvPy, profile, venvDir, runPip, ortLoads, {
       longPathProbe,
       keepRuntimeOnFailure: stamp?.profile === 'amd',
+      runPython,
     });
     const constraintList = process.env.PIP_CONSTRAINT;
     if (constraintList && existsSync(constraintList)) updateCoquiPackages(venvPy, runPython);
@@ -598,7 +657,10 @@ export function main({ runPip, runPython, ortLoads, driverProbe, macHost, longPa
 
   const venvPy = venvPythonPath(venvDir, platform);
   // Effective profile — amd may degrade to cpu on a ROCm-install failure.
-  const effective = runInstall(venvPy, profile, venvDir, runPip, ortLoads, { longPathProbe });
+  const effective = runInstall(venvPy, profile, venvDir, runPip, ortLoads, {
+    longPathProbe,
+    runPython,
+  });
 
   // Stamp the tag of the REAL interpreter, not the required tag, so a
   // mis-supplied 3.11 python stamps cp311 (a later run then flags it). Stamp the

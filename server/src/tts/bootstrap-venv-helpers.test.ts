@@ -12,6 +12,7 @@ import {
   venvAlreadyBootstrapped,
   installForProfile,
   main,
+  AMD_CARD_CHECK,
   // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
 } from '../../tts-sidecar/scripts/bootstrap-venv.mjs';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
@@ -37,6 +38,8 @@ const CPU_SENTENCE =
   'The other voice engines still use the graphics card.';
 const loads = () => true;
 const loadsNothing = () => false;
+/** The AMD card check (#6340) answering that the card can calculate. */
+const cardWorks = () => ({ status: 0 });
 const NVIDIA_PREINSTALL = [
   'install',
   'torch==2.14.1+cu132',
@@ -135,7 +138,11 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
 
   it('amd success: pre-installs ROCm wheels + amd overlay, returns amd', () => {
     const pip = fakePip();
-    expect(installForProfile('/py', 'amd', pip.run, 'win32', null)).toBe('amd');
+    expect(
+      installForProfile('/py', 'amd', pip.run, 'win32', null, undefined, undefined, {
+        runPython: cardWorks,
+      }),
+    ).toBe('amd');
     const joined = pip.calls.map((c) => c.join(' '));
     expect(joined[0]).toBe(
       'install --no-cache-dir --retries 2 torch[device-all]==2.11.0+rocm7.14.1 torchaudio==2.11.0+rocm7.14.1 ' +
@@ -178,7 +185,11 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
 
   it('amd overlay failure (after torch ok) also falls back to cpu', () => {
     const pip = fakePip(['amd-rocm.txt']);
-    expect(installForProfile('/py', 'amd', pip.run, 'win32', null)).toBe('cpu');
+    expect(
+      installForProfile('/py', 'amd', pip.run, 'win32', null, undefined, undefined, {
+        runPython: cardWorks,
+      }),
+    ).toBe('cpu');
     expect(pip.calls.map((c) => c.join(' ')).some((c) => /cpu\.txt/.test(c))).toBe(true);
   });
 
@@ -266,18 +277,22 @@ describe('installForProfile — AMD pip calls in order (#433)', () => {
   const UNINSTALL = ['uninstall -y torch torchaudio', ...ROCM_PACKAGES].join(' ');
   const CPU_INDEX =
     'install torch==2.14.1 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cpu';
+  const installAmdOnLinux = (run: (a: string[]) => boolean) =>
+    installForProfile('/py', 'amd', run, 'linux', null, undefined, undefined, {
+      runPython: cardWorks,
+    });
 
   it('in a container: the ROCm index first, then the amd overlay', () => {
     vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
     const pip = fakePip();
-    expect(installForProfile('/py', 'amd', pip.run, 'linux', null)).toBe('amd');
+    expect(installAmdOnLinux(pip.run)).toBe('amd');
     expect(shown(pip.calls)).toEqual([ROCM, 'install -r amd-rocm.txt']);
   });
 
   it('fallback: uninstall the ROCm torch, then the CPU index, then the CPU overlay', () => {
     vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
     const pip = fakePip(['amd-rocm.txt']);
-    expect(installForProfile('/py', 'amd', pip.run, 'linux', null)).toBe('cpu');
+    expect(installAmdOnLinux(pip.run)).toBe('cpu');
     expect(shown(pip.calls)).toEqual([
       ROCM,
       'install -r amd-rocm.txt',
@@ -814,6 +829,7 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
   const install = (d: string, run: (a: string[]) => boolean, platform = 'win32') =>
     installForProfile('/py', 'amd', run, platform, d, undefined, loads, {
       longPathProbe: LONG_PATHS_OFF,
+      runPython: cardWorks,
     });
   const fallbackMarker = (d: string) =>
     JSON.parse(readFileSync(join(d, '.accelerator-fallback.json'), 'utf8'));
@@ -983,7 +999,12 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
   it('in place at 77 with long paths on: main() passes its probe on, and updates', () => {
     const d = amdRuntime(77);
     const pip = fakePip();
-    main({ runPip: pip.run, ortLoads: loads, longPathProbe: () => '0x1' });
+    main({
+      runPip: pip.run,
+      runPython: cardWorks,
+      ortLoads: loads,
+      longPathProbe: () => '0x1',
+    });
     expect(pip.calls[0]!.slice(-ROCM_WHEELS.length)).toEqual(ROCM_WHEELS);
     expect(readStamp(d)).toMatchObject({ profile: 'amd' });
     expect(readStamp(d)!.reqHash).not.toBe('old');
@@ -1035,7 +1056,7 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
       }
       return pip.run(args);
     };
-    main({ runPip: run, ortLoads: loads, longPathProbe: LONG_PATHS_OFF });
+    main({ runPip: run, runPython: cardWorks, ortLoads: loads, longPathProbe: LONG_PATHS_OFF });
     expect(pip.calls.filter((c) => c[0] === 'uninstall')).toHaveLength(1);
     expect(fallbackMarker(d).reason).toBe('rocm-install-failed');
     expect(readStamp(d)).toMatchObject({ profile: 'cpu' });
@@ -1050,5 +1071,113 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     );
     expect(install(d, fakePip().run)).toBe('amd');
     expect(existsSync(marker)).toBe(false);
+  });
+
+  /* Task 4: after the torch step, a small calculation on the card. */
+  type CardResult = { status: number | null; signal?: string; error?: { code: string } };
+
+  /** Run the amd install with a card check that answers `result`. */
+  function checkCard(result: CardResult) {
+    const d = folder(70);
+    const log: string[] = [];
+    const pip = fakePip();
+    const run = (args: string[]) => {
+      log.push(args.join(' '));
+      return pip.run(args);
+    };
+    const runPython = vi.fn(() => {
+      log.push('card check');
+      return result;
+    });
+    const effective = installForProfile('/py', 'amd', run, 'win32', d, undefined, loads, {
+      longPathProbe: LONG_PATHS_OFF,
+      runPython,
+    });
+    return { d, log, pip, runPython, effective };
+  }
+
+  it('card check: once, after torch and before the overlay, with a limit of 300 seconds', () => {
+    const { d, log, runPython, effective } = checkCard({ status: 0 });
+    expect(effective).toBe('amd');
+    expect(runPython).toHaveBeenCalledTimes(1);
+    expect(runPython).toHaveBeenCalledWith('/py', ['-c', AMD_CARD_CHECK], { timeout: 300000 });
+    expect(log[0]).toContain('rocm7.14.1');
+    expect(log[1]).toBe('card check');
+    expect(log[2]).toContain('amd-rocm.txt');
+    expect(existsSync(join(d, '.accelerator-fallback.json'))).toBe(false);
+  });
+
+  it.each([
+    ['exit code 3', { status: 3 }, 'card-unsupported'],
+    ['a timeout', { status: null, error: { code: 'ETIMEDOUT' } }, 'card-unsupported'],
+    ['exit code 4 (torch does not import)', { status: 4 }, 'rocm-install-failed'],
+    ['any other exit code', { status: 1 }, 'rocm-install-failed'],
+    ['a crash', { status: null, signal: 'SIGSEGV' }, 'rocm-install-failed'],
+  ])('card check: %s → the CPU, one try, no overlay', (_name, result, reason) => {
+    const { d, pip, runPython, effective } = checkCard(result);
+    expect(effective).toBe('cpu');
+    expect(runPython).toHaveBeenCalledTimes(1);
+    expect(fallbackMarker(d)).toEqual({ requested: 'amd', effective: 'cpu', reason });
+    const joined = pip.calls.map((c) => c.join(' '));
+    expect(joined.some((c) => c.includes('amd-rocm.txt'))).toBe(false);
+    expect(joined[1]).toContain('uninstall -y torch torchaudio');
+    expect(joined[2]).toContain('cpu.txt');
+  });
+
+  it('card check: the default run passes the time limit on to the process', () => {
+    vi.stubEnv('VITEST', ''); // child_process is mocked in this file: nothing real runs
+    vi.mocked(spawnSync).mockClear();
+    installForProfile('/py', 'amd', fakePip().run, 'win32', null, undefined, loads);
+    expect(spawnSync).toHaveBeenCalledTimes(1);
+    expect(spawnSync).toHaveBeenCalledWith('/py', ['-c', AMD_CARD_CHECK], {
+      stdio: 'inherit',
+      timeout: 300000,
+      windowsHide: true,
+    });
+  });
+
+  it('card check: the snippet turns the native JIT off before torch, and names its exit codes', () => {
+    const jit = AMD_CARD_CHECK.indexOf("os.environ.setdefault('TORCH_DISABLE_NATIVE_JIT', '1')");
+    expect(jit).toBeGreaterThanOrEqual(0);
+    expect(AMD_CARD_CHECK.indexOf('import torch')).toBeGreaterThan(jit);
+    expect(AMD_CARD_CHECK).toContain('sys.exit(4)');
+    expect(AMD_CARD_CHECK).toContain('sys.exit(3)');
+    expect(AMD_CARD_CHECK).toContain('torch.cuda.OutOfMemoryError');
+    expect(AMD_CARD_CHECK).toContain('out of memory');
+  });
+
+  it('card check: main() runs it when the update changes torch', () => {
+    const { site } = amdRuntimeWithTorch();
+    const runPython = vi.fn(() => ({ status: 0 }));
+    const run = (args: string[]) => {
+      if (args.includes('--cache-dir')) {
+        rmSync(join(site, OLD_TORCH), { recursive: true });
+        mkdirSync(join(site, NEW_TORCH));
+      }
+      return true;
+    };
+    main({ runPip: run, runPython, ortLoads: loads, longPathProbe: LONG_PATHS_OFF });
+    expect(runPython).toHaveBeenCalledTimes(1);
+  });
+
+  it('card check: none when the update leaves torch as it was', () => {
+    const { d } = amdRuntimeWithTorch();
+    const runPython = vi.fn(() => ({ status: 3 }));
+    const pip = fakePip();
+    main({ runPip: pip.run, runPython, ortLoads: loads, longPathProbe: LONG_PATHS_OFF });
+    expect(pip.calls.length).toBeGreaterThan(0); // control: the update ran
+    expect(runPython).not.toHaveBeenCalled();
+    expect(readStamp(d)).toMatchObject({ profile: 'amd' });
+  });
+
+  it('card check: none where there is no torch step (Linux outside a container)', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', undefined);
+    const runPython = vi.fn(() => ({ status: 3 }));
+    const pip = fakePip();
+    expect(
+      installForProfile('/py', 'amd', pip.run, 'linux', null, undefined, loads, { runPython }),
+    ).toBe('amd');
+    expect(pip.calls.length).toBeGreaterThan(0); // control: the overlay was installed
+    expect(runPython).not.toHaveBeenCalled();
   });
 });
