@@ -194,6 +194,19 @@ describe('a series voice write beside a broken book', () => {
     expectBothRevoiced(old);
   });
 
+  it('names a broken book in the folder the series name gives, away from the readable ones', async () => {
+    const old: Place = { folder: 'The Old Name' };
+    twoBooks(old);
+    writeBook('Book Three');
+    writeFileSync(stateFile('Book Three'), BROKEN);
+
+    const res = await revoice('Book One', old);
+
+    expect(res.status).toBe(207);
+    expect(res.body.unreadableBooks).toEqual(['Book Three']);
+    expectBothRevoiced(old);
+  });
+
   it('names nobody when a standalone is re-voiced', async () => {
     const alone: Place = { series: 'Standalones', standalone: true };
     writeBook('Lone', alone);
