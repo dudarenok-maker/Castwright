@@ -145,7 +145,7 @@ for (const [state, present] of [
   ['a Reset that removed node_modules', ['server/.env']],
   ['a Reset that left node_modules', ['node_modules', 'server/.env']],
 ]) {
-  test(`the Install lock line names a button the menu shows after ${state}`, async () => {
+  test(`the Install lock line names a button the menu shows after ${state}`, async (t) => {
     const { runNpmCi } = require('../../pinokio-scripts/lib/npm-ci-retry.js');
     let line = '';
     await runNpmCi({
@@ -167,13 +167,7 @@ for (const [state, present] of [
     });
     const named = ['Install', 'Reset'].filter((name) => new RegExp(`\\b${name}\\b`).test(line));
 
-    delete require.cache[require.resolve('../../pinokio.js')];
-    const config = require('../../pinokio.js');
-    const items = await config.menu(
-      {},
-      { exists: (path) => present.includes(path), running: () => false, local: () => null },
-    );
-    const buttons = items.map((i) => i.text);
+    const buttons = await scratchApp(t, present).menu();
     assert.ok(
       named.some((name) => buttons.includes(name)),
       `"${line}" names ${named.join(', ')}; the menu shows ${buttons.join(', ')}`,
