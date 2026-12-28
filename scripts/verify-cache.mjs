@@ -1430,7 +1430,8 @@ function detectSiblingContention() {
 
 // Tool fingerprints — strings that change when the relevant tool's
 // availability or version changes. Used to invalidate the cache when a user
-// installs/upgrades Pester, or bootstraps or changes the pytest venv.
+// installs/upgrades Pester, or bootstraps the pytest venv, replaces its
+// interpreter, or changes its pytest version.
 // (Neither skip is ever cached: Pester exits 1, a venv skip is SKIP_EXIT_CODE.)
 
 // Same selection as scripts/tests/run.ps1 (highest Pester 5.x, via the shared

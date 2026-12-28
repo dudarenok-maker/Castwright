@@ -359,7 +359,29 @@ test('run-sidecar-tests.mjs (real CLI): venv present, pytest not usable, no flag
   try {
     const out = runEntryPoint(root, [], { PYTHONPATH: pythonPathDir });
     assert.equal(out.status, 0);
-    assert.match(out.stdout, /SKIP: sidecar pytest -- venv present but pytest is not installed/);
+    assert.match(out.stdout, /SKIP: sidecar pytest -- pytest could not run in the venv\n/);
+    // The hint is run from the Castwright folder, so it names this OS's venv python.
+    const venvPy = `server/tts-sidecar/${VENV_PY_REL.join('/')}`;
+    assert.ok(
+      out.stdout.includes(`${venvPy} -m pip install -r server/tts-sidecar/requirements-dev.txt`),
+      out.stdout,
+    );
+  } finally {
+    cleanup(root, pythonPathDir);
+  }
+});
+
+test('run-sidecar-tests.mjs (real CLI): an unusable pytest probe prints the first line of its stderr', { skip: PYTHON_SKIP_REASON ?? false }, () => {
+  const root = makeFixtureRoot();
+  const { pythonPathDir } = makeFakeVenv(
+    root,
+    "import sys\nsys.stderr.write('first cause line\\nsecond line\\n')\nsys.exit(1)\n",
+  );
+  try {
+    const out = runEntryPoint(root, [], { PYTHONPATH: pythonPathDir });
+    assert.equal(out.status, 0);
+    assert.match(out.stdout, /pytest could not run in the venv\n +first cause line\n/);
+    assert.doesNotMatch(out.stdout, /second line/);
   } finally {
     cleanup(root, pythonPathDir);
   }
@@ -397,6 +419,25 @@ test("run-sidecar-tests.mjs (real CLI): pytest's non-zero exit code propagates a
     cleanup(root, pythonPathDir);
   }
 });
+
+// #6614 -- with SIDECAR_REPORT_SKIP set, a run where pytest DID run keeps its own
+// code, and a real 77 becomes 1 so it can never read as a skip.
+for (const [pytestCode, cliCode] of [[0, 0], [7, 7], [77, 1]]) {
+  test(`run-sidecar-tests.mjs (real CLI): pytest exit ${pytestCode} + SIDECAR_REPORT_SKIP -> exit ${cliCode}`, { skip: PYTHON_SKIP_REASON ?? false }, () => {
+    const root = makeFixtureRoot();
+    const { pythonPathDir } = makeFakeVenv(root, CONTROLLABLE_PYTEST);
+    try {
+      const out = runEntryPoint(root, [], {
+        PYTHONPATH: pythonPathDir,
+        STUB_PYTEST_EXIT_CODE: String(pytestCode),
+        SIDECAR_REPORT_SKIP: '1',
+      });
+      assert.equal(out.status, cliCode);
+    } finally {
+      cleanup(root, pythonPathDir);
+    }
+  });
+}
 
 test('run-sidecar-tests.mjs (real CLI): a python.exe that exists but is not a valid executable never reports exit 0', { skip: PYTHON_SKIP_REASON ?? false }, () => {
   // Exploits a real OS-level failure mode directly: on Windows, a file named

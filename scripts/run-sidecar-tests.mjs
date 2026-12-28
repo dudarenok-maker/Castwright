@@ -43,6 +43,9 @@ export function resolveVenvPython(sidecarDir, platform = process.platform) {
 export function main(argv = process.argv.slice(2), sidecarDir = SIDECAR_DIR) {
   const requireVenv = argv.includes('--require-venv');
   const python = resolveVenvPython(sidecarDir);
+  // As typed in the SKIP hints below, which are run from the Castwright folder.
+  const win = process.platform === 'win32';
+  const venvPy = `server/tts-sidecar/.venv/${win ? 'Scripts/python.exe' : 'bin/python'}`;
 
   if (!python) {
     const msg = `sidecar pytest -- venv not found under ${sidecarDir}`;
@@ -53,9 +56,7 @@ export function main(argv = process.argv.slice(2), sidecarDir = SIDECAR_DIR) {
     }
     process.stdout.write(`\nSKIP: ${msg}\n`);
     process.stdout.write('      The sidecar tests did NOT run.\n');
-    const win = process.platform === 'win32';
     const py = win ? 'py -3.12' : 'python3.12';
-    const venvPy = `server/tts-sidecar/.venv/${win ? 'Scripts/python.exe' : 'bin/python'}`;
     process.stdout.write('      Bootstrap once to enable this block in the gate, from the Castwright folder:\n');
     process.stdout.write(`        node server/tts-sidecar/scripts/bootstrap-venv.mjs ${py}\n`);
     process.stdout.write(`        ${venvPy} -m pip install -r server/tts-sidecar/requirements-dev.txt\n`);
@@ -70,14 +71,18 @@ export function main(argv = process.argv.slice(2), sidecarDir = SIDECAR_DIR) {
   // dressed up as "local behaviour is unchanged".
   const probe = spawnSync(python, ['-m', 'pytest', '--version'], { encoding: 'utf8', windowsHide: true });
   if ((probe.status ?? 1) !== 0) {
-    const msg = 'sidecar pytest -- venv present but pytest is not installed';
+    const msg = 'sidecar pytest -- pytest could not run in the venv';
+    const cause = probe.stderr?.trim().split(/\r?\n/)[0];
     if (requireVenv) {
       process.stderr.write(`ERROR: ${msg}\n`);
+      if (cause) process.stderr.write(`${cause}\n`);
       return 1;
     }
     process.stdout.write(`\nSKIP: ${msg}\n`);
+    if (cause) process.stdout.write(`      ${cause}\n`);
     process.stdout.write('      The sidecar tests did NOT run.\n');
-    process.stdout.write('        .venv/bin/python -m pip install -r requirements-dev.txt\n');
+    process.stdout.write('      If pytest is not installed, from the Castwright folder:\n');
+    process.stdout.write(`        ${venvPy} -m pip install -r server/tts-sidecar/requirements-dev.txt\n`);
     return skipExitCode();
   }
 
@@ -94,6 +99,8 @@ export function main(argv = process.argv.slice(2), sidecarDir = SIDECAR_DIR) {
     process.stderr.write(`run-sidecar-tests: failed to spawn python: ${result.error.message}\n`);
     return 1;
   }
+  // A real run must never read as a skip to verify-cache.
+  if (result.status === SKIP_EXIT_CODE && process.env[REPORT_SKIP_ENV]) return 1;
   return result.status ?? 1;
 }
 

@@ -840,8 +840,9 @@ for (const dts of ['scripts/lib/server-owner.d.mts', 'scripts/lib/node-runtime-g
 
 // #6614 -- the real runner in a fixture with no sidecar venv: reported as
 // skipped, the run passes, and nothing is cached as green. The stubbed second
-// half pins that a real pass and a real failure are unchanged.
-test('runPipeline: test:sidecar with no venv prints [skip], passes and is not cached; a real pass/fail is unchanged (#6614)', async () => {
+// half pins only that verify-cache still reads exit 0 as a pass and exit 1 as a
+// fail; the runner's own exit codes are pinned in run-sidecar-tests.test.mjs.
+test('runPipeline: test:sidecar with no venv prints [skip], passes and is not cached; exit 0/1 still read as pass/fail (#6614)', async () => {
   const dir = makeGitFixture();
   for (const rel of ['run-sidecar-tests.mjs', 'lib/is-main-module.mjs']) {
     const to = join(dir, 'scripts', rel);
