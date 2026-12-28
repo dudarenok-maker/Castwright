@@ -9,7 +9,6 @@ import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import {
   asRejoining,
   borrowsVoiceLink,
-  hasSlot,
   withoutDeadSlots,
   withoutVoiceLink,
   voiceLinkId,
@@ -55,7 +54,7 @@ export const writtenBooks = (series: SeriesBooks) =>
     nor one that names a My voices entry (#6456). */
 export async function sharedIdentity(picked: Row, rows: Row[]): Promise<{ voiceId: string; voiceUuid: string }> {
   const voiceId = voiceLinkId(asRejoining(picked), rows);
-  const lent = borrowsVoiceLink(asRejoining(picked), rows) && !hasSlot(picked);
+  const lent = borrowsVoiceLink(asRejoining(picked), rows);
   const own = lent ? undefined : picked.voiceUuid;
   const voiceUuid = own && !isLibraryVoiceUuid(own) && !(await isSeparatedVoice(own)) ? own : nanoid();
   return { voiceId, voiceUuid };

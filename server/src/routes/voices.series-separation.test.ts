@@ -602,6 +602,14 @@ describe("a drawer Save naming a My voices entry, beside a book on another My vo
     expect(row.voiceUuid).toBe('u_two');
   });
 
+  it('answers 404 when the saved row itself was left on its other voice', async () => {
+    await seed();
+    const before = readRow('Book Two');
+    const res = await put({ engine: 'qwen', name: 'qwen-L1' }, { bookId: two });
+    expect(res.status).toBe(404);
+    expect(readRow('Book Two')).toEqual(before);
+  });
+
   it('"All books" does not spread a uuid that names an entry', async () => {
     writeBook('Book One', 1, one, wren());
     writeBook('Book Two', 2, two, wren());

@@ -13,6 +13,7 @@ import { api, type AssignLibraryVoiceConfirm, type AssignLibraryVoiceRefusal } f
 import { engineForModelKey } from '../lib/tts-models';
 import type { Character, LibraryBook, LibraryBookStatus, TtsEngine } from '../lib/types';
 import { IconClose, IconSpinner } from '../lib/icons';
+import { borrowsVoiceLink } from '../lib/voice-status';
 
 interface Props {
   entry: VoiceLibraryEntry;
@@ -286,6 +287,18 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
         effective={effective}
         held={heldVoice(question.picked ?? row, entry.voiceUuid, voices)}
         cloneNames={cloneNames}
+        sharing={
+          cast.status === 'ready'
+            ? cast.rows
+                .filter(
+                  (c) =>
+                    c.id !== row.id &&
+                    (c.voiceId ?? c.id) === (row.voiceId ?? row.id) &&
+                    !borrowsVoiceLink(c, cast.rows),
+                )
+                .map((c) => c.name)
+            : []
+        }
       />
     );
   } else if (book) {
@@ -493,6 +506,7 @@ function QuestionBody({
   effective,
   held,
   cloneNames,
+  sharing,
 }: {
   entry: VoiceLibraryEntry;
   row: Character;
@@ -503,6 +517,8 @@ function QuestionBody({
   effective: Series | null;
   held: string | null;
   cloneNames: Record<string, string>;
+  /** Other rows of the picked book on the picked row's voice, which no choice writes. */
+  sharing: string[];
 }) {
   const { needs, seriesBooks, picked } = question;
   const cloned = entry.provenance === 'cloned';
@@ -559,7 +575,15 @@ function QuestionBody({
           </legend>
           <Choice value="all" checked={choice === 'all'} onChoice={onChoice}>
             <span className="block font-semibold text-ink">All books in the series</span>
-            <span className="block text-[12px]">{row.name} keeps one voice everywhere.</span>
+            <span className="block text-[12px]">
+              {sharing.length > 0
+                ? `${row.name} gets this voice in every book. ${listOf(sharing)} ${
+                    sharing.length > 1 ? 'share' : 'shares'
+                  } a voice with ${row.name} in ${book.title} and ${
+                    sharing.length > 1 ? 'keep' : 'keeps'
+                  } it.`
+                : `${row.name} keeps one voice everywhere.`}
+            </span>
           </Choice>
           <Choice value="book" checked={choice === 'book'} onChoice={onChoice}>
             <span className="block font-semibold text-ink">Only this book</span>

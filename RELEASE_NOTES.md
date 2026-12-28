@@ -2,7 +2,7 @@
 
 **What's new in 1.19.0**
 
-- **The Assign button on a My voices card now works.** Pick a book, then a character, and Castwright asks before it replaces a voice or switches that character to Qwen. In a series, you choose whether every book gets the voice or only this one. Chapters you have already made keep the old voice until you generate them again. (#4948)
+- **The Assign button on a My voices card now works.** Pick a book, then a character, and Castwright asks before it replaces a voice or switches that character to Qwen. In a series, you choose whether every book gets the voice or only this one. Emotion variants are not offered for a voice from My voices. Chapters you have already made keep the old voice until you generate them again. (#4948)
 - **A voice you keep different in one book of a series now stays that way.** Designing or saving a voice in another book no longer undoes it. Saving a character who uses one of your voices also no longer sends them back to their old voice. (#4948)
 - **In Chinese books, spoken lines now stay with the person who says them.** A line could go to whoever spoke next. Analyse a book again to get this. (#6491)
 - **Kokoro no longer stops the voice engine when Castwright is in a folder with a long path, and it now works when your Windows user name or folder has accents or other special letters.** (#6394)

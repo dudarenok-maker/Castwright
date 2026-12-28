@@ -325,6 +325,30 @@ describe('the question', () => {
     expect(assignLibraryVoice).toHaveBeenCalledTimes(1);
   });
 
+  it('does not promise one voice everywhere when this book holds the person twice', async () => {
+    getBookState.mockResolvedValue(
+      bookState(character('bob', 'Bob'), character('bobby', 'Bobby', { voiceId: 'bob', sharedVoiceId: 'bob' })),
+    );
+    assignLibraryVoice.mockRejectedValueOnce(ask(['series'], [other('b2', 'Two')]));
+    open();
+    const question = await toQuestion();
+    expect(question).not.toHaveTextContent('one voice everywhere');
+    expect(question).toHaveTextContent('Bobby shares a voice with Bob in One and keeps it.');
+  });
+
+  it('promises one voice everywhere when a row only follows the picked one', async () => {
+    getBookState.mockResolvedValue(
+      bookState(
+        character('bob', 'Bob'),
+        character('rob', 'Rob', { voiceId: 'bob', matchedFrom: { confidence: 1 } }),
+        character('ann', 'Ann'),
+      ),
+    );
+    assignLibraryVoice.mockRejectedValueOnce(ask(['series'], [other('b2', 'Two')]));
+    open();
+    expect(await toQuestion()).toHaveTextContent('Bob keeps one voice everywhere.');
+  });
+
   it('says that "only this book" makes the character sound different, naming the books', async () => {
     assignLibraryVoice.mockRejectedValueOnce(ask(['series'], [other('b2', 'Two')]));
     open();

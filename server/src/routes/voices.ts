@@ -980,7 +980,11 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
           },
         };
       }
-      const { updated, skipped } = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBook, undefined, origin);
+      const { updated, skipped, leftOrigin } = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBook, undefined, origin);
+      /* #4948 -- an out-of-date drawer: its Save did not change the row it was made on, so say so. */
+      if (leftOrigin) {
+        return { status: 404, body: { error: `"${voiceId}" now has another voice in this book, so it was not changed.` } };
+      }
       if (updated === 0 && skipped.length === 0) {
         if (typeof onlyBook === 'object') {
           return { status: 404, body: { error: `Character "${voiceId}" was not found in this book.` } };
@@ -1335,8 +1339,11 @@ export async function applyOverrideToCastFiles(
   updated: number;
   skipped: Array<{ bookDir: string; characterId: string; reason: string }>;
   keptOwnSlot?: true;
+  /** #4948 — the origin row itself was left on its other voice, not on the My voice named. */
+  leftOrigin?: true;
 }> {
   let keptOwnSlot = false;
+  let leftOrigin = false;
   const otherThanEngine = override === null ? undefined : override.engine;
   /* Which sentinel a caller gets right: forEachMatchingCastCharacter's own
      branch at voices.ts:809 only honours `onlyBookDir` when `seriesFilter`
@@ -1528,7 +1535,11 @@ export async function applyOverrideToCastFiles(
         override!.name !== qwenStorageKey(original, original.id)
       ) {
         const hasVoice = !!original.overrideTtsVoice || Object.keys(original.overrideTtsVoices ?? {}).length > 0;
-        if (hasVoice && typeof onlyBook !== 'object') return original;
+        if (hasVoice && typeof onlyBook !== 'object') {
+          const saved = !!origin && resolve(dir) === resolve(origin.bookDir) && original.id === origin.characterId;
+          if (libraryName && saved) leftOrigin = true;
+          return original;
+        }
         if (!libraryName) replacement.voiceUuid = designedUuid;
       }
       if (libraryName) {
@@ -1549,7 +1560,8 @@ export async function applyOverrideToCastFiles(
      this anyway so a future invocation refreshes /speakers cleanly if the
      sidecar was bounced in between. Cheap and side-effect free. */
   if (updated > 0) invalidateBaseVoiceCache();
-  return { updated, skipped, ...(keptOwnSlot ? { keptOwnSlot: true as const } : {}) };
+  return { updated, skipped, ...(keptOwnSlot ? { keptOwnSlot: true as const } : {}),
+    ...(leftOrigin ? { leftOrigin: true as const } : {}) };
 }
 
 /* Set or clear the per-character Qwen quality tier (ttsModelKey) across every
