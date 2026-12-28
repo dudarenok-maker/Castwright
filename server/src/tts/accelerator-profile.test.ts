@@ -154,16 +154,29 @@ describe('ortProviders', () => {
 
 describe('installRecipe', () => {
   // PyPI's default torch wheel is CPU-only on Windows, so the nvidia profile
-  // pre-installs torch/torchaudio from the cu128 index before the overlay (else a
-  // GPU box silently synthesises on the CPU). onnxruntime-gpu via the ORT swap.
-  it('nvidia pre-installs torch from the cu128 index + onnxruntime-gpu', () => {
-    const r = installRecipe('nvidia', 'win32');
-    expect(r.torchPreinstall).toEqual({
-      source: 'index',
-      url: 'https://download.pytorch.org/whl/cu128',
-    });
-    expect(r.ortPackage).toBe('onnxruntime-gpu');
-  });
+  // pre-installs torch/torchaudio from the cu132 index before the overlay, in the
+  // same pip call as the CUDA 13 libraries torch was built with (#6319).
+  it.each(['win32', 'linux'])(
+    'nvidia on %s pre-installs torch and the CUDA libraries from the cu132 index + onnxruntime-gpu',
+    (platform) => {
+      const r = installRecipe('nvidia', platform);
+      expect(r.torchPreinstall).toEqual({
+        wheels: [
+          'torch==2.14.1+cu132',
+          'torchaudio==2.11.1+cu132',
+          'nvidia-cudnn-cu13==9.24.0.43',
+          'nvidia-cublas==13.4.1.3',
+          'nvidia-cufft==12.2.0.57',
+          'nvidia-cuda-runtime==13.2.86',
+          'nvidia-cuda-nvrtc==13.2.86',
+          'nvidia-nvjitlink==13.2.86',
+          '--index-url',
+          'https://download.pytorch.org/whl/cu132',
+        ],
+      });
+      expect(r.ortPackage).toBe('onnxruntime-gpu');
+    },
+  );
   // S0.2 desk-pass-verified ROCm-Windows preview wheels (alpha; ROCm 6.4.4, cp312).
   // Import-ability + synthesis are OWED on real AMD hardware (Wave H2).
   // coqui-tts is used WITHOUT [codec] (no torchcodec). ORT is plain onnxruntime (NOT directml):

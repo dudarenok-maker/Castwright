@@ -167,6 +167,16 @@ describe('KokoroInstall — Kokoro on the CPU', () => {
     expect(screen.getByRole('button', tryAgain)).toHaveClass('min-h-[44px]');
   });
 
+  it('says it could not use the graphics card for not-working, with no button (#6319)', () => {
+    render(<KokoroInstall status={ready} cpuReason="not-working" />);
+    expect(
+      screen.getByText(
+        'Kokoro runs on the CPU, which is slower, because it could not use the graphics card. The server log has the details.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', tryAgain)).not.toBeInTheDocument();
+  });
+
   it('says nothing about the CPU for a null reason', () => {
     render(<KokoroInstall status={ready} cpuReason={null} />);
     expect(screen.queryByText(/runs on the CPU/)).not.toBeInTheDocument();
@@ -192,7 +202,9 @@ describe('KokoroInstall — Kokoro on the CPU', () => {
   it.each([
     ['not-installed', 'cpu-fallback', true],
     ['not-installed', 'swapped', false],
+    ['not-installed', 'runtime-outdated', false],
     ['no-build', 'cpu-fallback', false],
+    ['not-working', 'cpu-fallback', false],
   ] as const)('after a %s job that ended %s, the failure sentence shows: %s', async (reason, outcome, shown) => {
     stubJob(outcome);
     const { rerender } = render(<KokoroInstall status={ready} cpuReason="not-installed" />);
@@ -200,6 +212,19 @@ describe('KokoroInstall — Kokoro on the CPU', () => {
     await waitFor(() => expect(screen.getByRole('button', tryAgain)).toBeEnabled());
     rerender(<KokoroInstall status={ready} cpuReason={reason} />);
     expect(screen.queryByText(couldNot) !== null).toBe(shown);
+  });
+
+  it('says to rebuild after a retry on a runtime older than the app (#6319)', async () => {
+    stubJob('runtime-outdated');
+    render(<KokoroInstall status={ready} cpuReason="not-installed" />);
+    fireEvent.click(screen.getByRole('button', tryAgain));
+    expect(
+      await screen.findByText(
+        'The voice engine runtime is older than the app. Rebuild it in the Model Manager to use the graphics card.',
+        undefined,
+        { timeout: 4000 },
+      ),
+    ).toBeInTheDocument();
   });
 
   it('adds the failure sentence to a failed job that ended cpu-fallback', async () => {

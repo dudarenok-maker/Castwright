@@ -113,7 +113,7 @@ describe.each(installers)('%s findVenvPython / venvDir', (_name, mod) => {
   it('the failure hint on a dev checkout keeps the python -m venv .venv advice', () => {
     const hint = mod.venvMissingHint({}).join('\n');
     expect(hint).toMatch(/python -m venv \.venv/);
-    expect(hint).toMatch(/pip install -r requirements\.txt/);
+    expect(hint).toMatch(/pip install -r requirements[\\/]manual\.txt/);
   });
 
   it('treats an empty SIDECAR_VENV_DIR as unset', () => {

@@ -1,5 +1,7 @@
 # Layered requirements. The active overlay (nvidia-cuda / cpu / amd-rocm) is selected
 # by the accelerator profile resolver at install time; this shim preserves the legacy
-# NVIDIA default for any caller that still runs `pip install -r requirements.txt`.
+# NVIDIA default for older updaters, which install this file. A manual install uses
+# requirements/manual.txt instead. This file must not get an index line, because
+# those updaters read it.
 # The split lives under requirements/ (base.txt = vendor-neutral, <profile>.txt = engines).
 -r requirements/nvidia-cuda.txt
