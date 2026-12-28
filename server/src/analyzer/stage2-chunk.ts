@@ -290,8 +290,9 @@ export interface Stage2ChunkRunResult {
 /** #6494 — the one extra call for a section whose accepted reply gave (nearly)
     all of its clear dialogue to the narrator. The second reply is kept only if it
     passes the coverage check, gives more of the clear spoken lines to people in
-    the cast than the first, places at least as many of those lines and covers at
-    least as much of the text; else the first is. "One call" is one analyzer
+    the cast than the first, places at least as many of those lines and is no
+    further from the source in length (words given against words in the source,
+    so a line given twice counts against it); else the first is. "One call" is one analyzer
     call: the transport may repeat its request once (schema retry). */
 export interface Stage2SecondOpinion {
   conventions: LanguageConventions;
@@ -312,7 +313,7 @@ export interface Stage2SecondOpinion {
       | 'more-cast-lines'
       | 'no-more-cast-lines'
       | 'fewer-lines'
-      | 'less-text'
+      | 'further-from-source'
       | 'second-failed-coverage'
       | 'call-failed';
     /** Sentences of a kept second reply moved to the narrator. */
@@ -491,7 +492,10 @@ export async function runStage2ChapterChunked(
       return keepFirst('no-more-cast-lines');
     }
     if (after.spans < before.spans) return keepFirst('fewer-lines');
-    if (second.coverage.coverageRatio < coverage.coverageRatio) return keepFirst('less-text');
+    /* Further from 1 either way: less of the text, or some of it given twice. */
+    if (Math.abs(second.coverage.coverageRatio - 1) > Math.abs(coverage.coverageRatio - 1)) {
+      return keepFirst('further-from-source');
+    }
     ask.onResult?.({
       share,
       kept: 'second',

@@ -238,18 +238,40 @@ describe('runStage2ChapterChunked — a second opinion', () => {
       second: async (sub) => ({ sentences: answer(sub, 'anna', 2).sentences.slice(0, 10) }),
     });
     expect(kept(r)).toEqual([1]);
-    expect(r.results).toEqual([['first', 'less-text', 0]]);
+    expect(r.results).toEqual([['first', 'further-from-source', 0]]);
+  });
+
+  it('keeps the first when the second repeats lines', async () => {
+    const r = await run({
+      second: async (sub) => {
+        const { sentences } = answer(sub, 'anna', 2);
+        return { sentences: [...sentences, ...sentences.slice(0, 3)] };
+      },
+    });
+    expect(kept(r)).toEqual([1]);
+    expect(r.results).toEqual([['first', 'further-from-source', 0]]);
+  });
+
+  it('keeps a clean second reply over a first that repeats lines', async () => {
+    const r = await run({
+      first: (t) => {
+        const { sentences } = answer(t, 'narrator', 1);
+        return { sentences: [...sentences, ...sentences.slice(0, 3)] };
+      },
+    });
+    expect(kept(r)).toEqual([2]);
+    expect(r.out.sentences).toHaveLength(10);
+    expect(r.results).toEqual([['second', 'more-cast-lines', 0]]);
   });
 
   it('reports the coverage of the reply it keeps', async () => {
     const r = await run({
-      second: async (sub) => {
-        const { sentences } = answer(sub, 'anna', 2);
-        return { sentences: [...sentences, { ...sentences[0], id: 99, text: 'She waited.' }] };
-      },
+      text: `${body}\nThe lamp burned on in the empty room.`,
+      /* The first reply leaves out the narration; the second gives everything. */
+      first: (t) => ({ sentences: answer(t, 'narrator', 1).sentences.slice(0, 10) }),
     });
     expect(kept(r)).toEqual([2]);
-    expect(r.out.coverage.coverageRatio).toBeGreaterThan(1);
+    expect(r.out.coverage.coverageRatio).toBe(1);
   });
 
   it('keeps the first when the extra call throws', async () => {
@@ -335,12 +357,17 @@ describe('runStage2ChapterChunked — a second opinion', () => {
         `Nobody in the ${n} house was awake yet.`,
       ].join('\n');
     const text = `${half('first')}\n\n${half('second')}`;
+    /* Both replies of the later section repeat the end of the one before it, and
+       as much of it: the first out of order, the second as one run. */
+    const repeating = (sub: string, lines: (end: string[]) => string[]) =>
+      sub.includes('the second Anna')
+        ? [...lines(half('first').split('\n').slice(-6)), sub.trim()].join('\n')
+        : sub;
     const r = await run({
       text,
       charBudget: 650,
-      /* The second reply of the later section repeats the end of the one before it. */
-      second: async (sub) =>
-        answer(sub.includes('the second Anna') ? `${half('first').split('\n').slice(-6).join('\n')}\n${sub.trim()}` : sub, 'anna', 2),
+      first: (t) => answer(repeating(t, (end) => end.reverse()), 'narrator', 1),
+      second: async (sub) => answer(repeating(sub, (end) => end), 'anna', 2),
     });
     expect(r.first).toHaveBeenCalledTimes(2);
     expect(r.second).toHaveBeenCalledTimes(2);

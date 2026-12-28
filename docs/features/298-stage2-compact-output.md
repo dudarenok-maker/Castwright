@@ -70,7 +70,7 @@ Now and then a reply gives every spoken line of a passage to `narrator`, in eith
   - it passes the coverage check;
   - it gives more of the clear spoken lines to people in the cast than the first;
   - it places at least as many of those lines;
-  - it covers at least as much of the text.
+  - its coverage ratio (words given against words in the source) is no further from 1 than the first's, so a reply that gives less of the text or gives lines twice does not win by it.
 - In a kept second reply, each sentence whose speaker the run would later move to the narrator is put there at once (`remapCjkHonorificIds`, then `reconcileSentenceCharacterIds`, against the cast the prompt listed), so it adds nothing to the drift count. An id that only `cast.json` holds, or an `unknown-male` / `unknown-female` bucket not in that cast, is moved too.
 - In a chapter of several sections, later sections are called as if there had been no second reply. If the stitched chapter fails its check with a second reply in it (a reply that repeats the context before it, say), the first replies are put back.
 - A call that fails costs only its time, and a user abort still aborts. One log line says which reply was kept, why, and how many sentences were moved (`[analysis:narrated-dialogue]`). A shadow record holds `narratedDialogue` for the units reply.
