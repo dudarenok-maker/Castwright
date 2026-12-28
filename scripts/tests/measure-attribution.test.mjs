@@ -10,6 +10,7 @@ import {
   rowsMissingNarratorSpoken,
   wantsNarratorSpoken,
   measureBooks,
+  resolveReportPath,
 } from '../measure-attribution.mjs';
 
 /* #1984 Wave 1 Task 8. Pure helpers only — no server/dist build needed.
@@ -245,4 +246,24 @@ test('measureBooks: a book that throws becomes an unmeasurable row and the run c
   assert.equal(rows[0].reason, 'error: disk gone');
   assert.equal(rows[0].share, null);
   assert.equal(rows[1].state, 'ok');
+});
+
+test('measureBooks: the cache folder of the library it walks is passed on (#6599)', async () => {
+  const fake = fakeServer();
+  await measureBooks(BOOKS, fake, {}, '/w/.analysis-cache');
+  assert.deepEqual(fake.calls.map((c) => c.options), [
+    { cacheDir: '/w/.analysis-cache' },
+    { cacheDir: '/w/.analysis-cache' },
+  ]);
+});
+
+test('resolveReportPath: the default is outside the folder the analysis-cache pick-up reads (#6599)', () => {
+  const before = process.env.REPORT_PATH;
+  delete process.env.REPORT_PATH;
+  try {
+    const parts = resolveReportPath().split(/[\\/]/).slice(-4);
+    assert.deepEqual(parts, ['server', 'handoff', 'outbox', 'attribution-measurement-report.json']);
+  } finally {
+    if (before !== undefined) process.env.REPORT_PATH = before;
+  }
 });

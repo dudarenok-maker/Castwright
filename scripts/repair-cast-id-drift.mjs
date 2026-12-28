@@ -195,8 +195,8 @@
  *   CACHE_DIR            analysis-cache root — default `<workspace>/.analysis-cache`
  *                        (#6599; the server copies an older install's
  *                        `server/handoff/cache` there when it starts). Set it
- *                        to read a cache kept somewhere else, e.g. when
- *                        repairing from a worktree, or cache-orphan
+ *                        to read a cache kept somewhere else. Without the
+ *                        right folder, cache-orphan
  *                        detection silently sees nothing FOR THAT BOOK — and,
  *                        worse, the cross-source ambiguity veto (guard 2
  *                        below) degrades with it: an empty cache index reads
@@ -1845,12 +1845,10 @@ export function collectBakNameEntries(audiobookDir) {
  *  `main()` itself stays unexported/untestable that way). */
 export function readAnalysisCache(cacheDir, manuscriptId) {
   if (!manuscriptId) return null;
-  // Deliberately a plain read, not the server's `loadAnalysisCache` — that
-  // function hardcodes CACHE_DIR relative to its own compiled location with
-  // no override, which would defeat this script's CACHE_DIR env var (see
-  // the module doc comment on why that override matters). This is a data
-  // read, not a matching decision, so it does not fall under the
-  // "don't duplicate the resolver" rule.
+  // Deliberately a plain read, not the server's `loadAnalysisCache`: it needs
+  // no `server/dist` build, so it is unit testable, and a corrupt file reads as
+  // null instead of throwing. This is a data read, not a matching decision, so
+  // it does not fall under the "don't duplicate the resolver" rule.
   const p = path.join(cacheDir, `${manuscriptId}.json`);
   return readJsonSync(p);
 }

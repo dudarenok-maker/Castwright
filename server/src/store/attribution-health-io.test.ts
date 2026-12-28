@@ -188,6 +188,27 @@ describe('loadMeasurementInputs', () => {
     expect(inputs.cacheCorrupt).toBe(true);
   });
 
+  it('reads the cache of the library it is told about (the measurement script, #6599)', async () => {
+    const { bookDir, manuscriptId } = await buildBook({
+      language: 'ru',
+      castCharacters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: '#000' }],
+      chapters: [{ id: 1, title: 'Ch1', body: RU_DIALOGUE_BODY }],
+      skipCache: true,
+    });
+    const fs = await import('node:fs/promises');
+    const otherLibrary = await fs.mkdtemp(join(bookDir, '..', 'other-cache-'));
+    await fs.writeFile(
+      join(otherLibrary, `${manuscriptId}.json`),
+      JSON.stringify({ chapters: { 1: [s('narrator', '— Ничего нет,')] } }),
+      'utf8',
+    );
+
+    expect((await loadMeasurementInputs(bookDir)).sentences).toHaveLength(0);
+    const inputs = await loadMeasurementInputs(bookDir, otherLibrary);
+    expect(inputs.sentences).toHaveLength(1);
+    await fs.rm(otherLibrary, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
   it('drops excluded chapters from BOTH bodies and sentences', async () => {
     const { bookDir } = await buildBook({
       language: 'ru',
