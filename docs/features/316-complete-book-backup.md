@@ -142,7 +142,9 @@ All tasks ship in one PR: between tasks 2 and 3b a copy still uses the original'
 ### Manual acceptance walkthrough
 
 1. Export the largest book in the library (about 600 MB of audio), import it in a second workspace. The cast page, a corrected sentence and the audio match.
-2. Import it again beside the original, design a new voice for one character in the copy. The original's character sounds as before.
+2. Import it again beside the original. Before any design, the copy shows no changed voices. Design a new voice for one character in the copy. The original's character sounds as before.
+
+Owed: row A160 of [`docs/testing/onbox-acceptance-register.md`](../testing/onbox-acceptance-register.md).
 
 ## Out of scope
 
