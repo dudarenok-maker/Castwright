@@ -67,6 +67,18 @@ Both in-app runs used the command without the `if (-not (Test-Path venv\.req-has
 - After it, the old voice and Coqui worked. A first new design was refused with `Not enough GPU memory for qwen (6144MB)`; the other test copy was rendering on the same card at about that time.
 - After a restart, Coqui, the old voice and a new design all worked.
 
+**From a broken install, with the Windows commands now in `INSTALL.md`. Passed.** A clean copy of v1.16.0, voice engine off. The update to 1.18.0 failed with `onnxruntime-gpu>=1.26,<1.27 exited 1` and left no ONNX Runtime. Auto-start was turned on again, then the by-hand commands were run; they ended at 16:08. On 1.19.0 `pip check` was clean, and the voice designed on v1.16, a Coqui line and a new Qwen design all worked; 0 `meta tensor`, 0 `recovered on in-process retry`, 0 import errors.
+
+## From v1.16.0 to 1.19.0 on a CPU runtime, in the app. Passed
+
+A stand-in for a computer with no NVIDIA card, run on the same box: a v1.16.0 install with `ACCELERATOR=cpu` and the card hidden, its runtime built by v1.16.0's own bootstrap (stamp profile `cpu`). This runtime had Kokoro only; Qwen and Coqui were not in it.
+
+- Straight to 1.19.0 with the voice engine on: passed first time, 16:20 to 16:24.
+- `pip list` changes: torch and torchaudio 2.11.0 to 2.14.1 and 2.11.1, transformers 4.57.6 to 5.15.1, huggingface_hub 0.36.2 to 1.33.0, plus their new dependencies. `pip check` clean.
+- Kokoro spoke before the update, and after a restart on 1.19.0.
+- One line sent 6 seconds after the update got `sidecar_down`. The server log shows 1.19.0 replacing the leftover 1.16.0 voice engine by itself at that moment (`replaced stale sidecar`, 16:24:24). The next line was sent after a restart, so whether it speaks after the update without a restart was not checked.
+- The update with the voice engine stopped was not needed and not run.
+
 ## Listening
 
 Nobody listened to the clips. The test run transcribed the clips of both v1.18.0 sessions and of the first v1.16.0 checks with Whisper and found the text right. The transcripts were not saved.
@@ -75,7 +87,6 @@ Nobody listened to the clips. The test run transcribed the clips of both v1.18.0
 
 - Linux.
 - v1.15 or older.
-- A machine with no NVIDIA card. Updating v1.16.0 there is owed in the on-box register, row A157.
+- A real computer with no NVIDIA card (the CPU run above is a stand-in).
 - The container with a Coqui install (plan 315, "Manual acceptance", step 5). Owed in the on-box register, row A156.
 - The `INSTALL.md` commands for macOS and Linux.
-- The `INSTALL.md` by-hand commands on a broken install.
