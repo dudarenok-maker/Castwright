@@ -291,8 +291,9 @@ export const SILENT_SHARE = 0.2;
 
 /** Per unit, whether its echo names it (see `echoesUnit`; this wins when a
     neighbour matches too), is the first word of the unit before or after it, or
-    neither. A punctuation echo the unit opens with names it, and so does a zh/ja echo
-    that is `nearlyOpens`; either is `silent`,
+    neither. A zh/ja echo of one character names the unit that starts with it, unless a
+    unit beside it does too. A punctuation echo the unit opens with names it, and so does
+    a zh/ja echo that is `nearlyOpens`; either is `silent`,
     when a neighbour matches it the same way, and is then counted neither way; a `silent` run
     longer than `SILENT_RUN_LENGTH`, or more `silent` units than `SILENT_SHARE` of the
     call, are strays instead. `echoes[i]` belongs to `units[i]`. */
@@ -317,6 +318,14 @@ export function classifyEchoes(
       j < units.length &&
       (echo === firstWords[j] || startsUnit(texts[j], echoes[i], units[i].unspaced));
     if (names(i - 1) || names(i + 1)) return 'neighbour';
+    const [only, more] = cutTags(echoes[i]).match(CHARACTER_RE) ?? [];
+    if (unspaced && only !== undefined && more === undefined) {
+      const opens = (t: string | undefined): boolean => t?.match(CHARACTER_RE)?.[0] === only;
+      const [own, ...near] = [text, texts[i - 1], texts[i + 1]].map(
+        (t) => t !== undefined && opens(cutTags(t)),
+      );
+      return own && !near.some(Boolean) ? 'own' : 'stray';
+    }
     if (!unspaced || !nearlyOpens(text, echoes[i])) return 'stray';
     const near = [texts[i - 1], texts[i + 1]];
     return near.some((t) => t !== undefined && nearlyOpens(t, echoes[i])) ? 'silent' : 'own';

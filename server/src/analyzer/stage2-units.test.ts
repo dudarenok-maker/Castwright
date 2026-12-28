@@ -455,8 +455,6 @@ describe('classifyEchoes on a zh/ja echo that is the start of its unit', () => {
   });
 
   it.each([
-    ['one bare character behind a mark', '「且说那日天晴。」', '且'],
-    ['one bare character the unit starts with', '且说那日天晴。', '且'],
     ["a mark and a character that is not the unit's", '「且说那日天晴。」', '「却'],
   ])('counts %s as stray', (_, unit, echo) => {
     expect(zhClasses([unit], [echo])).toEqual(['stray']);
@@ -511,6 +509,25 @@ describe('classifyEchoes on a zh/ja echo that is the start of its unit', () => {
 
   it('gives a spaced language no near echo', () => {
     expect(classes(['Leave it there.'], ['Lv'])).toEqual(['stray']);
+    expect(classes(['Leave it there.'], ['L'])).toEqual(['stray']);
+  });
+
+  /* #6180: a one-character echo counts when it is the unit's first character and
+     no unit beside it starts with it. */
+  it.each([
+    ['bare', '且说那日天晴。', '且'],
+    ['behind the unit’s mark', '「且说那日天晴。」', '且'],
+    ['behind another mark', '「且说那日天晴。」', '『且'],
+    ['ja', '「レンが帰った。」', 'レ'],
+  ])('counts a one-character echo, %s, as own', (_, unit, echo) => {
+    expect(zhClasses([unit], [echo])).toEqual(['own']);
+  });
+
+  it.each([
+    ['before', ['且听下回分解。', '且说那日天晴。', '原来是客人。'], ['且听', '且', '原来']],
+    ['after', ['原来是客人。', '且说那日天晴。', '且听下回分解。'], ['原来', '且', '且听']],
+  ])('counts a one-character echo the unit %s also starts with as stray', (_, lines, echoes) => {
+    expect(zhClasses(lines, echoes)).toEqual(['own', 'stray', 'own']);
   });
 
   const starts = [...'且原却忽只次众遂正方那这先后今昔或若虽既'];
