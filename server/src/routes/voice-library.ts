@@ -2294,7 +2294,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           | Array<{ bookId: string; title: string; outcome: 'assigned' | 'unchanged' | 'follows' | 'left_alone' }>
           | undefined;
         if (all && series) {
-          const identity = await sharedIdentity(character, characters);
+          const identity = await sharedIdentity(located.bookDir, character, characters);
           const withoutMarks = marksRemover(series, { bookId, voiceUuid: character.voiceUuid });
           let own = withoutMarks(base);
           if (borrowsVoiceLink(asRejoining(character), characters)) own = withoutVoiceLink(own);

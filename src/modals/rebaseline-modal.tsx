@@ -491,6 +491,30 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         for (const u of linked.updated) if (u.bookId === loadedBookId) mirrorIds.add(u.characterId);
         /* Read once: mirroring one row changes what another row's link reads as. */
         const castBefore = store.getState().cast.characters;
+        /* #6585: the server drops the uuid of a borrowing row with a slot of its own only when
+           its file is somebody else's too, which only it can read: take what it saved. */
+        let savedUuid = (c: Character): string | undefined => c.voiceUuid;
+        const asked = castBefore.some((c) => {
+          const cur = withoutBorrowedVoice(c);
+          return (
+            mirrorIds.has(c.id) &&
+            !!cur.voiceUuid &&
+            hasSlot(cur) &&
+            borrowsVoiceLink(asRejoining(cur), castBefore)
+          );
+        });
+        if (asked && loadedBookId) {
+          try {
+            const saved = (await api.getBookState(loadedBookId))?.cast?.characters;
+            savedUuid = (c) => {
+              const row = saved?.find((r) => r.id === c.id);
+              return row ? row.voiceUuid : c.voiceUuid;
+            };
+          } catch {
+            savedUuid = () => undefined; // unread: treat it as somebody else's
+          }
+          if (loadedBookNow() !== loadedBookId) mirrorIds.clear();
+        }
         for (const id of mirrorIds) {
           const row = store.getState().cast.characters.find((c) => c.id === id);
           if (!row) continue;
@@ -503,7 +527,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
             castActions.updateCharacter({
               ...cur,
               ...(borrowed ? { matchedFrom: undefined, matchFactors: undefined } : {}),
-              ...(borrowed && !hasSlot(cur) ? { voiceUuid: undefined } : {}),
+              ...(borrowed ? { voiceUuid: hasSlot(cur) ? savedUuid(cur) : undefined } : {}),
               voiceId,
               /* #6283 — another row's id as `voiceId` reads as borrowed without the mark. */
               sharedVoiceId: voiceId !== id ? voiceId : undefined,

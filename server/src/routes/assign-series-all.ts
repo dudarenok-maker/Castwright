@@ -9,6 +9,7 @@ import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import {
   asRejoining,
   borrowsVoiceLink,
+  hasSlot,
   withoutDeadSlots,
   withoutVoiceLink,
   voiceLinkId,
@@ -16,6 +17,7 @@ import {
 } from '../workspace/borrowed-voice-link.js';
 import { castJsonPath } from '../workspace/paths.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
+import { voiceFileIsAnothers } from '../workspace/voice-uuid-fork.js';
 import { readJson, writeTextAtomic } from '../workspace/state-io.js';
 import { isLibraryVoiceUuid } from '../workspace/voice-library.js';
 import type { SeriesBooks } from './assign-series-books.js';
@@ -52,9 +54,15 @@ export const writtenBooks = (series: SeriesBooks) =>
 
 /** The one link id and uuid every written row takes. A lent or separated uuid is not spread,
     nor one that names a My voices entry (#6456). */
-export async function sharedIdentity(picked: Row, rows: Row[]): Promise<{ voiceId: string; voiceUuid: string }> {
+export async function sharedIdentity(
+  bookDir: string,
+  picked: Row,
+  rows: Row[],
+): Promise<{ voiceId: string; voiceUuid: string }> {
   const voiceId = voiceLinkId(asRejoining(picked), rows);
-  const lent = borrowsVoiceLink(asRejoining(picked), rows);
+  const lent =
+    borrowsVoiceLink(asRejoining(picked), rows) &&
+    (!hasSlot(picked) || (await voiceFileIsAnothers(bookDir, rows, picked)));
   const own = lent ? undefined : picked.voiceUuid;
   const voiceUuid = own && !isLibraryVoiceUuid(own) && !(await isSeparatedVoice(own)) ? own : nanoid();
   return { voiceId, voiceUuid };

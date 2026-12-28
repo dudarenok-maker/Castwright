@@ -6,6 +6,7 @@
 - **A voice you keep different in one book of a series now stays that way.** Designing or saving a voice in another book no longer undoes it. Saving a character who uses one of your voices also no longer sends them back to their old voice. (#4948)
 - **When an answer gives all the dialogue in a passage to the narrator, Castwright now asks one more time.** It takes the new answer only if it finds more of your cast in at least as many spoken lines, and is as close to the passage in length. This works for books with quoted speech too, including English, German, Japanese and Chinese. (#6494)
 - **More spoken lines get the right speaker.** A line such as “said Tom's sister Mara” could move Mara's words to Tom. Castwright now keeps the speaker the model picked and marks the line for you to check. Analyse a book again to get this. (#6492)
+- **Re-voicing a series no longer lets a later design overwrite another character's voice.** It could happen to a character who had been given another one's voice in an earlier release. (#6585)
 - **In Chinese books, spoken lines now stay with the person who says them.** A line could go to whoever spoke next. Analyse a book again to get this. (#6491)
 - **Kokoro no longer stops the voice engine when Castwright is in a folder with a long path, and it now works when your Windows user name or folder has accents or other special letters.** (#6394)
 - **A short book's Manuscript page no longer opens empty.** (#6398)

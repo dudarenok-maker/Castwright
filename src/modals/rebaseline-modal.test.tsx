@@ -805,6 +805,44 @@ describe('RebaselineModal — the local mirror follows the LOADED book, not the 
     expect(row.voiceUuid).toBe('u-own');
   });
 
+  /* #6585: whether a borrower's own-slot uuid was somebody else's too is decided by the
+     server, so the mirror takes it from the saved cast. */
+  it.each([
+    ['the server dropped it', { id: 'det-marlow' }, undefined],
+    ['the server kept it', { id: 'det-marlow', voiceUuid: 'u-lent' }, 'u-lent'],
+  ])('mirrors the saved uuid of a borrowing row with its own slot: %s', async (_label, saved, uuid) => {
+    /* book-2 is the target; book-1 is the loaded book, re-read after the write. */
+    getBookState.mockImplementation(async (id: string) => ({
+      cast: {
+        characters:
+          id === 'book-1' ? [saved] : [char('narrator', 'Narrator', 400), char('marlow', 'Marlow', 90)],
+      },
+    }));
+    setVoiceOverrideLinked.mockImplementation(async () => ({
+      canonicalVoiceId: 'det-marlow',
+      updated: [{ bookId: 'book-1', bookTitle: 'Book One', characterId: 'det-marlow' }],
+      failed: [],
+    }));
+    const store = makeStore(
+      [
+        char('narrator', 'Narrator', 400),
+        {
+          ...char('det-marlow', 'Marlow', 60),
+          voiceId: 'narrator',
+          voiceUuid: 'u-lent',
+          matchedFrom: { bookTitle: 'Book One' },
+          overrideTtsVoices: { qwen: { name: 'qwen-u-lent' } },
+        } as unknown as Character,
+      ],
+      VOICES,
+      { openBookId: null, loadedBookId: 'book-1' },
+    );
+    await approve(store, 'book-2');
+    const row = store.getState().cast.characters.find((c) => c.id === 'det-marlow')!;
+    expect(row.voiceId).toBe('det-marlow');
+    expect(row.voiceUuid).toBe(uuid);
+  });
+
   /* The loaded book is re-read at each write: a book switch while a server call is
      in flight must not land the old book's rebaseline on the new book's same-id row
      (series books share character ids). */

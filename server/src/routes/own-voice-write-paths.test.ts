@@ -3625,4 +3625,111 @@ describe('a series write from a row that borrows its link and holds a slot on th
     expect((await designWren()).status).toBe(200);
     expect(readPt('qwen-bob-uuid')).toBe('BOB-VOICE');
   });
+
+  /* #6585 — the series rebaseline drops the link too. */
+  const rebaseline = async () => {
+    const res = await post('Book One', 'wren/voice-override-linked', { override: { engine: 'qwen', name: 'Wren' } });
+    expect(res.status).toBeLessThan(300);
+  };
+  const oldAssign = { matchedFrom: { confidence: 1 } };
+  /* A borrower whose uuid is really her own. */
+  const herOwn = (extra: Row = {}) => designed('wren', 'wren-uuid', { voiceId: 'bob', ...oldAssign, ...extra });
+
+  it('a series rebaseline, then a design of her, leaves his voice file', async () => {
+    world();
+    await rebaseline();
+    expect((await designWren()).status).toBe(200);
+    expect(readPt('qwen-bob-uuid')).toBe('BOB-VOICE');
+  });
+
+  it('a series rebaseline sees him in another book', async () => {
+    writePt('qwen-bob-uuid', 'BOB-VOICE');
+    writeBook('Book One', 1, [designed('wren', 'bob-uuid', { voiceId: 'bob', ...oldAssign })]);
+    writeBook('Book Two', 2, [designed('bob', 'bob-uuid')]);
+    await rebaseline();
+    expect(readRow('Book One', 'wren').voiceUuid).not.toBe('bob-uuid');
+    expect((await designWren()).status).toBe(200);
+    expect(readPt('qwen-bob-uuid')).toBe('BOB-VOICE');
+  });
+
+  it('a series rebaseline leaves a borrower the uuid that is her own', async () => {
+    writeBook('Book One', 1, [designed('bob', 'bob-uuid'), herOwn()]);
+    writeBook('Book Two', 2, [designed('wren', 'wren-uuid')]);
+    await rebaseline();
+    expect(readRow('Book One', 'wren').voiceUuid).toBe('wren-uuid');
+    expect(readRow('Book Two', 'wren').voiceUuid).toBe('wren-uuid');
+  });
+
+  it('rows that share her voice on purpose stay together', async () => {
+    const sparrow = designed('sparrow', 'wren-uuid', { voiceId: 'wren', sharedVoiceId: 'wren' });
+    writeBook('Book One', 1, [designed('bob', 'bob-uuid'), herOwn(), sparrow]);
+    await rebaseline();
+    expect(readRow('Book One', 'wren').voiceUuid).toBe('wren-uuid');
+    expect(readRow('Book One', 'sparrow').voiceUuid).toBe('wren-uuid');
+  });
+
+  it('a series rebaseline counts a book it cannot read as sharing the uuid', async () => {
+    writeBook('Book One', 1, [designed('bob', 'bob-uuid'), herOwn()]);
+    /* Another series, so the rebaseline's own series scan does not read it. */
+    const broken = join(workspaceRoot, 'books', AUTHOR, 'Another Series', 'Broken');
+    mkdirSync(join(broken, '.audiobook'), { recursive: true });
+    writeFileSync(join(broken, '.audiobook', 'cast.json'), '{ not json');
+    try {
+      await rebaseline();
+      expect(readRow('Book One', 'wren').voiceUuid).toBeUndefined();
+    } finally {
+      rmSync(broken, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
+  it('"All books" leaves a borrower the uuid that is her own', async () => {
+    writeBook('Book One', 1, [designed('bob', 'bob-uuid'), herOwn()]);
+    writeBook('Book Two', 2, [row('wren')]);
+    await libraryEntry();
+    writePt('qwen-lib-1', 'LIB-VOICE');
+    const send = (confirm: Row) =>
+      request(app)
+        .post('/api/voice-library/lib-1/assign')
+        .send({ bookId: bookId('Book One'), characterId: 'wren', modelKey: QWEN_KEY, confirm });
+    const asked = await send({});
+    const res = await send({ replace: true, series: 'all', seriesDigest: asked.body.seriesDigest });
+    expect(res.status).toBe(200);
+    expect(readRow('Book One', 'wren').voiceUuid).toBe('wren-uuid');
+  });
+
+  /* #6585 — a row with the own-voice mark keeps its uuid through the rebaseline only while
+     the rows on that file are the same person. Bob is not. */
+  it('a rebaseline of an own-mark row leaves another character his voice and mood', async () => {
+    writePt('qwen-bob-uuid', 'BOB-VOICE');
+    writePt('qwen-bob-uuid__angry', 'BOB-ANGRY');
+    const slot = { qwen: { name: 'qwen-bob-uuid', variants: { angry: { name: 'qwen-bob-uuid__angry' } } } };
+    const bob = designed('bob', 'bob-uuid', { overrideTtsVoices: slot });
+    const wren = designed('wren', 'bob-uuid', { voiceId: 'bob', ownVoiceId: 'bob', overrideTtsVoices: slot });
+    writeBook('Book One', 1, [bob, wren]);
+    writeBook('Book Two', 2, [row('ann')]);
+
+    await rebaseline();
+    expect((await designWren()).status).toBe(200);
+
+    const him = readRow('Book One', 'bob');
+    expect(him.voiceUuid).toBe('bob-uuid');
+    expect(readPt('qwen-bob-uuid')).toBe('BOB-VOICE');
+    expect(readPt(him.overrideTtsVoices.qwen.variants.angry.name)).toBe('BOB-ANGRY');
+  });
+
+  it.each([
+    ['the other row lists her name', { name: 'Wren', aliases: ['Wren Sparrow'] }, { name: 'Wren Sparrow' }, true],
+    ['her row lists the other name', { name: 'Wren' }, { name: 'Sparrow', aliases: ['Wren'] }, true],
+    ['the two share a first name only', { name: 'Wren Hale' }, { name: 'Wren Sparrow' }, false],
+    ['the same name, but no own-voice mark', { name: 'Wren' }, { name: 'Wren', ownVoiceId: undefined, ...oldAssign }, false],
+  ])('an own-mark row and the holder of its file: %s', async (_label, holder, hers, together) => {
+    writeBook('Book One', 1, [
+      designed('hale', 'hale-uuid', holder),
+      designed('wren', 'hale-uuid', { voiceId: 'hale', ownVoiceId: 'hale', ...hers }),
+    ]);
+    writeBook('Book Two', 2, [row('ann')]);
+    await rebaseline();
+    expect(readRow('Book One', 'wren').voiceUuid).toBe(together ? 'hale-uuid' : undefined);
+    expect(readRow('Book One', 'hale').voiceUuid).toBe('hale-uuid');
+  });
 });

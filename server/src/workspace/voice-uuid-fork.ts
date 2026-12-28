@@ -380,6 +380,26 @@ export async function scanVoiceHolders(
   return { books, followers, heldElsewhere, holderBookIds, unreadableDirs, chainUnreadable, unreadableMayHold, stranded };
 }
 
+/* #6585 -- is the file `row`'s uuid names somebody else's too? Somebody else is a row of this
+   book or another that renders the same key and is neither this character (the same id, or a
+   follower by link) nor on this row's voice id. A book that cannot be read counts. `rows`: the
+   row's own book, as the caller read it. `alsoHers` names further rows that are this character.
+   Takes no lock, so it is safe inside that book's. */
+export async function voiceFileIsAnothers(
+  bookDir: string,
+  rows: CastRow[],
+  row: CastRow,
+  alsoHers: VoiceHolds = () => false,
+): Promise<boolean> {
+  if (!row.voiceUuid) return false;
+  const key = qwenStorageKey(row, row.id);
+  const holds: VoiceHolds = (y) =>
+    y.id !== row.id && y.voiceId !== row.id && qwenStorageKey(y, y.id) === key && !alsoHers(y);
+  if (rows.some(holds)) return true;
+  const scan = await scanVoiceHolders(bookDir, row, holds);
+  return scan.heldElsewhere || scan.unreadableDirs.length > 0;
+}
+
 /* #6429 -- a row with a voice of its own and the rows in other books that follow it by link
    are one character, so they move and are redesigned together. */
 export interface VoiceGroup {

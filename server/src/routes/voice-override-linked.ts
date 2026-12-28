@@ -40,7 +40,8 @@ import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { itemFailureReason, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
-import { declinerUuidsOf, inGroup } from '../workspace/series-voice-group.js';
+import { declinerUuidsOf, inGroup, sameNameOrAlias } from '../workspace/series-voice-group.js';
+import { voiceFileIsAnothers } from '../workspace/voice-uuid-fork.js';
 import {
   asRejoining,
   borrowsVoiceLink,
@@ -171,8 +172,14 @@ voiceOverrideLinkedRouter.post(
       /* #6243 -- a borrowing source is written under its own id, and with no slot of its own its
          uuid may be the lender's, so it is not spread. */
       const canonicalVoiceId = voiceLinkId(asRejoining(source), sourceCast.characters);
+      /* #6585 -- nor is a uuid beside a slot whose file is somebody else's. */
       const canonicalVoiceUuid =
-        borrowsVoiceLink(asRejoining(source), sourceCast.characters) && !hasSlot(source)
+        borrowsVoiceLink(asRejoining(source), sourceCast.characters) &&
+        (!hasSlot(source) ||
+            (await withCastLock(sourceLocated.bookDir, async () => {
+              const fresh = await readJson<CastFile>(castJsonPath(sourceLocated.bookDir));
+              return fileIsAnothers(sourceLocated.bookDir, fresh?.characters ?? [], source);
+            })))
           ? undefined
           : source.voiceUuid;
       /* Series-mates (confirmed, same author+series, source book excluded). */
@@ -288,6 +295,19 @@ voiceOverrideLinkedRouter.post(
     return res.status(failed.length > 0 ? 207 : 200).json({ canonicalVoiceId, updated, failed });
   },
 );
+
+/* #6585 -- is the file a borrowing row's uuid names somebody else's? The rebaseline puts a row
+   whose own-voice mark names its link id (#6283) back on the voice it left, so a row of the
+   same name or alias on that file is the same character. Any other counts as somebody else. */
+const fileIsAnothers = (bookDir: string, rows: PersistedCharacter[], row: PersistedCharacter): Promise<boolean> =>
+  voiceFileIsAnothers(
+    bookDir,
+    rows,
+    row,
+    row.ownVoiceId && row.ownVoiceId === row.voiceId
+      ? (y) => sameNameOrAlias(row, y as PersistedCharacter)
+      : undefined,
+  );
 
 /* Set voiceId + the voice override on the given character ids in ONE book.
    Returns the ids actually written (present in that book's cast).
@@ -481,16 +501,25 @@ async function applyToBookLocked(
     }
   }
 
+  /* #6243 -- a written row that only borrowed its link loses it, as before a design
+     (readRowForDesign). #6585 -- with no slot of its own its uuid may be the lender's; with one,
+     the uuid goes when its file is somebody else's too. Read from the rows before the write. */
+  const borrowers = new Set<string>();
+  const lentUuid = new Set<string>();
+  for (const c of cast.characters) {
+    if (!want.has(c.id) || !borrowsVoiceLink(asRejoining(c), cast.characters)) continue;
+    borrowers.add(c.id);
+    if (!hasSlot(c) || (await fileIsAnothers(bookDir, cast.characters, c))) lentUuid.add(c.id);
+  }
+
   const wrote: string[] = [];
   let dirty = false;
   cast.characters = cast.characters.map((c) => {
     if (!want.has(c.id)) return c;
-    /* #6243 -- a written row that only borrowed its link loses it, as before a design
-       (readRowForDesign): with no slot of its own, its uuid may be the lender's. */
     let own = c;
-    if (borrowsVoiceLink(asRejoining(c), cast.characters)) {
+    if (borrowers.has(c.id)) {
       own = withoutVoiceLink(c);
-      if (!hasSlot(c)) delete own.voiceUuid;
+      if (lentUuid.has(c.id)) delete own.voiceUuid;
     }
     const next: PersistedCharacter = { ...own, voiceId: canonicalVoiceId };
     /* #6283 — another row's id as `voiceId` reads as a borrowed link without this mark. */
