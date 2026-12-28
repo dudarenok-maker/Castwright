@@ -11,6 +11,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
@@ -85,7 +86,11 @@ const staged = (): string[] => (existsSync(staging) ? readdirSync(staging) : [])
 const nothingStaged = () => vi.waitFor(() => expect(staged()).toEqual([]), { timeout: 5_000 });
 
 /** Write a bundle for a book called `title` to disk, with one audio entry. */
-async function writeBundle(title: string, audio: Buffer): Promise<string> {
+async function writeBundle(
+  title: string,
+  audio: Buffer,
+  audioName = 'audio/01.mp3',
+): Promise<string> {
   const zip = new ZipFile();
   const path = join(workspaceRoot, `${title}.zip`);
   const done = new Promise<void>((resolve, reject) => {
@@ -101,7 +106,7 @@ async function writeBundle(title: string, audio: Buffer): Promise<string> {
   zip.addBuffer(Buffer.from(JSON.stringify({ schemaVersion: 1 })), 'MANIFEST.json');
   zip.addBuffer(Buffer.from(JSON.stringify(state)), 'state.json');
   zip.addBuffer(Buffer.from('body'), 'manuscript.txt');
-  zip.addBuffer(audio, 'audio/01.mp3', { compress: false });
+  zip.addBuffer(audio, audioName, { compress: false });
   zip.end();
   await done;
   return path;
@@ -205,6 +210,60 @@ describe('POST /api/import/portable: large backups (#6462)', () => {
     });
     await nothingStaged();
   });
+});
+
+/** A bundle whose compressed entry `damaged` cannot be inflated. */
+async function writeDamagedBundle(title: string, damaged: string): Promise<string> {
+  const zip = new ZipFile();
+  const path = join(workspaceRoot, `${title}.zip`);
+  const done = new Promise<void>((resolve, reject) => {
+    zip.outputStream.pipe(createWriteStream(path)).on('finish', resolve).on('error', reject);
+  });
+  const state = {
+    title,
+    author: 'Upload Author',
+    series: 'Standalones',
+    manuscriptFile: 'manuscript.txt',
+    chapters: [],
+  };
+  zip.addBuffer(Buffer.from(JSON.stringify({ schemaVersion: 1 })), 'MANIFEST.json');
+  zip.addBuffer(Buffer.from(JSON.stringify(state)), 'state.json');
+  zip.addBuffer(randomBytes(300_000), 'manuscript.txt', { compress: true });
+  zip.end();
+  await done;
+  const bytes = readFileSync(path);
+  const nameAt = bytes.indexOf(damaged);
+  /* The data follows the name and the extra field of the local header. */
+  const dataAt = nameAt + damaged.length + bytes.readUInt16LE(nameAt - 2);
+  bytes.fill(0xff, dataAt, dataAt + 16);
+  writeFileSync(path, bytes);
+  return path;
+}
+
+describe('POST /api/import/portable: a damaged entry', () => {
+  it('refuses a damaged compressed manuscript and leaves no temporary file', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const zipPath = await writeDamagedBundle('Damaged Book', 'manuscript.txt');
+    const res = await request(app)
+      .post('/api/import/portable')
+      .attach('file', zipPath)
+      .timeout(10_000);
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ error: 'invalid_bundle', reason: 'malformed_zip' });
+    await nothingStaged();
+  }, 30_000);
+
+  /* The entry is opened before its file is: a name no file can have fails in between. */
+  it('refuses an audio entry whose file cannot be created, and answers', async () => {
+    const zipPath = await writeBundle('Odd Name', randomBytes(300_000), 'audio/0\u00001.mp3');
+    const res = await request(app)
+      .post('/api/import/portable')
+      .attach('file', zipPath)
+      .timeout(10_000);
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ error: 'invalid_bundle', reason: 'malformed_zip' });
+    await nothingStaged();
+  }, 30_000);
 });
 
 describe('upload limits of the routes (#6462)', () => {

@@ -79,17 +79,23 @@ function openEntry(zip: ZipFile, entry: Entry): Promise<Readable> {
   });
 }
 
+/* Both readers destroy the entry's stream when they fail: until then yauzl
+   holds the file, and `close()` never settles. */
 export async function readEntryBuffer(zip: ZipFile, entry: Entry): Promise<Buffer> {
-  const stream = await openEntry(zip, entry);
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    stream.on('data', (c: Buffer) => chunks.push(c));
-    stream.on('end', () => resolve(Buffer.concat(chunks)));
-    stream.on('error', reject);
-  });
+  const chunks: Buffer[] = [];
+  /* Leaving `for await` by a throw destroys the stream. */
+  for await (const chunk of await openEntry(zip, entry)) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks);
 }
 
 /** Streams an entry into `dest`. Settles with both streams closed. */
 export async function writeEntryToFile(zip: ZipFile, entry: Entry, dest: string): Promise<void> {
-  await pipeline(await openEntry(zip, entry), createWriteStream(dest));
+  const stream = await openEntry(zip, entry);
+  try {
+    /* createWriteStream throws outright on a name no file can have, before
+       pipeline has the entry's stream. */
+    await pipeline(stream, createWriteStream(dest));
+  } finally {
+    stream.destroy();
+  }
 }
