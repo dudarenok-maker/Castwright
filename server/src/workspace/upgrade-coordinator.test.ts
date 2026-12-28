@@ -14,6 +14,7 @@ import {
   planReleasePrune,
   type CoordinatorDeps,
 } from './upgrade-coordinator.js';
+import { releasesDirToPrune } from '../upgrade/paths.js';
 
 function writeJson(path: string, value: unknown) {
   mkdirSync(join(path, '..'), { recursive: true });
@@ -111,6 +112,54 @@ describe('upgrade-coordinator', () => {
     expect(existsSync(join(releasesDir, 'v1.4.0'))).toBe(false);
     expect(existsSync(join(releasesDir, 'v1.6.0'))).toBe(true);
     expect(existsSync(join(releasesDir, 'v1.5.1'))).toBe(true);
+  });
+});
+
+/* #6595 — releasesDirToPrune is what index.ts hands the coordinator at boot. */
+describe('boot release prune', () => {
+  let install: string;
+  const versions = ['v1.18.0', 'v1.19.0', 'v1.20.0'];
+  const release = (v: string) => join(install, 'releases', v);
+
+  const boot = () =>
+    runUpgradeCoordinator({
+      appVersion: '1.20.0',
+      workspaceRoot: join(install, 'workspace'),
+      booksRoot: join(install, 'workspace', 'books'),
+      userSettingsPath: join(install, 'user-settings.json'),
+      readLastSeenAppVersion: async () => '1.19.0',
+      writeMeta: async () => {},
+      releasesDir: releasesDirToPrune(release('v1.20.0')),
+    });
+
+  beforeEach(() => {
+    install = mkdtempSync(join(tmpdir(), 'fs1-prune-'));
+    for (const v of versions) mkdirSync(release(v), { recursive: true });
+    writeJson(join(release('v1.18.0'), 'castwright-workspace', 'books', 'state.json'), {
+      title: 'Book 1',
+    });
+  });
+
+  afterEach(() => {
+    rmSync(install, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  it('deletes nothing in plain folders under a folder named releases (no .current-version)', async () => {
+    const res = await boot();
+    expect(res.action).toBe('upgrade');
+    expect(
+      existsSync(join(release('v1.18.0'), 'castwright-workspace', 'books', 'state.json')),
+    ).toBe(true);
+    for (const v of versions) expect(existsSync(release(v))).toBe(true);
+  });
+
+  it('still prunes a versioned install to the two newest', async () => {
+    writeFileSync(join(install, '.current-version'), '1.20.0');
+    const res = await boot();
+    expect(res.prunedReleases).toEqual(['v1.18.0']);
+    expect(existsSync(release('v1.18.0'))).toBe(false);
+    expect(existsSync(release('v1.19.0'))).toBe(true);
+    expect(existsSync(release('v1.20.0'))).toBe(true);
   });
 });
 

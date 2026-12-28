@@ -50,3 +50,9 @@ export function resolveUpgradePaths(
     serverPidFile: join(resolveRunDir(repoRoot), 'server.pid'),
   };
 }
+
+/** The releases/ folder the boot upgrade may prune old versions from, or null. */
+export function releasesDirToPrune(repoRoot: string): string | null {
+  const { isVersioned, releasesDir } = resolveUpgradePaths(repoRoot);
+  return isVersioned ? releasesDir : null;
+}

@@ -44,7 +44,7 @@ After install you'll have a single command (`npm run start:prod`) that brings up
 
 > **AMD GPU (experimental preview).** The installer detects an AMD GPU and selects the **`amd`** accelerator profile (or force it with `ACCELERATOR=amd` in `server/.env`, the first-run wizard, or the `#/advanced` **Accelerator profile** knob). On that profile **Qwen and Coqui run on ROCm** (alpha preview `torch` wheels from `repo.radeon.com`, pre-installed before the requirements) and **Kokoro runs on CPU** — DirectML was validated and **cannot run the Kokoro model** (its ConvTranspose op fails in `onnxruntime-directml`), so Kokoro stays on the CPU EP. Requirements: a **ROCm-supported AMD GPU** + a recent AMD driver (Windows: latest Adrenalin). Because the ROCm wheels are alpha previews, the install is **best-effort with an automatic CPU fallback** — if any AMD step fails, the bootstrap completes a working **CPU** install instead of erroring (it records `.accelerator-fallback.json` and the app reports it's running on CPU). The accelerator profile is stamped into the venv, so switching it later rebuilds the environment; your books and designed voices are untouched (they live in the workspace dir, not the venv). More detail: [`server/tts-sidecar/README.md`](https://github.com/dudarenok-maker/Castwright/blob/main/server/tts-sidecar/README.md#accelerator-profiles-nvidia--amd--cpu--apple).
 
-> **Upgrading an existing install?** A venv is bound to its Python, so a pre-3.12 (e.g. 3.11) venv can't be upgraded in place — the app detects the mismatch and asks you to reinstall fresh. Delete the old venv (`server/tts-sidecar/.venv`) and re-bootstrap; **your books and designed voices are safe** (they live in `WORKSPACE_DIR`, outside the install).
+> **Upgrading an existing install?** A venv is bound to its Python, so a pre-3.12 (e.g. 3.11) venv can't be upgraded in place — the app detects the mismatch and asks you to reinstall fresh. Delete the old venv (`server/tts-sidecar/.venv`) and re-bootstrap; **your books and designed voices are safe** (they live in your library folder, not in the venv). By default that folder is inside the Castwright folder, so don't delete the Castwright folder.
 
 > **Note for Linux deployers**: validated on Ubuntu 24.04+. The same scripts should work on any glibc Linux with `bash`, `curl`, and the prereqs above. 22.04 was previously listed; it is no longer validated, because its archive ffmpeg (4.4) sits below the 6.0 support floor. Snap-installed ffmpeg sometimes ends up at `/snap/bin/ffmpeg` instead of `/usr/bin/ffmpeg`; if `which ffmpeg` returns empty after `apt install`, prepend `/snap/bin` to your PATH.
 
@@ -193,7 +193,8 @@ cd ../..
 
 # 4. Configure server.
 cp server/.env.example server/.env
-# Edit WORKSPACE_DIR to a writable folder.
+# Open server/.env and edit WORKSPACE_DIR. Write the full path, for example
+# /home/you/Documents/audiobooks. `~` doesn't work here.
 
 # 5. Run.
 npm run start:prod
@@ -812,14 +813,15 @@ A plain folder is one where you extracted the zip and ran the Install steps righ
 
 > **Don't delete the old folder until you have done step 8.** Your books may be inside it.
 
-1. **Note where your library is, then stop the old Castwright.** While the old version is still running, open it on the same computer, go to **Account → Workspace** and write down **Active workspace root** (the full path of your library) and **Source**. If Source is `override` and the **Workspace directory override** box holds a path that doesn't start with a drive letter or `/`, replace it with the full path you wrote down and save. Then open a terminal in the old folder and run `npm run stop:prod`.
+1. **Note where your library is, then stop the old Castwright.** While the old version is still running, open it on the same computer at a `localhost` address (`http://localhost:8080`, or `https://localhost:8443`), because other addresses shorten the path to `~\...`. Go to **Account → Workspace** and write down **Active workspace root** (the full path of your library) and **Source**. If Source is `override` and the **Workspace directory override** box holds a path that doesn't start with a drive letter or `/`, replace it with the full path you wrote down and save. Then open a terminal in the old folder and run `npm run stop:prod`.
 2. **Extract the new zip into a new folder**, not over the old one. Keep the old folder until the new one works.
 3. **Set up the new folder.** Check the Prerequisites at the top of this page, because a new version can need newer software. Then do steps 1 to 3 of the Install section for your system: [Windows](#install--windows), [macOS](#install--macos) or [Linux](#install--linux). For Kokoro in step 3, use the terminal command (Option B), or install it in the app after step 6. Don't start the app yet.
 4. **Instead of Install step 4, copy your old settings.** Copy `server/.env` from the old folder into the `server` folder of the new one. If the old folder has a `server/handoff` folder, copy that too: it holds analysis progress, and without it a half-analysed book has to be analysed again. On macOS, press Cmd+Shift+. in Finder to see `.env`.
 5. **Tell the new version where your library is.** If Source in step 1 was `override`, you chose the folder in the app. That choice carries over by itself, so go to step 6. Otherwise open the new `server/.env` in a text editor, find the line that starts with `WORKSPACE_DIR=` and set it to the full path you wrote down, for example `WORKSPACE_DIR=C:\Castwright\castwright-workspace`. Add the line if it isn't there. Without this, the new version can open an empty library.
 
-   If you couldn't open the old version, work the path out from the line in the old `server/.env`:
+   If you couldn't open the old version, or you already updated a plain folder inside the app, work the path out from the line in the old `server/.env`:
    - `../castwright-workspace`, or no line: the `castwright-workspace` folder inside the old folder.
+   - `../audiobook-workspace` (the default up to v1.15.0): the `audiobook-workspace` folder inside the old folder.
    - A path starting with `~`: Castwright doesn't read `~` as your home folder. Your library is inside the old folder, under `server`, in a folder named `~` (for example `server/~/Documents/audiobooks`).
    - Any other path that doesn't start with a drive letter or `/`: it is counted from the old folder's `server` folder.
    - A full path: keep it.
