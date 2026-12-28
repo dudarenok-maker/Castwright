@@ -13,10 +13,26 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const readFile = ((path: unknown, ...rest: unknown[]) =>
     readFault.path && path === readFault.path
-      ? Promise.reject(Object.assign(new Error(`EBUSY: resource busy, open '${String(path)}'`), { code: 'EBUSY' }))
+      ? Promise.reject(Object.assign(new Error(`EBUSY: resource busy, open '${String(path)}'`), { code: 'EBUSY', syscall: 'open', path: String(path) }))
       : (actual.readFile as (...a: unknown[]) => Promise<unknown>)(path, ...rest)) as typeof actual.readFile;
   return { ...actual, default: { ...actual, readFile }, readFile };
 });
+
+/* Lets one test time out a lock acquisition. */
+const lockFault = vi.hoisted(() => ({ key: '' }));
+vi.mock('../workspace/file-lock.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/file-lock.js')>();
+  return {
+    ...actual,
+    withKeyLock: ((key, fn, timeoutMs) =>
+      lockFault.key && key === lockFault.key
+        ? Promise.reject(new actual.LockAcquisitionTimeoutError(key, 1))
+        : actual.withKeyLock(key, fn, timeoutMs)) as typeof actual.withKeyLock,
+  };
+});
+
+const LOCK_SENTENCE =
+  'Timed out waiting for another operation on this book to release its file lock — that is contention, not a problem with this book or with the change you asked for. Reload to see whether the change landed, and retry if it did not.';
 
 const AUTHOR = 'Della Renwick';
 const SERIES = 'The Hollow Tide';
@@ -107,6 +123,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   readFault.path = '';
+  lockFault.key = '';
   for (const dir of ['books', 'voices'])
     rmSync(join(workspaceRoot, dir), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
@@ -168,6 +185,103 @@ describe('a series voice write beside a broken book', () => {
     expect(res.body.unreadableBooks).toEqual(['Book Three']);
     expectBothRevoiced();
     expect(bytes('Book Three')).toEqual(before);
+  });
+
+  it.each<[string, string | null]>([
+    ['is missing', null],
+    ['holds null', 'null'],
+    ['holds an empty object', '{}'],
+  ])('names a confirmed book of the series whose cast.json %s', async (_what, content) => {
+    twoBooks();
+    writeBook('Book Three');
+    if (content === null) rmSync(castFile('Book Three'));
+    else writeFileSync(castFile('Book Three'), content);
+
+    const res = await revoice();
+
+    expect(res.status).toBe(207);
+    expect(res.body.unreadableBooks).toEqual(['Book Three']);
+    expectBothRevoiced();
+  });
+
+  it.each<[string, string | null]>([
+    ['holds null', 'null'],
+    ['holds an empty object', '{}'],
+    ['is missing beside its cast', null],
+  ])('names a book in the series folder whose state.json %s', async (_what, content) => {
+    twoBooks();
+    writeBook('Book Three');
+    if (content === null) rmSync(stateFile('Book Three'));
+    else writeFileSync(stateFile('Book Three'), content);
+    const cast = readFileSync(castFile('Book Three'), 'utf8');
+
+    const res = await revoice();
+
+    expect(res.status).toBe(207);
+    expect(res.body.unreadableBooks).toEqual(['Book Three']);
+    expectBothRevoiced();
+    expect(readFileSync(castFile('Book Three'), 'utf8')).toBe(cast);
+  });
+
+  it('names nobody for a book folder with neither state nor cast yet', async () => {
+    twoBooks();
+    mkdirSync(join(bookDir('Arriving'), '.audiobook'), { recursive: true });
+    writeFileSync(join(bookDir('Arriving'), 'manuscript.txt'), 'placeholder');
+
+    const res = await revoice();
+
+    expect(res.status).toBe(200);
+    expect(res.body.unreadableBooks).toEqual([]);
+  });
+
+  it('names nobody for an unconfirmed book with no cast', async () => {
+    twoBooks();
+    writeBook('Book Three', { confirmed: false });
+    rmSync(castFile('Book Three'));
+
+    const res = await revoice();
+
+    expect(res.status).toBe(200);
+    expect(res.body.unreadableBooks).toEqual([]);
+  });
+
+  it.each(elsewhere)('names nobody for a lost state.json of %s', async (_what, p) => {
+    twoBooks();
+    writeBook('Elsewhere', p);
+    rmSync(stateFile('Elsewhere', p));
+
+    const res = await revoice();
+
+    expect(res.status).toBe(200);
+    expect(res.body.unreadableBooks).toEqual([]);
+  });
+
+  it.each<[string, () => void, string]>([
+    [
+      'the source cast.json is held open',
+      () => {
+        readFault.path = castFile('Book One');
+      },
+      'Files could not be read or written right now. Try again.',
+    ],
+    [
+      "the source book's lock is not free in time",
+      () => {
+        lockFault.key = 'book-op:' + bookId('Book One');
+      },
+      LOCK_SENTENCE,
+    ],
+  ])('says why, without a path, when %s', async (_what, arm, sentence) => {
+    twoBooks();
+    const before = [bytes('Book One'), bytes('Book Two')];
+    arm();
+
+    const res = await revoice();
+
+    expect(res.status).toBe(500);
+    expect(res.body.error).toBe(sentence);
+    expect(res.text).not.toContain('audiobook-broken-book-');
+    expect([bytes('Book One'), bytes('Book Two')]).toEqual(before);
   });
 
   it('does not name an unconfirmed book with a broken cast.json', async () => {

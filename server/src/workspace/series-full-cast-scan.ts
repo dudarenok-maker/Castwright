@@ -44,7 +44,8 @@ interface CastJson {
   characters?: FullCastCharacter[];
 }
 
-/** A book of the series, or one that may be, whose state.json or cast.json cannot be read.
+/** A book of the series, or one that may be, whose state.json or cast.json cannot be read,
+    or holds nothing usable.
     `bookDir` and `error` are for the log, never for a response. */
 export interface UnreadableBook {
   bookTitle: string;
@@ -78,7 +79,10 @@ const seriesFolderOf = (bookDir: string): string => dirname(resolve(bookDir)).to
 
    A book that cannot be read never ends the walk. It is listed in `unreadable`
    when it is in this series, or may be: a damaged state.json says nothing about
-   its series, so its folder decides, as in `scanSeriesBooksStrict`. */
+   its series, so its folder decides, as in `scanSeriesBooksStrict`. A lost file
+   counts as damaged: a confirmed book with no list of characters, and a state.json
+   that names no book, or is gone while the cast is still there. A folder with
+   neither file is a book not yet written, and is passed over. */
 export async function scanSeriesFullCharacters(
   author: string,
   series: string,
@@ -95,15 +99,23 @@ export async function scanSeriesFullCharacters(
     console.warn(`[series-full-cast-scan] passed over an unreadable book: ${bookDir}`, error);
 
   const readBook = async (bookDir: string): Promise<void> => {
+    const statePath = stateJsonPath(bookDir);
     let state: BookStateJson | null;
     try {
-      state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+      state = await readStateJsonWithRecovery(statePath);
     } catch (error) {
       logPassedOver(bookDir, error);
       damagedStates.push({ bookDir, error });
       return;
     }
-    if (!state) return;
+    if (typeof state?.bookId !== 'string') {
+      if (existsSync(statePath) || existsSync(castJsonPath(bookDir))) {
+        const error = new Error('state.json is missing or names no book');
+        logPassedOver(bookDir, error);
+        damagedStates.push({ bookDir, error });
+      }
+      return;
+    }
     const excluded = !!opts.excludeBookId && state.bookId === opts.excludeBookId;
     if (state.isStandalone === true) {
       if (excluded) askedIsStandalone = true;
@@ -114,7 +126,11 @@ export async function scanSeriesFullCharacters(
     if (!state.castConfirmed || excluded) return;
     try {
       const cast = await readJson<CastJson>(castJsonPath(bookDir));
-      for (const c of cast?.characters ?? []) {
+      if (!Array.isArray(cast?.characters)) {
+        if (!existsSync(bookDir)) return; // renamed or removed mid-walk
+        throw new Error('cast.json is missing or has no list of characters');
+      }
+      for (const c of cast.characters) {
         if (!c.id) continue;
         records.push({ bookId: state.bookId, bookTitle: state.title, character: c });
       }

@@ -351,6 +351,10 @@ voiceOverrideLinkedRouter.post(
         unreadableBooks,
         series: { author: sourceLocated.state.author, series: sourceLocated.state.series },
       };
+    }).catch((err) => {
+      /* #6601 -- the source could not be read or locked; the window shows this sentence. */
+      console.error(`[voice-override-linked] source=${bookId}/${characterId} failed`, err);
+      return res.status(500).json({ error: requestFailureMessageFs(err, 'The voice could not be saved.') });
     });
     if (sourceStep === BOOK_GONE) return res.status(404).json({ error: `Book "${bookId}" not found.` });
     if (!('byBook' in sourceStep)) return sourceStep;
