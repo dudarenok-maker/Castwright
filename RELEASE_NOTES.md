@@ -2,7 +2,7 @@
 
 **What's new in 1.19.0**
 
-- **When an answer gives all the dialogue in a passage to the narrator, Castwright now asks one more time.** It takes the new answer only if it finds more of your cast without losing anything. This works for books with quoted speech too, including English, German, Japanese and Chinese. (#6494)
+- **When an answer gives all the dialogue in a passage to the narrator, Castwright now asks one more time.** It takes the new answer only if it finds more of your cast in at least as many spoken lines, and is as close to the passage in length. This works for books with quoted speech too, including English, German, Japanese and Chinese. (#6494)
 - **In Chinese books, spoken lines now stay with the person who says them.** A line could go to whoever spoke next. Analyse a book again to get this. (#6491)
 - **Kokoro no longer stops the voice engine when Castwright is in a folder with a long path, and it now works when your Windows user name or folder has accents or other special letters.** (#6394)
 - **A short book's Manuscript page no longer opens empty.** (#6398)

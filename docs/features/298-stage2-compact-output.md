@@ -109,7 +109,13 @@ Now and then a reply gives every spoken line of a passage to `narrator`, in eith
 
 Each costs one full-format call per section (about 2 minutes) on each analysis.
 
-**Known misses.** Failures with fewer than 8 clear spans (seen at 5 and 7), a reply that names a speaker for a tenth of the lines or more, a good second reply that has fewer words than the first (about 1 saved full reply in 16 has fewer than the short reply of the same passage), and a chapter whose sections are each under 8.
+**What is compared.** Counts, not text: the spoken lines the second reply places and gives to the cast, and the number of words it gives. A reply that left out one paragraph and gave as many words twice elsewhere would pass if it also passed the coverage check.
+
+**Known misses.**
+
+- Failures with fewer than 8 clear spans (seen at 5 and 7), and a chapter whose sections are each under 8.
+- A reply that names a speaker for a tenth of the lines or more.
+- A good second reply that is refused. A short reply gives exactly the source's words, so a full reply after it wins only if it does too. Of 525 saved pairs (short reply and full reply of the same passage and model, both passing the coverage check), 78 full replies, about 1 in 7, would be refused: 34 place fewer spoken lines, 32 give fewer words and 12 give more. 33 of those 44 are within 1% of the source. On one saved Japanese passage (`ja-32941-06`) the refused reply named 9 of 12 lines and also gave three speeches twice, so the passage stays with the narrator.
 
 ## Revision 2026-12-26: joining wrapped lines (#6301)
 

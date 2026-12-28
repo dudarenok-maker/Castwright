@@ -376,6 +376,57 @@ describe('runStage2ChapterChunked — a second opinion', () => {
     expect(r.onStitchedRevert).toHaveBeenCalledTimes(1);
   });
 
+  it('counts the first reply without the speakers outside the cast', async () => {
+    const one = (t: string, who: string, mark: number) => ({
+      sentences: answer(t, 'narrator', mark).sentences.map((x, i) =>
+        i === 0 ? { ...x, characterId: who } : x,
+      ),
+    });
+    const r = await run({
+      text: repeat(EN, 20),
+      first: (t) => one(t, 'stranger', 1),
+      second: async (sub) => one(sub, 'anna', 2),
+    });
+    expect(r.results).toEqual([['second', 'more-cast-lines', 0]]);
+  });
+
+  it('asks again inside a re-split section, and calls on as it would without', async () => {
+    const long = repeat(EN, 20);
+    const r = await run({
+      text: `${long}\n\n${body}`,
+      charBudget: long.length + 10,
+      /* The reply to the whole long section fails its check the same way each
+         time, so it is split in two. */
+      first: (t) => {
+        const once = answer(t, 'narrator', 1).sentences;
+        return { sentences: t.trim() === long ? [...once, ...once, ...once, ...once] : once };
+      },
+    });
+    expect(r.onDeterministicSplit).toHaveBeenCalledTimes(1);
+    expect(r.second).toHaveBeenCalledTimes(3);
+    expect(kept(r)).toEqual([2]);
+    /* Neither the second half nor the next section is told of the second reply. */
+    expect(r.first.mock.calls.map((c) => c[2])).toEqual(r.first.mock.calls.map(() => null));
+  });
+
+  it('reports no revert when a chapter fails with no second reply in it', async () => {
+    const half = (n: string) =>
+      Array.from({ length: 10 }, (_, i) => `“We leave at dawn,” said the ${n} Anna, counting ${i}.`).join('\n');
+    const r = await run({
+      text: `${half('first')}\n\n${half('second')}`,
+      charBudget: 650,
+      first: (t) =>
+        answer(
+          t.includes('the second Anna') ? `${half('first').split('\n').slice(-6).join('\n')}\n${t.trim()}` : t,
+          'anna',
+          1,
+        ),
+    });
+    expect(r.second).not.toHaveBeenCalled();
+    expect(r.out.coverage.ok).toBe(false);
+    expect(r.onStitchedRevert).not.toHaveBeenCalled();
+  });
+
   it('makes no extra call for a reply that uses the cast', async () => {
     const r = await run({ first: (t) => answer(t, 'anna', 1) });
     expect(r.second).not.toHaveBeenCalled();
