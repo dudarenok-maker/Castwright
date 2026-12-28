@@ -250,7 +250,7 @@ function swapId(node: unknown, oldId: string, newId: string): boolean {
   return true;
 }
 
-/** The analysis cache (`handoff/cache/{manuscriptId}.json`) is global, outside the book
+/** The analysis cache (`.analysis-cache/{manuscriptId}.json`) is global, outside the book
  *  folder, and both twins read it under the shared id. The winner keeps the old file;
  *  the loser gets a COPY under its new id, which reproduces its pre-sweep view exactly
  *  (without it the status scan sends an analysed, unconfirmed copy back to Analysing).

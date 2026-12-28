@@ -818,8 +818,7 @@ test('planBookLanguage: single body chapter BELOW the floor names the too-thin w
 
 // ---------------------------------------------------------------------------
 // cacheChaptersFor — #2263 (was cacheSampleText, a single flattened string).
-// Writes directly to the REAL cache path (cachePath is deterministic on
-// manuscriptId, same trick main()'s own tests below use), cleaned up after.
+// Each test writes into its own temp cache folder.
 // ---------------------------------------------------------------------------
 
 // A real e-library boilerplate line matching strip-front-matter.ts's
@@ -828,7 +827,8 @@ const BOILERPLATE_LINE_RU = 'Настоящая книга одобрен к р�
 
 test('cacheChaptersFor: joins one chapter\'s sentences with a newline, not a space (#2246 C2 fix, preserved)', async () => {
   const manuscriptId = `mns_${randomUUID()}`;
-  const path = cachePath(manuscriptId);
+  const cacheDir = mkdtempSync(join(tmpdir(), 'repair-book-language-cache-'));
+  const path = cachePath(manuscriptId, cacheDir);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(
     path,
@@ -842,7 +842,7 @@ test('cacheChaptersFor: joins one chapter\'s sentences with a newline, not a spa
     }),
   );
   try {
-    const chapters = await cacheChaptersFor(manuscriptId, []);
+    const chapters = await cacheChaptersFor(manuscriptId, [], cacheDir);
     assert.ok(chapters, 'cacheChaptersFor must return the chapter list');
     assert.equal(chapters.length, 1);
     assert.ok(chapters[0].body.includes('\n'), 'sentences must be newline-joined, not collapsed onto one line');
@@ -854,19 +854,21 @@ test('cacheChaptersFor: joins one chapter\'s sentences with a newline, not a spa
     assert.equal(detection.fallback, false, 'boilerplate + prose must still detect confidently, not surrender');
     assert.equal(detection.language, 'ru');
   } finally {
-    rmSync(path, { force: true });
+    rmSync(cacheDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
 test('cacheChaptersFor: returns null when the book has no cache at all', async () => {
   const manuscriptId = `mns_${randomUUID()}`; // never written — no cache file exists
-  const chapters = await cacheChaptersFor(manuscriptId, []);
+  const cacheDir = join(tmpdir(), `repair-book-language-none-${randomUUID()}`);
+  const chapters = await cacheChaptersFor(manuscriptId, [], cacheDir);
   assert.equal(chapters, null);
 });
 
 test('cacheChaptersFor: skips chapters marked `excluded` in state.chapters[], matched by id (#2263)', async () => {
   const manuscriptId = `mns_${randomUUID()}`;
-  const path = cachePath(manuscriptId);
+  const cacheDir = mkdtempSync(join(tmpdir(), 'repair-book-language-cache-'));
+  const path = cachePath(manuscriptId, cacheDir);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(
     path,
@@ -882,23 +884,21 @@ test('cacheChaptersFor: skips chapters marked `excluded` in state.chapters[], ma
       { id: 1, title: 'Copyright', slug: '01-copyright', excluded: true },
       { id: 2, title: 'Глава первая', slug: '02-chapter-one' },
     ];
-    const chapters = await cacheChaptersFor(manuscriptId, stateChapters);
+    const chapters = await cacheChaptersFor(manuscriptId, stateChapters, cacheDir);
     assert.ok(chapters);
     assert.equal(chapters.length, 1, 'the excluded chapter id must never appear in the result');
     assert.equal(chapters[0].id, 2);
     assert.equal(chapters[0].title, 'Глава первая', 'title comes from the matching state.chapters[] entry by id');
   } finally {
-    rmSync(path, { force: true });
+    rmSync(cacheDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
 // ---------------------------------------------------------------------------
 // main() — integration against a temp workspace. Every fixture book gets a
-// fresh random manuscriptId so it can never collide with a real entry in
-// server/handoff/cache/ — that keeps "no cache" naturally true without
-// touching (or needing to clean up) the real cache directory, EXCEPT for the
-// tests below that deliberately populate a cache file to exercise the
-// analysis-cache sample-source path.
+// fresh random manuscriptId. main() reads the cache of the library it scans
+// (`<tmp>/.analysis-cache`), which the analysis-cache sample-source tests below
+// populate.
 // ---------------------------------------------------------------------------
 
 function makeBook(booksRoot, relPath, state) {
@@ -980,7 +980,7 @@ test('main: manuscript-only sample (no cache), single chapter above the floor �
 test('main: cache present → --apply backfills using the analysis-cache sample (non-English fixture, analysis-cache branch coverage)', async () => {
   const tmp = mkdtempSync(join(tmpdir(), 'repair-book-language-ru-cache-'));
   const manuscriptId = `mns_${randomUUID()}`;
-  const cacheFilePath = cachePath(manuscriptId);
+  const cacheFilePath = cachePath(manuscriptId, join(tmp, '.analysis-cache'));
   try {
     const booksRoot = join(tmp, 'books');
     const { bookDir, statePath } = makeBook(booksRoot, join('Author', 'Series', 'Russian Book'), {
@@ -1012,7 +1012,7 @@ test('main: cache present → --apply backfills using the analysis-cache sample 
 test('main: excluded cache chapter is skipped end-to-end — a wrong-language excluded chapter never spoils the vote (#2263)', async () => {
   const tmp = mkdtempSync(join(tmpdir(), 'repair-book-language-excluded-'));
   const manuscriptId = `mns_${randomUUID()}`;
-  const cacheFilePath = cachePath(manuscriptId);
+  const cacheFilePath = cachePath(manuscriptId, join(tmp, '.analysis-cache'));
   try {
     const booksRoot = join(tmp, 'books');
     const { statePath } = makeBook(booksRoot, join('Author', 'Series', 'Excluded Chapter Book'), {
@@ -1090,7 +1090,7 @@ test('main: single-chapter cache sample below the prose floor → --apply does N
   // either way, so this test's assertions are unaffected.
   const tmp = mkdtempSync(join(tmpdir(), 'repair-book-language-thin-'));
   const manuscriptId = `mns_${randomUUID()}`;
-  const cacheFilePath = cachePath(manuscriptId);
+  const cacheFilePath = cachePath(manuscriptId, join(tmp, '.analysis-cache'));
   try {
     const booksRoot = join(tmp, 'books');
     const { statePath } = makeBook(booksRoot, join('Author', 'Series', 'Thin Sample'), {
@@ -1124,7 +1124,7 @@ test('main: single-chapter cache sample below the prose floor → --apply does N
 test('main: 2-vs-2 split (no majority) → --apply does NOT write, reason names the split', async () => {
   const tmp = mkdtempSync(join(tmpdir(), 'repair-book-language-split-'));
   const manuscriptId = `mns_${randomUUID()}`;
-  const cacheFilePath = cachePath(manuscriptId);
+  const cacheFilePath = cachePath(manuscriptId, join(tmp, '.analysis-cache'));
   try {
     const booksRoot = join(tmp, 'books');
     const { statePath } = makeBook(booksRoot, join('Author', 'Series', 'Split Vote'), {
@@ -1193,7 +1193,7 @@ test('main: no manuscript file and no cache → skipped, book stays without a la
 test('main: dry-run (no --apply) writes nothing at all, even for a book that WOULD backfill', async () => {
   const tmp = mkdtempSync(join(tmpdir(), 'repair-book-language-dry-'));
   const manuscriptId = `mns_${randomUUID()}`;
-  const cacheFilePath = cachePath(manuscriptId);
+  const cacheFilePath = cachePath(manuscriptId, join(tmp, '.analysis-cache'));
   try {
     const booksRoot = join(tmp, 'books');
     const { statePath } = makeBook(booksRoot, join('Author', 'Series', 'Dry Run'), {
@@ -1222,7 +1222,7 @@ test('main: dry-run (no --apply) writes nothing at all, even for a book that WOU
 test('main: skips .upgrade-backups entirely, even if it holds a bare state.json', async () => {
   const tmp = mkdtempSync(join(tmpdir(), 'repair-book-language-upgrade-backups-'));
   const manuscriptId = `mns_${randomUUID()}`;
-  const cacheFilePath = cachePath(manuscriptId);
+  const cacheFilePath = cachePath(manuscriptId, join(tmp, '.analysis-cache'));
   try {
     const booksRoot = join(tmp, 'books');
     // A real book that WOULD backfill, to prove the walk still finds it.

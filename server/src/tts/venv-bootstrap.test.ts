@@ -10,6 +10,11 @@ import { join } from 'node:path';
 import { setAfterRuntimeInstalled, VenvBootstrap } from './venv-bootstrap.js';
 import { createSidecarSupervisor, type SidecarSupervisor } from './sidecar-supervisor.js';
 import type { SpawnSidecarOpts } from './spawn-sidecar.js';
+// The refusals the setup script writes, so a reworded opening turns these tests red.
+// @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
+import { macRefusal } from '../../tts-sidecar/scripts/mac-support.mjs';
+// @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
+import { assertNvidiaDriver } from '../../tts-sidecar/scripts/nvidia-driver.mjs';
 
 function makeFakeChild(exitCode: number, opts: { stdout?: string; stderr?: string } = {}) {
   const child = new EventEmitter() as EventEmitter & {
@@ -32,6 +37,15 @@ async function until(pred: () => boolean): Promise<void> {
   await vi.waitFor(() => {
     if (!pred()) throw new Error('condition not met yet');
   });
+}
+
+function driverSentence(version: string): string {
+  try {
+    assertNvidiaDriver({ probe: () => version });
+  } catch (refusal) {
+    return (refusal as Error).message;
+  }
+  throw new Error(`driver ${version} was not refused`);
 }
 
 const tmpDirs: string[] = [];
@@ -988,9 +1002,7 @@ describe('VenvBootstrap update', () => {
 /* #6319 — an old NVIDIA driver: rebuild asks `--check` before anything stops, and
    every job shows the sentence alone. */
 describe('VenvBootstrap and the NVIDIA driver check', () => {
-  const SENTENCE =
-    'Your NVIDIA driver is version 572.16. This release needs version 580 or newer. ' +
-    'Update the driver, then try again. The voice engine was not changed.';
+  const SENTENCE = driverSentence('572.16');
   const REFUSAL = `[bootstrap-venv] ${SENTENCE}\r\n`;
 
   function complete(): { root: string; dir: string } {
@@ -1107,6 +1119,51 @@ describe('VenvBootstrap and the NVIDIA driver check', () => {
     const job = await b.waitFor(b.start({ mode }).id);
     expect(job.status).toBe('error');
     expect(job.error).toBe(SENTENCE);
+  });
+  const mac = (release: string, arch: string, cpu: string): string =>
+    macRefusal({ platform: 'darwin', release, arch, cpu });
+  const MAC_SENTENCES = [
+    ['an old macOS', mac('22.6.0', 'arm64', 'Apple M1')],
+    ['an Intel Mac', mac('23.0.0', 'x64', 'Intel(R) Core(TM) i7')],
+  ] as const;
+
+  it.each(MAC_SENTENCES)(
+    'rebuild on %s: the sentence, and nothing is touched (#6562)',
+    async (_n, sentence) => {
+      vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+      const { root, dir } = complete();
+      const sup = supervisor(null);
+      const calls: string[][] = [];
+      const b = new VenvBootstrap({
+        repoRoot: root,
+        findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+        spawnFn: (_cmd, args) => {
+          calls.push([...args]);
+          return makeFakeChild(1, { stderr: `[bootstrap-venv] ${sentence}\n` }) as never;
+        },
+        getSupervisorFn: () => sup as never,
+      });
+      const job = await b.waitFor(b.start({ mode: 'rebuild' }).id);
+      expect(job.status).toBe('error');
+      expect(job.error).toBe(sentence);
+      expect(calls).toEqual([[expect.stringMatching(/bootstrap-venv\.mjs$/), '--check']]);
+      expect(existsSync(join(dir, '.venv-stamp.json'))).toBe(true);
+      expect(sup.withSidecarHeld).not.toHaveBeenCalled();
+      expect(sup.park).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(MAC_SENTENCES)('install on %s shows the sentence alone (#6562)', async (_n, sentence) => {
+    const b = new VenvBootstrap({
+      repoRoot: '/repo',
+      detectVenvFn: () => 'absent',
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: () => makeFakeChild(1, { stderr: `[bootstrap-venv] ${sentence}\n` }) as never,
+      getSupervisorFn: () => null,
+    });
+    const job = await b.waitFor(b.start({ mode: 'install' }).id);
+    expect(job.status).toBe('error');
+    expect(job.error).toBe(sentence);
   });
 });
 

@@ -103,8 +103,8 @@ export function DevicePanel() {
       )}
       {!devices && hw && !hw.appleSilicon && hw.platform === 'darwin' && (
         <p className="mt-2 text-xs text-ink/60">
-          Intel Macs are not supported: PyTorch has no Intel Mac build of the version the voice
-          engine needs.
+          On a Mac, the voice engine needs Apple Silicon (M1 or newer). It can&apos;t be installed on
+          an Intel Mac.
         </p>
       )}
       {!devices && hw && (hw.platform === 'win32' || hw.platform === 'linux') && (

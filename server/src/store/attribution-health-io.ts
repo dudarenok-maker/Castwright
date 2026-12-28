@@ -100,16 +100,21 @@ export interface MeasurementInputs {
     and cast-id-history.json, plus the excluded-chapter and
     excludeFromSynthesis filters. This is where R-6M1's split is drawn: the
     pure module (attribution-health.ts) never touches fs directly. */
-export async function loadMeasurementInputs(bookDir: string): Promise<MeasurementInputs> {
+export async function loadMeasurementInputs(
+  bookDir: string,
+  /* The library's cache folder, for a caller outside the server whose library
+     is not this process's own (scripts/measure-attribution.mjs). */
+  cacheDir?: string,
+): Promise<MeasurementInputs> {
   const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
   const manuscriptId = state?.manuscriptId ?? null;
 
-  const hasCacheFile = manuscriptId !== null && existsSync(cachePath(manuscriptId));
+  const hasCacheFile = manuscriptId !== null && existsSync(cachePath(manuscriptId, cacheDir));
   let cache: AnalysisCache = { chapters: {} };
   let cacheCorrupt = false;
   if (manuscriptId) {
     try {
-      cache = await loadAnalysisCache(manuscriptId);
+      cache = await loadAnalysisCache(manuscriptId, cacheDir);
     } catch {
       cacheCorrupt = true;
     }
@@ -195,9 +200,9 @@ export interface AttributionStateResult {
     valid. */
 export async function resolveAttributionState(
   bookDir: string,
-  opts?: { collectNarratorSpoken?: boolean },
+  opts?: { collectNarratorSpoken?: boolean; cacheDir?: string },
 ): Promise<AttributionStateResult> {
-  const inputs = await loadMeasurementInputs(bookDir);
+  const inputs = await loadMeasurementInputs(bookDir, opts?.cacheDir);
 
   // Step 2: cache corrupt (loadAnalysisCache threw INSIDE the load, not at
   // measure time).
@@ -251,7 +256,7 @@ export async function resolveAttributionState(
       // only meaningful when a declaration exists to be wrong.
       if (inputs.languageSource === 'declared') {
         const sampleText = Object.values(
-          (await loadAnalysisCache(inputs.manuscriptId!)).chapters ?? {},
+          (await loadAnalysisCache(inputs.manuscriptId!, opts?.cacheDir)).chapters ?? {},
         )
           .flat()
           .map((s) => s.text)

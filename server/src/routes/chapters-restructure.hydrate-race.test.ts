@@ -120,7 +120,7 @@ function stateFor(titles: string[]): Record<string, unknown> {
   };
 }
 
-/* A unique id per case: the analysis cache under server/handoff persists across runs. */
+/* A unique id per case: the analysis cache persists across cases. */
 function seedOld(tag: string): void {
   manuscriptId = `m_hydrate_race_${tag}_${Date.now()}`;
   bookDir = join(paths.BOOKS_ROOT, AUTHOR, SERIES, TITLE);

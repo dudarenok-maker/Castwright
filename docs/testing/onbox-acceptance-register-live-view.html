@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="296" data-publish-id="324887efd812"></div>
+  <div hidden data-published-as="297" data-publish-id="749e6c32e5af"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -1339,10 +1339,11 @@
         <li><strong>The marker after a fresh Install.</strong> When Install finishes, <code>&lt;app&gt;\.castwright-installed</code> and <code>&lt;app&gt;\.castwright-install-started</code> exist, <code>git -C &lt;app&gt; status --short</code> lists neither once a release carrying #6538 is checked out, and the menu shows Start, Update and Reset.</li>
         <li><strong>A failed Reset-Install.</strong> On a release carrying #6538, press Reset. Reset deletes <code>node_modules</code>, so make the hold after its deletes, while Install is still on the conda or resolve-release step: create the folder if it is missing (<code>New-Item -ItemType Directory -Force &#39;&lt;app&gt;\node_modules&#39;</code>), then create <code>&lt;app&gt;\node_modules\hold.txt</code> and hold it open in PowerShell with <code>$h = [IO.File]::Open(&#39;&lt;app&gt;\node_modules\hold.txt&#39;,&#39;OpenOrCreate&#39;,&#39;ReadWrite&#39;,&#39;None&#39;)</code>, so that <code>npm ci</code> fails on every attempt. While it runs and after it stops, <code>.castwright-installed</code> is absent, and the menu afterwards shows Install, not Start. Release the file with <code>$h.Close()</code>, run Install: the marker is back and Start is offered.</li>
         <li><strong>An upgraded pre-change install.</strong> Update an install made before #6538 (neither file present) to a release carrying it: the menu still shows Start, Update and Reset, <code>.castwright-installed</code> now exists and <code>.castwright-install-started</code> does not.</li>
+        <li><strong>Reset stops on a refused computer (#6562).</strong> On a box whose NVIDIA driver is older than 580, or in a scratch install with the minimum driver version raised above the box&#39;s own, press Reset. The terminal shows &quot;Error: Reset stopped, nothing was removed.&quot; with the driver sentence, the script stops, and <code>server\tts-sidecar\.venv</code> and <code>node_modules</code> are still there. Add <code>ACCELERATOR=cpu</code> to the app&#39;s <code>ENVIRONMENT</code> file (Settings, then Edit file) and press Reset again: it goes through and the voice engine runs on the CPU.</li>
         </ul>
         <p><strong>Proven so far:</strong> Not yet run.</p>
         <p><strong>Setup:</strong> A Windows box with Pinokio and Castwright installed; no GPU. The retry lives in <code>update.js</code>, and Pinokio runs the <code>update.js</code> of the release being updated FROM, so the retry bullets need an install already on a release carrying #6460 (update once to get there, then test on the next Update).</p>
-        <p><strong>Criteria:</strong> The bullets above; issues <a href="https://github.com/dudarenok-maker/Castwright/issues/6460">#6460</a> and <a href="https://github.com/dudarenok-maker/Castwright/issues/6538">#6538</a>.</p>
+        <p><strong>Criteria:</strong> The bullets above; issues <a href="https://github.com/dudarenok-maker/Castwright/issues/6460">#6460</a> and <a href="https://github.com/dudarenok-maker/Castwright/issues/6538">#6538</a>, and <a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a> for the Reset check.</p>
       </div>
     </details>
   </section>
@@ -1556,16 +1557,20 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">BLK116</span><span class="iname">CUDA 13 changes nothing on a Mac</span><span class="risk">a Mac</span><span class="chev">›</span></summary>
+      <summary><span class="num">BLK116</span><span class="iname">PyTorch 2.14.1 runs on a Mac</span><span class="risk">a Mac</span><span class="chev">›</span></summary>
       <div class="body">
-        <p>A Mac stays on PyTorch 2.11.0, and nothing has run on macOS. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
-        <p><strong>Owed:</strong></p>
+        <p>A Mac moves to torch 2.14.1 and torchaudio 2.11.1, and nobody has run that pair with Castwright on macOS. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a>)</p>
+        <p><strong>Owed:</strong> On an Apple Silicon Mac with macOS 14 or newer:</p>
         <ul>
-          <li><strong>One start and one line.</strong> The updated app starts the voice engine and Kokoro speaks a line.</li>
+          <li><strong>Install and update.</strong> A fresh install and an in-app update from v1.18.0 both end with torch 2.14.1 and torchaudio 2.11.1 and a clean <code>pip check</code>.</li>
+          <li><strong>Qwen.</strong> Qwen designs a voice and renders a chapter with <code>device=mps</code> in the log.</li>
+          <li><strong>Coqui and Kokoro.</strong> Each renders a chapter.</li>
+          <li><strong>Comparison.</strong> Time and sound are compared with v1.18.0 or an earlier <code>main</code> on the same Mac.</li>
         </ul>
-        <p><strong>Proven so far:</strong> Nothing on macOS.</p>
-        <p><strong>Setup:</strong> Blocked: no Mac available.</p>
-        <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
+        <p>Nothing is owed for <code>TORCH_DISABLE_NATIVE_JIT=1</code> (plan 313, decision 8): in the Windows build of torch 2.14.1 these kernels exist for CUDA and XPU only, so on a Mac the flag should have nothing to switch off.</p>
+        <p><strong>Proven so far:</strong> Unit tests, and pip resolving the pair for macOS 14. The refusals have unit tests only.</p>
+        <p><strong>Setup:</strong> Blocked: no Mac here; ask the tester in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>.</p>
+        <p><strong>Criteria:</strong> Issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a>.</p>
       </div>
     </details>
   </section>
