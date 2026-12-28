@@ -28,9 +28,11 @@ A server PR waits 24 to 39 minutes for `verify.yml`. Three jobs run the whole se
 | `server-tests` | matrix 1-3 |
 | `ffmpeg-floor` | matrix 1-3 |
 
-- Shards use Vitest's `--shard=i/N`, on the fast and the slow config, with `fail-fast: false` as the e2e matrix has.
-- The import-cycle check in `server-tests` runs once: in its own job or on one shard.
-- Vitest assigns files to shards by path, not by duration. If one file dominates a shard, split that file along its `describe` blocks. `analysis.single-matcher.test.ts` (2.7 min on Windows) is the likely one.
+- Shards use Vitest's `--shard=i/N`, with `fail-fast: false` as the e2e matrix has. The two Linux jobs shard the fast and the slow config; Windows runs only the fast config.
+- The import-cycle check runs once, on `server-tests` shard 1.
+- Windows calls `npm --prefix server run test -- --shard=i/4`: the root `npm run test:server` drops `--shard`. This form also keeps the `pretest` ffmpeg check.
+- `scripts/tests/cross-os-ffmpeg-install.test.mjs` also named the old Windows job, so its timeout guards changed too.
+- Vitest assigns files to shards by path, not by duration, so the balance drifts as test files are added. No file split is planned: no file dominates a shard once #6656 is in.
 - A `--changed` run can select fewer files than there are shards. An empty shard must pass; a shard that fails to start must not.
 
 ## Plan
@@ -38,4 +40,6 @@ A server PR waits 24 to 39 minutes for `verify.yml`. Three jobs run the whole se
 1. Prove shard behaviour against the installed Vitest: the shards' union equals the unsharded list with no overlap, for both configs, and `--changed` with zero, one and many files.
 2. Update `scripts/tests/workflow-wiring.test.mjs` first (red), then `verify.yml` (green). Add a guard that each matrix covers exactly 1..N for the N in its `--shard=i/N`, so a dropped shard cannot pass silently.
 3. Correct the comments and docs that name the old jobs.
-4. Push, read the real shard times from CI, and split a file only if it dominates.
+4. Push and read the real shard times from CI.
+
+The 8 to 10 minute target assumes #6656 is merged and runners are not queued. A server PR goes from 17 to 26 parallel jobs, and the observed peak was 40 at once, so PRs that land together can queue.

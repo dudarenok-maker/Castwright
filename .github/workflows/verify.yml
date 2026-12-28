@@ -514,8 +514,8 @@ jobs:
             echo "apt ffmpeg install attempt $attempt failed"
             sleep 10
           done
-          echo "::warning::ffmpeg-floor: apt install of ffmpeg failed (mirror stall?); floor NOT tested on this run"
-          echo "ffmpeg-floor: apt install of ffmpeg failed (mirror stall?); floor NOT tested on this run" >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning::ffmpeg-floor: apt install of ffmpeg failed (mirror stall?) on shard ${{ matrix.shard }}/3; that slice of the floor was NOT tested on this run"
+          echo "ffmpeg-floor: apt install of ffmpeg failed (mirror stall?) on shard ${{ matrix.shard }}/3; that slice of the floor was NOT tested on this run" >> "$GITHUB_STEP_SUMMARY"
           echo "installed=false" >> "$GITHUB_OUTPUT"
 
       # supports: test:server:ffmpeg-floor
