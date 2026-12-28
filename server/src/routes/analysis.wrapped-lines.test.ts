@@ -273,19 +273,19 @@ const LANGUAGES = [
     column: 44,
     quote: '„Ich habe an der Treppe auf dich gewartet, bis es im ganzen Hafen dunkel war und keiner mehr kam.“',
     narration: 'Marta legte das Buch auf den Tisch und suchte mit dem Finger, bis sie den Namen fand.',
-    /* A quotation closes with `“` in German, which hasWrappedLines does not take for an end. */
+    /* A letter and a list: whole paragraphs that end without a full stop. */
     rest: [
       'Die Lampe im Hafenamt hatte seit vier Uhr gebrannt, und niemand war gekommen, um sie zu löschen, bevor die Abendwache nach Hause ging.',
-      '„Komm herein.“',
-      '„Ist das Buch schon da?“',
-      '„Nein.“',
+      'Meine liebe Marta,',
+      'und an den Jungen,',
+      'in alter Liebe,',
       'Draußen war die Flut gekommen, und die Boote schlugen leise gegen die Mauer am alten Kai, wo seit dem Winter niemand mehr gearbeitet hatte.',
-      '„Dann warten wir.“',
-      '„Wie lange denn noch?“',
-      '„Bis es hell wird.“',
+      'zwei Rollen Tau,',
+      'und eine Kanne Öl,',
+      'eine alte Glocke,',
       'Sie zählte die Schiffe, die am Morgen hinausgefahren und noch nicht wieder da waren, und schrieb jeden Namen langsam in die letzte Spalte.',
-      '„Gut.“',
-      '„Gute Nacht.“',
+      'ein Sack Salz,',
+      'drei neue Haken,',
       'Am Ende blieb nur ein Name übrig, und den kannte im ganzen Hafen jeder, auch wenn ihn seit dem Unglück keiner mehr laut gesagt hatte.',
     ],
   },
@@ -348,7 +348,7 @@ describe.each(LANGUAGES)('a chapter in $language (#6303)', ({ language, space, c
   const notes = (body: string) => [...buildStructureEvidence(body, reply, CHARACTERS, language)];
 
   it('with one whole paragraph per line keeps its corrections, though hasWrappedLines is true', () => {
-    expect(hasWrappedLines(intact)).toBe(true);
+    expect(hasWrappedLines(intact, language)).toBe(true);
     expect(structureText(intact, conventionsFor(language)!)).toEqual({ body: intact, wrapped: false });
     expect(speakers(intact)).toEqual(['marlow', 'narrator']);
     expect(notes(intact)).toContainEqual([2, '[structure: narration]']);

@@ -80,6 +80,7 @@
 - **Links on the release notes page are now links you can tap.** They showed as brackets and a long address, which could make the page wider than a phone screen. The What's new banner shows just the link's words. (#6660)
 - **Keeping a voice preview no longer pauses for several seconds when its optional files are missing.** (#6656)
 - **Keeping a voice preview, including in My Voices, no longer loses its saved recording or details, and designing over a voice no longer leaves the old ones behind, when another program, such as OneDrive or a virus scanner, holds a file for a moment.** (#6665)
+- **In German books, more lines are read by the right voice.** This helps when the text has one paragraph per line, or lines broken in mid-sentence. Analyse a book again to get this. (#6682)
 
 # Castwright 1.18.0
 
