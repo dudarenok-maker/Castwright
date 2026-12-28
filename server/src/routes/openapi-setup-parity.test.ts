@@ -103,6 +103,7 @@ function describedSetupPaths(src: string): string[] {
           --(toEqual, runtime)--> openapi.yaml --(codegen)--> api-types.ts */
 const BLOCKER_CAUSES = {
   'python-missing': 1, 'venv-missing': 1, 'venv-broken': 1,
+  'venv-updating': 1, 'venv-update-failed': 1,
   'supervisor-exhausted': 1, 'supervisor-tripped': 1, 'unreachable-transient': 1,
   'unreachable-no-supervisor': 1, 'sidecar-blocked': 1, 'no-engine-installed': 1,
   'weights-missing': 1, 'cannot-confirm-engine': 1, 'package-broken': 1,
@@ -112,8 +113,8 @@ const BLOCKER_CAUSES = {
 } satisfies Record<BlockerCause, 1>;
 
 const BLOCKER_ACTION_KINDS = {
-  'venv-bootstrap': 1, 'qwen-install': 1, 'kokoro-install': 1, 'coqui-install': 1,
-  'sidecar-restart': 1, 'ollama-install': 1, 'ollama-pull': 1, navigate: 1,
+  'venv-bootstrap': 1, 'venv-rebuild': 1, 'venv-update': 1, 'qwen-install': 1, 'kokoro-install': 1, 'coqui-install': 1,
+  'ffmpeg-install': 1, 'sidecar-restart': 1, 'ollama-install': 1, 'ollama-pull': 1, navigate: 1,
 } satisfies Record<BlockerActionKind, 1>;
 
 const RUNTIME_PROCESS_STATES = {

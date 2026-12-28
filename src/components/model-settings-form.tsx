@@ -7,7 +7,7 @@
    own Save (the server merges partial patches). The workspace-dir field
    deliberately stays in Account (a user-library concern, not a model one). */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PrimaryButton, Checkbox } from './primitives';
 import { FieldRow, ReadOnlyRow, GeminiKeyField, analyzerModelLabel } from './account-forms';
 import { catalogEntryFor, runLabelSuffixes } from '../lib/model-label';
@@ -29,8 +29,11 @@ import { api, type BlockerDiagnosis } from '../lib/api';
 import { useSetupDiagnosis } from '../lib/use-setup-diagnosis';
 import { isPrivateHostUrl } from '../lib/sidecar-url';
 import { OllamaInstall } from './ollama-install';
+import { ContainerOllamaHelp } from './container-ollama-help';
+import { useAppInfo } from '../lib/use-app-info';
 import { engineForModelId, type AnalysisEngine } from '../lib/model-id';
 import { ModelPullStatus } from './model-pull-status';
+import { PersonaWriterNote } from './persona-writer-note';
 import { AnalyzerEndpointsSection } from './settings/analyzer-endpoints-section';
 
 /* #3141 step 3 — read-only display for a field whose editing moved to
@@ -95,10 +98,14 @@ const GROUP_ANALYZER_ENDPOINTS: ConfigGroup = {
   risk: 'low',
   collapsedByDefault: false,
 };
+const VOICE_MODELS_HELP =
+  'The voice-engine / ASR models (Kokoro, Qwen, Coqui, Whisper) install from their rows in the inventory above.';
+/* The app cannot install Ollama from inside a container. */
+const CONTAINER_INSTALL_HELP = `Pull analyzer model weights without dropping to a terminal. Ollama runs next to this container and is set up in the .env file. ${VOICE_MODELS_HELP}`;
 const GROUP_MODELS_INSTALL: ConfigGroup = {
   id: 'model-install',
   label: 'Install / update analyzer (Ollama)',
-  help: 'Install the Ollama daemon and pull analyzer model weights without dropping to a terminal. The voice-engine / ASR models (Kokoro, Qwen, Coqui, Whisper) install from their rows in the inventory above.',
+  help: `Install the Ollama daemon and pull analyzer model weights. ${VOICE_MODELS_HELP}`,
   risk: 'low',
   collapsedByDefault: false,
 };
@@ -129,6 +136,14 @@ export const MODEL_SETTINGS_SECTIONS: SectionNavItem[] = [
 export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } = {}) {
   const dispatch = useAppDispatch();
   const account = useAppSelector((s) => s.account);
+  /* Ollama answered, reachable or not, and no model is listed. */
+  const noOllamaModelListed =
+    account.localAnalyzerModelsKnown === true && account.localAnalyzerModels.length === 0;
+  const { info: appInfo } = useAppInfo();
+  const modelsInstallGroup =
+    appInfo?.container === true
+      ? { ...GROUP_MODELS_INSTALL, help: CONTAINER_INSTALL_HELP }
+      : GROUP_MODELS_INSTALL;
 
   /* Dynamic curated ∪ live-Ollama-tag union for the three analyzer-model
      pickers (default + phase 0 + phase 1), so a pulled-but-uncurated tag is
@@ -424,7 +439,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
       <SettingsSection group={GROUP_VOICE_ENGINE} overriddenCount={0}>
         <FieldRow
           label="Auto-start with server"
-          sublabel="When the analysis server starts (start-app.bat or `cd server && npm run dev`), automatically spawn the Python voice engine as a child process. Disable to run `npm run tts:sidecar` yourself, e.g. for debugging or to swap engines per-session. Takes effect on the next server restart."
+          sublabel="When the analysis server starts (start-app.bat or `cd server && npm run dev`), automatically spawn the Python voice engine as a child process. Disable to run `npm run tts:sidecar` yourself, e.g. for debugging or to swap engines per-session. Changing this does not start or stop the engine until the next server restart, but turning it off releases a queue that is waiting for an engine that is not installed."
         >
           <Checkbox
             checked={autoStartSidecar}
@@ -507,7 +522,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
         <FieldRow
           label="Analyzer engine"
           sublabel={
-            'Default — Local routes analysis through the Ollama daemon on this machine, so nothing leaves the box. If it is unreachable, analysis falls back to the target set in Advanced Settings → Analyzer fallback (Gemini by default, only with a Gemini API key; off keeps it strictly local). Gemini API sends every chapter straight to Google using your Gemini API key. Pick Gemini only if you want analysis to run in the cloud.'
+            'Default — Local routes analysis through the Ollama daemon on this machine. If it is unreachable, analysis falls back to the target set in Advanced Settings → Analyzer fallback (Gemini by default, only with a Gemini API key; off keeps analysis strictly local). Gemini API sends every chapter straight to Google using your Gemini API key. Pick Gemini only if you want analysis to run in the cloud.'
           }
         >
           <select
@@ -532,13 +547,19 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
           status={account.apiKeyStatus}
           onSave={(key) => dispatch(saveGeminiApiKey(key))}
         />
+        <PersonaWriterNote
+          writer={account.personaWriter}
+          keySaved={account.apiKeyStatus === 'set'}
+          analysisNotReady={account.personaWriter?.engine === 'local' && noOllamaModelListed}
+          ollamaHasNoModel={account.localAnalyzerReachable === true && noOllamaModelListed}
+        />
       </SettingsSection>
 
       <SettingsSection group={GROUP_ANALYZER_ENDPOINTS} overriddenCount={0}>
         <AnalyzerEndpointsSection />
       </SettingsSection>
 
-      <SettingsSection group={GROUP_MODELS_INSTALL} overriddenCount={0}>
+      <SettingsSection group={modelsInstallGroup} overriddenCount={0}>
         <ModelsCardBody />
       </SettingsSection>
 
@@ -608,6 +629,8 @@ function AnalyzerReadinessBadge({ diagnosis }: { diagnosis: BlockerDiagnosis }) 
 function ModelsCardBody() {
   const dispatch = useAppDispatch();
   const pullableModels = useAppSelector((s) => s.account.pullableModels);
+  const { info } = useAppInfo();
+  const inContainer = info?.container === true;
   /* Dedicated setup-readiness poll (same hook the wizard + status-popover use)
      feeding the admin analyzer badge. A slower 30s cadence than the shell's 10s
      — an admin config screen doesn't need snappy readiness, and this keeps the
@@ -617,17 +640,22 @@ function ModelsCardBody() {
     null,
   );
 
+  const readHealth = useCallback(() => {
+    void api
+      .getOllamaHealth()
+      .then((h) => setHealth(h as unknown as import('./model-pull-status').OllamaHealthEnvelope))
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     void dispatch(fetchAnalyzerModels());
-    let cancelled = false;
-    void (async () => {
-      const h = await api.getOllamaHealth();
-      if (!cancelled) setHealth(h as unknown as import('./model-pull-status').OllamaHealthEnvelope);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [dispatch]);
+    readHealth();
+  }, [dispatch, readHealth]);
+
+  const handleOllamaChecked = () => {
+    readHealth();
+    void dispatch(fetchAnalyzerModels());
+  };
 
   return (
     <div data-testid="account-models-card" className="space-y-6">
@@ -637,7 +665,14 @@ function ModelsCardBody() {
         <p className="mt-1 mb-3 text-xs text-ink/60">
           Required when "Analyzer engine" above is set to Local.
         </p>
-        <OllamaInstall />
+        {/* Nothing until /api/info answers: a container must never see the
+            Install button, not even for a moment. */}
+        {info &&
+          (inContainer ? (
+            <ContainerOllamaHelp />
+          ) : (
+            <OllamaInstall onChecked={handleOllamaChecked} />
+          ))}
       </div>
 
       <div>
@@ -650,6 +685,8 @@ function ModelsCardBody() {
           health={health}
           pullableModels={pullableModels}
           onPulled={() => dispatch(fetchAnalyzerModels())}
+          onRefresh={() => void dispatch(fetchAnalyzerModels())}
+          inContainer={inContainer}
         />
       </div>
     </div>

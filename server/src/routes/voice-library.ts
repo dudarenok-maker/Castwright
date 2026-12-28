@@ -46,6 +46,7 @@ import { scanLibraryVoiceUsage, clearLibraryVoiceReferences } from '../workspace
 import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 import { castJsonPath, qwenVoiceSidecarPath, qwenVoiceWavPath } from '../workspace/paths.js';
 import { markBaseRedesigned, qwenVoicePtPath } from './qwen-voice.js';
+import { withOwnVoice } from '../workspace/borrowed-voice-link.js';
 import { stampKeyVoiceId } from '../workspace/variant-base-rev.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import {
@@ -87,6 +88,7 @@ import { NoCapacityError } from '../tts/tts-errors.js';
 import { purgeCloneArtifacts, toClientPurgePaths } from '../workspace/purge-clone-artifacts.js';
 import { masterOwnerUuid, withOriginalMaster } from '../workspace/clone-master.js';
 import { awaitAutolinkBootPass } from '../workspace/clone-copy-autolink.js';
+import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import { httpStatusForSidecarError } from './sidecar-error-status.js';
 import { safeSegment, sanitizeIdSegment, assertContained } from '../util/safe-path.js';
 
@@ -2067,6 +2069,8 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           },
         };
 
+        /* #6283 — this row now has a voice of its own. */
+        nextCharacters[charIndex] = withOwnVoice(nextCharacters[charIndex]);
         await writeJsonAtomic(castJsonPath(located.bookDir), { ...cast, characters: nextCharacters });
 
         /* GATE 1 [F1] — report WHICH engine slots were actually persisted. The
@@ -2085,7 +2089,9 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
            voice only `languageWarning` can be set; for a cloned voice either
            or both, with the advisory taking priority. */
         const warning = clonedAdvisory ?? languageWarning;
-        return res.status(200).json({ updated: 1, written, ...(warning ? { warning } : {}) });
+        /* #6259 — a voice of the row's own cuts off what a link lent it, its engine included. */
+        const castVoices = await castVoicesAfterWrite(located.bookDir);
+        return res.status(200).json({ updated: 1, written, ...(warning ? { warning } : {}), castVoices });
       });
       });
       if (assignOutcome === BOOK_GONE) return res.status(404).json({ error: `No book "${bookId}".` });
@@ -2194,6 +2200,8 @@ voiceLibraryRouter.delete('/:voiceUuid/assign', async (req: Request, res: Respon
       if (cleared.length > 0) {
         const nextCharacters = [...characters];
         nextCharacters[charIndex] = { ...character, overrideTtsVoices: nextSlots };
+        /* #6283 — the voice was taken off this row alone. */
+        nextCharacters[charIndex] = withOwnVoice(nextCharacters[charIndex]);
         await writeJsonAtomic(castJsonPath(located.bookDir), {
           ...cast,
           characters: nextCharacters,

@@ -38,7 +38,7 @@ describe('resolveReusedVoiceFields', () => {
       reused,
       loaderFrom({ 'the Hollow Tide': [designed('garrow', 'qwen-garrow')] }),
     );
-    expect(r).toEqual({ ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-garrow' } } });
+    expect(r).toEqual({ ttsEngine: 'qwen', linkId: 'garrow', overrideTtsVoices: { qwen: { name: 'qwen-garrow' } } });
   });
 
   it('fs-25 — carries the source book\'s emotion variants onto the reused character', async () => {
@@ -294,6 +294,76 @@ describe('hydrateCharacterVoice', () => {
     const source: ReuseHydratable = { ...designed('x', 'qwen-x'), voiceStyle: 'source persona' };
     const out = await hydrateCharacterVoice(reused, loaderFrom({ src: [source] }));
     expect(out.voiceStyle).toBe('hand-edited persona');
+  });
+
+  /* #6243 -- the render reads `qwen-<voiceUuid>`: the slot without its uuid names no file. */
+  const linked = { id: 'maerin', voiceId: 'maerin', matchedFrom: { bookId: 'A', characterId: 'maerin' } };
+  const sourceWith = (extra: Partial<ReuseHydratable>) =>
+    loaderFrom({ A: [{ ...designed('maerin', 'qwen-u_new'), voiceUuid: 'u_new', ...extra }] });
+
+  it('carries the voiceUuid with the slot it belongs to (#6243)', async () => {
+    const out = await hydrateCharacterVoice(linked, sourceWith({}));
+    expect(out.overrideTtsVoices?.qwen?.name).toBe('qwen-u_new');
+    expect(out.voiceUuid).toBe('u_new');
+  });
+
+  /* #6304 — a row with no slot takes the source's slot, so a uuid still on it is a leftover. */
+  it('takes the source voiceUuid over a leftover one of the row (#6304)', async () => {
+    const out = await hydrateCharacterVoice({ ...linked, voiceUuid: 'u_own' }, sourceWith({}));
+    expect(out.voiceUuid).toBe('u_new');
+  });
+
+  it('keeps the row voiceUuid with a library slot (#6304)', async () => {
+    const out = await hydrateCharacterVoice(
+      { ...linked, voiceUuid: 'u_own' },
+      sourceWith({ overrideTtsVoices: { qwen: { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' } } }),
+    );
+    expect(out.voiceUuid).toBe('u_own');
+  });
+
+  it('keeps a uuid that names a voice of the row, and still takes the source slot (#6304)', async () => {
+    const out = await hydrateCharacterVoice({ ...linked, voiceUuid: 'u_own' }, sourceWith({}), true);
+    expect(out.voiceUuid).toBe('u_own');
+    expect(out.overrideTtsVoices?.qwen?.name).toBe('qwen-u_new');
+  });
+
+  it('keeps the uuid of a row with a slot of its own (#6304)', async () => {
+    const own = { ...linked, voiceUuid: 'u_own', overrideTtsVoices: { qwen: { name: 'qwen-u_own' } } };
+    expect(await hydrateCharacterVoice(own, sourceWith({}))).toBe(own);
+  });
+
+  it('drops the leftover uuid when the source has none and both share the voice id (#6304)', async () => {
+    const out = await hydrateCharacterVoice(
+      { ...linked, voiceUuid: 'u_own' },
+      sourceWith({ voiceUuid: undefined, voiceId: 'maerin' }),
+    );
+    expect(out).not.toHaveProperty('voiceUuid');
+  });
+
+  it('leaves the uuid when the source has none and is on another voice id: no file is shared either way (#6304)', async () => {
+    const out = await hydrateCharacterVoice(
+      { ...linked, voiceUuid: 'u_own' },
+      sourceWith({ voiceUuid: undefined, voiceId: 'v_other' }),
+    );
+    expect(out.voiceUuid).toBe('u_own');
+  });
+
+  it('carries no uuid with a library slot, which is named by its libraryUuid (#6243)', async () => {
+    const out = await hydrateCharacterVoice(
+      linked,
+      sourceWith({ overrideTtsVoices: { qwen: { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' } } }),
+    );
+    expect(out.overrideTtsVoices?.qwen?.libraryUuid).toBe('lib');
+    expect(out).not.toHaveProperty('voiceUuid');
+  });
+
+  it('carries nothing from a clone, and nothing to a declined row or one with a voice (#6243)', async () => {
+    const cloned = sourceWith({ overrideTtsVoices: { qwen: { name: 'qwen-c', provenance: 'cloned' } } });
+    expect(await hydrateCharacterVoice(linked, cloned)).toBe(linked);
+    const declined = { id: 'maerin', voiceId: 'maerin', declinedVoiceFrom: ['A'] };
+    expect(await hydrateCharacterVoice(declined, sourceWith({}))).toBe(declined);
+    const own = { ...linked, overrideTtsVoices: { qwen: { name: 'qwen-maerin' } } };
+    expect(await hydrateCharacterVoice(own, sourceWith({}))).toBe(own);
   });
 
   it('[ADV-C3][EX-10] never reroutes a coqui-cloned character onto qwen or merges the source\'s foreign qwen slot', async () => {

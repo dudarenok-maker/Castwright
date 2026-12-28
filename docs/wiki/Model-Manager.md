@@ -107,18 +107,26 @@ opt in.
 | Voice engine URL | Base URL of the TTS sidecar. Leave blank to use the voice engine bundled with the app | (blank; the field shows the automatic address) | string, private/loopback host only |
 | Analyzer engine | Routes analysis through Gemini direct vs. local Ollama for THIS account | `local` | local / gemini |
 | Ollama URL | Base URL of the local Ollama daemon | `http://localhost:11434` | string |
-| Gemini API key | API key for Gemini analyzer/persona calls | (unset) | string |
+| Gemini API key | API key for Gemini analyzer calls and voice descriptions; optional for voice design | (unset) | string |
 
 The Gemini API key field carries a **"Get a Gemini API key"** link to a
 one-minute [step-by-step walkthrough](Getting-a-Gemini-API-Key), so you don't
 have to hunt for where Google issues one.
 
+A note under the field says who writes the short description behind each
+designed voice. With a key saved, Gemini writes it by default, and the
+character's name, profile and up to six of their lines are sent to Google, even
+if your books are analysed by a local model. Without a key, your default
+analysis model writes it. To pick a different writer, set **Persona generation
+engine** in [Advanced Settings](Advanced-Settings).
+
 > **Your analyzer engine choice is here in the Model Manager.** It's saved
 > to your account and defaults to `local` (Ollama daemon) — or `gemini` to
 > run analysis directly through the free Gemini API. When the engine is
 > `gemini`, a Gemini API key is required; when it's `local`, the analyzer
-> falls back to Gemini if the local daemon becomes unreachable, a Gemini API key
-> is set, and Cloud fallback is on. This is the only control that decides your
+> falls back to Gemini if the local daemon becomes unreachable and a Gemini API
+> key is set, unless **Analyzer fallback** in Advanced settings is set to
+> something else. This is the only control that decides your
 > engine — any stray `ANALYZER` setting in `server/.env` is ignored.
 
 ## Install / update analyzer (Ollama)
@@ -129,8 +137,10 @@ have to hunt for where Google issues one.
   <img alt="Install / update analyzer" src="images/model-manager/07-install-ollama.png">
 </picture>
 
-Install the Ollama daemon and pull analyzer model weights without dropping
-to a terminal — pull-tag UI plus a live health probe. The voice-engine / ASR
+Install the Ollama daemon and pull analyzer model weights — pull-tag UI plus
+a live health probe. On Windows and macOS, click **Install Ollama**. On Linux
+the app doesn't install it: copy the command that the card shows, run it in a
+terminal on the computer that runs Castwright, then press **Check again**. The voice-engine / ASR
 models (Kokoro, Qwen, Coqui, Whisper) install from their own rows in
 **Installed models** above, not here.
 

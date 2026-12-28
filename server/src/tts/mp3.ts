@@ -114,10 +114,13 @@ export function hasLibFdkAac(): boolean {
   }
 }
 
-/** Test-only: drop the cached libfdk_aac probe result. */
-export function _resetFfmpegCodecCache(): void {
+/** Drop the cached libfdk_aac probe result: ffmpeg was just installed (#433). */
+export function clearFfmpegCodecCache(): void {
   cachedHasLibFdkAac = null;
 }
+
+/** The same, under the name the tests use. */
+export const _resetFfmpegCodecCache = clearFfmpegCodecCache;
 
 interface FfmpegBuildOpts {
   sampleRate: number;

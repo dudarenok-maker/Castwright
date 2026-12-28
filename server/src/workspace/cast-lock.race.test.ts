@@ -34,6 +34,7 @@ vi.mock('../tts/persona-gpu-plan.js', () => ({
 }));
 vi.mock('../analyzer/voice-style.js', () => ({
   generateVoiceStylePersona: mockGenerateVoiceStylePersona,
+  resolvePersonaSelection: () => ({ engine: 'gemini', model: 'test-model' }),
 }));
 
 interface Cast {

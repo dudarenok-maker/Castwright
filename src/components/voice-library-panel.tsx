@@ -9,6 +9,8 @@ import { useAppDispatch, useAppSelector, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
 import { assignVoice, type VoiceLibraryEntry } from '../store/voice-library-slice';
 import { castActions } from '../store/cast-slice';
+import { takeCastVoices } from '../store/take-cast-voices';
+import { withoutBorrowedVoice } from '../lib/saved-voices';
 import { pausedControlProps } from './cast-edits-paused-banner';
 
 type Tab = 'all' | 'current' | 'library';
@@ -122,6 +124,8 @@ export function VoiceLibraryPanel({
      rejection (revoked / not-ready / wrong-engine 409) had nowhere to
      surface. Same local-error idiom, one component over. */
   const [myVoicesAssignError, setMyVoicesAssignError] = useState<string | null>(null);
+  /* #6434 — the `warning` on a SUCCESSFUL assign; amber, never the error slot. */
+  const [myVoicesAssignNotice, setMyVoicesAssignNotice] = useState<string | null>(null);
   /* Whether any voice belongs to the open book's series (a sibling book — the
      `source === 'library'` half — that shares its author + series). The server
      tags these `inCurrentSeries`. A standalone (or a one-book series) has none,
@@ -269,21 +273,26 @@ export function VoiceLibraryPanel({
                      `ttsEngine` (falling back to 'default' = "use the session
                      model key"), mirroring the drawer's `assignMyVoice` derivation
                      one-for-one. `qwenTier` carries the character's own
-                     persisted 1.7B pin, if any. */
+                     persisted 1.7B pin, if any.
+                     #6259 — not an engine that a linked book lends the row: a
+                     voice of its own ends that. */
                   const targetChar = characters.find((c) => c.id === characterId);
-                  const engineChoice = targetChar?.ttsEngine ?? 'default';
+                  const engineChoice =
+                    (targetChar && withoutBorrowedVoice(targetChar).ttsEngine) ?? 'default';
                   const qwenTier =
                     targetChar?.ttsModelKey === 'qwen3-tts-1.7b' ? 'qwen3-tts-1.7b' : null;
                   const modelKey = ttsModelKey
                     ? modelKeyForEngineChoice(engineChoice, ttsModelKey, qwenTier)
                     : undefined;
                   setMyVoicesAssignError(null);
+                  setMyVoicesAssignNotice(null);
                   setAssigningLibraryUuid(null);
+                  const before = store.getState().cast.characters;
                   void dispatch(
                     assignVoice({ voiceUuid: entry.voiceUuid, bookId, characterId, modelKey }),
                   )
                     .unwrap()
-                    .then(({ written, warning }) => {
+                    .then(({ written, warning, castVoices }) => {
                       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
                       /* Gate 2 C-2 — mirror the profile drawer's `assignMyVoice`
                          reconcile-from-the-response discipline: a 200 only
@@ -296,17 +305,22 @@ export function VoiceLibraryPanel({
                          reconciliation — the user believed the coqui assign
                          landed when the character was still on a stock
                          catalogue voice. */
-                      for (const engine of written) {
-                        dispatch(
-                          castActions.setOverrideVoiceName({
-                            characterId,
-                            engine,
-                            name: `${engine === 'coqui' ? 'xtts' : 'qwen'}-${entry.voiceUuid}`,
-                            libraryUuid: entry.voiceUuid,
-                            provenance: entry.provenance,
-                          }),
-                        );
-                      }
+                      const mirror = () => {
+                        for (const engine of written) {
+                          dispatch(
+                            castActions.setOverrideVoiceName({
+                              characterId,
+                              engine,
+                              name: `${engine === 'coqui' ? 'xtts' : 'qwen'}-${entry.voiceUuid}`,
+                              libraryUuid: entry.voiceUuid,
+                              provenance: entry.provenance,
+                            }),
+                          );
+                        }
+                      };
+                      /* #6283 — this row now has a voice of its own. */
+                      dispatch(castActions.markOwnVoice({ characterId }));
+                      dispatch(takeCastVoices(before, castVoices, mirror));
                       /* Only reachable for coqui in practice — qwen is
                          unconditional, and coqui is the only OTHER
                          clone-capable engine `written` ever names. */
@@ -319,16 +333,15 @@ export function VoiceLibraryPanel({
                           `“${entry.name}” can’t be used on Coqui XTTS v2 — it has no recording to derive from. ` +
                             `It’s assigned on Qwen only, so this character still uses a catalogue voice on Coqui.`,
                         );
-                      } else if (warning) {
+                      }
+                      if (warning) {
                         /* The assign succeeded; the server's `warning` is a
                            non-fatal advisory carried by the assign response
                            (e.g., #1953 designed-voice language mismatch, #1998
                            cloned-voice language mismatch, or #1933 cloned-voice
                            engine-readiness advisory, where #1933 takes priority
-                           over #1998 when both apply). Reuse the same inline slot
-                           the coqui-decline notice above uses, mirroring
-                           profile-drawer.tsx. */
-                        setMyVoicesAssignError(warning);
+                           over #1998 when both apply). */
+                        setMyVoicesAssignNotice(warning);
                       }
                     })
                     .catch((e) => {
@@ -345,6 +358,14 @@ export function VoiceLibraryPanel({
                 className="text-[11px] text-red-600/90 font-medium px-1"
               >
                 ⚠ {myVoicesAssignError}
+              </p>
+            )}
+            {myVoicesAssignNotice && (
+              <p
+                data-testid="voice-library-my-voices-notice"
+                className="rounded-2xl border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-[11px] text-amber-900 font-medium"
+              >
+                ⚠ {myVoicesAssignNotice}
               </p>
             )}
           </div>

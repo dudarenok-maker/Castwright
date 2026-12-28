@@ -16,19 +16,370 @@ owner: null
 
 Stage 2 asks the model for one JSON entry per sentence **including the sentence's full text**, so annotating a book means regenerating it. On the one measured call (issue #2366, local `qwen36-cw-iq4-32k`, *Ночной дозор*) the model wrote 13,720 output tokens against 7,910 input, and generation was 99.1% of the call.
 
-This plan adds a second output shape, on by default, for languages in `UNIT_LANGUAGES` (starting `['en']`), used only while the structure engine is on, and only for chapters without line breaks inside their paragraphs (see "Wrapped text"). The server splits each stage-2 call's body into numbered **units** (the dialogue-structure parser's speech/tag/narration spans, then sentences inside each span), shows them to the model as numbered lines, and the model answers one positional tuple per unit, in unit order: `[n, w, who]` (`n` is the line's number; `w` echoes the unit's first word, to catch a shifted reply), plus an optional third element of extras (emotion, confidence, and a `split` for a unit that holds two speakers). The server rebuilds `SentenceOutput[]` from its own body slices, so nothing downstream changes. A reply that fails any check is discarded whole and that one call is repeated in today's full-text shape. Every other language, every wrapped chapter, and every call while the knob is `full`, is today's full-text call, byte-identical.
+This plan adds a second output shape, on by default, for the languages `UNIT_LANGUAGES` lists for the analyzer engine in use when the chapter starts (`en` for `local` and `openai`, none for `gemini` since 2026-12-25), used only while the structure engine is on, and only for chapters without line breaks inside their paragraphs or, since #6301, chapters of any book format whose broken lines can be joined (see "Wrapped text"). The server splits each stage-2 call's body into numbered **units** (the dialogue-structure parser's speech/tag/narration spans, then sentences inside each span), shows them to the model as numbered lines, and the model answers one positional tuple per unit, in unit order: `[n, w, who]` (`n` is the line's number; `w` echoes the unit's first word, to catch a shifted reply), plus an optional third element of extras (emotion, confidence, and a `split` for a unit that holds two speakers). The server rebuilds `SentenceOutput[]` from its own body slices, so nothing downstream changes. A reply that fails any check is discarded whole and that one call is repeated in today's full-text shape. Every other language, every wrapped chapter that is not joined, and every call while the knob is `full`, is today's full-text call, byte-identical.
 
-The default is `compact` (English only, through `UNIT_LANGUAGES`); `full` is the opt-out.
+The default is `compact` (English only, and not on Gemini, through `UNIT_LANGUAGES`); `full` is the opt-out.
 
 ## Decision 2026-12-24: on by default
 
-The owner decided on 2026-12-24 to change the default from `full` to `compact` now, ahead of the on-box re-run, instead of in a later PR once the rows pass. It applies to every engine, Gemini included: the knob is global. The decision changed neither the gate nor the fallback (the wrapped-text rule was added to the gate after review), and the eval harness still passes `outputShapeOverride: 'full'`.
+The owner decided on 2026-12-24 to change the default from `full` to `compact` now, ahead of the on-box re-run, instead of in a later PR once the rows pass. It applied to every engine, Gemini included, because the knob is global (Gemini was taken out on 2026-12-25; see the next section). The decision changed neither the gate nor the fallback (the wrapped-text rule was added to the gate after review), and the eval harness still passes `outputShapeOverride: 'full'`.
 
 What is known at this point:
 
 - The previous shape, without the unit number, failed its first on-box run.
-- The numbered shape has only been measured by an offline replay harness on the local model. It has never been sent to Gemini.
-- B112 (local) and E125 (Gemini) are still owed. They now check a live default instead of gating a flip.
+- The numbered shape had then only been measured by an offline replay harness on the local model, and never sent to Gemini.
+- B112 (local) and E125 (Gemini) are still owed. B112 now checks a live default instead of gating a flip; since 2026-12-25 E125 does not (see the next section).
+
+## Decision 2026-12-25: Gemini keeps full text
+
+The owner decided on 2026-12-25 that the units shape is not used on the Gemini analyzer engine, until the full format test (#6180) says otherwise. In the #6180 pilot, Gemini's short replies for both English passages were rejected and redone in full text (9 of 12 passages over six languages had a rejection); one English passage went from 14 s to 27 s, the other from 92 s to 57 s. `UNIT_LANGUAGES.gemini` is empty, so `compact` and `shadow` both run full text on Gemini. The knob's values and default are unchanged, and `local` and `openai` keep `en`.
+
+The format follows the engine in use when a chapter starts. A local or endpoint run that falls back to Gemini asks for full text from then on, whether phase 0 or phase 1 made the switch; a chapter already running at that moment may finish in the format it started with. A Gemini run has no fallback.
+
+## Revision 2026-12-26: cast order, and the text before the numbered lines (#6294)
+
+Where this section and an older one disagree, this section wins.
+
+**Why.** The short format gave whole parts to the wrong character in some passages. Two differences between what the two formats give the model were tested on 120 English passages (share of speech words attributed to the right speaker):
+
+| Variant | Right |
+|---|---|
+| long format | 89.81% |
+| units, as built on 2026-12-24 | 86.20% |
+| units, cast in its original order | 86.66% |
+| units, original order, the text as prose before the numbered lines | 90.97% |
+
+The last variant is +1.16 points over the long format (95% interval +0.21 to +2.31). It writes 14 output tokens for every 71 the long format writes (20%), takes about 23% of its time, and reads 23% more input tokens. The order change alone did not help, and prose with the mention order was never tested, so exactly the tested combination is built.
+
+**Caveats.** 20 of the 120 passages were used to pick the candidates. On the other 100 the figures are: long 90.18, units as built on 2026-12-24 90.89, this variant 91.18, so most of the gain over the earlier units shape comes from the 20. The passages are cut mid-scene, so a real chapter's figures may differ.
+
+**What changed.** Both units prompts list the cast in its own order, as the long format does (the most-named-first order and `orderRosterByMentions` are gone). Both give the call's own text as the book prints it, inside `<text>` tags, and then the numbered lines. The wording is the measured one; a change to it needs a new measurement. The skill file and the long-format prompt are unchanged, and there is no knob.
+
+**Sizing.** Chunk budgets are still sized from the body. The units prompt is longer than the long-format one, so a limit can refuse it where the long-format call fits. A tokens-per-minute limit counts input only; our limiter refuses such a request before sending it (after a schema retry, the first request has already been sent and answered). An endpoint can also refuse it itself: an input cap, or a server that checks prompt plus `max_tokens` against the context when a manual Max output tokens value is set. Both now run that call in full text (`fallback reason=over-tpm`, and `over-limit` for a 413, whatever its text, or a 400 that `namesContextOrTokenLimit` recognises). Any other error still fails the call, including a size refusal sent as a 400 the recogniser has no pattern for, or as another status. The fallback target's size guard still measures the numbered lines alone.
+
+## Revision 2026-12-28: a reply that is right but written differently (#6490)
+
+A repeat in the long format cost 112 to 148 seconds a passage in the PDF run of #6301 (a passage answered in one call took 20 to 24), so these replies are now read. Where an older section disagrees, this one wins.
+
+An unknown speaker is handled as before (U2); reading a reply that names a person the cast lacks is a separate issue (#6546).
+
+- **A mark as echo (U5).** An echo with no word is `own` when its unit opens with that mark. If a neighbouring unit opens with it too, it proves nothing and counts neither for nor against, but only in runs of at most 3 (`SILENT_RUN_LENGTH`) and on at most a fifth of the call's units or 3, whichever is more (`SILENT_SHARE`). Beyond either limit these echoes are strays.
+- **The echo in Chinese and Japanese.** The echo is two characters, so a reply with one of the two right and in place counts as its unit's own. If a neighbouring unit is just as close it is silent, under the same two limits; an echo that fits a neighbour exactly still counts for the neighbour. A split is looked up by characters. No language list includes zh or ja, so this is reached only by the #6180 measurement.
+- **Broken brackets.** A reply that does not parse or does not validate is read line by line, before the second request (`readUnitsLineByLine`): every number exactly once, every id clean, and the text ending in `]` or `}` so a cut-off reply is never complete. A line with `e` or `c` after `split` is read only when they sit inside the split's own braces and those are complete; otherwise nothing says whose they are, and the reply is not read. All later checks still run.
+- **A split that splits nothing (U3)** is ignored: it starts as its own line or the next line starts, or both speakers are the same. A start longer than that line must be how the text goes on. The line keeps its own `who`.
+- **A split found nowhere (U3)** is dropped, within `echoStrayLimit(N)` per call, and its line is marked for review (confidence 0.5, set after the structure engine). Beyond the limit the reply is rejected `split-not-found`.
+
+A reply accepted by these rules can still be too narrated and get the second opinion of "All dialogue given to the narrator" (#6494). If the first reply is kept, its dropped split's line stays marked; if the second is kept, no mark goes over to it.
+
+Measured on the saved English, German, Spanish and French replies of #6180 (Chinese and Japanese units are not on this branch), this branch against its base:
+
+- Rejections fall from 20 to 8 of 332 (local) and from 61 to 10 of 291 (Gemini). No reply accepted before is rejected, or differs in any field of any sentence (542 replies).
+- Speakers moved by one line over a stretch are caught, over all accepted replies, in 97.8% of cases at 3 lines (base 98.6%), 99.8% at 5 (base 99.8%) and 100% at 10. On the newly accepted replies alone: 91.5% at 3 lines and 100% at 5 and 10.
+- The 10 versions of saved Spanish and French replies with speakers moved inside a long run of quote-mark echoes are all rejected.
+
+## All dialogue given to the narrator (#6494)
+
+Now and then a reply gives every spoken line of a passage to `narrator`, in either format. The #2325 guard cannot see it where dialogue is quoted, because it needs a dash marker. A second measure now sits beside it (`server/src/analyzer/stage2-quoted-speech.ts`). It is not part of the coverage verdict: it buys one second opinion. The dash guard, its numbers and its tests are unchanged.
+
+**The measure.** The source text is read by the dialogue-structure parser. A speech span counts when its paragraph has a tag or has no narration, or when the text inside the marks ends like a sentence (a comma is not enough: American typography puts one inside a quoted title). A span goes to whoever speaks most of its letters in the reply; `narrator` and `char-narrator` are the narrator. **Breach: at least 8 such spans, and more than 90% of them on the narrator.** It is off for a language with no conventions table and for a cast of only the narrator.
+
+**What happens on a breach** (`runStage2ChapterChunked`, per section, and only for a reply the coverage check accepted):
+
+- The section is asked for once more, in the full format: one analyzer call, with no coverage retries and no "re-analysing" line in the job log. The transport may repeat its request once (schema retry, `runner/stage-runner.ts`), and the local Ollama transport sets no time limit, so a call that hangs there holds the chapter until the run is stopped.
+- The second reply is kept only if all of these hold, else the first is:
+  - it passes the coverage check;
+  - it gives more of the clear spoken lines to people in the cast than the first;
+  - it places at least as many of those lines;
+  - its coverage ratio (words given against words in the source) is no further from 1 than the first's, so a reply that gives less of the text or gives lines twice does not win by it.
+- In a kept second reply, each sentence whose speaker the run would later move to the narrator is put there at once (`remapCjkHonorificIds`, then `reconcileSentenceCharacterIds`, against the cast the prompt listed), so it adds nothing to the drift count. An id that only `cast.json` holds, or an `unknown-male` / `unknown-female` bucket not in that cast, is moved too.
+- In a chapter of several sections, later sections are called as if there had been no second reply. If the stitched chapter fails its check with a second reply in it (a reply that repeats the context before it, say), the first replies are put back.
+- A call that fails costs only its time, and a user abort still aborts. One log line says which reply was kept, why, and how many sentences were moved (`[analysis:narrated-dialogue]`). A shadow record holds `narratedDialogue` for the units reply.
+- A reply that fails any other check goes the existing way, re-split included.
+
+**Which text it reads.** The text the joiner ("Revision 2026-12-26", below) gives, so that speech running over a line end is counted:
+
+- short format, lines joined (English wrapped chapter): the joined body;
+- the long format after that (second opinion, fallback, knob change): the same joined body, which is also what the model was sent;
+- long format from the start: the model is sent the stored body, and the check joins a copy of it (English only);
+- not joinable (another language, or the joiner refuses): the stored lines, where a quotation that runs over a line end is not counted.
+
+**Why the full format and not a second short call.** On the passage that fails most (R-13-2) a second short call succeeded about 1 time in 3 and costs about 22 s; all three saved full-format replies of it were good, at about 110 s.
+
+**Calibration** (1283 saved replies of #6180 and #6301 as the model gave them, before the structure engine; local and Gemini, both formats, six languages: en, de, es, fr, ja, zh; Russian has no data). Replies by share of clear spoken spans on the narrator:
+
+| Replies with | 60% or less | 60-70% | 70-80% | 80-90% | over 90% |
+|---|---|---|---|---|---|
+| 8 or more clear spans (1053) | 1026 | 6 | 3 | 0 | 18 |
+
+230 replies had fewer than 8 and are never judged. Replies saved only after the structure engine are left out: the engine moves the tagged lines off the narrator, so their figures are lower than what the live check reads (R-13-2 reads 32/32 as given and 81% after the engine). The 18 over 90%:
+
+| Passage | Replies | Narrated / spans | Judged |
+|---|---|---|---|
+| R-13-2 (en, short) | 6 | 32/32 | failed: the full format gives speakers |
+| ja-32941-03, -06, -34013-06, -34158-03 | 5 | 12/12 to 29/29 | failed: other replies give speakers |
+| zh-23910-02 (Gemini, full) | 2 | 44/45, 45/45 | failed: local gives 2/45 |
+| fr-2419-05 (local) | 2 | 18/18 | failed: Gemini gives 0/18 |
+| zh-25187-05 (local) | 2 | 14/14 | unsure: Gemini names a speaker for 3 of 14 in one format |
+| R-17-11 (en, short) | 1 | 17/17 | rightly narrated: tagged dialogue whose speakers are not in the cast it was given |
+
+**When it asks and need not.**
+
+- A scene between people who are not in the cast (R-17-11). The second reply is kept only for the lines it gives to someone in the cast.
+- Quoted titles or headlines standing one per line, titles with a full stop inside the marks, and lists opened with dashes. The saved replies are nearly all from novels, so how often this happens is not known.
+
+Each costs one full-format call per section (about 2 minutes) on each analysis.
+
+**What is compared.** Counts, not text: the spoken lines the second reply places and gives to the cast, and the number of words it gives. A reply that left out one paragraph and gave as many words twice elsewhere would pass if it also passed the coverage check.
+
+**Known misses.**
+
+- Failures with fewer than 8 clear spans (seen at 5 and 7), and a chapter whose sections are each under 8.
+- A reply that names a speaker for a tenth of the lines or more.
+- A good second reply that is refused. A short reply gives exactly the source's words, so a full reply after it wins only if it does too. Of 525 saved pairs (short reply and full reply of the same passage and model, both passing the coverage check), 78 full replies, about 1 in 7, would be refused: 34 place fewer spoken lines, 32 give fewer words and 12 give more. 33 of those 44 are within 1% of the source. On one saved Japanese passage (`ja-32941-06`) the refused reply named 9 of 12 lines and also gave three speeches twice, so the passage stays with the narrator.
+
+## Revision 2026-12-26: joining wrapped lines (#6301)
+
+> Status: built. The rule (`server/src/analyzer/wrapped-lines.ts`) is used by the structure engine and script review (#6303, next section), and by the short format, for every book format since 2026-12-27 (#6301, "Which sources are joined"). An independent check on 2026-12-26 refuted several statements in this section; they are corrected below.
+
+### The structure engine on wrapped chapters (#6303, built)
+
+**The bug.** The structure engine took every stored line for a paragraph. A quotation that runs over a line end has no closing mark on its line, so it was read as narration, and the engine gave its speaker to the narrator. That also happened below the alignment floor, and script review told the model `[structure: narration]` for the same lines. It did not depend on the reply format, the analyzer or the model. So **the long format on the stored lines was never a safe fallback.**
+
+**The fix.** `structureText(body, conventions)` decides which text a chapter's structure is read from. The engine, the second pass and script review use its answer and never mix offsets of the two texts. Prompts, chunking, the coverage guard and the stored text still use the stored body.
+
+| Chapter | Structure read from | Finding no quotation |
+|---|---|---|
+| `hasWrappedLines` is false | stored body | means narration, as before |
+| English, joined by the rule | joined text | means narration |
+| Any other, `breaksAreWraps` is true | stored body | proves nothing |
+| Any other, `breaksAreWraps` is false | stored body | means narration, as before |
+
+Where it proves nothing, the model's speaker stays, with reason `wrapped-unproven:<id>`, confidence 0.65 and a flag, and script review gets no narration note. A closed quotation with a named tag still counts. So does a tag that holds no stray quotation mark. A tag that holds one (`was quite dark,” said Marlow.`) may contain the end of a split quotation, so it does not count.
+
+**Measured** through the real engine, with replies that name every speaker correctly. The true paragraphs come from another edition of the same book. Held-back books, chapters of 2,000 characters or more:
+
+| Chapters | Count | Spoken pieces | To the narrator before | After | Narration notes before | After |
+|---|---|---|---|---|---|---|
+| `.txt`, joined | 151 | 23,629 | 64.42% | **0.17%** | 64.42% | 0.17% |
+| `.txt`, refused | 26 | 3,311 | 71.52% | **0.12%** | 71.52% | 0.12% |
+| PDF, joined | 488 | 73,634 | 45.93% | **0.33%** | 45.93% | 0.33% |
+| PDF, refused | 90 | 19,112 | 50.03% | **0.10%** | 48.62% | 0.10% |
+
+The target was at most 1% in each group.
+
+**Per book it is not met everywhere.** Books whose joined chapters stay above 1%, both halves: four PDFs (2.59% of 5,602 spoken pieces, 1.39% of 1,511, 1.27% of 12,012 and 1.15% of 9,045) and one `.txt` (1.18% of 2,369). The PR review, with its own harness, found five PDFs above 1%: 2.6%, 1.6%, 1.4%, 1.3% and 1.2%. The largest cause it traced is step 2 of the rule: a line under 80% of the column always breaks, also inside a quotation.
+
+**Single quotation marks.** The first version followed only double marks from line to line. Speech in `‘…’` then went to the narrator where a full line ended a sentence inside it. In the Coalfall Commission, set in single marks and wrapped at every width from 55 to 85, that was 4.51% (8.43% at the worst width) without blank lines between paragraphs, and 0% with them. Now it is 0% in both layouts, in `‘…’`, `“…”` and `"…"`. The one held-back PDF that prints its dialogue in `‘…’` went from 6.42% to 0.25% (810 pieces); that is the whole change from 0.40% to 0.33% in the table. No other book got worse.
+
+**Speech in straight `'…'`** was not found at all when this was built, in intact books as much as in wrapped ones (178 of 178 Coalfall pieces to the narrator). It is read since #6321: see "Straight single quotation marks" at the end of this plan.
+
+**What it costs.** With a reply that gives all narration to characters, the engine used to put nearly all of it right. In joined chapters it still does (99.9%). In refused ones it does not:
+
+| Refused chapters | Narration put right before | After | Tags put right before | After |
+|---|---|---|---|---|
+| `.txt` (2,927 and 1,569 pieces) | 100% | 0% | 100% | 22.12% |
+| PDF (33,591 and 6,880 pieces) | 94.06% | 0% | 89.62% | 34.19% |
+
+**Intact books.** `hasWrappedLines` is also true for many chapters with whole paragraphs. In other languages the main reason is one paragraph per line: `。`, `」` and the German closing `“` are not among its sentence ends. `breaksAreWraps` keeps those chapters on the old decisions. It asks for at least 8 unended lines with no blank line after them, of which at least 60% reach 80% of the column. The two numbers were set once, before the first run, and not changed after it. Chapters for which both tests are true:
+
+| Books | Hard-wrapped, should be true | Whole paragraphs, should be false (blank lines / one per line) | `hasWrappedLines` alone on whole paragraphs |
+|---|---|---|---|
+| German | 69 of 72 | 0% / 1.4% | 6.9% / 56.9% |
+| Spanish | 232 of 294 (79%) | 0% / 0.3% | 1.4% / 41.5% |
+| French | 378 of 382 | 0% / 0% | 0% / 3.1% |
+| Russian | 3 of 4 | 0 of 4 / 0 of 4 | 0 of 4 / 2 of 4 |
+| Chinese | 100 of 100 | 0% / 0%; as stored 3 of 70 | 0% / 58.0%; as stored 50 of 70 |
+| Japanese | 19 of 23 (83%) | 0% / 0%; as stored 0 of 94 | 0% / 60.9%; as stored 94 of 94 |
+
+Checked once on books not used for that run: 62 of 66 Italian, 40 of 42 Dutch, 33 of 37 Finnish and 71 of 119 Portuguese hard-wrapped chapters are found, and at most 1.5% of the same chapters with whole paragraphs. (These languages have no structure engine; they only test the rule.) Of the owner's Russian books, 94 of 94 PDF chapters are found and 0 of 195 EPUB chapters, where `hasWrappedLines` alone is true for 108.
+
+**Intact English books.** `hasWrappedLines` is true for 450 of 2,483 library EPUB chapters (18%), 22 of 2,370 Standard Ebooks and 592 of 5,699 Gutenberg MOBI chapters. All 22, 480 of the 592 and all 450 keep their old decisions (at least 21 of the 450 are not intact, see "Remaining misses"); two are joined and lose nothing. The other 110 count as wrapped: 96 of them are chapters of Shakespeare, 11 of Coleridge's poems. With a reply that gives every piece to a character, they lose 87,509 of 87,580 corrections to the narrator. That is a worst case and mostly not a loss: 76,385 of these are in plays, where all but about 13,900 (speaker names and stage directions) are lines that a character does speak. The remaining 11,124 are verse and non-fiction, where the correction was right.
+
+**Remaining misses.** A wrapped chapter that `breaksAreWraps` does not find behaves as before #6303:
+
+- Hard-wrapped text: Spanish 21% of the chapters, Japanese 17%, German 4%, French 1%, Russian 1 of 4 (none in the PDFs).
+- Library EPUBs that were made from a line-broken copy: each printed line is a paragraph of its own, with a blank line after it. At least 21 of the 450 chapters above are like this, in 4 books. The rule refuses them (`no-evidence`), and `breaksAreWraps` does not see them, because it leaves out lines with a blank line after them. They lose dialogue to the narrator as before.
+- English PDFs: 49 of 616 refused chapters, in 24 books, mostly because the line width is uneven (39 of the 49). They hold 0.7% of the text of all wrapped PDF chapters and 0.3% of its opening quotation marks. **How much of their dialogue goes to the narrator is not known:** 19 are in books whose EPUB is no reliable truth, and of the others only one could be scored (44 of 107 spoken pieces to the narrator, 41%). Expect the old rate there.
+
+**Unwrapped chapters** decide exactly as before: the old and the new code gave the same engine output and the same notes on every chapter compared for which `hasWrappedLines` is false (9,488 English, about 1,600 in the six other languages).
+
+**Other readers of the stored lines.** `attribution-eval/run-eval.ts` goes through `buildStructureEvidence`, so it is covered. `store/attribution-health.ts` still parses the stored lines, but only counts. `legibility.ts`, the coverage guard's dash check and `scene-breaks.ts` read lines too and change no speaker. `applyNarratorDefault` and first-person detection do not read the body.
+
+Books analysed before the fix need a new analysis.
+
+### Which sources are joined
+
+One rule (owner decision, 2026-12-27: "we don't want to have different pathways for different book formats"): an English chapter with line breaks inside its paragraphs gets the short format on its joined lines when `joinWrappedLines` accepts its text. The file type is not asked. PDF, `.txt` with or without blank lines between paragraphs, `.md`, EPUB and MOBI take the same path, and so does a caller that names no format. A chapter the rule refuses (`no-evidence`, `uneven-width`, `verse`, `still-wrapped`) stays on the long format. `structureText` already joins every format this way (#6303), so the structure engine and the short format now agree.
+
+**What was not met or not measured when this was decided:**
+
+- **PDFs** miss three join limits: L1 99.48, L2 98.54, L3 98.13 against 99.5 (the independent check), and L4 (see "Results").
+- **Plain text without blank lines between paragraphs** missed one limit: re-wrapped books give L3 98.16 to 98.73, mark 99.5.
+- **Wrapped `.md`, EPUB and MOBI** were not measured. Of 1,239 EPUB chapters none is accepted.
+- **The model comparison on PDFs missed its own pass marks** (limits written before the first call, model `qwen38-cw-iq3-80k`). On 118 labelled passages set as PDF pages the right speaker was named for 89.07% with the long format and 89.57% with the short one: +0.50 (95% interval -1.77 to +3.11; mark: low end -1.5 or higher). On 30 passages from real PDFs the same speaker as on the clean text was named for 90.30% and 91.17%: +0.87 (-6.44 to +8.42; mark: low end -3.0 or higher). 7 of those 30 short replies fell back to long (mark: at most 20%), all `unknown-speaker`. No sentence held a line break. Time: 221 to 50 minutes and 55 to 23 minutes. The cast lists of the 30 real-PDF passages were made by a script, stopped at 12 names and held non-names, so the 23% is not a fair figure of the fallback rate.
+
+**The owner turned PDFs on anyway**, because the short format was not less accurate in either set and is 2 to 4 times faster. No full re-run is planned.
+
+**Markdown block marks.** An `.md` body keeps its list marks, its table bars and the headings that are not chapter headings, so the rule reads them from the text, whatever the format. A break is kept before a line that starts a heading or a table row, after a line that is a heading or a whole table row, and before a list item. A list mark counts as one after a finished line, a colon or a dash, or inside a list; in the middle of a sentence it is a spaced dash, or a number the wrap put first. A mark that repeats (`* * *`, `- - -`), or that stands before no word, is no list mark: it is a scene break or an omission. On the 5,289 wrapped chapters of the English books in the stored corpora the block marks change 1 (PDF, a list after a colon); accepted and refused chapters are the same. Scene breaks (`* * *`, `***`, `---`) never joined.
+
+- **Known limits of the `.txt` result.** The pooled limits hold, but not every per-chapter floor: 13 of 213 accepted held-back chapters are below one, nine of them the Project Gutenberg licence at the end of a book. Only Project Gutenberg files were measured.
+- **Known limits of Markdown.** A block quote is joined into one paragraph and keeps its `>` marks inside the text. A paragraph that follows a list with no blank line is read as part of the last item, as Markdown reads it. A chapter with three or more wrapped list items that start lower-case and end without a full stop can be refused. A list item with a hanging indent is joined only when its first line stops mid-sentence before a lower-case word; otherwise the indent cuts it (step 4).
+
+### Pass limits (written before measuring)
+
+Books are split by name inside each source: every other book to develop on, the rest held back. A chapter counts from 2,000 characters. "Accepted" means the joined text is used and the short format runs.
+
+- **L1, paragraph ends kept:** at least 99.5% over all accepted chapters, none below 97% (a chapter with fewer than 34 ends: at most one lost).
+- **L2, wraps joined:** the same figures. A wrap left as a break counts as missed only when it changes the units (text, kind or tag evidence). Where a full-width line ends a sentence and the next line starts one outside a quotation, nothing on the page tells a wrap from a paragraph end, and either answer gives the same units. The raw figure is reported beside it.
+- **L3, units:** at least 99.5% equal to the units built from the true paragraphs; no accepted chapter of 50 units or more below 97%.
+- **L4, coverage:** at least 80% of the prose chapters skipped today are accepted, for Gutenberg `.txt` and for real PDFs separately.
+- **L5, verse, plays, lists, one paragraph per line:** no such chapter loses more than 0.5% of its line ends (fewer than 200 line ends: at most one).
+- **L6:** a chapter `hasWrappedLines` calls false today never uses joined text.
+- **L7, real PDFs against the EPUB of the same book:** in accepted chapters at most 1% of units are cut inside a sentence at a line end, and no chapter of 50 units or more is above 3%.
+
+### The rule
+
+One pure function, `joinWrappedLines(body, conventions)`, returns the chapter with its wrapped lines joined, or a reason not to. It drops no words: only whitespace, and a hyphen that broke a word, can differ from the body.
+
+**Measures.** Parser tags are left out when a line is measured. The **column** is the 95th percentile of line lengths in characters. A line's **reach** is its length, a space and the next line's first word, divided by the column. It is **full** from 0.8: the next word would not have fitted, so the break may be a wrap. A short line had room, so its break was meant. A **sentence end** is `.` `!` `?` `…`, or a dash cut off by a closing quote, behind any closing marks; an abbreviation (`Mr.`) or a single initial is not one.
+
+**Layout.** If at least half of the short lines that end a sentence (next line not lowercase) are followed by a blank line, blank lines separate paragraphs (hard-wrapped text). Otherwise they do not (PDF, where a blank line is only a page end) and count as a plain line end.
+
+**Each line end, first match wins:**
+
+1. page furniture on either side, a line with no letter or digit (`* * *`), or a heading, list item or table row ("Markdown block marks" above): break. Furniture is a line next to a blank line, or first or last in the chapter, that holds only digits or whose text without its digits comes up three times or more in such places;
+2. the line is not full: break;
+3. blank-line layout, with a blank line here: break, unless the sentence is unended and the next line starts lowercase;
+4. the next line is indented by two or more columns more: break, unless this line is a list item that stops mid-sentence and the next starts lowercase (a hanging indent);
+5. unended, and the next line starts lowercase: join;
+6. blank-line layout: join;
+7. the next line opens a double quotation, and this line ends a sentence, is inside an open quotation in double marks, or ends in a colon or dash: break. The next line opens with `‘`, and this line ends in a colon or dash, or ends a sentence inside a quotation that `‘` opened: break;
+8. unended, or the next line starts lowercase: join;
+9. a quotation is still open, in double marks or in `‘…’`: join;
+10. otherwise (a full line ends a sentence, the next starts with a capital) nothing on the page decides: break.
+
+**Open quotations (steps 7 and 9).** They are followed from line to line, one inside another; closing one also closes what was left open inside it. `’` closes only where the parser takes it for a closing mark (`isRealCloser`), so `don’t` and `’em` do not count. `‘` opens only at the start of a line or after a space, a dash, an opening bracket or an opening mark: some books misprint the apostrophe as `it‘s`. Every kept break forgets all open quotations, so a mark that is never closed reaches no further than that.
+
+A kept break becomes one blank line. A join is one space, except after a letter and a hyphen: a soft hyphen goes; if the chapter prints the whole word, the hyphen goes; otherwise it stays before a capital, when both halves are words of the chapter, or when the chapter does not break words at line ends (no more of its line-end hyphens match a whole word it prints than a hyphenated one).
+
+**The rule refuses the chapter when any of these hold:**
+
+- `no-evidence`: fewer than 3 certain wraps (unended, next line lowercase, no blank line between);
+- `uneven-width`: fewer than 95% of the certain wraps are full, so width says nothing;
+- `verse`: at least half of the unended lines with no blank line after them are followed by a capital;
+- `still-wrapped`: `hasWrappedLines` is still true for the joined text, read with single newlines so that both its signs count.
+
+### What each error costs
+
+- **A paragraph end lost** is the bad one. Two speakers' lines can land in one paragraph, and the structure engine may then give the second line to the first speaker. So a doubtful break is kept.
+- **A wrap kept inside a sentence** gives two sentences, two TTS calls and a pause in the wrong place. The `still-wrapped` gate bounds it.
+- **A wrap kept between two sentences** leaves the text of every unit right, but not always its speaker. **Inside a quotation** it cuts the quotation in two: neither part has both its marks, so the structure engine reads narration and the speech goes to the narrator. Step 9 prevents this only on full lines; step 2 breaks at a short line even there. Outside a quotation (step 10), what can change is a tag sentence counted as narration. Both go to the narrator, but the tag may no longer name the speaker of the line before it, and that line can then get another voice.
+
+### Results
+
+Offline, the product's parsers, no model calls. The rule was frozen before the held-back half was scored. The five later changes are listed at the end of this section.
+
+**Sources.** Gutenberg `.txt` (40 books), checked against the MOBI of the same book for 18 of them. The owner's PDFs, checked against the EPUB of the same book (36 English pairs in each half). Standard Ebooks EPUBs (100), re-wrapped in seven ways: fixed or ragged width, with or without blank lines, indented, cut into pages, with hyphenation. The re-wrapped chapters are a sample of one in twelve.
+
+**EPUBs that cannot be the truth.** Some EPUBs were themselves made from a line-broken copy, or have other paragraphs than the PDF. A pair was left out when at least 95% of the full lines that end a sentence were paragraph ends in the EPUB, when over 4% of clearly short ones ran on, or when nothing matched: 19 of 36 on the develop half, 15 of 36 on the held-back half. The independent check put pairs back that had been left out; its figures are below the table. On the held-back half these tests missed one more, found only when its score came out: every chapter of that EPUB has line breaks inside its paragraphs by `hasWrappedLines`. The table leaves it out; the figures with it are below.
+
+**Held-back half**, all chapters of 2,000 characters or more:
+
+| Limit | Gutenberg `.txt` | Real PDFs | Re-wrapped, blank lines | Re-wrapped, no blank lines |
+|---|---|---|---|---|
+| L1 paragraph ends kept, 99.5% | 99.90 | **99.49, fails** | 100 | 99.66 to 99.87 |
+| L2 wraps joined, 99.5% | 99.82 | **98.93, fails** | 99.97 to 99.99 | 99.60 to 99.63 |
+| L2 raw, every wrap | not kept | 95.80 | 99.97 to 99.99 | 97.69 to 97.80 |
+| L3 units, 99.5% | 99.80 | **98.62, fails** | 99.97 to 99.99 | **98.16 to 98.73, fails** |
+| L3 without tag against narration | 99.82 | 99.47 | 99.97 to 99.99 | 99.74 to 99.89 |
+| Chapters accepted | 87.2% of prose, 86.9% of all | **70.2% (755 of 1,075), fails L4** | 93.6% | 92.9 to 95.2% |
+
+- **Per-chapter floors of 97%:** the blank-line re-wraps have no chapter below. Real PDFs fail: of 626 accepted chapters 45 entries are below on L1 or L2 and 79 on L3 (17 without tag against narration). The re-wraps without blank lines fail too (13 to 19 of 126 sampled on L3). Gutenberg `.txt` misses them in a few: of 213 accepted chapters, 13 entries are below. Nine are the Project Gutenberg licence at the end of a book (2 of its 61 units differ). The other four are in three chapters: 4 of 51 paragraph ends lost and 11 of 172 units wrong; 3 of 80 ends lost; 6 of 108 units wrong.
+- **L5 passes:** of 1,239 EPUB chapters (poems and plays included), 8 count as wrapped as stored and 80 with single newlines; none is accepted. The develop half gives 0 accepted of 14 and 88.
+- **L6 passes** by construction: the function is not called.
+- **L7:** 0.18% of units cut inside a sentence, limit 1%. One chapter of 596 is at 3.76%, over its 3% limit, so the per-chapter part **fails**.
+- **PDFs in the independent check**, with excluded pairs put back (15 held-back books scored, the rule as it is today): L1 99.48, L2 98.54, L3 98.13. All three miss 99.5. **Quote these figures**, not the PDF column above.
+- **Two speakers' lines merged:** the first count was 20 in the accepted PDF chapters (67,463 paragraph ends, 198,290 units). The independent check counts 28 caused by a lost paragraph end.
+- **With the unusable EPUBs left in**, PDFs score L1 89.96, L2 98.61, L3 92.00 over all 36 pairs; with only the late-found one left in, L1 86.17, L2 98.66, L3 89.56.
+- **The develop half agrees.** PDFs L1 99.54, L2 98.98, L3 98.57, 778 of 1,124 accepted (69.2%); `.txt` L1 99.83, L2 99.95, L3 99.83, 93.7% of prose accepted. Shakespeare's plays (one `.txt`) keep 534 of 634 chapters on the long format.
+
+"Prose" for L4 means that at least 60% of a chapter's lines reach 85% of the column, a measure the rule does not use. For PDFs no such filter was applied.
+
+**Changed after the held-back half was scored**, so these are not blind results:
+
+1. *Hyphens.* The first version chose wrongly for 200 of 545 checkable line-end hyphens in held-back PDFs and 127 of 342 on the develop half: most were real hyphens, and it dropped them. The rule above was fitted on the develop half (32 of 342 wrong). Held back it is wrong for 1 of 545, and for 216 of 4,707 in re-wrapped text that does break words (192 before). L1 to L3 do not see this. The right answer for all 545 is to keep the hyphen, so that figure says nothing about dropping one. On two PDF books that do break words, the independent check found a stray hyphen left in 45 of 1,185 decidable cases (3.8%).
+2. *Lines with no letter or digit* never join (step 1). This came from reading `scene-breaks.ts`, not from the scores, but it lifts PDFs to L1 99.59, L3 98.68 (99.53 without tag against narration). It lowers the blank-line re-wraps to 99.91 at worst. **The result on record for PDFs is the independent check's, above.**
+3. *Acceptance.* The prototype's file had lost the curly quotation marks from one pattern, so its `verse` test refused too much. The product code has the intended pattern. It accepts 780 of 1,075 held-back PDF chapters (72.6%, not 70.2%) and 803 of 1,124 on the develop half (71.4%); L4 still fails. The chapters this lets in are in the #6303 figures, not in the L1 to L3 figures.
+4. *A single quotation mark* after a colon or dash (step 7), found by the independent check.
+5. *Quotations in `‘…’`* (steps 7 and 9), found by the PR review of #6303. On the held-back PDFs scored for #6303 (651 accepted chapters) it moves L2 from 98.92 to 98.93, the raw figure from 95.77 to 95.79 and L3 from 98.70 to 98.73; L1 stays 99.53 and merged speakers stay 20. `.txt` does not move. Of 3,140 joined chapters in all sources, 4 differ.
+
+### Why PDFs miss, and what would have to change
+
+- **L2 and L3:** nearly all of it is steps 7 and 10. In a PDF without blank lines, a full line that ends a sentence is a wrap about as often as a paragraph end, and the text does not say which. A higher score needs what the page shows and our PDF text drops: the first-line indent, from each line's x position. That is a parser change with a new extractor version, outside this issue.
+- **L4:** of the 320 held-back PDF chapters turned away, about half are in three books that print a header or footer on every page. It lands inside a sentence, the sentence cannot be joined around it, and `still-wrapped` turns the chapter away, as it should. Joining would mean dropping those lines from the text that is read out. The largest other block is one book (71 chapters) whose lines have no steady width (`uneven-width`).
+
+### What stays on the long format
+
+Chapters that are not English; verse, plays and lists; chapters with running headers inside sentences; text without a steady line width; chapters with fewer than three certain wraps; every language and engine not in `UNIT_LANGUAGES`; the knob on `full`; a forked prompt; the structure engine off. All of these get today's prompt, byte for byte. That alone was not a safe outcome: until #6303 the structure engine gave about half of the dialogue in such chapters to the narrator.
+
+### Edge cases
+
+- **The fallback of an accepted chapter.** A rejected short reply is redone in the long format. It then reads the joined text, not the stored lines: all of a chapter's parts must agree, and the coverage guard compares with one body. So that one long prompt differs from today's, in whitespace and hyphens only. The same goes for the long call in `shadow`, so `shadow` compares short with long on the same joined text. It cannot show what joining changes against the long format on the stored lines. The PDF run needs its own comparison: the same chapters analysed once with the stored and once with the joined text.
+- **Part boundaries move.** `splitBodyIntoChunks` cuts at blank lines only. In a PDF those are page ends, so parts are cut inside sentences today. With the joined text they fall between paragraphs.
+- **The knob changes during a chapter.** The joined text stays for the chapter; a later part that resolves to `full` sends a long prompt with it.
+- **Stored sentences** hold a space where the book has a line end. `rehydrateUnitsStage2` already collapses whitespace, so this is new only for the hyphens. The book's stored text, its offsets and the parsers do not change, so there is no new extractor version.
+- **Others read the stored body too**, where a joined sentence is no longer found word for word:
+  - Chapter split (`computeBodySplitIndex`, `workspace/restructure.ts`) looked for the exact text and fell back to counting paragraphs. It now looks without whitespace and hyphens, and takes only a text that occurs once. This also finds a sentence near a paragraph break in a book without broken lines: on 35,124 simulated split points in EPUB chapters the right place goes from 70% to 94% (PR review of #6354), and none got worse.
+  - The check that saved sentences belong to the parsed chapters (`hints-proof.ts`) collapses whitespace, so only a sentence with a dropped hyphen is not found. On 1,497 joined `.txt` chapters 99.99% of its 239,344 evidence sentences are found and no chapter falls near its limit.
+  - Script review joins the lines the same way (`structureText`, #6303). `attribution-health.ts` reads the body line by line, but only counts.
+  - The analysis cache is keyed by chapter, not by text or format, so chapters analysed before keep their sentences until they are analysed again. The manuscript view works on sentence ids and never searches the body.
+- **Repeated paragraphs.** A line that comes up three times next to blank lines counts as page furniture, so a wrapped refrain repeated three times is not joined.
+- **Single quotation marks.** `‘…’` is followed like double marks. What stays doubtful is a possessive at a word's end (`the boys’ boat`): the parser and the rule both take that `’` for a closing mark, so a break after a later sentence of the same quotation may be kept. The reverse also happens: a dropped letter printed as `‘Tis` opens a quotation that nothing closes, and lines join until the next kept break. That can be past the end of its paragraph, when the paragraph ends in a full line. A quotation in double marks inside `‘…’` is cut off when it opens a line right after a sentence end, a colon or a dash: step 7 takes it for a new speaker, and the outer quotation is split. Straight `'…'` is followed only in a chapter that prints its speech in it (#6321).
+
+### Where it goes in the code
+
+All built (#6303, #6301).
+
+- **`server/src/analyzer/wrapped-lines.ts`** (pure): `hasWrappedLines` (moved from `stage2-output-shape.ts`), `joinWrappedLines(body, conventions): { text: string } | { reason: 'no-evidence' | 'uneven-width' | 'verse' | 'still-wrapped' }`, `breaksAreWraps` and `structureText`. The abbreviations come from the language's conventions.
+- **`attributeChapterStage2`** (`server/src/routes/analysis.ts`): when `wrapped` is true, no `'full'` override is set, the language has conventions and the analyzer has `runStage2ChapterUnits`, it resolves the shape once with the same latch. Only for `units` or `shadow`, and only for English, it calls `joinWrappedLines`, see "Which sources are joined". On success one local `chapter` with the joined body and `wrapped = false` hold for the rest of the function: `buildPrompt`, the chunker's `body` and `charBudget`, the structure engine, escalation and `annotateSceneBreaks`. `opts.chapter.body` is not read after that point. On a reason, nothing changes but the log line.
+- **Log**, once per chapter: `[analysis:stage2-units] joined wrapped lines ch=<id>`, or the skip line with the reason at its end: `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=<id> (<reason>)`. The reasons are the rule's four and `language`.
+- `buildStage2Units`, `renderUnitLines`, `rehydrateUnitsStage2`, `stage2-chunk.ts`, `aligner.ts`, `scene-breaks.ts` and both prompt builders need no change.
+
+### Tests
+
+The base text below is invented; `/` is a line end and the column is about 40. **P1** `The lamp in the harbour office had been / burning since four, and nobody had come / to put it out.` **P2** `Marta set the ledger on the desk and ran / a finger down the column of names until / she found the one she wanted.` **P3** `Outside, the tide had turned, and boats / were knocking softly against the wall of / the quay.` Cases 1 to 12 were run through the prototype and gave the result named here.
+
+`wrapped-lines.test.ts` (cases 1 to 14, built), each case P1 to P3 plus the lines given:
+
+1. joined by blank lines, by single newlines, and by single newlines with each first line indented by four: the same three paragraphs each time;
+2. `He looked at the clock over the mantel. / Then he looked at the door again and at / the rain.` with no blank lines: a break after `mantel.` (step 10); with blank lines between paragraphs: joined;
+3. `“I waited for you by the harbour steps. / Then I went home, because it was raining / and dark.”`: one paragraph;
+4. `He looked at the clock over the mantel. / “Is that the time?” he said.`: two paragraphs;
+5. `“You are late,” said Marta, and she shut / the ledger. / “The road was flooded.” / “All of it?”`: three paragraphs;
+6. `She had written twice to the office of Mr. / Hallam and had no reply.`: joined;
+7. a blank line after `boats` in P3, single newlines elsewhere (a page end): joined;
+8. `The harbour master was a well- / known man on that part of the old coast / road.`: `well-known`; `... that Marta saw the har- / bour lights, ...`: `harbour` (the word is in P1); `gar` + soft hyphen `/ den`: `garden`;
+9. `* * *` between two paragraphs, and after a full unended line: stays alone;
+10. `THE HARBOUR OFFICE 12`, `13` and `14` at three page ends, one inside a sentence: each stays alone and nothing joins across it;
+11. `verse`: P1 to P3, then seven unended lines that all start with a capital;
+12. `no-evidence`: a body with two certain wraps; `uneven-width`: P1 to P3, then `He took / the lamp / and went / out to / the quay with / it in / his hand.`; `still-wrapped`: a body whose page header cuts a sentence on each of many pages;
+13. for every accepted case, text and body are equal once whitespace and hyphens are taken out, and `hasWrappedLines` is false for the result;
+14. every PDF fixture in `parsers/__fixtures__`: the outcome per chapter as a snapshot of reasons (the prototype joins every wrapped chapter but one in `folio-header-roman` and the one in `structure-typo-sections`, both `still-wrapped`).
+
+`analysis.stage2-units.test.ts`, built with a wrapped copy of *The Coalfall Commission* instead of the text above (`a chapter with its wrapped lines joined`; every book format through both jobs is in `analysis.stage2-units.jobs.test.ts`, the Markdown block marks in `wrapped-lines.test.ts`):
+
+15. a wrapped chapter runs units: the prompt's `<text>` and the numbered lines hold the joined text, the stored sentences hold no line break, and the skip line is not logged;
+16. over several chunks, every chunk and its preceding context come from the joined text, and a cut falls between paragraphs;
+17. byte-identical long prompt, against one built from the stored body: each of the four reasons, knob `full`, override `full`, language `ru`, engine `gemini`, a forked prompt, structure engine off;
+18. a chapter `hasWrappedLines` calls false: `joinWrappedLines` is not called;
+19. a rejected short reply falls back to a long prompt with the joined text, and passes the coverage guard;
+20. `shadow`: both calls read the joined text;
+21. a quotation wrapped over two lines keeps its speaker through the structure engine, and `sceneBreakBefore` is still set after `* * *`.
+
+### Open choices
+
+1. **PDFs: decided 2026-12-27.** The short format is used for them and for every other format, on the text alone ("Which sources are joined"). Keeping each line's x position in the PDF parser, which would raise L2 and L3, is not part of this design. The serious error, a lost paragraph end that merges two speakers, happened 28 times in 67,463 paragraph ends.
+2. **Running headers and footers.** Dropping them from the text that is read would let most of those PDF chapters in and stop them being read aloud, but it removes printed text. Not part of this design.
 
 ## Revision 2026-12-26: cast order, and the text before the numbered lines (#6294)
 
@@ -123,6 +474,24 @@ On the five chapters that fit in one call (541 units), after the structure engin
 
 **U2, widened.** After the blank check, count the units whose `who` or `split.who` is not a roster id, compared exactly. More than `echoStrayLimit(N)` rejects the reply `unknown-speaker` with the first unit and id.
 
+**A shortened name is read first (#6489).** Before the echo, shift and unknown checks, each `who` and `split.who` that is not a roster id (`harriet` for `harriet-smith`) is replaced by the one member of the call's roster it names (`resolveReplySpeakers`; words as `unicodeKebab` splits them). The resolved id is what the sentences hold, what the tag evidence is compared with (EV-RUN) and what `shadow` compares, where the two long replies are resolved the same way, for the comparison only. A wrong person is worse than an unknown one, because an unknown one is counted and a wrong one is not, so a doubtful form matches whole or not at all.
+
+- An exact id stands.
+- A member is named by a **whole** id, name or alias (a leading article aside: `waiter` for `The Waiter`), or by **part** of a personal name of theirs: all the words in one form, at least one of which is not a title, relation or role.
+- A form is no personal name, so it matches whole only, when it says whose somebody is (`Sam Brace's Wife`, `James' wife`, `Friend of Harriet`), starts with an article, or ends in a relation, role or title (`Mr Collins Father`). A middle initial S is not a possessive.
+- The one name behind a title needs a title: `weston` is not `Mr. Weston`, while `mr-weston` is.
+- The word lists (titles, relations, roles) cover English and some French, German, Italian and Spanish titles.
+- Another member who has all the words in any form makes them ambiguous, though that form could not match: `anne` with Anne of Cleves and Anne Boleyn in the cast, or `sam` with Sam Brace and Sam Brace's Wife, stays unknown. Nobody, or more than one member: unchanged, and counted unknown.
+- The narrator is reached through its name or an alias, not its id. `narrator`, `unknown-male` and `unknown-female` are never read as someone else.
+
+This reads a model reply against its own prompt's roster, before anything is saved. It is not a matcher for stored cast ids (`buildCastResolver`). The long format still gives an unknown id to the narrator.
+
+**Known limit: a title the cast does not list is trusted.** With George Knightley and Mr. John Knightley in the cast, `mr-knightley` is read as John, the only one whose name holds both words.
+
+Replayed offline on the saved replies of the format test (#6180): of 13 replies rejected `unknown-speaker`, 8 are now accepted, 1 fails `split-not-found`, and 4 still name people who are not in the cast. **7 of the 8 accepted are Gemini replies, where the short format is off**; on the local model it is 1 of 2 rejected replies. 190 names in 11 replies change (178 of them Gemini's); the 141 with a label are all right.
+
+Every shortened form of every cast member of that test's 23 English rosters (3,050 forms) was also tried. With the member in the cast, 815 read as that member, 2,235 stay unknown and none reads as someone else. With the member **removed** from the cast, 141 forms read as someone else, mostly a family or given name that the one member left really has (`weston`, `emily`). The rule cannot tell those apart; the other languages' rosters show the same (266 of 1,780, nearly all family names).
+
 **U5, widened.** `classifyEchoes` returns `own` when any of these holds, tested before `neighbour`:
 1. the normalised echo equals the unit's normalised first word (today's rule);
 2. that first word holds an apostrophe, and the echo equals the non-empty part before the first one;
@@ -150,8 +519,8 @@ The limit, the two-consecutive-neighbours rule and EV-RUN are unchanged. `length
 3. **Local `shadow` sample** to 100 calls and 200,000 characters, about 10 hours. It is not stopped early on rejects, because it is the only source for bars 2, 3 and 5. It stops early only when bar 3 or bar 5 has failed.
 4. Endpoint and `compact` legs. The three gate legs passed on 2026-12-23/24 and are rerun only if the gate code changes.
 5. **Read the speech units that differ** between units and fullA after the run: up to 50, picked by script, with the two answers shown in random order. This is the only check of which format is right. It does not decide the row; the result goes to the owner.
-6. Gemini (E125) only after every local bar holds. Numbering does not explain its bar 2 miss (1.7 and 4.4 points over the control), so it may well fail again.
-7. Superseded on 2026-12-24: the default is `compact` on every engine already (see "Decision 2026-12-24: on by default").
+6. Gemini (E125) only after every local bar holds. Since 2026-12-25 the app does not use the shape on Gemini, so E125 is settled by the #6180 test, which forces it. Numbering does not explain its bar 2 miss (1.7 and 4.4 points over the control), so it may well fail again.
+7. Superseded on 2026-12-24: the default is `compact` already (see "Decision 2026-12-24: on by default"), and since 2026-12-25 it has no effect on Gemini.
 
 ## History
 
@@ -188,7 +557,7 @@ Recorded on [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366).
 
 **Settled in the design without an owner choice** (the owner may overrule any):
 
-- **Only English is switched on.** `UNIT_LANGUAGES = ['en']` is a constant in code. The evidence covers English only; a table existing does not show its splitter is good enough, and zh/ja need a different sentence splitter. Each other language joins by a later PR that cites its own measurement.
+- **Only English is switched on.** `UNIT_LANGUAGES` is a constant in code, one language list per analyzer engine (#6180): `local` and `openai` list `en`, `gemini` lists none since 2026-12-25. The evidence covers English only; a table existing does not show its splitter is good enough. zh and ja have their own sentence splitter and two-character echo (plan 308), which only the measurement override reaches. Each other language joins by a later PR that cites its own measurement.
 - **Russian waits** for a parser fix and a larger check (see "Follow-ups"). On the one Russian book, 2.8% of units held two speakers and 1.0% of words would be mis-voiced; the parser caught only 40% of Russian quote/tag seams.
 - **No per-language knob.** `UNIT_LANGUAGES` plus the one output-shape knob are the only gates, so the settings surface stays one row.
 - **Glyph ownership is positional** (revised after review: an open/close classification cannot tell a straight `"` apart, and Coalfall uses straight quotes): a glyph outside every span that touches a speech span's start joins that span's first unit, one that touches its end joins its last unit; any other word-free piece follows the precedence in "Units" (own span first, then previous unit, else next). This keeps `“Leave it,”` whole.
@@ -226,7 +595,7 @@ Recorded on [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366).
 
 ### Left to the implementer (the design leaves these open)
 
-The exact abbreviation list (seed below), how `splitUnitSentences` handles zh/ja (unreachable while `UNIT_LANGUAGES = ['en']`; may be left unimplemented behind a test that pins it unreachable), and prompt wording inside the rewritten skill sections. The shift check's rule and run length are no longer left open: they are set from the calibration.
+The exact abbreviation list (seed below), how `splitUnitSentences` handles zh/ja (no engine's `UNIT_LANGUAGES` list has them; only the measurement override `outputShapeOverride: 'units'`, which no app caller passes, reaches the splitter; for zh and ja it splits after `。！？…`, plan 308), and prompt wording inside the rewritten skill sections. The shift check's rule and run length are no longer left open: they are set from the calibration.
 
 ## Findings from reading the code
 
@@ -352,8 +721,8 @@ A reply is accepted whole or rejected whole.
 | Rule | Check | Reject reason |
 |---|---|---|
 | U1 | The `u` array has exactly N entries, and every entry is well-formed (2 or 3 elements, strings first, extras well-typed; enforced by `stage2UnitsSchema` before the rebuild, so a malformed entry surfaces as `AnalyzerInvalidOutputError`). **The length check alone cannot see a dropped entry balanced by an extra one elsewhere:** the entries between them each hold a neighbour's answer, which U5 catches (two consecutive neighbour echoes, or neighbour echoes over the limit) and U4 may catch. | `length-mismatch` |
-| U2 | Every `who` (a unit's and a split's) is non-empty after trimming. A speaker id not on the roster is **not** rejected: it goes on as `characterId` and `reconcileSentenceCharacterIds` (`analysis.ts:2902`) demotes it downstream, as for a full-text reply. | `empty-speaker` |
-| U3 | A `split.start` is found inside its own unit's text in exactly one place, and not at the unit's first word. Matching is on word tokens (`WORD_TOKEN_RE`, `stage2-compact.ts:54`), ignoring punctuation, quotes, spacing and tag words. No fuzzy match. Zero matches, or a match at the unit's first word, is `split-not-found`; two or more is `split-ambiguous`. | `split-not-found` / `split-ambiguous` |
+| U2 | Every `who` (a unit's and a split's) is non-empty after trimming. A speaker id that is still not on the roster after "A shortened name is read first" (#6489) is **not** rejected here: it goes on as `characterId` and `reconcileSentenceCharacterIds` (`analysis.ts:2902`) demotes it downstream, as for a full-text reply. | `empty-speaker` |
+| U3 | A `split.start` is found inside its own unit's text in exactly one place, and not at the unit's first word. Matching is on word tokens (`WORD_TOKEN_RE`, `stage2-compact.ts:54`), ignoring punctuation, quotes, spacing and tag words. No fuzzy match. Zero matches is `split-not-found`; two or more is `split-ambiguous`. Since #6490 a split that splits nothing is ignored, and a few splits found nowhere are dropped ("Revision 2026-12-28"). | `split-not-found` / `split-ambiguous` |
 | U5 | The drift echo (below): no 2 consecutive units whose echo is "neighbour", and at most `max(1, floor(0.05 × N))` of the call's N units "neighbour" or "stray" together. Checked before U4. | `shifted` / `echo-mismatch` |
 | U4 | The evidence shift check (EV-RUN, next section) does not fire. An independent second check. | `shifted` |
 
@@ -402,18 +771,18 @@ The units path applies to a call only when all hold:
 
 1. the knob `analyzer.stage2.outputShape` is `compact` or `shadow`;
 2. `conventionsFor(stageCall.language)` returns a table (`lang/index.ts:14-17`);
-3. that language's base code (`'en-GB'` → `'en'`) is in `UNIT_LANGUAGES` (exported from `stage2-units.ts`, value `['en']`);
+3. that language's base code (`'en-GB'` → `'en'`) is in the list in `UNIT_LANGUAGES` for the engine in use when the chapter starts (exported from `stage2-units.ts`, value `{ local: ['en'], gemini: [], openai: ['en'] }`);
 4. `analyzer.structure.enabled` is on (`server/src/config/registry.ts:1317`; see "Decisions": with the engine off, the narrator default demotes interior quote sentences);
 5. `prompt.sentenceAttribution` is not forked (decision 3);
-6. the chapter body has no line breaks inside its paragraphs (`hasWrappedLines`, "Wrapped text" below).
+6. the chapter body has no line breaks inside its paragraphs (`hasWrappedLines`, "Wrapped text" below), or it is English and its lines can be joined, whatever the book format (#6301, "Which sources are joined"). In the second case every later step of the chapter reads the joined text.
 
-Otherwise the call is today's full-text call, byte-identical. A skip is logged once per run per reason: `[analysis:stage2-units] skipped: <reason>` with reason `language=<code>`, `analyzer.structure.enabled is off` or `prompt.sentenceAttribution is forked`. The wrapped-text skip is logged once per chapter instead: `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=<id>`. "The run" is the analysis job: the job creates one latch object beside its `structureBudget` (`analysis.ts:6259`, `:10119`) and passes it to every chapter's `attributeChapterStage2`; a caller that passes none (the eval harness, `server/src/analyzer/attribution-eval/run-eval.ts:217`) gets a fresh one per call. The fork check is lazy: it runs on the first call that would go units, never when the knob is `full`.
+Otherwise the call is today's full-text call, byte-identical. A skip is logged once per run per reason: `[analysis:stage2-units] skipped: <reason>` with reason `language=<code> engine=<engine>`, `analyzer.structure.enabled is off` or `prompt.sentenceAttribution is forked`. The wrapped-text skip is logged once per chapter instead: `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=<id> (<reason>)`. "The run" is the analysis job: the job creates one latch object beside its `structureBudget` (`analysis.ts:6259`, `:10119`) and passes it to every chapter's `attributeChapterStage2`; a caller that passes none (the eval harness, `server/src/analyzer/attribution-eval/run-eval.ts:217`) gets a fresh one per call. The fork check is lazy: it runs on the first call that would go units, never when the knob is `full`.
 
 ### Wrapped text (added 2026-12-24, after PR review)
 
-In this shape the units are the stored sentences, and `parseChapterStructure` makes every physical line a paragraph. A body with line breaks inside its paragraphs (PDF, hard-wrapped `.txt` / `.md`, some EPUB and MOBI) would be stored as sentence fragments, one TTS call each. Such a chapter runs full text, as before the default changed. Lines are never joined: some sources put one paragraph on each line with a single newline. Line-by-line verse in an EPUB or MOBI is usually not caught (see "Limits").
+In this shape the units are the stored sentences, and `parseChapterStructure` makes every physical line a paragraph. A body with line breaks inside its paragraphs (PDF, hard-wrapped `.txt` / `.md`, some EPUB and MOBI) would be stored as sentence fragments, one TTS call each. Such a chapter runs full text, as before the default changed, unless its lines are joined first (#6301, any book format). Joining needs evidence, because some sources put one paragraph on each line with a single newline. Line-by-line verse in an EPUB or MOBI is usually not caught (see "Limits").
 
-`hasWrappedLines(body)` (`stage2-output-shape.ts`) is read once per chapter over the whole body, so its chunks agree, and gates `compact` and `shadow` alike. Parser tags and blank lines are ignored; a line is **unended** when its last mark ends neither a sentence nor a quotation. The chapter is wrapped when either:
+`hasWrappedLines(body)` (`wrapped-lines.ts`) is read once per chapter over the whole body, so its chunks agree, and gates `compact` and `shadow` alike. Parser tags and blank lines are ignored; a line is **unended** when its last mark ends neither a sentence nor a quotation. The chapter is wrapped when either:
 
 - at least 3 unended lines, and at least 2% of line pairs, are followed by a line that starts lowercase; or
 - at least 8 unended lines, and at least 20% of line pairs, run into the next line with no blank line between (wraps before capitals, and verse whose lines have no blank line between them).
@@ -446,7 +815,7 @@ Inside `callForBody`, when the gate passes and the knob is `compact`:
 
 **Live counter across a fallback.** The units call and its fallback share the job's stream `onChunk` and the slot's high-water marks (`analysis.ts:8090-8142`), so without a reset the counter would hold the units count while the full call counts up from 0. `attributeChapterStage2` gains `onStreamReset?: () => void`; the main job passes one that sets `slot.inflightSentences = 0`, the same reset a new section does (`:8196`). The subset job passes none.
 
-**Eval harness.** `attributeChapterStage2` gains `outputShapeOverride?: 'full'`, which skips the gate entirely. The attribution-eval harness passes it (`server/src/analyzer/attribution-eval/run-eval.ts:217`), so an eval run is full text whatever the knob says.
+**Eval harness.** `attributeChapterStage2` gains `outputShapeOverride?: 'full'`, which skips the gate entirely. The attribution-eval harness passes it (`server/src/analyzer/attribution-eval/run-eval.ts:217`), so an eval run is full text whatever the knob says. Since #6180 the option also takes `'units'`, for measurement only: it skips the knob and the per-engine language list, never the quote-rules, structure-engine or forked-prompt conditions.
 
 The knob: `analyzer.stage2.outputShape`, enum `full | shadow | compact`, default `compact`, env `STAGE2_OUTPUT_SHAPE`, group `analyzer-chunking` (after `analyzer.stage2.coverageRetries`, `server/src/config/registry.ts:212-221`), `apply: 'live'`, `risk: 'medium'`, read through `configValue` once per call. Owed with it: `npm run config:sync` (`server/.env.example`); its row in `docs/wiki/Advanced-Settings.md` section 2 (`:130`) with the intro count going from 115 to 116 (`:14`; `scripts/tests/knob-docs-sync.test.mjs` fails otherwise); no frontend change (the settings page renders any registry enum).
 
@@ -462,7 +831,7 @@ The knob: `analyzer.stage2.outputShape`, enum `full | shadow | compact`, default
 | Duplicated block (J4) | **Can occur today, on both shapes:** `findDuplicatedBlock` (`stage2-coverage.ts:267-298`, called at `:381`) flags 4 or more consecutive sentences repeating earlier text at a constant offset, and a body that itself repeats a passage (a refrain) produces exactly that from server-cut text, on every retry. Task 9 makes a repeated sentence count toward a run only when the output holds its text more times than the body does. After that, it cannot occur on an accepted units reply. |
 | Ending present (J3) | Always true by tiling. |
 | Markers lost (J5) | The leading marker belongs to its unit by the glyph rule, so the sentence opens with the body's own marker. The check stays live as a backstop. |
-| Dialogue collapse (J5) | Unchanged and still live (it reads `characterId`), for languages with a `dialogueOpen`. English has none, so it is off for English today and stays off. |
+| Dialogue collapse (J5) | Unchanged and still live (it reads `characterId`), for languages with a `dialogueOpen`. English has none. Since #6494 quoted dialogue has its own measure (see "All dialogue given to the narrator"). |
 | Grounding (J6) | Trivially grounded: every sentence is a body slice. |
 | Deterministic stop and re-split | Unchanged. |
 
@@ -527,7 +896,7 @@ There is no "words newly spoken" field and no lenient rebuild: a rejected units 
    - **2. Speaker disagreement.** Pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA disagreement + 0.5 points, where disagreement = 1 − Σ`agreeingChars` ÷ Σ`comparedChars` over the records whose units reply was accepted, per character (`compareSpeakerMaps`), over one record set for both pools: a record whose fullB threw or that is more than 10% unlocated is left out of both (counted and reported). 0.5 points is a starting margin, now measured against a real control. `unlocatedChars` is reported beside each figure.
    - **3. Zero `shift` runs in accepted replies**, counting every run in `shRunClasses`, not only the longest. `speech-only` runs are counted and reported, not gated. SH-RUN's false-flag rate is reported from `controlShRun` (fullB as the reply against fullA).
    - **4. Output tokens ≤ 40%, reasoning off.** Output tokens of a call = `outputTokens` as reported (with reasoning off there are no reasoning tokens to count; a report with `reasoningTokens` > 0 marks a misconfigured run). Pooled over every units-attempted call in the shadow records: (Σ output tokens of the units attempt, both transport calls if the runner retried, + Σ output tokens of fullA for each call whose units reply was not accepted, since compact would have fallen back to it) ÷ Σ output tokens of fullA ≤ 0.40. Because it is pooled and includes fallbacks and rejects, it leaves room for bar 1's 5% reject cap. A units-attempted call any of whose counted calls threw before returning a transport result (a truncation returns one first) has no usage: it is left out of the pool and listed, and if such calls exceed 5% of units-attempted calls the row is `insufficient`. The ratio is null only when a returned result lacks `outputTokens`, and a null ratio makes the row `insufficient`, never a pass. The design expects about 0.22 (0.20 to 0.24 minified across three tokenizers, 0.25 to 0.29 with 5% fallbacks); the `{id, w, who}` object shape measured 0.445 and would fail. The bar compares the tokens each call actually emitted, so a model that pretty-prints is measured as it is (pretty-printed tuples measured 0.41 to 0.45 of a minified full-text reply). Settled without an owner choice: speed is the point of #2366, so a units path that is safe but not faster is not a reason to flip the default.
-3. **Default `compact`** (decision 4), English only through `UNIT_LANGUAGES`: made on 2026-12-24 by owner decision, before step 2 was re-run.
+3. **Default `compact`** (decision 4), English only through `UNIT_LANGUAGES`: made on 2026-12-24 by owner decision, before step 2 was re-run. Gemini was taken out on 2026-12-25.
 4. **Russian and other table languages:** see "Follow-ups".
 
 **Undo:** set the knob to `full`. Nothing stored changes shape; no migration in either direction.
@@ -548,7 +917,7 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 - **Gemini JSON mode with no schema** (its default) relies on the prompt alone for the shape; the runner's one validation retry applies.
 - **Other readers of stage-2 files.** The attribution-eval harness calls `attributeChapterStage2` directly and passes `outputShapeOverride: 'full'`, so it never takes the units path. `scripts/diff-analysis-ab.mjs` and `readHandoffCalls` do not see `stagec2` or `stagef2` files.
 - **Structure engine off** (`analyzer.structure.enabled`): units are skipped for the run, so the saving is lost there.
-- **Wrapped chapters** run full text, so the saving is lost on most PDFs and hard-wrapped text files.
+- **Wrapped chapters** the join rule refuses, and those in other languages than English, run full text, so the saving is lost there (#6301).
 - **The wrapped-text rule can miss.** A chapter with only one or two wrapped lines, or wrapped lines that are under 2% of it, still gets the short format, and those sentences are cut at the line end. So is a list of unended lines set apart by blank lines.
 - **Line-by-line verse in an EPUB or MOBI usually gets the short format.** The extractors leave a blank line after each verse line when the source has a newline after `<br/>`, or puts each line in its own `<p>`, so the second sign counts nothing, and each line is stored as its own sentence. PR review ran the detector over 100 EPUB books: 34 chapters of 50 units or more stay short with at least 25% of their units cut at a line end, in 15 of the books (mostly poetry collections, but some novels too). Accepted: ignoring blank lines in the second sign would send 292 of the 2,891 EPUB chapters to full text, up from 134. The effect on the audio was not measured.
 - **A body that holds `</text>`** closes the prose block early. The text after it is the same book text the long format sends unwrapped, and the reply is checked the same way.
@@ -556,7 +925,7 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 ## Follow-ups (not tasks here)
 
 - **Russian mid-paragraph dash turns in `parseChapterStructure`.** Its own ticket: it changes the structure engine for every Russian book today, not just units, so it needs its own corpus check. Then a larger Russian replay, then a one-line PR adding `ru` to `UNIT_LANGUAGES` citing that check.
-- **Each other table language** (es, fr, de, zh, ja): a measurement, then a one-line PR. zh and ja also need a CJK `splitUnitSentences`.
+- **Each other table language** (es, fr, de, zh, ja): a measurement, then a one-line PR.
 - **Raising the stage-2 chunk budget** once units are the default; blocked while a fallback needs the full-text budget.
 
 ## Architectural impact
@@ -580,7 +949,7 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 10. The units and full skills share "Attribution heuristics" and "Splitting dialogue from narrative tags" word for word, and "Emotion delivery" except its tag-rule bullet.
 11. Units tile every non-whitespace character of a paragraph that holds a word character exactly once, and every unit holds a word. A paragraph with no word character (Coalfall Chapter One's closing `---`) yields no unit.
 12. `stage2-units.ts` is pure: no I/O, no model calls, no config reads.
-13. A chapter whose body has line breaks inside its paragraphs (`hasWrappedLines`, decided on the whole body) never takes the units path, in `compact` or `shadow`.
+13. A chapter whose body has line breaks inside its paragraphs (`hasWrappedLines`, decided on the whole body) takes the units path, in `compact` or `shadow`, only with its lines joined: an English chapter whose text `joinWrappedLines` accepts, whatever the book's format (#6301). Otherwise its prompt is the full-text one, byte for byte, on the stored lines. Within one chapter every call reads the same text.
 
 ## Task breakdown
 
@@ -730,8 +1099,8 @@ The existing structure fixture switches the guard off for the whole file (`serve
 - **Files:** `server/src/analyzer/stage2-coverage.ts`; `server/src/analyzer/stage2-coverage.test.ts`; `server/src/routes/analysis.stage2-units.structure.test.ts` (new; guard on at its default retries; `STRUCTURE_ENGINE` on; `ATTRIBUTION_ESCALATION=off`).
 - **Acceptance:**
   - Refrain: a synthetic body whose own text repeats a block of 5 sentences (each over 8 characters) gets no `duplicatedBlock` when the sentences are that body's own (full or units); the same body with the block written once more in the output than in the body still gets one. Every existing `stage2-coverage.test.ts` case stays green untouched.
-  - Full run: Coalfall Chapter One through the full-text path with `coalfall-ch1.full.json`, after changing the speaker of the sentence `"Leave it,"` to `wren`, leaves that sentence with `characterId: 'oduvan'`, `priorCharacterId: 'wren'`, and decision reason `tag-correct:oduvan` (from `onStages`).
-  - Units run: the same wrong-speaker attribution mapped onto units (`mapFullSpeakersOntoUnits`) through the knob at `compact` is accepted (no `fallback` line), and the `"Leave it,"` unit's sentence carries the same `characterId`, `priorCharacterId` and reason; the final speaker of every word token equals the full run's; scene-break flags agree with the full run on every word.
+  - Full run: Coalfall Chapter One through the full-text path with `coalfall-ch1.full.json`, after changing the speaker of the sentence `"Leave it,"` to `wren`, leaves that sentence with `characterId: 'wren'` and decision reason `tag-keep-flag:wren-vs-oduvan` (from `onStages`; a tag no longer replaces a cast member, #6492).
+  - Units run: the same wrong-speaker attribution mapped onto units (`mapFullSpeakersOntoUnits`) through the knob at `compact` is accepted (no `fallback` line), and the `"Leave it,"` unit's sentence carries the same `characterId` and reason; the final speaker of every word token equals the full run's; scene-break flags agree with the full run on every word.
   - Scene break: a synthetic body with an interior `* * *` paragraph, through the full-text path and through units at `compact`, gives the named sentence that follows it `sceneBreakBefore: true` in both runs (the `* * *` paragraph yields no unit).
   - The returned coverage verdict for the units run has ratio 1.00 and `endingPresent: true` (invariant 7: the guard saw the units sentences).
   - No stored sentence text contains `[`.
@@ -910,7 +1279,7 @@ Steps 2 to 4 need a real model, so they belong to the Group B row.
 
 ### On-box acceptance (owed; the rows are added by task 13)
 
-Neither row can be run by an agent task: each needs a real model. Both are still owed and now check a live default instead of gating a flip. English only. Every step follows "Rollout" step 2 (copy of the book, reasoning off, fresh-call request, `checkRunCalls`, copy-out, shadow-record clearing); every figure comes from the task 12 script.
+Neither row can be run by an agent task: each needs a real model. Both are still owed; the Group B row now checks a live default instead of gating a flip. English only. Every step follows "Rollout" step 2 (copy of the book, reasoning off, fresh-call request, `checkRunCalls`, copy-out, shadow-record clearing); every figure comes from the task 12 script.
 
 **Group B row (local analyzer, no TTS sidecar).** *Stage-2 numbered units on a real local model (#2366).*
 Owed:
@@ -918,7 +1287,7 @@ Owed:
 - `shadow` on chapters of two English books (copies) and on *The Coalfall Commission*, until the minimum sample is reached. Record from the shadow records: reject rate and reasons, runner retries, units-vs-fullA and fullB-vs-fullA speaker and emotion disagreement, `unlocatedChars` and excluded records, `serverStampedEmotions`, SH-RUN flags by class (`shift` / `speech-only`) with run position, the `controlShRun` rate, `evRun`, echo counts, splits used, mixed units, the token ratio (reasoning off), and wall clock.
 - `compact` on the same chapters. Record wall clock per chapter, the count of `fallback` lines, and the narrator share against the `full` run. Run the walkthrough's steps 2 to 4.
 - Endpoint leg: `shadow` then `compact` on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.
-- Gate legs, each after clearing the handoff directory: with the knob at `compact`, a Russian chapter logs `skipped: language=ru` once and writes no `stagec2-ch*` file; with `prompt.sentenceAttribution` forked, the fork skip line appears once and no `stagec2-ch*` file is written; with `analyzer.structure.enabled` off, `skipped: analyzer.structure.enabled is off` appears once and no `stagec2-ch*` file is written.
+- Gate legs, each after clearing the handoff directory: with the knob at `compact`, a Russian chapter logs `skipped: language=ru engine=local` once and writes no `stagec2-ch*` file; with `prompt.sentenceAttribution` forked, the fork skip line appears once and no `stagec2-ch*` file is written; with `analyzer.structure.enabled` off, `skipped: analyzer.structure.enabled is off` appears once and no `stagec2-ch*` file is written.
 - Pass (the go bars, as defined in "Rollout"; the script's verdict is not `insufficient`): reject rate ≤ 5%; pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA + 0.5 points; zero `shift` runs in accepted replies (every run, not only the longest); no stored sentence carries a `[tag]`; pooled output-token ratio ≤ 0.40 with reasoning off, fallbacks and rejects included. Wall clock and with-reasoning figures are reported, not bars.
 Setup: the eGPU box, local analyzer at its usual context size (model recorded), structure engine on, `allowCloudFallback` off, two English books the operator owns. Criteria: this plan, "Shadow mode" and "Rollout"; run sheet `docs/testing/2366-stage2-units-onbox-acceptance.md`.
 
@@ -926,6 +1295,7 @@ Setup: the eGPU box, local analyzer at its usual context size (model recorded), 
 Owed: schema probe (`json` and `schema`), then `shadow` to the minimum sample in `json` mode and again to the same minimum in `schema` mode (each mode needs its own sample; the bars are read per mode), then `compact` on *The Coalfall Commission* and one chapter of an English book, with `analyzer.gemini.structuredOutput` at its default `json` and again at `schema`. Record the same figures as the Group B row, plus any `RECITATION` block in either shape and the runner-retry count in `json` mode.
 Pass: the same go bars; no new block reason.
 Setup: any machine, a Gemini key, the analyzer engine set to Gemini. Criteria: as the Group B row.
+Since 2026-12-25 the app does not use the units shape on Gemini (`compact` and `shadow` both run full text), so the steps above cannot be run through the app: this row is settled by the #6180 test, which forces the shape.
 
 ## Out of scope
 
@@ -966,3 +1336,89 @@ Every `file:line` above was re-read against `main` on 2026-12-11 unless noted.
 ## Ship notes
 
 (Filled in when status flips to `stable`, once the on-box rows are closed.)
+
+## Straight single quotation marks (#6321, 2026-12-26)
+
+**The bug.** `'` is also the apostrophe, so the English table leaves the pair `'…'` out (#2279). A book that prints its speech that way had no quotation at all, and every spoken line went to the narrator.
+
+**The rule** (`dialogue-structure/straight-single.ts`). `usesStraightSingleQuotes` decides once per chapter. All must hold:
+
+- outside double quotations it has at least 3 marks that open a quotation and at least 3 that close one behind punctuation;
+- the smaller of those two counts is at least twice the number of opening double marks, where a `“`, `‘` or `«` counts as one too (#6389, below). A blank line ends a double quotation that was never closed.
+
+In such a chapter the parser reads the pair as well as the table's pairs:
+
+- A mark opens at a word start. Lower-case dropped letters and decades do not open (`'tis`, `'em`, `'n'`, `'neath`, `'t`, `'90s`).
+- A run ends before the next opening mark. Inside that window a mark behind punctuation closes it; without one, the first bare mark does. So `the dogs' boat,'` closes at the comma.
+- A lost space (`said.'He`, `guy.''At`) and an added one (`perhaps… ' he`) are read.
+
+The structure engine, the short reply's units, script-review notes, the line joiner, the wrapped-chapter proof and the narrator default with the engine off all use the same test, read off the whole chapter, so every part of a long one agrees. This is the first way in the ticket.
+
+**The fallback tier** (the ticket's second way), for chapters and lines the first way does not read. It only stops the narrator overwrite; it never makes a line speech and never names a speaker.
+
+- A chapter qualifies when outside double quotations it has at least 2 opening and 2 punctuated closing marks, no fewer than its opening double marks (counted as above).
+- A line in it is doubtful when it holds such a mark outside a double quotation and outside every quotation that was read.
+- A sentence with no speech span on a doubtful line keeps the model's speaker, flagged (`single-unproven:<id>`, confidence below the review threshold). Script review does not note it as narration, and the narrator default with the engine off leaves it.
+
+**Emotion tags.** The importers tag `[shouting]`, `[excited]` and `[hesitant]` on straight-single speech too, using the first way's test (extractor version 10; books pinned to 1-9 keep their text, and from version 11 the test counts curly and angle marks as below). Whichever quotation opens first wins, so a single one inside a double one is not read. The parser reads one line at a time, so a double mark that is not closed on its own line hides no single quotation; a double quotation that runs over a line end and holds a single one gets no tag, and its closing mark is not read as an opening one. In such a chapter a `"` glued to what is before it (anything but white space, an opening bracket, a dash, an ellipsis, `*`, `_` or `'`) opens no quotation either, so speech whose opening mark has lost the space before it (`said,"Go!"`) gets no tag. A dropped letter's mark behind an inserted tag (`'[excited] 'Tis`) does not open.
+
+- This is not limited to English: the importer does not know the language, as for double marks. On 226 real `.txt` books, 5,343 of 5,351 chapters import byte-identically at versions 9 and 10. The other 8 print speech in straight single marks: 6 Chinese, 1 Spanish, 1 English.
+- On 9,015 converted chapters (7,504 of them read in single marks), version 10 puts 64,062 tags where the double-quoted original has them (366 at version 9). No tag the original gets and version 9 wrote is lost, and none is doubled. 394 tags do not follow an opening mark (619 at version 9); none of those is new at version 10.
+
+**Evidence is converted text.** Real books' `"…"` were turned into `'…'`, nested `‘…’` into `"…"` and `’` into `'`. `.txt` files went through the product's importer; the others are imported chapter bodies converted afterwards. Replies name every speaker correctly, taken from the units of the original. Chapters of 2,000 characters or more; books split in half by name; the rule was fixed on the develop half.
+
+**Results, held-back half** (spoken pieces given to the narrator). The held-back half has now been used twice: once for the first way alone, and once after the fallback tier. The tier's condition was chosen on the develop half only.
+
+| Source | Spoken pieces | Before | First way only | With the tier | In chapters that are read | Double-quoted original |
+|---|---|---|---|---|---|---|
+| Gutenberg `.txt` | 27,286 | 91.68% | 1.13% | **0.80%** | 0.46% | 0.39% |
+| Standard Ebooks | 145,591 | 98.24% | 2.18% | **0.34%** | 0.05% | 0.00% |
+| Library EPUB | 214,805 | 99.11% | 1.17% | **0.55%** | 0.05% | 0.00% |
+| Library PDF | 119,083 | 62.41% | 0.49% | **0.34%** | 0.31% | 0.31% |
+| All | 506,765 | 89.84% | 1.30% | **0.45%** | 0.13% | 0.09% |
+
+**The limit of 1% is met** for every source (develop half: 0.37%, `.txt` 2.11%). The median book loses 0.06%; 19 of 137 books lose more than 1%, the worst 57%. 96.7% of chapters with 3 or more spoken pieces are read.
+
+**What the tier costs.** A line it keeps also keeps a wrong speaker the model gave to its narration. With every narration piece of the develop half deliberately answered with a character, the pieces left uncorrected rose from 467,631 to 527,799 of 1,652,597 (3.6 points).
+
+**Other real chapters did not change.** Old and new code were compared on every real chapter as printed: joined text, parser spans, engine output, script-review notes, narrator default and units. 11,134 English chapters and about 1,000 in de, es, fr, ru, ja and zh. 128 English chapters changed, all of them ones that print speech or quoted sayings in straight single marks: one library book (EPUB and PDF), the PDFs of two books whose EPUBs use `‘…’`, and three Gutenberg chapters. No chapter in double or curly marks changed, and the tier changed nothing in any chapter that is not read. That is a measurement, not a rule: a chapter with two quoted phrases in single marks and no more double marks than that gets the tier, and keeps a speaker the model wrongly gave to such a line.
+
+In one of those PDFs speech is 36.5% of the letters against 31.3% in its EPUB. In 14 passages sampled from the difference, all were speech: the EPUB often prints the closing mark as `‘`, so its quotations never closed (read since #6388, below). The other PDF cannot be joined, and reads 3.2% against 14.5%.
+
+**Limits**
+
+- Heavily nested storytelling, with fewer single marks outside double ones than double marks, gets neither. The worst held-back book (57%) is one such chapter.
+- A chapter with one quotation gets neither.
+- A speech that opens with a lower-case dropped letter (`'em`, `'cause`, `'till`) is not read, and neither is a single quotation nested in a single one. The tier keeps its speaker only where a closing mark behind punctuation shows.
+- A possessive at a word's end closes a quotation that has no punctuation before its closing mark.
+- A dropped letter that is not on the list also breaks a speech from the inside: `'I seen 'im in 'is 'ouse,'` reads as narration plus `'ouse,'`, two pieces in the short reply. The tier keeps the speaker of the narration part.
+- A quotation that runs over a hard line end gets no emotion tag.
+
+Books analysed before need a new analysis. Emotion tags need a new import.
+
+### Misprinted closing marks and stray marks (#6388, #6389, 2026-12-27)
+
+**A curly opening mark where only a closing one can stand (#6388).** Automatic curly quotes print `‘` or `“` after a dash, an ellipsis or a space (`standard-‘`, `you. ‘`). The quotation then never closed, and what followed it was read as speech or lost. In English, `repairMisprintedClosers` (`dialogue-structure/parser.ts`) reads such a mark as `’` or `”` when both hold:
+
+1. it stands behind punctuation and before white space or the line end, or behind punctuation and a space with nothing but white space after it on the line;
+2. no real closing mark of its pair follows on the line before the same opening mark does. `Fives —“ sweeps the board.”` keeps its opener.
+
+One character is replaced by one, for reading only: stored text and offsets do not change. The parser, `isSpokenLine` and the line joiner use it. The joiner reads all its lines as one, so that a wrap is not taken for the end of a line.
+
+**One stray curly or angle mark (#6389).** It no longer stops the straight-single reading. `“`, `‘` and `«` count as opening double marks do, so the same two ratios decide. What a `“…”` or `«…»` closed on its own line nests is not counted. Tags at import follow from extractor version 11; books pinned to 10 keep their text.
+
+**Measured** on 11,134 real English chapters, old code against new:
+
+- 2,057 lines in 29 books read differently, but only 1,064 different lines: two of the books are copies of one EPUB, the book of the ticket, and 969 of the lines are in it. All but the 32 of one chapter are lines with such a mark. Those 32 are the chapter that the second rule switches on, rightly; none is switched off.
+- In the book of the ticket, speech goes from 31.3% to 38.1% of the letters in the EPUB and from 36.5% to 36.6% in the PDF.
+- Two PDF chapters are joined differently: each gets a paragraph end at a misprinted mark, and narration that was read as speech is narration again.
+- The converted-text measure above, rerun: speech given to the narrator goes from 0.45% to 0.26% on the held-back half and from 0.37% to 0.35% on the develop half. No source gets worse.
+- No parser change in the other languages. At import, three of 346 books in other languages gain tags on text in straight single marks: dialogue in the Finnish one, quoted phrases in notes in the two Spanish ones.
+
+**Limits**
+
+- A line whose real opening mark is missing is read as before.
+- A misprinted mark that is neither behind punctuation nor set apart at a line end is left alone, as is one set apart in the middle of a line, which may be a nested quotation (`: “ ‘Go,’`).
+- The cut of the short reply (`opensText` and `splitCut` in `stage2-units.ts`) still takes `‘` and `“` for opening marks. A closing one has white space after it, so it stays with its own words; only a parser tag written directly behind it would move it.
+- A plural possessive further on in the line counts as a real closing mark, so the mark stays an opening one (`‘Wait-‘ She took the boys’ hats.`).
+- A spaced opening mark behind punctuation is taken for a closing one when its own closing mark is misprinted too (`He said:“ Go.“ Then he left.`): that speech is then read as narration.

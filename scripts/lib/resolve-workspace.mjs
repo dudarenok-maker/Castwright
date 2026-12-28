@@ -12,10 +12,12 @@
 // ~/.castwright/user-settings.json, else -- only with no USER_SETTINGS_FILE --
 // the pre-plan-122 server/user-settings.json) > WORKSPACE_DIR > WORKSPACE_DIR
 // in server/.env > ../castwright-workspace. Relative paths resolve against
-// server/. server/.env is overlaid onto the process env the way
-// process.loadEnvFile does it (a key the process already has, even blank, is
-// never overwritten), so USER_SETTINGS_FILE set there isolates a worktree here
-// exactly as it does the server.
+// server/. In a container (CASTWRIGHT_CONTAINER=1, server/src/container.ts, #433)
+// the saved folder is skipped.
+// server/.env is overlaid onto the process env the way process.loadEnvFile does
+// it (a key the process already has, even blank, is never overwritten), so
+// USER_SETTINGS_FILE set there isolates a worktree here exactly as it does the
+// server.
 //
 // One-off scripts (resolveWorkspaceRoot) put an EXPLICIT per-run workspace in
 // front of that (#5159, owner decision 2026-12-04): a `--workspace` flag, or a
@@ -49,6 +51,7 @@ function readWorkspaceOverrideFrom(path) {
 }
 
 export function readBootOverride(sharedPath, legacyPath, env = process.env) {
+  if (env.CASTWRIGHT_CONTAINER === '1') return null;
   const fromShared = readWorkspaceOverrideFrom(sharedPath);
   if (fromShared) return fromShared;
   if (env.USER_SETTINGS_FILE?.trim()) return null;

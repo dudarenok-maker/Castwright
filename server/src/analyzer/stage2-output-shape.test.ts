@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 
 import { readPrompt } from '../config/prompts.js';
-import { createStage2ShapeLatch, hasWrappedLines, resolveStage2Shape } from './stage2-output-shape.js';
+import { createStage2ShapeLatch, resolveStage2Shape } from './stage2-output-shape.js';
+import { hasWrappedLines } from './wrapped-lines.js';
 import { UNIT_LANGUAGES } from './stage2-units.js';
 
 vi.mock('../config/prompts.js', () => ({ readPrompt: vi.fn() }));
@@ -43,6 +44,27 @@ describe('resolveStage2Shape', () => {
     expect(skipLines()).toEqual([]);
   });
 
+  it.each(['compact', 'shadow'])(
+    'keeps full text for English on Gemini with knob %s, and says which engine',
+    async (knob) => {
+      await expect(
+        resolveStage2Shape(knob, 'en', 'gemini', true, createStage2ShapeLatch()),
+      ).resolves.toBe('full');
+      expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=en engine=gemini']);
+    },
+  );
+
+  it.each([
+    ['local', 'compact', 'units'],
+    ['local', 'shadow', 'shadow'],
+    ['openai', 'compact', 'units'],
+    ['openai', 'shadow', 'shadow'],
+  ] as const)('gives English on %s with knob %s the shape %s', async (engine, knob, shape) => {
+    await expect(
+      resolveStage2Shape(knob, 'en', engine, true, createStage2ShapeLatch()),
+    ).resolves.toBe(shape);
+  });
+
   it('knob full returns full without reading the prompt or logging', async () => {
     await expect(resolveStage2Shape('full', 'en', 'local', true, createStage2ShapeLatch())).resolves.toBe(
       'full',
@@ -55,7 +77,7 @@ describe('resolveStage2Shape', () => {
     const latch = createStage2ShapeLatch();
     await expect(resolveStage2Shape('compact', 'ru', 'local', true, latch)).resolves.toBe('full');
     await expect(resolveStage2Shape('compact', 'ru', 'local', true, latch)).resolves.toBe('full');
-    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru']);
+    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru engine=local']);
     expect(readPromptMock).not.toHaveBeenCalled();
   });
 
@@ -63,7 +85,7 @@ describe('resolveStage2Shape', () => {
     await expect(resolveStage2Shape('compact', 'xx', 'local', true, createStage2ShapeLatch())).resolves.toBe(
       'full',
     );
-    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=xx']);
+    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=xx engine=local']);
   });
 
   it('skips when the structure engine is off, logging once per latch', async () => {
@@ -102,14 +124,14 @@ describe('resolveStage2Shape', () => {
     await resolveStage2Shape('compact', 'ru', 'local', true, createStage2ShapeLatch());
     await resolveStage2Shape('compact', 'ru', 'local', true, createStage2ShapeLatch());
     expect(skipLines()).toEqual([
-      '[analysis:stage2-units] skipped: language=ru',
-      '[analysis:stage2-units] skipped: language=ru',
+      '[analysis:stage2-units] skipped: language=ru engine=local',
+      '[analysis:stage2-units] skipped: language=ru engine=local',
     ]);
   });
 
   it('reports only the language reason when the structure engine is also off', async () => {
     await resolveStage2Shape('compact', 'ru', 'local', false, createStage2ShapeLatch());
-    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru']);
+    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru engine=local']);
   });
 });
 
@@ -237,45 +259,5 @@ describe('hasWrappedLines', () => {
   it('is false for dialogue lines that end their quotation', () => {
     const talk = Array.from({ length: 12 }, () => '“Where did you go?” “Nowhere at all”\n“Nowhere,” she said.');
     expect(hasWrappedLines(talk.join('\n'))).toBe(false);
-  });
-
-  /* One finished paragraph per line. Each row ends every line on one mark, so
-     dropping that mark from the list turns its row red (#6180). */
-  it.each([
-    ['ja', '。', (n: number) => `${n}番目の窓は朝から開いていた。`],
-    ['ja', '！', (n: number) => `${n}番目の鐘がもう鳴っている！`],
-    ['ja', '？', (n: number) => `${n}番目の鍵はどこに置いたのか？`],
-    ['ja', '」', (n: number) => `「${n}番目の舟で帰ります」`],
-    ['ja', '』', (n: number) => `『${n}番目の庭の物語』`],
-    ['zh', '。', (n: number) => `第${n}扇窗从早上起就开着。`],
-    ['zh', '！', (n: number) => `第${n}口钟已经响了！`],
-    ['zh', '？', (n: number) => `第${n}把钥匙放在哪里了？`],
-    ['zh', '）', (n: number) => `他数了数灯（一共${n}盏）`],
-    ['zh', '】', (n: number) => `【第${n}号通知】`],
-    ['zh', '》', (n: number) => `她昨晚读完了《第${n}座桥》`],
-    ['German low-high quotes', '“', (n: number) => `„Ich nehme das ${n}. Boot“`],
-    ['German reversed guillemets', '«', (n: number) => `»Ich nehme das ${n}. Boot«`],
-  ])('is false for %s lines that end on %s', (_language, mark, line) => {
-    const lines = Array.from({ length: 12 }, (_, i) => line(i + 1));
-    expect(lines.every((text) => text.endsWith(mark))).toBe(true);
-    expect(hasWrappedLines(lines.join('\n'))).toBe(false);
-  });
-
-  it('is true for a ja paragraph hard-wrapped mid-sentence', () => {
-    const lines = [
-      '朝の早いうちに港へ出かけた老人は、古い',
-      '舟の底にたまった水を一杯ずつ汲み出しな',
-      'がら、向こう岸に住んでいる孫のことを考',
-      'えていたのだが、そのうちに風が強くなっ',
-      'て波が高くなり、舟をつないでいた綱がき',
-      'しむ音を立てはじめたので、仕方なく道具',
-      'を片づけて小屋へ戻ることにしたのであり',
-      'しかし戸口まで来たところで、帽子を舟の',
-      '中に置き忘れてきたことに気がついて、も',
-      'う一度だけ坂道を下りていくと、そこには',
-      '見知らぬ犬が一匹、帽子のそばに座って静',
-      'かにこちらを見上げていた。',
-    ];
-    expect(hasWrappedLines(lines.join('\n'))).toBe(true);
   });
 });

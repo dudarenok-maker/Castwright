@@ -26,6 +26,7 @@
    `preferCurrentBook` below). */
 
 import type { Character, Voice } from './types';
+import { borrowsVoiceLink } from './voice-status';
 
 export function findVoiceForCharacter(
   c: Character,
@@ -67,10 +68,16 @@ export function findCharacterForVoice(
       resolve to one of ITS characters. */
   restrictToCurrentBook = false,
 ): Character | undefined {
-  const explicit = characters.find((c) => c.voiceId === v.id);
-  if (explicit) return explicit;
-  if (restrictToCurrentBook && v.source !== 'current') return undefined;
-  return characters.find((c) => c.id === v.id);
+  /* #6243: a row that only borrowed the voice id is not the card's character while a row that
+     holds it is here. */
+  const explicit = characters.filter((c) => c.voiceId === v.id);
+  const holder = explicit.find((c) => !borrowsVoiceLink(c, characters));
+  if (holder) return holder;
+  const byId =
+    restrictToCurrentBook && v.source !== 'current'
+      ? undefined
+      : characters.find((c) => c.id === v.id);
+  return byId ?? explicit[0];
 }
 
 /* When the voices view merges two duplicate roster entries (e.g. "Wren"

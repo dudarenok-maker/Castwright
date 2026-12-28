@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
-import { generateVoiceStylePersona } from './voice-style.js';
+import { generateVoiceStylePersona, resolvePersonaSelection } from './voice-style.js';
 import { _seedGeminiCatalogForTest } from './catalog/gemini-catalog.js';
 import { AnalyzerTimeoutError } from './errors.js';
 
@@ -61,7 +61,7 @@ describe('generateVoiceStylePersona gemini branch local timeout (#3724)', () => 
   it('rejects at the persona ceiling instead of waiting on a never-answering endpoint', async () => {
     posts = 0;
     const t0 = Date.now();
-    const err = await generateVoiceStylePersona(CHARACTER).catch((e: unknown) => e);
+    const err = await generateVoiceStylePersona(CHARACTER, {}, resolvePersonaSelection()).catch((e: unknown) => e);
     const elapsed = Date.now() - t0;
     /* #3084 W4 — the ceiling is the transport's and it is terminal: GEMINI_RETRY_CLASSIFIER never retries an
        AnalyzerTimeoutError, so exactly ONE generate POST reaches the fake endpoint. */

@@ -8,6 +8,7 @@ import {
   selectCharacterNamesById,
 } from './cast-slice';
 import type { AnalyseResponse, Character, VoiceMatchResponse } from '../lib/types';
+import copiedSlots from '../../server/src/__fixtures__/manual-link-copied-slots.json';
 
 const makeChar = (id: string, overrides: Partial<Character> = {}): Character => ({
   id,
@@ -649,6 +650,25 @@ describe('castSlice — applyManualMatch (POST /cast/link-prior response)', () =
     expect('voiceUuid' in legacy).toBe(false);
     expect(legacy.overrideTtsVoices).toEqual({ kokoro: { name: 'af_bella' } });
   });
+
+  /* #6304 — the reply the real route sends (cast-link-prior.test.ts) applied to each browser row. */
+  it.each(copiedSlots.cases)(
+    'merges the slots the link copied under the row\'s own, on a row with $name (#6304)',
+    ({ before, after }) => {
+      const overrides = before ? { overrideTtsVoices: before as Character['overrideTtsVoices'] } : {};
+      const next = castSlice.reducer(
+        baseState([makeChar('wren', overrides), makeChar('wren_b', overrides)]),
+        castActions.applyManualMatch({
+          characterId: 'wren',
+          matchedFrom: { bookId: 'b1', characterId: 'hart', bookTitle: 'Book One', confidence: 1 },
+          voice: { ...copiedSlots.reply, movedCharacterIds: ['wren_b'] },
+        }),
+      );
+      expect(next.characters[0].overrideTtsVoices).toEqual(after);
+      /* The link copied them onto the linked row only. */
+      expect(next.characters[1].overrideTtsVoices).toEqual({ ...before, qwen: copiedSlots.reply.qwen });
+    },
+  );
 
   it('F7, review pass 1: the same-book rows the server moved with it take the voice too; others do not', () => {
     const own = { voiceUuid: 'u_own', overrideTtsVoices: { qwen: { name: 'qwen-u_own' } } };
@@ -2191,5 +2211,276 @@ describe('castSlice — matchFactors belong to the current link only (A120 F5 re
   it('declining a match drops its factors', () => {
     const next = castSlice.reducer(linked(), castActions.declineMatch('m'));
     expect(next.characters[0].matchFactors).toBeUndefined();
+  });
+});
+
+describe('castSlice — mirrorCopiedVoice (#6243)', () => {
+  const borrowed = makeChar('bob', {
+    attributes: ['Male'],
+    voiceUuid: 'old-uuid',
+    voiceId: 'v_narrator',
+    voiceStyle: 'old style',
+    matchedFrom: { bookId: 'b0', characterId: 'n', bookTitle: 'Zero', confidence: 1 },
+    matchFactors: [],
+    declinedVoiceFrom: ['b9'],
+    declinedVoiceUuids: ['u9'],
+  });
+
+  const run = (row: Character) =>
+    castSlice.reducer(
+      baseState([borrowed, makeChar('other')]) as never,
+      castActions.mirrorCopiedVoice({ characterId: 'bob', row }),
+    ).characters;
+
+  it('copies the voice keys from the row and keeps everything else', () => {
+    const row = makeChar('bob', {
+      name: 'Server name',
+      attributes: ['Female'],
+      voiceUuid: 'new-uuid',
+      voiceState: 'tuned',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-new-uuid' } },
+      voiceStyle: 'new style',
+      voiceId: 'v_new',
+      matchedFrom: { bookId: 'b1', characterId: 'm', bookTitle: 'One', confidence: 1 },
+      matchFactors: [],
+      declinedVoiceFrom: ['b2'],
+      declinedVoiceUuids: ['u2'],
+    });
+    const [bob, other] = run(row);
+    expect(bob).toEqual({ ...row, name: 'bob', attributes: ['Male'] });
+    expect(other).toEqual(makeChar('other'));
+  });
+
+  it('deletes a voice key the row lacks', () => {
+    const [bob] = run(makeChar('bob', { voiceUuid: 'new-uuid' }));
+    expect(Object.keys(bob).sort()).toEqual(
+      ['attributes', 'color', 'id', 'name', 'role', 'voiceState', 'voiceUuid'].sort(),
+    );
+  });
+});
+
+describe('castSlice — a row that borrows a linked book\'s voice (#6259)', () => {
+  const lent = {
+    ttsEngine: 'qwen' as const,
+    voiceUuid: 'u-src',
+    voiceStyle: 'calm',
+    overrideTtsVoices: {
+      qwen: {
+        name: 'qwen-u-src',
+        libraryUuid: 'lib',
+        provenance: 'designed' as const,
+        variants: { angry: { name: 'qwen-u-src__angry' } },
+      },
+      coqui: { name: 'xtts-lib', libraryUuid: 'lib', provenance: 'designed' as const },
+    },
+  };
+  const linked = makeChar('bob', { ...lent, borrowedVoice: lent });
+  const after = (...actions: Parameters<typeof castSlice.reducer>[1][]) =>
+    actions.reduce(
+      (s, a) => castSlice.reducer(s, a),
+      baseState([structuredClone(linked)]) as unknown as ReturnType<typeof castSlice.reducer>,
+    ).characters[0];
+
+  it('a designed voice is a new slot, with nothing of the borrowed one', () => {
+    const bob = after(
+      castActions.setQwenOverrideName({ characterId: 'bob', voiceId: 'qwen-bob' }),
+      castActions.setCharacterVoiceUuid({ characterId: 'bob', voiceUuid: 'u-new' }),
+    );
+    expect(bob.overrideTtsVoices?.qwen).toEqual({ name: 'qwen-bob' });
+    expect(bob.voiceUuid).toBe('u-new');
+    /* The other engine is still the linked book's. */
+    expect(bob.borrowedVoice).toEqual({
+      ttsEngine: 'qwen',
+      voiceStyle: 'calm',
+      overrideTtsVoices: { coqui: lent.overrideTtsVoices.coqui },
+    });
+  });
+
+  it('a first uuid is no fork, whichever of the two arrives first', () => {
+    const bob = after(
+      castActions.setCharacterVoiceUuid({ characterId: 'bob', voiceUuid: 'u-new' }),
+      castActions.setQwenOverrideName({ characterId: 'bob', voiceId: 'qwen-bob' }),
+    );
+    expect(bob).toMatchObject({ voiceUuid: 'u-new', overrideTtsVoices: { qwen: { name: 'qwen-bob' } } });
+  });
+
+  it('a My voices assign is a new slot, even of the same voice', () => {
+    const bob = after(
+      castActions.setOverrideVoiceName({
+        characterId: 'bob',
+        engine: 'coqui',
+        name: 'xtts-lib',
+        libraryUuid: 'lib',
+        provenance: 'designed',
+      }),
+    );
+    expect(bob.overrideTtsVoices?.coqui).toEqual(lent.overrideTtsVoices.coqui);
+    expect(bob.borrowedVoice?.overrideTtsVoices).toEqual({ qwen: lent.overrideTtsVoices.qwen });
+    expect(bob.voiceUuid).toBe('u-src');
+  });
+
+  it('a fork onto its own uuid leaves the borrowed slot behind', () => {
+    const bob = after(castActions.forkCharacterVoiceUuid({ characterId: 'bob', voiceUuid: 'u-new' }));
+    expect(bob.voiceUuid).toBe('u-new');
+    expect(bob.overrideTtsVoices?.qwen).toBeUndefined();
+  });
+
+  it('a new manual link drops what the old one lent, and keeps a pick of the row (#6304)', () => {
+    const own = { ...linked, overrideTtsVoices: { ...lent.overrideTtsVoices, gemini: { name: 'Puck' } } };
+    const bob = castSlice.reducer(
+      baseState([structuredClone(own)]) as unknown as ReturnType<typeof castSlice.reducer>,
+      castActions.applyManualMatch({
+        characterId: 'bob',
+        matchedFrom: { bookId: 'other', characterId: 'bob', bookTitle: 'Other' },
+      }),
+    ).characters[0];
+    expect(bob.overrideTtsVoices).toEqual({ gemini: { name: 'Puck' } });
+    expect(bob.voiceUuid).toBeUndefined();
+    expect(bob.borrowedVoice?.overrideTtsVoices).toEqual({});
+  });
+
+  it('a copied voice replaces the mark', () => {
+    const row = makeChar('bob', { overrideTtsVoices: { qwen: { name: 'qwen-copy' } } });
+    expect(after(castActions.mirrorCopiedVoice({ characterId: 'bob', row })).borrowedVoice).toBeUndefined();
+  });
+
+  it.each([
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
+    ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
+  ])('%s keeps the mark and the uuid with the voice', (_name, action) => {
+    expect(after(action)).toMatchObject({ ...lent, borrowedVoice: lent });
+  });
+});
+
+describe('castSlice — the shared-voice mark (#6283)', () => {
+  const marked = makeChar('bob', { voiceId: 'v', sharedVoiceId: 'v' });
+  const after = (action: Parameters<typeof castSlice.reducer>[1]) =>
+    castSlice.reducer(
+      baseState([structuredClone(marked)]) as unknown as ReturnType<typeof castSlice.reducer>,
+      action,
+    ).characters[0];
+
+  it('a copied voice takes the mark from the answered row', () => {
+    const row = makeChar('bob', { voiceUuid: 'u' });
+    expect(
+      after(castActions.mirrorCopiedVoice({ characterId: 'bob', row })).sharedVoiceId,
+    ).toBeUndefined();
+    expect(
+      after(castActions.mirrorCopiedVoice({ characterId: 'bob', row: marked })).sharedVoiceId,
+    ).toBe('v');
+  });
+
+  const run = (rows: Character[], action: Parameters<typeof castSlice.reducer>[1]) =>
+    castSlice.reducer(
+      baseState(structuredClone(rows)) as unknown as ReturnType<typeof castSlice.reducer>,
+      action,
+    ).characters;
+  const left = { voiceId: 'v', ownVoiceId: 'v' };
+
+  it('markOwnVoice takes that row only off the share', () => {
+    const next = run(
+      [marked, { ...marked, id: 'other' }],
+      castActions.markOwnVoice({ characterId: 'bob' }),
+    );
+    expect(next[0]).toMatchObject(left);
+    expect(next[0].sharedVoiceId).toBeUndefined();
+    expect(next[1]).toEqual({ ...marked, id: 'other' });
+  });
+
+  it('markOwnVoice leaves a row with no counting mark as it is', () => {
+    const stale = { ...marked, sharedVoiceId: 'w' };
+    expect(run([stale], castActions.markOwnVoice({ characterId: 'bob' }))[0]).toEqual(stale);
+  });
+
+  it('a recorded "Don\'t reuse" ends the share', () => {
+    const [bob] = run(
+      [marked],
+      castActions.setDeclinedVoice({
+        characterId: 'bob',
+        declinedVoiceFrom: ['b1'],
+        declinedVoiceUuids: [],
+      }),
+    );
+    expect(bob).toMatchObject(left);
+    expect(bob.sharedVoiceId).toBeUndefined();
+  });
+
+  const source = makeChar('v', { name: 'Wren', aliases: ['Wren Sparrow'] });
+  const named = makeChar('sparrow', { name: 'Wren Sparrow', voiceId: 'v', sharedVoiceId: 'v' });
+  const unnamed = makeChar('ashby', { name: 'Ashby', voiceId: 'v', sharedVoiceId: 'v' });
+
+  /* Which rows leave the share is the route's answer (cast-aliases.ts): it reads the whole
+     series, the browser only one book. */
+  it.each([
+    [
+      'unlinking',
+      (leftShare?: string[]) =>
+        castActions.applyUnlinkAlias({
+          sourceCharacterId: 'v',
+          aliasName: 'wren sparrow',
+          newCharacter: makeChar('new', { name: 'Wren Sparrow' }),
+          leftShare,
+        }),
+    ],
+    [
+      'repointing',
+      (leftShare?: string[]) =>
+        castActions.applyRepointAlias({
+          sourceCharacterId: 'v',
+          aliasName: 'wren sparrow',
+          targetCharacterId: 'new',
+          leftShare,
+        }),
+    ],
+  ])('%s an alias ends the share of the rows the route names, and no other', (_what, action) => {
+    const rows = [source, named, unnamed, makeChar('new')];
+    const next = run(rows, action(['ashby']));
+    expect(next[2]).toMatchObject(left);
+    expect(next[2].sharedVoiceId).toBeUndefined();
+    expect(next[1]).toEqual(named);
+    expect(run(rows, action(undefined))[1]).toEqual(named);
+  });
+
+  it('a copied voice takes ownVoiceId from the answered row', () => {
+    const row = makeChar('bob', { voiceId: 'v', ownVoiceId: 'v' });
+    const [bob] = run([marked], castActions.mirrorCopiedVoice({ characterId: 'bob', row }));
+    expect(bob).toMatchObject(left);
+    const [back] = run(
+      [row],
+      castActions.mirrorCopiedVoice({ characterId: 'bob', row: makeChar('bob') }),
+    );
+    expect(back.ownVoiceId).toBeUndefined();
+  });
+
+  it.each([
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
+    ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
+  ])('%s keeps ownVoiceId with the voice id', (_name, action) => {
+    expect(run([makeChar('bob', left)], action)[0]).toMatchObject(left);
+  });
+
+  const matchedFrom = { bookId: 'b0', characterId: 'x', bookTitle: 'One', confidence: 1 };
+
+  it.each([
+    ['a hand link puts the row back on the linked voice', 'generated', undefined],
+    ['a hand link leaves a locked row on its own voice', 'locked', 'v'],
+  ] as const)('%s', (_what, voiceState, ownVoiceId) => {
+    const [bob] = run(
+      [makeChar('bob', { ...left, voiceState })],
+      castActions.applyManualMatch({ characterId: 'bob', matchedFrom, voiceId: 'v' }),
+    );
+    expect(bob.ownVoiceId).toBe(ownVoiceId);
+  });
+
+  it.each([
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
+    ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
+    ['a chapter snapshot', castActions.mergeCharacters([makeChar('bob')])],
+  ])('%s keeps the mark with the voice id', (_name, action) => {
+    expect(after(action)).toMatchObject({ voiceId: 'v', sharedVoiceId: 'v' });
   });
 });

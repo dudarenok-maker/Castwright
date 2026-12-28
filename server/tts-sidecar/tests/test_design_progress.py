@@ -95,6 +95,8 @@ def test_mint_variant_reports_phases_in_order(monkeypatch):
     qeng._base17 = _FakeBase17()
     qeng._base = _FakeBase()
     monkeypatch.setattr(qeng, "_ensure_base17_loaded", lambda device=None: None)
+    # The mint also asks whether the 1.7B weights are in the HF cache.
+    monkeypatch.setattr(main, "_qwen_base17_weights_present", lambda: True)
     monkeypatch.setattr(qeng, "_ensure_base_loaded", lambda device=None: None)
     monkeypatch.setattr(qeng, "_load_voice_prompt", lambda v: ([_Item()], "english", True))
     monkeypatch.setattr(qeng, "_icl_instruct_synth", lambda *a, **k: (np.zeros(10, dtype="float32"), 24000))

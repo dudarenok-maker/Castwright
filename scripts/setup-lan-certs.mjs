@@ -139,9 +139,15 @@ export async function setupLanCerts({ silent = false } = {}) {
     return null;
   }
 
-  mkdirSync(certDir, { recursive: true });
+  let ips;
+  try {
+    mkdirSync(certDir, { recursive: true });
+    ips = enumerateLanIps();
+  } catch (err) {
+    warn(`cannot make the certificate folder or list this machine's addresses: ${err?.message ?? err}`, silent);
+    return null;
+  }
 
-  const ips = enumerateLanIps();
   const hosts = buildCertHosts(ips);
   log(`generating cert for hosts: ${hosts.join(', ')}`);
 

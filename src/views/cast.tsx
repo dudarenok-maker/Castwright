@@ -23,10 +23,12 @@ import { VariantGlyphStrip } from '../components/variant-glyph-strip';
 import {
   resolveVoiceStatus,
   statusFilterKeys,
+  rendersInQwen,
   usedEmotionsByCharacter,
   countMissingVariants,
   type StatusPillColor,
 } from '../lib/voice-status';
+import { setTierForCast } from '../lib/cast-tier';
 import { VoiceLibraryPanel } from '../components/voice-library-panel';
 import type {
   Character,
@@ -50,10 +52,16 @@ import { notificationsActions } from '../store/notifications-slice';
 import { bookMetaActions, selectProsodyEnabled } from '../store/book-meta-slice';
 import { distinctDriftChapterCount } from '../store/revisions-slice';
 import { handleCastIdentityBusy, rehydrateCastAfterAnalysis } from '../store/cast-gate';
+import { copyVoiceFlow } from '../store/copy-voice-flow';
+import { assignPresetFlow, cardRefusal } from '../store/assign-preset-flow';
 import { useSamplePlayback } from '../lib/use-sample-playback';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { sampleScopeFor } from '../lib/sample-scope';
-import { resolveDisplayTtsVoice, resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
+import {
+  resolveDisplayTtsVoice,
+  rowSampleSubject,
+  resolveTtsVoiceForCharacter,
+} from '../lib/tts-voice-mapping';
 import { gradientForTtsVoice } from '../lib/voice-palette';
 import {
   ALL_TTS_ENGINES,
@@ -485,12 +493,20 @@ export function CastView({
      handleDrop code path. Cancelled via the sticky banner's Cancel button,
      by tapping the same Assign pill again, or by completing the assignment. */
   const [assigningVoice, setAssigningVoice] = useState<Voice | null>(null);
+  /* #6243 — the Assign waiting on "replace this voice?", and the one-copy-at-a-time guard. */
+  const [replaceAsk, setReplaceAsk] = useState<{
+    bookId: string;
+    charId: string;
+    voice: Voice;
+  } | null>(null);
+  const copyingVoice = useRef(false);
   const [selectedCharIds, setSelectedCharIds] = useState<string[]>([]);
   const [compareIds, setCompareIds] = useState<[string, string] | null>(null);
   /* PR4 — bulk tier pin/reset dialog state */
   const [pinDialogOpen, setPinDialogOpen] = useState(false);
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
   const ttsModelKey = useAppSelector((s) => s.ui.ttsModelKey);
+  const personaWriter = useAppSelector((s) => s.account?.personaWriter);
   const ttsEngine = engineForModelKey(ttsModelKey);
   /* "Design full cast" — the open book + the in-flight bulk-design snapshot. */
   const bookId = useAppSelector((s) => (s.ui.stage.kind === 'ready' ? s.ui.stage.bookId : null));
@@ -939,9 +955,8 @@ export function CastView({
   const effectiveEngineFor = (c: Character): TtsEngine => c.ttsEngine ?? ttsEngine;
 
   /* fe-32 — demand-driven variant work-list for the scope picker, scoped the
-     SAME way the cast rows' "Needs variants" chip is (effective project engine
-     OR a matched Qwen library voice) so the picker count can't disagree with
-     the rows. Counts every emotion character's missing variants; `hasBase`
+     SAME way the cast rows' "Needs variants" chip is (`rendersInQwen`) so the
+     picker count can't disagree with the rows. Counts every emotion character's missing variants; `hasBase`
      splits the actionable-now total (`readyTasks`) from the work blocked behind
      a missing base voice (`blockedTasks`/`blockedChars`). */
   /* Every findVoiceForCharacter call in this view passes preferCurrentBook:
@@ -949,7 +964,7 @@ export function CastView({
      roster, so preferring a same-id `source: 'current'` match is safe (see
      the function's doc comment for why that's NOT true everywhere). */
   const isQwenForVariants = (c: Character): boolean =>
-    effectiveEngineFor(c) === 'qwen' || findVoiceForCharacter(c, library, true)?.ttsVoice?.provider === 'qwen';
+    rendersInQwen(c, findVoiceForCharacter(c, library, true), effectiveEngineFor(c));
   const variantTasks = useMemo(
     () => buildVariantTasks(characters, usedEmotions, isQwenForVariants),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -984,9 +999,8 @@ export function CastView({
   const designRunningHere = designActive?.state === 'running' && designActive.bookId === bookId;
   const designRunningElsewhere =
     designActive?.state === 'running' && designActive.bookId !== bookId;
-  /* A "Qwen book" = any character that resolves to Qwen — a per-character engine
-     override OR a matched Qwen library voice — independent of the global
-     `ttsModelKey`. Design full cast designs Qwen voices, so its visibility tracks
+  /* A "Qwen book" = any character that renders in Qwen (`rendersInQwen`) —
+     independent of the global `ttsModelKey`. Design full cast designs Qwen voices, so its visibility tracks
      the CAST, not the global playback engine: a book with a Qwen cast (Kokoro as
      per-character backup) still surfaces the control even when the user's global
      model is Kokoro. This is why a fully-Qwen-designed sample shows it in the tour. */
@@ -1025,9 +1039,8 @@ export function CastView({
 
   async function onConfirmPin() {
     if (!bookId) return;
-    const voiceIds = [...new Set(qwenMembers.map((c) => c.voiceId ?? c.id))];
     try {
-      await Promise.all(voiceIds.map((vid) => api.setCastTier(bookId, vid, 'qwen3-tts-1.7b')));
+      await setTierForCast(bookId, qwenMembers, characters, 'qwen3-tts-1.7b');
       setPinDialogOpen(false);
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
       qwenMembers.forEach((c) =>
@@ -1040,9 +1053,8 @@ export function CastView({
 
   async function onConfirmReset() {
     if (!bookId) return;
-    const voiceIds = [...new Set(qwenMembers.map((c) => c.voiceId ?? c.id))];
     try {
-      await Promise.all(voiceIds.map((vid) => api.setCastTier(bookId, vid, null)));
+      await setTierForCast(bookId, qwenMembers, characters, null);
       setResetDialogOpen(false);
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
       qwenMembers.forEach((c) =>
@@ -1106,7 +1118,7 @@ export function CastView({
       if (hasEmotionVariants) {
         tally.set('Variants', { color: 'library', count: (tally.get('Variants')?.count ?? 0) + 1 });
       }
-      const isQwen = effectiveEngine === 'qwen' || voice?.ttsVoice?.provider === 'qwen';
+      const isQwen = rendersInQwen(c, voice, effectiveEngine);
       if (isQwen && countMissingVariants(c, usedEmotions.get(c.id)) > 0) {
         tally.set('Needs variants', {
           color: 'warning',
@@ -1133,9 +1145,12 @@ export function CastView({
     )
     .sort(compareCastRows);
 
-  async function playSampleFor(c: Character, voice: Voice | undefined) {
+  /* `fromCard`: the card's own Play, which speaks the voice the card names (#6259). A row's
+     Play speaks what the row renders with. */
+  async function playSampleFor(c: Character, voice: Voice | undefined, fromCard = false) {
     const sampleVoiceId = sampleScopeFor(c, bookId ?? undefined);
-    const effectiveEngine = effectiveEngineFor(c);
+    const card = fromCard && voice?.ttsVoice?.name ? voice : undefined;
+    const effectiveEngine = (card?.ttsVoice?.provider as TtsEngine) ?? effectiveEngineFor(c);
     const effectiveModelKey = modelKeyForEngineChoice(effectiveEngine, ttsModelKey);
     /* Server appends a hash of (text, voiceName) to the cached filename so
        attribute edits don't return stale audio. Match by prefix (keyed on the
@@ -1149,7 +1164,8 @@ export function CastView({
     /* Qwen is bespoke — a sample can only synth once a voice has been designed
        (its voiceId pinned in overrideTtsVoices.qwen). The cast row has no
        in-place design affordance, so point the user at the profile. */
-    const designedQwenVoiceId = c.overrideTtsVoices?.qwen?.name;
+    const designedQwenVoiceId =
+      card?.overrideTtsVoices?.qwen?.name ?? c.overrideTtsVoices?.qwen?.name;
     if (effectiveEngine === 'qwen' && !designedQwenVoiceId) {
       setRow(c.id, {
         loading: false,
@@ -1157,17 +1173,6 @@ export function CastView({
       });
       return;
     }
-    /* fs-38 Wave 3c Task 25 [EX-14] — the coqui counterpart of the qwen slot
-       read above, mirroring the server's isCloneEngine branch
-       (tts/voice-mapping.ts pickVoiceForEngine, Task 16). Unlike qwen, coqui
-       always has a valid catalog fallback (resolveTtsVoiceForCharacter's
-       stableHash bucket below) even with no library assignment, so there is
-       no "no voice yet" error state to gate on here — only the
-       requestSubject injection further down needs this. */
-    const clonedCoquiSlot = c.overrideTtsVoices?.coqui;
-    const isClonedCoqui =
-      !!clonedCoquiSlot?.libraryUuid &&
-      (clonedCoquiSlot.provenance === 'cloned' || clonedCoquiSlot.provenance === 'designed');
     const stubTtsVoice = resolveTtsVoiceForCharacter(c, effectiveEngine);
     const subject: Voice = voice ?? {
       id: sampleVoiceId,
@@ -1197,29 +1202,19 @@ export function CastView({
       effectiveEngine === 'qwen' && designedQwenVoiceId
         ? {
             ...subject,
-            voiceUuid: c.voiceUuid ?? voice?.voiceUuid,
+            voiceUuid: card?.voiceUuid ?? c.voiceUuid ?? voice?.voiceUuid,
             overrideTtsVoices: {
               ...(subject.overrideTtsVoices ?? {}),
               qwen: { name: designedQwenVoiceId },
             },
           }
-        : /* fs-38 Wave 3c Task 25 [EX-14][ADV-H1] — same injection for a
-             cloned/designed coqui slot, so Play actually samples the clone
-             the chapter will render instead of the stock catalog fallback
-             `stubTtsVoice` above already labels the row with. */
-          effectiveEngine === 'coqui' && isClonedCoqui
-          ? {
-              ...subject,
-              overrideTtsVoices: {
-                ...(subject.overrideTtsVoices ?? {}),
-                coqui: {
-                  name: clonedCoquiSlot!.name,
-                  libraryUuid: clonedCoquiSlot!.libraryUuid,
-                  provenance: clonedCoquiSlot!.provenance,
-                },
-              },
-            }
-          : subject;
+        : effectiveEngine === 'qwen'
+          ? subject
+          : card
+            ? cardSampleSubject(card, effectiveEngine)
+            : /* fs-38 Wave 3c Task 25 [EX-14][ADV-H1] — a cloned/designed coqui slot travels
+                 on the row's own slot, so Play samples the clone the chapter renders. */
+              rowSampleSubject(subject, c, effectiveEngine);
     const characterHint = buildCharacterHint(c);
     setRow(c.id, { loading: true, error: undefined });
     try {
@@ -1254,23 +1249,73 @@ export function CastView({
     }
   }
 
-  function applyVoiceToCharacter(charId: string, voice: Voice) {
-    setCharacters((prev) =>
-      prev.map((c) =>
-        c.id === charId
-          ? {
-              ...c,
-              voiceId: voice.id,
-              voiceState: voice.source === 'library' ? 'reused' : 'tuned',
-              attributes: voice.attributes,
-              matchedFrom:
-                voice.source === 'library'
-                  ? { bookTitle: voice.bookTitle, confidence: 0.92 }
-                  : undefined,
-            }
-          : c,
+  /* One Assign at a time, whichever flow it takes. */
+  async function oneAssignAtATime(run: () => Promise<void>) {
+    if (copyingVoice.current) {
+      dispatch(
+        notificationsActions.pushToast({
+          kind: 'info',
+          message: 'Still assigning the last voice. Try again in a moment.',
+        }),
+      );
+      return;
+    }
+    copyingVoice.current = true;
+    try {
+      await run();
+    } finally {
+      copyingVoice.current = false;
+    }
+  }
+
+  /* #6259 — between two presets, Assign pins the voice named on the card. */
+  async function assignPreset(charId: string, voice: Voice) {
+    if (!bookId) return;
+    await oneAssignAtATime(() =>
+      dispatch(
+        assignPresetFlow({
+          bookId,
+          characterId: charId,
+          card: voice,
+          projectEngine: ttsEngine,
+          eligibleTtsEngines,
+        }),
       ),
     );
+  }
+
+  /* #6243 — when either engine is Qwen, Assign copies the voice on the server. */
+  async function assignVoice(charId: string, voice: Voice, replace = false) {
+    const target = characters.find((c) => c.id === charId);
+    if (!target) return;
+    const toast = (message: string) => {
+      dispatch(notificationsActions.pushToast({ kind: 'error', message }));
+    };
+    const effective = effectiveEngineFor(target);
+    if (effective !== 'qwen' && ttsEngine !== 'qwen') return assignPreset(charId, voice);
+    const cloned = [effective, ttsEngine].some(
+      (e) => voice.overrideTtsVoices?.[e]?.provenance === 'cloned',
+    );
+    if (cloned) {
+      return toast('This is a cloned voice, or a copy of one. Assign it from My voices instead.');
+    }
+    const owner = voice.voiceOwner;
+    if (!owner) {
+      if (effective === 'qwen') {
+        return toast(
+          cardRefusal(voice) ??
+            `${voice.character} has no designed voice yet. Design one first, then assign it.`,
+        );
+      }
+      return assignPreset(charId, voice);
+    }
+    if (!bookId || (owner.bookId === bookId && owner.characterId === charId)) return;
+    await oneAssignAtATime(async () => {
+      const outcome = await dispatch(
+        copyVoiceFlow({ bookId, characterId: charId, owner, engine: ttsEngine, replace }),
+      );
+      if (outcome === 'voice_exists') setReplaceAsk({ bookId, charId, voice });
+    });
   }
 
   /* Tier-2b merge-suggestion handlers. Accept folds the source character
@@ -1338,7 +1383,7 @@ export function CastView({
     }
     const voice = findVoice(draggingVoiceId);
     if (!voice) return;
-    applyVoiceToCharacter(charId, voice);
+    void assignVoice(charId, voice);
     setDraggingVoiceId(null);
     setDropTargetCharId(null);
   }
@@ -1352,7 +1397,7 @@ export function CastView({
       setAssigningVoice(null);
       return;
     }
-    applyVoiceToCharacter(charId, assigningVoice);
+    void assignVoice(charId, assigningVoice);
     setAssigningVoice(null);
   }
 
@@ -1365,6 +1410,8 @@ export function CastView({
       (prev?.familyKey ?? prev?.id) === (voice.familyKey ?? voice.id) ? null : voice,
     );
   }
+
+  const replaceName = characters.find((c) => c.id === replaceAsk?.charId)?.name;
 
   /* Plan 81 wave 3 — responsive layout split:
      - `<lg:` (mobile + tablet): single-column. The voice library opens
@@ -1485,6 +1532,7 @@ export function CastView({
                         else startDesign(scope);
                       }}
                       onClose={() => setScopeOpen(false)}
+                      personaWriter={personaWriter}
                     />
                   </>
                 )}
@@ -2397,7 +2445,7 @@ export function CastView({
             characters={characters}
             onOpenProfile={onOpenProfile}
             onPlaySample={(c, v) => {
-              void playSampleFor(c, v);
+              void playSampleFor(c, v, true);
             }}
             onTapAssign={handleTapAssignToggle}
             assigningVoiceId={assigningVoice?.familyKey ?? assigningVoice?.id ?? null}
@@ -2459,7 +2507,7 @@ export function CastView({
                   onOpenProfile(id);
                 }}
                 onPlaySample={(c, v) => {
-                  void playSampleFor(c, v);
+                  void playSampleFor(c, v, true);
                 }}
                 displayMode="sheet"
                 onTapAssign={(v) => {
@@ -2515,12 +2563,35 @@ export function CastView({
         onConfirm={() => { void onConfirmReset(); }}
         onClose={() => setResetDialogOpen(false)}
       />
+
+      {/* #6243 — Assign onto a character that already has a designed voice. */}
+      <ConfirmDialog
+        open={replaceAsk !== null && replaceAsk.bookId === bookId}
+        title={`Replace ${replaceName}'s voice?`}
+        body={`${replaceName} already has a designed voice. Assigning will replace it with a copy of ${replaceAsk?.voice.voiceOwner?.character}'s voice, including any emotion variants. This can't be undone.`}
+        confirmLabel="Replace voice"
+        cancelLabel="Keep current voice"
+        onConfirm={() => {
+          if (!replaceAsk) return;
+          setReplaceAsk(null);
+          void assignVoice(replaceAsk.charId, replaceAsk.voice, true);
+        }}
+        onClose={() => setReplaceAsk(null)}
+      />
     </div>
   );
 }
 
 function ttsLabel(key: TtsModelKey): string {
   return TTS_MODEL_OPTIONS.find((o) => o.id === key)?.label ?? key;
+}
+
+/* The card's Play: pin the name the card shows, keeping a library slot that the name stands for. */
+function cardSampleSubject(card: Voice, engine: TtsEngine): Voice {
+  const name = card.ttsVoice!.name;
+  const slot = card.overrideTtsVoices?.[engine];
+  const kept = slot?.libraryUuid && name === `xtts-${slot.libraryUuid}` ? slot : { name };
+  return { ...card, overrideTtsVoices: { [engine]: kept }, overrideTtsVoice: null };
 }
 
 /* resolveDisplayTtsVoice now lives in ../lib/tts-voice-mapping (pure + testable
@@ -2559,7 +2630,7 @@ function StatusPill({
     effectiveEngine,
     renderedFallbackEngine,
   );
-  const isQwen = effectiveEngine === 'qwen' || voice?.ttsVoice?.provider === 'qwen';
+  const isQwen = rendersInQwen(c, voice, effectiveEngine);
   const usedEmotions = usedEmotionsForChar ?? new Set<string>();
   const designed = new Set(Object.keys(c.overrideTtsVoices?.qwen?.variants ?? {}));
   const hasVariants = designed.size > 0;

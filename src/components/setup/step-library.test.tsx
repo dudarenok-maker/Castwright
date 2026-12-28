@@ -22,6 +22,8 @@ function makeStore(over: AccountPreload = {}) {
   });
 }
 // getLibrary() shape is { authors: [{ name, series: [{ name, books: [] }] }] }.
+const CONTAINER_SENTENCE =
+  'This folder is set by the container. To use another one, change CASTWRIGHT_WORKSPACE and run docker compose up -d.';
 const EMPTY_LIB = { authors: [] };
 const TWO_BOOKS = { authors: [{ name: 'A', series: [{ name: 'S', books: [{}, {}] }] }] };
 
@@ -77,5 +79,26 @@ describe('StepLibrary', () => {
   it('empty library renders the "nothing to move" copy', async () => {
     render(<Provider store={makeStore()}><StepLibrary readiness={READINESS} /></Provider>);
     expect(await screen.findByText(/nothing to move/i)).toBeInTheDocument();
+  });
+
+  it('in a container shows the path and the sentence, with no input, help or Save (#433)', async () => {
+    render(<Provider store={makeStore({ workspaceRoot: '/workspace', workspaceSource: 'container' })}>
+      <StepLibrary readiness={READINESS} /></Provider>);
+    expect(await screen.findByText('/workspace')).toBeInTheDocument();
+    expect(screen.getByText(CONTAINER_SENTENCE)).toBeInTheDocument();
+    expect(screen.queryByText(/home directory/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByText(/change library folder/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/nothing to move|does not move existing files/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument();
+  });
+
+  it('outside a container keeps the input and Save button (#433)', async () => {
+    render(<Provider store={makeStore({ workspaceSource: 'env' })}>
+      <StepLibrary readiness={READINESS} /></Provider>);
+    expect(await screen.findByLabelText(/library folder/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /save/i })).toBeInTheDocument();
+    expect(screen.getByText(/folder in your home directory/i)).toBeInTheDocument();
+    expect(screen.queryByText(CONTAINER_SENTENCE)).not.toBeInTheDocument();
   });
 });

@@ -329,3 +329,26 @@ describe('the reader test', () => {
     expect(got.all.errorRate).toBeCloseTo(100 - (100 * 70) / 90, 10);
   });
 });
+
+/* A card set states the server code its results ran on, so that readings of one build are
+   never applied to the results of another. */
+describe('the build a card set was made from', () => {
+  const on = (build: string, l: ResultLine): ResultLine =>
+    ({ ...l, header: { build } }) as ResultLine;
+  const results = (full: string, units: string) => [
+    on(full, line('p1', 'full')),
+    on(units, line('p1', 'units', reply('ada', 'ada'))),
+  ];
+
+  it('is written in the key', () => {
+    const collected = collectDisagreements(input([passage('p1')], results('b1', 'b1')));
+    expect(collected.builds).toEqual(['b1']);
+    expect(buildCardSet('local-de', collected, [passage('p1')], source).key.builds).toEqual(['b1']);
+  });
+
+  it('is one: results of two builds make no cards', () => {
+    expect(() => collectDisagreements(input([passage('p1')], results('b1', 'b2')))).toThrow(
+      'results of 2 builds',
+    );
+  });
+});

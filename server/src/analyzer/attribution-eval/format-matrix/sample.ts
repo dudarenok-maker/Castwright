@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { conventionsFor } from '../../dialogue-structure/lang/index.js';
 import { buildNameIndex } from '../../dialogue-structure/name-matcher.js';
 import { parseChapterStructure } from '../../dialogue-structure/parser.js';
-import { hasWrappedLines } from '../../stage2-output-shape.js';
+import { hasWrappedLines } from '../../wrapped-lines.js';
 import { parseRosterSnapshot, type RosterSnapshot } from '../roster-schema.js';
 import { parseLabelledChapter } from '../schema.js';
 import { loadPdncNovel, parseCsv, PDNC_NOVELS, pythonStrings } from './pdnc.js';

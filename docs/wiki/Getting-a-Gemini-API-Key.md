@@ -15,6 +15,7 @@ That's it — pick any Gemini model under **Defaults for new books → Analysis 
 
 ## Good to know
 
+- **You don't need a key to design voices.** Without one, your default analysis model writes the short description behind each designed voice. Once a key is saved, Gemini writes it by default, and the character's name, profile and up to six of their lines are sent to Google, even if your books are analysed by a local model. **Persona generation engine** in [Advanced Settings](Advanced-Settings) changes that.
 - **The free tier is fine for analysis.** You don't need billing enabled to start. Google publishes the current free-tier limits on the same site.
 - **Your key stays on your machine.** Castwright stores it in your per-user settings file (`~/.castwright/user-settings.json`, plaintext, gitignored) — the same trust model as `server/.env`. It's never sent anywhere but Google.
 - **Analysis fails immediately with "Gemini … returned an empty response"?** That's Google's recitation filter blocking a copyrighted-book chapter, not a bad key. Switch the analysis model to `gemma-4-31b-it`, or go fully local with Ollama. See [Installing Castwright](Installing-Castwright) and [Analysis & the Analyzer](Analysis-and-the-Analyzer) for the details.

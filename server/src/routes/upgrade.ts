@@ -20,6 +20,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { getAppVersion } from '../app-version.js';
+import { isContainer } from '../container.js';
 import { anyJobInFlight } from '../upgrade/busy-probe.js';
 import { readStamp } from '../../tts-sidecar/scripts/venv-migration.mjs';
 import { validateUpgradeZip } from '../upgrade/zip-validate.js';
@@ -98,6 +99,13 @@ const uploadMw = multer({
 
 export const upgradeRouter = Router();
 
+/* #433 -- in a container an in-app update would unpack into the container's own
+   layer and then stop the container. */
+const CONTAINER_REFUSAL = {
+  error: 'Castwright is running in a container. Update it with "docker compose pull", then "docker compose up -d".',
+  code: 'container',
+};
+
 upgradeRouter.get('/state', (req: Request, res: Response) => {
   const p = paths();
   const busy = anyJobInFlight();
@@ -118,6 +126,7 @@ upgradeRouter.get('/state', (req: Request, res: Response) => {
 });
 
 upgradeRouter.post('/stage', (req: Request, res: Response) => {
+  if (isContainer()) return res.status(409).json(CONTAINER_REFUSAL);
   const busy = anyJobInFlight();
   if (busy.busy) {
     return res.status(409).json({ error: 'A generation or analysis job is in flight.', ...busy });
@@ -177,6 +186,7 @@ upgradeRouter.post('/abort', (_req: Request, res: Response) => {
 });
 
 upgradeRouter.post('/apply', async (_req: Request, res: Response) => {
+  if (isContainer()) return res.status(409).json(CONTAINER_REFUSAL);
   const p = paths();
   const busy = anyJobInFlight();
   if (busy.busy) {

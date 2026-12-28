@@ -63,10 +63,11 @@ export function AboutView() {
             each book in its own tongue.
           </p>
           <p className="text-ink/70 max-w-prose">
-            It renders at home, on a machine you may already own. {HARDWARE_LINE} Your book never
-            leaves the house — no meter, no monthly fee, no server that can take your library away. A
-            companion app — Android now, iOS at launch — plays your library anywhere, or export to
-            the audiobook player you already use.
+            It renders at home, on a machine you may already own. {HARDWARE_LINE} By default your book
+            stays in the house; a Gemini key or a remote endpoint sends text out, and an import may
+            look up its title and author for a cover. No meter, no monthly fee, no server that can take
+            your library away. A companion app — Android now, iOS at launch — plays your library
+            anywhere, or export to the audiobook player you already use.
           </p>
         </section>
 

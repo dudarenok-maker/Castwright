@@ -27,17 +27,23 @@ import {
   CarriedBadge,
   VariantsBadge,
 } from '../components/primitives';
-import { resolveVoiceStatus } from '../lib/voice-status';
+import { borrowsVoiceLink, hasDesignedVoice, hasOwnDesign, resolveVoiceStatus } from '../lib/voice-status';
 import { CHAR_COLORS } from '../lib/colors';
 import { sampleScopeFor } from '../lib/sample-scope';
 import type { Character, Voice, CharColor } from '../lib/types';
 import { useSamplePlayback } from '../lib/use-sample-playback';
 import { playSampleWithAutoLoad, type SampleStatus } from '../lib/play-sample-with-auto-load';
-import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
+import {
+  resolveTtsVoiceForCharacter,
+  rowSampleSubject,
+} from '../lib/tts-voice-mapping';
+import { withoutBorrowedVoice } from '../lib/saved-voices';
 import { gradientForTtsVoice } from '../lib/voice-palette';
 import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
+import { refreshVoiceCards, saveVoiceOverride } from '../store/assign-voice-shared';
+import { takeCastVoices } from '../store/take-cast-voices';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
 import { voicesActions } from '../store/voices-slice';
 import { notificationsActions } from '../store/notifications-slice';
@@ -274,6 +280,7 @@ export function ProfileDrawer({
   const readOnly = useCastReadOnly();
   const store = useStore<RootState>();
   const ttsModelKey = useAppSelector((s) => s.ui.ttsModelKey);
+  const personaWriter = useAppSelector((s) => s.account?.personaWriter);
   /* #3084 W4 — a persona engine on the Voice engine's card pauses a running render first. */
   const { guard: personaGuard, modal: personaGuardModal } = useLocalAnalyzerGuard({ purpose: 'design' });
   const ttsEngine = engineForModelKey(ttsModelKey);
@@ -366,6 +373,11 @@ export function ProfileDrawer({
         ? character.ttsEngine
         : 'default',
   );
+  /* #6283 — what the drawer opened with, for the Save of a row on a shared voice. */
+  const [opened] = useState(() => ({
+    engine: engineChoice,
+    qwenName: character.overrideTtsVoices?.qwen?.name,
+  }));
   /* The seed alone is not enough: `useState`'s initializer runs once at MOUNT,
      but `eligibleTtsEngines` arrives on a different fetch than the cast. On
      the `?profile=<id>` deep-link cold boot the drawer can mount while
@@ -393,6 +405,32 @@ export function ProfileDrawer({
   personaRef.current = persona;
   const [personaBusy, setPersonaBusy] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
+  /* #6243 — an old "Assign" left some rows with another character's voice id and
+     no voice of their own, or only a title-only `matchedFrom`. Remembered from
+     open: a design mirrors its slot into such a row, and it still borrows its
+     link afterwards. Also read live (#6283): assigning or removing a My voices
+     voice takes a row off a shared voice while the drawer is open. */
+  const [borrowedOnOpen] = useState(() =>
+    borrowsVoiceLink(character, store.getState().cast?.characters ?? []),
+  );
+  const liveCast = useAppSelector((s) => s.cast?.characters);
+  const onSharedVoice = !!character.sharedVoiceId && character.sharedVoiceId === character.voiceId;
+  const borrowsLink =
+    borrowsVoiceLink(character, liveCast ?? []) || (borrowedOnOpen && !onSharedVoice);
+  /* A row with its own slot and no `voiceUuid` renders from the file under `voiceId`, so
+     until it has a uuid its link holds its voice. (A design first moves such a row onto a file of its
+     own and drops the link: `readRowForDesign` in server/src/routes/qwen-voice.ts.)
+     Read on open: a design mirrors a slot into a row that had none. */
+  const [openedWithSlot] = useState(() => hasOwnDesign(character));
+  /* The matched card, only when its voice really is this row's: what the Qwen
+     voice and `voiceUuid` below may fall back to. Without a full link, a card whose
+     voice another character holds is not. */
+  const cardIsAnothers =
+    !character.matchedFrom?.bookId &&
+    !!voice?.voiceOwner &&
+    voice.voiceOwner.characterId !== character.id;
+  const ownCardVoice =
+    !borrowsLink && !cardIsAnothers && hasDesignedVoice(character, voice) ? voice : undefined;
   /* Designed voiceId staged this session — set by Design & preview, read
      by Save to write overrideTtsVoices.qwen.name. Seeds from the existing
      assignment so a re-open of an already-Qwen character can Save without
@@ -403,15 +441,17 @@ export function ProfileDrawer({
      cast row correctly shows the reused Qwen voice. */
   const [designedVoiceId, setDesignedVoiceId] = useState<string | null>(
     character.overrideTtsVoices?.qwen?.name ??
-      voice?.overrideTtsVoices?.qwen?.name ??
-      (voice?.ttsVoice?.provider === 'qwen' ? voice.ttsVoice.name : null) ??
+      ownCardVoice?.overrideTtsVoices?.qwen?.name ??
+      (ownCardVoice?.ttsVoice?.provider === 'qwen' ? ownCardVoice.ttsVoice.name : null) ??
       null,
   );
+  /* #6259 — a redesign was approved in this drawer: its voice can have the name of a borrowed one. */
+  const redesignApprovedRef = useRef(false);
   /* srv-43: voiceUuid of the just-designed or just-approved voice, seeded
      before the cast refetch so "Play 12s" can resolve the uuid-keyed cache
      entry immediately. Starts from the persisted value (if any). */
   const [stagedVoiceUuid, setStagedVoiceUuid] = useState<string | undefined>(
-    character.voiceUuid ?? voice?.voiceUuid,
+    character.voiceUuid ?? ownCardVoice?.voiceUuid,
   );
   /* fs-38 Wave 1, Task 16 — "My voices" picker + "Save to my voices",
      surfaced alongside the Qwen design sub-flow. `libraryActionBusy` holds
@@ -422,6 +462,8 @@ export function ProfileDrawer({
      (`engineError`/`overrideError`) rather than a global toast. */
   const [libraryActionBusy, setLibraryActionBusy] = useState<string | null>(null);
   const [libraryActionError, setLibraryActionError] = useState<string | null>(null);
+  /* #6434 — the `warning` on a SUCCESSFUL assign; amber, never the error slot. */
+  const [libraryActionNotice, setLibraryActionNotice] = useState<string | null>(null);
   /* Defensive read — see EMPTY_MY_VOICES above. */
   const myVoicesEntries = useAppSelector(
     (s) => (s as { voiceLibrary?: { entries: VoiceLibraryEntry[] } }).voiceLibrary?.entries,
@@ -471,6 +513,7 @@ export function ProfileDrawer({
   async function assignMyVoice(entry: VoiceLibraryEntry) {
     if (!bookId) return;
     setLibraryActionError(null);
+    setLibraryActionNotice(null);
     setLibraryActionBusy(entry.voiceUuid);
     try {
       /* Fix wave 2 (review) — send the drawer's PENDING `engineChoice` (local
@@ -481,12 +524,16 @@ export function ProfileDrawer({
          a real backend — this thunk fires the assign immediately, ahead of
          Save. `charModelKey` carries a pending 1.7B tier pin, if any. */
       const intendedModelKey = modelKeyForEngineChoice(engineChoice, ttsModelKey, charModelKey);
-      const { written, warning } = await dispatch(
+      /* #6259 — an engine that a linked book lends the row ends with this assign, so the
+         server judges the one the row renders with then. */
+      const lentEngine = !lockedToQwen && engineChoice === character.borrowedVoice?.ttsEngine;
+      const before = store.getState().cast.characters;
+      const { written, warning, castVoices } = await dispatch(
         assignVoice({
           voiceUuid: entry.voiceUuid,
           bookId,
           characterId: character.id,
-          modelKey: intendedModelKey,
+          modelKey: lentEngine ? ttsModelKey : intendedModelKey,
         }),
       ).unwrap();
       /* fs-38 Wave 3c Task 26 — target the engine this character is actually
@@ -514,17 +561,23 @@ export function ProfileDrawer({
          actually persisted. */
       const routedEngine = engineForModelKey(intendedModelKey);
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
-      for (const engine of written) {
-        dispatch(
-          castActions.setOverrideVoiceName({
-            characterId: character.id,
-            engine,
-            name: `${engine === 'coqui' ? 'xtts' : 'qwen'}-${entry.voiceUuid}`,
-            libraryUuid: entry.voiceUuid,
-            provenance: entry.provenance,
-          }),
-        );
-      }
+      const mirror = () => {
+        for (const engine of written) {
+          dispatch(
+            castActions.setOverrideVoiceName({
+              characterId: character.id,
+              engine,
+              name: `${engine === 'coqui' ? 'xtts' : 'qwen'}-${entry.voiceUuid}`,
+              libraryUuid: entry.voiceUuid,
+              provenance: entry.provenance,
+            }),
+          );
+        }
+      };
+      /* #6283 — this row now has a voice of its own. Before the answer is taken, which keeps
+         every field it does not carry. */
+      dispatch(castActions.markOwnVoice({ characterId: character.id }));
+      dispatch(takeCastVoices(before, castVoices, mirror));
       /* designedVoiceId/stagedVoiceUuid feed Qwen-only derived state
          (sample-subject construction, redesign/compare gating) elsewhere in
          this component — only meaningful, and only safe to set, when the
@@ -544,15 +597,14 @@ export function ProfileDrawer({
           `“${entry.name}” can’t be used on Coqui XTTS v2 — it has no recording to derive from. ` +
             `It’s assigned on Qwen only, so this character still uses a catalogue voice on Coqui.`,
         );
-      } else if (warning) {
+      }
+      if (warning) {
         /* The assign succeeded; the server's `warning` is a non-fatal
            advisory carried by the assign response (e.g., #1953 designed-voice
            language mismatch, #1998 cloned-voice language mismatch, or #1933
            cloned-voice engine-readiness advisory, where #1933 takes priority
-           over #1998 when both apply). Reuse the same inline slot the
-           coqui-decline notice above uses — this file's existing convention
-           for a non-fatal advisory at the point of assignment. */
-        setLibraryActionError(warning);
+           over #1998 when both apply). */
+        setLibraryActionNotice(warning);
       }
     } catch (e) {
       setLibraryActionError((e as Error).message || 'Could not assign this voice.');
@@ -574,12 +626,17 @@ export function ProfileDrawer({
   async function removeAssignedVoice(voiceUuid: string) {
     if (!bookId) return;
     setLibraryActionError(null);
+    setLibraryActionNotice(null);
     setLibraryActionBusy('unassign');
     try {
       const { cleared } = await dispatch(
         unassignVoice({ voiceUuid, bookId, characterId: character.id }),
       ).unwrap();
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
+      /* #6283 — the server removes the mark only when it took a voice away. */
+      if (cleared.length > 0) {
+        dispatch(castActions.markOwnVoice({ characterId: character.id }));
+      }
       for (const engine of cleared) {
         dispatch(
           castActions.clearOverrideVoiceSlot({
@@ -612,6 +669,7 @@ export function ProfileDrawer({
   async function saveToMyVoices() {
     if (!bookId) return;
     setLibraryActionError(null);
+    setLibraryActionNotice(null);
     setLibraryActionBusy('promote');
     try {
       await dispatch(
@@ -826,6 +884,7 @@ export function ProfileDrawer({
     ...character,
     gender: gender || undefined,
     ageRange: ageRange || undefined,
+    tone,
     /* Stage the effective Qwen voice (designed this session OR inherited from
        a reused match) onto the character so `resolveTtsVoiceForCharacter(…,
        'qwen')` resolves it for the card line + sample, instead of reading the
@@ -878,7 +937,10 @@ export function ProfileDrawer({
      have been deleted or revoked out from under the assignment, and that is
      exactly when the user most needs to be able to clear it. The library
      lookup only supplies a display name, and falls back when it misses. */
-  const assignedLibraryUuid = character.overrideTtsVoices?.[effectiveEngine]?.libraryUuid;
+  /* #6259 — not when the row only borrows it from a linked book: there is nothing on it to remove. */
+  const assignedLibraryUuid = character.borrowedVoice?.overrideTtsVoices?.[effectiveEngine]
+    ? undefined
+    : character.overrideTtsVoices?.[effectiveEngine]?.libraryUuid;
   const assignedLibraryName =
     myVoices.find((e) => e.voiceUuid === assignedLibraryUuid)?.name ?? 'This voice';
   const effectiveSampleModelKey = modelKeyForEngineChoice(effectiveEngine, ttsModelKey);
@@ -893,7 +955,7 @@ export function ProfileDrawer({
   const currentEngine: TtsEngine = character.ttsEngine ?? ttsEngine;
   const currentModelKey = modelKeyForEngineChoice(currentEngine, ttsModelKey);
   const currentTtsVoice = resolveTtsVoiceForCharacter(character, currentEngine);
-  const currentSubject: Voice = voice ?? {
+  const currentCard: Voice = voice ?? {
     id: sampleVoiceId,
     character: character.name,
     bookTitle: '',
@@ -904,6 +966,7 @@ export function ProfileDrawer({
     source: 'current' as const,
     ttsVoice: currentTtsVoice,
   };
+  const currentSubject = rowSampleSubject(currentCard, character, currentEngine);
 
   /* Card-line voice descriptor — resolved against the CHARACTER's engine
      (live `engineChoice`, falling back to the project default) rather than
@@ -912,12 +975,9 @@ export function ProfileDrawer({
      ("Kokoro · am_erio · …") doesn't apply — `resolveTtsVoiceForCharacter`
      returns the bespoke "Qwen · Designed voice" / "No voice designed yet"
      line and we use it even when a library voice is matched (Qwen overrides
-     any preset). Preset engines keep the matched library voice's own
-     descriptor, exactly as before. (`effectiveEngine` is derived above.) */
-  const cardTtsVoice =
-    effectiveEngine === 'qwen'
-      ? resolveTtsVoiceForCharacter(editedCharacter, 'qwen')
-      : sampleSubject.ttsVoice;
+     any preset). Preset engines name the row's own voice (#6259).
+     (`effectiveEngine` is derived above.) */
+  const cardTtsVoice = resolveTtsVoiceForCharacter(editedCharacter, effectiveEngine);
 
   /* Conflict detection: a matched library voice carries its own gender +
      age attributes. When the user's edits disagree, keeping the match
@@ -981,7 +1041,7 @@ export function ProfileDrawer({
        book's cast.json) wins over the matched library voice's — that field is the
        unambiguous ground truth, whereas `voice` is a derived, cross-book lookup
        that can carry a stale/foreign uuid (the same class of bug cast.tsx's
-       playSampleFor was fixed for). `voice?.voiceUuid` only fills in for a
+       playSampleFor was fixed for). `ownCardVoice?.voiceUuid` only fills in for a
        genuinely reused character that carries none of its own. */
     const requestSubject =
       effectiveEngine === 'qwen' && designedVoiceId
@@ -990,14 +1050,16 @@ export function ProfileDrawer({
             voiceUuid:
               stagedVoiceUuid ??
               character.voiceUuid ??
-              voice?.voiceUuid ??
+              ownCardVoice?.voiceUuid ??
               singleDesign?.preview?.voiceUuid,
             overrideTtsVoices: {
               ...(voice?.overrideTtsVoices ?? {}),
               qwen: { name: designedVoiceId },
             },
           }
-        : sampleSubject;
+        : /* #6259 — the row, not the card: a card is built from one of the rows that share a
+             voiceId. */
+          rowSampleSubject(sampleSubject, editedCharacter, effectiveEngine);
 
     console.log('[sample] requesting', {
       voiceId: sampleVoiceId,
@@ -1438,6 +1500,7 @@ export function ProfileDrawer({
               onPersonaChange={setPersona}
               onRegeneratePersona={() => void generatePersona()}
               personaBusy={personaBusy}
+              personaWriter={personaWriter}
               onDesignVoice={() => designVoice()}
               designBusy={sliceDesigning || bulkDesignActive}
               designPhase={slicePhase}
@@ -1539,6 +1602,14 @@ export function ProfileDrawer({
                     ⚠ {libraryActionError}
                   </p>
                 )}
+                {libraryActionNotice && (
+                  <p
+                    data-testid="profile-drawer-my-voices-notice"
+                    className="rounded-2xl border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-[11px] text-amber-900 font-medium"
+                  >
+                    ⚠ {libraryActionNotice}
+                  </p>
+                )}
               </div>
             )}
 
@@ -1581,6 +1652,7 @@ export function ProfileDrawer({
                        persists it series-scoped exactly as before. */
                     setPersona(approvedPersona);
                     setDesignedVoiceId(voiceId);
+                    redesignApprovedRef.current = true;
                     designPreviewUrlRef.current = previewUrl;
                     /* srv-43: seed the uuid so "Play 12s" can resolve the
                        uuid-keyed cache entry before the next cast refetch. */
@@ -1634,12 +1706,15 @@ export function ProfileDrawer({
             {effectiveEngine !== 'qwen' && (
               <ModelVoiceOverridePicker
                 voiceId={voice?.id ?? character.voiceId ?? character.id}
-                currentOverrides={mapOverridesToBaseVoiceMap(
-                  voice?.overrideTtsVoices ?? null,
-                  voice?.overrideTtsVoice ?? null,
-                )}
-                autoVoiceName={sampleSubject.ttsVoice.name}
-                autoVoiceEngine={sampleSubject.ttsVoice.provider as TtsEngine}
+                /* #6259 — the row's picks: a card can hold another row's. */
+                currentOverrides={mapOverridesToBaseVoiceMap(editedCharacter.overrideTtsVoices)}
+                autoVoiceName={
+                  resolveTtsVoiceForCharacter(
+                    { ...editedCharacter, overrideTtsVoices: undefined },
+                    effectiveEngine,
+                  ).name
+                }
+                autoVoiceEngine={effectiveEngine}
                 activeEngine={ttsEngine}
                 baseVoices={baseVoices}
                 baseVoicesLoaded={baseVoicesLoaded}
@@ -1667,6 +1742,18 @@ export function ProfileDrawer({
                      knows which tab a "next === null" (Auto) pick came from.
                      A next?.engine check here couldn't cover Auto at all. */
                   setOverrideError(null);
+                  if (borrowsLink) {
+                    /* #6243 — the card and its id belong to the source: write to this
+                       row by its own id. */
+                    try {
+                      if (!bookId) throw new Error('Open the book of this character to change its voice.');
+                      await dispatch(saveVoiceOverride(character.id, next, { scope: 'book', bookId }));
+                      void dispatch(refreshVoiceCards(bookId, ttsEngine));
+                    } catch (err) {
+                      setOverrideError((err as Error).message);
+                    }
+                    return;
+                  }
                   const voiceIdForApi = voice?.id ?? character.voiceId ?? character.id;
                   /* Optimistic local update — slice mutation only takes effect
                    when the targeted Voice exists in the library payload. For
@@ -1676,7 +1763,12 @@ export function ProfileDrawer({
                     dispatch(voicesActions.setOverride({ voiceId: voiceIdForApi, override: next }));
                   }
                   try {
-                    await api.setVoiceOverride(voiceIdForApi, next);
+                    if (bookId) {
+                      await dispatch(saveVoiceOverride(voiceIdForApi, next, { bookId }));
+                      void dispatch(refreshVoiceCards(bookId, ttsEngine));
+                    } else {
+                      await api.setVoiceOverride(voiceIdForApi, next);
+                    }
                   } catch (err) {
                     setOverrideError((err as Error).message);
                     /* On failure, revert by re-dispatching the prior state.
@@ -2251,8 +2343,27 @@ export function ProfileDrawer({
                  field (use the project default); a real engine pins it. */
               const nextEngine = engineChoice === 'default' ? undefined : engineChoice;
               const personaTrimmed = persona.trim();
+              /* When Qwen is selected with a designed voice, pin it into
+                 the character's per-engine override map so the cast view +
+                 synth resolve it. The series-scoped write below propagates
+                 it to disk across the series.
+                 #6259 — not when the drawer still shows the Qwen voice that the row
+                 borrows from a linked book: the link brings it, and nobody picked it. */
+              const lent = character.borrowedVoice;
+              const keepsBorrowedVoice =
+                !lockedToQwen &&
+                !redesignApprovedRef.current &&
+                lent?.ttsEngine === 'qwen' &&
+                !!designedVoiceId &&
+                lent.overrideTtsVoices?.qwen?.name === designedVoiceId;
+              const qwenVoiceId =
+                engineChoice === 'qwen' && !keepsBorrowedVoice
+                  ? (designedVoiceId ?? undefined)
+                  : undefined;
+              /* A picked voice is the row's own, so nothing borrowed stays beside it. */
+              const base = qwenVoiceId ? withoutBorrowedVoice(character) : character;
               const next: Character = {
-                ...character,
+                ...base,
                 tone,
                 gender: gender || undefined,
                 ageRange: ageRange || undefined,
@@ -2264,21 +2375,15 @@ export function ProfileDrawer({
                 ttsModelKey:
                   (engineChoice === 'qwen' || lockedToQwen) ? (charModelKey ?? null) : null,
               };
-              /* When Qwen is selected with a designed voice, pin it into
-                 the character's per-engine override map so the cast view +
-                 synth resolve it. The series-scoped write below propagates
-                 it to disk across the series. */
-              const qwenVoiceId =
-                engineChoice === 'qwen' ? (designedVoiceId ?? undefined) : undefined;
               if (engineChoice === 'qwen' && qwenVoiceId) {
                 next.overrideTtsVoices = {
-                  ...(character.overrideTtsVoices ?? {}),
+                  ...(base.overrideTtsVoices ?? {}),
                   /* Preserve the existing qwen slot (esp. designed emotion
                      `variants`, fs-25/fs-34) when re-pinning the base name —
                      a bare `{ name: qwenVoiceId }` dropped variants, and the
                      onSave → setCharacters persist then erased them from
                      cast.json (the server-written variant clobbered on Save). */
-                  qwen: { ...(character.overrideTtsVoices?.qwen ?? {}), name: qwenVoiceId },
+                  qwen: { ...(base.overrideTtsVoices?.qwen ?? {}), name: qwenVoiceId },
                 };
                 /* srv-43 — stagedVoiceUuid (seeded on design/tune approve,
                    line ~1105) was previously ONLY read by the in-drawer
@@ -2297,16 +2402,21 @@ export function ProfileDrawer({
                 next.voiceUuid =
                   stagedVoiceUuid ??
                   character.voiceUuid ??
-                  voice?.voiceUuid ??
+                  ownCardVoice?.voiceUuid ??
                   singleDesign?.preview?.voiceUuid;
               }
               /* Conflict reset: drop the library voiceId + matchedFrom so the
                  cast view falls back to the engine's prebuilt-voice pick. The
                  ttsVoice line in the drawer already previewed what that will
                  sound like for the new identity. Fires on either a gender or
-                 an age-bucket mismatch. */
-              if (hasConflict) {
-                next.voiceId = undefined;
+                 an age-bucket mismatch.
+                 #6243 — a borrowed link goes the same way once the row has a
+                 voice to save under its own id. */
+              const dropsBorrowedLink =
+                borrowsLink && !!qwenVoiceId && !(openedWithSlot && !next.voiceUuid);
+              if (hasConflict || dropsBorrowedLink) next.voiceId = undefined;
+              /* #6283 — a link to an earlier book stays; only the shared id goes. */
+              if (hasConflict || (dropsBorrowedLink && !character.matchedFrom?.bookId)) {
                 next.matchedFrom = undefined;
                 next.matchFactors = undefined;
               }
@@ -2314,15 +2424,36 @@ export function ProfileDrawer({
                  character carries the same value so the UI is correct even
                  if the disk write is slow. Only when we actually designed a
                  Qwen voice and have a book to anchor the series. */
-              if (engineChoice === 'qwen' && qwenVoiceId && bookId) {
-                const voiceIdForApi = voice?.id ?? character.voiceId ?? character.id;
+              /* #6283 — not for a row on a shared voice whose Qwen voice is as the drawer
+                 found it: the other row may have been given another voice since, and
+                 nobody picked this one. */
+              const sharedVoiceUntouched =
+                onSharedVoice &&
+                opened.engine === 'qwen' &&
+                qwenVoiceId === opened.qwenName &&
+                !redesignApprovedRef.current;
+              if (engineChoice === 'qwen' && qwenVoiceId && bookId && !sharedVoiceUntouched) {
+                /* #6243 — its own id may name another character in another book, so a row
+                   that borrowed its link is written here and nowhere else. */
+                const ownRowOnly = borrowsLink;
+                if (ownRowOnly) next.sharedVoiceId = undefined; // #6283
                 void api
                   .setVoiceOverride(
-                    voiceIdForApi,
+                    ownRowOnly ? character.id : (voice?.id ?? character.voiceId ?? character.id),
                     { engine: 'qwen', name: qwenVoiceId },
-                    { scope: 'series', bookId },
+                    { scope: ownRowOnly ? 'book' : 'series', bookId },
                   )
                   .catch((err: unknown) => {
+                    if (ownRowOnly) {
+                      dispatch(
+                        notificationsActions.pushToast({
+                          kind: 'error',
+                          message: `The voice of ${character.name} may not have been saved. Open the character again to check.`,
+                          dedupeKey: `series-voice-override-${character.id}`,
+                        }),
+                      );
+                      return;
+                    }
                     /* The open book's own save (onSave below) stands either
                        way. A 409 is either a consented-clone refusal (#4104)
                        or the transient scan_blind refusal (#5426: a library
@@ -2459,13 +2590,10 @@ function voiceAgeFromAttributes(attrs: string[] | undefined): CharAgeRange | nul
    specific base voice from any engine. Sits inside the Voice profile
    section of the drawer so the swap and the resulting preview live
    next to each other. Persists via PUT /api/voices/:id/override. */
-/* Normalise the on-Voice override fields into the picker's expected
-   shape. Prefers the new per-engine map; falls back to projecting the
-   legacy singular field into a single-slot map so older Voice payloads
-   (from a not-yet-rolled-out server) still render correctly. */
+/* Normalise the row's per-engine override map into the picker's expected
+   shape. */
 function mapOverridesToBaseVoiceMap(
-  map: Partial<Record<TtsEngine, { name: string }>> | null,
-  legacy: BaseVoice | null,
+  map: Partial<Record<TtsEngine, { name: string }>> | null | undefined,
 ): Partial<Record<TtsEngine, BaseVoice>> {
   const out: Partial<Record<TtsEngine, BaseVoice>> = {};
   if (map) {
@@ -2474,9 +2602,6 @@ function mapOverridesToBaseVoiceMap(
         out[engine as TtsEngine] = { engine: engine as TtsEngine, name: slot.name };
       }
     }
-  }
-  if (legacy?.engine && legacy.name && !out[legacy.engine]) {
-    out[legacy.engine] = legacy;
   }
   return out;
 }

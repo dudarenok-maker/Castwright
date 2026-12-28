@@ -140,6 +140,8 @@ than by ear. Flagging per the section's own instruction not to accept "no
 error" as proof — the storage-key match is stronger than "no error" but is
 still not an ear check.
 
+2026-12-27, on-box session (Claude, owner-run box), old sidecar packages (Transformers 4), rig commit `ff23cbe59`: the book was re-rendered and the `aria` segments name the clone. Listening pair: `C:\Claude\Projects\castwright-listening-checks\register-A21__issue-3360__aria-lines-sound-like-clone\A21-aria-lines-qwen-clone.mp3` beside `C:\Claude\Projects\castwright-listening-checks\register-A21__issue-3360__aria-lines-sound-like-clone\A21-source-clip.wav`. The owner's ear verdict is still owed.
+
 ## 5. `derive-failed` and the retry CTA
 
 Reachable only here — see §1.

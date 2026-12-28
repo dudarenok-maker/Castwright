@@ -262,6 +262,11 @@ export interface CastCharacter {
   name?: string;
   role?: string;
   voiceId?: string;
+  /** #6283 — marks `voiceId` as a real shared link (borrowed-voice-link.ts). Not
+      used by synthesis; a route that gives one row its own voice removes it. */
+  sharedVoiceId?: string;
+  /** #6283 — the row was given a voice of its own and left a shared one. */
+  ownVoiceId?: string;
   /** srv-43 — immutable per-voice identity (nanoid) minted at design time.
       The Qwen storage key derives from it (qwen-<voiceUuid>); absent on
       voices designed before srv-43 (legacy name-keyed fallback). */

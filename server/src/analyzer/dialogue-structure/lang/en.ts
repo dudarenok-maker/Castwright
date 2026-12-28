@@ -10,7 +10,8 @@ export const en: LanguageConventions = {
   ],
   // #2279 — `«…»` added for translated works typeset with guillemets. NOT the
   // straight-single `'…'` pair: `'` is English's apostrophe, so a same-glyph
-  // pair would open a quote run on `don't` / `she'd` / `the dogs'`. Secondary
+  // pair would open a quote run on `don't` / `she'd` / `the dogs'`. A chapter that
+  // clearly prints its speech in that pair is read by `straight-single.ts` (#6321). Secondary
   // tier (#2288 M2): only fills gaps between primary runs.
   secondaryQuotePairs: [['«', '»']],
   speechVerbStems: [

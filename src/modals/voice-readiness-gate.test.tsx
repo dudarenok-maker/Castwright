@@ -20,6 +20,7 @@ import { accountSlice } from '../store/account-slice';
 import { configSlice } from '../store/config-slice';
 import { haltActiveGeneration } from '../store/queue-thunks';
 import { seedSameCardPersona } from '../test/seed-same-card-persona';
+import { localWriter, noWriter } from '../test/persona-writers';
 import type { Character } from '../lib/types';
 
 /* The guard's Confirm dispatches haltActiveGeneration; stub it to a plain action so the test asserts the call. */
@@ -334,5 +335,26 @@ describe('VoiceReadinessGateModal — design guard (#3084 W4)', () => {
     expect(screen.queryByText('Pause audio generation to design voices?')).not.toBeInTheDocument();
     expect(haltActiveGeneration).not.toHaveBeenCalled();
     expect(store.getState().castDesign.active).toBeFalsy();
+  });
+});
+
+describe('VoiceReadinessGateModal — the persona writer line (#6222)', () => {
+  it.each([
+    ['a writer', localWriter, 'Voice descriptions: Ollama, qwen3.5:4b'],
+    ['no writer', noWriter, noWriter.problem!],
+  ])('with %s, shows the line above the buttons', (_name, personaWriter, text) => {
+    const store = makeStore({ characters: [qwenChar({ id: 'a', name: 'Alice', lines: 3 })] });
+    store.dispatch({ type: 'account/fetch/fulfilled', payload: { personaWriter } });
+    render(
+      <Provider store={store}>
+        <VoiceReadinessGateModal />
+      </Provider>,
+    );
+    const line = screen.getByTestId('persona-writer-line');
+    expect(line).toHaveTextContent(text);
+    expect(
+      line.compareDocumentPosition(screen.getByRole('button', { name: 'Design full cast' })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });

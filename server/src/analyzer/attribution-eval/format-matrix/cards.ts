@@ -11,7 +11,7 @@ import { buildNameIndex } from '../../dialogue-structure/name-matcher.js';
 import { parseChapterStructure } from '../../dialogue-structure/parser.js';
 import type { LabelledChapter } from '../schema.js';
 import { parseRosterSnapshot } from '../roster-schema.js';
-import { sha256, type Passage, type ResultLine } from './runner.js';
+import { oneBuildOf, sha256, type Passage, type ResultLine } from './runner.js';
 import { seeded, speakersOf, tokenEnd, tokensOf, truthOf, type LabelledSpan } from './score.js';
 
 export const CARDS_PER_SET = 80;
@@ -60,6 +60,8 @@ export interface Collected {
   /** Speech words of every passage both formats finished. */
   speechWords: number;
   disagreements: Disagreement[];
+  /** The server code the results were made on. */
+  builds?: string[];
 }
 
 /* Which speech each token is in: the labelled speaker, or the parser's speech
@@ -94,7 +96,9 @@ export function collectDisagreements(input: CardInput): Collected {
   for (const line of input.results) {
     if (line.pass === 1 && line.status === 'ok') done.set(`${line.passageId} ${line.arm}`, line);
   }
-  const out: Collected = { speechWords: 0, disagreements: [] };
+  const ids = new Set(input.planned.map((p) => p.id));
+  const builds = oneBuildOf([...done.values()].filter((l) => ids.has(l.passageId)));
+  const out: Collected = { speechWords: 0, disagreements: [], builds };
   for (const passage of input.planned) {
     const full = done.get(`${passage.id} full`);
     const units = done.get(`${passage.id} units`);
@@ -176,6 +180,9 @@ export interface CardKey {
   /** Disagreements there are, of which the cards are a draw. */
   total: number;
   speechWords: number;
+  /** The server code of the results the cards were drawn from. The sets made before this
+      was recorded name none. */
+  builds?: string[];
   cards: Array<FormatKeyEntry | ReaderKeyEntry>;
 }
 
@@ -260,6 +267,7 @@ export function buildCardSet(
       kind: 'formats',
       total: collected.disagreements.length,
       speechWords: collected.speechWords,
+      builds: collected.builds,
     },
     drafts,
   );
@@ -319,7 +327,13 @@ export function buildReaderTest(
 
   const drafts = shuffled([...germanDrafts, ...englishDrafts], random);
   return numbered(
-    { set: 'reader-test', kind: 'reader-test', total: pool.length, speechWords: 0 },
+    {
+      set: 'reader-test',
+      kind: 'reader-test',
+      total: pool.length,
+      speechWords: 0,
+      builds: [...new Set(english.flatMap((e) => e.collected.builds ?? []))].sort(),
+    },
     drafts,
   );
 }

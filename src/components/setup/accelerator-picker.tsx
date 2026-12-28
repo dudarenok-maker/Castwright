@@ -13,7 +13,7 @@ const OPTIONS: { value: string; label: string }[] = [
   { value: 'cpu', label: 'CPU only' },
 ];
 
-export function AcceleratorPicker() {
+export function AcceleratorPicker({ onSaved }: { onSaved?: () => void } = {}) {
   const [value, setValue] = useState('auto');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -24,6 +24,7 @@ export function AcceleratorPicker() {
     setError(null);
     try {
       await api.putConfig({ 'tts.accelerator': next });
+      onSaved?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save the accelerator choice.');
     } finally {
@@ -40,9 +41,9 @@ export function AcceleratorPicker() {
         GPU accelerator
       </label>
       <p className="mt-0.5 text-xs text-ink/60">
-        How the voice engines run. Auto-detect fits most machines. Pinning a profile rebuilds the
-        Python environment on the next install — your books and voices are kept. AMD is an
-        experimental preview.
+        How the voice engines run. Auto-detect fits most machines. Changing it after the voice engine
+        runtime is installed may need a rebuild of the runtime — your books and voices are kept. AMD
+        is an experimental preview.
       </p>
       <select
         id="accelerator-select"

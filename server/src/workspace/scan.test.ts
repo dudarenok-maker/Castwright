@@ -168,6 +168,15 @@ describe('scanLibrary derived stats', () => {
     expect(b.runtime).toBeUndefined();
   });
 
+  /* #6243 — an old Assign left Corvin holding Hespa's voice id: Corvin has no part in that voice. */
+  it('a row that only borrowed a voiceId counts as a voice of its own', async () => {
+    const { bookDir, bookId } = bookSkeleton('Borrowed Voice Book');
+    await seedAnalysisCache(`m_${bookId}`, [1]);
+    writeCast(bookDir, [{ id: 'hespa' }, { id: 'corvin', voiceId: 'hespa' }]);
+    const b = (await flatten()).find((x) => x.title === 'Borrowed Voice Book')!;
+    expect(b.voiceCount).toBe(2);
+  });
+
   it('characters sharing a voiceId collapse into one voice slot', async () => {
     const { bookDir, bookId } = bookSkeleton('Shared Voice Book');
     await seedAnalysisCache(`m_${bookId}`, [1]);

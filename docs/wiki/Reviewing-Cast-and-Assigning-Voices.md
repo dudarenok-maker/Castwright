@@ -22,6 +22,10 @@ The **voice library** panel on the right — filterable by All / This book / Ser
   <img alt="Voice library panel with per-voice Assign pills" src="images/reviewing-cast-and-assigning-voices/03-assign-pill.png">
 </picture>
 
+When the card carries a designed voice and either the character or the project uses Qwen, the character gets **its own copy** of that voice, emotion variants included. Later changes on either side stay separate: designing a new voice for one of them leaves the other sounding as before. If the character already has a designed voice of its own, Castwright asks before replacing it, and a replacement can't be undone.
+
+Cloned voices, and copies of them, aren't copied this way. Assign those from **My voices** instead.
+
 ## Possible-duplicate detection
 
 Two rows above flag "These look like the same person" — a possible-duplicate pair Castwright noticed from a shared scene pattern or a shared minor role. **Merge** collapses them into one character (carrying the merged name into aliases, so future books still recognize them); **Dismiss** keeps them separate if they really are two different people.

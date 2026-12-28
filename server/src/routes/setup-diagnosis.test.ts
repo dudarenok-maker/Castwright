@@ -33,7 +33,40 @@ describe('diagnoseSidecar', () => {
   it('reports venv-broken when the venv exists but the core package is not installed', () => {
     const r = diagnoseSidecar({ ...READY, venvPresent: true, corePackageInstalled: false });
     expect(r).toMatchObject({ status: 'fail', cause: 'venv-broken' });
-    expect(r.action).toMatchObject({ kind: 'venv-bootstrap' });
+    /* #433 — an install would answer "Already installed." for this runtime. */
+    expect(r.action).toMatchObject({ kind: 'venv-rebuild' });
+  });
+
+  it('a parked runtime with the wrong Python offers Rebuild, not Set up (#433)', () => {
+    const r = diagnoseSidecar({
+      venvPresent: true,
+      pythonFound: true,
+      corePackageInstalled: true,
+      venvDir: '/v',
+      supervisorActive: true,
+      supervisorTripped: false,
+      supervisorExhausted: false,
+      supervisorParked: true,
+      needsPythonRebuild: true,
+      sidecarReachable: false,
+    });
+    expect(r).toMatchObject({ status: 'fail', cause: 'venv-broken' });
+    expect(r.action).toMatchObject({ kind: 'venv-rebuild' });
+  });
+
+  it('a reachable engine is not failed for the local runtime\'s Python (#433)', () => {
+    const r = diagnoseSidecar({
+      venvPresent: true,
+      pythonFound: true,
+      corePackageInstalled: true,
+      venvDir: '/v',
+      supervisorActive: true,
+      supervisorTripped: false,
+      supervisorExhausted: false,
+      needsPythonRebuild: true,
+      sidecarReachable: true,
+    });
+    expect(r.status).toBe('pass');
   });
 
   it('names the resolved venv dir in the venv-broken remediation, not a hard-coded .venv', () => {
@@ -340,6 +373,7 @@ const ANALYZER_LOCAL_READY: AnalyzerDiagnosisInput = {
   pullable: ['qwen3.5:9b'],
   geminiKeySet: true,
   defaultEndpointConfigured: false,
+  platform: 'win32' as const,
 };
 
 describe('diagnoseAnalyzer', () => {
@@ -413,7 +447,7 @@ describe('diagnoseAnalyzer tri-state', () => {
     expect(diagnoseAnalyzer({ ...base, engine: 'local', geminiKeySet: true, ollamaReachable: true, modelPulled: false, anyAnalyzerModelPulled: false }).status).toBe('fail');
   });
   it('local + daemon unreachable → fail with ollama-install action', () => {
-    const d = diagnoseAnalyzer({ ...base, engine: 'local', geminiKeySet: false, ollamaReachable: false, modelPulled: false, anyAnalyzerModelPulled: false });
+    const d = diagnoseAnalyzer({ ...base, platform: 'win32', engine: 'local', geminiKeySet: false, ollamaReachable: false, modelPulled: false, anyAnalyzerModelPulled: false });
     expect(d.status).toBe('fail');
     expect(d.action?.kind).toBe('ollama-install');
   });
@@ -490,4 +524,168 @@ describe('diagnoseFfmpeg — version floor', () => {
      local array and re-implementing `every(pass || warn)` is a tautology — it
      passes whatever setup-readiness.ts:96 actually says. It is pinned for real,
      through the route, in setup-readiness.orchestration.test.ts. */
+});
+
+describe('diagnoseSidecar — a parked voice engine (#433)', () => {
+  it.each([
+    ['nothing else wrong', {}],
+    ['a give-up count', { supervisorExhausted: true }],
+    ['a code-43 trip', { supervisorTripped: true }],
+    ['a missing core package', { corePackageInstalled: false }],
+  ])('reads as "runtime not set up" with %s', (_name, extra) => {
+    const result = diagnoseSidecar({
+      venvPresent: true,
+      pythonFound: true,
+      corePackageInstalled: true,
+      venvDir: '/v',
+      supervisorActive: true,
+      supervisorTripped: false,
+      supervisorExhausted: false,
+      sidecarReachable: false,
+      supervisorParked: true,
+      ...extra,
+    });
+    expect(result.cause).toBe('venv-missing');
+    expect(result.action?.kind).toBe('venv-bootstrap');
+  });
+});
+
+describe('diagnoseSidecar — a runtime update after an image update (#433)', () => {
+  const PARKED: SidecarDiagnosisInput = {
+    ...READY,
+    supervisorParked: true,
+    sidecarReachable: false,
+  };
+
+  it('a running update is venv-updating, with the step and no action', () => {
+    const r = diagnoseSidecar({
+      ...PARKED,
+      runtimeUpdate: { state: 'updating', step: 'installing requirements' },
+    });
+    expect(r).toMatchObject({ status: 'fail', cause: 'venv-updating' });
+    expect(r.message).toContain('installing requirements');
+    expect(r.action).toBeUndefined();
+  });
+
+  it('a failed update with a working runtime warns and offers Retry', () => {
+    const r = diagnoseSidecar({ ...READY, runtimeUpdate: { state: 'failed' } });
+    expect(r).toMatchObject({ status: 'warn', cause: 'venv-update-failed' });
+    expect(r.action?.kind).toBe('venv-update');
+  });
+
+  it('a failed update that left no core package fails and offers Rebuild', () => {
+    const r = diagnoseSidecar({
+      ...PARKED,
+      corePackageInstalled: false,
+      runtimeUpdate: { state: 'failed' },
+    });
+    expect(r).toMatchObject({ status: 'fail', cause: 'venv-broken' });
+    expect(r.action?.kind).toBe('venv-rebuild');
+  });
+
+  it('a failed update does not hide an engine that gave up', () => {
+    const r = diagnoseSidecar({
+      ...READY,
+      sidecarReachable: false,
+      supervisorExhausted: true,
+      runtimeUpdate: { state: 'failed' },
+    });
+    expect(r.cause).toBe('supervisor-exhausted');
+  });
+});
+
+describe('diagnoseFfmpeg — in a container (#433)', () => {
+  const missing = [
+    ['both-missing', false, false],
+    ['ffmpeg-missing', false, true],
+    ['ffprobe-missing', true, false],
+  ] as const;
+
+  it.each(missing)('%s offers Install ffmpeg', (cause, ffmpegPresent, ffprobePresent) => {
+    const d = diagnoseFfmpeg({
+      ffmpegPresent, ffprobePresent, ...SUPPORTED, version: null, inContainer: true,
+    });
+    expect(d).toMatchObject({ status: 'fail', cause });
+    expect(d.action).toEqual({ kind: 'ffmpeg-install', label: 'Install ffmpeg' });
+    expect(d.remediation).not.toContain('OS');
+  });
+
+  it.each(missing)('%s outside a container offers no button', (cause, ffmpegPresent, ffprobePresent) => {
+    const d = diagnoseFfmpeg({
+      ffmpegPresent, ffprobePresent, ...SUPPORTED, version: null, inContainer: false,
+    });
+    expect(d).toMatchObject({ status: 'fail', cause });
+    expect(d.action).toBeUndefined();
+  });
+
+  it('reads CASTWRIGHT_CONTAINER when the caller does not say', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    try {
+      const d = diagnoseFfmpeg({ ffmpegPresent: false, ffprobePresent: false, ...SUPPORTED });
+      expect(d.action?.kind).toBe('ffmpeg-install');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+/* Plan 307 task 8 (#433) — the app cannot install Ollama inside a container. */
+describe('diagnoseAnalyzer with Ollama unreachable (#433)', () => {
+  const unreachable = {
+    engine: 'local' as const,
+    ollamaReachable: false,
+    ollamaError: null,
+    modelPulled: false,
+    anyAnalyzerModelPulled: false,
+    expectedModel: 'qwen3.5:4b',
+    pullable: ['qwen3.5:4b'],
+    geminiKeySet: false,
+    defaultEndpointConfigured: false,
+    platform: 'win32' as const,
+  };
+
+  it('offers ollama-install outside a container', () => {
+    expect(diagnoseAnalyzer({ ...unreachable, inContainer: false }).action?.kind).toBe(
+      'ollama-install',
+    );
+  });
+
+  it('never offers ollama-install in a container, and names the .env settings', () => {
+    const r = diagnoseAnalyzer({ ...unreachable, inContainer: true });
+    expect(r).toMatchObject({ status: 'fail', cause: 'ollama-unreachable' });
+    expect(r.action).toBeUndefined();
+    expect(r.remediation).toContain('COMPOSE_PROFILES=ollama');
+    expect(r.remediation).toContain('OLLAMA_URL');
+  });
+
+  it('on Linux outside a container points at Model Manager instead of installing (#6138)', () => {
+    const r = diagnoseAnalyzer({ ...unreachable, platform: 'linux', inContainer: false });
+    expect(r).toMatchObject({ status: 'fail', cause: 'ollama-unreachable' });
+    expect(r.remediation).toBe('Install and start Ollama. Model Manager shows the command.');
+    expect(r.action).toEqual({ kind: 'navigate', label: 'Open Model Manager', href: '#/models' });
+  });
+
+  it('on Linux in a container keeps the .env advice and offers no action (#6138)', () => {
+    const r = diagnoseAnalyzer({ ...unreachable, platform: 'linux', inContainer: true });
+    expect(r.action).toBeUndefined();
+    expect(r.remediation).toContain('COMPOSE_PROFILES=ollama');
+  });
+});
+
+describe('diagnoseTts — after a failed runtime update the engine still speaks (#433)', () => {
+  const SIDECAR_UPDATE_FAILED = diagnoseSidecar({ ...READY, runtimeUpdate: { state: 'failed' } });
+
+  it('passes when the sidecar only warns and an engine is usable', () => {
+    expect(SIDECAR_UPDATE_FAILED).toMatchObject({ status: 'warn', cause: 'venv-update-failed' });
+    expect(diagnoseTts(SIDECAR_UPDATE_FAILED, TTS_READY)).toMatchObject({ status: 'pass', cause: 'pass' });
+  });
+
+  it('still gives the specific reason when the sidecar warns and no engine is usable', () => {
+    const r = diagnoseTts(SIDECAR_UPDATE_FAILED, {
+      ...TTS_READY,
+      anyEngineUsable: false,
+      kokoroPackageFault: 'broken',
+    });
+    expect(r).toMatchObject({ status: 'fail', cause: 'package-broken' });
+  });
 });

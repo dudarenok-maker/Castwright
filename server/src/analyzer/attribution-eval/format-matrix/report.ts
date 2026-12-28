@@ -15,6 +15,7 @@ import {
 } from './cards.js';
 import { decide, type Decision, type SimulationRow } from './decide.js';
 import {
+  buildsOf,
   rosterPassages,
   type Engine,
   type Half,
@@ -36,6 +37,8 @@ const FEW_BOOKS = 4;
 const WEAK_SCORE = -2;
 const LOST_NET = 3;
 const FINISHED_SHARE = 0.8;
+/* The build of every result behind the card sets whose key names none. */
+const UNNAMED_CARD_BUILD = '348808911e5ce52b';
 
 export interface ReportInput extends CardSource {
   manifest: Passage[];
@@ -98,8 +101,11 @@ export function verdictScores(
 ): NonNullable<MeasureInput['score']> {
   const source = { readPassage: input.readPassage, readRoster: input.readRoster };
   const collected = collectDisagreements({ planned, results, ...source });
-  const now = buildCardSet(read.key.set, collected, planned, source).key;
-  if (JSON.stringify(now) !== JSON.stringify(read.key)) {
+  const { builds = [], ...now } = buildCardSet(read.key.set, collected, planned, source).key;
+  const { builds: then = [UNNAMED_CARD_BUILD], ...stored } = read.key;
+  /* The same speakers at the same places still name other text after a code change. */
+  const otherCode = builds.length > 0 && builds.join() !== then.join();
+  if (otherCode || JSON.stringify(now) !== JSON.stringify(stored)) {
     throw new Error(`the cards of ${read.key.set} were made from other results`);
   }
   const { scale } = scoreCards(read.key, read.verdicts);
@@ -398,6 +404,10 @@ export function buildReport(input: ReportInput): string {
   );
   const owner = sections.flatMap((s) => s.owner);
   const test = input.readerTest;
+  const code = input.engines.flatMap(({ engine, results }) => {
+    const builds = buildsOf(results.filter((l) => l.status === 'ok'));
+    return builds.length ? [`${engine} ${builds.join(' and ')}`] : [];
+  });
   const figures = (name: string, f: ReaderTestResult['all']) =>
     `${name}: ${f.agree} of ${f.cards - f.unclear} agree (${percent(f.agreement)}), unclear ${percent(f.unclearShare)}, error rate ${percent(f.errorRate)}`;
 
@@ -408,6 +418,7 @@ export function buildReport(input: ReportInput): string {
     '',
     'Score is compact minus full, in points of speech words.',
     '',
+    ...(code.length ? [`Server code of the results: ${code.join(', ')}.`, ''] : []),
     "| engine | language | passages | score | 95% interval | readers' error rate | outcome | row |",
     '|---|---|---|---|---|---|---|---|',
     ...sections.map((s) => s.row),

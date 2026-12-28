@@ -31,6 +31,7 @@ vi.mock('./qwen-voice.js', async (orig) => {
 vi.mock('../analyzer/voice-style.js', () => ({
   generateVoiceStylePersona: vi.fn(async () => 'a persona'),
   personaSharesGpu: vi.fn(() => false),
+  resolvePersonaSelection: () => ({ engine: 'gemini', model: 'test-model' }),
 }));
 vi.mock('../tts/persona-gpu-plan.js', () => ({
   preparePersonaBatch: vi.fn().mockResolvedValue({ onCpu: false, keepAlive: 0 }),

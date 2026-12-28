@@ -6,10 +6,11 @@ import { z } from 'zod';
 import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
 import type { SentenceOutput, Stage1Output, Stage2UnitsOutput } from '../handoff/schemas.js';
 import { AUDIO_TAGS } from '../parsers/audio-tags.js';
+import { unicodeKebab } from '../util/safe-id.js';
 import { locateSentenceRanges } from './dialogue-structure/aligner.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
 import type { AnalysisEngine } from './model-id.js';
-import { buildNameIndex } from './dialogue-structure/name-matcher.js';
+import { buildNameIndex, type RosterEntry } from './dialogue-structure/name-matcher.js';
 import { parseChapterStructure } from './dialogue-structure/parser.js';
 import type {
   LanguageConventions,
@@ -17,15 +18,17 @@ import type {
   SpanEvidence,
 } from './dialogue-structure/types.js';
 import { REASONING_LEVELS } from './reasoning-level.js';
+import { isStopword } from './roster-coverage.js';
 import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
 import { cutTags, cutTagsWithMap, WORD_TOKEN_RE } from './stage2-compact.js';
 
 /** Languages the units shape is switched on for, per analyzer engine (#6180).
     `openai` (any OpenAI-compatible endpoint) is not measured: it keeps `en` by
-    the owner's decision. */
+    the owner's decision. `gemini` is off since 2026-12-25, by owner decision
+    after the #6180 pilot; the full test decides. */
 export const UNIT_LANGUAGES: Record<AnalysisEngine, readonly string[]> = {
   local: ['en'],
-  gemini: ['en'],
+  gemini: [],
   openai: ['en'],
 };
 
@@ -186,9 +189,13 @@ export function buildStage2Units(
   body: string,
   roster: Stage1Output['characters'],
   conventions: LanguageConventions,
+  /** #6321 — the whole chapter's answer, when `body` is a part of it. */
+  straightSingle?: boolean,
 ): Stage2Unit[] {
   const units: Stage2Unit[] = [];
-  const paragraphs = parseChapterStructure(body, buildNameIndex(roster, conventions));
+  const paragraphs = parseChapterStructure(body, buildNameIndex(roster, conventions), {
+    straightSingle,
+  });
   paragraphs.forEach((paragraph, index) => {
     for (const unit of paragraphUnits(body, paragraph, conventions.language)) {
       units.push({
@@ -256,30 +263,73 @@ function echoesUnit(text: string, echo: string, unspaced?: boolean): boolean {
   return word === first || (!!first?.includes("'") && word === first.split("'")[0]);
 }
 
+/** Whether `echo` is punctuation only and `text` opens with it (#6490). */
+function opensWith(text: string, echo: string): boolean {
+  const mark = cutTags(echo).trim();
+  return mark !== '' && !WORD_CHAR_RE.test(mark) && cutTags(text).trim().startsWith(mark);
+}
+
+/* A zh/ja "word" is a whole clause, so a split or a near echo there is read on
+   characters. */
+const CHARACTER_RE = /[\p{L}\p{N}]/gu;
+
+/** zh/ja (#6490): whether one of the echo's two characters is how `text` has it, in
+    the same place. */
+function nearlyOpens(text: string, echo: string): boolean {
+  const [want, have] = [echo, text].map((t) => (cutTags(t).match(CHARACTER_RE) ?? []).slice(0, 2));
+  return want.length === 2 && want.some((c, k) => c === have[k]);
+}
+
 /** How many of a call's units may carry a neighbour or stray echo. */
 export const echoStrayLimit = (unitCount: number): number =>
   Math.max(1, Math.floor(0.05 * unitCount));
 
+/* #6490 — a mark shared with a neighbour proves nothing about where a line's answer came
+   from, so it counts neither way only in short runs and on a small share of a call. */
+export const SILENT_RUN_LENGTH = 3;
+export const SILENT_SHARE = 0.2;
+
 /** Per unit, whether its echo names it (see `echoesUnit`; this wins when a
     neighbour matches too), is the first word of the unit before or after it, or
-    neither. `echoes[i]` belongs to `units[i]`. */
+    neither. A punctuation echo the unit opens with names it, and so does a zh/ja echo
+    that is `nearlyOpens`; either is `silent`,
+    when a neighbour matches it the same way, and is then counted neither way; a `silent` run
+    longer than `SILENT_RUN_LENGTH`, or more `silent` units than `SILENT_SHARE` of the
+    call, are strays instead. `echoes[i]` belongs to `units[i]`. */
 export function classifyEchoes(
   body: string,
   units: Stage2Unit[],
   echoes: string[],
-): Array<'own' | 'neighbour' | 'stray'> {
+): Array<'own' | 'neighbour' | 'stray' | 'silent'> {
   const texts = units.map((u) => body.slice(u.start, u.end));
   const firstWords = units.map((u, i) => normaliseEcho(texts[i], u.unspaced));
-  return texts.map((text, i) => {
-    if (echoesUnit(text, echoes[i], units[i].unspaced)) return 'own';
-    const echo = normaliseEcho(echoes[i], units[i].unspaced);
+  const kinds = texts.map((text, i): 'own' | 'neighbour' | 'stray' | 'silent' => {
+    const { unspaced } = units[i];
+    if (echoesUnit(text, echoes[i], unspaced)) return 'own';
+    if (opensWith(text, echoes[i])) {
+      const near = [texts[i - 1], texts[i + 1]];
+      return near.some((t) => t !== undefined && opensWith(t, echoes[i])) ? 'silent' : 'own';
+    }
+    const echo = normaliseEcho(echoes[i], unspaced);
     if (echo === null) return 'stray';
     const names = (j: number): boolean =>
       j >= 0 &&
       j < units.length &&
       (echo === firstWords[j] || startsUnit(texts[j], echoes[i], units[i].unspaced));
-    return names(i - 1) || names(i + 1) ? 'neighbour' : 'stray';
+    if (names(i - 1) || names(i + 1)) return 'neighbour';
+    if (!unspaced || !nearlyOpens(text, echoes[i])) return 'stray';
+    const near = [texts[i - 1], texts[i + 1]];
+    return near.some((t) => t !== undefined && nearlyOpens(t, echoes[i])) ? 'silent' : 'own';
   });
+  let from = 0;
+  for (let i = 0; i <= kinds.length; i++) {
+    if (kinds[i] === 'silent') continue;
+    if (i - from > SILENT_RUN_LENGTH) kinds.fill('stray', from, i);
+    from = i + 1;
+  }
+  const silent = kinds.filter((kind) => kind === 'silent').length;
+  if (silent <= Math.max(SILENT_RUN_LENGTH, SILENT_SHARE * units.length)) return kinds;
+  return kinds.map((kind) => (kind === 'silent' ? 'stray' : kind));
 }
 
 /** Shift run lengths: against tag evidence (EV-RUN), and against a full-text
@@ -418,6 +468,23 @@ export function mapFullSpeakersOntoUnits(
   return { speakers, mixedUnits };
 }
 
+/* #6490 — below the UI's low-confidence line (0.75). */
+const REVIEW_CONFIDENCE = 0.5;
+
+/** A rebuilt sentence a person should check: its `split` was dropped. The mark travels
+    with the sentence until `applyReviewMarks`. */
+export type ReviewSentence = SentenceOutput & { review?: 'split' };
+
+/** Lowers the confidence of the marked sentences and drops the mark. It runs after the
+    structure engine, which sets a confidence of its own. */
+export function applyReviewMarks(sentences: ReviewSentence[]): void {
+  for (const sentence of sentences) {
+    if (!sentence.review) continue;
+    sentence.confidence = Math.min(sentence.confidence ?? 1, REVIEW_CONFIDENCE);
+    delete sentence.review;
+  }
+}
+
 export type UnitsRejectReason =
   | 'unit-numbers'
   | 'empty-speaker'
@@ -477,8 +544,6 @@ function splitCut(body: string, wordAt: number, floor: number): number {
 }
 
 const wordKey = (word: string): string => word.replaceAll('’', "'");
-/* A zh/ja "word" is a whole clause, so a split there is placed on characters. */
-const CHARACTER_RE = /[\p{L}\p{N}]/gu;
 
 /** U3: the raw offset at which `start` splits `unit`, found on word tokens (zh/ja:
     letters and digits) inside that unit only, or the reason it cannot. */
@@ -499,6 +564,17 @@ function locateSplit(
   /* No match, or one at the unit's first word, leaves no first part. */
   if (!found[0]) return 'split-not-found';
   return splitCut(body, unit.start + kept[tokens[found[0]].index], unit.start);
+}
+
+/** #6490 — whether a split's `start` is how `unit` starts. One longer than the unit must
+    be how the text goes on. */
+function startsAt(body: string, unit: Stage2Unit, start: string): boolean {
+  const pattern = unit.unspaced ? CHARACTER_RE : WORD_TOKEN_RE;
+  const words = (text: string) =>
+    (cutTags(text).match(pattern) ?? []).map((word) => wordKey(word).toLowerCase());
+  const wanted = words(start);
+  const have = words(body.slice(unit.start));
+  return wanted.length > 0 && wanted.every((word, k) => word === have[k]);
 }
 
 /* How many numbers of each kind a `unit-numbers` detail lists. */
@@ -537,16 +613,136 @@ export function orderUnitEntries(
   return { ok: true, entries: [...reply.u].sort(([a], [b]) => a - b) };
 }
 
+/* Titles that stand before a name. */
+const HONORIFICS = new Set(
+  (
+    'm mr mister mrs ms miss mx dr doctor madame monsieur mademoiselle mme mlle signor signora ' +
+    'signorina herr frau fraulein senor senora senorita don dona sir lady lord dame master ' +
+    'mistress madam rev reverend father brother sister mother uncle aunt captain colonel ' +
+    'general major admiral lieutenant sergeant corporal inspector detective constable officer ' +
+    'commander commodore professor judge mayor bishop archdeacon vicar rector nurse count ' +
+    'countess duke duchess baron baroness prince princess king queen emperor saint st comrade'
+  ).split(' '),
+);
+/* Words that name nobody by themselves, with the honorifics and `isStopword`: relations,
+   roles, epithets, particles. */
+const OTHER_GENERIC_WORDS = new Set(
+  (
+    'husband wife son daughter parent baby friend cousin nephew niece grandfather grandmother ' +
+    'grandpa grandma granny gran mamma mama papa nanny mum mummy widow servant maid footman ' +
+    'butler waiter porter driver coachman clerk cook solicitor lawyer landlord keeper ' +
+    'policeman secretary president gentleman stranger unknown male female narrator old young ' +
+    'little elder junior senior late poor dear first second third fourth his her my their ' +
+    'of and van der den de la le du von y'
+  ).split(' '),
+);
+/* Ids that are never read as some other member. */
+const FIXED_IDS = new Set(['narrator', 'unknown-male', 'unknown-female']);
+/* `'s`, or the bare apostrophe of a plural or a name in s. */
+const POSSESSIVE_RE = /['’]s(?![\p{L}\p{N}])|s['’](?=\s|$)/iu;
+const ARTICLES = new Set(['the', 'a', 'an']);
+
+const idWords = (text: string): string[] => unicodeKebab(text).split('-').filter(Boolean);
+/* A single letter of an alphabet is an initial; a single Han character can be a name. */
+const isGeneric = (word: string): boolean =>
+  /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]$/u.test(word) ||
+  isStopword(word) ||
+  HONORIFICS.has(word) ||
+  OTHER_GENERIC_WORDS.has(word);
+const withoutArticle = (words: string[]): string[] =>
+  words.length > 1 && ARTICLES.has(words[0]) ? words.slice(1) : words;
+
+interface ReplyForm {
+  words: string[];
+  /* It says whose somebody is (a possessive, `of`): it names its member whole only. */
+  relational: boolean;
+}
+
+const sameWords = (a: string[], b: string[]): boolean =>
+  withoutArticle(a).join('-') === withoutArticle(b).join('-');
+const hasWords = (words: string[], form: string[]): boolean =>
+  words.every((word) => form.includes(word));
+
+/* Whether the shortened `words` may name the member one of whose forms is `form`. */
+function namesForm(words: string[], { words: form, relational }: ReplyForm): boolean {
+  if (sameWords(words, form)) return true;
+  /* A description matches whole only: one that is relational, starts with an article, or
+     ends in a relation, a role or a title. */
+  if (relational || ARTICLES.has(form[0]) || isGeneric(form.at(-1) ?? '')) return false;
+  if (!hasWords(words, form) || words.every(isGeneric)) return false;
+  /* The one name behind a title (`Mr. Weston`) is a family's: it takes a title to name it. */
+  const titled = HONORIFICS.has(form[0]) && form.filter((word) => !isGeneric(word)).length === 1;
+  return !titled || words.some((word) => HONORIFICS.has(word));
+}
+
+function replyForms(member: RosterEntry): ReplyForm[] {
+  const form = (words: string[], raw: string): ReplyForm => ({
+    words,
+    relational: POSSESSIVE_RE.test(raw) || words.includes('of'),
+  });
+  const named = [member.name, ...(member.aliases ?? [])].map((raw) => form(idWords(raw), raw));
+  if (member.id === 'narrator') return named;
+  /* An id that a name or alias spells is covered by that form, which kept its
+     apostrophes. */
+  const words = idWords(member.id);
+  const spelled = named.some((f) => f.words.join('-') === words.join('-'));
+  return spelled ? named : [form(words, ''), ...named];
+}
+
+/** #6489 — the reply with each shortened speaker id (`harriet` for `harriet-smith`)
+    read as the one roster member it names: a whole id, name or alias (a leading article
+    aside), or words of a personal name of theirs. No other member may have those words
+    in any form, one that could not match included. The narrator is reached by name or alias only. An
+    exact id stands, and so does one that names nobody or several. A wrong person is worse
+    than an unknown one.
+    This reads a model reply against its own prompt's roster, before anything is saved;
+    it is not a matcher for stored cast ids (`buildCastResolver` is). */
+export function resolveReplySpeakers(
+  entries: Stage2UnitsOutput['u'],
+  roster: readonly RosterEntry[],
+): Stage2UnitsOutput['u'] {
+  const ids = new Set(['narrator', ...roster.map((c) => c.id)]);
+  const members = roster.map((c) => ({ id: c.id, forms: replyForms(c) }));
+  const resolve = (who: string): string => {
+    if (ids.has(who) || FIXED_IDS.has(unicodeKebab(who))) return who;
+    const words = idWords(who);
+    if (!words.length) return who;
+    const holders = members.filter((m) =>
+      m.forms.some((f) => sameWords(words, f.words) || hasWords(words, f.words)),
+    );
+    const [only] = holders;
+    return holders.length === 1 && only.forms.some((f) => namesForm(words, f)) ? only.id : who;
+  };
+  return entries.map(([n, w, who, extras]): Stage2UnitsOutput['u'][number] => {
+    if (!extras) return [n, w, resolve(who)];
+    const { split } = extras;
+    const resolved = split && { ...split, who: resolve(split.who) };
+    return [n, w, resolve(who), resolved ? { ...extras, split: resolved } : extras];
+  });
+}
+
+/** `resolveReplySpeakers` for a full-text reply's sentences (`shadow`'s comparison). */
+export function resolveSentenceSpeakers(
+  sentences: readonly SentenceOutput[],
+  roster: readonly RosterEntry[],
+): SentenceOutput[] {
+  const resolved = resolveReplySpeakers(
+    sentences.map((s) => [s.id, '', s.characterId]),
+    roster,
+  );
+  return sentences.map((s, i) => ({ ...s, characterId: resolved[i][2] }));
+}
+
 /** Rebuild full sentences from a units reply and the body its units were cut
-    from; the entry numbered k answers `units[k - 1]`. `rosterIds` is the roster
-    of the call's prompt, `narrator` included. The reply is accepted whole or
+    from; the entry numbered k answers `units[k - 1]`. `roster` is the roster of
+    the call's prompt; `narrator` counts as on it. The reply is accepted whole or
     rejected whole (rules U1 to U5). */
 export function rehydrateUnitsStage2(
   body: string,
   chapterId: number,
   units: Stage2Unit[],
   reply: Stage2UnitsOutput,
-  rosterIds: ReadonlySet<string>,
+  roster: readonly RosterEntry[],
 ): UnitsRehydrateResult {
   const ordered = orderUnitEntries(units.length, reply);
   if (!ordered.ok) {
@@ -559,7 +755,8 @@ export function rehydrateUnitsStage2(
       unknownSpeakers: null,
     };
   }
-  const { entries } = ordered;
+  const entries = resolveReplySpeakers(ordered.entries, roster);
+  const rosterIds = new Set(['narrator', ...roster.map((c) => c.id)]);
 
   const classes = classifyEchoes(
     body,
@@ -567,7 +764,7 @@ export function rehydrateUnitsStage2(
     entries.map(([, w]) => w),
   );
   const echo: EchoCounts = { own: 0, neighbour: 0, stray: 0 };
-  for (const kind of classes) echo[kind]++;
+  for (const kind of classes) if (kind !== 'silent') echo[kind]++;
   const evRun = findShiftRuns(
     units.map((u) => u.evidence),
     entries.map(([, , who]) => who),
@@ -597,13 +794,28 @@ export function rehydrateUnitsStage2(
   }
 
   const cuts: Array<number | undefined> = [];
-  for (const [i, [, , , extras]] of entries.entries()) {
+  /* The units whose split was dropped as found nowhere. */
+  const lost = new Set<number>();
+  for (const [i, [, , who, extras]] of entries.entries()) {
     if (!extras?.split) continue;
-    const cut = locateSplit(body, units[i], extras.split.start);
-    if (typeof cut !== 'number') {
-      return reject(cut, `unit ${units[i].id} ${JSON.stringify(extras.split.start)}`);
+    const { start } = extras.split;
+    const cut = locateSplit(body, units[i], start);
+    if (typeof cut === 'number') {
+      cuts[i] = cut;
+      continue;
     }
-    cuts[i] = cut;
+    /* #6490 — a split that splits nothing: the line keeps its own speaker. */
+    if (normaliseSpeakerId(who) === normaliseSpeakerId(extras.split.who)) continue;
+    const next = units[i + 1];
+    const atALineStart =
+      cut === 'split-not-found' &&
+      (startsAt(body, units[i], start) || (next !== undefined && startsAt(body, next, start)));
+    if (atALineStart) continue;
+    if (cut === 'split-not-found' && lost.size < echoStrayLimit(units.length)) {
+      lost.add(i);
+      continue;
+    }
+    return reject(cut, `unit ${units[i].id} ${JSON.stringify(start)}`);
   }
 
   const pair = classes.findIndex((c, i) => c === 'neighbour' && classes[i + 1] === 'neighbour');
@@ -619,13 +831,14 @@ export function rehydrateUnitsStage2(
     return reject('shifted', `evidence: offset ${evRun.offset} from unit ${evRun.atUnit}`);
   }
 
-  const sentences: SentenceOutput[] = [];
+  const sentences: ReviewSentence[] = [];
   let serverStampedEmotions = 0;
   const add = (
     from: number,
     to: number,
     characterId: string,
     given: { e?: SentenceOutput['emotion']; c?: number } = {},
+    dropped = false,
   ): void => {
     const slice = body.slice(from, to);
     const { emotion } = extractInlineEmotion(slice, given.e);
@@ -639,11 +852,12 @@ export function rehydrateUnitsStage2(
       text,
       confidence: given.c ?? DEFAULT_CONFIDENCE,
       ...(emotion ? { emotion } : {}),
+      ...(dropped ? { review: 'split' as const } : {}),
     });
   };
   for (const [i, [, , who, extras]] of entries.entries()) {
     const cut = cuts[i];
-    add(units[i].start, cut ?? units[i].end, who, extras);
+    add(units[i].start, cut ?? units[i].end, who, extras, lost.has(i));
     if (cut !== undefined) add(cut, units[i].end, extras!.split!.who, extras!.split);
   }
   return {
@@ -733,7 +947,7 @@ export function compareUnitsWithFull(
   units: Stage2Unit[],
   rebuilt: { sentences: SentenceOutput[]; splits: number; serverStampedEmotions: number } | null,
   entries: Stage2UnitsOutput['u'] | null,
-  echoClasses: Array<'own' | 'neighbour' | 'stray'> | null,
+  echoClasses: ReturnType<typeof classifyEchoes> | null,
   fullA: SentenceOutput[] | null,
   fullB: SentenceOutput[] | null,
 ): {
@@ -847,6 +1061,8 @@ export const shadowRecordSchema = z.object({
   /* `accepted`, a UnitsRejectReason, or the class of an error the units call threw. */
   verdict: z.string(),
   detail: z.string().nullable(),
+  /* #6494 — an accepted units reply that live use would ask a second opinion on. */
+  narratedDialogue: z.boolean().optional(),
   fullA: fullOutcomeSchema,
   fullB: fullOutcomeSchema,
   /* The units call made two transport calls (two `onUsage` fires). */

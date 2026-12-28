@@ -3,7 +3,7 @@
    something different from the current redux state. The Layout component
    owns the reverse direction (Redux→URL sync). */
 
-import { useEffect, useMemo, useRef, useState, lazy, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, lazy, type ReactNode } from 'react';
 import {
   createHashRouter,
   Navigate,
@@ -113,6 +113,7 @@ import { ChapterExclusionList } from '../components/chapter-exclusion-list';
 import { AnalyzerModelOverrideBadge } from '../components/analyzer-model-override-badge';
 import { chapterSlug, FRONT_MATTER_WORD_THRESHOLD } from '../lib/chapter-heuristics';
 import { parseChapterParam } from '../lib/chapter-param';
+import { POLL_TIMEOUT_MS } from '../hooks/use-install-job-poll';
 import type { Character, Stage, View } from '../lib/types';
 
 const VALID_VIEWS: View[] = [
@@ -181,7 +182,7 @@ export function BooksRoute() {
            its id, and a bundle import touches none of them, so a re-import's
            next open would read only its revisions and show (and write back)
            the deleted book. Mark it so that open reads it in full. */
-        dispatch(bookMetaActions.markNeedsFullRead({ bookId: b.bookId }));
+        dispatch(bookMetaActions.markNeedsFullRead({ bookId: b.bookId, libraryReread: true }));
         /* #3841 — the slices may still hold the deleted book. A bundle re-import
            keeps both its ids, so its reopen would read only revisions and show
            (and write back) the deleted roster. Resetting them makes that reopen
@@ -205,7 +206,7 @@ export function BooksRoute() {
              is open) reads it in full rather than keeping the old details. Marked
              on a rejection too: a PUT that landed but lost its response has an
              unknown outcome, and an extra full read is cheap. */
-          dispatch(bookMetaActions.markNeedsFullRead({ bookId: b.bookId }));
+          dispatch(bookMetaActions.markNeedsFullRead({ bookId: b.bookId, libraryReread: true }));
         }
         const res = await api.getLibrary().catch(() => null);
         if (res) dispatch(libraryActions.hydrate(res));
@@ -493,6 +494,9 @@ function ModelManagerRoute() {
   return <ModelManagerView />;
 }
 
+/* How often setup re-reads readiness while the voice engine is starting (#433). */
+const SETUP_POLL_MS = 3_000;
+
 /* fs-21 — first-run setup wizard. Fetches readiness on mount; Wave 2 adds
    re-fetch, guided/checklist mode, and onFinish navigation. */
 export function SetupRoute() {
@@ -501,17 +505,51 @@ export function SetupRoute() {
   const navigate = useNavigate();
   const [readiness, setReadiness] = useState<Awaited<ReturnType<typeof api.getSetupReadiness>> | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    api.getSetupReadiness().then((r) => { if (!cancelled) setReadiness(r); }).catch(() => {});
-    return () => { cancelled = true; };
+  const mounted = useRef(true);
+  const reading = useRef(false);
+  const readAgain = useRef(false);
+
+  /* One read at a time. A request made during a read runs after it, so the
+     answer to a finished fix action is never dropped. A failed read keeps the
+     last answer; a read that gets no answer in time is a failed one. */
+  const refetch = useCallback(async () => {
+    if (reading.current) {
+      readAgain.current = true;
+      return;
+    }
+    reading.current = true;
+    do {
+      readAgain.current = false;
+      try {
+        const r = await api.getSetupReadiness(AbortSignal.timeout(POLL_TIMEOUT_MS));
+        if (mounted.current) setReadiness(r);
+      } catch {
+        /* keep the last answer */
+      }
+    } while (readAgain.current && mounted.current);
+    reading.current = false;
   }, []);
 
-  const refetch = () => {
-    let cancelled = false;
-    api.getSetupReadiness().then((r) => { if (!cancelled) setReadiness(r); }).catch(() => {});
-    return () => { cancelled = true; };
-  };
+  useEffect(() => {
+    mounted.current = true;
+    void refetch();
+    return () => { mounted.current = false; };
+  }, [refetch]);
+
+  /* The voice engine finishes starting on its own, with no job to end (#433). */
+  const sidecarCause = readiness?.blockers.sidecar.cause;
+  const engineStarting =
+    sidecarCause === 'unreachable-transient' ||
+    sidecarCause === 'venv-updating' ||
+    readiness?.blockers.tts.cause === 'cannot-confirm-engine';
+
+  useEffect(() => {
+    if (!engineStarting) return;
+    const timer = setInterval(() => {
+      if (!reading.current) void refetch();
+    }, SETUP_POLL_MS);
+    return () => clearInterval(timer);
+  }, [engineStarting, refetch]);
 
   const mode: 'guided' | 'checklist' = readiness?.completedAt ? 'checklist' : 'guided';
 
@@ -1000,15 +1038,12 @@ export function ReadyRoute() {
   const { bookId = '', view: rawView } = useParams<{ bookId: string; view: string }>();
   const [searchParams] = useSearchParams();
   const view: View = (VALID_VIEWS as string[]).includes(rawView ?? '') ? (rawView as View) : 'cast';
-  const namedChapter = parseChapterParam(searchParams.get('chapter'));
-  const currentChapterId = namedChapter ?? 3;
-  // #4212 — true only when a numeric ?chapter= named it, so stageToHash keeps ?chapter=3.
-  const chapterExplicit = namedChapter != null;
+  const currentChapterId = parseChapterParam(searchParams.get('chapter'));
   const openProfileId = searchParams.get('profile');
 
   useHydrateStage(
-    { kind: 'ready', bookId, view, currentChapterId, chapterExplicit, openProfileId },
-    [bookId, view, currentChapterId, chapterExplicit, openProfileId],
+    { kind: 'ready', bookId, view, currentChapterId, openProfileId },
+    [bookId, view, currentChapterId, openProfileId],
   );
 
   return <ReadyViewSwitch view={view} bookId={bookId} currentChapterId={currentChapterId} />;
@@ -1023,7 +1058,7 @@ function ReadyViewSwitch({
 }: {
   view: View;
   bookId: string;
-  currentChapterId: number;
+  currentChapterId: number | null;
 }) {
   const dispatch = useAppDispatch();
   const readyStore = useStore<RootState>();

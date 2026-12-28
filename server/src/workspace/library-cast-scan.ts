@@ -7,6 +7,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { BOOKS_ROOT, castJsonPath, ensureWorkspace, stateJsonPath } from './paths.js';
+import { asLinkTarget } from './borrowed-voice-link.js';
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
 import type { TtsEngine } from '../tts/index.js';
@@ -83,7 +84,7 @@ export async function scanLibraryCharacters(): Promise<LibraryCharacterRecord[]>
         );
         for (const c of eligible) {
           if (!c.id) continue;
-          out.push({ bookId: state.bookId, bookTitle: state.title, character: c });
+          out.push({ bookId: state.bookId, bookTitle: state.title, character: asLinkTarget(c, cast.characters) });
         }
       }
     }

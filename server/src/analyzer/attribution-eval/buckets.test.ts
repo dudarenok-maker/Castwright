@@ -15,6 +15,8 @@ describe('evidenceFamily', () => {
     ['narration-confirm', 'narration'],
     ['narration-demote:first', 'narration'],
     ['dash-line-keep-flag:alice', 'dash-convention'],
+    ['wrapped-unproven:alice', 'wrapped-unproven'],
+    ['single-unproven:alice', 'wrapped-unproven'],
     ['lumped', 'lumped'],
     ['unaligned', 'unaligned'],
     ['flag-only-floor', 'other'],

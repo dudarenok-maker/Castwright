@@ -1,7 +1,13 @@
 import type { LanguageConventions, ParagraphEvidence, SpanEvidence } from './types.js';
 import type { NameIndex } from './name-matcher.js';
-import { findRosterName, findSubjectName } from './name-matcher.js';
+import { findIntroducerName, findRosterName, findSubjectName } from './name-matcher.js';
 import { splitEvidencedInteriorTurns } from './paragraph-recovery.js';
+import {
+  holdsUnreadStraightSingle,
+  mayHoldUnreadStraightSingle,
+  straightSingleRuns,
+  usesStraightSingleQuotes,
+} from './straight-single.js';
 
 /* Spec §5.1. Conservative by construction: only two interior-dash patterns
    toggle span state; anything ambiguous degrades to `unanchored` (flag, not
@@ -35,6 +41,21 @@ function classifyPronoun(
   return {};
 }
 
+/** #2427, #6491 — a colon right before a quotation says that the words in front of it
+    INTRODUCE the quotation. The one colon rule of this file. */
+function endsInColon(text: string): boolean {
+  return /[:：]\s*$/u.test(text);
+}
+
+/* `、` is left out: it parts the items of a list (`A对B、C道`), not two clauses. */
+const CLAUSE_BREAK_RE = /[。！？…，；.,!?;—]/u;
+
+/** #6491 — the last clause of an introducing tag, the one before its colon. */
+function introducingClause(text: string): string {
+  const clauses = text.replace(/[:：]\s*$/u, '').split(CLAUSE_BREAK_RE);
+  return clauses.filter((c) => c.trim()).at(-1) ?? '';
+}
+
 /** Anchor `tag` spans onto adjacent `speech` spans within one paragraph's
     span list (dash-dialogue spans, or a quote-run's interior spans, or the
     top-level quote+narration/tag span list). Two-phase, highest-precedence
@@ -45,15 +66,37 @@ function classifyPronoun(
       Phase 2: each tag anchors FOLLOWING speech spans, but only up to
       (exclusive) the next tag in the paragraph, and only spans phase 1 left
       unanchored (the single-tag continuation case, e.g. "— Привет, —
-      сказал Антон. — Как дела?"). */
-export function anchorSpansFromTags(spans: SpanEvidence[], line: string, base: number, index: NameIndex): void {
+      сказал Антон. — Как дела?").
+    #6491 — a language with `colonAddresseeMarkers` (Chinese) names the speaker
+    BEFORE the speech (`X道：“…”`). There a tag ending in a colon anchors the speech
+    after it, not the one before. It reaches back only where that speech ends in a
+    comma and stands behind no colon of its own, and then with its first clause. In
+    Phase 2, a gap that ends in a colon stops an earlier tag, speech verb or not. */
+export function anchorSpansFromTags(
+  spans: SpanEvidence[],
+  line: string,
+  base: number,
+  index: NameIndex,
+): void {
   const conv = index.conventions;
-  const applyTag = (tag: SpanEvidence, sp: SpanEvidence | null) => {
+  const markers = conv.colonAddresseeMarkers;
+  const spanText = (s: SpanEvidence) => line.slice(s.start - base, s.end - base);
+  const introduces = (tag: SpanEvidence) => markers !== undefined && endsInColon(spanText(tag));
+  /* Of an introducing tag, the speech after it hears the last clause only. */
+  const forward = (tag: SpanEvidence) =>
+    introduces(tag) ? introducingClause(spanText(tag)) : spanText(tag);
+  const applyTag = (tag: SpanEvidence, sp: SpanEvidence | null, text = spanText(tag)) => {
     if (!sp || sp.speaker || 'pendingPronoun' in sp) return;
-    const text = line.slice(tag.start - base, tag.end - base);
-    const name = conv.addresseePrepositions
-      ? (findSubjectName(text, index)?.id ?? null)
-      : findRosterName(text, index);
+    let name: string | null;
+    if (markers && introduces(tag)) {
+      name = findIntroducerName(text, index, markers);
+      // `对他道` names the person addressed, not the speaker.
+      for (const marker of markers) text = text.replace(new RegExp(`${marker}[他她我]`, 'gu'), '');
+    } else if (conv.addresseePrepositions) {
+      name = findSubjectName(text, index)?.id ?? null;
+    } else {
+      name = findRosterName(text, index);
+    }
     if (name) {
       const weak = 'weakTag' in tag; // set only on beat-only quote-gap tags (parseQuoteParagraph)
       sp.speaker = { characterId: name, source: 'tag-name', ...(weak ? { strength: 'weak' as const } : {}) };
@@ -66,15 +109,37 @@ export function anchorSpansFromTags(spans: SpanEvidence[], line: string, base: n
     for (let j = i - 1; j >= 0; j--) if (spans[j].kind === 'speech') return spans[j];
     return null;
   };
+  /* A speech that ends in a comma goes on into the tag behind it. */
+  const joined = (i: number) =>
+    spans[i - 1]?.kind === 'speech' && /[,，]\s*$/u.test(spanText(spans[i - 1]));
   const tagIdx = spans.reduce<number[]>((acc, s, i) => {
     if (s.kind === 'tag') acc.push(i);
     return acc;
   }, []);
-  for (const i of tagIdx) applyTag(spans[i], precedingSpeech(i));
+  const colonIdx = tagIdx.filter((i) => introduces(spans[i]));
+  const firstClause = (tag: SpanEvidence) =>
+    spanText(tag).split(CLAUSE_BREAK_RE).find((c) => c.trim()) ?? '';
   for (const i of tagIdx) {
-    const nextTagIdx = tagIdx.find((j) => j > i) ?? spans.length;
-    const following = spans.slice(i + 1, nextTagIdx).filter((x) => x.kind === 'speech');
-    for (const sp of following) applyTag(spans[i], sp);
+    if (!joined(i)) continue;
+    if (!introduces(spans[i])) applyTag(spans[i], precedingSpeech(i));
+    else if (!(i > 1 && endsInColon(spanText(spans[i - 2]))))
+      applyTag(spans[i], precedingSpeech(i), firstClause(spans[i]));
+  }
+  for (const i of colonIdx)
+    if (spans[i + 1]?.kind === 'speech') applyTag(spans[i], spans[i + 1], forward(spans[i]));
+  for (const i of tagIdx) if (!introduces(spans[i])) applyTag(spans[i], precedingSpeech(i));
+  /* A speech that stood in front of a colon tag is not an earlier tag's to take. */
+  const beforeColonTag = new Set(colonIdx.map(precedingSpeech));
+  for (const i of tagIdx) {
+    /* A narration gap is here only for Chinese: `introduces` is false elsewhere. */
+    const end = spans.findIndex(
+      (x, j) => j > i && (x.kind === 'tag' || (x.kind === 'narration' && introduces(x))),
+    );
+    const following = spans
+      .slice(i + 1, end < 0 ? spans.length : end)
+      .filter((x) => x.kind === 'speech');
+    for (const sp of following)
+      if (!beforeColonTag.has(sp)) applyTag(spans[i], sp, forward(spans[i]));
   }
 }
 
@@ -94,6 +159,9 @@ export interface ParseChapterOptions {
       splitEvidencedInteriorTurns doc). Pass `false` to disable. Quotes-only
       languages (no dialogueOpen) are a no-op either way. */
   recoverMidParagraphTurns?: boolean;
+  /** #6321 — whether the chapter prints its speech in `'…'`, for a caller that parses
+      part of one. Read off `body` when absent. */
+  straightSingle?: boolean;
 }
 
 export function parseChapterStructure(
@@ -106,16 +174,31 @@ export function parseChapterStructure(
     ? splitEvidencedInteriorTurns(body, index)
     : body;
   const out: ParagraphEvidence[] = [];
+  /* #6321 — decided once for the chapter, so that every line reads alike. */
+  const straightSingle =
+    opts?.straightSingle ?? (conv.language === 'en' && usesStraightSingleQuotes(text));
+  const mayHoldUnread = conv.language === 'en' && mayHoldUnreadStraightSingle(text);
+  /* The two tests above read the marks as printed, as every other reader of the chapter
+     does; the lines are scanned with misprinted closers put right (#6388). */
+  const scanned = conv.language === 'en' ? repairMisprintedClosers(text) : text;
   let offset = 0;
   // Callers pass \n-normalized text; offsets below are absolute into that body.
-  for (const line of text.split('\n')) {
+  for (const line of scanned.split('\n')) {
     const start = offset;
     offset += line.length + 1; // +1 for the split '\n'
     const trimmed = line.trim();
     if (!trimmed) continue;
     const open = conv.dialogueOpen ? line.match(conv.dialogueOpen) : null;
     if (!open) {
-      out.push(parseQuoteParagraph(line, start, index));
+      const paragraph = parseQuoteParagraph(line, start, index, straightSingle);
+      /* A sentence with a speech span never asks; the rest of the line no longer proves
+         narration. */
+      if (mayHoldUnread) {
+        const runs = straightSingle ? straightSingleRuns(line) : [];
+        if (holdsUnreadStraightSingle(line, runs))
+          for (const span of paragraph.spans) span.maybeSpeech = true;
+      }
+      out.push(paragraph);
       continue;
     }
     out.push(parseDashParagraph(line, start, index, open[0].length));
@@ -244,17 +327,16 @@ function isSpacedLetter(ch: string | undefined): boolean {
     contraction ends the run early: `‘I don’t know,’ she said.` yields the
     speech "I don" (#2288). Three shapes, all local to the glyph's neighbours:
       don’t / O’Brien   a letter on both sides
-      ’em / ’cause      whitespace (or a bracket) then a letter, MID-LINE — a
-                        real closer is never preceded by whitespace, it closes
+      ’em / ’cause      whitespace, a bracket or the line start, then a letter —
+                        a real closer is never preceded by any of them, it closes
                         onto the last character of the speech it terminates
       ‘’Tis             its own opener, then a letter — accepting it would
                         close on an empty interior and yield NO speech span,
                         destroying the turn rather than truncating it
-    The `before === undefined` arm can't fire at the only call site (`k` is
-    always `>= start + open.length >= 1`, so `line[k - 1]` always exists) —
-    it's kept so the function stays total if that ever changes, not as a
-    stand-in for a line-initial `’em`, which isn't reachable either. */
-function isRealCloser(line: string, k: number, closer: string, openers: Set<string>): boolean {
+    The `before === undefined` arm is a line-initial `’em`. This parser never
+    reaches it (`k` is always `>= start + open.length >= 1`); `quotesOpenAfter`
+    in `wrapped-lines.ts`, which reads one printed line at a time, does. */
+export function isRealCloser(line: string, k: number, closer: string, openers: Set<string>): boolean {
   if (!APOSTROPHE_SHAPED.has(closer)) return true;
   const before = line[k - 1];
   const after = line[k + 1];
@@ -262,6 +344,31 @@ function isRealCloser(line: string, k: number, closer: string, openers: Set<stri
   if ((before === undefined || /[\s([{]/u.test(before)) && isSpacedLetter(after)) return false;
   if (before !== undefined && openers.has(before) && isSpacedLetter(after)) return false;
   return true;
+}
+
+/* #6388 — a curly opening mark where only a closing one can stand: behind punctuation
+   and before white space (`standard-‘ She`), or set apart at the line end (`you. ‘`). */
+const MISPRINTED_CLOSER_RE =
+  /(?<=[,.!?…—–;:\-*_])[‘“](?=\s|$)|(?<=[,.!?…—–;:\-*_]\s+)[‘“](?=\s*$)/gu;
+const CLOSER_OPENERS = new Set(['“', '"', '‘']);
+
+/** #6388 — English text with each such mark written as its closing partner, unless a
+    real closing one follows on the line: then it opens a quotation (`—“ sweeps.”`).
+    One character for one, so offsets stay. For reading only, never stored. */
+export function repairMisprintedClosers(text: string): string {
+  return text
+    .split('\n')
+    .map((line) =>
+      line.replace(MISPRINTED_CLOSER_RE, (mark, at: number) => {
+        const closer = mark === '‘' ? '’' : '”';
+        for (let i = at + 1; i < line.length; i++) {
+          if (line[i] === mark) break;
+          if (line[i] === closer && isRealCloser(line, i, closer, CLOSER_OPENERS)) return mark;
+        }
+        return closer;
+      }),
+    )
+    .join('\n');
 }
 
 /** Find non-overlapping quoted runs for any of the language's quote pairs,
@@ -464,8 +571,7 @@ function cutsATagClause(line: string, cand: QuoteRun, primaryRuns: QuoteRun[], c
      space in CJK) — the corpus carries ~266,900 raw colon-adjacent contexts,
      not zero. Measured: remove the strip and corpus A/B still reports 1
      changed paragraph (the zh one); only the German half is lost. */
-  const lastCh = line.slice(0, cand.start).replace(/\s+$/u, '').slice(-1);
-  if (lastCh === ':' || lastCh === '：') return false;
+  if (endsInColon(line.slice(0, cand.start))) return false;
 
   let from = 0;
   let precededByPrimaryRun = false;
@@ -889,9 +995,25 @@ function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageCon
     an interior dash-tag, e.g. ru «…, — сказал X. — …»); gaps → `narration`,
     reclassified `tag` when they carry a speech/beat verb stem, then anchored
     onto adjacent speech spans exactly like the dash path. */
-function parseQuoteParagraph(line: string, base: number, index: NameIndex): ParagraphEvidence {
+function parseQuoteParagraph(
+  line: string,
+  base: number,
+  index: NameIndex,
+  straightSingle: boolean,
+): ParagraphEvidence {
   const conv = index.conventions;
-  const runs = findQuoteRuns(line, conv.quotePairs, conv.secondaryQuotePairs, conv);
+  let runs = findQuoteRuns(line, conv.quotePairs, conv.secondaryQuotePairs, conv);
+  if (straightSingle) {
+    /* #6321 — leftmost wins: a quotation in one kind of mark keeps what it nests. */
+    let cursor = 0;
+    runs = [...runs, ...straightSingleRuns(line)]
+      .sort((a, b) => a.start - b.start || b.end - a.end)
+      .filter((r) => {
+        if (r.start < cursor) return false;
+        cursor = r.end;
+        return true;
+      });
+  }
   const spans: SpanEvidence[] = [];
   let cursor = 0;
   let emitted = 0;

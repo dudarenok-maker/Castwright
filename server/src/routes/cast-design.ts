@@ -40,6 +40,7 @@ import { sidecarLanguageName } from '../tts/language.js';
 import { castJsonPath } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
+import { withoutDeadSlots } from '../workspace/borrowed-voice-link.js';
 import { dropStaleVariants } from '../workspace/variant-base-rev.js';
 import {
   isLockAcquisitionTimeout,
@@ -57,6 +58,7 @@ import {
   designQwenVoiceForCharacter,
   hasDeclineMarker,
   persistEmotionVariant,
+  readRowForDesign,
   resolveVariantPersona,
   seriesClonedOnRowsVoice,
 } from './qwen-voice.js';
@@ -67,9 +69,15 @@ import {
   hasClonedSlotAmongMatches,
 } from './voices.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
+import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { ScanBlindError } from '../workspace/scan-blind.js';
-import { personaSharesGpu, generateVoiceStylePersona } from '../analyzer/voice-style.js';
+import {
+  personaSharesGpu,
+  generateVoiceStylePersona,
+  resolvePersonaSelection,
+  type PersonaSelection,
+} from '../analyzer/voice-style.js';
 import {
   AnalysisAbortedError,
   AnalyzerUnreachableError,
@@ -328,7 +336,12 @@ const PERSONA_HEARTBEAT_MS = 6000;
     - Any other per-character error → recorded to `job.failures` +
       `character_failed` broadcast + continue (design loop will skip
       characters whose persona we could not set). */
-async function runPersonaPrePass(job: DesignJob, tasks: DesignTask[], sharesGpu: boolean): Promise<void> {
+async function runPersonaPrePass(
+  job: DesignJob,
+  tasks: DesignTask[],
+  sharesGpu: boolean,
+  selection: PersonaSelection,
+): Promise<void> {
   if (!sharesGpu) return;
 
   // Deduplicate to base tasks only — variants always reuse the base persona.
@@ -336,7 +349,7 @@ async function runPersonaPrePass(job: DesignJob, tasks: DesignTask[], sharesGpu:
   if (baseIds.length === 0) return;
 
   // One GPU decision (evict / CPU-fallback) for the entire batch.
-  const prep = await preparePersonaBatch(job.bookDir, job.controller.signal);
+  const prep = await preparePersonaBatch(job.bookDir, selection, job.controller.signal);
 
   // Emit the same `heartbeat` event type the design loop uses so the pill's
   // stall heuristic resets on a known event.
@@ -349,7 +362,8 @@ async function runPersonaPrePass(job: DesignJob, tasks: DesignTask[], sharesGpu:
       if (job.controller.signal.aborted) return;
 
       const cast = await readJson<CastFile>(castJsonPath(job.bookDir));
-      const character = cast?.characters?.find((c) => c.id === characterId);
+      const rows = await withoutDeadSlots(cast?.characters ?? []);
+      const character = rows.find((c) => c.id === characterId);
       if (!character) continue; // deleted mid-run — silently skip
 
       // Idempotent: already has a persona or is already designed.
@@ -357,7 +371,11 @@ async function runPersonaPrePass(job: DesignJob, tasks: DesignTask[], sharesGpu:
       if (character.overrideTtsVoices?.qwen?.name) continue;
 
       try {
-        const persona = await generateVoiceStylePersona(character, { ...prep, signal: job.controller.signal });
+        const persona = await generateVoiceStylePersona(
+          character,
+          { ...prep, signal: job.controller.signal },
+          selection,
+        );
         // Minimal-patch write so a concurrent edit to another character survives. Inside the same
         // try as the generate, like the lazy path: an fs error here fails this character, not the run.
         await writeVoiceStylePersona(job.bookDir, characterId, persona);
@@ -406,9 +424,11 @@ async function runDesignJob(
   castConfirmed: boolean,
 ): Promise<void> {
   /* Decided ONCE per job: the pre-pass and the per-character lazy-skip below must agree, or a
-     mid-job flip leaves a persona-less character that neither of them records. */
-  const sharesGpu = personaSharesGpu();
-  await runPersonaPrePass(job, tasks, sharesGpu);
+     mid-job flip leaves a persona-less character that neither of them records. The writer is picked
+     once too (#6222): with `auto`, a key saved mid-job must not switch it. */
+  const selection = resolvePersonaSelection();
+  const sharesGpu = personaSharesGpu(selection);
+  await runPersonaPrePass(job, tasks, sharesGpu, selection);
   if (job.controller.signal.aborted) {
     endJob(job, {
       type: 'idle',
@@ -479,9 +499,17 @@ async function runDesignJob(
 
     /* Re-read fresh each iteration so a concurrent edit (rename, a manual
        design) is reflected, and the override write below races the smallest
-       possible window. */
-    const cast = await readJson<CastFile>(castJsonPath(job.bookDir));
-    const character = cast?.characters?.find((c) => c.id === characterId);
+       possible window. #6243 -- a borrowed voice link is dropped here, which can
+       wait for the cast lock: a throw fails this character, not the run. */
+    let character: CastCharacter | undefined;
+    try {
+      character = await readRowForDesign(job.bookDir, characterId, !!emotion, true);
+    } catch (e) {
+      const reason = itemFailureReason(e, requestFailureMessageFs(e, (e as Error).message));
+      job.failures.push({ characterId, name: characterId, error: reason });
+      broadcast(job, { type: 'character_failed', characterId, name: characterId, errorReason: reason });
+      continue;
+    }
     if (!character) {
       /* Deleted/merged mid-run — silently skip (not a failure). */
       job.skipped += 1;
@@ -653,7 +681,11 @@ async function runDesignJob(
            the pre-pass (runPersonaPrePass), so the non-local path here is the
            only one that needs this wrapper. */
         try {
-          persona = await generateVoiceStylePersona(character, { signal: job.controller.signal });
+          persona = await generateVoiceStylePersona(
+            character,
+            { signal: job.controller.signal },
+            selection,
+          );
           await writeVoiceStylePersona(job.bookDir, characterId, persona);
         } catch (e) {
           /* #3084 W4 — a pause aborted the call (the job signal now reaches the transport): a clean
@@ -799,7 +831,8 @@ async function runDesignJob(
                  is a genuinely empty write, not a refusal, and reported no
                  differently than it always was before this task. */
               job.done += 1;
-              broadcast(job, { type: 'variant_designed', characterId, emotion, voiceId,
+              const castVoices = await castVoicesAfterWrite(job.bookDir); // #6259
+              broadcast(job, { type: 'variant_designed', characterId, emotion, voiceId, castVoices,
                 ...(fellBackToDesignVoice ? { viaFallback: true, fallbackReason } : {}) });
             }
           }

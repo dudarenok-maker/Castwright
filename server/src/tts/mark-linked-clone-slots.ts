@@ -18,7 +18,7 @@
 
    FAIL-CLOSED SCOPE (#5811, plan 271 (h)). A caller on a path that SAVES a copy of
    the voice (the analysis-time series link, the book-state PUT denormalise, the
-   manual link-prior) passes `failClosed`: a slot whose entry cannot be read while
+   manual link-prior, the rows a screen gets and saves back) passes `failClosed`: a slot whose entry cannot be read while
    its voice bytes exist cannot be proven "not a clone", so it is relabelled
    `cloned` too — the same evidence `voice-library.ts`'s save-to-library gate
    refuses on — because a saved copy outlives a transient read error. A slot with

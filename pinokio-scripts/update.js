@@ -24,7 +24,8 @@ module.exports = {
     //    release runs their old update.js — no step 0 — and does that update's
     //    `npm ci`/build on the bundled Node. The pin applies from their NEXT
     //    update onward. Nothing here can close that window; it is called out in
-    //    218-pinokio-installer.md open verification 2 and register row E1 so the
+    //    archive/218-pinokio-installer.md open verification 2 (register row E1,
+    //    discharged 2026-12-27) so the
     //    on-box tester expects the lag instead of reporting it as a broken pin.
     //
     //    `"ffmpeg>=6"` (ops-35, #1877) rides this SAME step for the same reason:
@@ -48,9 +49,15 @@ module.exports = {
       method: 'shell.run',
       params: { path: APP_ROOT, conda: CONDA, message: 'node pinokio-scripts/lib/resolve-release.js' },
     },
+    //    Both `npm ci --include=dev` installs retry a brief Windows file lock (#6460).
     {
       method: 'shell.run',
-      params: { path: APP_ROOT, conda: CONDA, env: { NODE_ENV: '' }, message: 'npm ci --include=dev' },
+      params: {
+        path: APP_ROOT,
+        conda: CONDA,
+        env: { NODE_ENV: '' },
+        message: 'node pinokio-scripts/lib/npm-ci-retry.js',
+      },
     },
     {
       method: 'shell.run',
@@ -58,7 +65,7 @@ module.exports = {
         path: APP_ROOT,
         conda: CONDA,
         env: { NODE_ENV: '' },
-        message: 'npm --prefix server ci --include=dev',
+        message: 'node pinokio-scripts/lib/npm-ci-retry.js --prefix server',
       },
     },
     {

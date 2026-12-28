@@ -116,6 +116,18 @@ describe('DevicePanel', () => {
     expect(warning.textContent).toContain('CUDAExecutionProvider was requested but did not land in the real session (may be running on CPU or another accelerator).');
   });
 
+  it('hides the CUDA warning while kokoroCpuReason says why Kokoro is on the CPU (#6170)', () => {
+    h.info = { cudaVerified: false, kokoroCpuReason: 'not-installed' };
+    render(<DevicePanel />);
+    expect(screen.queryByTestId('cuda-fallback-warning')).not.toBeInTheDocument();
+  });
+
+  it('keeps the CUDA warning when kokoroCpuReason is null (#6170)', () => {
+    h.info = { cudaVerified: false, kokoroCpuReason: null };
+    render(<DevicePanel />);
+    expect(screen.getByTestId('cuda-fallback-warning')).toBeInTheDocument();
+  });
+
   it('renders no warning and no layout shift when cudaVerified is true', () => {
     h.info = {
       hardware: { platform: 'win32', arch: 'x64', appleSilicon: false, label: 'Windows (x64)' },

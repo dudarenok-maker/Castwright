@@ -25,6 +25,7 @@ import asyncio
 import functools
 import gc
 import hashlib
+import importlib.metadata
 import io
 import json
 import logging
@@ -36,9 +37,11 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 import wave
 from collections import deque
 from contextlib import asynccontextmanager, contextmanager, nullcontext, redirect_stdout
+from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional
 
 import numpy as np
@@ -111,12 +114,17 @@ logging.basicConfig(
     datefmt=LOG_DATEFMT,
 )
 log = logging.getLogger("sidecar")
+# huggingface_hub 1.x uses httpx, which logs every web request at INFO (#1228).
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 # #4054 — exit with the Node server that spawned us and log its exit code.
 # No-op unless the server passed SIDECAR_PARENT_PID. See parent_watch.py.
 import parent_watch  # noqa: E402
 
 parent_watch.start_parent_watch()
+
+# #1228 — called before every Coqui import. See coqui_compat.py.
+from coqui_compat import prepare_coqui_import  # noqa: E402
 
 
 def _measure_nvidia_dll_provenance(onnxruntime) -> Optional[tuple]:
@@ -1334,7 +1342,7 @@ def _qwen_cap_hits(audio_ms_per_item: list[float], max_new_tokens: int) -> list[
 # collapse cases above (Finnish/English) DO render at a roughly plausible
 # duration — measured, not hedged. A healthy two-word Russian line probed on
 # this same box ran ~200 ms/speakable char (2.411 s for
-# `C:\fixtures\fs38\_EARCHECK\garble-cause\5-STOCK-two-words-only.mp3`),
+# `C:\Claude\Projects\castwright-listening-checks\register-A1-B03-and-E06__fs-38-voice-cloning__clone-sounds-like-person\garble-cause\5-STOCK-two-words-only.mp3`),
 # roughly 10x this floor's 20 ms/char, and the reported collapses were
 # themselves fluent, multi-word utterances — nothing that intelligible
 # renders in under a quarter-second, so neither would ever have tripped a
@@ -1866,7 +1874,7 @@ _KOKORO_IMPORT_OK: Optional[bool] = None
 # field derived from it) grow a name that claims more than the import — a
 # field claiming more than it knows is the whole subject of #1965. `torch` is
 # imported separately from `qwen_tts` at that chokepoint so a missing PyTorch
-# is never mis-recorded as a broken qwen-tts package.
+# is never mis-recorded as a broken qwen-tts-hf package.
 _QWEN_IMPORT_OK: Optional[bool] = None
 
 _WHISPER_IMPORT_OK: Optional[bool] = None
@@ -1882,9 +1890,91 @@ def _record_qwen_import_result(ok: bool) -> None:
     _QWEN_IMPORT_OK = ok
 
 
+def _check_qwen_package_pair() -> None:
+    """Raise ImportError when the installed Qwen package and Transformers do not
+    match (#1228). Such a pair still imports, so without this nothing would offer
+    Repair. A version that cannot be read means no mismatch."""
+    import importlib.metadata
+
+    def _version(name: str) -> Optional[str]:
+        try:
+            return str(importlib.metadata.version(name))
+        except importlib.metadata.PackageNotFoundError:
+            return None
+
+    try:
+        new = _version("qwen-tts-hf")
+        old = _version("qwen-tts")
+        transformers = _version("transformers")
+        if transformers is None:
+            return
+        major = int(transformers.split(".")[0])
+    except Exception as e:  # noqa: BLE001 - an unreadable record is not a mismatch
+        log.debug("Could not read the Qwen package versions: %s", e)
+        return
+    if new is not None and major < 5:
+        raise ImportError(
+            f"qwen-tts-hf needs Transformers 5, but Transformers {transformers} is installed"
+        )
+    if new is None and old is not None and major >= 5:
+        raise ImportError(
+            f"qwen-tts {old} does not work on Transformers {transformers}; "
+            "qwen-tts-hf is not installed"
+        )
+
+
 def _record_whisper_import_result(ok: bool) -> None:
     global _WHISPER_IMPORT_OK
     _WHISPER_IMPORT_OK = ok
+
+
+_XTTS_MODEL_ID = "tts_models/multilingual/multi-dataset/xtts_v2"
+# Every file an XTTS v2 load reads, plus the version marker coqui-tts checks.
+_XTTS_LOAD_FILES = (
+    "config.json",
+    "model.pth",
+    "vocab.json",
+    "speakers_xtts.pth",
+    "hash.md5",
+)
+
+
+def _local_xtts_dir(tts_class: Any, model_id: str) -> Optional[str]:
+    """The folder coqui-tts would load XTTS v2 from, when every file a load
+    needs is in it and it is the version this coqui-tts expects; otherwise
+    None."""
+    if model_id != _XTTS_MODEL_ID:
+        return None
+    try:
+        from TTS.utils.manage import ModelManager  # type: ignore
+
+        manager = ModelManager(
+            models_file=tts_class.get_models_file_path(), progress_bar=False
+        )
+        folder = os.path.join(manager.output_prefix, model_id.replace("/", "--"))
+        if not all(os.path.isfile(os.path.join(folder, f)) for f in _XTTS_LOAD_FILES):
+            return None
+        entry = manager.models_dict["tts_models"]["multilingual"]["multi-dataset"]
+        with open(os.path.join(folder, "hash.md5"), encoding="utf-8") as fh:
+            return folder if fh.read() == entry["xtts_v2"]["model_hash"] else None
+    except Exception:
+        return None
+
+
+def _load_coqui_tts(tts_class: Any, model_id: str) -> Any:
+    """`TTS(model_id)`, without the network when the model is complete on disk:
+    by name, XTTS compares its config.json with the online copy at each load,
+    which stalls on a connection that hangs (#6342)."""
+    folder = _local_xtts_dir(tts_class, model_id)
+    if folder is None:
+        return tts_class(model_id)
+    from TTS.utils.synthesizer import Synthesizer  # type: ignore
+
+    # The two things `TTS(model_id)` sets for a model that loads from a folder.
+    tts = tts_class()
+    tts.synthesizer = Synthesizer(model_dir=folder)
+    tts.model_name = model_id
+    return tts
 
 
 class CoquiEngine(Engine):
@@ -2177,6 +2267,7 @@ class CoquiEngine(Engine):
                     "--index-url https://download.pytorch.org/whl/cpu` in server/tts-sidecar."
                 ) from e
             try:
+                prepare_coqui_import()
                 from TTS.api import TTS  # type: ignore
                 _record_coqui_import_result(True)
             except BaseException as e:
@@ -2222,7 +2313,7 @@ class CoquiEngine(Engine):
                 model_id, device, want_half, want_deepspeed,
             )
 
-            tts = TTS(model_id)
+            tts = _load_coqui_tts(TTS, model_id)
 
             # DeepSpeed inference engine. Wires in BEFORE `.to(device)` because
             # init_gpt_for_inference rebuilds the GPT module against the deepspeed
@@ -3192,6 +3283,7 @@ class CoquiEngine(Engine):
         # needs no help anyway: `_ensure_loaded` on the next line does the real
         # import and records it either way.
         try:
+            prepare_coqui_import()
             import TTS as _tts_pkg  # noqa: PLC0415
         except BaseException:
             _record_coqui_import_result(False)
@@ -3369,6 +3461,136 @@ class CoquiEngine(Engine):
                 self._last_used = time.monotonic()
 
 
+# eSpeak (Kokoro's pronunciation) calls exit(), which ends the whole sidecar,
+# when it cannot open its data path (#6394). It keeps the path in a fixed buffer
+# (160 characters on macOS and Linux, 230 on Windows), and on Windows it cannot
+# open a path with a character outside ASCII, however short.
+def _espeak_max_bytes() -> int:
+    return 220 if sys.platform == "win32" else 150
+
+
+def _espeak_can_open(path: os.PathLike[str] | str) -> bool:
+    text = str(path)
+    if sys.platform == "win32" and not text.isascii():
+        return False
+    return len(text.encode("utf-8")) <= _espeak_max_bytes()
+
+
+def _short_espeak_data_path() -> Optional[str]:
+    """The folder eSpeak must be given instead of espeakng-loader's own.
+
+    None when eSpeak can open the installed path. Otherwise a copy of the data
+    (about 18 MB) in the first folder it can open. A copy, not a link:
+    phonemizer resolves the path, which would turn a link back into the
+    installed one."""
+    try:
+        import espeakng_loader  # type: ignore
+    except ImportError:
+        return None
+    source = Path(espeakng_loader.get_data_path()).resolve()
+    if _espeak_can_open(source):
+        return None
+    message = (
+        "Kokoro could not prepare its pronunciation data. "
+        "Check that the disk has free space, then try again."
+    )
+    try:
+        candidates = _espeak_copy_places()
+        places = [p for p in candidates if _espeak_can_open(p)]
+        if not places:
+            # With nowhere to look at all, moving Castwright would not help.
+            if candidates:
+                message = (
+                    "Kokoro cannot start from this folder. Move Castwright to a folder "
+                    "with a short path without accents or other special letters, then "
+                    "start it again."
+                )
+            raise OSError(f"eSpeak can open neither {source} nor a folder for a copy")
+        for target in places:
+            try:
+                _copy_espeak_data(source, target)
+                return str(target)
+            except OSError as e:
+                if target == places[-1]:
+                    raise
+                log.warning("Could not copy eSpeak's data to %s: %s", target, e, exc_info=True)
+    except Exception as e:
+        log.error("Could not give eSpeak a data path it can open: %s", e, exc_info=True)
+        if os.environ.get("ESPEAK_DATA_PATH"):
+            return None
+        raise RuntimeError(message) from e
+
+
+def _espeak_copy_places() -> list[Path]:
+    """Where a copy of eSpeak's data may go, in order of preference. ProgramData
+    is for a Windows home folder that eSpeak cannot open either. Each account
+    has its own folder there, because one may not replace another's files."""
+    version = importlib.metadata.version("espeakng-loader")
+    try:
+        home: Optional[Path] = Path.home()
+    except RuntimeError:
+        home = None
+    roots = [home / ".castwright" / "espeak"] if home else []
+    if sys.platform == "win32" and os.environ.get("ProgramData"):
+        account = hashlib.sha256(str(home or "").encode("utf-8")).hexdigest()[:12]
+        roots.append(Path(os.environ["ProgramData"]) / "Castwright" / "espeak" / account)
+    return [(root / version / "espeak-ng-data").resolve() for root in roots]
+
+
+def _is_espeak_copy(source: Path, target: Path) -> bool:
+    """Whether every file of `source` is in `target` with the same bytes. A file
+    that a scanner removed or a power cut zeroed would end the process too."""
+    files = [f for f in source.rglob("*") if f.is_file()]
+    try:
+        # Read each time: `filecmp` remembers its answer by size and time, both
+        # of which a zeroed file and its repair can share.
+        return bool(files) and all(
+            f.read_bytes() == (target / f.relative_to(source)).read_bytes() for f in files
+        )
+    except OSError:
+        return False
+
+
+def _copy_espeak_data(source: Path, target: Path) -> None:
+    """Make `target` a copy of `source`, keeping one that is already there."""
+    if _is_espeak_copy(source, target):
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Copied to a side name and renamed into place, so a half-made copy never
+    # carries the final name. The side name is no longer than the final one.
+    side = target.with_name(f"tmp-{uuid.uuid4().hex[:8]}")
+    try:
+        shutil.copytree(source, side)
+        # Windows refuses the rename while a virus scanner holds a new file.
+        deadline = time.monotonic() + 3.0
+        while True:
+            try:
+                # Looked at again each time: another process may have made it.
+                if os.path.lexists(target):
+                    if _is_espeak_copy(source, target):
+                        return
+                    shutil.rmtree(target)
+                os.rename(side, target)
+                return
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
+    finally:
+        shutil.rmtree(side, ignore_errors=True)
+
+
+def _espeak_config_kwargs(data_path: Optional[str]) -> dict[str, Any]:
+    """Keyword arguments for one Kokoro build. Every build sets eSpeak's data
+    path for the whole process, so all of them must pass the short one. A new
+    EspeakConfig each time, because the tokenizer writes to it."""
+    if data_path is None:
+        return {}
+    from kokoro_onnx import EspeakConfig  # type: ignore
+
+    return {"espeak_config": EspeakConfig(data_path=data_path)}
+
+
 class KokoroEngine(Engine):
     """Kokoro v1 via the `kokoro-onnx` package. Tuned for quality, not VRAM
     thrift: fp32 ONNX, CUDA execution provider when available with CPU
@@ -3521,7 +3743,9 @@ class KokoroEngine(Engine):
         it runs at most once per install (sits next to the Kokoro weights)."""
         return os.path.join(os.path.dirname(self._model_path), ".kokoro-dml-selftest-ok")
 
-    def _directml_selftest_or_fallback(self, kokoro_cls: Any, kokoro: Any) -> Any:
+    def _directml_selftest_or_fallback(
+        self, kokoro_cls: Any, kokoro: Any, espeak_data_path: Optional[str] = None
+    ) -> Any:
         """One-time DirectML proof-of-life. Returns the Kokoro instance to keep:
         the DML one if a tiny synth succeeds (and caches a PASS marker), else a
         fresh CPU-EP instance. Sets self._dml_status to 'directml' | 'fallback-cpu'."""
@@ -3543,8 +3767,14 @@ class KokoroEngine(Engine):
                 session = rt.InferenceSession(
                     self._model_path, providers=["CPUExecutionProvider"]
                 )
-                return kokoro_cls.from_session(session, self._voices_path)
-            return kokoro_cls(self._model_path, self._voices_path)
+                return kokoro_cls.from_session(
+                    session, self._voices_path, **_espeak_config_kwargs(espeak_data_path)
+                )
+            return kokoro_cls(
+                self._model_path,
+                self._voices_path,
+                **_espeak_config_kwargs(espeak_data_path),
+            )
         self._dml_status = "directml"
         try:
             with open(self._dml_marker_path(), "w", encoding="utf-8") as f:
@@ -3685,6 +3915,10 @@ class KokoroEngine(Engine):
                 "Run server/tts-sidecar/scripts/install-kokoro.ps1 to download weights."
             )
 
+        # Before any session or Kokoro is built (#6394): a path eSpeak cannot
+        # hold must fail this load here, not end the process at the first synth.
+        espeak_data_path = _short_espeak_data_path()
+
         log.info("Loading Kokoro model=%s voices=%s ...", self._model_path, self._voices_path)
         # ORT providers: honour the injected KOKORO_ORT_PROVIDERS -- the server
         # (spawn-sidecar.ts) resolves and injects this for every accelerator
@@ -3764,7 +3998,9 @@ class KokoroEngine(Engine):
             if provider_options is not None:
                 session_kwargs["provider_options"] = provider_options
             session = rt.InferenceSession(self._model_path, **session_kwargs)
-            kokoro = Kokoro.from_session(session, self._voices_path)
+            kokoro = Kokoro.from_session(
+                session, self._voices_path, **_espeak_config_kwargs(espeak_data_path)
+            )
             self._cuda_selftest_or_warn(session, build_providers)
             # NOTE: _cuda_verification_state is published here, but self._kokoro
             # is not set until line 3530, creating a narrow window where the state
@@ -3805,7 +4041,11 @@ class KokoroEngine(Engine):
                 # No providers were requested (build_providers is empty);
                 # _cuda_verification_state stays at its default (not applicable).
                 pass
-            kokoro = Kokoro(self._model_path, self._voices_path)
+            kokoro = Kokoro(
+                self._model_path,
+                self._voices_path,
+                **_espeak_config_kwargs(espeak_data_path),
+            )
 
         # Enumerate the voice manifest. The API has drifted across kokoro-
         # onnx versions: older releases expose `voices` as a dict, newer
@@ -3847,7 +4087,7 @@ class KokoroEngine(Engine):
         # other profiles and a Qwen-only session never reach this (Kokoro unloaded).
         self._dml_status = None
         if "DmlExecutionProvider" in providers:
-            kokoro = self._directml_selftest_or_fallback(Kokoro, kokoro)
+            kokoro = self._directml_selftest_or_fallback(Kokoro, kokoro, espeak_data_path)
 
         self._kokoro = kokoro
         # Publish the admitted device ONLY on success (#2631 review B2) --
@@ -7440,12 +7680,12 @@ class QwenEngine(Engine):
              dispatch_model, which on this composite model (talker /
              code_predictor / encoder sub-modules built from default configs)
              leaves some params on the `meta` device and then 500s moving them
-             ("Cannot copy out of meta tensor"). We avoid device_map entirely
-             and force `low_cpu_mem_usage=False` so checkpoint-covered weights
-             materialise as real tensors that `.to()` can move. A residual,
-             intermittent meta fault on an uncovered submodule still slips
-             through (~90 fault lines over a week); the retry loop below clears
-             it in-process rather than recycling the whole sidecar.
+             ("Cannot copy out of meta tensor"). We avoid device_map entirely.
+             An intermittent meta fault on a submodule the checkpoint doesn't
+             cover can still slip through (~90 fault lines over a week on
+             Transformers 4). Transformers 5 ignores `low_cpu_mem_usage`, so
+             only the retry loop below guards against it, clearing it
+             in-process rather than recycling the whole sidecar.
 
         Attention impl defaults to sdpa (PyTorch-native, no extra dep, the right
         default for the autoregressive decode loop); QWEN_ATTN_IMPL overrides it
@@ -7455,7 +7695,7 @@ class QwenEngine(Engine):
         # torch and qwen_tts are imported SEPARATELY (#1965). They used to share
         # one `try`, which meant a missing/broken PyTorch would have been
         # recorded as `qwen_import_ok=False` and mis-attributed the fault to the
-        # qwen-tts package — sending the operator to reinstall the wrong thing.
+        # qwen-tts-hf package — sending the operator to reinstall the wrong thing.
         # Only the qwen_tts import feeds the flag.
         try:
             import torch  # type: ignore
@@ -7466,6 +7706,7 @@ class QwenEngine(Engine):
                 "torchaudio` in server/tts-sidecar."
             ) from e
         try:
+            _check_qwen_package_pair()
             from qwen_tts import Qwen3TTSModel  # type: ignore
             _record_qwen_import_result(True)
         except BaseException as e:
@@ -7480,8 +7721,10 @@ class QwenEngine(Engine):
                 raise
             raise RuntimeError(
                 f"Failed to import qwen_tts ({e}). PyTorch IS importable in "
-                "this venv, so this is not a missing-PyTorch problem. Install "
-                "with: `.\\.venv\\Scripts\\python.exe -m pip install qwen-tts` "
+                "this venv, so this is not a missing-PyTorch problem. Use "
+                "Repair on the Qwen card in the Model Manager, or run "
+                "`.\\.venv\\Scripts\\python.exe -m pip install "
+                '"qwen-tts-hf==0.1.1.post1" "transformers>=5.15.1,<5.16"` '
                 "in server/tts-sidecar."
             ) from e
         _apply_torch_perf_flags(torch)
@@ -7497,12 +7740,14 @@ class QwenEngine(Engine):
                 )
                 codec_device = None
         attn_impl = os.environ.get("QWEN_ATTN_IMPL", "sdpa")
-        # low_cpu_mem_usage=False forces full CPU materialisation of every weight
-        # the checkpoint covers — no meta-device skeleton for those. It does NOT,
-        # however, eliminate the "copy out of meta tensor" fault entirely: a
-        # composite submodule the checkpoint doesn't cover can still land on meta
-        # intermittently, which the retry loop below recovers in-process.
-        common = {"dtype": torch.bfloat16, "low_cpu_mem_usage": False}
+        # A composite submodule the checkpoint doesn't cover can land on the meta
+        # device intermittently ("copy out of meta tensor"). Transformers 5 ignores
+        # `low_cpu_mem_usage`, so no load kwarg guards against it; the retry loop
+        # below recovers it in-process.
+        common = {"dtype": torch.bfloat16}
+        # Given a model name and no network, the library retries each optional
+        # file the model does not have before it uses the cached ones (#6342).
+        model_source = _local_hf_snapshot(model_id, _QWEN_SNAPSHOT_FILES)
         # Reclaim-on-failure (side-11 / 2026-05-31): a load that raises AFTER it
         # has materialised weights — most commonly `inner.to(device)` hitting a
         # CUDA OOM partway through the move when the card is already pressured —
@@ -7528,7 +7773,7 @@ class QwenEngine(Engine):
                 try:
                     with _suppress_code_predictor_log():
                         model = Qwen3TTSModel.from_pretrained(
-                            model_id, attn_implementation=attn_impl, **common
+                            model_source, attn_implementation=attn_impl, **common
                         )
                 except (ValueError, TypeError) as e:
                     # Only an old transformers/qwen_tts build that doesn't know the
@@ -7540,7 +7785,7 @@ class QwenEngine(Engine):
                         attn_impl, e,
                     )
                     with _suppress_code_predictor_log():
-                        model = Qwen3TTSModel.from_pretrained(model_id, **common)
+                        model = Qwen3TTSModel.from_pretrained(model_source, **common)
                 # Move the inner nn.Module to the device and resync the wrapper's cached
                 # device (the wrapper has no `.to()` — see docstring point 1).
                 inner = getattr(model, "model", None)
@@ -7847,9 +8092,9 @@ class QwenEngine(Engine):
         `qwen_tts` wrapper never wires these two additive branches together, so
         we call `self._base17.model.generate()` directly.
 
-        The call sequence mirrors `modeling_qwen3_tts.py` lines 2076-2080 +
-        2237 in qwen_tts 0.1.1 — **pin `qwen-tts==0.1.1`** and re-verify the
-        private method signatures before bumping (fs-55 guard test
+        The call sequence mirrors `modeling_qwen3_tts.py` lines 2085-2089 +
+        2246 in qwen-tts-hf 0.1.1.post1 — **pin `qwen-tts-hf==0.1.1.post1`** and
+        re-verify the private method signatures before bumping (fs-55 guard test
         `test_qwen_tts_pinned_for_raw_bypass`).
 
         Requires `_base17` to be loaded before calling (the caller is
@@ -7953,7 +8198,7 @@ class QwenEngine(Engine):
         The public `generate_voice_clone` wrapper can't carry an instruct, and a
         single batched forward can't mix the wrapper with the raw bypass — so the
         whole 1.7B-liveInstruct batch runs here (P-C1). The inner
-        `model.generate(...)` (qwen_tts 0.1.1, modeling_qwen3_tts.py ~2022)
+        `model.generate(...)` (qwen-tts-hf 0.1.1.post1, modeling_qwen3_tts.py ~2031)
         natively accepts PARALLEL per-item lists: it iterates `instruct_ids`
         per index, treating a `None` entry as "no instruct for that item". We
         build a HETEROGENEOUS `instruct_ids` list — each item's `instruct` (or
@@ -9124,7 +9369,11 @@ class QwenEngine(Engine):
         # (not a plain tensor), which PyTorch 2.6+'s default safe-unpickler
         # rejects. Safe here — WE wrote this file in design_voice (trusted),
         # it's not untrusted input.
-        prompt = torch.load(pt_path, weights_only=False)
+        # map_location="cpu": the .pt tags its tensors with the card it was
+        # written on, which may not be visible now (#6414). Not the engine's
+        # device: that is still "auto" on a cold start, or may pin an absent
+        # card. Every consumer moves the tensors to its model's device.
+        prompt = torch.load(pt_path, map_location="cpu", weights_only=False)
         with self._cache_lock:
             self._prompt_cache[voice] = (prompt, lang)
             self._prompt_cache_sig[voice] = sig
@@ -9197,7 +9446,9 @@ class QwenEngine(Engine):
         # (its evict failed) or a pre-#4040 one falls through to re-derive.
         if base_sha is not None and os.path.isfile(pt_path):
             try:
-                saved = torch.load(pt_path, weights_only=False)
+                # map_location="cpu" for the same reason as the 0.6B load in
+                # _load_voice_prompt (#6414).
+                saved = torch.load(pt_path, map_location="cpu", weights_only=False)
             except FileNotFoundError:
                 # Evicted (redesign / mint-variant / /qwen/evict-voice, all of
                 # which call _evict_17b_prompt) between the isfile check above
@@ -9901,10 +10152,9 @@ class WhisperEngine:
         # #2047 — optional HuggingFace revision pin for the resolved weights
         # repo (e.g. faster-whisper's "base" -> Systran/faster-whisper-base).
         # Unset by default: production ASR compares a fresh transcript against
-        # the MANUSCRIPT text at a real (non-zero) WER tolerance, so an
-        # upstream checkpoint move is harmless there — a pin has upgrade-path
-        # consequences (stale weights never auto-refresh) production doesn't
-        # need to pay for. The golden content-drift gate is the one consumer
+        # the MANUSCRIPT text at a real (non-zero) WER tolerance, so which
+        # upstream checkpoint it has is harmless there, and production doesn't
+        # need a pin. The golden content-drift gate is the one consumer
         # that DOES need this: it diffs against a RECORDED transcript at
         # tolerance 0 (#1911/#2004), so an unpinned revision is a silent input
         # to that gate — `tests/golden/test_golden_regression.py`'s
@@ -9994,12 +10244,31 @@ class WhisperEngine:
         # weights failures are converted: an import, inference, out-of-memory,
         # device or compute-type failure must never be reported as a model that
         # cannot load. Those re-raise unchanged and keep the retried 500.
+        # A connection that hangs stalls a load by name even with the model on
+        # disk (#6342). A folder is already at its revision.
+        source = _local_whisper_snapshot(self._model_name, self._model_revision)
+        revision = self._model_revision if source == self._model_name else None
         try:
-            self._model = WhisperModel(
-                self._model_name,
-                **({"revision": self._model_revision} if self._model_revision else {}),
+            model = WhisperModel(
+                source,
+                **({"revision": revision} if revision else {}),
                 **_ct2_kwargs(dev, self._compute_type(dev)),
             )
+            # A folder we chose can lack preprocessor_config.json, which `base`
+            # never has but `large-v3` needs; by name it is downloaded.
+            if source != self._model_name and _whisper_mel_mismatch(model):
+                log.warning(
+                    "Whisper model=%s is incomplete on disk -- loading it by name.",
+                    self._model_name,
+                )
+                model = None  # free the first one before loading again
+                pinned = self._model_revision
+                model = WhisperModel(
+                    self._model_name,
+                    **({"revision": pinned} if pinned else {}),
+                    **_ct2_kwargs(dev, self._compute_type(dev)),
+                )
+            self._model = model
         except Exception as e:
             if not _ASR_MODEL_FAILURE_RE.search(f"{e}"):  # exc-text-safe: pattern match only
                 raise
@@ -10203,6 +10472,26 @@ class WhisperEngine:
 ASR = WhisperEngine()
 
 
+def _make_speechbrain_proxies_walk_safe() -> None:
+    """(#6427) speechbrain means to skip its lazy import when `inspect` is the
+    caller, but tests for "/inspect.py", which a Windows path never matches. So
+    an `inspect.getmodule()` walk on another thread — a Qwen or Coqui cold load's,
+    while the speaker import is still running and the disarm below has not
+    happened — died on the missing `k2`. An unresolved proxy has no `__file__`:
+    say so without importing anything. Never raises."""
+    try:
+        from speechbrain.utils.importutils import LazyModule
+
+        def __getattr__(self, attr):
+            if attr == "__file__" and self.lazy_module is None:
+                raise AttributeError(attr)
+            return getattr(self.ensure_module(1), attr)  # as upstream
+
+        LazyModule.__getattr__ = __getattr__
+    except Exception:
+        log.debug("Could not make speechbrain's lazy proxies walk-safe.", exc_info=True)
+
+
 def _disarm_speechbrain_lazy_modules() -> list[str]:
     """(#1944) speechbrain 1.1.0 leaves several lazy-proxy modules in
     `sys.modules` after an ECAPA import — deprecated-path redirects and
@@ -10264,6 +10553,9 @@ class SpeakerEngine:
 
     def _load_on(self, device: str):
         """Synchronous ECAPA load on a concrete device. Run via to_thread."""
+        # (#6427) Before the import below: the proxies are already planted while
+        # the rest of it runs (0.17-0.46 s measured).
+        _make_speechbrain_proxies_walk_safe()
         from speechbrain.inference.speaker import EncoderClassifier
         # (#1944) Disarm speechbrain's lazy-proxy modules immediately after
         # this import plants them — see _disarm_speechbrain_lazy_modules's
@@ -10276,9 +10568,15 @@ class SpeakerEngine:
                 "Disarmed %d speechbrain lazy-proxy module(s) after ECAPA import (#1944): %s",
                 len(evicted), ", ".join(sorted(evicted)),
             )
+        # A connection that hangs stalls a load by name even with the model on
+        # disk (#6342). The override is needed because hyperparams.yaml points
+        # `pretrained_path` back at the online name.
+        source = _local_hf_snapshot(_SPK_REPO, _SPK_SNAPSHOT_FILES)
+        local = {} if source == _SPK_REPO else {"overrides": {"pretrained_path": source}}
         return EncoderClassifier.from_hparams(
-            source="speechbrain/spkrec-ecapa-voxceleb",
+            source=source,
             run_opts={"device": device},
+            **local,
         )
 
     async def ensure_loaded(self, device: Optional[str] = None):
@@ -11511,7 +11809,7 @@ def _schedule_model_load_fault_restart(model_id: str, detail: str) -> None:
     retries could NOT clear — the intermittent "Cannot copy out of meta
     tensor; no data!" `.to(device)` failure in `_load_qwen_model` (recurring
     since 2026-05-26: some submodule the checkpoint doesn't cover lands on the
-    meta device despite `low_cpu_mem_usage=False`). `_load_qwen_model` now
+    meta device even without `device_map`). `_load_qwen_model` now
     retries the load in-process first (`_QWEN_META_LOAD_ATTEMPTS`) because a
     fresh from_pretrained in the same process usually clears it; this recycle
     is the LAST resort, reached only when every attempt hit the fault. Shares
@@ -11718,6 +12016,7 @@ def _import_tts_api_for_pin() -> None:
     call would. Measured: 14.6 s before /health answers, versus 2.9 s with
     the pin skipped. The cost is "sidecar unreachable", not "sidecar slow" —
     do not assume /health responds during this import."""
+    prepare_coqui_import()
     import TTS.api  # noqa: F401
 
 
@@ -12069,6 +12368,81 @@ def _qwen_hub_cache_dir() -> str:
         return os.path.join(home, "hub")
     base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
     return os.path.join(base, "huggingface", "hub")
+
+
+# Every file a Qwen3TTSModel load reads.
+_QWEN_SNAPSHOT_FILES = (
+    "config.json",
+    "generation_config.json",
+    "merges.txt",
+    "model.safetensors",
+    "preprocessor_config.json",
+    "tokenizer_config.json",
+    "vocab.json",
+    "speech_tokenizer/config.json",
+    "speech_tokenizer/model.safetensors",
+    "speech_tokenizer/preprocessor_config.json",
+)
+
+
+# Every file an ECAPA speaker-model load reads.
+_SPK_REPO = "speechbrain/spkrec-ecapa-voxceleb"
+_SPK_SNAPSHOT_FILES = (
+    "hyperparams.yaml",
+    "embedding_model.ckpt",
+    "mean_var_norm_emb.ckpt",
+    "classifier.ckpt",
+    "label_encoder.txt",
+)
+
+
+def _local_hf_snapshot(repo_id: str, files: tuple) -> str:
+    """The cached snapshot folder of `repo_id` when every one of `files` is in
+    it; otherwise `repo_id` unchanged, so the library downloads what is
+    missing."""
+    repo_dir = os.path.join(
+        _qwen_hub_cache_dir(), "models--" + repo_id.replace("/", "--")
+    )
+    try:
+        with open(os.path.join(repo_dir, "refs", "main"), encoding="utf-8") as fh:
+            snapshot = os.path.join(repo_dir, "snapshots", fh.read().strip())
+        if all(os.path.isfile(os.path.join(snapshot, name)) for name in files):
+            return snapshot
+    except OSError:
+        pass
+    return repo_id
+
+
+def _whisper_mel_mismatch(model: Any) -> bool:
+    """True if a loaded WhisperModel computes a different number of mel bins
+    from the one its network takes."""
+    try:
+        return model.model.n_mels != model.feature_extractor.mel_filters.shape[0]
+    except AttributeError:
+        return False
+
+
+def _local_whisper_snapshot(name: str, revision: Optional[str]) -> str:
+    """The cached folder faster-whisper would load `name` from, when every file
+    a load needs is in it; otherwise `name` unchanged."""
+    if os.path.isdir(name):
+        return name
+    try:
+        from faster_whisper import download_model  # type: ignore
+
+        folder = download_model(
+            name,
+            local_files_only=True,
+            **({"revision": revision} if revision else {}),
+        )
+        present = {e.name for e in os.scandir(folder) if e.is_file()}
+        if {"config.json", "model.bin", "tokenizer.json"} <= present and any(
+            f.startswith("vocabulary.") for f in present
+        ):
+            return folder
+    except Exception:
+        pass
+    return name
 
 
 _QWEN_WEIGHT_SUFFIXES = (".safetensors", ".bin", ".gguf", ".pt")

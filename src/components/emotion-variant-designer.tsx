@@ -18,6 +18,7 @@ import { useStore } from 'react-redux';
 import { useAppDispatch, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
 import { castActions } from '../store/cast-slice';
+import { takeCastVoices } from '../store/take-cast-voices';
 import { useSamplePlayback } from '../lib/use-sample-playback';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { buildCharacterHint } from '../lib/build-character-hint';
@@ -151,13 +152,18 @@ export function EmotionVariantDesigner({
     setBusy((b) => ({ ...b, [emotion]: true }));
     setError(null);
     try {
-      const { voiceId, previewUrl } = await api.designQwenVoice(bookId, characterId, {
+      const before = store.getState().cast.characters;
+      const { voiceId, previewUrl, castVoices } = await api.designQwenVoice(bookId, characterId, {
         sampleVoiceId: `${sampleVoiceId}__${emotion}`,
         modelKey,
         emotion,
       });
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
-      dispatch(castActions.setCharacterEmotionVariant({ characterId, emotion, voiceId }));
+      dispatch(
+        takeCastVoices(before, castVoices, () =>
+          dispatch(castActions.setCharacterEmotionVariant({ characterId, emotion, voiceId })),
+        ),
+      );
       setSessionIds((s) => ({ ...s, [emotion]: voiceId }));
       /* A (re)designed variant changes how this character's tagged lines render,
          so any already-rendered chapter they speak in is now stale. */
@@ -174,14 +180,21 @@ export function EmotionVariantDesigner({
 
   /* fs-34 — discard a designed variant (drops the slot + its .pt server-side).
      The base voice and sibling variants are untouched; removing one also marks
-     rendered chapters stale since those tagged lines now fall back to base. */
+     rendered chapters stale since those tagged lines now fall back to base.
+     #6259 — a variant of a linked book's voice comes off this row alone, which then
+     has its own copy of that voice: the answer says so. */
   const removeOne = async (emotion: Exclude<Emotion, 'neutral'>) => {
     setRemoveBusy((b) => ({ ...b, [emotion]: true }));
     setError(null);
     try {
-      await api.removeQwenVariant(bookId, characterId, emotion);
+      const before = store.getState().cast.characters;
+      const { castVoices } = await api.removeQwenVariant(bookId, characterId, emotion);
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
-      dispatch(castActions.removeCharacterEmotionVariant({ characterId, emotion }));
+      dispatch(
+        takeCastVoices(before, castVoices, () =>
+          dispatch(castActions.removeCharacterEmotionVariant({ characterId, emotion })),
+        ),
+      );
       setSessionIds((s) => {
         const { [emotion]: _dropped, ...rest } = s;
         return rest;

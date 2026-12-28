@@ -1,5 +1,5 @@
 /* #3084 W4 — seeds a hand-built test store so the design-start guard sees a rendering generation on
-   cuda:0 and a persona engine that is an OpenAI-compatible endpoint on the same card. The store needs
+   cuda:0 and a persona writer (#6222) that is an OpenAI-compatible endpoint on the same card. The store needs
    the chapters, account and config reducers (see use-local-analyzer-guard.test.tsx for the rule). */
 import { fetchConfig } from '../store/config-slice';
 import { chaptersSlice } from '../store/chapters-slice';
@@ -10,10 +10,13 @@ export const SAME_CARD_ENDPOINT = {
 
 export function seedSameCardPersona(
   store: { dispatch: (a: never) => unknown },
-  opts: { streaming?: boolean; personaEngine?: string } = {},
+  opts: { streaming?: boolean; personaWriter?: string } = {},
 ): void {
   const d = store.dispatch as (a: unknown) => unknown;
-  d({ type: 'account/fetch/fulfilled', payload: { analyzerEndpoints: [SAME_CARD_ENDPOINT] } });
+  d({
+    type: 'account/fetch/fulfilled',
+    payload: { analyzerEndpoints: [SAME_CARD_ENDPOINT], personaWriter: { engine: opts.personaWriter ?? 'openai:same-card::m0' } },
+  });
   const entry = (key: string, effective: string) => ({ key, effective, source: 'override' as const, locked: false, overridden: true });
   d(
     fetchConfig.fulfilled(
@@ -21,7 +24,7 @@ export function seedSameCardPersona(
         groups: [], descriptors: [],
         values: {
           'tts.coqui.device': entry('tts.coqui.device', 'cuda:0'),
-          'analyzer.personaGeneration.engine': entry('analyzer.personaGeneration.engine', opts.personaEngine ?? 'openai:same-card::m0'),
+          'analyzer.personaGeneration.engine': entry('analyzer.personaGeneration.engine', 'auto'),
         },
         restartPending: false, cudaEnvShadow: false, envCleanupCandidates: [],
       },

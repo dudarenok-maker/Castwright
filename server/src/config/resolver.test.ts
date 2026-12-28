@@ -422,6 +422,16 @@ describe('envCleanupCandidateKeysFromFileContent — ambient-shadowing fix (#219
     expect(candidates).toContain('analyzer.stage2.minCoverage');
   });
 
+  it('still offers the PERSONA_GEN_ENGINE=gemini line old installers wrote (#6222)', () => {
+    const candidates = envCleanupCandidateKeysFromFileContent('PERSONA_GEN_ENGINE=gemini\n');
+    expect(candidates).toContain('analyzer.personaGeneration.engine');
+  });
+
+  it('does not offer PERSONA_GEN_ENGINE=local, which was never a default (#6222)', () => {
+    const candidates = envCleanupCandidateKeysFromFileContent('PERSONA_GEN_ENGINE=local\n');
+    expect(candidates).not.toContain('analyzer.personaGeneration.engine');
+  });
+
   it('does not mark as candidate when key is missing from file', () => {
     const fileContent = 'SOME_OTHER_KEY=value\n';
     const candidates = envCleanupCandidateKeysFromFileContent(fileContent);

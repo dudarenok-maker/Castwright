@@ -91,6 +91,39 @@ describe('selectUndesignedQwenCharacters', () => {
     expect(selectUndesignedQwenCharacters(s, 'b1').map((c) => c.id)).toEqual(['b', 'a']);
   });
 
+  it('lists an old Assign row and leaves out a linked row pinned to a preset (#6243)', () => {
+    const card: Partial<Voice> = {
+      id: 'v-source',
+      ttsVoice: { provider: 'qwen', name: 'qwen-source', description: 'Designed voice' },
+      overrideTtsVoices: { qwen: { name: 'qwen-source' } },
+    };
+    const s = mk({
+      characters: [
+        {
+          id: 'old',
+          name: 'Old',
+          lines: 2,
+          role: 'r',
+          color: 'narrator',
+          voiceId: 'v-source',
+          matchedFrom: { bookTitle: 'Prior Book' },
+        },
+        {
+          id: 'pinned',
+          name: 'Pinned',
+          lines: 1,
+          role: 'r',
+          color: 'narrator',
+          voiceId: 'v-source',
+          ttsEngine: 'kokoro',
+          matchedFrom: { bookId: 'b0', characterId: 'c0', bookTitle: 'Prior Book' },
+        },
+      ],
+      voices: [card],
+    });
+    expect(selectUndesignedQwenCharacters(s, 'b1').map((c) => c.id)).toEqual(['old']);
+  });
+
   it('returns a stable reference across calls with unchanged state (#1285)', () => {
     /* Unmemoized, this allocated a fresh array on every call — react-redux's
        dev-mode stability check flags exactly this as "returned a different

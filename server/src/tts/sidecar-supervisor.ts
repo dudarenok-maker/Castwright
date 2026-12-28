@@ -137,6 +137,10 @@ export class SidecarHoldRefusedError extends Error {
   }
 }
 
+/** #433 — why the engine is parked while its runtime is missing. The reason
+    doubles as the refusal message, so it is fixed and path-free. */
+export const PARKED_RUNTIME_MISSING = 'The voice engine runtime is not installed yet.';
+
 export interface SidecarSupervisor {
   /** Spawn the initial sidecar and begin supervising. */
   start: () => Promise<void>;
@@ -174,6 +178,17 @@ export interface SidecarSupervisor {
       sidecar-health.ts). Safe to call when nothing is tripped/exhausted —
       resets an empty streak and respawns as normal (when not held). */
   resetAndRespawn: () => Promise<void>;
+  /** #433 — park the engine because its runtime is missing or being worked on.
+      While parked nothing spawns and nothing counts as a failure,
+      withSidecarHeld and resetAndRespawn reject with `reason`, and recycling()
+      reads true so the queue waits. It does not kill a running child: call it
+      before the first start, or from inside a hold. */
+  park: (reason: string) => void;
+  /** #433 — leave the parked state and start through resetAndRespawn(), which
+      also clears a give-up state. With auto-start off nothing is started. */
+  unparkAndStart: () => Promise<void>;
+  /** The reason the engine is parked, or null. */
+  parked: () => string | null;
   /** #2192 / #3039 — run `fn` with the sidecar held DOWN for a maintenance
       window (a pip install into the live venv cannot replace a DLL the
       sidecar has memory-mapped — WinError 5). Kills the current child with
@@ -304,6 +319,9 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
      the hold's own finally releases it. Never set anywhere else, and never
      survives the call that set it (see withSidecarHeld). */
   let held = false;
+  /* Non-null while parked (#433). Separate from `held`: a hold is call-scoped
+     and refuses an engine that never started; parked lasts until unpark. */
+  let parkedReason: string | null = null;
   /* Resolver for the held child's exit event. kill() settles when taskkill /
      SIGTERM has been SENT, not when the child has gone — the hold waits on
      this so `fn` never starts with the process (and its DLLs) still alive,
@@ -358,6 +376,7 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
        recovery, which is this function's own backoff/cap regardless. */
     expectedOwnedPid: number | null = null,
   ): void {
+    if (parkedReason !== null) return; // parked: not a failure, nothing to retry.
     if (freshIncident) consecutiveFailures = 0;
     consecutiveFailures += 1;
     if (consecutiveFailures > maxConsecutiveFailures) {
@@ -384,8 +403,9 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
   }
 
   async function spawnOnce(expectedOwnedPid: number | null = null): Promise<void> {
-    if (stopped || held) return;
+    if (stopped || held || parkedReason !== null) return;
     const base = await buildOpts();
+    if (parkedReason !== null) return; // parked while the settings were being read.
     /* spawnSidecar returns null for several distinct reasons. The BENIGN
        no-spawns are: an already-listening HEALTHY sidecar we adopt (which
        invokes onAdoptExisting first, so the watchdog below can respawn an
@@ -599,6 +619,11 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
       heldExitResolve = null;
       return;
     }
+    if (parkedReason !== null) {
+      handle = null;
+      isRecycling = true;
+      return;
+    }
     if (restart43Trip !== null) {
       // Already tripped — hold TTS down. Ignore any further exit (nothing
       // should be running to exit, but a belt-and-suspenders guard here means
@@ -651,6 +676,9 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
   }
 
   function resetAndRespawn(): Promise<void> {
+    if (parkedReason !== null) {
+      return Promise.reject(new SidecarHoldRefusedError(parkedReason));
+    }
     /* A hold (or fence) owns the spawn path. Reject rather than resolve as a
        no-op, so the /restart route and auto-revert see that nothing happened
        (a silent success would be reported as a restart that never started);
@@ -669,6 +697,7 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
   async function withSidecarHeld<T>(fn: () => Promise<T>, holdOpts: { fenceIfDown?: boolean } = {}): Promise<T> {
     /* Every refusal is decided before any state moves, so a refused call leaves
        the supervisor exactly as it found it. */
+    if (parkedReason !== null) throw new SidecarHoldRefusedError(parkedReason);
     if (held) {
       throw new SidecarHoldRefusedError('The voice engine is already held for another maintenance task — wait for it to finish, then retry.');
     }
@@ -796,7 +825,7 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
       return handle;
     },
     recycling() {
-      return isRecycling;
+      return isRecycling || parkedReason !== null;
     },
     tripEvent() {
       return restart43Trip;
@@ -806,5 +835,16 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
     },
     resetAndRespawn,
     withSidecarHeld,
+    park(reason) {
+      parkedReason = reason;
+      isRecycling = true;
+    },
+    unparkAndStart() {
+      parkedReason = null;
+      return resetAndRespawn();
+    },
+    parked() {
+      return parkedReason;
+    },
   };
 }

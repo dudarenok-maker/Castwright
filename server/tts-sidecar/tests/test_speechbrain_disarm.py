@@ -19,7 +19,10 @@ below exists specifically to prove the precondition — that the bug is real —
 rather than assume it."""
 from __future__ import annotations
 
+import json
+import os
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -39,7 +42,14 @@ import main  # noqa: E402
 # pulls torch, so the lean CI venv does not have it. Same treatment as
 # test_speaker_embed.py:21.
 _sb_importutils = pytest.importorskip("speechbrain.utils.importutils")
+# (#6427) That import plants speechbrain's real lazy proxies in this process at
+# collection time, ahead of every test in the run. Evict them as the app does,
+# or a later test's first `inspect.stack()` walk dies on a missing `k2`.
+main._disarm_speechbrain_lazy_modules()
+
 LazyModule = _sb_importutils.LazyModule
+# Taken at collection, before any speaker load has replaced it (#6427).
+_UPSTREAM_GETATTR = LazyModule.__getattr__
 
 
 class _AlwaysFailingLazyModule(LazyModule):
@@ -75,6 +85,7 @@ def test_precondition_lazy_proxy_hasattr_raises_importerror_before_any_fix(monke
     `hasattr(m, '__file__')` propagates `ImportError` — this is the literal
     mechanism `inspect.getmodule()` trips over. A test that skipped this
     assertion could pass for the wrong reason."""
+    monkeypatch.setattr(LazyModule, "__getattr__", _UPSTREAM_GETATTR)
     proxy = _AlwaysFailingLazyModule("fake.always_fails", "fake.missing", None)
     monkeypatch.setitem(sys.modules, "fake.always_fails", proxy)
 
@@ -140,3 +151,44 @@ def test_disarm_sweeps_multiple_proxies_including_the_deprecated_redirect_subcla
     assert "fake.old_path" in evicted
     assert "fake.base_proxy" not in sys.modules
     assert "fake.old_path" not in sys.modules
+
+
+def test_a_walk_during_the_speaker_import_does_not_resolve_a_proxy(monkeypatch):
+    """(#6427) The disarm runs only once the speaker import has returned. Until
+    then a Qwen or Coqui cold load on another thread can walk `sys.modules`; stand
+    inside the import statement and probe a real proxy the way
+    `inspect.getmodule()` does."""
+    monkeypatch.setattr(LazyModule, "__getattr__", _UPSTREAM_GETATTR)
+    monkeypatch.setenv("HF_HUB_CACHE", os.path.join(os.devnull, "hub"))
+    fake = types.ModuleType("speechbrain.inference.speaker")
+    monkeypatch.setitem(sys.modules, "speechbrain.inference.speaker", fake)
+    proxy = LazyModule("fake.unresolvable", "fake_6427_missing", None)
+    seen: list[object] = []
+
+    def probe_on_import(name: str) -> object:
+        # PEP 562: runs when `from ... import EncoderClassifier` looks the name up.
+        if name != "EncoderClassifier":
+            raise AttributeError(name)
+        try:
+            seen.append(hasattr(proxy, "__file__"))
+        except ImportError as e:
+            seen.append(e)
+        return types.SimpleNamespace(from_hparams=lambda **k: object())
+
+    fake.__getattr__ = probe_on_import
+
+    main.SpeakerEngine()._load_on("cpu")
+
+    assert seen == [False]
+    # Any other attribute still goes to the backing module, as upstream does.
+    with pytest.raises(ImportError):
+        proxy.anything
+
+
+def test_a_resolved_proxy_still_gives_its_modules_file(monkeypatch):
+    monkeypatch.setattr(LazyModule, "__getattr__", _UPSTREAM_GETATTR)
+    main._make_speechbrain_proxies_walk_safe()
+    proxy = LazyModule("fake.resolvable", "json", None)
+    assert proxy.dumps is json.dumps  # resolves it
+
+    assert proxy.__file__ == json.__file__

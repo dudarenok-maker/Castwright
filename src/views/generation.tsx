@@ -415,19 +415,13 @@ export function GenerationView({
      0 / vanish while a book is visibly generating. */
   const activityCount = useAppSelector(selectGenerationActivityCount);
   /* Plan 102 — Generate view scroll consumer. `?chapter=<id>` reaches this URL
-     via `stageToHash` (stage chapter isn't 3, e.g. picked in Manuscript
+     via `stageToHash` (a chapter is named, e.g. picked in Manuscript
      then switched to Generate) or a typed/shared URL; we scroll the
      chapter row into view here so the user lands at the right card
-     instead of the top of the chapter list. #4199 — the stage defaults a chapterless URL
-     to chapter 3 (the Manuscript view relies on that), so only scroll when
-     the URL itself names a chapter (a number, as `ReadyRoute` parses it; a
-     malformed value falls back to 3 there and must not scroll); a plain load
-     stays at the top. Reading `?chapter=` here (not the stage) lets a
-     `?chapter=3` set or edited while this view is mounted scroll, which the
-     stage alone can't tell from the default. Since #4212 the stage carries
-     `chapterExplicit` and `stageToHash` keeps `?chapter=3` for it, so a cold
-     `?chapter=3` link survives Layout's Redux→URL sync and scrolls like any
-     other chapter. */
+     instead of the top of the chapter list. #4199 — only scroll when the URL
+     itself names a chapter (a number, as `ReadyRoute` parses it; a malformed
+     value counts as none there and must not scroll); a plain load stays at the
+     top. */
   const currentChapterId = useAppSelector((s) =>
     s.ui.stage.kind === 'ready' ? s.ui.stage.currentChapterId : null,
   );

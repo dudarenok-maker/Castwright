@@ -53,8 +53,9 @@ interface GuardOptions {
       (e.g. Settings → Test on one model). Defaults to `displayRunModel(ui.selectedModel, account)`. */
   modelId?: string;
   /** #3084 W4 — 'design' guards a voice-design / persona start instead of an analysis start:
-      the model about to be called is the persona engine (`analyzer.personaGeneration.engine`),
-      and local Ollama never prompts (the server moves it to system RAM while a render runs). */
+      the model about to be called is the persona writer the server reports (`personaWriter`, #6222),
+      not the raw setting, which can be `auto`. No writer, or no answer from the server yet, never
+      prompts; nor does local Ollama (the server moves it to system RAM while a render runs). */
   purpose?: 'analyse' | 'design';
 }
 
@@ -85,7 +86,7 @@ export function useLocalAnalyzerGuard({ generatingBookTitle, modelId, purpose = 
   const analyzerEndpoints = useAppSelector((s) => s.account?.analyzerEndpoints);
   const configValues = useAppSelector((s) => s.config?.values);
   const reportedTtsDevices = useAppSelector((s) => s.config?.ttsReportedDevices ?? null);
-  const personaEngine = useAppSelector((s) => s.config?.values?.['analyzer.personaGeneration.engine']?.effective);
+  const personaWriter = useAppSelector((s) => s.account?.personaWriter?.engine);
   /* N8 — every live generation, not just the first: two books can generate on two cards, and
      the endpoint has to be compared with each. A joined string keeps the selector's result
      stable across progress ticks (the same reason the book-title selector reads a string). */
@@ -115,7 +116,7 @@ export function useLocalAnalyzerGuard({ generatingBookTitle, modelId, purpose = 
      TTS; an OpenAI-compatible endpoint shares when it sits on 'any' or the TTS card (#3084). */
   const designing = purpose === 'design';
   const targetModel = designing
-    ? typeof personaEngine === 'string' ? personaEngine : 'gemini'
+    ? (personaWriter ?? 'gemini') // nothing to call: treated as remote, so no prompt
     : (modelId ?? selectedModel);
   const engine = engineForModelId(targetModel);
   const endpointGpu = endpointForModelId({ analyzerEndpoints: analyzerEndpoints ?? [] }, targetModel)?.gpu;

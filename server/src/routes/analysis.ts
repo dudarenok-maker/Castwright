@@ -20,7 +20,7 @@ import {
   endpointIdsForModelIds,
   markEndpointRunActive,
 } from '../analyzer/analyzer-concurrency.js';
-import { applyNarratorIdentity } from '../analyzer/narrator-identity.js';
+import { applyNarratorIdentity, NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
 import { makeThrottledHeartbeat } from './analysis-heartbeat.js';
 import { RunFallbackSwitch, fallbackSwitchKey, type AnalyzerSelection, type Analyzer, type StageCall } from '../analyzer/index.js';
 import {
@@ -263,6 +263,9 @@ import {
   isUnspaced,
   renderUnitLines,
   rehydrateUnitsStage2,
+  applyReviewMarks,
+  resolveReplySpeakers,
+  resolveSentenceSpeakers,
   orderUnitEntries,
   classifyEchoes,
   compareUnitsWithFull,
@@ -270,13 +273,15 @@ import {
   type ShadowRecord,
   type Stage2Unit,
 } from '../analyzer/stage2-units.js';
+import { isNarratedQuotesBreach, narratedQuotesShare } from '../analyzer/stage2-quoted-speech.js';
 import { shadowRecordPath, stage2UnitsHandoffKey } from '../handoff/protocol.js';
 import {
   createStage2ShapeLatch,
-  hasWrappedLines,
   resolveStage2Shape,
   type Stage2ShapeLatch,
 } from '../analyzer/stage2-output-shape.js';
+import { hasWrappedLines, joinWrappedLines, structureText } from '../analyzer/wrapped-lines.js';
+import { usesStraightSingleQuotes } from '../analyzer/dialogue-structure/straight-single.js';
 import { buildNameIndex } from '../analyzer/dialogue-structure/name-matcher.js';
 import { parseChapterStructure, type ParseChapterOptions } from '../analyzer/dialogue-structure/parser.js';
 import { resolveWindows, type WindowRoster } from '../analyzer/dialogue-structure/windows.js';
@@ -3693,7 +3698,11 @@ function buildCloudEscalationAnalyzer(): Analyzer | null {
    can drive it with their own ParseChapterOptions. `sentences` is the model's
    output, `stage1` the already-deduplicated roster, `conventions` the non-null
    value the caller resolved. The caller keeps the gate, `result.sentences =
-   examined.sentences`, the snapshots, escalation and the report. */
+   examined.sentences`, the snapshots, escalation and the report.
+
+   #6303 — a chapter with wrapped lines is read from its joined text when the lines can
+   be joined. The returned `body` is the text every span offset belongs to; the stored
+   body is not. */
 export function runStructureEngine(args: {
   sentences: SentenceOutput[];
   body: string;
@@ -3701,7 +3710,8 @@ export function runStructureEngine(args: {
   conventions: NonNullable<ReturnType<typeof conventionsFor>>;
   structureOptions?: ParseChapterOptions;
 }) {
-  const { sentences, body, stage1, conventions, structureOptions } = args;
+  const { sentences, stage1, conventions, structureOptions } = args;
+  const { body, wrapped } = structureText(args.body, conventions);
   const index = buildNameIndex(stage1.characters, conventions);
   const paras = parseChapterStructure(body, index, structureOptions);
   const firstPersonId = findFirstPersonCharacter(stage1.characters, conventions);
@@ -3715,8 +3725,9 @@ export function runStructureEngine(args: {
     /* #2253 — the language's own turn marker, so a merged paragraph (#2254)
        costs the engine its structural evidence but not the speaker. */
     dialogueOpen: conventions.dialogueOpen,
+    ...(wrapped ? { wrapped: { body, conventions } } : {}),
   });
-  return { examined, paras, alignment, rosterIds };
+  return { examined, body, paras, alignment, rosterIds };
 }
 
 type UsageReport = Parameters<NonNullable<StageCall['onUsage']>>[0];
@@ -3750,8 +3761,10 @@ async function runShadowCall(c: {
   callSeq: number | undefined;
   body: string;
   units: Stage2Unit[];
-  rosterIds: ReadonlySet<string>;
+  roster: Stage1Output['characters'];
   unitLines: string;
+  /* #6494 — set when a narrated reply would get a second opinion. */
+  quotedSpeech?: LanguageConventions;
   analyzer: Analyzer;
   unitsPrompt: string;
   fullPrompt: string;
@@ -3800,7 +3813,7 @@ async function runShadowCall(c: {
           quiet(c.unitLines, 'units'),
         ),
       );
-      rebuilt = rehydrateUnitsStage2(c.body, c.chapterId, c.units, reply, c.rosterIds);
+      rebuilt = rehydrateUnitsStage2(c.body, c.chapterId, c.units, reply, c.roster);
       verdict = rebuilt.ok ? 'accepted' : rebuilt.reason;
       detail = rebuilt.ok ? null : rebuilt.detail;
     } catch (err) {
@@ -3842,23 +3855,31 @@ async function runShadowCall(c: {
     try {
       /* Null when U1 failed: an entry's place then says nothing about its unit. */
       const ordered = reply ? orderUnitEntries(c.units.length, reply) : null;
-      const entries = ordered?.ok ? ordered.entries : null;
+      const entries = ordered?.ok ? resolveReplySpeakers(ordered.entries, c.roster) : null;
       const echoClasses = entries
         ? classifyEchoes(c.body, c.units, entries.map(([, w]) => w))
         : null;
+      /* The units side is read with resolved ids, so the long sides are too: in this
+         comparison only. */
+      const resolved = (reply: typeof fullA) =>
+        reply ? resolveSentenceSpeakers(reply.sentences, c.roster) : null;
       const compared = compareUnitsWithFull(
         c.body,
         c.units,
         rebuilt?.ok ? rebuilt : null,
         entries,
         echoClasses,
-        fullA?.sentences ?? null,
-        fullB?.sentences ?? null,
+        resolved(fullA),
+        resolved(fullB),
       );
       const record: ShadowRecord = shadowRecordSchema.parse({
         unitCount: c.units.length,
         verdict,
         detail,
+        narratedDialogue:
+          rebuilt?.ok && c.quotedSpeech
+            ? isNarratedQuotesBreach(narratedQuotesShare(c.body, rebuilt.sentences, c.quotedSpeech))
+            : undefined,
         fullA: fullAOutcome,
         fullB: fullBOutcome,
         runnerRetry: usage.units.length >= 2,
@@ -3945,9 +3966,9 @@ export async function attributeChapterStage2(opts: {
   /* #2366 — fired once before a units call's full-text fallback starts: the
      reply streamed so far is discarded, so a live sentence count must restart. */
   onStreamReset?: () => void;
-  /* #6180 — the engine configured for the job's phase 1, which picks the units
-     language list. A call that moves to the fallback engine keeps it. Omitted:
-     the knob alone never selects units. */
+  /* #6180 — the engine in use when the chapter starts, which picks the units
+     language list. A chapter already running when the run moves to the fallback
+     engine keeps its format. Omitted: the knob alone never selects units. */
   analyzerEngine?: AnalysisEngine;
   /* #2366 — a measurement caller pins the shape. 'full' (the attribution eval):
      the units gate is not consulted, whatever the knob says. 'units' (#6180, no
@@ -4016,22 +4037,66 @@ export async function attributeChapterStage2(opts: {
      below: units output must never reach the narrator default. */
   const structureEnabled = configValue<boolean>('analyzer.structure.enabled');
   const shapeLatch = opts.stage2ShapeLatch ?? createStage2ShapeLatch();
+  /* #2366 (plan 298, "Seam, fallback, knob" and "Shadow mode"). */
+  const resolveShape = () =>
+    opts.outputShapeOverride === 'full'
+      ? 'full'
+      : resolveStage2Shape(
+          configValue<string>('analyzer.stage2.outputShape'),
+          opts.stageCall.language,
+          opts.analyzerEngine,
+          structureEnabled,
+          shapeLatch,
+          opts.outputShapeOverride,
+        );
   /* Read off the whole body, so every chunk of the chapter agrees. */
-  const wrapped = hasWrappedLines(opts.chapter.body);
-  let wrappedLogged = false;
+  let wrapped = hasWrappedLines(opts.chapter.body);
+  /* #6301 — the chapter every step below reads, and `opts.chapter` must not be read for
+     its body again: with its lines joined when it gets the short format, else as stored.
+     A later full-text call of the chapter (fallback, knob change) reads the same text. */
+  let chapter = opts.chapter;
+  if (
+    wrapped &&
+    fpConventions &&
+    opts.analyzer.runStage2ChapterUnits &&
+    (await resolveShape()) !== 'full'
+  ) {
+    /* The rule was measured on English only. */
+    const joined =
+      fpConventions.language === 'en'
+        ? joinWrappedLines(chapter.body, fpConventions)
+        : { reason: 'language' };
+    if ('text' in joined) {
+      chapter = { ...chapter, body: joined.text };
+      wrapped = false;
+    }
+    console.log(
+      'text' in joined
+        ? `[analysis:stage2-units] joined wrapped lines ch=${chapter.id}`
+        : `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=${chapter.id} (${joined.reason})`,
+    );
+  }
+  /* #6321 — read off the whole chapter too, so that every part of it reads the same pair. */
+  const straightSingle =
+    fpConventions?.language === 'en' && usesStraightSingleQuotes(chapter.body);
+  /* #6494 — only a cast with someone to give a line to can be ignored. */
+  const quotedSpeech = stage1.characters.some((c) => !NARRATOR_CHARACTER_IDS.includes(c.id))
+    ? (fpConventions ?? undefined)
+    : undefined;
   const callForBody = async (
     subBody: string,
     preceding: string | null,
     lastSpeakerId: string | null,
     callSeq: number | undefined,
+    fullOnly = false,
   ): Promise<Stage2ChapterOutput> => {
     const buildPrompt = (unitLines?: string) =>
-      preceding === null && subBody === opts.chapter.body
+      preceding === null && subBody === chapter.body
         ? buildStage2ChapterInbox(
             opts.manuscriptId,
             opts.title,
             stage1,
-            opts.chapter,
+            chapter,
             firstPersonId,
             unitLines,
             opts.stageCall.language,
@@ -4040,7 +4105,7 @@ export async function attributeChapterStage2(opts: {
             opts.manuscriptId,
             opts.title,
             stage1,
-            opts.chapter,
+            chapter,
             subBody,
             preceding,
             firstPersonId,
@@ -4066,39 +4131,12 @@ export async function attributeChapterStage2(opts: {
         stageCall(subBody),
       );
 
-    /* #2366 (plan 298, "Seam, fallback, knob" and "Shadow mode"). */
-    const shape =
-      opts.outputShapeOverride === 'full'
-        ? 'full'
-        : await resolveStage2Shape(
-            configValue<string>('analyzer.stage2.outputShape'),
-            opts.stageCall.language,
-            opts.analyzerEngine,
-            structureEnabled,
-            shapeLatch,
-            opts.outputShapeOverride,
-          );
-    if (
-      (shape !== 'units' && shape !== 'shadow') ||
-      !fpConventions ||
-      !opts.analyzer.runStage2ChapterUnits
-    ) {
+    const shape = await resolveShape();
+    if (fullOnly || shape === 'full' || wrapped || !fpConventions || !opts.analyzer.runStage2ChapterUnits) {
       return fullText();
     }
-    if (wrapped) {
-      if (!wrappedLogged) {
-        wrappedLogged = true;
-        console.log(
-          `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=${opts.chapter.id}`,
-        );
-      }
-      return fullText();
-    }
-    const units = buildStage2Units(subBody, stage1.characters, fpConventions);
+    const units = buildStage2Units(subBody, stage1.characters, fpConventions, straightSingle);
     if (units.length === 0) return fullText();
-    /* The ids of the roster this call's prompt lists (U2). */
-    const rosterIds = new Set(['narrator', ...stage1.characters.map((c) => c.id)]);
-
     if (shape === 'shadow') {
       const shadowLines = renderUnitLines(subBody, units);
       return runShadowCall({
@@ -4107,8 +4145,9 @@ export async function attributeChapterStage2(opts: {
         callSeq,
         body: subBody,
         units,
-        rosterIds,
+        roster: stage1.characters,
         unitLines: shadowLines,
+        quotedSpeech,
         analyzer: opts.analyzer,
         unitsPrompt: buildPrompt(shadowLines),
         fullPrompt: buildPrompt(),
@@ -4157,12 +4196,12 @@ export async function attributeChapterStage2(opts: {
       if (!(err instanceof AnalyzerInvalidOutputError)) throw err;
       return fallBack('invalid-output');
     }
-    const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply, rosterIds);
+    const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply, stage1.characters);
     return rebuilt.ok ? { sentences: rebuilt.sentences } : fallBack(rebuilt.reason);
   };
   const result = await runStage2ChapterChunked({
-    body: opts.chapter.body,
-    charBudget: resolveStage2ChunkCharBudget(opts.capacity, opts.chapter.body),
+    body: chapter.body,
+    charBudget: resolveStage2ChunkCharBudget(opts.capacity, chapter.body),
     coverageRetries: resolveStage2CoverageRetries(),
     /* #2325 — the language's own dialogue marker, so a section that hands every
        spoken line to the narrator fails the coverage guard and is retried
@@ -4173,6 +4212,31 @@ export async function attributeChapterStage2(opts: {
        leaving the guard byte-identical to before. */
     dialogueOpen: fpConventions?.dialogueOpen ?? undefined,
     groundingTitle: opts.chapter.title,
+    secondOpinion: quotedSpeech && {
+      conventions: quotedSpeech,
+      call: (subBody, preceding, lastSpeakerId, callSeq) => {
+        opts.onStreamReset?.();
+        return callForBody(subBody, preceding, lastSpeakerId, callSeq, true);
+      },
+      /* The same remap and demotion the run applies before its drift count. The
+         cast here is the one the prompt listed. */
+      withoutOffCast: (sentences) => {
+        const cast = new Set(['narrator', ...stage1.characters.map((c) => c.id)]);
+        const repaired = remapCjkHonorificIds(sentences, stage1.characters, cast, {
+          bookLanguage: opts.stageCall.language ?? '',
+        }).sentences;
+        const reconciled = reconcileSentenceCharacterIds(repaired, cast).sentences;
+        return sentences.map((s, i) => (reconciled[i] === repaired[i] ? s : reconciled[i]));
+      },
+      onResult: ({ share, kept, reason, offCast }) =>
+        console.log(
+          `[analysis:narrated-dialogue] ch=${opts.chapter.id} ${share.narrated}/${share.spans} spoken lines on the narrator; asked once more in full text, kept the ${kept} reply (${reason}, ${offCast} sentences outside the cast moved to the narrator)`,
+        ),
+      onStitchedRevert: () =>
+        console.log(
+          `[analysis:narrated-dialogue] ch=${opts.chapter.id} the stitched chapter failed with a second reply in it; kept the first replies`,
+        ),
+    },
     callForBody,
     onRetry: opts.onCoverageRetry,
     onExhausted: opts.onCoverageExhausted,
@@ -4201,8 +4265,8 @@ export async function attributeChapterStage2(opts: {
   /* srv-59 — deterministic dialogue-structure engine: replays the model's
      per-sentence attribution against the chapter's structural evidence (dash/
      quote dialogue tags, conversation-window alternation, pronoun resolution)
-     and derives an honest confidence for every sentence, auto-correcting
-     tag-proven misattributions. The engine itself is gated by the
+     and derives an honest confidence for every sentence, filling in speakers
+     the model left to the narrator and flagging the rest. The engine is gated by the
      `analyzer.structure.enabled` knob AND language support; #2245 split
      conventions resolution off the knob (it was `knob ? conventionsFor(lang)
      : null`, so turning the engine off also threw the language away) so the
@@ -4211,9 +4275,9 @@ export async function attributeChapterStage2(opts: {
      above, which already resolves conventions independently of this knob. */
   const conventions = conventionsFor(opts.stageCall.language);
   if (structureEnabled && conventions) {
-    const { examined, paras, alignment, rosterIds } = runStructureEngine({
+    const { examined, body: structureBody, paras, alignment, rosterIds } = runStructureEngine({
       sentences: result.sentences,
-      body: opts.chapter.body,
+      body: chapter.body,
       stage1,
       conventions,
       structureOptions: opts.structureOptions,
@@ -4248,7 +4312,7 @@ export async function attributeChapterStage2(opts: {
           sentences: examined.sentences,
           flags: examined.flags,
           paras,
-          body: opts.chapter.body,
+          body: structureBody,
           analyzer: escalationAnalyzer,
           manuscriptId: opts.manuscriptId,
           chapterId: opts.chapter.id,
@@ -4302,12 +4366,16 @@ export async function attributeChapterStage2(opts: {
     if (opts.onStages) { detSnapshot = structuredClone(result.sentences); detReasons = []; }
   }
 
+  /* #6490 — the structure engine above derives its own confidence. The snapshots
+     were cloned with the mark too. */
+  for (const list of [result.sentences, rawSnapshot, detSnapshot]) applyReviewMarks(list ?? []);
+
   /* #1679 — read-only scene-break display flags, computed once on the FINAL
      post-attribution sentences. Placed here (after BOTH the conventions and
      applyNarratorDefault branches converge) so dividers populate on every
      chapter regardless of language or structure-engine state. Mutates only the
      sceneBreakBefore flag. */
-  annotateSceneBreaks(result.sentences, opts.chapter.body, conventions?.dialogueOpen != null);
+  annotateSceneBreaks(result.sentences, chapter.body, conventions?.dialogueOpen != null);
   if (opts.onStages && rawSnapshot) {
     opts.onStages({
       raw: rawSnapshot,
@@ -4738,6 +4806,9 @@ export interface AnalysisJob {
       events carry `analysisEngine`/`analysisGpu` (withRunEngine), the live frontend snapshot's only
       way to learn the card the run now holds. */
   fallbackModels?: Set<string>;
+  /** #6266 — each phase's first fallback switch of this run, added by logFallbackSwitch and saved as
+      `analysisProvenance.fallbacks`. */
+  fallbacks?: NonNullable<NonNullable<BookStateJson['analysisProvenance']>['fallbacks']>;
   /** #3711 — settles when the job's tracked units have ACTUALLY finished: a main job
       once it has ended and `liveWork` is 0 (NOT at the drain deadline); a subset job at
       its end. The route's `runBookJob` lease is released only then, so a folder move
@@ -4785,6 +4856,16 @@ function servingLabel(job: AnalysisJob, selection: AnalyzerSelection, engine: An
   return engineLabel(engine, modelId);
 }
 
+/* #6180, #6263 — the engine and model a chapter starting now is sent to: they pick its size and its stage-2
+   format. The run switch covers the same gap as in `servingLabel`. */
+function servingTarget(job: AnalysisJob, selection: AnalyzerSelection, engine: AnalysisEngine, model: string): { engine: AnalysisEngine; model: string } {
+  const { fallbackEngine, fallbackModel } = selection;
+  if (fallbackEngine && fallbackModel && job.fallbackSwitch?.reasonFor(fallbackSwitchKey(selection)) !== undefined) {
+    return { engine: fallbackEngine, model: fallbackModel };
+  }
+  return { engine, model };
+}
+
 /* #5626 — the model id a throttle event names: whoever the throttled call runs on (`servedBy`, from FallbackAnalyzer),
    else the phase's current model. */
 function servingModelId(selection: AnalyzerSelection, current: string, servedBy?: 'primary' | 'fallback'): string {
@@ -4793,8 +4874,12 @@ function servingModelId(selection: AnalyzerSelection, current: string, servedBy?
   return current;
 }
 
-/* #5626 — the switch is logged once per run, whichever phase's onFallback gets there first. */
-function logFallbackSwitch(job: AnalysisJob, tag: 'analysis' | 'analysis-subset', manuscriptId: string, selection: AnalyzerSelection, reason: string): void {
+/* #5626 — the switch is logged once per run, whichever phase's onFallback gets there first.
+   #6266 — it is also recorded once per phase (the first wins), for analysisProvenance. A null phase
+   (the front-matter check, neither cast detection nor sentence attribution) is logged only. */
+function logFallbackSwitch(job: AnalysisJob, tag: 'analysis' | 'analysis-subset', manuscriptId: string, phase: 0 | 1 | null, selection: AnalyzerSelection, reason: string): void {
+  const { fallbackEngine: engine, fallbackModel: model } = selection;
+  if (phase !== null && engine && model && !job.fallbacks?.some((f) => f.phase === phase)) (job.fallbacks ??= []).push({ phase, engine, model, reason });
   if (job.fallbackSwitch?.claimAnnouncement(fallbackSwitchKey(selection)) ?? true) console.log(`[${tag}] ${manuscriptId}: ${reason}`); // #3084 P30 — never silent
 }
 
@@ -7627,7 +7712,7 @@ async function runMainAnalyzerJobBody(
               setPhaseEngine(job, 0, activeEngine);
               markFallbackActive(job, selection.fallbackModel);
             }
-            logFallbackSwitch(job, 'analysis', manuscriptId, selection, reason);
+            logFallbackSwitch(job, 'analysis', manuscriptId, 0, selection, reason);
             send({
               kind: 'phase',
               phaseId: 0,
@@ -7656,8 +7741,10 @@ async function runMainAnalyzerJobBody(
                 language: bookLanguage,
                 call: async () => {
                   // #5801 — learn the served context before this chapter's first section is sized.
-                  await warmCapacityFor({ engine: activeEngine, model: activeModelId }, abortController.signal);
-                  warnIfWindowTooSmall(windowWarned, send, { engine: activeEngine, model: activeModelId }, Array.from(rebuildRoster().values()), ch.body, {
+                  await warmCapacityFor(servingTarget(job, selection, activeEngine, activeModelId), abortController.signal);
+                  /* Read again: the switch can land during the warm call. */
+                  const serving = servingTarget(job, selection, activeEngine, activeModelId);
+                  warnIfWindowTooSmall(windowWarned, send, serving, Array.from(rebuildRoster().values()), ch.body, {
                     seriesPrior,
                     recency: stage1RecencyFor(recordRef.chapterHints, chapterCast, ch.id),
                   });
@@ -7666,7 +7753,7 @@ async function runMainAnalyzerJobBody(
                     charBudget: resolveStage1ChunkCharBudget(
                       // #3084 P30 — read inside the per-chapter closure, from the active
                       // selection: a chapter dispatched after a switch is sized for the target.
-                      resolveCapacity({ engine: activeEngine, model: activeModelId }),
+                      resolveCapacity(serving),
                       ch.body,
                       // #1691 — roster-aware reservation: the running roster
                       // grows with the whole book's cast, so the body budget must
@@ -7697,7 +7784,7 @@ async function runMainAnalyzerJobBody(
                     callForBody: (subBody) => {
                       const fullRoster = Array.from(rebuildRoster().values());
                       const sent = sendCast(
-                        resolveCapacity({ engine: activeEngine, model: activeModelId }),
+                        resolveCapacity(servingTarget(job, selection, activeEngine, activeModelId)),
                         fullRoster,
                         ch.body,
                         seriesPrior,
@@ -8599,7 +8686,7 @@ async function runMainAnalyzerJobBody(
             setPhaseEngine(job, 1, phase1Engine);
             markFallbackActive(job, phase1Selection.fallbackModel);
           }
-          logFallbackSwitch(job, 'analysis', manuscriptId, phase1Selection, reason);
+          logFallbackSwitch(job, 'analysis', manuscriptId, 1, phase1Selection, reason);
           tickOverall();
         },
         /* Per-chunk heartbeat so the user sees evidence of model output
@@ -8683,7 +8770,9 @@ async function runMainAnalyzerJobBody(
          result stands in, and every success step below still runs. */
       const wordFree = !hasAttributableContent(ch.body);
       if (wordFree) log(1, `Chapter ${i + 1}/${totalChapters} — no words to attribute.`);
-      if (!wordFree) await warmCapacityFor({ engine: phase1Engine, model: phase1ModelId }, abortController.signal); // #5801
+      if (!wordFree) await warmCapacityFor(servingTarget(job, phase1Selection, phase1Engine, phase1ModelId), abortController.signal); // #5801
+      /* Read again: the switch can land during the warm call. */
+      const serving = servingTarget(job, phase1Selection, phase1Engine, phase1ModelId);
       const {
         sentences: stage2Sentences,
         coverage: coverageVerdict,
@@ -8700,8 +8789,8 @@ async function runMainAnalyzerJobBody(
            predates the plan; every other chapter reads the plan-applied roster. */
         dedupConstraints: phase1Stage1 === stage1 ? planConstraints : undefined,
         // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
-        capacity: resolveCapacity({ engine: phase1Engine, model: phase1ModelId }),
-        analyzerEngine: phase1Selection.engine,
+        capacity: resolveCapacity(serving),
+        analyzerEngine: serving.engine,
         structureBudget,
         stage2ShapeLatch,
         escalationAnalyzer,
@@ -9327,7 +9416,7 @@ async function runMainAnalyzerJobBody(
           setPhaseEngine(job, 0, activeEngine);
           markFallbackActive(job, selection.fallbackModel);
         }
-        logFallbackSwitch(job, 'analysis', manuscriptId, selection, reason);
+        logFallbackSwitch(job, 'analysis', manuscriptId, null, selection, reason);
       },
     });
     const guarded = await stripThirdPartyFrontMatter(
@@ -9791,6 +9880,7 @@ async function runMainAnalyzerJobBody(
                      run — see design of record §4 and the field's own doc
                      comment on BookStateJson.analysisProvenance. */
                   maxMergedTurnsInParagraph: aggregateMaxMergedTurns(perChapterMaxMergedTurns),
+                  ...(job.fallbacks?.length ? { fallbacks: [...job.fallbacks].sort((a, b) => a.phase - b.phase) } : {}),
                 } } : {}),
                 updatedAt: new Date().toISOString(),
               };
@@ -10871,7 +10961,7 @@ async function runSubsetAnalyzerJobBody(
             setPhaseEngine(job, 0, subsetEngine);
             markFallbackActive(job, selection.fallbackModel);
           }
-          logFallbackSwitch(job, 'analysis-subset', manuscriptId, selection, reason);
+          logFallbackSwitch(job, 'analysis-subset', manuscriptId, 0, selection, reason);
         },
       };
       try {
@@ -11297,7 +11387,9 @@ async function runSubsetAnalyzerJobBody(
       const wordFree = !hasAttributableContent(ch.body);
       if (wordFree) log(1, `Chapter ${ch.id} — no words to attribute.`);
       try {
-        if (!wordFree) await warmCapacityFor({ engine: phase1Engine, model: phase1ModelId }, abortController.signal); // #5801
+        if (!wordFree) await warmCapacityFor(servingTarget(job, phase1Selection, phase1Engine, phase1ModelId), abortController.signal); // #5801
+        /* Read again: the switch can land during the warm call. */
+        const serving = servingTarget(job, phase1Selection, phase1Engine, phase1ModelId);
         ({
           sentences: chapterSentences,
           coverage: subsetCoverageVerdict,
@@ -11312,8 +11404,8 @@ async function runSubsetAnalyzerJobBody(
           dedupConstraints: planConstraints,
           chapter: ch,
           // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
-          capacity: resolveCapacity({ engine: phase1Engine, model: phase1ModelId }),
-          analyzerEngine: phase1Selection.engine,
+          capacity: resolveCapacity(serving),
+          analyzerEngine: serving.engine,
           structureBudget,
           stage2ShapeLatch,
           escalationAnalyzer,
@@ -11335,7 +11427,7 @@ async function runSubsetAnalyzerJobBody(
                 setPhaseEngine(job, 1, phase1Engine);
                 markFallbackActive(job, phase1Selection.fallbackModel);
               }
-              logFallbackSwitch(job, 'analysis-subset', manuscriptId, phase1Selection, reason);
+              logFallbackSwitch(job, 'analysis-subset', manuscriptId, 1, phase1Selection, reason);
             },
             onThrottle: (waitMs, reason, servedBy) => {
               send({
@@ -11683,7 +11775,7 @@ async function runSubsetAnalyzerJobBody(
           setPhaseEngine(job, 0, subsetEngine);
           markFallbackActive(job, selection.fallbackModel);
         }
-        logFallbackSwitch(job, 'analysis-subset', manuscriptId, selection, reason);
+        logFallbackSwitch(job, 'analysis-subset', manuscriptId, null, selection, reason);
       },
     });
     const guarded = await stripThirdPartyFrontMatter(
@@ -12089,6 +12181,7 @@ async function runSubsetAnalyzerJobBody(
                   /* #2267/#2275 C3 — see the matching comment at the main
                      route's persist site above. */
                   maxMergedTurnsInParagraph: aggregateMaxMergedTurns(subsetPerChapterMaxMergedTurns),
+                  ...(job.fallbacks?.length ? { fallbacks: job.fallbacks } : {}),
                 } } : {}),
                 updatedAt: new Date().toISOString(),
               };

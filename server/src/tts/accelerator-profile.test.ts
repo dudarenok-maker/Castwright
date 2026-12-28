@@ -1,6 +1,6 @@
 /* accelerator-profile.mjs is side-effect-guarded (runs only when invoked
    directly), so importing it here is inert. */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
 import { parseVendorFromProbe, detectVendor, resolveProfile, resolveInstallProfile, runtimeBackend, ortProviders, installRecipe, describeResolved } from '../../tts-sidecar/scripts/accelerator-profile.mjs';
 
@@ -180,8 +180,11 @@ describe('installRecipe', () => {
     expect(l.torchPreinstall.wheels).toEqual([]);
     expect(l.ortPackage).toBe('onnxruntime');
   });
-  it('cpu/apple → torch from the overlay (no index pre-install); cu128-style cpu-index DEFERRED', () => {
-    expect(installRecipe('cpu', 'linux').torchPreinstall).toBeNull();
+  it('cpu on linux → the cpu index (PyPI default torch is CUDA there); win32 and apple from the overlay', () => {
+    expect(installRecipe('cpu', 'linux').torchPreinstall).toEqual({
+      source: 'index',
+      url: 'https://download.pytorch.org/whl/cpu',
+    });
     expect(installRecipe('cpu', 'win32').torchPreinstall).toBeNull();
     expect(installRecipe('apple', 'darwin').torchPreinstall).toBeNull();
     expect(installRecipe('cpu', 'linux').ortPackage).toBe('onnxruntime');
@@ -194,5 +197,94 @@ describe('describeResolved', () => {
     expect(out.profile).toBe('nvidia');
     expect(out.backends.qwen).toBe('cuda');
     expect(out.backends.kokoro).toBe('cuda');
+  });
+});
+
+/* #433 (plan 307, L5): in a container the card is what Docker passed in. */
+describe('detectVendor in a container', () => {
+  beforeEach(() => vi.stubEnv('CASTWRIGHT_CONTAINER', '1'));
+  afterEach(() => vi.unstubAllEnvs());
+
+  function seams({ smi, kfd }: { smi: boolean; kfd: boolean }) {
+    const commands: string[] = [];
+    const paths: string[] = [];
+    const probe = (cmd: string) => {
+      commands.push(cmd);
+      if (!smi) throw new Error('nvidia-smi: not found');
+      return 'GPU 0: NVIDIA GeForce RTX 4070';
+    };
+    const exists = (p: string) => {
+      paths.push(p);
+      return kfd;
+    };
+    return { commands, paths, probe, exists };
+  }
+
+  it('nvidia-smi -L succeeds → nvidia, even when /dev/kfd is there too', () => {
+    const s = seams({ smi: true, kfd: true });
+    expect(detectVendor({ platform: 'linux', probe: s.probe, exists: s.exists })).toBe('nvidia');
+    expect(s.commands).toEqual(['nvidia-smi -L']);
+  });
+
+  it('no nvidia-smi but /dev/kfd → amd', () => {
+    const s = seams({ smi: false, kfd: true });
+    expect(detectVendor({ platform: 'linux', probe: s.probe, exists: s.exists })).toBe('amd');
+    expect(s.paths).toEqual(['/dev/kfd']);
+  });
+
+  it('nvidia-smi fails and there is no /dev/kfd → cpu', () => {
+    const s = seams({ smi: false, kfd: false });
+    expect(detectVendor({ platform: 'linux', probe: s.probe, exists: s.exists })).toBe('cpu');
+    expect(s.commands).toEqual(['nvidia-smi -L']);
+  });
+
+  it('outside a container lspci decides, and /dev/kfd is never looked at', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '');
+    const commands: string[] = [];
+    const exists = vi.fn(() => true);
+    const probe = (cmd: string) => {
+      commands.push(cmd);
+      return '01:00.0 VGA compatible controller: NVIDIA Corporation AD106M';
+    };
+    expect(detectVendor({ platform: 'linux', probe, exists })).toBe('nvidia');
+    expect(commands).toEqual(['lspci']);
+    expect(exists).not.toHaveBeenCalled();
+  });
+});
+
+describe('installRecipe per container', () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const ROCM_RECIPE = {
+    source: 'index',
+    url: 'https://download.pytorch.org/whl/rocm7.2',
+    specs: ['torch==2.11.0+rocm7.2', 'torchaudio==2.11.0+rocm7.2'],
+  };
+
+  it('amd + linux in a container → the ROCm index with its own specs', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    expect(installRecipe('amd', 'linux').torchPreinstall).toEqual(ROCM_RECIPE);
+    expect(installRecipe('amd', 'linux').ortPackage).toBe('onnxruntime');
+  });
+
+  it('amd + linux outside a container keeps the empty wheel list', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '');
+    expect(installRecipe('amd', 'linux').torchPreinstall).toEqual({ wheels: [] });
+  });
+
+  it('the container changes nothing for amd on win32, or for nvidia, cpu and apple', () => {
+    const table: Array<[string, string]> = [
+      ['amd', 'win32'],
+      ['nvidia', 'linux'],
+      ['nvidia', 'win32'],
+      ['cpu', 'linux'],
+      ['cpu', 'win32'],
+      ['cpu', 'darwin'],
+      ['apple', 'darwin'],
+    ];
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '');
+    const native = table.map(([p, os]) => installRecipe(p, os));
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    expect(table.map(([p, os]) => installRecipe(p, os))).toEqual(native);
+    expect(installRecipe('cpu', 'darwin').torchPreinstall).toBeNull();
   });
 });

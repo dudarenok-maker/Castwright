@@ -44,6 +44,7 @@ const { personaMock } = vi.hoisted(() => ({ personaMock: vi.fn() }));
 vi.mock('../analyzer/voice-style.js', () => ({
   generateVoiceStylePersona: personaMock,
   personaSharesGpu: vi.fn().mockReturnValue(false),
+  resolvePersonaSelection: () => ({ engine: 'gemini', model: 'test-model' }),
 }));
 vi.mock('../tts/persona-gpu-plan.js', () => ({
   preparePersonaBatch: vi.fn().mockResolvedValue({ onCpu: false, keepAlive: 0 }),

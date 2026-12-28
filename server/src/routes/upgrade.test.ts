@@ -5,7 +5,7 @@
    the 202 dispatch. Their real logic is covered by the upgrade/*.test.ts units. */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, existsSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
@@ -120,6 +120,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.resetModules();
   if (h.paths) rmSync((h.paths.repoRoot as string), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
@@ -504,5 +505,56 @@ describe('POST /api/upgrade/apply — background failure containment (#3174 G3)'
       errorSpy.mockRestore();
       killSpy.mockRestore();
     }
+  });
+});
+
+describe('POST /api/upgrade/{stage,apply} in a container (#433)', () => {
+  const SENTENCE =
+    'Castwright is running in a container. Update it with "docker compose pull", then "docker compose up -d".';
+  const staged = JSON.stringify({ phase: 'staged', candidateVersion: '1.7.0', topDir: 'castwright-v1.7.0', reqHash: 'h' });
+  const valid = async () => ({ ok: true, code: 'ok', candidateVersion: '1.7.0', reqHash: 'h', topDir: 'castwright-v1.7.0', isDowngrade: false });
+
+  it('refuses /stage with 409 and writes nothing to the staging folder', async () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    h.validate = valid;
+    const res = await request(app).post('/api/upgrade/stage').attach('zip', Buffer.from('PK'), 'x.zip');
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: SENTENCE, code: 'container' });
+    expect(readdirSync(stagingDir)).toEqual([]);
+  });
+
+  it('refuses /stage as a container even while a job is in flight', async () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    h.busy = { busy: true, generationBooks: ['book-a'], analysisManuscripts: [] };
+    const res = await request(app).post('/api/upgrade/stage').attach('zip', Buffer.from('PK'), 'x.zip');
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('container');
+  });
+
+  it('refuses /apply with 409, leaves the staged state and never dispatches', async () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    writeFileSync(join(stagingDir, 'state.json'), staged);
+    const res = await request(app).post('/api/upgrade/apply');
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: SENTENCE, code: 'container' });
+    expect(h.applyCalls.length).toBe(0);
+    expect(readFileSync(join(stagingDir, 'state.json'), 'utf8')).toBe(staged);
+  });
+
+  it.each([undefined, '0'])('stages as before when CASTWRIGHT_CONTAINER is %s', async (value) => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', value);
+    h.validate = valid;
+    const res = await request(app).post('/api/upgrade/stage').attach('zip', Buffer.from('PK'), 'x.zip');
+    expect(res.status).toBe(200);
+    expect(readState().phase).toBe('staged');
+  });
+
+  it.each([undefined, '0'])('applies as before when CASTWRIGHT_CONTAINER is %s', async (value) => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', value);
+    writeFileSync(join(stagingDir, 'state.json'), staged);
+    const res = await request(app).post('/api/upgrade/apply');
+    expect(res.status).toBe(202);
+    await vi.waitFor(() => expect(h.applyCalls.length).toBe(1));
+    await vi.waitFor(() => expect(readState().phase).toBe('error'));
   });
 });

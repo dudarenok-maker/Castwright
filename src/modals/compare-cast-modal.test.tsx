@@ -283,3 +283,58 @@ describe('CompareCastModal propagation hint (plan 96)', () => {
     expect(hints).toHaveLength(2);
   });
 });
+
+describe('CompareCastModal — a preset side behind a shared card (#6259)', () => {
+  it('names and plays the side own voice, not the card pick', async () => {
+    const card: Voice = {
+      id: 'v_shared',
+      character: 'Somebody else',
+      bookTitle: 'Another book',
+      bookId: 'b_other',
+      attributes: ['female'],
+      gradient: ['#000', '#fff'],
+      usedIn: 2,
+      source: 'library',
+      ttsVoice: { provider: 'kokoro', name: 'bf_emma', description: 'card' },
+      overrideTtsVoices: { kokoro: { name: 'bf_emma' } },
+    };
+    renderModal({ characters: [{ ...charA, voiceId: 'v_shared' }, charB], library: [card] });
+    expect(screen.getByLabelText(/Side A: Halloran/)).not.toHaveTextContent('bf_emma');
+    fireEvent.click(screen.getByLabelText(/Play sample for Halloran/));
+    await waitFor(() => expect(playSampleWithAutoLoad).toHaveBeenCalledTimes(1));
+    const { voice } = vi.mocked(playSampleWithAutoLoad).mock.calls[0][0].args;
+    expect(voice.character).toBe('Halloran');
+    expect(voice.overrideTtsVoices).toBeNull();
+  });
+
+  /* F3 — each side in its own row's engine, on a project of another one. */
+  it.each([
+    ['kokoro', 'qwen3-tts-0.6b', /^kokoro/],
+    ['qwen', 'kokoro-v1', /^qwen/],
+  ] as const)('names and plays a %s row on a %s project', async (engine, project, modelKey) => {
+    const side: Character = {
+      ...charA,
+      voiceId: 'v_shared',
+      ttsEngine: engine,
+      voiceUuid: 'u-row',
+      overrideTtsVoices: { kokoro: { name: 'am_onyx' }, qwen: { name: 'qwen-u-row' } },
+    };
+    const card = {
+      id: 'v_shared',
+      character: 'Somebody else',
+      voiceUuid: 'u-card',
+      attributes: [],
+      gradient: ['#000', '#fff'],
+      ttsVoice: { provider: 'kokoro', name: 'bf_emma', description: 'card' },
+    } as unknown as Voice;
+    const name = side.overrideTtsVoices![engine]!.name;
+    renderModal({ characters: [side, charB], library: [card], ttsModelKey: project });
+    expect(screen.getByLabelText(/Side A: Halloran/)).toHaveTextContent(name);
+    fireEvent.click(screen.getByLabelText(/Play sample for Halloran/));
+    await waitFor(() => expect(playSampleWithAutoLoad).toHaveBeenCalledTimes(1));
+    const { args } = vi.mocked(playSampleWithAutoLoad).mock.calls[0][0];
+    expect(args.modelKey).toMatch(modelKey);
+    expect(args.voice.voiceUuid).toBe('u-row');
+    expect(args.voice.overrideTtsVoices).toEqual({ [engine]: { name } });
+  });
+});

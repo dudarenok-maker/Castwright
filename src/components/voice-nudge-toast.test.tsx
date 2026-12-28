@@ -139,7 +139,7 @@ describe('VoiceNudgeToast — design guard (#3084 W4)', () => {
 
   it('a Gemini persona engine designs at once with no dialog', () => {
     const store = makeStore(false);
-    seedSameCardPersona(store, { personaEngine: 'gemini' });
+    seedSameCardPersona(store, { personaWriter: 'gemini' });
     render(<Provider store={store}><VoiceNudgeToast toast={toast} /></Provider>);
     fireEvent.click(screen.getByRole('button', { name: /design now/i }));
     expect(screen.queryByText('Pause audio generation to design voices?')).not.toBeInTheDocument();

@@ -126,3 +126,29 @@ describe('scanLibraryCharacters — cloned-provenance exclusion (spec §6)', () 
     expect(records.map((r) => r.character.id)).toEqual(['char-plain']);
   });
 });
+
+/* #6243 — what a later book takes from a row that only borrowed another character's voice link. */
+describe('scanLibraryCharacters — a borrowed voice link', () => {
+  const linkIdOf = async (row: object) => {
+    writeBookOnDisk(dir, 'Author F', 'Series F', 'Book F', 'book-f', [
+      { id: 'narrator', name: 'Narrator', voiceId: 'narrator', voiceUuid: 'u-n', overrideTtsVoices: { qwen: { name: 'qwen-u-n' } } },
+      { id: 'bob', name: 'Bob', voiceId: 'narrator', ...row },
+    ]);
+    const { voiceId, voiceUuid } = (await scanMod.scanLibraryCharacters())[1].character;
+    return { voiceId, voiceUuid };
+  };
+
+  it('is not offered: a row without a voice is found under its own id', async () => {
+    expect(await linkIdOf({ voiceUuid: 'u-n' })).toEqual({ voiceId: 'bob', voiceUuid: undefined });
+  });
+
+  it('a row with a voice of its own keeps that voice', async () => {
+    const own = { voiceUuid: 'u-b', overrideTtsVoices: { qwen: { name: 'qwen-u-b' } } };
+    expect(await linkIdOf(own)).toEqual({ voiceId: 'bob', voiceUuid: 'u-b' });
+  });
+
+  it('a row that renders from the file under that id keeps the id', async () => {
+    const onLinkFile = { overrideTtsVoices: { qwen: { name: 'qwen-narrator' } } };
+    expect(await linkIdOf(onLinkFile)).toEqual({ voiceId: 'narrator', voiceUuid: undefined });
+  });
+});

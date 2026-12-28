@@ -31,7 +31,7 @@ Plan: [`docs/superpowers/plans/2026-06-16-engine-retier-and-health-honesty.md`](
 
 ### Standard engines (GPU profiles)
 
-The NVIDIA (`nvidia-cuda.txt`) and AMD (`amd-rocm.txt`) overlays now include `qwen-tts` directly. `base.txt` holds `kokoro-onnx`, `faster-whisper`, `transformers>=4.45,<5.0`, and all shared deps. CPU (`cpu.txt`) does NOT include `qwen-tts` — Qwen is GPU-only.
+The NVIDIA (`nvidia-cuda.txt`) and AMD (`amd-rocm.txt`) overlays now include `qwen-tts-hf` directly (the Transformers 5 build of `qwen-tts`, #1228). `base.txt` holds `kokoro-onnx`, `faster-whisper`, `transformers>=5.15.1,<5.16`, and all shared deps. CPU (`cpu.txt`) does NOT include `qwen-tts-hf` — Qwen is GPU-only.
 
 **Standard engine set by profile:**
 
@@ -42,11 +42,11 @@ The NVIDIA (`nvidia-cuda.txt`) and AMD (`amd-rocm.txt`) overlays now include `qw
 
 ### Coqui is opt-in
 
-`coqui-tts` was removed from all overlays. The in-app `install-coqui.mjs` installer now runs `pip install coqui-tts==0.27.5 -c base.txt` so the install respects the `transformers<5.0` lockstep already established in `base.txt`. Fresh GPU venvs do not have Coqui; existing venvs retain it (pip-install-r never uninstalls).
+`coqui-tts` was removed from all overlays. The in-app `install-coqui.mjs` installer now runs `pip install coqui-tts==0.27.5 -c base.txt` so the install respects the `transformers>=5.15.1,<5.16` lockstep already established in `base.txt`. Fresh GPU venvs do not have Coqui; existing venvs retain it (pip-install-r never uninstalls).
 
 ### base.txt lockstep
 
-`transformers>=4.45,<5.0` in `base.txt` is the shared pin that keeps Qwen + Kokoro + opt-in Coqui on a compatible transformers. Any future engine that imports transformers must resolve under this cap. Verified resolution this session: **transformers 4.57.3**.
+`transformers>=5.15.1,<5.16` in `base.txt` is the shared pin that keeps Qwen + Kokoro + opt-in Coqui on one transformers ([plan 315](315-transformers-5.md)). Coqui also needs the stand-in in `coqui_compat.py` on this range. Any future engine that imports transformers must resolve within it. Verified resolution: **transformers 5.15.1**.
 
 ### 4-state health model
 
@@ -90,7 +90,7 @@ Every engine row carries an integrity chip (`verified | unpinned | mismatch`) so
 
 ### Fleet self-heal (reqHash)
 
-Changing the requirements overlay bumps the venv `reqHash`. On the next `npm run start:prod`, the bootstrap detects the hash change and re-runs `pip install -r requirements/<profile>.txt`. Because pip-install-r is additive, `qwen-tts` appears in existing NVIDIA/AMD venvs automatically. Coqui users who already have it retain it.
+Changing the requirements overlay bumps the venv `reqHash`. On the next `npm run start:prod`, the bootstrap detects the hash change and re-runs `pip install -r requirements/<profile>.txt`. Because pip-install-r is additive, `qwen-tts-hf` appears in existing NVIDIA/AMD venvs automatically. Coqui users who already have it retain it.
 
 ### New seams
 
@@ -100,12 +100,12 @@ Changing the requirements overlay bumps the venv `reqHash`. On the next `npm run
 
 ### Reversibility
 
-Rolling back: restore the previous `nvidia-cuda.txt` / `amd-rocm.txt` (remove `qwen-tts` line), revert `engine-health.ts` and inventory changes. Existing venvs keep `qwen-tts` (pip-install-r never uninstalls) but the app no longer treats it as standard. No data migration needed — designed voices in `cast.json` are unaffected.
+Rolling back: restore the previous `nvidia-cuda.txt` / `amd-rocm.txt` (remove `qwen-tts-hf` line), revert `engine-health.ts` and inventory changes. Existing venvs keep `qwen-tts-hf` (pip-install-r never uninstalls) but the app no longer treats it as standard. No data migration needed — designed voices in `cast.json` are unaffected.
 
 ## Invariants to preserve
 
-1. **Standard set is profile-scoped**: `qwen-tts` appears in `nvidia-cuda.txt` and `amd-rocm.txt` ONLY, never in `cpu.txt`. Kokoro and `faster-whisper` appear in `base.txt` (pulled into all profiles via `-r base.txt`).
-2. **base.txt lockstep**: `transformers>=4.45,<5.0` stays in `base.txt`. No overlay adds a conflicting transformers pin. Coqui's in-app installer passes `-c base.txt` so the opt-in install also respects the cap.
+1. **Standard set is profile-scoped**: `qwen-tts-hf` appears in `nvidia-cuda.txt` and `amd-rocm.txt` ONLY, never in `cpu.txt`. Kokoro and `faster-whisper` appear in `base.txt` (pulled into all profiles via `-r base.txt`).
+2. **base.txt lockstep**: `transformers>=5.15.1,<5.16` stays in `base.txt`. No overlay adds a conflicting transformers pin. Coqui's in-app installer passes `-c base.txt` so the opt-in install also respects the range.
 3. **4-state health, 2 sources**: `ready` requires both package-importable AND weights-present. The sidecar `find_spec` boolean is the authoritative package probe when reachable; Node disk probes are the fallback. Both must agree before `ready`.
 4. **warn-before-block**: hard-fail readiness only when the sidecar is reachable AND actively reports a standard package unimportable. Offline / sidecar-unreachable → warn (fail-open), never a hard block.
 5. **Coqui opt-in preserved across upgrades**: pip-install-r never uninstalls, so existing Coqui installs survive a requirements overlay update. New installs on GPU profiles do not have Coqui.
@@ -131,18 +131,18 @@ Run against a real NVIDIA GPU box with the sidecar venv bootstrapped from `nvidi
 
 1. Activate the sidecar venv: `.venv\Scripts\activate` (Windows) or `source .venv/bin/activate`.
 2. Run `pip install -r server/tts-sidecar/requirements/nvidia-cuda.txt --dry-run` (or a real install).
-3. Expected: resolves cleanly with `qwen-tts` included, `transformers` pinned to a 4.x release (session-verified: 4.57.3), no conflict with `kokoro-onnx`, `faster-whisper`, or `torch==2.8.0`. No `coqui-tts` in the output.
-4. Confirm `pip show qwen-tts transformers` after install. Both present; transformers version < 5.0.
+3. Expected: resolves cleanly with `qwen-tts-hf` included, `transformers` pinned to a 5.15.x release (verified: 5.15.1), no conflict with `kokoro-onnx`, `faster-whisper`, or `torch==2.11.0`. No `coqui-tts` in the output.
+4. Confirm `pip show qwen-tts-hf transformers` after install. Both present; transformers version 5.15.x.
 
 #### B. Repair walkthrough (package-missing → ready)
 
 1. Start the app (`npm run start:prod`). Open **Admin → Model Manager**. Confirm Qwen row shows **Installed** (green).
 2. Stop the app (`npm run stop:prod`).
-3. In the sidecar venv: `pip uninstall qwen-tts -y`.
+3. In the sidecar venv: `pip uninstall qwen-tts-hf -y`. **Never run `pip uninstall qwen-tts` once `qwen-tts-hf` is installed**: both own the `qwen_tts` folder, so it deletes the new package's files and breaks the install.
 4. Restart the app. Open **Admin → Model Manager**.
 5. Expected: Qwen row shows **Needs repair** (amber badge). Load button is disabled.
 6. Click **Repair** on the Qwen row.
-7. Expected: installer runs `pip install qwen-tts -c base.txt`; sidecar restarts; Qwen row returns to **Installed** (green); Load button re-enables.
+7. Expected: installer runs `pip install qwen-tts-hf==0.1.1.post1 -c <constraints from base.txt>`; sidecar restarts; Qwen row returns to **Installed** (green); Load button re-enables.
 8. Open **Admin → Diagnostics**. Expected: "Voice engine" check shows green (was `fail` between steps 4 and 7).
 
 #### C. Coqui opt-in (new GPU install)
@@ -150,7 +150,7 @@ Run against a real NVIDIA GPU box with the sidecar venv bootstrapped from `nvidi
 1. On a fresh GPU venv (or after `pip uninstall coqui-tts -y`), start the app.
 2. Open **Admin → Model Manager**. Confirm Coqui row is under **Optional add-ons** heading, state **Not installed**.
 3. Click **Install** on Coqui. Expected: `install-coqui.mjs` runs; installs `coqui-tts` under `-c base.txt`; sidecar restarts; row flips to **Installed**.
-4. Confirm: `pip show transformers` still reports a 4.x version (< 5.0).
+4. Confirm: `pip show transformers` still reports a 5.15.x version.
 
 #### D. Integrity chip
 

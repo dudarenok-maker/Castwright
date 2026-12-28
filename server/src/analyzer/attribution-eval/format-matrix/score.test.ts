@@ -270,3 +270,12 @@ describe('bootstrap', () => {
     expect(first.low).toBeLessThan(first.high);
   });
 });
+
+describe('measure and the build of the results', () => {
+  it('refuses results of two builds', () => {
+    const p = passage('p1');
+    const full = line(p.id, 'full');
+    const units = line(p.id, 'units', { header: { ...full.header, build: 'other' } });
+    expect(() => measure(input([p], [full, units]))).toThrow('results of 2 builds');
+  });
+});

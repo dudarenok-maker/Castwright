@@ -5,11 +5,14 @@
 
 import { useEffect, useState } from 'react';
 import { OllamaInstall } from '../ollama-install';
+import { ContainerOllamaHelp } from '../container-ollama-help';
 import { ModelPullStatus, type OllamaHealthEnvelope } from '../model-pull-status';
 import { GeminiKeyField } from '../account-forms';
+import { PersonaWriterNote } from '../persona-writer-note';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { saveGeminiApiKey, fetchAnalyzerModels } from '../../store/account-slice';
 import { MODEL_OPTIONS } from '../../lib/models';
+import { useAppInfo } from '../../lib/use-app-info';
 import { api } from '../../lib/api';
 import type { SetupReadiness, BlockerDiagnosis } from '../../lib/api';
 
@@ -50,11 +53,15 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
 export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadiness; onRefetch: () => void }) {
   const dispatch = useAppDispatch();
   const account = useAppSelector((s) => s.account);
+  const { info } = useAppInfo();
+  const inContainer = info?.container === true;
   const [health, setHealth] = useState<OllamaHealthEnvelope | null>(null);
+
+  const readHealth = () => void api.getOllamaHealth().then(setHealth).catch(() => {});
 
   useEffect(() => {
     void dispatch(fetchAnalyzerModels());
-    void api.getOllamaHealth().then(setHealth).catch(() => {});
+    readHealth();
   }, [dispatch]);
 
   const handleGeminiSave = async (key: string | null) => {
@@ -65,6 +72,11 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
   const handlePulled = () => {
     onRefetch();
     void dispatch(fetchAnalyzerModels());
+  };
+
+  const handleOllamaChecked = () => {
+    readHealth();
+    handlePulled();
   };
 
   // A pulled ANALYZER-CAPABLE local model → show the bridge line to Defaults.
@@ -96,8 +108,17 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
           Runs the analyzer on your machine — no API key, needs a capable GPU and a one-time
           model download.
         </p>
-        <OllamaInstall onInstalled={onRefetch} />
-        <ModelPullStatus health={health} pullableModels={account.pullableModels} onPulled={handlePulled} />
+        {/* Nothing until /api/info answers: a container must never see the
+            Install button, not even for a moment. */}
+        {info &&
+          (inContainer ? <ContainerOllamaHelp /> : <OllamaInstall onChecked={handleOllamaChecked} />)}
+        <ModelPullStatus
+          health={health}
+          pullableModels={account.pullableModels}
+          onPulled={handlePulled}
+          onRefresh={handlePulled}
+          inContainer={inContainer}
+        />
         {hasLocalAnalyzerModel && (
           <p data-testid="analysis-local-bridge" className="text-xs text-emerald-700">
             ✓ Local analyzer available — pick it in the Defaults step to use it.
@@ -113,6 +134,14 @@ export function StepAnalysis({ readiness, onRefetch }: { readiness: SetupReadine
         </p>
         <div className="rounded-2xl border border-ink/10 bg-white p-4">
           <GeminiKeyField status={account.apiKeyStatus} onSave={handleGeminiSave} />
+          <PersonaWriterNote
+            writer={account.personaWriter}
+            keySaved={account.apiKeyStatus === 'set'}
+            analysisNotReady={readiness.blockers.analyzer.status === 'fail'}
+            ollamaHasNoModel={
+              account.localAnalyzerReachable === true && account.localAnalyzerModels.length === 0
+            }
+          />
         </div>
       </section>
     </div>

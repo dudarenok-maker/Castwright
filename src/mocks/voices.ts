@@ -55,6 +55,7 @@ export const MOCK_VOICE_LIBRARY: VoiceLibraryResponse = {
       usedIn: 1,
       source: 'current',
       ttsVoice: tts('Kore', 'Firm'),
+      voiceOwner: { bookId: 'ns', characterId: 'eliza', character: 'Eliza Gray' },
     }),
     withGradient({
       id: 'v_marcus',

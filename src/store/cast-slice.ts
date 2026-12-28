@@ -7,6 +7,23 @@ import type { Character, AnalyseResponse, TtsEngine, VoiceMatchResponse } from '
    schema (mirrors voices-slice.ts's OverrideSlot for the Voice-side map). */
 type OverrideVoiceSlot = NonNullable<Character['overrideTtsVoices']>[string];
 
+/* #6243 — the fields POST .../copy-voice decides on the target row. */
+const COPIED_VOICE_KEYS = [
+  'voiceUuid',
+  'voiceState',
+  'ttsEngine',
+  'overrideTtsVoices',
+  'voiceStyle',
+  'voiceId',
+  'matchedFrom',
+  'matchFactors',
+  'declinedVoiceFrom',
+  'declinedVoiceUuids',
+  'borrowedVoice',
+  'sharedVoiceId',
+  'ownVoiceId',
+] as const satisfies readonly (keyof Character)[];
+
 /* Union two alias lists (case-insensitive dedup, original casing, first-seen
    order). Mirrors the server's union (merge-analysis-cast.ts) so a manually-
    added or reuse-unioned alias isn't dropped when an analyser snapshot or a
@@ -47,6 +64,26 @@ function unionAliases(a?: string[], b?: string[]): string[] | undefined {
   return out.length ? out : undefined;
 }
 
+/* #6283 — both voice marks stay with the `voiceId` a kept row keeps. */
+const keptMark = (existing: Character): Partial<Character> => ({
+  ...(existing.sharedVoiceId ? { sharedVoiceId: existing.sharedVoiceId } : {}),
+  ...(existing.ownVoiceId ? { ownVoiceId: existing.ownVoiceId } : {}),
+});
+
+/* #6283 — the client half of the server's `withOwnVoice` (borrowed-voice-link.ts): a row on a
+   shared voice leaves the share. Runs on an Immer draft. */
+function giveOwnVoice(c: Character): void {
+  if (!c.sharedVoiceId || c.sharedVoiceId !== c.voiceId) return;
+  c.ownVoiceId = c.voiceId;
+  delete c.sharedVoiceId;
+}
+
+/* #6283 — the rows the alias routes took off a shared voice (their `leftShare`). The route
+   decides: it reads the whole series, the browser only one book. Runs on Immer drafts. */
+function leaveShare(rows: Character[], ids: string[] | undefined): void {
+  for (const c of rows) if (ids?.includes(c.id)) giveOwnVoice(c);
+}
+
 /* Overlay locally-known voice / design fields onto a fresh analyser-snapshot
    entry, matched by id. The analyser doesn't know about the user's voice
    matches, designed Qwen voices, "not the same person" decisions or manually-
@@ -65,6 +102,8 @@ function overlaySnapshotEntry(existing: Character | undefined, inc: Character): 
     overrideTtsVoices: existing.overrideTtsVoices ?? inc.overrideTtsVoices,
     ttsEngine: existing.ttsEngine ?? inc.ttsEngine,
     voiceStyle: existing.voiceStyle ?? inc.voiceStyle,
+    ...keptBorrowed(existing, inc),
+    ...keptMark(existing),
     notLinkedTo: existing.notLinkedTo ?? inc.notLinkedTo,
     aliases: unionAliases(existing.aliases, inc.aliases),
   };
@@ -163,10 +202,40 @@ export interface CastDeclineMeta {
   routeBacked?: boolean;
 }
 
+/* #6259 — a route gave the row a voice of its own on `engine`: what the linked book lent it there
+   goes, so that the caller builds the slot from nothing, as the route did. Runs on an Immer draft. */
+function dropBorrowedSlot(c: Character, engine: TtsEngine): void {
+  const lent = c.borrowedVoice?.overrideTtsVoices;
+  if (!lent?.[engine]) return;
+  if (c.overrideTtsVoices?.[engine]?.name === lent[engine].name) delete c.overrideTtsVoices[engine];
+  delete lent[engine];
+  if (engine !== 'qwen' || !c.borrowedVoice?.voiceUuid) return;
+  if (c.voiceUuid === c.borrowedVoice.voiceUuid) delete c.voiceUuid;
+  delete c.borrowedVoice.voiceUuid;
+}
+
+/* #6304 — a new link replaces what the old one lent: the slots and the uuid go, so that what the
+   new link writes is the row's own and the next save keeps it. Runs on an Immer draft. */
+function dropLentVoice(c: Character): void {
+  for (const engine of Object.keys(c.borrowedVoice?.overrideTtsVoices ?? {}) as TtsEngine[]) {
+    dropBorrowedSlot(c, engine);
+  }
+}
+
+/* #6259 — a kept row keeps the mark on what it borrows, and the lent uuid its slot plays from. */
+const keptBorrowed = (existing: Character, inc: Character): Partial<Character> =>
+  existing.borrowedVoice
+    ? {
+        borrowedVoice: existing.borrowedVoice,
+        voiceUuid: inc.voiceUuid ?? existing.borrowedVoice.voiceUuid,
+      }
+    : {};
+
 /* #4067 — the client half of the server's `withForkedUuid` (qwen-voice.ts): the
    row takes the new uuid, loses its qwen `variants`, and its qwen slot name
    follows to `qwen-<uuid>` unless a `libraryUuid` keys it. Runs on an Immer draft. */
 function forkRow(c: Character, voiceUuid: string): void {
+  dropBorrowedSlot(c, 'qwen');
   c.voiceUuid = voiceUuid;
   const qwen = c.overrideTtsVoices?.qwen;
   if (!qwen) return;
@@ -265,6 +334,24 @@ export const castSlice = createSlice({
       if (!c) return;
       c.declinedVoiceFrom = a.payload.declinedVoiceFrom;
       c.declinedVoiceUuids = a.payload.declinedVoiceUuids;
+      giveOwnVoice(c); // #6283
+    },
+    /* #6243 — mirror the row the copy-voice route returned. The server has
+       already written it, so there is no persist rule: only the voice keys move,
+       and a key the row lacks is dropped. */
+    mirrorCopiedVoice: (s, a: PayloadAction<{ characterId: string; row: Character }>) => {
+      const c = s.characters.find((x) => x.id === a.payload.characterId);
+      if (!c) return;
+      for (const key of COPIED_VOICE_KEYS) {
+        if (a.payload.row[key] === undefined) delete c[key];
+        else Object.assign(c, { [key]: a.payload.row[key] });
+      }
+    },
+    /* #6283 — mirror of a route that gave this one row a voice, or took it off, and so took it
+       off a shared voice. Local-only, no persist rule: the cast save takes the marks from disk. */
+    markOwnVoice: (s, a: PayloadAction<{ characterId: string }>) => {
+      const c = s.characters.find((x) => x.id === a.payload.characterId);
+      if (c) giveOwnVoice(c);
     },
     /* Pin a character's voice so subsequent regenerates preserve it. The
        Profile Drawer's Lock button dispatches this; the change-log slice
@@ -315,6 +402,7 @@ export const castSlice = createSlice({
       const { characterId, voiceId } = a.payload;
       const c = s.characters.find((x) => x.id === characterId);
       if (!c) return;
+      dropBorrowedSlot(c, 'qwen');
       const otv = (c.overrideTtsVoices ??= {});
       const qwen = (otv.qwen ??= { name: '' });
       qwen.name = voiceId;
@@ -345,6 +433,7 @@ export const castSlice = createSlice({
       const { characterId, engine, name, libraryUuid, provenance } = a.payload;
       const c = s.characters.find((x) => x.id === characterId);
       if (!c) return;
+      dropBorrowedSlot(c, engine);
       const otv = (c.overrideTtsVoices ??= {});
       const slot = (otv[engine] ??= { name: '' });
       slot.name = name;
@@ -504,6 +593,8 @@ export const castSlice = createSlice({
             overrideTtsVoices: existing.overrideTtsVoices ?? inc.overrideTtsVoices,
             ttsEngine: existing.ttsEngine ?? inc.ttsEngine,
             voiceStyle: existing.voiceStyle ?? inc.voiceStyle,
+            ...keptBorrowed(existing, inc),
+            ...keptMark(existing),
             notLinkedTo: existing.notLinkedTo ?? inc.notLinkedTo,
             aliases: unionAliases(existing.aliases, inc.aliases),
           };
@@ -587,6 +678,8 @@ export const castSlice = createSlice({
           overrideTtsVoices: existing.overrideTtsVoices ?? inc.overrideTtsVoices,
           ttsEngine: existing.ttsEngine ?? inc.ttsEngine,
           voiceStyle: existing.voiceStyle ?? inc.voiceStyle,
+          ...keptBorrowed(existing, inc),
+          ...keptMark(existing),
           notLinkedTo: unionNotLinked(existing.notLinkedTo, inc.notLinkedTo),
           aliases: unionAliases(existing.aliases, inc.aliases),
         };
@@ -620,14 +713,16 @@ export const castSlice = createSlice({
         sourceCharacterId: string;
         aliasName: string;
         newCharacter: Character;
+        leftShare?: string[];
       }>,
     ) => {
-      const { sourceCharacterId, aliasName, newCharacter } = a.payload;
+      const { sourceCharacterId, aliasName, newCharacter, leftShare } = a.payload;
       const key = aliasName.trim().toLowerCase();
       const source = s.characters.find((c) => c.id === sourceCharacterId);
       if (source) {
         source.aliases = (source.aliases ?? []).filter((n) => n.trim().toLowerCase() !== key);
       }
+      leaveShare(s.characters, leftShare); // #6283
       /* Append the new standalone character. Idempotent on id (double-
          dispatch under network retry leaves the existing entry in place,
          mirroring addCharacter). Default voiceState to 'generated' so the
@@ -663,19 +758,27 @@ export const castSlice = createSlice({
        modal, exactly as in the unlink flow. */
     applyRepointAlias: (
       s,
-      a: PayloadAction<{ sourceCharacterId: string; aliasName: string; targetCharacterId: string }>,
+      a: PayloadAction<{
+        sourceCharacterId: string;
+        aliasName: string;
+        targetCharacterId: string;
+        leftShare?: string[];
+      }>,
     ) => {
-      const { sourceCharacterId, aliasName, targetCharacterId } = a.payload;
+      const { sourceCharacterId, aliasName, targetCharacterId, leftShare } = a.payload;
       const key = aliasName.trim().toLowerCase();
       if (!key) return;
       if (sourceCharacterId === targetCharacterId) return;
       const source = s.characters.find((c) => c.id === sourceCharacterId);
       const target = s.characters.find((c) => c.id === targetCharacterId);
       if (!source || !target) return;
+      leaveShare(s.characters, leftShare); // #6283
       source.aliases = (source.aliases ?? []).filter((n) => n.trim().toLowerCase() !== key);
-      if (key === target.name.trim().toLowerCase()) return;
       const existing = target.aliases ?? [];
-      if (!existing.some((n) => n.trim().toLowerCase() === key)) {
+      if (
+        key !== target.name.trim().toLowerCase() &&
+        !existing.some((n) => n.trim().toLowerCase() === key)
+      ) {
         target.aliases = [...existing, aliasName.trim()];
       }
     },
@@ -737,12 +840,15 @@ export const castSlice = createSlice({
           gender?: Character['gender'];
           ageRange?: Character['ageRange'];
         };
-        /* F7 — the server moved the row back onto the voice of the book it had
-           declined: mirror its uuid (null: none) and qwen slot (null: none), so the
-           autosave this action triggers writes them, not the voice it left. */
+        /* F7, #6304 — the server moved the row onto the target's voice (a relink, or a
+           link of a row with no slot): mirror its uuid (null: none) and qwen slot (null:
+           none), so the autosave this action triggers writes them, not the voice it left. */
         voice?: {
           voiceUuid: string | null;
           qwen: NonNullable<Character['overrideTtsVoices']>['qwen'] | null;
+          /* #6304 — the other engines' slots the link copied onto the row; the row's own
+             pick wins. Without them the autosave would drop the server's copies. */
+          otherSlots?: Character['overrideTtsVoices'];
           /* Review pass 1 — same-book rows on its voice that moved with it. */
           movedCharacterIds?: string[];
         };
@@ -757,6 +863,8 @@ export const castSlice = createSlice({
         c.matchFactors = undefined;
         c.voiceId = voiceId ?? c.voiceId;
         c.voiceState = 'reused';
+        delete c.ownVoiceId; // #6283 — the link puts the row back on the linked voice
+        dropLentVoice(c);
       }
       if (voice) {
         const moved = new Set(voice.movedCharacterIds ?? []);
@@ -764,9 +872,11 @@ export const castSlice = createSlice({
           if (row !== c && !moved.has(row.id)) continue;
           if (voice.voiceUuid) row.voiceUuid = voice.voiceUuid;
           else delete row.voiceUuid;
-          const { qwen: _left, ...otherSlots } = row.overrideTtsVoices ?? {};
+          const { qwen: _left, ...ownSlots } = row.overrideTtsVoices ?? {};
           void _left;
-          row.overrideTtsVoices = voice.qwen ? { ...otherSlots, qwen: voice.qwen } : otherSlots;
+          /* The link copied onto the linked row only, not the moved ones. */
+          const slots = row === c ? { ...voice.otherSlots, ...ownSlots } : ownSlots;
+          row.overrideTtsVoices = voice.qwen ? { ...slots, qwen: voice.qwen } : slots;
         }
       }
       if (profile) {

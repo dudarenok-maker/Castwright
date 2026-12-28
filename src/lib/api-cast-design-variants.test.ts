@@ -92,6 +92,16 @@ describe('readCastDesignStream', () => {
     expect(got).toEqual([{ characterId: 'a', emotion: 'angry', voiceId: 'qwen-a__angry' }]);
   });
 
+  it('forwards castVoices on variant_designed (#6259)', async () => {
+    const got: unknown[] = [];
+    const event = { characterId: 'a', emotion: 'angry', voiceId: 'qwen-a__angry', castVoices: [{ id: 'a' }] };
+    const { readCastDesignStream } = await import('./api');
+    await readCastDesignStream(sseResponse([JSON.stringify({ type: 'variant_designed', ...event })]), {
+      onVariantDesigned: (e) => got.push(e),
+    });
+    expect(got).toEqual([event]);
+  });
+
   /* #4067 — a single design's `designed` / `preview_ready` carry the voiceUuid and
      whether the server separated the row; the parser must forward both. */
   it('forwards voiceUuid and separated on designed and preview_ready', async () => {

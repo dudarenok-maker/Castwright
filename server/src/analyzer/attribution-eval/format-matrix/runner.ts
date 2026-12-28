@@ -338,6 +338,22 @@ function appendJsonl(path: string, value: unknown): void {
   appendFileSync(path, `${lead}${JSON.stringify(value)}\n`, 'utf8');
 }
 
+/** The builds of the server code `lines` were made on. */
+export function buildsOf(lines: Iterable<ResultLine>): string[] {
+  const builds = new Set<string>();
+  for (const line of lines) if (line.header?.build) builds.add(line.header.build);
+  return [...builds].sort();
+}
+
+/** `buildsOf`, refusing more than one: results of two builds are never scored together. */
+export function oneBuildOf(lines: Iterable<ResultLine>): string[] {
+  const builds = buildsOf(lines);
+  if (builds.length > 1) {
+    throw new SetupError(`results of ${builds.length} builds are mixed: ${builds.join(', ')}`);
+  }
+  return builds;
+}
+
 const keyOf = (passageId: string, arm: Arm, pass: number) => `${passageId} ${arm} ${pass}`;
 
 function tally(lines: ResultLine[]): Map<string, { ok: boolean; failed: number }> {

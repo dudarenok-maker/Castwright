@@ -12,6 +12,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { accountSlice, type AccountState } from '../store/account-slice';
 import { librarySlice, type LibraryState } from '../store/library-slice';
+import { bookMetaSlice } from '../store/book-meta-slice';
 import { uiSlice } from '../store/ui-slice';
 import { settingsSlice } from '../store/settings-slice';
 import { upgradeSlice } from '../store/upgrade-slice';
@@ -109,6 +110,7 @@ function renderView(initial: Partial<UserSettings> = {}) {
       account: accountSlice.reducer,
       ui: uiSlice.reducer,
       library: librarySlice.reducer,
+      bookMeta: bookMetaSlice.reducer,
       settings: settingsSlice.reducer,
       upgrade: upgradeSlice.reducer,
     },
@@ -245,6 +247,8 @@ describe('AccountView — Backups card (srv-2)', () => {
     await waitFor(() => {
       expect(store.getState().library.books[0].title).toBe('Solway Bay (restored)');
     });
+    /* #6424 — the restore re-reads the library, so it goes first for titles. */
+    expect(store.getState().bookMeta.libraryAhead?.sb).toBe(true);
 
     confirmSpy.mockRestore();
   });

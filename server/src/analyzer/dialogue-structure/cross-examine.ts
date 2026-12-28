@@ -1,6 +1,12 @@
 import type { SentenceOutput } from '../../handoff/schemas.js';
 import type { AlignedSentence, AlignmentResult } from './aligner.js';
-import type { DecisionBucket, EngineReport, SpanEvidence } from './types.js';
+import type { DecisionBucket, EngineReport, LanguageConventions, SpanEvidence } from './types.js';
+import {
+  isPunctuatedCloser,
+  opensStraightSingle,
+  usesStraightSingleQuotes,
+} from './straight-single.js';
+import { NARRATOR_CHARACTER_IDS } from '../narrator-identity.js';
 
 /* Task 7 (spec §5.3). The cross-examiner: replays the model's per-sentence
    attribution against the structural evidence Tasks 4-6 derived (tag-name /
@@ -8,14 +14,14 @@ import type { DecisionBucket, EngineReport, SpanEvidence } from './types.js';
    and replaces the model's self-reported confidence with a DERIVED one on
    EVERY sentence. Pure: no I/O, no model calls.
 
-   Two hard invariants (spec §5.3): a STRONG `tag-name` attribution is never
-   overridden by anything (model, pronoun, alternation, escalation) — a WEAK
-   one (Wave 3 A2, beat-only quote gap) is contestable: model disagreement
-   keeps the model id and flags instead of force-correcting; and a
-   continuation sentence inside a speech span (no leading dash/quote of its
-   own) is classified as speech, not narration, because it inherits the
-   SPAN's evidence rather than being re-classified from its own bare text
-   (the old `isSpokenLine` trap this replaces).
+   Two hard invariants (spec §5.3): a speaker the model picked from the cast is
+   never replaced by a speech tag (#6492) — on disagreement it is kept and
+   flagged; the tag fills the speaker only when the model named the narrator, an
+   unknown bucket or nobody in the cast. And a continuation sentence inside a
+   speech span (no leading dash/quote of its own) is classified as speech, not
+   narration, because it inherits the SPAN's evidence rather than being
+   re-classified from its own bare text (the old `isSpokenLine` trap this
+   replaces).
 
    All confidence values are derived; the ordering below (not the exact
    numbers) is the contract — tunable in this one block. */
@@ -26,6 +32,7 @@ export const CONFIDENCE = {
   PRONOUN_CONFIRM: 0.85,
   PRONOUN_CORRECT: 0.8,
   PRONOUN_KEEP_FLAG: 0.6,
+  TAG_KEEP_FLAG: 0.6,
   TAG_WEAK_KEEP_FLAG: 0.6,
   ALT_CONFIRM: 0.8,
   ALT_CORRECT_FLAG: 0.7,
@@ -62,6 +69,15 @@ export interface CrossExamineOpts {
       entirely. MUST NOT carry the `g` flag: `.test()` on a global regex is
       stateful via `lastIndex` and would alternate true/false across calls. */
   dialogueOpen?: RegExp | null;
+  /** #6303 — set when lines still break inside this chapter's paragraphs. */
+  wrapped?: WrappedLines;
+}
+
+/** #6303 — what `provesNarrator` needs in a chapter whose lines break inside
+    paragraphs: the text the spans were cut from, and its quotation marks. */
+export interface WrappedLines {
+  body: string;
+  conventions: LanguageConventions;
 }
 
 type Bucket = 'confirmed' | 'corrected' | 'flagged' | 'unresolved' | 'lumped';
@@ -79,7 +95,7 @@ function modelConfidence(s: SentenceOutput): number {
 }
 
 function isNarratorOrUnknown(id: string, opts: CrossExamineOpts): boolean {
-  return id === NARRATOR_ID || opts.unknownBucketIds.has(id);
+  return NARRATOR_CHARACTER_IDS.includes(id) || opts.unknownBucketIds.has(id);
 }
 
 /** The chapter-wide flag-only fallback (§5.2): below the alignment floor,
@@ -117,10 +133,10 @@ function decideUnanchoredSpeech(modelId: string, opts: CrossExamineOpts): Decisi
 }
 
 /** A speech span WITH speaker evidence — the `tag-name` / `tag-pronoun` /
-    `alternation` rows. A STRONG `tag-name` is never overridden: model
-    agreement confirms, disagreement always auto-corrects (no flag — this is
-    the strongest evidence there is). A WEAK `tag-name` (Wave 3 A2) is
-    contestable on disagreement — see the `strength === 'weak'` branch below. */
+    `alternation` rows. On disagreement a `tag-name` only fills a missing
+    speaker (#6492): a cast member the model named is kept and flagged, because
+    a tag can be read as naming somebody else ("said Tom's sister Mara"). A WEAK
+    `tag-name` (Wave 3 A2) does not even fill. */
 function decideAnchoredSpeech(modelId: string, span: SpanEvidence, opts: CrossExamineOpts): Decision {
   const { characterId: x, source } = span.speaker!;
 
@@ -137,6 +153,15 @@ function decideAnchoredSpeech(modelId: string, span: SpanEvidence, opts: CrossEx
           characterId: modelId,
           confidence: CONFIDENCE.TAG_WEAK_KEEP_FLAG,
           reason: `tag-weak-keep-flag:${modelId}-vs-${x}`,
+          bucket: 'flagged',
+          flagged: true,
+        };
+      }
+      if (opts.rosterIds.has(modelId) && !isNarratorOrUnknown(modelId, opts)) {
+        return {
+          characterId: modelId,
+          confidence: CONFIDENCE.TAG_KEEP_FLAG,
+          reason: `tag-keep-flag:${modelId}-vs-${x}`,
           bucket: 'flagged',
           flagged: true,
         };
@@ -251,6 +276,81 @@ function decideConventionDialogue(modelId: string): Decision {
   };
 }
 
+/* #6321 — one look per chapter: the object is shared by all its sentences. */
+const straightSingleChapters = new WeakMap<WrappedLines, boolean>();
+function printsStraightSingle(wrapped: WrappedLines): boolean {
+  let known = straightSingleChapters.get(wrapped);
+  if (known === undefined) {
+    known = wrapped.conventions.language === 'en' && usesStraightSingleQuotes(wrapped.body);
+    straightSingleChapters.set(wrapped, known);
+  }
+  return known;
+}
+
+/* A straight `'` that opens a quotation or closes one behind punctuation. */
+function holdsStraightSingleMark(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    if (opensStraightSingle(text, i) || isPunctuatedCloser(text, i)) return true;
+  }
+  return false;
+}
+
+/* An apostrophe is no quotation mark: `’` counts only where no letter follows. */
+function holdsQuoteMark(text: string, conv: LanguageConventions): boolean {
+  const marks = [...conv.quotePairs, ...conv.secondaryQuotePairs].flat();
+  return marks.some((mark) => {
+    for (let at = text.indexOf(mark); at >= 0; at = text.indexOf(mark, at + 1)) {
+      if (mark !== '’' || !/\p{L}/u.test(text[at + 1] ?? '')) return true;
+    }
+    return false;
+  });
+}
+
+/** Whether a sentence without a speech span is the narrator's by the structure.
+
+    #6303 — in a chapter with wrapped lines it is not by default: a quotation that runs
+    over a line end never closes on its line, so its text reads as narration, or joins
+    the tag beside it (`was quite dark,” said Marlow.`). There only a tag that holds no
+    stray quotation mark still proves it, because it stands beside a closed quotation.
+
+    #6321 — nor on a line whose straight single quotation was not read. */
+export function provesNarrator(as: AlignedSentence, wrapped: WrappedLines | undefined): boolean {
+  if (as.spans.some((s) => s.maybeSpeech)) return false;
+  if (!wrapped) return true;
+  const straightSingle = printsStraightSingle(wrapped);
+  return as.spans.some((s) => {
+    if (s.kind !== 'tag') return false;
+    const text = wrapped.body.slice(s.start, s.end);
+    return (
+      !holdsQuoteMark(text, wrapped.conventions) &&
+      !(straightSingle && holdsStraightSingleMark(text))
+    );
+  });
+}
+
+/** #6303, #6321 — unproven, and there is a speaker to keep. An id outside the roster is
+    demoted downstream anyway (see `isConventionRescue`). */
+function isUnproven(as: AlignedSentence, opts: CrossExamineOpts): boolean {
+  const id = as.sentence.characterId;
+  return (
+    !provesNarrator(as, opts.wrapped) &&
+    !NARRATOR_CHARACTER_IDS.includes(id) &&
+    (opts.rosterIds.has(id) || opts.unknownBucketIds.has(id))
+  );
+}
+
+/** Same standing as unanchored speech: the model named someone, nothing confirms it. */
+function decideUnproven(modelId: string, opts: CrossExamineOpts): Decision {
+  const why = opts.wrapped ? 'wrapped-unproven' : 'single-unproven';
+  return {
+    characterId: modelId,
+    confidence: CONFIDENCE.UNANCH_NAMED_FLAG,
+    reason: `${why}:${modelId}`,
+    bucket: 'unresolved',
+    flagged: true,
+  };
+}
+
 /** A sentence whose only aligned spans are `tag` (a beat/tag clause itself,
     e.g. "сказал Антон") — never `speech`. The tag/beat text is narrator
     voice, not the character's: demote (Wave A rule, kept), no block-clamp
@@ -270,7 +370,7 @@ function decideTagSpanOnly(): Decision {
     An already-narrator sentence neither breaks nor extends the run,
     matching the old code's exact behaviour. */
 function decideNarrationOnly(modelId: string, block: { active: boolean }): Decision {
-  if (modelId === NARRATOR_ID) {
+  if (NARRATOR_CHARACTER_IDS.includes(modelId)) {
     return { characterId: NARRATOR_ID, confidence: CONFIDENCE.NARRATION_CONFIRM, reason: 'narration-confirm', bucket: 'confirmed', flagged: false };
   }
   if (!block.active) {
@@ -327,6 +427,11 @@ function decideSentence(as: AlignedSentence, opts: CrossExamineOpts, block: { ac
     return decideConventionDialogue(modelId);
   }
 
+  if (isUnproven(as, opts)) {
+    block.active = false;
+    return decideUnproven(modelId, opts);
+  }
+
   if (as.spans.some((s) => s.kind === 'tag')) {
     block.active = false;
     return decideTagSpanOnly();
@@ -378,7 +483,8 @@ export function crossExamine(alignment: AlignmentResult, opts: CrossExamineOpts)
       if (
         isPureNarrationAligned(as) &&
         as.sentence.characterId !== NARRATOR_ID &&
-        !isConventionRescue(as, opts)
+        !isConventionRescue(as, opts) &&
+        !isUnproven(as, opts)
       ) {
         decision = decideNarrationOnly(as.sentence.characterId, block);
       } else {

@@ -143,7 +143,8 @@ export function resolveAll(): Record<string, KnobValueState> {
   return out;
 }
 
-/** Knob keys whose env-file line value equals the shipped default.
+/** Knob keys whose env-file line value equals the shipped default, or a former one
+    (`formerDefaults`: a line an old installer wrote).
     This determines candidacy by reading the actual .env FILE's content,
     not process.env — fixing the ambient-shadowing bug where a shell
     exports a variable with the default value, masking a deliberately-
@@ -165,7 +166,7 @@ export function envCleanupCandidateKeysFromFileContent(fileContent: string): str
 
     // Parse and validate the file value
     const r = coerceAndValidate(k, fileValue);
-    if (r.ok && r.value === k.default) {
+    if (r.ok && (r.value === k.default || k.formerDefaults?.includes(r.value!))) {
       out.push(k.key);
     }
   }

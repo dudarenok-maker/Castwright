@@ -83,7 +83,7 @@ $appPorts = Resolve-AppPorts -ServerEnvPath $serverEnvPath -ViteEnvDir $repoRoot
 $serverPort = $appPorts.Server
 $frontendPort = $appPorts.Frontend
 if ($lanRequested -and -not $certsPresent) {
-    Write-Status "[WARN] LAN HTTPS requested ($lanSource) but no mkcert certs in $certDir -- serving plain HTTP on :$serverPort (loopback only); phones and tablets cannot reach it. Run 'npm run install:cert-mobile' to enable LAN HTTPS."
+    Write-Status "[WARN] LAN HTTPS requested ($lanSource) but no mkcert certs in $certDir -- serving plain HTTP on :$serverPort; by default (no BIND_HOST or HOST set) only this computer can reach it. Run 'npm run install:cert-mobile' to enable LAN HTTPS."
 }
 # vite.config.ts points Vite's /api proxy at VITE_API_PORT ?? PORT from the root
 # env files and this shell (never server/.env's PORT or LAN_HTTPS_PORT), over

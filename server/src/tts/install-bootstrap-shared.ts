@@ -26,6 +26,8 @@ export function extractInstallErrorDetail(stderrTail: string): string {
 /** Options for the runChild helper. */
 export interface RunChildHooks {
   onStdoutLine?: (line: string) => void;
+  /** Raw stdout, for a caller that needs the whole output and not progress lines. */
+  onStdoutChunk?: (chunk: string) => void;
   failure: (code: number | null, detail: string) => string;
 }
 
@@ -38,10 +40,6 @@ export interface RunChildOpts {
   childIdleTimeoutMs?: number;
   /** Engine label for idle-timeout error message (e.g., 'install-qwen3'). */
   engineLabel: string;
-  /** Whether a retried install resumes its download. Defaults to true (the HF
-      downloads of Qwen, Kokoro and Whisper do); Coqui's XTTS fetch restarts
-      from zero, so its bootstrap sets false and the stall message drops the claim. */
-  downloadsResume?: boolean;
 }
 
 /** 30 minutes of complete silence. Far past healthy steps, far short of forever. */
@@ -125,8 +123,7 @@ export function runChild(
         forget();
         const stalled = new Error(
           `${opts.engineLabel} produced no output for ${Math.round(timeout / 60_000)} minutes ` +
-            'and was stopped as stalled. The voice engine has been released. Retry the install' +
-            (opts.downloadsResume === false ? '.' : ' (downloads resume).'),
+            'and was stopped as stalled. The voice engine has been released. Retry the install.',
         );
         /* Kill the whole tree (the installer's pip grandchild too, #4961 S3) and
            report only once it is gone: a caller that starts the sidecar next must
@@ -156,6 +153,7 @@ export function runChild(
     armIdle();
     proc.stdout?.on('data', (b: Buffer) => {
       armIdle();
+      hooks.onStdoutChunk?.(b.toString('utf8'));
       if (!hooks.onStdoutLine) return;
       for (const line of b.toString('utf8').split('\n')) hooks.onStdoutLine(line);
     });

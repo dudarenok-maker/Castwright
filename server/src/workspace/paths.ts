@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { unicodeKebab } from '../util/safe-id.js';
 import { safeSegment, assertContained, sanitizeIdSegment } from '../util/safe-path.js';
 import { stripEdges } from '../util/text-match.js';
+import { isContainer } from '../container.js';
 import { USER_SETTINGS_PATH, LEGACY_USER_SETTINGS_PATH } from './user-settings-path.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -31,6 +32,8 @@ const SERVER_ROOT = resolve(__dirname, '..', '..');
         no USER_SETTINGS_FILE override is active (see readBootOverride)
      2. WORKSPACE_DIR env var
      3. built-in `../castwright-workspace` default
+   In a container (isContainer, #433) step 1 is skipped: the library folder
+   comes from WORKSPACE_DIR only, and the source is reported as 'container'.
    This is read once at module load — `WORKSPACE_ROOT` is a const export
    the rest of the server caches via destructuring, so mutating it mid-process
    would corrupt path resolution. The UI flags edits as "restart required".
@@ -43,11 +46,13 @@ const RESOLVED_DIR =
   OVERRIDE_DIR ?? (ENV_DIR && ENV_DIR.length > 0 ? ENV_DIR : '../castwright-workspace');
 export const WORKSPACE_ROOT = resolve(SERVER_ROOT, RESOLVED_DIR);
 export const BOOKS_ROOT = join(WORKSPACE_ROOT, 'books');
-export const WORKSPACE_SOURCE: 'env' | 'default' | 'override' = OVERRIDE_DIR
-  ? 'override'
-  : ENV_DIR && ENV_DIR.length > 0
-    ? 'env'
-    : 'default';
+export const WORKSPACE_SOURCE: 'env' | 'default' | 'override' | 'container' = isContainer()
+  ? 'container'
+  : OVERRIDE_DIR
+    ? 'override'
+    : ENV_DIR && ENV_DIR.length > 0
+      ? 'env'
+      : 'default';
 
 /** True when `repoRoot` is a git linked worktree: there `.git` is a FILE
     pointing at the main repo, where a plain clone has a directory. */
@@ -139,6 +144,7 @@ export function readBootOverride(
   legacyPath: string = LEGACY_USER_SETTINGS_PATH,
   env: NodeJS.ProcessEnv = process.env,
 ): string | null {
+  if (isContainer(env)) return null;
   const fromShared = readWorkspaceOverrideFrom(sharedPath);
   if (fromShared) return fromShared;
   if (env.USER_SETTINGS_FILE?.trim()) return null;

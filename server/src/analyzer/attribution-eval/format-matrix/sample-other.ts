@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { conventionsFor } from '../../dialogue-structure/lang/index.js';
 import { buildNameIndex } from '../../dialogue-structure/name-matcher.js';
 import { parseChapterStructure } from '../../dialogue-structure/parser.js';
-import { hasWrappedLines } from '../../stage2-output-shape.js';
+import { hasWrappedLines } from '../../wrapped-lines.js';
 import { sha256, type Passage } from './runner.js';
 import { dialogueTag, pickPassages, type BookPool, type Candidate } from './pick.js';
 import { tokensOf, truthOf } from './score.js';

@@ -130,11 +130,12 @@ export const HELP_TOPICS: HelpTopic[] = [
     category: 'voices',
     title: 'Can I design voices without a Gemini API key?',
     body:
-      "Yes — voice design's description-writing step has its own engine, Persona generation engine " +
-      'in Advanced settings. Set it to Local and Castwright drafts each character\'s voice from a model ' +
-      'running entirely on your machine, so a fully offline setup, or one with no cloud key, can still ' +
-      'design a full cast from scratch. Gemini is its default for the richest descriptions; Local is ' +
-      'the road for a no-key or offline setup.',
+      'Yes. Before a voice is designed, a model writes a short description of how the character ' +
+      'sounds, and the Persona generation engine setting in Advanced settings picks that model. On ' +
+      'Automatic, the default, Gemini writes it when a Gemini key is saved; otherwise your default ' +
+      'analysis model does, on Ollama or on an OpenAI-compatible endpoint. If analysis is set to ' +
+      'Gemini and there is no key, no model can write it, and Castwright says so before the design ' +
+      'starts. The cast page and the profile drawer show which model writes the descriptions.',
   },
   {
     id: 'clone-your-own-voice',
@@ -248,7 +249,10 @@ export const HELP_TOPICS: HelpTopic[] = [
       '(or `castwright.dev.local` while developing) instead of a raw IP that changes every time ' +
       'your router hands out a new one. Each device must trust the local certificate once — run ' +
       '`npm run install:cert-mobile` and follow the per-OS steps it prints. Both devices must be ' +
-      'on the same network.',
+      'on the same network. If you run Castwright in Docker, skip those `npm run` commands: start ' +
+      'it with `docker-compose.lan.yml` as well (Linux only, see "Docker (Linux)" in INSTALL.md), ' +
+      'then install the certificate on the phone from `https://<server>:8443/cert/root.crt`, where ' +
+      '`<server>` is the network address of the computer running Castwright.',
   },
   {
     id: 'lan-token-pairing',
@@ -359,13 +363,18 @@ export const HELP_TOPICS: HelpTopic[] = [
       'Your books, voices, library and rendered audio stay on your machine — nothing is uploaded to ' +
       'a Castwright server, and there is no account. Working out who speaks each line reads your ' +
       'chapter text on a local model by default too. Text leaves your machine only on these paths: ' +
+      'a cover search (at import of a book with no cover of its own, or from Find cover image) sends ' +
+      'the title and author to public book catalogues; ' +
       'analysis on the Gemini API sends it the chapter text; an OpenAI-compatible endpoint on another ' +
       'machine or a hosted service such as OpenRouter receives the text of every chapter it analyses; ' +
       "when your chosen analyzer can't be reached, the analyzer fallback target (Gemini by default, if " +
       'you have set a key) receives the chapters it takes over, only when it takes over; attribution ' +
       'escalation set to cloud sends Gemini the dialogue lines the first pass could not place; persona ' +
-      'generation, whose engine defaults to Gemini, sends it the dialogue quotes a voice is designed ' +
-      'from; and a Gemini voice, when you pick one, sends Google the text of each sentence it speaks. ' +
+      "generation, the short description behind each designed voice, sends the character's name, " +
+      'profile and up to six of their lines to the model that writes it. With a Gemini key saved, ' +
+      'that model is Gemini by default, even if your books are analysed by a local model. With no ' +
+      'key, your default analysis model writes it, so an endpoint on another machine receives them. ' +
+      'And a Gemini voice, when you pick one, sends Google the text of each sentence it speaks. ' +
       'That fallback is on by default, and setting Advanced Settings → Analyzer fallback to off turns ' +
       'it off for good — and whenever Castwright does fall back it tells you, rather than switching ' +
       'behind your back.',
@@ -382,8 +391,8 @@ export const HELP_TOPICS: HelpTopic[] = [
       'persona generation on Gemini, and Gemini voices. Keep analysis on a local model or a server on ' +
       'your own network, set Advanced Settings → Analyzer fallback to off or local, leave attribution ' +
       'escalation off or local, use local voices, and the whole pipeline works with no internet at ' +
-      'all. Voice design has its own Persona generation engine in Advanced settings, which defaults to ' +
-      'Gemini; set it to Local and a no-key, fully-offline setup can still design a full cast from ' +
-      'scratch.',
+      'all. Voice design needs no Gemini key: on Automatic, the Persona generation engine uses your ' +
+      'default analysis model when no key is saved. With a key saved it uses Gemini, so set it to ' +
+      'Local to design voices offline.',
   },
 ];

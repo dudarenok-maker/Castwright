@@ -86,6 +86,10 @@ export interface BookMetaState {
       made before it was issued. Optional so hand-built test stores need not
       carry it. */
   needsFullRead?: Record<string, number>;
+  /** #6424 — books whose library entry was re-read after a write this slice has
+      not read back, so its title is newer than the copy here. Set by a mark
+      with `libraryReread`; only a full read into this slice clears it. */
+  libraryAhead?: Record<string, true>;
 }
 
 const initialState: BookMetaState = {
@@ -160,6 +164,7 @@ export const bookMetaSlice = createSlice({
         : [];
       for (const f of inFlight) (s.saved[bookId] as Record<string, unknown>)[f] = kept[f];
       s.prosodyEnabled[bookId] = state.prosodyEnabled;
+      delete s.libraryAhead?.[bookId];
       if (!keepDraft) s.draft = null;
       /* #2230 — a fresh authoritative state from disk supersedes any pending
          commit snapshot (the server is now the truth, rollback is moot).
@@ -301,8 +306,13 @@ export const bookMetaSlice = createSlice({
        #3784 P1 — `refused` names book-meta fields the server refused as
        stale: they stop being the user's pending edit, so a rollback does not
        restore them and a later commit does not send them again (the
-       persistence middleware sends only the pending edit's fields). */
-    markNeedsFullRead: (s, a: PayloadAction<{ bookId: string; refused?: string[] }>) => {
+       persistence middleware sends only the pending edit's fields).
+       #6424 — `libraryReread`: the writer re-reads the library after marking. */
+    markNeedsFullRead: (
+      s,
+      a: PayloadAction<{ bookId: string; refused?: string[]; libraryReread?: boolean }>,
+    ) => {
+      if (a.payload.libraryReread) (s.libraryAhead ??= {})[a.payload.bookId] = true;
       const marks = (s.needsFullRead ??= {});
       marks[a.payload.bookId] = (marks[a.payload.bookId] ?? 0) + 1;
       const pending = s.lastCommitted?.[a.payload.bookId];

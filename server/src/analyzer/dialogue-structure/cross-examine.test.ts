@@ -251,7 +251,7 @@ describe('crossExamine — priorCharacterId (#1984 D18)', () => {
 });
 
 describe('crossExamine — hard invariants', () => {
-  it('INVARIANT: tag-name evidence is never overridden — model disagreement auto-corrects (real parser pipeline)', () => {
+  it('a strong tag fills the speaker when the model said narrator (real parser pipeline)', () => {
     const ru = conventionsFor('ru')!;
     const idx = buildNameIndex([{ id: 'anton', name: 'Антон' }], ru);
     const body = '— Привет, — сказал Антон.';
@@ -377,12 +377,12 @@ describe('A2 — weak tag-name is contestable', () => {
     expect(res.flags).toEqual([]); // confirmed, not flagged
   });
 
-  it('a STRONG tag disagreement still force-corrects (unchanged invariant)', () => {
+  it('a STRONG tag the model disagrees with keeps the model id and flags (#6492)', () => {
     const strong = { ...weakSpeechSpan, speaker: { characterId: 'anton', source: 'tag-name' as const } };
     const aligned = alignedWith('olga', [strong]);
     const res = crossExamine({ alignedPct: 100, aligned: [aligned] } as any, opts);
-    expect(res.sentences[0].characterId).toBe('anton'); // strong tag wins
-    expect(res.flags).toEqual([]);
+    expect(res.sentences[0].characterId).toBe('olga');
+    expect(res.flags).toEqual([{ index: 0, reason: 'tag-keep-flag:olga-vs-anton' }]);
   });
 });
 
@@ -506,7 +506,8 @@ describe('#2253 — dialogue-convention invariant (decideSentence)', () => {
   it('a speech span still wins — the invariant never overrides real evidence', () => {
     const s = mkText('olga', '— Не стоит');
     const res = run([aligned(s, [speechSpan({ characterId: 'anton', source: 'tag-name' })])], 100, DASH_OPTS);
-    expect(res.sentences[0].characterId).toBe('anton'); // strong tag-name still force-corrects
+    expect(res.sentences[0].characterId).toBe('olga');
+    expect(res.flags).toEqual([{ index: 0, reason: 'tag-keep-flag:olga-vs-anton' }]); // not the dash rescue
   });
 
   it('a rescued line has no speech span, so escalation drops it at grouping', () => {
@@ -612,5 +613,128 @@ describe('#2253 — flagged splits into flagged (conflict) and unresolved (no ve
       { index: 0, reason: 'unanchored-narrator' },
       { index: 1, reason: 'unaligned' },
     ]);
+  });
+});
+
+/* #6491 — the seam: parser anchoring through the aligner into the verdict. */
+describe('crossExamine — a Chinese paragraph with colon tags (#6491)', () => {
+  it('gives each introduced speech to its tag where the model said narrator', () => {
+    const zh = conventionsFor('zh')!;
+    const zhIdx = buildNameIndex(
+      [{ id: 'wang', name: '王明' }, { id: 'li', name: '李华' }],
+      zh,
+    );
+    const body = '王明说道：“你来了。”李华答道：“我来了。”';
+    const sentences = [
+      { id: 1, chapterId: 1, characterId: 'narrator', text: '你来了。' },
+      { id: 2, chapterId: 1, characterId: 'narrator', text: '我来了。' },
+    ] as SentenceOutput[];
+    const alignment = alignSentences(sentences, parseChapterStructure(body, zhIdx), body);
+    const result = crossExamine(alignment, {
+      rosterIds: new Set(['wang', 'li', 'narrator']),
+      unknownBucketIds: new Set(),
+      alignmentFloorPct: 80,
+    });
+    expect(result.sentences.map((s) => s.characterId)).toEqual(['wang', 'li']);
+  });
+});
+
+/* #6492 — a speech tag fills a missing speaker; it no longer replaces a cast member. */
+describe('crossExamine — a tag against the model (#6492)', () => {
+  const cast: CrossExamineOpts = {
+    ...BASE_OPTS,
+    rosterIds: new Set(['anton', 'olga', 'narrator', MALE_BUCKET_ID, FEMALE_BUCKET_ID]),
+  };
+  const tagged = (model: string, strength?: 'weak') =>
+    run(
+      [
+        aligned(mkSentence(model), [
+          {
+            kind: 'speech',
+            start: 0,
+            end: 1,
+            speaker: { characterId: 'anton', source: 'tag-name', ...(strength ? { strength } : {}) },
+          },
+        ]),
+      ],
+      100,
+      cast,
+    );
+
+  it('strong tag, model names another cast member -> kept, marked for review', () => {
+    const res = tagged('olga');
+    expect(res.sentences[0].characterId).toBe('olga');
+    expect(res.sentences[0].confidence).toBe(CONFIDENCE.TAG_KEEP_FLAG);
+    expect(res.sentences[0].confidence).toBeLessThan(0.75);
+    expect(res.sentences[0].priorCharacterId).toBeUndefined();
+    expect(res.flags).toEqual([{ index: 0, reason: 'tag-keep-flag:olga-vs-anton' }]);
+    expect(res.reasons[0].bucket).toBe('flagged');
+    expect(res.report).toMatchObject({ flagged: 1, corrected: 0 });
+  });
+
+  it('strong tag, model says char-narrator (the other narrator id) -> the tag fills the speaker', () => {
+    const res = run(
+      [aligned(mkSentence('char-narrator'), [speechSpan({ characterId: 'anton', source: 'tag-name' })])],
+      100,
+      { ...cast, rosterIds: new Set([...cast.rosterIds, 'char-narrator']) },
+    );
+    expect(res.sentences[0].characterId).toBe('anton');
+    expect(res.reasons[0].reason).toBe('tag-correct:anton');
+  });
+
+  it.each(['narrator', MALE_BUCKET_ID, FEMALE_BUCKET_ID, 'stranger'])(
+    'strong tag, model says %s -> the tag fills the speaker',
+    (model) => {
+      const res = tagged(model);
+      expect(res.sentences[0].characterId).toBe('anton');
+      expect(res.sentences[0].confidence).toBe(CONFIDENCE.TAG_CORRECT);
+      expect(res.sentences[0].priorCharacterId).toBe(model);
+      expect(res.reasons[0]).toMatchObject({ reason: 'tag-correct:anton', bucket: 'corrected' });
+      expect(res.flags).toEqual([]);
+    },
+  );
+
+  it.each(['olga', 'narrator', MALE_BUCKET_ID, 'stranger'])(
+    'weak tag, model says %s -> kept, marked for review (unchanged)',
+    (model) => {
+      const res = tagged(model, 'weak');
+      expect(res.sentences[0].characterId).toBe(model);
+      expect(res.reasons[0].reason).toBe(`tag-weak-keep-flag:${model}-vs-anton`);
+    },
+  );
+
+  it.each([undefined, 'weak' as const])('agreement confirms (strength %s)', (strength) => {
+    const res = tagged('anton', strength);
+    expect(res.sentences[0].confidence).toBe(CONFIDENCE.TAG_CONFIRM);
+    expect(res.flags).toEqual([]);
+  });
+});
+
+/* #6492 — `char-narrator` is the narrator too, on every route that asks. */
+describe('crossExamine — a sentence already with char-narrator (#6492)', () => {
+  const opts: CrossExamineOpts = {
+    ...BASE_OPTS,
+    rosterIds: new Set([...ROSTER, 'char-narrator']),
+  };
+  const only = (spans: SpanEvidence[], alignedPct = 100) =>
+    run([aligned(mkSentence('char-narrator'), spans)], alignedPct, opts);
+
+  it('a narration line is confirmed and written as narrator', () => {
+    const res = only([narrationSpan()]);
+    expect(res.reasons[0]).toMatchObject({ reason: 'narration-confirm', bucket: 'confirmed' });
+    expect(res.sentences[0].characterId).toBe('narrator');
+    expect(res.flags).toEqual([]);
+  });
+
+  it('is not marked unproven where the structure proves nothing', () => {
+    const res = only([{ ...narrationSpan(), maybeSpeech: true }]);
+    expect(res.reasons[0].reason).toBe('narration-confirm');
+    expect(res.flags).toEqual([]);
+  });
+
+  it('below the alignment floor it is confirmed as narrator too, not demoted', () => {
+    const res = only([narrationSpan()], 10);
+    expect(res.reasons[0].reason).toBe('narration-confirm');
+    expect(res.sentences[0].characterId).toBe('narrator');
   });
 });

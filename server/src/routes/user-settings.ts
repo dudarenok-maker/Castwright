@@ -23,6 +23,7 @@ import {
   writeUserSettings,
   writeGeminiApiKey,
   getResolvedGeminiApiKey,
+  getResolvedAutoStartSidecar,
   getResolvedGenerationWorkers,
   getResolvedSidecarUrl,
   getResolvedTtsModelKey,
@@ -34,11 +35,15 @@ import {
   type DroppedEndpointEntrySummary,
   type UserSettings,
 } from '../workspace/user-settings.js';
-import { configValue } from '../config/resolver.js';
+import { configValue, resolveKnob } from '../config/resolver.js';
+import { getKnob } from '../config/registry.js';
 import { getAutomaticAnalysisModel, getResolvedOllamaUrl } from '../config/ollama-resolved.js';
 import { WORKSPACE_ROOT, WORKSPACE_SOURCE } from '../workspace/paths.js';
 import { endpointKeyStatus, type EndpointKeyStatus } from '../workspace/analyzer-endpoints.js';
-import { fallbackTargetSaveError } from '../analyzer/fallback-target.js';
+import { fallbackTargetSaveError, resolveAnalyzerFallbackTarget } from '../analyzer/fallback-target.js';
+import { personaSelectionLabel, resolvePersonaSelection } from '../analyzer/voice-style.js';
+import { resolveDefaultAnalysisTarget } from '../analyzer/default-analysis-target.js';
+import { endpointModelId } from '../analyzer/model-id.js';
 import {
   analyzerRequestControlsPatchSchemaFor,
   changedRequestControls,
@@ -46,6 +51,7 @@ import {
 } from '../workspace/analyzer-request-controls.js';
 import { capabilityRecordFor } from '../analyzer/capabilities.js';
 import { normalizeModelTag } from '../analyzer/ollama-tag.js';
+import { applyAutoStartChange } from '../tts/runtime-park.js';
 
 export const userSettingsRouter = Router();
 
@@ -66,7 +72,7 @@ const RETIRED_ANALYZER_FIELDS = [
 interface UserSettingsResponse extends Omit<UserSettings, 'geminiApiKey' | 'analyzerEndpointKeys'> {
   apiKeyStatus: 'set' | 'unset';
   workspaceRoot: string;
-  workspaceSource: 'env' | 'default' | 'override';
+  workspaceSource: 'env' | 'default' | 'override' | 'container';
   /* #3084 — per endpoint id; the keys themselves are never returned. */
   analyzerEndpointKeyStatus: Record<string, EndpointKeyStatus>;
   /* #3084 F5 — every unacknowledged drop from Task 3b.6's read-time safety net.
@@ -84,6 +90,8 @@ interface UserSettingsResponse extends Omit<UserSettings, 'geminiApiKey' | 'anal
   /* #5127 — what an unchosen analysis model resolves to for the saved engine.
      Read-only, never stored; absent under the OpenAI-compatible engine. */
   automaticAnalysisModel?: string;
+  /* #6222 — who writes voice descriptions. Read-only, never stored, always sent. */
+  personaWriter: PersonaWriter;
   /* Read-only, resolver-derived (#3141 step 2) — see RETIRED_ANALYZER_FIELDS. */
   ollamaUrl: string;
   analyzerPhase0Model: string | null;
@@ -96,6 +104,52 @@ interface UserSettingsResponse extends Omit<UserSettings, 'geminiApiKey' | 'anal
   /* True while the settings file can't be read (EPERM/EBUSY): writes are refused
      and the values shown may be defaults. See isUserSettingsFileUnreadable(). */
   settingsFileUnreadable: boolean;
+}
+
+interface PersonaWriter {
+  /* The setting's own grammar: 'local' | 'gemini' | 'openai:<endpointId>::<model>'; null = none. */
+  engine: string | null;
+  label: string | null;
+  problem: string | null;
+  choice: 'automatic' | 'chosen';
+  lockedByEnv: boolean;
+  /* A saved key also makes Gemini the analysis fallback, so chapter text can go to Google. */
+  sendsChapterTextOnFallback: boolean;
+}
+
+function personaWriter(endpoints: UserSettings['analyzerEndpoints']): PersonaWriter {
+  let selection = resolvePersonaSelection();
+  const { effective, source } = resolveKnob(getKnob('analyzer.personaGeneration.engine')!);
+  /* A chosen endpoint that is no longer saved cannot write. Only the report says so here: a
+     design job stops with its own single error. */
+  if (selection.engine === 'openai') {
+    const { endpointId } = selection;
+    if (!endpoints.some((e) => e.id === endpointId)) {
+      /* A value locked by the environment cannot be changed in Advanced settings. */
+      const fix =
+        source === 'env'
+          ? 'Change or remove the PERSONA_GEN_ENGINE line in server/.env, then restart Castwright.'
+          : 'Pick a model again in Advanced settings.';
+      selection = {
+        engine: null,
+        problem: `Voice descriptions are set to the endpoint "${endpointId}", which no longer exists. ${fix}`,
+      };
+    }
+  }
+  const hasKey = Boolean(getResolvedGeminiApiKey());
+  /* `gemini` from the environment with no key is the line old installers wrote, not a choice. */
+  const automatic = effective === 'auto' || (effective === 'gemini' && !hasKey && source !== 'override');
+  const primary = resolveDefaultAnalysisTarget().engine;
+  return {
+    engine:
+      selection.engine === 'openai' ? endpointModelId(selection.endpointId, selection.model) : selection.engine,
+    label: personaSelectionLabel(selection),
+    problem: selection.engine === null ? selection.problem : null,
+    choice: automatic ? 'automatic' : 'chosen',
+    lockedByEnv: source === 'env',
+    sendsChapterTextOnFallback:
+      hasKey && resolveAnalyzerFallbackTarget() === 'gemini' && (primary === 'local' || primary === 'openai'),
+  };
 }
 
 export function envDerived(settings: UserSettings, req: Request): UserSettingsResponse {
@@ -125,6 +179,7 @@ export function envDerived(settings: UserSettings, req: Request): UserSettingsRe
     resolvedTtsModelKey: getResolvedTtsModelKey(),
     resolvedSidecarUrl: getResolvedSidecarUrl(),
     ...(automatic !== null ? { automaticAnalysisModel: automatic } : {}),
+    personaWriter: personaWriter(settings.analyzerEndpoints),
     /* #3141 step 2 — resolver-derived, read-only (env > Advanced Settings
        override > registry default). Empty phase-model strings surface as
        null to match the pre-step-2 response shape. */
@@ -249,7 +304,9 @@ userSettingsRouter.put('/', async (req: Request, res: Response) => {
         if (typeof toWrite[k] === 'string') toWrite[k] = expandHomePath(toWrite[k]);
       }
     }
+    const autoStartWasOn = getResolvedAutoStartSidecar();
     const updated = await writeUserSettings(withNormalizedOllamaReasoningKeys(toWrite));
+    await applyAutoStartChange(autoStartWasOn); // #433
     res.json(envDerived(updated, req));
   } catch (err) {
     if (err instanceof z.ZodError) {

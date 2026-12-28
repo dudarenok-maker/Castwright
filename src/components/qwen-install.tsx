@@ -8,8 +8,9 @@
    Progress is STEP-based (install-qwen3.mjs streams `[install-qwen3]` step
    lines; the multi-GB HF download has no single byte total). */
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { PrimaryButton } from './primitives';
+import { useInstallJobPoll } from '../hooks/use-install-job-poll';
 import type { EngineHealthState, PackageFault } from '../lib/api';
 
 export interface QwenInstallJob {
@@ -21,41 +22,21 @@ export interface QwenInstallJob {
   updatedAt: number;
 }
 
-const POLL_INTERVAL_MS = 1_500;
-
 export function QwenInstall({
   status,
+  cpuRuntime = false,
   onInstalled,
 }: {
   status: { state: EngineHealthState; packageBroken: boolean; packageFault: PackageFault };
+  /** The installed runtime is the CPU one, where Qwen is not offered (#433). */
+  cpuRuntime?: boolean;
   onInstalled?: () => void;
 }) {
   const [job, setJob] = useState<QwenInstallJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    if (!job) return;
-    if (job.status === 'installed' || job.status === 'error') return;
-    if (pollRef.current) clearTimeout(pollRef.current);
-    pollRef.current = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/qwen/install/${job.id}`);
-        if (!res.ok) throw new Error(`poll failed: HTTP ${res.status}`);
-        const body = (await res.json()) as QwenInstallJob;
-        setJob(body);
-        if (body.status === 'installed') {
-          onInstalled?.();
-        }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
-    }, POLL_INTERVAL_MS);
-    return () => {
-      if (pollRef.current) clearTimeout(pollRef.current);
-    };
-  }, [job, onInstalled]);
+  const lost = useInstallJobPoll('/api/qwen/install', job, setJob, () => onInstalled?.());
 
   const startInstall = async () => {
     setError(null);
@@ -96,6 +77,20 @@ export function QwenInstall({
               Re-check
             </button>
           </div>
+        </div>
+      );
+    }
+
+    if (cpuRuntime) {
+      return (
+        <div
+          data-testid="qwen-install-needs-gpu"
+          className="rounded-2xl border border-ink/10 bg-white p-4"
+        >
+          <p className="text-sm font-semibold text-ink">Qwen3-TTS needs a graphics card</p>
+          <p className="mt-1 text-xs text-ink/60">
+            The voice engine runtime here runs on the CPU. Kokoro works without a graphics card.
+          </p>
         </div>
       );
     }
@@ -230,6 +225,7 @@ export function QwenInstall({
         <p className="text-xs text-ink/60">
           {job.step ?? 'Downloading the Base + VoiceDesign models (~5 GB) — this can take a few minutes.'}
         </p>
+        {lost && <p className="text-xs text-amber-800">Connection lost. Retrying…</p>}
       </div>
     );
   }

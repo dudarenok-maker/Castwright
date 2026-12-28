@@ -76,7 +76,7 @@ Run `npm run dev:mock`. Upload and analyse a book until confirm-cast loads.
 1. **Land on `#/books/:bookId/confirm`** → voice-match request fires (or in mock mode is canned). Each character row shows either (a) the suggested voice with a confidence badge, or (b) "No match — assign manually" if `candidates` is empty.
 2. **Click "see details" on a matched character** → MatchDetail modal opens. Lists each factor (id, label, score 0–1, detail string). The modal title shows the character name + the source book.
 3. **Decline a match** → suggestion disappears from the row; character row now shows "Assign a voice" CTA. Re-opening the row does NOT re-show the declined match.
-4. **Confirm cast** → URL transitions to `#/books/:bookId/manuscript?chapter=3` (per `confirmCast` reducer + `READY_DEFAULTS`).
+4. **Confirm cast** → URL transitions to `#/books/:bookId/cast`, naming no chapter (per `confirmCast` reducer + `READY_DEFAULTS`, #6488).
 5. **Character with no candidates** → row shows "no match" state from first paint; no modal can be opened (the "see details" button is hidden).
 6. **Server error** (real backend, force 500) → request throws; UI shows an inline error with a retry button; characters render with no suggestions (graceful degradation).
 

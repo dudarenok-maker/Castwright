@@ -102,6 +102,27 @@ describe('AccountView â€” rendering', () => {
     expect(screen.getByText(/source: override/i)).toBeInTheDocument();
   });
 
+  const CONTAINER_SENTENCE =
+    'This folder is set by the container. To use another one, change CASTWRIGHT_WORKSPACE and run docker compose up -d.';
+
+  it('in a container shows the path and the sentence, with no override input (#433)', () => {
+    renderView({ workspaceRoot: '/workspace', workspaceSource: 'container' });
+    expect(screen.getByText('/workspace')).toBeInTheDocument();
+    expect(screen.getByText(/source: container/i)).toBeInTheDocument();
+    expect(screen.getByText(CONTAINER_SENTENCE)).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/leave empty to use server/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Workspace directory override')).not.toBeInTheDocument();
+    expect(screen.queryByText(/leave empty to use WORKSPACE_DIR/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/needs a server restart/i)).not.toBeInTheDocument();
+  });
+
+  it('outside a container keeps the override input (#433)', () => {
+    renderView({ workspaceSource: 'env' });
+    expect(screen.getByPlaceholderText(/leave empty to use server/i)).toBeInTheDocument();
+    expect(screen.getByText('Workspace directory override')).toBeInTheDocument();
+    expect(screen.queryByText(CONTAINER_SENTENCE)).not.toBeInTheDocument();
+  });
+
   it('paints the Open Model Manager button with the theme-safe ink/canvas token', () => {
     /* Regression: the button shipped `bg-ink text-white`, which renders
        white-on-near-white once --ink inverts in dark mode (the fs-23 dark-CTA

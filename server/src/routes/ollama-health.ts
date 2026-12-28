@@ -565,15 +565,18 @@ ollamaHealthRouter.post('/unload', async (req: Request, res: Response) => {
  * Plan 61 — in-app multi-model management UX
  * ============================================================
  *
- * GET  /api/ollama/detect       — is `ollama` already on PATH?
+ * GET  /api/ollama/detect       — is Ollama installed? (on Linux: does a server
+ *                                 answer; elsewhere also a local `ollama -v`)
  * POST /api/ollama/install      — kick off the vendor installer download
+ *                                 (409 `manual_install` on Linux)
  * GET  /api/ollama/install/:id  — poll install-job progress
  * POST /api/ollama/install/:id/recheck — re-probe (used after Windows GUI install)
  * POST /api/ollama/pull         — start `ollama pull <model>`
  * GET  /api/ollama/pull/:id     — poll pull-job progress
  * POST /api/ollama/refresh      — re-probe daemon + return /health envelope
  *
- * Endpoints are designed so the UI never has to drop to a terminal.
+ * Endpoints are designed so the UI never has to drop to a terminal, except
+ * to install Ollama on Linux.
  * Test injection: setOllamaBootstraps({...}) above swaps in mocked
  * InstallBootstrap / PullBootstrap so tests run offline. */
 
@@ -583,6 +586,13 @@ ollamaHealthRouter.get('/detect', async (_req: Request, res: Response) => {
 });
 
 ollamaHealthRouter.post('/install', (req: Request, res: Response) => {
+  if (!installBootstrap.canInstall()) {
+    return res.status(409).json({
+      error:
+        "Castwright can't install Ollama on Linux. Install it with Ollama's own command, then check again.",
+      code: 'manual_install',
+    });
+  }
   const job = installBootstrap.start();
   return res.status(202).json(jobForClient(req, job));
 });

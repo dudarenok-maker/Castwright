@@ -53,7 +53,7 @@ owner: null
 
 Run `npm run dev:mock` in mock mode (`VITE_USE_MOCKS=true`).
 
-1. Open `http://localhost:5173/#/books/sb/manuscript`. Solway Bay's chapter 3 has 14 sentences → flat render. Boundary drag works as today.
+1. Open `http://localhost:5173/#/books/sb/manuscript?chapter=3`. Solway Bay's chapter 3 has 14 sentences → flat render. Boundary drag works as today.
 2. Replace the mock manuscript fixture in `src/data/sentences.ts` with a 300+ sentence chapter (or load the canonical Marlow manuscript referenced in CLAUDE.md). The view should render quickly, scroll smoothly, and surface only a small windowed subset of sentence rows in the Elements panel of DevTools.
 3. Drag a boundary handle past several segments — the handle stays attached to the pointer; candidate sentence detection still highlights the right row as you scroll.
 4. Press `J` repeatedly to jump through low-confidence sentences. Each jump scrolls the target sentence into the centre of the viewport even when the source row was hundreds of segments away.

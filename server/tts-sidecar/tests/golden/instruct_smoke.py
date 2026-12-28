@@ -150,7 +150,6 @@ def run_smoke() -> None:
     model = Qwen3TTSModel.from_pretrained(
         MODEL_ID,
         dtype=torch.bfloat16,
-        low_cpu_mem_usage=False,
     )
     # Move inner module to CUDA and resync the wrapper's device cache (same
     # pattern as QwenEngine._load_qwen_model in main.py).
@@ -174,7 +173,8 @@ def run_smoke() -> None:
             flush=True,
         )
         sys.exit(1)
-    prompt_items = torch.load(str(VOICE_PT), weights_only=False)
+    # map_location: the .pt tags its tensors with the card it was written on (#6414).
+    prompt_items = torch.load(str(VOICE_PT), map_location=device, weights_only=False)
     # The .pt stores a list[VoiceClonePromptItem] (length 1 per design_voice).
     if not isinstance(prompt_items, list):
         prompt_items = [prompt_items]

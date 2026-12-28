@@ -38,6 +38,7 @@ import { scanLibraryCharacters, type LibraryCharacterRecord } from './library-ca
 import { BOOKS_ROOT, stateJsonPath } from './paths.js';
 import { join } from 'node:path';
 import { readStateJsonWithRecovery } from './state-migrate.js';
+import { voiceLinkId } from './borrowed-voice-link.js';
 import { declinesVoice } from '../store/declined-voice.js';
 import { scoreOne, type CharacterMatchInput, type LibraryVoice } from '../routes/voice-match.js';
 import { resolveReusedVoiceFields, type CastLoader } from '../tts/hydrate-reused-voice.js';
@@ -409,6 +410,8 @@ export async function linkSeriesReuseAtAnalysis(
 
   const castLoader = options.castLoader ?? createWorkspaceCastLoader({ failClosed: true });
   let linked = 0;
+  /* #6243 — a borrowed voice id says nothing about who the row is. Read before the pass links any row. */
+  const ownKeys = new Map(characters.map((c) => [c, voiceLinkId(c, characters)]));
 
   for (const c of characters) {
     if (SKIP_IDS.has(c.id)) continue;
@@ -441,7 +444,7 @@ export async function linkSeriesReuseAtAnalysis(
        narrator ("Narrator" → "Author"). The name scorer's 0.34 floor can't see
        this, so match on the key directly and prefer the most-recent earlier
        book. Confidence is 1: an identical write key is definitive, not fuzzy. */
-    const myKey = c.voiceId ?? c.id;
+    const myKey = ownKeys.get(c)!;
     let best: { voice: LibraryVoice; score: number } | null = null;
     let stableBest: { voice: LibraryVoice; pos: number } | null = null;
     for (const { voice: v, pos } of priorVoices) {

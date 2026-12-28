@@ -30,6 +30,11 @@ vi.mock('../tts/python-discovery.js', () => ({ findPython312: () => null }));
 
 import { setupReadinessRouter } from './setup-readiness.js';
 import { _resetPythonProbeCacheForTests } from './setup-diagnosis.js';
+import { computeModelsStatus } from './models-status.js';
+import { probeOllamaHealth } from './ollama-health.js';
+import { getRuntimeUpdate } from '../tts/venv-bootstrap.js';
+import { venvCorePackageInstalled } from '../tts/venv-core-package.js';
+import { probeFfmpeg } from '../diagnostics/ffmpeg.js';
 
 let audioDir: string;
 
@@ -122,5 +127,63 @@ describe('POST /api/setup/smoke', () => {
     } finally {
       quiet.mockRestore();
     }
+  });
+});
+
+/* The probes below run for real unless a test overrides them once. */
+vi.mock('./models-status.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./models-status.js')>();
+  return { ...actual, computeModelsStatus: vi.fn(actual.computeModelsStatus) };
+});
+vi.mock('./ollama-health.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./ollama-health.js')>();
+  return { ...actual, probeOllamaHealth: vi.fn(actual.probeOllamaHealth) };
+});
+vi.mock('../tts/venv-bootstrap.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../tts/venv-bootstrap.js')>();
+  return { ...actual, getRuntimeUpdate: vi.fn(actual.getRuntimeUpdate) };
+});
+vi.mock('../tts/venv-core-package.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../tts/venv-core-package.js')>();
+  return { ...actual, venvCorePackageInstalled: vi.fn(actual.venvCorePackageInstalled) };
+});
+vi.mock('../diagnostics/ffmpeg.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../diagnostics/ffmpeg.js')>();
+  return { ...actual, probeFfmpeg: vi.fn(actual.probeFfmpeg) };
+});
+
+describe('GET /api/setup/readiness after a failed runtime update (#433)', () => {
+  it('stays ready: the engine is running on the previous runtime', async () => {
+    const ok = { state: 'ready', packageBroken: false, packageFault: 'ok' };
+    const absent = { state: 'not-installed', packageBroken: false, packageFault: 'ok' };
+    vi.mocked(computeModelsStatus).mockResolvedValueOnce({
+      runtime: { installedOnDisk: true, pythonFound: true, process: 'ready', needsRebuild: null },
+      engines: { kokoro: ok, qwen: absent, coqui: absent },
+      info: { gpu: 'cpu', vramTotalMb: null },
+    } as never);
+    vi.mocked(getRuntimeUpdate).mockReturnValueOnce({ state: 'failed' } as never);
+    vi.mocked(venvCorePackageInstalled).mockReturnValueOnce(true);
+    vi.mocked(probeFfmpeg).mockReturnValueOnce({
+      ffmpeg: true,
+      ffprobe: true,
+      version: '8.1',
+      belowFloor: false,
+      minimum: '6.0',
+    } as never);
+    vi.mocked(probeOllamaHealth).mockResolvedValueOnce({
+      status: 'reachable',
+      modelPulled: true,
+      models: [],
+      pullable: [],
+      expectedModel: 'qwen3.5:4b',
+    } as never);
+
+    const app = express();
+    app.use('/api/setup', setupReadinessRouter);
+    const res = await request(app).get('/api/setup/readiness');
+
+    expect(res.body.blockers.sidecar).toMatchObject({ status: 'warn', cause: 'venv-update-failed' });
+    expect(res.body.blockers.tts).toMatchObject({ status: 'pass', cause: 'pass' });
+    expect(res.body.ready).toBe(true);
   });
 });

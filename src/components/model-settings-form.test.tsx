@@ -24,16 +24,41 @@ vi.mock('../lib/api', () => ({
     putGeminiKey: vi.fn(),
     getGpuDevices: vi.fn().mockResolvedValue({ devices: [], cpu: true }),
     previewAnalyzerEndpointModels: vi.fn(),
+    getAppInfo: vi.fn().mockResolvedValue({ container: false }),
   },
 }));
 
 /* Stub the raw-fetch installers so their mount-time /detect probes don't fire
    against an absent backend — this suite tests only the readiness badge. */
 vi.mock('./ollama-install', () => ({
-  OllamaInstall: () => <div data-testid="mock-ollama-install" />,
+  OllamaInstall: ({ onChecked }: { onChecked?: () => void }) => (
+    <div data-testid="mock-ollama-install">
+      <button type="button" onClick={onChecked}>
+        mock found
+      </button>
+    </div>
+  ),
 }));
 vi.mock('./model-pull-status', () => ({
-  ModelPullStatus: () => <div data-testid="mock-model-pull-status" />,
+  ModelPullStatus: ({
+    health,
+    inContainer,
+    onRefresh,
+  }: {
+    health?: { status: string } | null;
+    inContainer?: boolean;
+    onRefresh?: () => void;
+  }) => (
+    <div
+      data-testid="mock-model-pull-status"
+      data-health={health?.status}
+      data-in-container={String(inContainer)}
+    >
+      <button type="button" onClick={onRefresh}>
+        mock refresh
+      </button>
+    </div>
+  ),
 }));
 
 const PASS: BlockerDiagnosis = { status: 'pass', cause: 'pass', message: '', remediation: '' };
@@ -52,11 +77,12 @@ function renderForm(account: Partial<ReturnType<typeof accountSlice.getInitialSt
     reducer: { account: accountSlice.reducer, ui: uiSlice.reducer, chapters: chaptersSlice.reducer, library: librarySlice.reducer, config: configSlice.reducer },
     preloadedState: { account: { ...accountSlice.getInitialState(), ...account } },
   });
-  return render(
+  const view = render(
     <Provider store={store}>
       <ModelSettingsForm embedded />
     </Provider>,
   );
+  return { ...view, store };
 }
 
 describe('ModelSettingsForm — unreadable settings file (#3625)', () => {
@@ -238,6 +264,24 @@ describe('ModelSettingsForm — analyzer picker group keys (#3710 M4)', () => {
     } finally {
       errors.mockRestore();
     }
+  });
+});
+
+describe('ModelSettingsForm — Analyzer engine sublabel (#6222)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getSetupReadiness).mockResolvedValue(readinessWith(PASS));
+  });
+
+  // Voice design can send text to Google while analysis stays local, so no text
+  // on this form may promise that nothing leaves the computer. The first
+  // assertion anchors the row, so a deleted sublabel cannot pass the second.
+  it('renders the row text and nowhere says nothing leaves the computer', () => {
+    const { container } = renderForm();
+    expect(
+      screen.getByText(/Local routes analysis through the Ollama daemon on this machine/),
+    ).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/nothing leaves/i);
   });
 });
 
@@ -524,5 +568,236 @@ describe('ModelSettingsForm — Automatic analysis model (#5127, plan 301 Task 3
     renderAutomatic({ analysisEngine: 'gemini', defaultAnalysisModel: 'qwen3.5:4b' });
     expect(modelSelect().value).toBe('qwen3.5:4b');
     expect(engineSelect().value).toBe('gemini');
+  });
+});
+
+/* Plan 307 (#433) — inside a container "Install Ollama" cannot work, in Model
+   Manager just as in the setup wizard. */
+describe('ModelSettingsForm and the container', () => {
+  type Info = Awaited<ReturnType<typeof api.getAppInfo>>;
+  const appInfo = (container: boolean) => ({ container }) as unknown as Info;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getSetupReadiness).mockResolvedValue(readinessWith(PASS));
+    vi.mocked(api.getAppInfo).mockResolvedValue(appInfo(false));
+  });
+
+  it('outside a container offers Install Ollama and no compose instructions', async () => {
+    renderForm();
+    expect(await screen.findByTestId('mock-ollama-install')).toBeInTheDocument();
+    expect(screen.queryByTestId('analysis-container-ollama')).not.toBeInTheDocument();
+    expect(screen.getByTestId('mock-model-pull-status')).toHaveAttribute(
+      'data-in-container',
+      'false',
+    );
+  });
+
+  it('in a container never offers Install Ollama and says how to get one', async () => {
+    vi.mocked(api.getAppInfo).mockResolvedValue(appInfo(true));
+    renderForm();
+    const help = await screen.findByTestId('analysis-container-ollama');
+    expect(help).toHaveTextContent('COMPOSE_PROFILES=ollama');
+    expect(screen.queryByTestId('mock-ollama-install')).not.toBeInTheDocument();
+    expect(screen.getByTestId('mock-model-pull-status')).toHaveAttribute('data-in-container', 'true');
+  });
+
+  it('refreshes the models panel once the Ollama card finds Ollama (#6138)', async () => {
+    const health = (status: 'reachable' | 'unreachable') => ({
+      status,
+      url: '(mock)',
+      models: [],
+      pullable: [],
+    });
+    let running = false;
+    vi.mocked(api.getOllamaHealth).mockImplementation(async () =>
+      health(running ? 'reachable' : 'unreachable'),
+    );
+    renderForm();
+    const found = await screen.findByRole('button', { name: 'mock found' });
+    const panel = screen.getByTestId('mock-model-pull-status');
+    await waitFor(() => expect(panel).toHaveAttribute('data-health', 'unreachable'));
+    running = true;
+    vi.mocked(api.getOllamaHealth).mockClear();
+    fireEvent.click(found);
+    await waitFor(() => expect(panel).toHaveAttribute('data-health', 'reachable'));
+    /* One read for the panel, one for the model pickers. */
+    expect(api.getOllamaHealth).toHaveBeenCalledTimes(2);
+    vi.mocked(api.getOllamaHealth).mockImplementation(async () => health('reachable'));
+  });
+
+  it('a failed Ollama health read leaves no unhandled rejection (#6138)', async () => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    vi.mocked(api.getOllamaHealth).mockImplementation(async () => {
+      throw new Error('health down');
+    });
+    try {
+      renderForm();
+      fireEvent.click(await screen.findByRole('button', { name: 'mock found' }));
+      /* Node reports an unhandled rejection after the microtask queue drains. */
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+      vi.mocked(api.getOllamaHealth).mockImplementation(async () => ({
+        status: 'reachable' as const,
+        url: '(mock)',
+        models: [],
+        pullable: [],
+      }));
+    }
+  });
+
+  const LAST_SENTENCE =
+    'The voice-engine / ASR models (Kokoro, Qwen, Coqui, Whisper) install from their rows in the inventory above.';
+
+  it('outside a container says it installs the Ollama daemon', async () => {
+    renderForm();
+    await screen.findByTestId('mock-ollama-install');
+    expect(
+      screen.getByText(
+        `Install the Ollama daemon and pull analyzer model weights. ${LAST_SENTENCE}`,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('in a container says Ollama is set up in the .env file', async () => {
+    vi.mocked(api.getAppInfo).mockResolvedValue(appInfo(true));
+    renderForm();
+    expect(
+      await screen.findByText(
+        `Pull analyzer model weights without dropping to a terminal. Ollama runs next to this container and is set up in the .env file. ${LAST_SENTENCE}`,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Install the Ollama daemon/)).not.toBeInTheDocument();
+  });
+
+  it('offers neither before /api/info answers', async () => {
+    vi.mocked(api.getAppInfo).mockReturnValue(new Promise<Info>(() => {}));
+    renderForm();
+    /* Wait for the card's other async content, so the absence is not just "too early". */
+    await screen.findByTestId('admin-analyzer-readiness');
+    expect(screen.queryByTestId('mock-ollama-install')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('analysis-container-ollama')).not.toBeInTheDocument();
+  });
+});
+
+/* #6222 — the note under the Gemini key field in Model Manager. */
+describe('ModelSettingsForm — persona writer note', () => {
+  const localWriter = {
+    engine: 'local',
+    label: 'Ollama, qwen3.5:4b',
+    problem: null,
+    choice: 'automatic' as const,
+    lockedByEnv: false,
+    sendsChapterTextOnFallback: false,
+  };
+  const installed = [{ name: 'qwen3.5:4b' }] as ReturnType<
+    typeof accountSlice.getInitialState
+  >['localAnalyzerModels'];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getSetupReadiness).mockResolvedValue(readinessWith(PASS));
+    vi.mocked(api.getOllamaHealth).mockResolvedValue({
+      status: 'reachable',
+      url: '(mock)',
+      models: [],
+      pullable: [],
+    } as never);
+  });
+
+  it('sits directly under the Gemini key field', () => {
+    renderForm({ personaWriter: localWriter, localAnalyzerModels: installed });
+    const note = screen.getByTestId('persona-writer-note');
+    expect(note.previousElementSibling).toContainElement(screen.getByLabelText('Gemini API key'));
+    expect(note).toHaveTextContent('Without a Gemini key, Ollama, qwen3.5:4b also writes');
+  });
+
+  it('on a fresh machine without Ollama says analysis is not set up yet', async () => {
+    renderForm({ personaWriter: localWriter, localAnalyzerModels: [] });
+    await screen.findByText(/Until one works/);
+    const note = screen.getByTestId('persona-writer-note');
+    expect(note).toHaveTextContent('Until one works, Castwright cannot write descriptions.');
+    expect(note).not.toHaveTextContent('qwen3.5:4b');
+  });
+
+  it('claims nothing about installed models before Ollama has answered', () => {
+    vi.mocked(api.getOllamaHealth).mockReturnValue(new Promise(() => {}));
+    renderForm({ personaWriter: localWriter, localAnalyzerModels: [] });
+    expect(screen.getByTestId('persona-writer-note')).not.toHaveTextContent('Until one works');
+  });
+
+  it('says a chosen Ollama writer has no model once Ollama has answered', async () => {
+    renderForm({ personaWriter: { ...localWriter, choice: 'chosen' }, localAnalyzerModels: [] });
+    await screen.findByText(/but Ollama has no model installed/);
+  });
+
+  const unreachable = { status: 'unreachable', url: '(mock)', pullable: [] } as never;
+  const answered = (store: ReturnType<typeof renderForm>['store']) =>
+    waitFor(() => expect(store.getState().account.localAnalyzerModelsKnown).toBe(true));
+
+  it('does not say a chosen Ollama writer has no model while Ollama is unreachable', async () => {
+    vi.mocked(api.getOllamaHealth).mockResolvedValue(unreachable);
+    const { store } = renderForm({ personaWriter: { ...localWriter, choice: 'chosen' } });
+    await answered(store);
+    const note = screen.getByTestId('persona-writer-note');
+    expect(note).toHaveTextContent(
+      'Voice descriptions are written by Ollama, qwen3.5:4b, as set in Advanced settings.',
+    );
+    expect(note).not.toHaveTextContent('no model installed');
+  });
+
+  it('keeps "not set up yet" for an automatic writer while Ollama is unreachable', async () => {
+    vi.mocked(api.getOllamaHealth).mockResolvedValue(unreachable);
+    const { store } = renderForm({ personaWriter: localWriter });
+    await answered(store);
+    expect(screen.getByTestId('persona-writer-note')).toHaveTextContent(
+      'Until one works, Castwright cannot write descriptions.',
+    );
+  });
+
+  it('follows "Refresh available models" once Ollama is back', async () => {
+    vi.mocked(api.getOllamaHealth).mockResolvedValue(unreachable);
+    const { store } = renderForm({ personaWriter: localWriter });
+    await answered(store);
+    vi.mocked(api.getOllamaHealth).mockResolvedValue({
+      status: 'reachable',
+      url: '(mock)',
+      models: ['qwen3.5:4b'],
+      pullable: [],
+    } as never);
+    fireEvent.click(screen.getByRole('button', { name: 'mock refresh' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('persona-writer-note')).toHaveTextContent(
+        'Ollama, qwen3.5:4b also writes',
+      ),
+    );
+  });
+
+  it('an endpoint writer needs no installed Ollama model', () => {
+    renderForm({
+      personaWriter: { ...localWriter, engine: 'openai:lab::m0', label: 'Lab, m0' },
+      localAnalyzerModels: [],
+    });
+    expect(screen.getByTestId('persona-writer-note')).toHaveTextContent(
+      'Without a Gemini key, Lab, m0 also writes',
+    );
+  });
+
+  it('changes the text when a key is saved, without a reload', async () => {
+    vi.mocked(api.putGeminiKey).mockResolvedValue({
+      apiKeyStatus: 'set',
+      personaWriter: { ...localWriter, engine: 'gemini', label: 'Gemini' },
+    } as never);
+    renderForm({ personaWriter: localWriter, localAnalyzerModels: installed });
+    fireEvent.change(screen.getByLabelText('Gemini API key'), { target: { value: 'test-key' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('persona-writer-note')).toHaveTextContent(
+        'With this key, Gemini writes',
+      ),
+    );
   });
 });

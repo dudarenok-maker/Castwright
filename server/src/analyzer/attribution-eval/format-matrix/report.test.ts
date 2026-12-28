@@ -237,3 +237,37 @@ describe('buildReport', () => {
     expect(report()).toBe(report());
   });
 });
+
+describe('buildReport and the build of the results', () => {
+  const on = (build: string) => RESULTS.map((l) => ({ ...l, header: { build } }) as ResultLine);
+  const collectedOn = (build: string) =>
+    collectDisagreements({ planned: GERMAN, results: on(build), ...source });
+  /* The report on results of `build`, with German cards whose key is `key`. */
+  const reportOn = (build: string, key: CardSet['key']) =>
+    buildReport(
+      input({
+        engines: [{ engine: 'local', results: on(build) }],
+        cards: (name) =>
+          name === 'local-de'
+            ? { key, verdicts: new Map(key.cards.map((k) => [k.n, 'A' as const])) }
+            : null,
+      }),
+    );
+  const keyOn = (build: string) =>
+    buildCardSet('local-de', collectedOn(build), GERMAN, source).key;
+
+  it('names the build of each engine', () => {
+    expect(reportOn('b1', keyOn('b1'))).toContain('Server code of the results: local b1.');
+  });
+
+  /* The same speakers at the same places, so only the build tells them apart. */
+  it('refuses cards made from the results of another build', () => {
+    expect(() => reportOn('b2', keyOn('b1'))).toThrow('were made from other results');
+  });
+
+  it('takes a key that names no build for the results of 348808911e5ce52b alone', () => {
+    const { builds: _, ...old } = keyOn('348808911e5ce52b');
+    expect(() => reportOn('348808911e5ce52b', old)).not.toThrow();
+    expect(() => reportOn('b2', old)).toThrow('were made from other results');
+  });
+});

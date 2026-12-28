@@ -29,6 +29,11 @@ export interface AccountState extends UserSettings {
   /** Live analyzer tags installed locally (from Ollama's tag list). Empty when
       Ollama is unreachable. Populated by `fetchAnalyzerModels`. */
   localAnalyzerModels: LocalAnalyzerTag[];
+  /** True once an Ollama health request has answered, so an empty
+      `localAnalyzerModels` means "none" and not "not asked yet". */
+  localAnalyzerModelsKnown?: boolean;
+  /** #6222 — that answer was "reachable". A stopped or busy Ollama also answers, with no list. */
+  localAnalyzerReachable?: boolean;
   /** Curated install list (server's single source). Populated by
       `fetchAnalyzerModels`; the pickers + Model Manager read this. */
   pullableModels: string[];
@@ -178,7 +183,11 @@ export const fetchAnalyzerModels = createAsyncThunk('account/fetchAnalyzerModels
     health.status === 'reachable' && Array.isArray(health.models)
       ? health.models.map((name) => ({ name }))
       : [];
-  return { localTags, pullable: Array.isArray(health.pullable) ? health.pullable : [] };
+  return {
+    reachable: health.status === 'reachable',
+    localTags,
+    pullable: Array.isArray(health.pullable) ? health.pullable : [],
+  };
 });
 
 export const fetchAnalyzerCatalog = createAsyncThunk(
@@ -303,6 +312,8 @@ export const accountSlice = createSlice({
       })
       .addCase(fetchAnalyzerModels.fulfilled, (state, action) => {
         state.localAnalyzerModels = action.payload.localTags;
+        state.localAnalyzerModelsKnown = true;
+        state.localAnalyzerReachable = action.payload.reachable;
         state.pullableModels = action.payload.pullable;
       })
       .addCase(fetchAnalyzerCatalog.fulfilled, (state, action) => {

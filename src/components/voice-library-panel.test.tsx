@@ -12,7 +12,7 @@ import { Provider } from 'react-redux';
 import { voiceLibrarySlice, type VoiceLibraryEntry, type VoiceLibraryState } from '../store/voice-library-slice';
 import { castSlice, castActions } from '../store/cast-slice';
 import { VoiceCard, VoiceLibraryPanel } from './voice-library-panel';
-import type { Character, Voice } from '../lib/types';
+import type { CastVoice, Character, Voice } from '../lib/types';
 import { heldBook } from '../store/loaded-book-slice.test-helpers';
 
 const assignLibraryVoiceMock =
@@ -20,7 +20,12 @@ const assignLibraryVoiceMock =
     (
       voiceUuid: string,
       args: { bookId: string; characterId: string; modelKey?: string },
-    ) => Promise<{ updated: number; written: ('qwen' | 'coqui')[]; warning?: string }>
+    ) => Promise<{
+      updated: number;
+      written: ('qwen' | 'coqui')[];
+      warning?: string;
+      castVoices?: CastVoice[];
+    }>
   >();
 /* assignVoice's thunk re-fetches the library on success — default matches
    every existing test's expectation of an empty catalog; overridden per-test
@@ -49,7 +54,11 @@ vi.mock('../lib/api', () => ({
    pass `myVoices` to seed entries for the new tests further down. */
 function makeVoiceLibraryStore(myVoices: VoiceLibraryState['entries'] = []) {
   return configureStore({
-    reducer: { loadedBook: heldBook('b1'), voiceLibrary: voiceLibrarySlice.reducer },
+    reducer: {
+      loadedBook: heldBook('b1'),
+      cast: castSlice.reducer,
+      voiceLibrary: voiceLibrarySlice.reducer,
+    },
     preloadedState: { voiceLibrary: { ...voiceLibrarySlice.getInitialState(), entries: myVoices } },
   });
 }
@@ -200,7 +209,11 @@ describe('VoiceLibraryPanel — Cast-view interactions', () => {
       <VoiceLibraryPanel
         library={[makeVoice('v_shared', 'Shared voice')]}
         characters={[
-          makeCharacter('different-char', 'v_shared') /* explicit voiceId match */,
+          /* explicit voiceId match, with the link of a reuse: without one the row only borrowed the id (#6243) */
+          {
+            ...makeCharacter('different-char', 'v_shared'),
+            matchedFrom: { bookId: 'book-0', characterId: 'x', bookTitle: 'Book 0', confidence: 1 },
+          },
           makeCharacter('v_shared', '') /* id collides with the voice id */,
         ]}
         draggingVoiceId={null}
@@ -852,6 +865,54 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     );
   });
 
+  it('judges a row by its own engine, not a linked book\'s, and takes the rows from the answer (#6259)', async () => {
+    const lent = { ttsEngine: 'qwen' as const, overrideTtsVoices: { qwen: { name: 'qwen-src' } } };
+    const linked: Character = { ...marlow, ...lent, borrowedVoice: lent };
+    const own = {
+      id: 'marlow',
+      overrideTtsVoices: { qwen: { name: 'qwen-lib1', libraryUuid: 'lib1', provenance: 'designed' as const } },
+    };
+    assignLibraryVoiceMock.mockResolvedValue({ updated: 1, written: ['qwen'], castVoices: [own] });
+    const store = makeVoiceLibraryStore([entry]);
+    store.dispatch(castActions.setCharacters([linked]));
+    rtlRender(
+      <Provider store={store}>
+        <VoiceLibraryPanel {...noopProps} bookId="b1" characters={[linked]} ttsModelKey="kokoro-v1" />
+      </Provider>,
+    );
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-marlow'));
+    await waitFor(() =>
+      expect(assignLibraryVoiceMock).toHaveBeenCalledWith('lib1', {
+        bookId: 'b1',
+        characterId: 'marlow',
+        modelKey: 'kokoro-v1',
+      }),
+    );
+    await waitFor(() => expect(store.getState().cast.characters[0]).toEqual({ ...marlow, ...own }));
+  });
+
+  it.each([
+    ['with the rows in the answer', [{ id: 'marlow', voiceUuid: 'u-new' }]],
+    ['with none', undefined],
+  ])('an assign removes the shared-voice mark, %s (#6283)', async (_what, castVoices) => {
+    assignLibraryVoiceMock.mockResolvedValue({ updated: 1, written: ['qwen'], castVoices });
+    const marked: Character = { ...marlow, voiceId: 'v', sharedVoiceId: 'v' };
+    const store = makeVoiceLibraryStore([entry]);
+    store.dispatch(castActions.setCharacters([marked]));
+    rtlRender(
+      <Provider store={store}>
+        <VoiceLibraryPanel {...noopProps} bookId="b1" characters={[marked]} />
+      </Provider>,
+    );
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-marlow'));
+    await waitFor(() =>
+      expect(store.getState().cast.characters[0].overrideTtsVoices?.qwen?.name ?? store.getState().cast.characters[0].voiceUuid).toBeTruthy(),
+    );
+    expect(store.getState().cast.characters[0].sharedVoiceId).toBeUndefined();
+  });
+
   /* #1896 — the panel's assign dispatch was fire-and-forget: a server
      rejection (revoked / not-ready / wrong-engine 409) vanished silently,
      with nothing telling the user their assign didn't happen. Mirrors
@@ -935,6 +996,43 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     expect(coquiCharAfter?.overrideTtsVoices?.qwen?.libraryUuid).toBe('lib1');
   });
 
+  it('#6434 shows the server warning alongside the Coqui-decline error', async () => {
+    assignLibraryVoiceMock.mockResolvedValue({
+      updated: 1,
+      written: ['qwen'],
+      warning: 'Assigned. Note: designed in another language.',
+    });
+    listVoiceLibraryMock.mockResolvedValue({ voices: [entry] });
+    const coquiChar: Character = { ...marlow, id: 'coqui-char', ttsEngine: 'coqui' };
+    const store = configureStore({
+      reducer: { loadedBook: heldBook('b1'), voiceLibrary: voiceLibrarySlice.reducer, cast: castSlice.reducer },
+      preloadedState: {
+        voiceLibrary: { ...voiceLibrarySlice.getInitialState(), entries: [entry] },
+      },
+    });
+    store.dispatch(castActions.setCharacters([coquiChar]));
+    rtlRender(
+      <VoiceLibraryPanel
+        {...noopProps}
+        bookId="b1"
+        characters={[coquiChar]}
+        ttsModelKey="coqui-xtts-v2"
+      />,
+      { wrapper: ({ children }) => <Provider store={store}>{children}</Provider> },
+    );
+
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-coqui-char'));
+
+    expect(
+      await screen.findByTestId('voice-library-my-voices-error'),
+    ).toHaveTextContent('can’t be used on Coqui XTTS v2');
+
+    expect(screen.getByTestId('voice-library-my-voices-notice')).toHaveTextContent(
+      'designed in another language',
+    );
+  });
+
   /* #1953 — the server assigns successfully (200) but flags a designed
      voice's baked language mismatch as a non-fatal `warning`. Mirrors
      profile-drawer.test.tsx's equivalent test for this panel's own assign
@@ -954,8 +1052,38 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
     fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-marlow'));
 
+    /* #6434 — a note, not an error: the assign succeeded. */
     expect(
-      await screen.findByTestId('voice-library-my-voices-error'),
+      await screen.findByTestId('voice-library-my-voices-notice'),
     ).toHaveTextContent('designed in Russian but this book is English');
+    expect(screen.queryByTestId('voice-library-my-voices-error')).toBeNull();
+    const notice = screen.getByTestId('voice-library-my-voices-notice');
+    expect(notice).toHaveClass('text-amber-900');
+    expect(notice).not.toHaveClass('text-red-600/90');
+  });
+
+  it('#6434 the next assign clears the previous assign’s warning note', async () => {
+    assignLibraryVoiceMock.mockResolvedValueOnce({
+      updated: 1,
+      written: ['qwen'],
+      warning: 'Assigned. Note: first warning.',
+    });
+    listVoiceLibraryMock.mockResolvedValue({ voices: [entry] });
+    render(<VoiceLibraryPanel {...noopProps} bookId="b1" characters={[marlow]} />, {
+      myVoices: [entry],
+    });
+
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-marlow'));
+    await screen.findByTestId('voice-library-my-voices-notice');
+
+    assignLibraryVoiceMock.mockRejectedValueOnce(new Error('Refused.'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-marlow'));
+
+    expect(await screen.findByTestId('voice-library-my-voices-error')).toHaveTextContent(
+      'Refused.',
+    );
+    expect(screen.queryByTestId('voice-library-my-voices-notice')).toBeNull();
   });
 });

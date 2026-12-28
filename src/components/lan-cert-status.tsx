@@ -1,11 +1,13 @@
 /* ops-28 — shared cert detect+repair UI. Consumed by the first-run wizard
    step (step-lan-cert.tsx) and Admin's LanAccessCard. Detection is
    presence+expiry (health); IP-coverage is an informational hint only. */
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import type { LanCertStatus as CertStatus } from '../lib/api';
+import { useAppInfo } from '../lib/use-app-info';
 import { WikiLink } from './wiki-link';
 import { ADMIN_WIKI } from '../lib/wiki-links';
+import { CONTAINER_LAN_OFF_PARTS } from '../../server/src/container-lan-hint';
 
 const HEALTH_COPY: Record<CertStatus['health'], string> = {
   healthy: 'LAN certificate is set up.',
@@ -29,6 +31,7 @@ export function LanCertStatus({
       regenerate re-fetch — instead of a stale mount-time copy. */
   onStatus?: (s: CertStatus) => void;
 }) {
+  const { info } = useAppInfo();
   const [status, setStatus] = useState<CertStatus | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [regen, setRegen] = useState<
@@ -64,6 +67,24 @@ export function LanCertStatus({
       <div className="text-sm text-ink/60" data-testid="lan-cert-loading">
         Checking LAN certificate…
       </div>
+    );
+  }
+
+  // A container publishes no HTTPS port unless the LAN compose file is used, so
+  // no certificate or restart can turn pairing on from in here.
+  if (info?.container && status && !status.requested) {
+    return (
+      <p className="text-sm text-ink/70" data-testid="lan-cert-container-off">
+        {CONTAINER_LAN_OFF_PARTS.map((part, i) =>
+          i % 2 ? (
+            <code key={part} className="px-1 py-0.5 rounded bg-ink/5">
+              {part}
+            </code>
+          ) : (
+            <Fragment key={part}>{part}</Fragment>
+          ),
+        )}
+      </p>
     );
   }
 
@@ -122,21 +143,39 @@ export function LanCertStatus({
         >
           {buttonLabel}
         </button>
-        <WikiLink page={ADMIN_WIKI.lanTroubleshooting} label="Troubleshooting" className="text-xs" />
+        <WikiLink
+          page={ADMIN_WIKI.lanTroubleshooting}
+          label="Troubleshooting"
+          className="text-xs"
+        />
       </div>
 
       {regen.k === 'error' && (
-        <p className="mt-2 text-rose-700" data-testid="lan-cert-error">{regen.message}</p>
+        <p className="mt-2 text-rose-700" data-testid="lan-cert-error">
+          {regen.message}
+        </p>
       )}
 
       <details className="mt-4 text-xs text-ink/60">
         <summary className="cursor-pointer text-ink/70">Phone shows "Not secure"?</summary>
         <p className="mt-2 leading-relaxed">
-          The phone must trust this computer's local certificate once. Run{' '}
-          <code className="px-1 py-0.5 rounded bg-ink/5">npm run install:cert-mobile</code> for a
-          QR + per-OS steps (served at{' '}
-          <code className="px-1 py-0.5 rounded bg-ink/5">/cert/root.crt</code>). The companion app
-          trusts it automatically.
+          The phone must trust this computer's local certificate once.{' '}
+          {info?.container ? (
+            <>
+              On the phone, download it from{' '}
+              <code className="px-1 py-0.5 rounded bg-ink/5 break-all">
+                https://&lt;server&gt;:{status?.active ? status.boundPort : 8443}/cert/root.crt
+              </code>{' '}
+              and install it there. Replace &lt;server&gt; with the network address of the computer running Castwright.
+            </>
+          ) : (
+            <>
+              Run <code className="px-1 py-0.5 rounded bg-ink/5">npm run install:cert-mobile</code>{' '}
+              for a QR + per-OS steps (served at{' '}
+              <code className="px-1 py-0.5 rounded bg-ink/5">/cert/root.crt</code>).
+            </>
+          )}{' '}
+          The companion app trusts it automatically.
         </p>
       </details>
     </div>

@@ -1485,8 +1485,9 @@ describe('#1981 — promote-voice races a concurrent cast writer for a different
          check, the moves and the teardown write all sit inside the cast lock); the
          second writer only starts once it is parked. Pass 12: a series book's
          promote first reads the row lock-free to find the books holding a
-         never-designed key (read 1), so the in-lock read is the second. */
-      if (callsForCastPath === 2) {
+         never-designed key, and #6392 one before that to see whether Keep has a
+         row to move, so the in-lock read is the third. */
+      if (callsForCastPath === 3) {
         interceptedSecondRead = true;
         signalSecondRead();
         const value = await actual.readJson(path); // real bytes, now — happens-before the second writer's write
@@ -1764,7 +1765,7 @@ describe('DELETE /api/books/:bookId/cast/:characterId/emotion-variant/:emotion (
     const res = await request(app).delete(`/api/books/${bookId}/cast/maerin/emotion-variant/angry`);
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true, removed: 'angry' });
+    expect(res.body).toEqual({ ok: true, removed: 'angry', castVoices: expect.any(Array) });
 
     const maerin = readCast().characters.find((c) => c.id === 'maerin')!;
     const qwen = maerin.overrideTtsVoices as { qwen: { name: string; variants?: Record<string, unknown> } };
@@ -1820,7 +1821,7 @@ describe('DELETE /api/books/:bookId/cast/:characterId/emotion-variant/:emotion (
     // maerin has no variants in the default cast (beforeEach wrote it).
     const res = await request(app).delete(`/api/books/${bookId}/cast/maerin/emotion-variant/excited`);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true, removed: 'excited' });
+    expect(res.body).toEqual({ ok: true, removed: 'excited', castVoices: expect.any(Array) });
   });
 
   /* #3773 — cast-lock-alone proof for the DELETE route. The route-level race

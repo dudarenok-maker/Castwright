@@ -120,6 +120,9 @@ export type CharColor = string;
 /* The OpenAPI generator widens `gradient` to `string[]`, but our render code
    relies on the tuple shape `[string, string]`. Override that one field so
    the type matches reality. */
+/** #6259 — the voice of one cast row as a render sees it (lib/saved-voices.ts). */
+export type CastVoice = components['schemas']['CastVoice'];
+
 export type Voice = Omit<components['schemas']['Voice'], 'gradient'> & {
   gradient: [string, string];
 };
@@ -262,6 +265,9 @@ export interface AppInfo {
   lastSeenAppVersion: string | null;
   showWhatsNew: boolean;
   releaseNotes: string;
+  /* ops-2 — true when the server runs in a container, where the in-app updater
+     is off. Optional: absent on an older server. */
+  container?: boolean;
   /* fs-43 — host hardware for the "Will it run on my machine?" panel
      (server-sourced; optional, absent on an older server). */
   hardware?: {
@@ -287,6 +293,8 @@ export interface AppInfo {
      configured/requested but did not land in the real Kokoro session. */
   cudaVerified?: boolean | null;
   cudaVerificationDetail?: string | null;
+  /* #6170 — why Kokoro runs on the CPU; null when it does not, absent on an older server. */
+  kokoroCpuReason?: 'no-build' | 'not-installed' | null;
   /* fe-27 — in-app update notifier. Server-sourced (cached GitHub-Releases
      check, non-blocking). updateAvailable is null while the check is cold or
      the source is unreachable; absent on an older server. */
@@ -675,6 +683,8 @@ export interface PutStateRequest {
 /** Plan 289 — PUT /state success body: the slice's tokens after the write. */
 export interface PutStateResponse {
   revision: SliceRevision;
+  /** #6259 — `cast` slice only: the voices of the rows as saved. */
+  castVoices?: CastVoice[];
 }
 
 /* ── Library (on-disk workspace) ──────────────────────────────────────── */
@@ -989,10 +999,11 @@ export interface KnobValue {
   overridden: boolean;
   /** Set when `effective` is degraded/unresolved — see StaleReason. */
   staleReason?: StaleReason;
-  /** #3084 P30 — only on analyzer.fallback.target: display labels for the static options, the
-      Ollama model `local` resolves to, and a note when the value comes from the legacy
-      allowCloudFallback step. */
-  analyzerEngine?: { localModel: string; optionLabels: Record<string, string>; sourceNote?: string };
+  /** Display labels for static options, on two knobs. On analyzer.fallback.target (#3084 P30) it
+      also carries the Ollama model `local` resolves to and a note when the value comes from the
+      legacy allowCloudFallback step; on analyzer.personaGeneration.engine (#6222) only the `auto`
+      label. */
+  analyzerEngine?: { localModel?: string; optionLabels: Record<string, string>; sourceNote?: string };
 }
 
 /** Map of key → KnobValue returned by the config endpoints. */
@@ -1108,12 +1119,10 @@ export type Stage =
       kind: 'ready';
       bookId: string;
       view: View;
-      currentChapterId: number;
+      /** #6488 — null when no chapter is named; the Manuscript then shows the first
+       *  chapter that is not excluded. */
+      currentChapterId: number | null;
       openProfileId: string | null;
-      /** #4212 — true only when the chapter was named by a numeric `?chapter=` in the URL,
-       *  so `stageToHash` keeps `?chapter=3`. Absent means false (stages persisted before
-       *  #4212 have no key). */
-      chapterExplicit?: boolean;
     }
   | { kind: 'voices' }
   | { kind: 'changelog' }

@@ -16,8 +16,12 @@ describe('workspace folder precedence (#2347)', () => {
   let dir: string;
   const originalUserSettingsFile = process.env.USER_SETTINGS_FILE;
   const originalWorkspaceDir = process.env.WORKSPACE_DIR;
+  const originalContainer = process.env.CASTWRIGHT_CONTAINER;
 
-  function restore(name: 'USER_SETTINGS_FILE' | 'WORKSPACE_DIR', value: string | undefined) {
+  function restore(
+    name: 'USER_SETTINGS_FILE' | 'WORKSPACE_DIR' | 'CASTWRIGHT_CONTAINER',
+    value: string | undefined,
+  ) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
   }
@@ -31,6 +35,7 @@ describe('workspace folder precedence (#2347)', () => {
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'audiobook-precedence-test-'));
     delete process.env.WORKSPACE_DIR;
+    delete process.env.CASTWRIGHT_CONTAINER;
     vi.resetModules();
   });
 
@@ -38,6 +43,21 @@ describe('workspace folder precedence (#2347)', () => {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     restore('USER_SETTINGS_FILE', originalUserSettingsFile);
     restore('WORKSPACE_DIR', originalWorkspaceDir);
+    restore('CASTWRIGHT_CONTAINER', originalContainer);
+  });
+
+  it('in a container, takes the root from WORKSPACE_DIR and ignores the saved folder (#433)', async () => {
+    const saved = join(dir, 'saved-a');
+    const fromEnv = join(dir, 'env-b');
+    writeSettings({ workspaceDirOverride: saved });
+    process.env.WORKSPACE_DIR = fromEnv;
+    process.env.CASTWRIGHT_CONTAINER = '1';
+
+    const mod = await import('./paths.js');
+
+    expect(mod.WORKSPACE_ROOT).toBe(resolve(fromEnv));
+    expect(mod.WORKSPACE_SOURCE).toBe('container');
+    expect(mod.WORKSPACE_OVERRIDE_COLLISION).toBeNull();
   });
 
   it('lets the saved folder outrank WORKSPACE_DIR', async () => {

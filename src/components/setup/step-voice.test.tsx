@@ -13,7 +13,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useState } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
@@ -55,7 +55,7 @@ const allPassReadiness: SetupReadiness = {
 
 function modelsStatus(overrides: Partial<ModelsStatus> = {}): ModelsStatus {
   return {
-    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready' },
+    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null, kokoroCpuReason: null },
     engines: {
       kokoro: { state: 'ready', packageBroken: false, packageFault: 'ok' },
       qwen: { state: 'not-installed', packageBroken: false, packageFault: 'ok' },
@@ -151,7 +151,7 @@ describe('StepVoice', () => {
 
   it('starting: runtime shows a neutral pill, not an amber blocker, over the installed card', async () => {
     vi.spyOn(api, 'getModelsStatus').mockResolvedValue(
-      modelsStatus({ runtime: { installedOnDisk: true, pythonFound: true, process: 'starting' } }),
+      modelsStatus({ runtime: { installedOnDisk: true, pythonFound: true, process: 'starting', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null, kokoroCpuReason: null } }),
     );
     renderStepVoice();
     const pill = await screen.findByTestId('runtime-liveness-pill');
@@ -182,7 +182,7 @@ describe('StepVoice', () => {
 
   it('renders the runtime guided fix when installed on disk but the sidecar is blocked (e.g. crashed)', async () => {
     vi.spyOn(api, 'getModelsStatus').mockResolvedValue(
-      modelsStatus({ runtime: { installedOnDisk: true, pythonFound: true, process: 'crashed' } }),
+      modelsStatus({ runtime: { installedOnDisk: true, pythonFound: true, process: 'crashed', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null, kokoroCpuReason: null } }),
     );
     const readiness: SetupReadiness = {
       ...allPassReadiness,
@@ -205,7 +205,7 @@ describe('StepVoice', () => {
 
   it('suppresses the runtime fix-action for a transient starting sidecar (neutral pill instead)', async () => {
     vi.spyOn(api, 'getModelsStatus').mockResolvedValue(
-      modelsStatus({ runtime: { installedOnDisk: true, pythonFound: true, process: 'starting' } }),
+      modelsStatus({ runtime: { installedOnDisk: true, pythonFound: true, process: 'starting', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null, kokoroCpuReason: null } }),
     );
     const readiness: SetupReadiness = {
       ...allPassReadiness,
@@ -257,5 +257,162 @@ describe('StepVoice', () => {
       );
       expect(store.getState().account.defaultTtsModelKey).toBe('qwen3-tts-0.6b');
     });
+  });
+});
+
+describe('StepVoice voice engine runtime (#433)', () => {
+  const withRuntime = (over: Partial<ModelsStatus['runtime']>) => {
+    const base = modelsStatus();
+    return { ...base, runtime: { ...base.runtime, ...over } };
+  };
+
+  it('shows one Rebuild button when the card and the diagnosis both ask for it', async () => {
+    vi.spyOn(api, 'getModelsStatus').mockResolvedValue(withRuntime({ needsRebuild: 'python' }));
+    renderStepVoice({
+      readiness: {
+        ...allPassReadiness,
+        blockers: {
+          ...allPassReadiness.blockers,
+          sidecar: {
+            status: 'fail',
+            cause: 'venv-broken',
+            message: 'Built for a different Python.',
+            remediation: '',
+            action: { kind: 'venv-rebuild', label: 'Rebuild the voice engine runtime' },
+          },
+        },
+      },
+    });
+    await screen.findByTestId('venv-bootstrap-ready');
+    expect(screen.getAllByRole('button', { name: /^rebuild/i })).toHaveLength(1);
+  });
+
+  it('offers the Retry button for a failed update', async () => {
+    vi.spyOn(api, 'getModelsStatus').mockResolvedValue(withRuntime({}));
+    renderStepVoice({
+      readiness: {
+        ...allPassReadiness,
+        blockers: {
+          ...allPassReadiness.blockers,
+          sidecar: {
+            status: 'warn',
+            cause: 'venv-update-failed',
+            message: 'The voice engine runtime could not be updated.',
+            remediation: '',
+            action: { kind: 'venv-update', label: 'Retry the update' },
+          },
+        },
+      },
+    });
+    expect(await screen.findByRole('button', { name: 'Retry the update' })).toBeInTheDocument();
+    expect(screen.getByText(/could not be updated/i)).toBeInTheDocument();
+  });
+
+  it('does not offer Qwen on a CPU runtime', async () => {
+    vi.spyOn(api, 'getModelsStatus').mockResolvedValue(
+      withRuntime({ profile: 'cpu', wantedProfile: 'cpu' }),
+    );
+    renderStepVoice();
+    expect(await screen.findByTestId('qwen-install-needs-gpu')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /install qwen/i })).not.toBeInTheDocument();
+  });
+
+  it('saves Coqui as the default and badges its card on a CPU recommendation', async () => {
+    const cpu = withRuntime({ profile: 'cpu', wantedProfile: 'cpu' });
+    vi.spyOn(api, 'getModelsStatus').mockResolvedValue({
+      ...cpu,
+      recommendation: {
+        ...cpu.recommendation,
+        expressiveOrMultilingual: {
+          engine: 'coqui',
+          modelKey: 'coqui-xtts-v2',
+          reason: 'Expressive and multilingual — the multi-cast default.',
+          caveat: 'Coqui is slow without a graphics card. Kokoro is faster for English.',
+          alternate: null,
+        },
+      },
+    });
+    const { store } = renderStepVoice();
+    await userEvent.click(await screen.findByRole('radio', { name: /yes — expressive/i }));
+    const badge = await screen.findByText(/recommended for you/i);
+    expect(badge.closest('[data-engine-card="coqui"]')).not.toBeNull();
+    await waitFor(() => {
+      expect(store.getState().account.defaultTtsModelKey).toBe('coqui-xtts-v2');
+    });
+  });
+});
+
+describe('StepVoice — the engine cards follow the engine as it starts (#433)', () => {
+  const readinessWith = (cause: 'unreachable-transient' | 'pass'): SetupReadiness => ({
+    ...allPassReadiness,
+    blockers: {
+      ...allPassReadiness.blockers,
+      sidecar: {
+        status: cause === 'pass' ? 'pass' : 'fail',
+        cause,
+        message: '',
+        remediation: '',
+      },
+    },
+  });
+
+  it('re-reads models-status when readiness says the engine has finished starting', async () => {
+    const read = vi
+      .spyOn(api, 'getModelsStatus')
+      .mockResolvedValue(modelsStatus())
+      .mockResolvedValueOnce(
+        modelsStatus({ runtime: { ...modelsStatus().runtime, process: 'starting' } }),
+      );
+    const store = configureStore({ reducer: { account: accountSlice.reducer } });
+    const step = (readiness: SetupReadiness) => (
+      <Provider store={store}>
+        <StepVoice readiness={readiness} onRefetch={() => {}} needs={null} onChooseNeeds={() => {}} />
+      </Provider>
+    );
+    const view = render(step(readinessWith('unreachable-transient')));
+    expect(await screen.findByTestId('runtime-liveness-pill')).toHaveAttribute('data-tone', 'neutral');
+
+    view.rerender(step(readinessWith('pass')));
+
+    await waitFor(() => expect(screen.queryByTestId('runtime-liveness-pill')).not.toBeInTheDocument());
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('StepVoice — card not checked yet (#6264)', () => {
+  it('reads models-status again until the card has been checked', async () => {
+    vi.useFakeTimers();
+    try {
+      const absent = { ...modelsStatus().runtime, installedOnDisk: false, profile: null };
+      const read = vi
+        .spyOn(api, 'getModelsStatus')
+        .mockResolvedValue(
+          modelsStatus({ runtime: { ...absent, wantedProfile: 'cpu', cardUnknown: true } }),
+        );
+      renderStepVoice();
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByTestId('venv-bootstrap-setup')).not.toHaveTextContent(/GB/);
+
+      read.mockResolvedValue(modelsStatus({ runtime: absent }));
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(screen.getByTestId('venv-bootstrap-setup')).toHaveTextContent(/about 8 GB/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+/* #6170 — the wizard passes the reason to both cards. */
+describe('StepVoice — Kokoro on the CPU', () => {
+  it.each(['no-build', 'not-installed', null] as const)('tells both cards about %s', async (reason) => {
+    vi.spyOn(api, 'getModelsStatus').mockResolvedValue(
+      modelsStatus({ runtime: { ...modelsStatus().runtime, kokoroCpuReason: reason } }),
+    );
+    renderStepVoice();
+    await screen.findByText(/Kokoro is installed/i);
+    expect(screen.queryAllByText(/runs on the CPU/)).toHaveLength(reason ? 2 : 0);
+    expect(screen.queryAllByRole('button', { name: 'Try the GPU again' })).toHaveLength(
+      reason === 'not-installed' ? 1 : 0,
+    );
   });
 });

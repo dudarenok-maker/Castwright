@@ -36,7 +36,7 @@ import { spawn as realSpawn, type ChildProcess } from 'node:child_process';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
-import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
+import { COQUI_EXTRAS_MARKER, resolveSidecarVenvDir } from '../diagnostics/venv.js';
 import { coquiPackageInstalled } from './coqui-install-detect.js';
 import { runChild } from './install-bootstrap-shared.js';
 import { probeListening } from './spawn-sidecar.js';
@@ -146,7 +146,7 @@ function defaultProbe(repoRoot: string, spawnFn: SpawnFn, verifyImport = false):
 }
 
 function defaultMarkerFile(repoRoot: string): string {
-  return join(resolveSidecarVenvDir(repoRoot), '.coqui-extras-check-failed.json');
+  return join(resolveSidecarVenvDir(repoRoot), COQUI_EXTRAS_MARKER);
 }
 
 function normaliseProbe(r: boolean | ProbeResult): ProbeResult {

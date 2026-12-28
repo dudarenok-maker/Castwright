@@ -33,7 +33,7 @@ test.describe('prosody auto-trigger guard (analysis-pill Task 10)', () => {
   test('active stream disables detect-emotions button; cleared stream re-enables it', async ({
     page,
   }) => {
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     await expect(page.getByRole('heading', { name: /^Chapter \d+/i, level: 1 })).toBeVisible({
       timeout: 10_000,
     });

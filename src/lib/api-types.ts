@@ -2272,6 +2272,11 @@ export interface paths {
          *     per-character Qwen design flow so a bespoke voice propagates across
          *     that series only.
          *
+         *     Both of those scopes pass over a row that only borrowed its `voiceId`
+         *     from another character (#6243: an old Assign), in every book. Such a
+         *     row is written with `scope: 'book'` + `bookId`: the path parameter is
+         *     then a character id, and only that row of that book is written.
+         *
          *     When a repaired book (#3713) is in scope (the series for `scope:
          *     'series'`, any gated book for the workspace-wide walk), whether or
          *     not a voice match would write it, and the request lacks the current
@@ -3377,6 +3382,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{bookId}/cast/{characterId}/copy-voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assign a voice by giving the character its own copy of it —
+         * @description Copies the source character's designed Qwen voice onto the target, all
+         *     or nothing: the voice files (with the emotion variants still current for
+         *     their base) go to a fresh `voiceUuid`, the target moves to Qwen and takes
+         *     the source's `voiceStyle`, and a link it only borrowed is dropped. A real
+         *     series link becomes a `declinedVoiceFrom` mark and keeps `voiceId`. The
+         *     source's files and row never change, and later changes on either side
+         *     stay separate. A cloned voice, or a row linked to one, is never copied.
+         */
+        post: operations["copyVoiceToCharacter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{bookId}/cast/link-prior": {
         parameters: {
             query?: never;
@@ -3394,6 +3425,11 @@ export interface paths {
          *     target's aliases, the source takes the target's `voiceId` (unless its voice
          *     is locked or tuned), the target's designed qwen voice is copied onto a
          *     source with none, and the target's profile fills the source's gaps.
+         *
+         *     A first link of a source with no qwen voice moves it onto the target's voice
+         *     with that copy: it takes the target's `voiceUuid` (none when the target has
+         *     none, so a leftover one is removed), except with a My voices slot, and the
+         *     target's slots for other engines under its own.
          *
          *     A link to a book the character had declined ("Don't reuse") clears that
          *     decline. #4095 / review passes 1-3 — when it clears a decline, or links a
@@ -3746,7 +3782,9 @@ export interface paths {
          *     and the next server startup removes those no cast row names. The base voice
          *     and every sibling variant are untouched. An empty `variants` map is cleaned
          *     up so the Variants badge clears. Idempotent — removing an absent variant
-         *     still 200s.
+         *     still 200s. #6259 — a variant the row only has through its link to an
+         *     earlier book is removed from this row alone: the row gets its own copy of
+         *     the voice without that variant, and the earlier book keeps it.
          */
         delete: operations["deleteCharacterEmotionVariant"];
         options?: never;
@@ -3932,6 +3970,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ffmpeg/detect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Probe for ffmpeg and ffprobe */
+        get: operations["detectFfmpeg"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ffmpeg/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install ffmpeg inside a container */
+        post: operations["startFfmpegInstall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ffmpeg/install/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Poll an ffmpeg install job */
+        get: operations["getFfmpegInstallJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/setup/venv/detect": {
         parameters: {
             query?: never;
@@ -4101,6 +4190,8 @@ export interface components {
             viaFallback?: boolean;
             /** @description variant_designed only */
             fallbackReason?: string;
+            /** @description variant_designed only (#6259) — the voices of the book's rows after the variant was recorded. Absent when they could not be read back. */
+            castVoices?: components["schemas"]["CastVoice"][];
             /**
              * @description character_skipped only — present exactly when the skip is the clone-protection guard; absent for every other skip cause.
              * @enum {string}
@@ -4447,6 +4538,41 @@ export interface components {
              */
             sidecarUrl: string | null;
             /**
+             * @description #6222 — READ-ONLY: which model writes the short description behind
+             *     each designed voice. Resolved by the server and always sent, also
+             *     when there is none; never stored, not required, and ignored when a
+             *     PUT sends it.
+             */
+            readonly personaWriter?: {
+                /**
+                 * @description `local`, `gemini` or `openai:<endpointId>::<model>`; `null` when
+                 *     no model can write.
+                 */
+                engine: string | null;
+                /**
+                 * @description `Gemini`, `Ollama, <model>` or `<endpoint name>, <model>`; `null`
+                 *     when no model can write, including a chosen endpoint that is not
+                 *     saved any more.
+                 */
+                label: string | null;
+                /** @description Why no model can write, when `engine` is `null`; else `null`. */
+                problem: string | null;
+                /**
+                 * @description `automatic` when the effective setting is `auto`, or `gemini`
+                 *     from outside Advanced settings with no Gemini key.
+                 * @enum {string}
+                 */
+                choice: "automatic" | "chosen";
+                /** @description The setting's value comes from the environment. */
+                lockedByEnv: boolean;
+                /**
+                 * @description A Gemini key exists, the analysis fallback target is `gemini`
+                 *     and the default analysis model is local or an endpoint, so
+                 *     chapter text goes to Google when that model cannot be reached.
+                 */
+                sendsChapterTextOnFallback: boolean;
+            };
+            /**
              * @description READ-ONLY effective voice engine URL for the server that answered:
              *     the stored `sidecarUrl` when it holds a private http(s) URL, else
              *     `LOCAL_TTS_URL` when set, private and not the factory address, else the per-checkout
@@ -4661,10 +4787,12 @@ export interface components {
              * @description Where WORKSPACE_ROOT was resolved from. `override` when
              *     user-settings.json's workspaceDirOverride was used at boot,
              *     `env` when WORKSPACE_DIR was, `default` when the built-in
-             *     `../castwright-workspace` fallback applied.
+             *     `../castwright-workspace` fallback applied. `container` when
+             *     running in a container: the saved folder is ignored and the root
+             *     comes from WORKSPACE_DIR.
              * @enum {string}
              */
-            readonly workspaceSource: "env" | "default" | "override";
+            readonly workspaceSource: "env" | "default" | "override" | "container";
             /**
              * @description True when the last readUserSettings() had to fall all the way
              *     back to in-memory defaults because neither user-settings.json
@@ -6225,6 +6353,24 @@ export interface components {
         BaseVoiceCatalog: {
             voices: components["schemas"]["BaseVoice"][];
         };
+        /**
+         * @description #6259 — the voice of one cast row, as a render sees it: a row linked to
+         *     an earlier book has that book's engine and voice. `GET /state` serves its
+         *     cast rows with the same values. An absent field means the row has none.
+         */
+        CastVoice: {
+            id: string;
+            ttsEngine?: components["schemas"]["Character"]["ttsEngine"];
+            overrideTtsVoices?: components["schemas"]["Character"]["overrideTtsVoices"];
+            voiceUuid?: components["schemas"]["Character"]["voiceUuid"];
+            voiceStyle?: components["schemas"]["Character"]["voiceStyle"];
+            borrowedVoice?: components["schemas"]["Character"]["borrowedVoice"];
+            /**
+             * @description The single pick of a cast.json from before `overrideTtsVoices`, still
+             *     on the row. Its slot is in `overrideTtsVoices` too, as a borrowed one.
+             */
+            overrideTtsVoice?: components["schemas"]["BaseVoice"] | null;
+        };
         Voice: {
             /** @description Stable id used to hash a TTS prebuilt voice. Defaults to character.voiceId or character.id. NOT globally unique across the whole workspace-wide voices array — a voiceId-less character (narrator, unknown-male, unknown-female) can share this bare id with an unrelated book's same-slug character. Safe for same-book joins (see src/lib/voice-character-link.ts); use `familyKey` for anything that needs a globally-unique identity (React keys, cross-book selection, pin state). */
             id: string;
@@ -6256,6 +6402,12 @@ export interface components {
             sampled?: boolean;
             /** @description BCP-47 code of a designed Qwen voice's baked manifest language (e.g. 'ru' for Russian). Derived from the sidecar manifest `{ language }` word via the registry reverse-lookup. Absent for preset/catalog voices and voices whose manifest is missing or has no language field. */
             languageCode?: string;
+            /** @description The character whose cast row holds the Qwen voice of this card. A card merges every row with the same voiceId, so `character` and `bookId` can come from a row that only borrowed the id. A row that did not borrow it is named before one that did. Absent when no row on the card has a Qwen voice. */
+            voiceOwner?: {
+                bookId: string;
+                characterId: string;
+                character: string;
+            };
             ttsVoice: components["schemas"]["TtsVoiceAssignment"];
             /**
              * @description User-set TTS voice overrides per engine. Each entry pins a
@@ -6920,6 +7072,25 @@ export interface components {
              *     when both hold one voice. Server-owned like `declinedVoiceFrom`.
              */
             declinedVoiceUuids?: string[];
+            /**
+             * @description This row was given a voice of its own while it shared one (#6283):
+             *     Assign, a preset or Auto pick for this row alone, removing a My
+             *     voices voice, "Don't reuse", or removing or moving the alias that
+             *     named it. While it equals `voiceId`, no write to that `voiceId`
+             *     reaches the row; the id only says where its voice file is. A series
+             *     rebaseline or a hand link to a prior book removes it. Server-owned,
+             *     like `sharedVoiceId`.
+             */
+            ownVoiceId?: string;
+            /**
+             * @description Marks this row's voice link as real: two cast rows of one person
+             *     share the voice written under this id (#6283). It counts only while
+             *     it equals `voiceId`, so any later change of the link voids it. A row
+             *     whose mark counts is not treated as having only borrowed its
+             *     `voiceId`. Server-owned: the whole-roster cast PUT takes it from
+             *     disk and cannot set, change or clear it; re-analysis keeps it.
+             */
+            sharedVoiceId?: string;
             tone?: {
                 warmth?: number;
                 pace?: number;
@@ -7023,6 +7194,25 @@ export interface components {
              *     from a client PUT.
              */
             clonedElsewhereInSeries?: boolean;
+            /**
+             * @description #6259 — which of this row's voice fields the row only shows: the
+             *     values a render takes from the linked earlier book (or from the old
+             *     single-pick field), absent from the row itself. The server works it
+             *     out for every row it sends and never stores it. A cast PUT drops each
+             *     field that still holds the value named here, then resolves the row
+             *     from its current link. An earlier save copies the linked voice onto
+             *     the stored row, so while the row's link is unchanged the PUT keeps the
+             *     slot stored there for each borrowed engine sent and, where borrowed
+             *     slots are named here, for each engine neither sent nor named.
+             */
+            borrowedVoice?: {
+                ttsEngine?: components["schemas"]["Character"]["ttsEngine"];
+                overrideTtsVoices?: components["schemas"]["Character"]["overrideTtsVoices"];
+                /** @description Beside borrowed slots, the row has a map of its own, perhaps an empty one. */
+                ownMap?: boolean;
+                voiceUuid?: components["schemas"]["Character"]["voiceUuid"];
+                voiceStyle?: components["schemas"]["Character"]["voiceStyle"];
+            };
             evidence?: {
                 quote?: string;
                 note?: string;
@@ -8151,15 +8341,31 @@ export interface components {
                 characters: components["schemas"]["CarriedCharacter"][];
             };
         };
+        FfmpegDetectResult: {
+            /** @enum {string} */
+            state: "installed" | "not-installed";
+            /** @description A working ffmpeg and ffprobe are on PATH. */
+            installed: boolean;
+        };
+        FfmpegInstallJob: {
+            id: string;
+            /** @enum {string} */
+            status: "detecting" | "installing" | "installed" | "error";
+            /** @description Progress text, with a percentage while downloading. */
+            step: string | null;
+            error: string | null;
+            startedAt: number;
+            updatedAt: number;
+        };
         /**
          * @description Terminal reason a setup blocker is in its current state. `pass` is the
          *     shared healthy value. Mirrors BlockerCause in
          *     server/src/routes/setup-readiness.ts — keep them in lockstep.
          * @enum {string}
          */
-        BlockerCause: "python-missing" | "venv-missing" | "venv-broken" | "supervisor-exhausted" | "supervisor-tripped" | "unreachable-transient" | "unreachable-no-supervisor" | "sidecar-blocked" | "no-engine-installed" | "weights-missing" | "cannot-confirm-engine" | "package-broken" | "ffmpeg-missing" | "ffprobe-missing" | "both-missing" | "ffmpeg-too-old" | "ollama-unreachable" | "model-not-pulled" | "no-gemini-key" | "endpoint-missing" | "pass";
+        BlockerCause: "python-missing" | "venv-missing" | "venv-broken" | "venv-updating" | "venv-update-failed" | "supervisor-exhausted" | "supervisor-tripped" | "unreachable-transient" | "unreachable-no-supervisor" | "sidecar-blocked" | "no-engine-installed" | "weights-missing" | "cannot-confirm-engine" | "package-broken" | "ffmpeg-missing" | "ffprobe-missing" | "both-missing" | "ffmpeg-too-old" | "ollama-unreachable" | "model-not-pulled" | "no-gemini-key" | "endpoint-missing" | "pass";
         /** @enum {string} */
-        BlockerActionKind: "venv-bootstrap" | "qwen-install" | "kokoro-install" | "coqui-install" | "sidecar-restart" | "ollama-install" | "ollama-pull" | "navigate";
+        BlockerActionKind: "venv-bootstrap" | "venv-rebuild" | "venv-update" | "qwen-install" | "kokoro-install" | "coqui-install" | "ffmpeg-install" | "sidecar-restart" | "ollama-install" | "ollama-pull" | "navigate";
         /** @description A safe automated fix offered alongside a diagnosis. */
         BlockerAction: {
             kind: components["schemas"]["BlockerActionKind"];
@@ -8240,6 +8446,46 @@ export interface components {
             pythonFound: boolean;
             /** @enum {string} */
             process: "ready" | "starting" | "down" | "crashed";
+            /** @description Accelerator profile of the installed runtime, from its stamp. */
+            profile: string | null;
+            /**
+             * @description The profile the `tts.accelerator` setting or the detected card asks
+             *     for.
+             * @enum {string}
+             */
+            wantedProfile: "nvidia" | "amd" | "apple" | "cpu";
+            /**
+             * @description True while the graphics card could not be checked and nothing else
+             *     names one; `wantedProfile` is then only a placeholder. Read again
+             *     for the answer. Absent otherwise.
+             */
+            cardUnknown?: boolean;
+            /**
+             * @description `python`: the runtime was built for another Python, or its
+             *     interpreter is gone. `card`: in a container only, the installed
+             *     profile differs from `wantedProfile`. Null when neither applies.
+             *     A `fallback` naming `wantedProfile` suppresses `card` only; `python`
+             *     is still reported.
+             * @enum {string|null}
+             */
+            needsRebuild: "python" | "card" | null;
+            /** @description The card the installer could not use; it installed for CPU. */
+            fallback: {
+                wanted: string;
+                reason: string;
+            } | null;
+            /** @description The running runtime bootstrap job, so any page can follow it. */
+            job: components["schemas"]["VenvBootstrapJob"] | null;
+            /**
+             * @description Why Kokoro runs on the CPU although the runtime is for an NVIDIA card.
+             *     `no-build`: there is no GPU build of ONNX Runtime for this machine.
+             *     `not-installed`: its GPU support is not installed. Null otherwise,
+             *     while Kokoro's voice files are not installed, while the voice engine
+             *     reports the Kokoro package missing or failing to import, while a
+             *     runtime job runs, and when the voice engine verified CUDA.
+             * @enum {string|null}
+             */
+            kokoroCpuReason: "no-build" | "not-installed" | null;
         };
         EngineStatus: {
             /** @enum {string} */
@@ -11027,6 +11273,13 @@ export interface operations {
                 "application/json": {
                     voiceId: string;
                     ttsModelKey: "qwen3-tts-1.7b" | null;
+                    /**
+                     * @description `book` (#6243): `voiceId` is a character id, and only that row of this
+                     *     book is written. For a row that only borrowed its `voiceId`, which a
+                     *     write by voice id passes over.
+                     * @enum {string}
+                     */
+                    scope?: "book";
                 };
             };
         };
@@ -11042,7 +11295,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description voiceId missing or ttsModelKey invalid */
+            /** @description voiceId missing, or ttsModelKey or scope invalid */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -11319,7 +11572,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": Record<string, never>;
+                    "application/json": {
+                        /** @description #6259 — the voices of the book's rows after an emotion variant was recorded. No other design carries it. Absent when they could not be read back. */
+                        castVoices?: components["schemas"]["CastVoice"][];
+                    };
                 };
             };
             /** @description persona, sampleVoiceId, modelKey or emotion missing/invalid */
@@ -12561,27 +12817,32 @@ export interface operations {
                      *     every confirmed cast.json sharing the voiceId.
                      *     `series` limits the write to the `(author, series)` of
                      *     `bookId` (required when `scope: 'series'`).
+                     *     `book` writes one row: the character of `bookId`
+                     *     (required) whose own id is the path parameter.
                      * @enum {string}
                      */
-                    scope?: "series" | "workspace";
+                    scope?: "series" | "workspace" | "book";
                     /**
                      * @description Anchor book whose `(author, series)` defines the series
-                     *     scope. Required when `scope: 'series'`; ignored otherwise.
+                     *     scope, or the one book of `scope: 'book'`. Required for
+                     *     both. With `book` or `workspace` it also names the book whose
+                     *     `castVoices` the answer carries (#6259).
                      */
                     bookId?: string;
                 };
             };
         };
         responses: {
-            /** @description Applied to at least one linked character, but at least one other linked character was skipped (a residual-window clone, or — pre-existing — a same-book conflict). See `skipped`. */
+            /** @description Applied, with the resulting voices of `bookId`'s rows in `castVoices` (#6259); or applied to at least one linked character while at least one other was skipped (a residual-window clone, or — pre-existing — a same-book conflict): see `updated` and `skipped`. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        updated: number;
-                        skipped: {
+                        castVoices?: components["schemas"]["CastVoice"][];
+                        updated?: number;
+                        skipped?: {
                             /** @description Book folder that was skipped. Non-loopback requests receive the home directory collapsed to `~`; a path not under the home directory is unchanged. */
                             bookDir: string;
                             characterId: string;
@@ -12590,7 +12851,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Override written (or cleared) on every matching cast.json entry */
+            /** @description Override written (or cleared) on every matching cast.json entry, and the request named no book to answer `castVoices` for (or its rows could not be read back) */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -13216,6 +13477,8 @@ export interface operations {
                          *     UI shows an assignment the server declined to make.
                          */
                         written: ("qwen" | "coqui")[];
+                        /** @description #6259 — the voices of the book's rows after the assign. Absent when they could not be read back. */
+                        castVoices?: components["schemas"]["CastVoice"][];
                         /**
                          * @description Non-fatal advisory. Carries one of three signals:
                          *
@@ -14407,6 +14670,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         revision: components["schemas"]["SliceRevision"];
+                        /** @description #6259 — `cast` slice only: the voices of the rows as saved. */
+                        castVoices?: components["schemas"]["CastVoice"][];
                     };
                 };
             };
@@ -14824,6 +15089,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description #6259 — the voices of the book's rows after the step. Absent when they could not be read back; the step is saved all the same. */
+                        castVoices?: components["schemas"]["CastVoice"][];
                         declinedVoiceFrom: string[];
                         declinedVoiceUuids: string[];
                         /** @description The character's voiceUuid after the step (a fresh one when it was moved onto a voice of its own). */
@@ -14862,6 +15129,84 @@ export interface operations {
              *     was unreadable, moved or changed during the step and a retry can work.
              */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    copyVoiceToCharacter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+                characterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    sourceBookId: string;
+                    sourceCharacterId: string;
+                    /** @description Replace the target's own designed voice. Without it such a target answers 409 `voice_exists`. */
+                    replace?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The target character as it is now. `copied` false means it already uses that voice through a full link to another book, so nothing changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        copied: boolean;
+                        character: components["schemas"]["Character"];
+                    };
+                };
+            };
+            /** @description A field is missing, or source and target are the same character */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A book, the target or the source is gone */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description Nothing changed. `code` is one of `book_busy` (an analysis holds the
+             *     target book), `book_repaired_reload` (either book was repaired; reload),
+             *     `cloned_voice`, `target_cloned`, `no_voice`, `wrong_language`,
+             *     `voice_exists` or `voice_files_missing`.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description The voice is being saved at that moment, a disk error, or a lock
+             *     timeout. Nothing changed; the `error` sentence holds no path.
+             */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A cast, a linked book or a library entry could not be read. Nothing changed. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14912,7 +15257,7 @@ export interface operations {
                             gender?: components["schemas"]["Character"]["gender"];
                             ageRange?: components["schemas"]["Character"]["ageRange"];
                         };
-                        /** @description Present only when the link moved the character onto the target's voice (#4095). The client mirrors it onto the character and onto `movedCharacterIds`. */
+                        /** @description Present only when the link moved the character onto the target's voice (#4095, #6304), on a relink or on a first link of a character with no qwen voice. The client mirrors it onto the character and onto `movedCharacterIds`. */
                         voice?: {
                             /** @description The target's voiceUuid; null when it has none (the character then renders the target's legacy key). */
                             voiceUuid: string | null;
@@ -14928,6 +15273,15 @@ export interface operations {
                                     };
                                 };
                             } | null;
+                            /** @description The target's `overrideTtsVoices` slots for engines other than qwen, when the link copied them onto the character. The client merges them under the character's own slots, not onto `movedCharacterIds`. */
+                            otherSlots?: {
+                                [key: string]: {
+                                    name: string;
+                                    libraryUuid?: string;
+                                    /** @enum {string} */
+                                    provenance?: "designed" | "cloned" | "imported";
+                                };
+                            };
                             /** @description Other characters in the same book that were on the character's voice and moved with it. */
                             movedCharacterIds: string[];
                         };
@@ -15471,6 +15825,8 @@ export interface operations {
                         ok: boolean;
                         /** @enum {string} */
                         removed: "whisper" | "angry" | "excited" | "sad";
+                        /** @description #6259 — the voices of the book's rows after the step. Absent when they could not be read back. */
+                        castVoices?: components["schemas"]["CastVoice"][];
                     };
                 };
             };
@@ -15685,6 +16041,11 @@ export interface operations {
                 content: {
                     "application/json": {
                         repairEpoch?: string | null;
+                        /**
+                         * @description Why Kokoro has no GPU support, as `RuntimeStatus.kokoroCpuReason`.
+                         * @enum {string|null}
+                         */
+                        kokoroCpuReason?: "no-build" | "not-installed" | null;
                     } & {
                         [key: string]: unknown;
                     };
@@ -15812,6 +16173,90 @@ export interface operations {
             };
         };
     };
+    detectFfmpeg: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether both are on PATH. No job is started. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FfmpegDetectResult"];
+                };
+            };
+        };
+    };
+    startFfmpegInstall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Job accepted and started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FfmpegInstallJob"];
+                };
+            };
+            /** @description Not running in a container. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
+        };
+    };
+    getFfmpegInstallJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current job state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FfmpegInstallJob"];
+                };
+            };
+            /** @description No such job. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
+        };
+    };
     detectVenv: {
         parameters: {
             query?: never;
@@ -15839,7 +16284,23 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description Remove the voice engine runtime and build it again. The voice
+                     *     engine is stopped for the duration.
+                     */
+                    rebuild?: boolean;
+                    /**
+                     * @description Retry the in-place update of the runtime to this release's
+                     *     requirements. The voice engine is stopped for the duration.
+                     *     Ignored when `rebuild` is true.
+                     */
+                    update?: boolean;
+                };
+            };
+        };
         responses: {
             /** @description Job accepted and started. */
             202: {
@@ -15848,6 +16309,23 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VenvBootstrapJob"];
+                };
+            };
+            /**
+             * @description The request was refused. Any request, a plain install included, is
+             *     refused while the app adds packages to the runtime at start. A
+             *     rebuild or update is also refused while a generation, voice-design
+             *     or analysis job is running. `error` says which.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        busyBooks?: string[];
+                    };
                 };
             };
         };

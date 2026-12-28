@@ -72,6 +72,7 @@ const getAnalyzerModelsMock = vi.fn();
 const getAnalysisStateMock = vi.fn();
 const mergeCharactersMock = vi.fn();
 const unlinkAliasMock = vi.fn();
+const repointAliasMock = vi.fn();
 const getBookBusyMock = vi.fn(async (..._a: unknown[]): Promise<string[]> => []);
 const linkPriorMock = vi.fn();
 
@@ -203,6 +204,7 @@ vi.mock('../lib/api', async (importOriginal) => {
          merge's re-read waits on. */
       mergeCharacters: (...args: unknown[]) => mergeCharactersMock(...args),
       unlinkAlias: (...args: unknown[]) => unlinkAliasMock(...args),
+      repointAlias: (...args: unknown[]) => repointAliasMock(...args),
       getBookBusy: (...args: unknown[]) => getBookBusyMock(...args),
       /* The drawer's manual prior-book link (review pass 3, H). */
       linkPriorCharacter: (...args: unknown[]) => linkPriorMock(...args),
@@ -261,6 +263,9 @@ vi.mock('../components/upgrade-card', () => ({ UpgradeCard: () => null }));
 vi.mock('./duplicate-book-repair-banner', () => ({
   DuplicateBookRepairBanner: () => <div data-testid="duplicate-book-repair-banner-mount" />,
 }));
+vi.mock('./kokoro-cpu-banner', () => ({
+  KokoroCpuBanner: () => <div data-testid="kokoro-cpu-banner-mount" />,
+}));
 vi.mock('./repair-reload-blocked', () => ({
   RepairReloadBlocked: () => <div data-testid="repair-reload-blocked-mount" />,
 }));
@@ -289,6 +294,12 @@ vi.mock('../modals/profile-drawer', async () => {
           <button
             data-testid="mock-profile-unlink"
             onClick={() => void p.onUnlinkAlias?.(p.character.id, 'Liza', { mode: 'split' }).catch(() => {})}
+          />
+          <button
+            data-testid="mock-profile-repoint"
+            onClick={() =>
+              void p.onUnlinkAlias?.(p.character.id, 'Liza', { mode: 'move', targetCharacterId: 'other' })
+            }
           />
           <button data-testid="mock-profile-reassign" onClick={() => p.onReassignLines?.(p.character.id)} />
           <button data-testid="mock-profile-review-duplicate" onClick={() => p.onReviewDuplicate?.()} />
@@ -1219,6 +1230,29 @@ describe('Layout — editing surfaces outside the view are gated with it (#3519)
     hold(store, 'b1');
     expect(await screen.findByRole('button', { name: 'Rename character' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Narrator of b1' })).toBeInTheDocument();
+  });
+
+  /* #6243 — an old Assign left Bob holding Eliza's voice id, so Bob finds Eliza's card. */
+  it.each([
+    ['eliza', true],
+    ['bob', false],
+  ])('offers the duplicate review of a card on the profile of its character only (%s: %s)', async (id, shown) => {
+    const store = makeStore();
+    profileDrawerStub.on = true;
+    hold(store, 'b1');
+    open(store, 'b1');
+    act(() => {
+      store.dispatch(
+        castActions.hydrateCharacters([
+          ...castOf('b1'),
+          { id: 'bob', name: 'Bob', role: '', color: 'narrator', voiceId: 'v-eliza', matchedFrom: { bookTitle: 'Book b1' } } as never,
+        ]),
+      );
+    });
+    await renderApp(store);
+    act(() => { store.dispatch(uiActions.setOpenProfileId(id)); });
+    fireEvent.click(await screen.findByTestId('mock-profile-review-duplicate'));
+    expect(!!screen.queryByText('Same person across books?')).toBe(shown);
   });
 
   /* Surfaces whose open state is in the store, which a book switch leaves set. */
@@ -2780,6 +2814,7 @@ describe('Layout — tier-modal 1.7B eligibility converges on the shared voice-r
       lines: 8,
       ttsEngine: 'qwen',
       voiceId: 'vid-linh',
+      matchedFrom: { bookId: 'b0', characterId: 'linh-prior' },
     } as Character,
     {
       id: 'undesigned',
@@ -2797,6 +2832,7 @@ describe('Layout — tier-modal 1.7B eligibility converges on the shared voice-r
       name: 'Linh',
       gradient: ['#111111', '#222222'],
       ttsVoice: { provider: 'qwen', name: 'linh-v1' },
+      overrideTtsVoices: { qwen: { name: 'linh-v1' } },
     } as unknown as Voice,
   ];
 
@@ -3197,6 +3233,20 @@ describe('Layout — duplicate-bookId repair banner (#3713)', () => {
       </Provider>,
     );
     expect(await screen.findByTestId('duplicate-book-repair-banner-mount')).toBeInTheDocument();
+  });
+
+  it('mounts the KokoroCpuBanner (#6170)', async () => {
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<Layout />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+    expect(await screen.findByTestId('kokoro-cpu-banner-mount')).toBeInTheDocument();
   });
 
   it('mounts the RepairReloadBlocked notice (the reload-loop fallback)', async () => {
@@ -7182,6 +7232,43 @@ describe('Layout — a rejected profile-drawer merge re-reads the cast (plan 291
     } finally {
       getBookBusyMock.mockImplementation(async () => []);
     }
+  });
+
+  it.each([
+    ['a split', 'mock-profile-unlink', unlinkAliasMock],
+    ['a moved', 'mock-profile-repoint', repointAliasMock],
+  ])('%s alias takes the rows the route names off their shared voice (#6283)', async (_, button, mock) => {
+    /* A move needs a row to move the alias to. */
+    const characters = [
+      { id: 'eliza', name: 'Eliza', role: '', color: 'narrator' },
+      { id: 'other', name: 'Other', role: '', color: 'peach' },
+    ];
+    getBookStateMock.mockImplementation(async (id: string) =>
+      bookStateFor(id, null, { cast: { characters } }),
+    );
+    const store = makeStore();
+    openAt(store, 'A');
+    renderLayoutAt(store, 'A');
+    await waitFor(() => expect(store.getState().manuscript.bookId).toBe('A'));
+    const eliza = () => store.getState().cast.characters.find((c) => c.id === 'eliza')!;
+    act(() => {
+      store.dispatch(
+        castActions.updateCharacter(
+          { ...eliza(), voiceId: 'v', sharedVoiceId: 'v' },
+          { routeBacked: true },
+        ),
+      );
+      store.dispatch(uiActions.setOpenProfileId('eliza'));
+    });
+    mock.mockResolvedValueOnce({
+      newCharacter: { id: 'liza', name: 'Liza', role: '', color: 'narrator' },
+      impactedChapters: [],
+      alreadyPresent: false,
+      leftShare: ['eliza'],
+    });
+    fireEvent.click(await screen.findByTestId(button));
+    await waitFor(() => expect(eliza().ownVoiceId).toBe('v'));
+    expect(eliza().sharedVoiceId).toBeUndefined();
   });
 });
 

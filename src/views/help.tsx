@@ -48,7 +48,7 @@ const GETTING_STARTED: Array<{ title: string; body: string }> = [
     title: 'Let it read',
     body:
       'The analyzer reads every chapter, finds the characters, and works out who speaks each ' +
-      'line. It runs on your own machine (with a free cloud fallback) and takes a few minutes — ' +
+      'line. It runs on your own machine (with an optional free cloud fallback) and takes a few minutes — ' +
       'sometimes longer for a big book on a local model — feel free to wander off; it keeps going without you.',
   },
   {

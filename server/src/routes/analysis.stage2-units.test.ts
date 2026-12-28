@@ -25,10 +25,12 @@ import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
 import { parsePdf } from '../parsers/pdf.js';
 import { parseText } from '../parsers/text.js';
 import { createStage2ShapeLatch } from '../analyzer/stage2-output-shape.js';
+import { hasWrappedLines, joinWrappedLines } from '../analyzer/wrapped-lines.js';
 import { captureChapterStages } from '../analyzer/attribution-eval/run-eval.js';
 import { resolveCapacity } from '../analyzer/capacity.js';
 import { OpenAIAnalyzer } from '../analyzer/openai.js';
 import { analyzerEndpointSchema } from '../workspace/analyzer-endpoints.js';
+import { wrapLines } from '../test-utils/wrap-lines.js';
 import { attributeChapterStage2 } from './analysis.js';
 
 /* The transport reads its retry backoffs at import; without this a re-sent 429 or 500
@@ -73,12 +75,33 @@ const FULL: SentenceOutput[] = stage2Schema.parse(
   JSON.parse(read('../analyzer/__fixtures__/stage2-compact/coalfall-ch1.full.json')),
 ).sentences;
 
-/** A full-text reply that covers any span: one narrator sentence per paragraph. */
-const paragraphSentences = (text: string): SentenceOutput[] =>
+/* #6494 — switches the second-opinion check off, for the pre-seam snapshots. */
+const quotedCheck = vi.hoisted(() => ({ off: false }));
+vi.mock('../analyzer/stage2-quoted-speech.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../analyzer/stage2-quoted-speech.js')>();
+  return {
+    ...real,
+    isNarratedQuotesBreach: (share: Parameters<typeof real.isNarratedQuotesBreach>[0]) =>
+      !quotedCheck.off && real.isNarratedQuotesBreach(share),
+  };
+});
+
+/* #6494 — a double's reply must use the cast on spoken lines, or it gets a second opinion. */
+const speakerOf = (line: string, spoken: string): string => (/[“"]/.test(line) ? spoken : 'narrator');
+
+/** A full-text reply that covers any span: one sentence per paragraph, `spoken`
+    speaking those with a quote mark and the narrator the rest. */
+const paragraphSentences = (text: string, spoken = 'wren'): SentenceOutput[] =>
   text
     .split(/\n+/)
     .filter((line) => /[\p{L}\p{N}]/u.test(line))
-    .map((line, i) => ({ id: i + 1, chapterId: 1, characterId: 'narrator', confidence: 0.9, text: line }));
+    .map((line, i) => ({
+      id: i + 1,
+      chapterId: 1,
+      characterId: speakerOf(line, spoken),
+      confidence: 0.9,
+      text: line,
+    }));
 
 function baseDouble(runStage2Chapter: Analyzer['runStage2Chapter']): Analyzer {
   return {
@@ -121,6 +144,27 @@ describe('attributeChapterStage2 — output shape `full` (invariant 2)', () => {
   /* `full` is not the default, so say so. */
   beforeEach(() => {
     vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'full');
+    /* The snapshots hold an all-narrator reply, and predate the second opinion it
+       now gets (#6494). */
+    quotedCheck.off = true;
+  });
+  afterEach(() => {
+    quotedCheck.off = false;
+  });
+
+  it('asks each section of that reply once more at the default settings', async () => {
+    quotedCheck.off = false;
+    vi.stubEnv('STAGE2_CHUNK_CHAR_BUDGET', '2500');
+    const inputs: string[] = [];
+    await run(
+      baseDouble(async (_m, _c, _p, call) => {
+        inputs.push(call.inputBody!);
+        return { sentences: paragraphSentences(call.inputBody!, 'narrator') };
+      }),
+    );
+    const sections = new Set(inputs).size;
+    expect(sections).toBeGreaterThanOrEqual(2);
+    expect(inputs).toHaveLength(2 * sections);
   });
 
   /* The snapshots were taken from the code before the units seam existed. */
@@ -137,7 +181,7 @@ describe('attributeChapterStage2 — output shape `full` (invariant 2)', () => {
           handoffKey: stage2HandoffKey(chapterId, call.stage2CallSeq),
           inputBody: call.inputBody,
         });
-        return { sentences: structuredClone(reply ?? paragraphSentences(call.inputBody!)) };
+        return { sentences: structuredClone(reply ?? paragraphSentences(call.inputBody!, 'narrator')) };
       }),
     );
     expect(calls.length).toBeGreaterThanOrEqual(budget ? 2 : 1);
@@ -155,15 +199,16 @@ const ROSTER = dedupeRosterByName(STAGE1.characters, [], {
 
 const UNITS = buildStage2Units(BODY, ROSTER, conventionsFor('en')!);
 
-/** A units reply that passes U1 to U5: each line's first word, all narrator. */
-const goodReply = (inputBody: string): { u: Array<[number, string, string]> } => ({
+/** A units reply that passes U1 to U5: each line's first word; `spoken` speaks
+    the lines with a quote mark. */
+const goodReply = (inputBody: string, spoken = 'wren'): { u: Array<[number, string, string]> } => ({
   u: inputBody
     .split('\n')
     .filter(Boolean)
     .map((line) => [
       Number(/^(\d+): /.exec(line)![1]),
       cutTags(line.replace(/^\d+: /, '')).match(WORD_TOKEN_RE)?.[0] ?? '',
-      'narrator',
+      speakerOf(line, spoken),
     ]),
 });
 
@@ -239,6 +284,12 @@ describe('attributeChapterStage2 — output shape `shadow`', () => {
     expect(double.full).toHaveBeenCalledTimes(2);
   });
 
+  it('records an accepted reply that gives the dialogue to the narrator', async () => {
+    const units: UnitsFn = async (_m, _c, _p, call) => goodReply(call.inputBody!, 'narrator');
+    await run(shadowDouble({ units }).analyzer);
+    expect(await readRecord()).toMatchObject({ verdict: 'accepted', narratedDialogue: true });
+  });
+
   it('records a reply missing one number as unit-numbers, with no shift figures', async () => {
     const double = shadowDouble({
       units: async (_m, _c, _p, call) => ({ u: goodReply(call.inputBody!).u.slice(0, -1) }),
@@ -277,13 +328,42 @@ describe('attributeChapterStage2 — output shape `shadow`', () => {
     const asWren = async (c: StageCall) => ({
       sentences: paragraphSentences(c.inputBody!).map((s) => ({ ...s, characterId: 'wren' })),
     });
-    await run(shadowDouble({ fullA: asWren, fullB: asWren }).analyzer);
+    const units: UnitsFn = async (_m, _c, _p, call) => goodReply(call.inputBody!, 'narrator');
+    await run(shadowDouble({ units, fullA: asWren, fullB: asWren }).analyzer);
     const { lostSpeakers } = await readRecord();
 
     expect(lostSpeakers).toHaveLength(1);
     expect(lostSpeakers![0].id).toBe('wren');
     expect(lostSpeakers![0].units.length).toBeGreaterThanOrEqual(3);
     expect(lostSpeakers![0].given).toEqual({ narrator: lostSpeakers![0].units.length });
+  });
+
+  /* #6489 — a shortened id is the same person on every side of the comparison. */
+  it('resolves shortened ids in the full replies for the comparison only', async () => {
+    const hale = { ...STAGE1.characters[0], id: 'mrs-adeline-hale', name: 'Mrs. Adeline Hale', aliases: [] };
+    const asShort = async (c: StageCall) => ({
+      sentences: paragraphSentences(c.inputBody!).map((s) => ({ ...s, characterId: 'adeline' })),
+    });
+    const double = shadowDouble({
+      fullA: asShort,
+      fullB: asShort,
+      units: async (_m, _c, _p, call) => ({
+        u: goodReply(call.inputBody!).u.map(([n, w]) => [n, w, 'adeline'] as [number, string, string]),
+      }),
+    });
+    const result = await run(double.analyzer, CHAPTER, {
+      stage1: { ...STAGE1, characters: [...STAGE1.characters, hale] },
+    });
+    const record = await readRecord();
+
+    expect(record.verdict).toBe('accepted');
+    for (const side of [record.unitsVsFullA!, record.fullBVsFullA!]) {
+      expect(side.agreeingChars).toBe(side.comparedChars);
+    }
+    expect(record.lostSpeakers).toEqual([]);
+    const stored = result.sentences.map((s) => s.characterId);
+    expect(stored).toContain('adeline');
+    expect(stored).not.toContain(hale.id);
   });
 
   it('compares a reply sent out of order by its numbers, not its array order', async () => {
@@ -486,6 +566,75 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(fallbackLines()).toEqual([]);
   });
 
+  it('accepts a reply full of shortened names, with no fallback (#6489)', async () => {
+    const short = (i: number) => (i % 2 ? 'hollis' : 'sparrow');
+    const double = unitsDouble(async (_m, _c, _p, call) => ({
+      u: goodReply(call.inputBody!).u.map(([n, w], i) => [n, w, short(i)]),
+    }));
+    const result = await run(double.analyzer);
+
+    /* The structure engine may move a tagged line to the tag's own speaker afterwards. */
+    const spoke = new Set(result.sentences.map((s) => s.characterId));
+    expect([...spoke]).toEqual(expect.arrayContaining(['pell', 'wren']));
+    expect([...spoke].filter((id) => !STAGE1.characters.some((c) => c.id === id))).toEqual(
+      spoke.has('narrator') ? ['narrator'] : [],
+    );
+    expect(double.full).not.toHaveBeenCalled();
+    expect(fallbackLines()).toEqual([]);
+  });
+
+  it('accepts an echo that is the mark a line opens with, with no full-text call (#6490)', async () => {
+    const double = unitsDouble(async (_m, _c, _p, call) => {
+      const lines = call.inputBody!.split('\n').filter(Boolean);
+      return {
+        u: goodReply(call.inputBody!).u.map(([n, w, who], i) => [
+          n,
+          /^\d+: (\p{P})/u.exec(lines[i])?.[1] ?? w,
+          who,
+        ]),
+      };
+    });
+    await run(double.analyzer);
+
+    expect(double.full).not.toHaveBeenCalled();
+    expect(fallbackLines()).toEqual([]);
+  });
+
+  it('ignores a split at a line’s own start, with no full-text call (#6490)', async () => {
+    const double = unitsDouble(async (_m, _c, _p, call) => ({
+      u: goodReply(call.inputBody!).u.map(([n, w, who]) => [
+        n,
+        w,
+        who,
+        ...(n === 1 ? [{ split: { start: w, who: 'wren' } }] : []),
+      ]) as Array<[number, string, string]>,
+    }));
+    const result = await run(double.analyzer);
+
+    expect(result.sentences).toHaveLength(UNITS.length);
+    expect(double.full).not.toHaveBeenCalled();
+    expect(fallbackLines()).toEqual([]);
+  });
+
+  it('keeps a split found nowhere for review, with no full-text call (#6490)', async () => {
+    const double = unitsDouble(async (_m, _c, _p, call) => ({
+      u: goodReply(call.inputBody!).u.map(([n, w]) => [
+        n,
+        w,
+        'wren',
+        ...(n === 2 ? [{ split: { start: 'no such words here', who: 'pell' } }] : []),
+      ]) as Array<[number, string, string]>,
+    }));
+    const result = await run(double.analyzer);
+
+    const text = extractInlineEmotion(cutTags(BODY.slice(UNITS[1].start, UNITS[1].end))).text;
+    const marked = result.sentences.find((s) => s.text === text)!;
+    expect(marked.confidence).toBeLessThan(0.75);
+    expect(marked).not.toHaveProperty('review');
+    expect(double.full).not.toHaveBeenCalled();
+    expect(fallbackLines()).toEqual([]);
+  });
+
   it('sends the numbered lines as the prompt body and as `inputBody`', async () => {
     const double = unitsDouble();
     await run(double.analyzer);
@@ -567,7 +716,8 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     let server: Server;
     let posts: string[];
 
-    /* `message` null sends an empty body; `all` refuses the full-text call too. */
+    /* `message` null sends an empty body; `all` refuses the full-text call too. A 200 sends
+       `message` as the units reply itself. */
     async function endpointRefusingUnits(status: number, message: string | null, all = false) {
       posts = [];
       server = createServer((req, res) => {
@@ -581,12 +731,13 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
             return;
           }
           posts.push(raw);
-          if (raw.includes('split into the numbered lines') || (all && raw.includes('# Stage 2 '))) {
+          const units = raw.includes('split into the numbered lines');
+          if (status !== 200 && (units || (all && raw.includes('# Stage 2 ')))) {
             res.writeHead(status, { 'content-type': 'application/json' });
             res.end(message === null ? '' : JSON.stringify({ error: { message, code: status } }));
             return;
           }
-          const content = JSON.stringify({ sentences: paragraphSentences(BODY) });
+          const content = units && status === 200 ? message : JSON.stringify({ sentences: paragraphSentences(BODY) });
           res.writeHead(200, { 'content-type': 'text/event-stream' });
           res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\n\n`);
           res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
@@ -661,6 +812,32 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
       expect(posts).toHaveLength(status === 500 ? 3 : 1);
       expect(posts.every((p) => p.includes('split into the numbered lines'))).toBe(true);
       expect(fallbackLines()).toEqual([]);
+    });
+
+    const brokenReply = () =>
+      JSON.stringify(goodReply(renderUnitLines(BODY, UNITS))).replace('],[2,', ',[2,');
+
+    it('reads a reply with a missing bracket line by line, with no second request (#6490)', async () => {
+      const analyzer = await endpointRefusingUnits(200, brokenReply());
+      const warned = vi.spyOn(console, 'warn');
+      const result = await runOn(analyzer);
+
+      expect(warned.mock.calls.map(String).filter((m) => m.includes('required JSON cleanup'))).toEqual([]);
+      expect(warned.mock.calls.map(String).filter((m) => m.includes('read line by line'))).toHaveLength(1);
+
+      expect(posts.filter((p) => p.includes('# Stage 2 '))).toHaveLength(1);
+      expect(result.sentences).toHaveLength(UNITS.length);
+      expect(fallbackLines()).toEqual([]);
+    });
+
+    it('asks again, then in full text, when a broken reply misses a line (#6490)', async () => {
+      const analyzer = await endpointRefusingUnits(200, brokenReply().replace(/,\[3,[^\]]*\]/, ''));
+      await runOn(analyzer);
+
+      expect(posts.filter((p) => p.includes('# Stage 2 '))).toHaveLength(3);
+      expect(fallbackLines()).toEqual([
+        '[analysis:stage2-units] ch=1 seq=0 fallback reason=invalid-output',
+      ]);
     });
 
     /* The transport re-sends a 429 itself; its text does not make it a size refusal. */
@@ -757,7 +934,7 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
 
     expect(double.units).not.toHaveBeenCalled();
     expect(double.full).toHaveBeenCalledTimes(2);
-    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru']);
+    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru engine=local']);
   });
 
   it('runs full text on a forked attribution prompt, logging the skip once per run', async () => {
@@ -791,28 +968,32 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(skipLines()).toEqual([]);
   });
 
-  /* A body with line breaks inside its paragraphs: a unit would end at each. */
-  const WRAPPED_BODY = Array(4)
-    .fill('She had never once thought about how in the world she\nwas going to get out again.')
-    .join('\n\n');
+  /* A body with line breaks inside its paragraphs: a unit would end at each. One of them
+     is a short line, so the width says nothing and the lines are not joined (#6301). */
+  const WRAPPED_BODY = [
+    ...Array(4).fill('She had never once thought about how in the world she\nwas going to get out again.'),
+    'He said\nnothing at all that anyone on the quay could make out.',
+  ].join('\n\n');
   const wrappedChapter = { id: 7, title: 'Seven', body: WRAPPED_BODY };
   const wrappedLine = (id: number) =>
-    `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=${id}`;
+    `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=${id} (uneven-width)`;
 
-  it('runs every chapter of a parsed PDF as full text', async () => {
+  it('gives the chapters of a parsed PDF the short format, on their joined lines', async () => {
     const pdf = await parsePdf(
       readFileSync(
         new URL('../parsers/__fixtures__/gutenberg-alice-bare-numeral.pdf', import.meta.url),
       ),
       { fileName: 'alice.pdf', extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION },
     );
+    const chapters = pdf.chapters.slice(0, 4);
     const double = unitsDouble();
-    for (const chapter of pdf.chapters.slice(0, 4)) {
+    for (const chapter of chapters) {
       await run(double.analyzer, { id: chapter.id, title: chapter.title, body: chapter.body });
     }
 
-    expect(double.units).not.toHaveBeenCalled();
-    expect(skipLines()).toEqual(pdf.chapters.slice(0, 4).map((c) => wrappedLine(c.id)));
+    expect(double.units).toHaveBeenCalled();
+    expect(double.full).not.toHaveBeenCalled();
+    expect(skipLines()).toEqual([]);
   });
 
   it('runs a hard-wrapped text body as full text, logging once though it is chunked', async () => {
@@ -979,5 +1160,238 @@ describe('attributeChapterStage2 — output shape with the knob unset (default)'
 
     expect(double.units).not.toHaveBeenCalled();
     expect(double.full).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* #6301 (plan 298, "Joining wrapped lines"): a hard-wrapped chapter runs the
+   short format on its joined text. */
+describe('attributeChapterStage2 — a chapter with its wrapped lines joined', () => {
+  const en = conventionsFor('en')!;
+  /* A scene break, and a word broken at a line end that the chapter also prints whole. */
+  const INTACT = BODY.replace(/\n\n/, '\n\n* * *\n\n');
+  const WRAPPED = (() => {
+    const text = wrapLines(INTACT);
+    for (const m of text.matchAll(/(?<=\p{Ll})\n(\p{Ll}{6,}) /gu)) {
+      if (text.split(m[1]).length < 3) continue;
+      const at = m.index;
+      return `${text.slice(0, at)} ${m[1].slice(0, 3)}-\n${m[1].slice(3)}${text.slice(at + 1 + m[1].length)}`;
+    }
+    throw new Error('no word to break');
+  })();
+  const JOINED = (joinWrappedLines(WRAPPED, en) as { text: string }).text;
+  const chapter = (body: string) => ({ ...CHAPTER, body });
+  const joinedLine = '[analysis:stage2-units] joined wrapped lines ch=1';
+
+  let log: MockInstance<typeof console.log>;
+  const lines = (part: string) =>
+    log.mock.calls.map((args) => String(args[0])).filter((line) => line.includes(part));
+
+  beforeEach(() => {
+    vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'compact');
+    log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  it('stores whole sentences: no cut at a line end, no line break, no stray hyphen', async () => {
+    expect(hasWrappedLines(WRAPPED)).toBe(true);
+    const intact = await run(unitsDouble().analyzer, chapter(INTACT));
+    const double = unitsDouble();
+    const result = await run(double.analyzer, chapter(WRAPPED));
+
+    expect(double.units).toHaveBeenCalledTimes(1);
+    expect(double.full).not.toHaveBeenCalled();
+    expect(double.units.mock.calls[0][2]).toContain(JOINED);
+    expect(result.sentences.filter((s) => /\n/.test(s.text))).toEqual([]);
+    /* Text, speaker, confidence and scene break of the book as it was before wrapping. */
+    expect(result.sentences).toEqual(intact.sentences);
+    expect(result.sentences.some((s) => s.sceneBreakBefore)).toBe(true);
+    expect(lines(joinedLine)).toHaveLength(1);
+    expect(lines('skipped:')).toEqual([]);
+  });
+
+  it('puts the scene break after a sentence with a word broken at a line end', async () => {
+    const body = [
+      WRAPPED,
+      'The harbour lamps had been burning since four that morning, and the har-\nbour master had not come to put them out.',
+      '* * *',
+      'Morning came slowly.',
+    ].join('\n\n');
+    const { sentences } = await run(unitsDouble().analyzer, chapter(body));
+
+    expect(sentences.filter((s) => s.sceneBreakBefore).at(-1)!.text).toBe('Morning came slowly.');
+  });
+
+  it('keeps the speaker of a quotation that ran over a line end', async () => {
+    const roster = ROSTER;
+    const joinedUnits = buildStage2Units(JOINED, roster, en);
+    const speech = joinedUnits.flatMap((u, i) => (u.kind === 'speech' && u.evidence ? [i] : []));
+    const right: UnitsFn = async (_m, _c, _p, call) => ({
+      u: goodReply(call.inputBody!).u.map(([n, w], i) => [n, w, joinedUnits[i].evidence ?? 'narrator']),
+    });
+    const { sentences } = await run(unitsDouble(right).analyzer, chapter(WRAPPED));
+
+    expect(speech.length).toBeGreaterThan(3);
+    expect(speech.map((i) => sentences[i].characterId)).toEqual(speech.map((i) => joinedUnits[i].evidence));
+  });
+
+  const refuse = (err: unknown): UnitsFn => async () => {
+    throw err;
+  };
+  /* Every step must read the one joined text, so the chapter runs exactly as a book
+     that was never wrapped. */
+  it.each<[string, () => UnitsFn | undefined, Record<string, string>]>([
+    ['in one call', () => undefined, {}],
+    ['in several sections', () => undefined, { STAGE2_CHUNK_CHAR_BUDGET: '2500' }],
+    [
+      'with a rejected reply redone in the long format',
+      () => async (_m, _c, _p, call) => ({ u: goodReply(call.inputBody!).u.slice(0, -1) }),
+      { STAGE2_CHUNK_CHAR_BUDGET: '2500' },
+    ],
+    ['over the tokens-per-minute limit', () => refuse(new RequestExceedsTpmError('k', 8500, 8000)), {}],
+    [
+      'over a size limit of the provider',
+      () => refuse(Object.assign(new Error('too large'), { status: 413 })),
+      {},
+    ],
+    [
+      'with a cut-off reply, split again',
+      () => {
+        let first = true;
+        return async (_m, _c, _p, call) => {
+          if (first) {
+            first = false;
+            throw new AnalyzerTruncatedError('ollama', 'length', 100);
+          }
+          return goodReply(call.inputBody!);
+        };
+      },
+      {},
+    ],
+    [
+      'with the knob changed to `full` part-way',
+      () => async (_m, _c, _p, call) => {
+        vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'full');
+        return goodReply(call.inputBody!);
+      },
+      { STAGE2_CHUNK_CHAR_BUDGET: '2500' },
+    ],
+    ['in shadow mode', () => undefined, { STAGE2_OUTPUT_SHAPE: 'shadow' }],
+  ])('makes the calls and the sentences of a book that was never wrapped: %s', async (_name, reply, env) => {
+    const go = async (body: string, options: SeamOptions) => {
+      vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'compact');
+      for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+      const double = unitsDouble(reply());
+      const result = await run(double.analyzer, chapter(body), options);
+      const calls = [double.units, double.full].map((f) => f.mock.calls.map(([, , p, c]) => [p, c.inputBody]));
+      return { calls, sentences: result.sentences };
+    };
+    const got = await go(WRAPPED, {});
+    const expected = await go(JOINED, {});
+
+    expect(expected.calls[0].length).toBeGreaterThan(0);
+    expect(got).toEqual(expected);
+  });
+
+  /* What stays long must stay today's call, byte for byte: the stored lines, unjoined. */
+  const stayedLong = async (body: string, options: SeamOptions) => {
+    const double = unitsDouble();
+    const result = await run(double.analyzer, chapter(body), options);
+    const plain = unitsDouble();
+    const expected = await run(plain.analyzer, chapter(body), {
+      ...options,
+      outputShapeOverride: 'full',
+    });
+    expect(double.units).not.toHaveBeenCalled();
+    expect(double.full.mock.calls.map(([, , p, c]) => [p, c.inputBody])).toEqual(
+      plain.full.mock.calls.map(([, , p, c]) => [p, c.inputBody]),
+    );
+    expect(double.full.mock.calls[0][2]).toContain(body.trim());
+    expect(result.sentences).toEqual(expected.sentences);
+    expect(lines(joinedLine)).toEqual([]);
+  };
+
+  const paragraphs = INTACT.split('\n\n');
+  const verse = Array.from({ length: 40 }, (_, i) => `The ${i} lamps along the quay\nBurned low above the water\nAnd nobody was there`);
+  it.each<[string, string, SeamOptions]>([
+    ['uneven-width', wrapLines(INTACT, [72, 72, 40, 72, 68]), {}],
+    ['verse', [...paragraphs.slice(0, 6).map((p) => wrapLines(p)), ...verse].join('\n\n'), {}],
+  ])('sends the present long prompt when the chapter is not joined: %s (%#)', async (reason, body, options) => {
+    await stayedLong(body, options);
+    expect(lines('skipped:')).toEqual([
+      `[analysis:stage2-units] skipped: line breaks inside paragraphs ch=1 (${reason})`,
+    ]);
+  });
+
+  it.each<[string, SeamOptions, Record<string, string>]>([
+    ['the knob is `full`', {}, { STAGE2_OUTPUT_SHAPE: 'full' }],
+    ['the caller pins `full`', { outputShapeOverride: 'full' }, {}],
+    ['the book is Russian', { stageCall: { language: 'ru' } as StageCall }, {}],
+    ['Gemini serves the chapter', { analyzerEngine: 'gemini' }, {}],
+    ['the structure engine is off', {}, { STRUCTURE_ENGINE: 'false' }],
+  ])('sends the present long prompt, unjoined, when %s', async (_name, options, env) => {
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    await stayedLong(WRAPPED, options);
+    expect(lines('line breaks inside paragraphs')).toEqual([]);
+  });
+
+  it('sends the present long prompt, unjoined, with a forked attribution prompt', async () => {
+    vi.mocked(readPrompt).mockResolvedValueOnce({
+      id: 'prompt.sentenceAttribution',
+      text: 'mine',
+      defaultText: 't',
+      isForked: true,
+    } as Awaited<ReturnType<typeof readPrompt>>);
+    await stayedLong(WRAPPED, {});
+  });
+
+  it('sends the present long prompt, unjoined, to an analyzer without the units method', async () => {
+    const full = vi.fn<Analyzer['runStage2Chapter']>(async (_m, _c, _p, call) => ({
+      sentences: paragraphSentences(call.inputBody!),
+    }));
+    await run(baseDouble(full), chapter(WRAPPED));
+
+    expect(full.mock.calls[0][3].inputBody).toBe(WRAPPED);
+  });
+
+  it('leaves a chapter without wrapped lines as it is', async () => {
+    const double = unitsDouble();
+    await run(double.analyzer, CHAPTER);
+
+    expect(double.units.mock.calls[0][3].inputBody).toBe(renderUnitLines(BODY, UNITS));
+    expect(lines('wrapped lines')).toEqual([]);
+  });
+});
+
+describe('attributeChapterStage2 — whether a chapter prints straight single marks (#6321)', () => {
+  const narration = Array.from({ length: 12 }, (_, i) => `He walked to door number ${i}.`);
+  const unitLinesOf = async (paragraphs: string[], language = 'en') => {
+    vi.stubEnv('STAGE2_CHUNK_CHAR_BUDGET', '150');
+    const double = unitsDouble();
+    await run(double.analyzer, { ...CHAPTER, body: paragraphs.join('\n\n') }, {
+      outputShapeOverride: 'units',
+      stageCall: { language } as StageCall,
+    });
+    expect(double.units.mock.calls.length).toBeGreaterThan(2);
+    return double.units.mock.calls.flatMap((c) => c[3].inputBody!.split('\n'));
+  };
+  const textsOf = (lines: string[]) => lines.map((l) => l.replace(/^\d+: /, ''));
+
+  it('reads the pair in a part that alone shows too little of it', async () => {
+    const lead = ["'Good night,' said Bliss.", "'Is it?' said Marlow.", "'It is,' said Keiko."];
+    const lines = await unitLinesOf([...lead, ...narration, "'Go home,' said Bliss."]);
+    expect(textsOf(lines)).toContain("'Go home,'");
+  });
+
+  it('reads it in no part of a double-quoted chapter, however one part looks', async () => {
+    const double = Array.from({ length: 6 }, (_, i) => `"Door ${i}," said Bliss.`);
+    const phrases = "'One,' 'Two,' and 'Three.'";
+    const lines = await unitLinesOf([...double, ...narration, phrases]);
+    expect(textsOf(lines)).toContain(phrases);
+  });
+
+  it('reads it in no part of a chapter in another language', async () => {
+    const lead = ["'Good night,' said Bliss.", "'Is it?' said Marlow.", "'It is,' said Keiko."];
+    const line = "'Go home,' said Bliss.";
+    const lines = await unitLinesOf([...lead, ...narration, line], 'de');
+    expect(textsOf(lines)).toContain(line);
   });
 });

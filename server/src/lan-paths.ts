@@ -1,12 +1,15 @@
 import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, sep } from 'node:path';
+import { isContainer } from './container.js';
 import type { Request } from './http.js';
 import { isLoopbackRequest } from './loopback.js';
 
 /* #4446 — host paths in route bodies leak the OS username (the home dir) to
    LAN peers. Loopback keeps full paths; everyone else gets the home prefix
-   collapsed to `~`. A path not under home is passed through unchanged. */
+   collapsed to `~`. A path not under home is passed through unchanged. In a
+   container (#433) home is the data volume, not a person's folder, and messages
+   name the real path so it can be found. */
 
 /* `shortPaths`: paths the OS wrote in 8.3 form, the alias is learned from them (win32
    only; default `os.tmpdir()` and the TEMP/TMP/APPDATA/LOCALAPPDATA env paths).
@@ -40,9 +43,15 @@ function resolveExisting(p: string): string {
   }
 }
 
-const normKey = (p: string) => p.split(/[\\/]+/).filter(Boolean).join('/').toLowerCase();
+/* Letter case is folded on win32 only: elsewhere the match is case-sensitive, so a
+   spelling that differs only in case is another spelling to match. */
+const normKey = (p: string, win: boolean) => {
+  const key = p.split(/[\\/]+/).filter(Boolean).join('/');
+  return win ? key.toLowerCase() : key;
+};
 
-/* Other spellings of the home dir, each a WHOLE path: the resolved (real) home, and every
+/* Other spellings of the home dir, each a WHOLE path: the resolved (real) home (on every
+   platform: Node resolves links in its own paths), and every
    hint prefix (`os.tmpdir()`, TEMP, ... which the OS writes in short form) that resolves
    to it, cut at the depth the RESOLVED hint sits below the resolved home. Windows' short-name algorithm is not modelled
    (non-ASCII letters, hash forms and `~N` collisions all break a model); the filesystem
@@ -58,17 +67,18 @@ const spellingCache = new Map<string, string[]>();
 function homeSpellings(
   home: string,
   hints: string[],
+  win: boolean,
   resolve?: (p: string) => string,
 ): string[] {
-  const cacheKey = `${home}|${hints.join('|')}`;
+  const cacheKey = `${win}|${home}|${hints.join('|')}`;
   const cached = resolve ? undefined : spellingCache.get(cacheKey);
   if (cached) return cached;
   const out: string[] = [];
   const res = resolve ?? resolveExisting;
   try {
     const realHome = res(home);
-    const realKey = normKey(realHome);
-    const seen = new Set([normKey(home)]);
+    const realKey = normKey(realHome, win);
+    const seen = new Set([normKey(home, win)]);
     if (!seen.has(realKey)) {
       out.push(realHome);
       seen.add(realKey);
@@ -83,9 +93,9 @@ function homeSpellings(
         const cut = hs.length - (segs(res(hs.join('\\'))) - segs(realHome));
         if (cut < 1 || cut > hs.length) continue;
         const prefix = hs.slice(0, cut).join('\\');
-        const key = normKey(prefix);
+        const key = normKey(prefix, win);
         if (seen.has(key)) continue;
-        if (normKey(res(prefix)) === realKey) {
+        if (normKey(res(prefix), win) === realKey) {
           out.push(prefix);
           seen.add(key);
         }
@@ -107,15 +117,17 @@ function defaultShortPaths(): string[] {
 
 /* Regex source matching the home dir however a path spells it: any run of
    separators between segments (`C:\Users\a`, `C:/Users/a`, the doubled
-   `C:\\Users\\a` of a Python repr), plus, on win32, each verified alternative spelling of
-   the whole path (resolved home, 8.3 hint prefix). Callers append their own boundary
+   `C:\\Users\\a` of a Python repr), plus each verified alternative spelling of
+   the whole path (resolved home; on win32 also an 8.3 hint prefix), longest first. Callers append their own boundary
    lookahead. */
 function homeRegexSource(home: string, win: boolean, shortPaths?: string[], resolve?: (p: string) => string): string {
   const sepRe = win ? '[\\\\/]+' : '/+';
   const split = win ? /[\\/]+/ : /\/+/;
   const spell = (p: string) => p.split(split).map(escRe).join(sepRe);
-  const alts = win ? homeSpellings(home, shortPaths ?? defaultShortPaths(), resolve) : [];
-  return `(?:${[home, ...alts].map(spell).join('|')})`;
+  const hints = win ? (shortPaths ?? defaultShortPaths()) : [];
+  const alts = homeSpellings(home, hints, win, resolve);
+  const longestFirst = [home, ...alts].sort((a, b) => b.length - a.length);
+  return `(?:${longestFirst.map(spell).join('|')})`;
 }
 
 function trimHome(home: string, win: boolean): string {
@@ -125,6 +137,7 @@ function trimHome(home: string, win: boolean): string {
 }
 
 export function collapseHomePath(p: string, opts: PathOpts = {}): string {
+  if (isContainer()) return p;
   const win = (opts.platform ?? process.platform) === 'win32';
   const home = trimHome(opts.home ?? homedir(), win);
   if (!home) return p;
@@ -152,10 +165,17 @@ export function pathForClient(req: Request, p: string): string {
   return isLoopbackRequest(req) ? p : collapseHomePath(p);
 }
 
+/* A home written as a rooted path (`/data`, `\\nas\ann`) can also be the tail of a
+   longer one (`/srv/data`), so it must not follow a path-name character. A
+   compiler flag (`-I/home/ann`) or a colour code glued to the path does not count.
+   A drive-letter home needs no such check. */
+const notInsideAPath = (win: boolean) =>
+  `(?<![\\p{L}\\p{N}_.~-](?<!(?:^|[\\s'"=])-[A-Za-z])(?<!\\x1b\\[[\\d;]*m)${win ? '[\\\\/]' : '/'}*)`;
+
 /* Free-text variant: collapse every `<home>` occurrence inside a message
    (error strings that embed an absolute path). Loopback keeps the text. */
 export function textForClient(req: Request, text: string, opts: PathOpts = {}): string {
-  if (isLoopbackRequest(req)) return text;
+  if (isLoopbackRequest(req) || isContainer()) return text;
   const win = (opts.platform ?? process.platform) === 'win32';
   const home = trimHome(opts.home ?? homedir(), win);
   if (!home) return text;
@@ -165,7 +185,9 @@ export function textForClient(req: Request, text: string, opts: PathOpts = {}): 
      the end (`ann.` collapses, `ann.old` does not) and is left in the output. */
   const stop = `$|[\\s'"\`)\\]}>:,;]`;
   const end = `(?=${win ? '[\\\\/]' : '/'}|${stop}|[.!?]+(?:${stop}))`;
-  return text.replace(new RegExp(`${homeRegexSource(home, win, opts.shortPaths, opts.resolve)}${end}`, win ? 'gi' : 'g'), '~');
+  const start = (win ? /^[\\/]/ : /^\//).test(home) ? notInsideAPath(win) : '';
+  const source = `${start}${homeRegexSource(home, win, opts.shortPaths, opts.resolve)}${end}`;
+  return text.replace(new RegExp(source, win ? 'giu' : 'gu'), '~');
 }
 
 /* Install/bootstrap/pull job snapshots: `step` / `error` are free text that can

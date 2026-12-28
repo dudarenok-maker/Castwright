@@ -48,3 +48,12 @@ describe('FAILURE_REMEDIATIONS — no ANALYZER= references', () => {
     }
   });
 });
+
+/* The Model Manager "Cloud fallback" switch is gone; Advanced settings → Analyzer fallback replaced it. */
+describe('FAILURE_REMEDIATIONS — the retired Cloud fallback switch', () => {
+  it('sends nobody to it', () => {
+    const text = JSON.stringify(FAILURE_REMEDIATIONS);
+    expect(text).not.toMatch(/cloud fallback/i);
+    expect(FAILURE_REMEDIATIONS['analyzer-unreachable'].helpDetail).toContain('Analyzer fallback');
+  });
+});

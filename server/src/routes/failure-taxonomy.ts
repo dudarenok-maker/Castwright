@@ -1082,7 +1082,8 @@ const ENDPOINT_FAILURE_REMEDIATION =
   'chapter. If it keeps failing, pick a different model or endpoint for this run.';
 const ENDPOINT_UNREACHABLE_REMEDIATION =
   "Check that the endpoint's server is running and that its base URL in Settings is right, then " +
-  'retry. Castwright switches to Gemini only when a Gemini key is saved and cloud fallback is on.';
+  'retry. Analyzer fallback in Advanced settings decides whether another model takes over; by default ' +
+  'that is Gemini, and only when a Gemini key is saved.';
 
 /* Gemini-specific remediation overrides. A key problem (an ApiError, or the 400 whose wording names the key)
    points at both places the key can live; the static `auth` text is neutral across every source. Anything else

@@ -24,7 +24,7 @@ test.describe('fs-58 Unit B — excluded line: no edit affordance', () => {
   test.describe.configure({ mode: 'serial' });
 
   test('no selection popover on an excluded line; present on a normal line', async ({ page }) => {
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     await expect(page.getByRole('heading', { name: /^Chapter \d+/i, level: 1 })).toBeVisible({ timeout: 10_000 });
 
     // Mark sentence id:1 in the current chapter (3) excluded via the store.

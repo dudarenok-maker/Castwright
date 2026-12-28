@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { planTorchPreinstall } from '../../tts-sidecar/scripts/install-torch.mjs';
+import { planTorchPreinstall, torchPreinstallPipArgs } from '../../tts-sidecar/scripts/install-torch.mjs';
 
 describe('planTorchPreinstall', () => {
   it('nvidia → install-index from the cu128 index (PyPI default torch is CPU-only on Windows)', () => {
@@ -10,8 +10,12 @@ describe('planTorchPreinstall', () => {
     });
   });
 
-  it('cpu/apple → skip (torch comes from the overlay / PyPI, not a pre-install)', () => {
-    expect(planTorchPreinstall('cpu', 'linux').action).toBe('skip');
+  it('cpu on linux → install-index from the cpu index; win32 and apple → skip', () => {
+    expect(planTorchPreinstall('cpu', 'linux')).toEqual({
+      action: 'install-index',
+      url: 'https://download.pytorch.org/whl/cpu',
+    });
+    expect(planTorchPreinstall('cpu', 'win32').action).toBe('skip');
     expect(planTorchPreinstall('apple', 'darwin').action).toBe('skip');
   });
 
@@ -25,5 +29,45 @@ describe('planTorchPreinstall', () => {
 
   it('amd+linux → skip (no ROCm-Linux wheels pinned yet; resolved in Wave H)', () => {
     expect(planTorchPreinstall('amd', 'linux').action).toBe('skip');
+  });
+});
+
+describe('planTorchPreinstall in a container', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('amd+linux → install-index from the ROCm index, passing the specs through', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    expect(planTorchPreinstall('amd', 'linux')).toEqual({
+      action: 'install-index',
+      url: 'https://download.pytorch.org/whl/rocm7.2',
+      specs: ['torch==2.11.0+rocm7.2', 'torchaudio==2.11.0+rocm7.2'],
+    });
+  });
+});
+
+describe('torchPreinstallPipArgs (the standalone CLI)', () => {
+  it('install → the wheel list', () => {
+    expect(torchPreinstallPipArgs({ action: 'install', wheels: ['a.whl', 'b.whl'] }, [])).toEqual([
+      'install',
+      '--no-cache-dir',
+      'a.whl',
+      'b.whl',
+    ]);
+  });
+
+  it('install-index with no specs in the plan → the overlay specs', () => {
+    expect(torchPreinstallPipArgs({ action: 'install-index', url: 'u' }, ['torch==1'])).toEqual([
+      'install',
+      '--no-cache-dir',
+      'torch==1',
+      '--index-url',
+      'u',
+    ]);
+  });
+
+  it('install-index with specs in the plan → those, not the overlay', () => {
+    expect(
+      torchPreinstallPipArgs({ action: 'install-index', url: 'u', specs: ['torch==2'] }, ['torch==1']),
+    ).toEqual(['install', '--no-cache-dir', 'torch==2', '--index-url', 'u']);
   });
 });

@@ -5,7 +5,8 @@
 
    Capability is a HARD filter (never recommend an engine that can't meet the need);
    VRAM is a SOFT preference (caveat only, never reorders). Qwen leads the capable
-   branch, Coqui is the optional alternate (#1614). */
+   branch, Coqui is the optional alternate (#1614). Where Qwen cannot be installed
+   (a CPU runtime, #433) it leaves the capable set and Coqui leads. */
 import { VOICE_ENGINES, type VoiceEngineId, type VoiceEngineEntry } from './voice-engine-registry.js';
 import { ENGINE_LANGUAGE_SUPPORT } from './voice-mapping.js';
 import { DEFAULT_LANGUAGE } from './language.js';
@@ -25,15 +26,18 @@ export interface RecommendationSet {
   simpleEnglish: EngineRecommendation;
 }
 
-/* CPU caveat for a low/no-VRAM Qwen recommendation. Honest per the product owner:
-   Qwen runs on CPU (slower) via the voice-engine device setting; Kokoro is the fast
-   English-only escape hatch. This is a caveat, NOT a downgrade — the CPU-only case
-   still LEADS Qwen (deliberate revision of the spec's case-4 "CPU-only → Kokoro",
-   because Kokoro can't serve a non-English book at all and the one guided question
-   can't tell non-English from expressive-English). */
+/* Caveat for a low/no-VRAM Qwen recommendation. On a runtime that has Qwen, the
+   voice-engine device setting can run it on the CPU (slower); Kokoro is the fast
+   English-only escape hatch. This is a caveat, NOT a downgrade: VRAM never moves
+   the lead, because Kokoro can't serve a non-English book at all and the one
+   guided question can't tell non-English from expressive-English. The CPU
+   *runtime* is a different case — Qwen cannot be installed there. */
 const CAVEAT_VRAM =
   "May not fit this GPU's memory — you can run Qwen on CPU (slower) via the voice-engine " +
   'device setting, or pick Kokoro below for fast English-only voices.';
+
+const CAVEAT_NO_GPU =
+  'Coqui is slow without a graphics card. Kokoro is faster for English.';
 
 const byId = new Map<VoiceEngineId, VoiceEngineEntry>(VOICE_ENGINES.map((e) => [e.id, e]));
 
@@ -45,11 +49,15 @@ export function isMultilingualEngine(id: VoiceEngineId): boolean {
   return support.some((lang) => lang !== DEFAULT_LANGUAGE);
 }
 
-export function recommendEngines(vramTotalMb: number | null): RecommendationSet {
+export function recommendEngines(
+  vramTotalMb: number | null,
+  qwenUnavailable = false,
+): RecommendationSet {
   // Capable = expressive OR multilingual (DERIVED — a future qualifying engine joins
   // automatically), ordered by authored capablePreferenceRank (Qwen 0, Coqui 1).
   const capable = VOICE_ENGINES.filter(
-    (e) => e.expressive || isMultilingualEngine(e.id),
+    (e) =>
+      (e.expressive || isMultilingualEngine(e.id)) && !(qwenUnavailable && e.id === 'qwen'),
   ).sort((a, b) => a.capablePreferenceRank - b.capablePreferenceRank);
 
   const lead = capable[0];
@@ -64,7 +72,7 @@ export function recommendEngines(vramTotalMb: number | null): RecommendationSet 
       engine: lead.id,
       modelKey: lead.defaultModelKey,
       reason: 'Expressive and multilingual — the multi-cast default.',
-      caveat: fits ? null : CAVEAT_VRAM,
+      caveat: qwenUnavailable ? CAVEAT_NO_GPU : fits ? null : CAVEAT_VRAM,
       alternate,
     },
     simpleEnglish: {

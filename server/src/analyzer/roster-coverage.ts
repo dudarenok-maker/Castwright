@@ -100,7 +100,7 @@ const STOPWORDS = new Set([
 
 /** A word is a stopword if it (or its de-pluralised form) is in STOPWORDS — so
     "Councillors"/"Coaches" are caught by the "councillor"/"coach" entries. */
-function isStopword(key: string): boolean {
+export function isStopword(key: string): boolean {
   if (STOPWORDS.has(key)) return true;
   if (key.endsWith('es') && STOPWORDS.has(key.slice(0, -2))) return true;
   if (key.endsWith('s') && STOPWORDS.has(key.slice(0, -1))) return true;

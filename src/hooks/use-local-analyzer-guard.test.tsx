@@ -41,8 +41,10 @@ function makeStore(opts: {
   ttsDevice?: string;
   /** N5 — what the sidecar's last /health reported. */
   reported?: TtsReportedDevices;
-  /** #3084 W4 — analyzer.personaGeneration.engine's effective value. */
-  personaEngine?: string;
+  /** #6222 — personaWriter.engine as the server reported it; null = no writer, absent = no answer yet. */
+  writer?: string | null;
+  /** #6222 — the raw analyzer.personaGeneration.engine value. The guard must not read it. */
+  setting?: string;
 }) {
   const store = configureStore({
     reducer: { ui: uiSlice.reducer, chapters: chaptersSlice.reducer, library: librarySlice.reducer, account: accountSlice.reducer, config: configSlice.reducer, notifications: notificationsSlice.reducer },
@@ -51,13 +53,17 @@ function makeStore(opts: {
   if (opts.activeStream) store.dispatch(chaptersSlice.actions.setActiveStream(opts.activeStream));
   for (const extra of opts.extraStreams ?? []) store.dispatch(chaptersSlice.actions.setActiveStream(extra));
   if (opts.endpoints) store.dispatch({ type: 'account/fetch/fulfilled', payload: { analyzerEndpoints: opts.endpoints } });
-  if (opts.ttsDevice || opts.personaEngine) {
+  if (opts.writer !== undefined) {
+    store.dispatch({ type: 'account/fetch/fulfilled', payload: { personaWriter: { engine: opts.writer } } });
+  }
+  const setting = opts.setting ?? (opts.writer !== undefined ? 'auto' : undefined);
+  if (opts.ttsDevice || setting) {
     const entry = (key: string, effective: string) => ({ key, effective, source: 'override' as const, locked: false, overridden: true });
     store.dispatch(
       fetchConfig.fulfilled(
         { groups: [], descriptors: [], values: {
           ...(opts.ttsDevice ? { 'tts.coqui.device': entry('tts.coqui.device', opts.ttsDevice) } : {}),
-          ...(opts.personaEngine ? { 'analyzer.personaGeneration.engine': entry('analyzer.personaGeneration.engine', opts.personaEngine) } : {}),
+          ...(setting ? { 'analyzer.personaGeneration.engine': entry('analyzer.personaGeneration.engine', setting) } : {}),
         }, restartPending: false, cudaEnvShadow: false, envCleanupCandidates: [] },
         '',
         undefined,
@@ -306,9 +312,9 @@ describe('useLocalAnalyzerGuard', () => {
   });
 });
 
-/* #3084 W4 — the design-start guard: the model about to be called is the PERSONA engine, not
-   the analysis model the session has selected. */
-describe('useLocalAnalyzerGuard — purpose "design" (persona engine)', () => {
+/* #3084 W4 — the design-start guard: the model about to be called is the persona WRITER the
+   server reports (#6222), not the analysis model the session has selected. */
+describe('useLocalAnalyzerGuard — purpose "design" (persona writer)', () => {
   const sameCard = { id: 'same-card', name: 'Same card', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'cuda:0', contextTokens: 8192 };
   const noCard = { ...sameCard, id: 'no-card', name: 'No card', gpu: 'none' };
   const TITLE = 'Pause audio generation to design voices?';
@@ -322,14 +328,14 @@ describe('useLocalAnalyzerGuard — purpose "design" (persona engine)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Trigger' }));
   }
 
-  it('prompts for a same-card endpoint persona engine while a render streams; Confirm halts then proceeds', async () => {
-    /* The selected analysis model is Gemini: only the persona engine can make this prompt. */
+  it('prompts for a same-card endpoint persona writer while a render streams; Confirm halts then proceeds', async () => {
+    /* The selected analysis model is Gemini: only the persona writer can make this prompt. */
     const store = makeStore({
       selectedModel: 'gemini-2.5-flash',
       activeStream: liveSnapshot,
       endpoints: [sameCard],
       ttsDevice: 'cuda:0',
-      personaEngine: 'openai:same-card::m0',
+      writer: 'openai:same-card::m0',
     });
     const proceed = vi.fn();
     renderDesign(store, proceed);
@@ -346,7 +352,7 @@ describe('useLocalAnalyzerGuard — purpose "design" (persona engine)', () => {
   describe('awaits the halt before a design starts (N2)', () => {
     const designStore = () =>
       makeStore({
-        selectedModel: 'gemini-2.5-flash', activeStream: liveSnapshot, endpoints: [sameCard], ttsDevice: 'cuda:0', personaEngine: 'openai:same-card::m0',
+        selectedModel: 'gemini-2.5-flash', activeStream: liveSnapshot, endpoints: [sameCard], ttsDevice: 'cuda:0', writer: 'openai:same-card::m0',
       });
 
     it('asks for a halt that waits for the render to release, and proceeds only after it settles', async () => {
@@ -436,7 +442,7 @@ describe('useLocalAnalyzerGuard — purpose "design" (persona engine)', () => {
 
   it('Wait cancels the design without halting the render', () => {
     const store = makeStore({
-      selectedModel: 'gemini-2.5-flash', activeStream: liveSnapshot, endpoints: [sameCard], ttsDevice: 'cuda:0', personaEngine: 'openai:same-card::m0',
+      selectedModel: 'gemini-2.5-flash', activeStream: liveSnapshot, endpoints: [sameCard], ttsDevice: 'cuda:0', writer: 'openai:same-card::m0',
     });
     const proceed = vi.fn();
     renderDesign(store, proceed);
@@ -446,13 +452,15 @@ describe('useLocalAnalyzerGuard — purpose "design" (persona engine)', () => {
   });
 
   it.each([
-    ['a Gemini persona engine', 'gemini', []],
-    ['the default (unset) persona engine', undefined, []],
-    ['a gpu "none" endpoint', 'openai:no-card::m0', [noCard]],
-    ['local Ollama (the server moves it to system RAM)', 'local', []],
-  ])('passes straight through for %s', (_name, personaEngine, endpoints) => {
+    ['a Gemini writer', 'gemini', undefined, []],
+    ['a gpu "none" endpoint', 'openai:no-card::m0', undefined, [noCard]],
+    ['automatic with a local Ollama writer (the server moves it to system RAM)', 'local', undefined, []],
+    /* The raw setting names the render's card: asking here would mean the guard read it. */
+    ['no writer at all', null, 'openai:same-card::m0', [sameCard]],
+    ['no answer from the server yet', undefined, 'openai:same-card::m0', [sameCard]],
+  ])('passes straight through for %s', (_name, writer, setting, endpoints) => {
     const store = makeStore({
-      selectedModel: 'qwen3.5:4b', activeStream: liveSnapshot, endpoints, ttsDevice: 'cuda:0', personaEngine,
+      selectedModel: 'qwen3.5:4b', activeStream: liveSnapshot, endpoints, ttsDevice: 'cuda:0', writer, setting,
     });
     const proceed = vi.fn();
     renderDesign(store, proceed);
@@ -463,7 +471,7 @@ describe('useLocalAnalyzerGuard — purpose "design" (persona engine)', () => {
 
   it('passes straight through for a same-card endpoint when no generation is running', () => {
     const store = makeStore({
-      selectedModel: 'gemini-2.5-flash', activeStream: null, endpoints: [sameCard], ttsDevice: 'cuda:0', personaEngine: 'openai:same-card::m0',
+      selectedModel: 'gemini-2.5-flash', activeStream: null, endpoints: [sameCard], ttsDevice: 'cuda:0', writer: 'openai:same-card::m0',
     });
     const proceed = vi.fn();
     renderDesign(store, proceed);

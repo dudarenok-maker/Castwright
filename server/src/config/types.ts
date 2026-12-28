@@ -24,6 +24,8 @@ export interface ConfigKnob {
   type: KnobType;
   /** The shipped default — MUST equal the current code default. */
   default: number | boolean | string;
+  /** Values that were the shipped default before. "Clean up" still offers an env line holding one. */
+  formerDefaults?: (number | boolean | string)[];
   min?: number;
   max?: number;
   step?: number;
@@ -71,8 +73,9 @@ export interface KnobValueState {
       `GET /api/config`, rendered as one Advanced Configuration banner rather
       than a duplicated per-row reason. */
   staleReason?: 'cpu_fallback' | 'uuid_unresolved';
-  /** #3084 P30 — only on analyzer.fallback.target (routes/config.ts sets it): display labels for the
-      static options, the Ollama model `local` resolves to, and a note when the value comes from the
-      legacy allowCloudFallback step. */
-  analyzerEngine?: { localModel: string; optionLabels: Record<string, string>; sourceNote?: string };
+  /** routes/config.ts sets this on two knobs: display labels for static options. On
+      analyzer.fallback.target (#3084 P30) it also carries the Ollama model `local` resolves to and a
+      note when the value comes from the legacy allowCloudFallback step; on
+      analyzer.personaGeneration.engine (#6222) only the `auto` label. */
+  analyzerEngine?: { localModel?: string; optionLabels: Record<string, string>; sourceNote?: string };
 }

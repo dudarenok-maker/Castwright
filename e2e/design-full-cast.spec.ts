@@ -83,4 +83,71 @@ test.describe('cast view → Design full cast', () => {
       timeout: 5_000,
     });
   });
+
+  /* #6243 — before #6259 a preset Assign wrote only a borrowed link (voiceId +
+     a title-only matchedFrom), and saved casts still hold such rows. On Qwen that
+     is not a voice: the row must need one, be designed, and leave the character
+     it borrowed from alone. Assign no longer makes such a row, so the store
+     writes it here. */
+  test('designs a character that was assigned the old way', async ({ page }) => {
+    /* No persist:ui seed — the project starts on Kokoro. */
+    await goToConfirm(page);
+    await waitForConfirmViewReady(page);
+    await page.getByRole('button', { name: /Confirm cast and design voices/i }).click();
+    await expect(page).toHaveURL(/#\/books\/.+\/(manuscript|cast|generate|listen)$/, {
+      timeout: 10_000,
+    });
+    const bookId = page.url().match(/#\/books\/([^/]+)\//)?.[1];
+    expect(bookId).toBeTruthy();
+
+    /* Hash changes only from here on: a reload would drop the unsaved state. */
+    const goTo = async (hash: string) => {
+      await page.evaluate((h) => {
+        window.location.hash = h;
+      }, hash);
+      await waitForRouteReady(page);
+    };
+
+    await goTo(`#/books/${bookId}/cast`);
+
+    const marcus = page.getByTestId('cast-row-marcus');
+    const eliza = page.getByTestId('cast-row-eliza');
+    await expect(marcus).toBeVisible();
+    await page.evaluate(() => {
+      const { __store__: store } = window as unknown as {
+        __store__: {
+          getState: () => { cast: { characters: Array<{ id: string }> } };
+          dispatch: (action: unknown) => void;
+        };
+      };
+      const row = store.getState().cast.characters.find((c) => c.id === 'marcus');
+      if (!row) throw new Error('no marcus row to rewrite');
+      store.dispatch({
+        type: 'cast/updateCharacter',
+        payload: {
+          ...row,
+          voiceId: 'v_eliza',
+          voiceState: 'reused',
+          matchedFrom: { bookTitle: 'The Northern Star', confidence: 0.92 },
+        },
+      });
+    });
+    /* The old-style row landed: Marcus now shows the card he borrowed. */
+    await expect(marcus.getByText('Eliza Gray', { exact: true })).toBeVisible();
+
+    await goTo('#/voices');
+    await page.getByRole('combobox', { name: 'Model', exact: true }).selectOption('qwen3-tts-0.6b');
+    await goTo(`#/books/${bookId}/cast`);
+
+    await expect(marcus.getByText('Needs voice', { exact: true })).toBeVisible();
+    /* Narrator, Halloran and Marcus. */
+    const designBtn = page.getByTestId('design-full-cast');
+    await expect(designBtn).toContainText('(3)');
+
+    await designBtn.click();
+    await page.getByTestId('scope-bases').click();
+
+    await expect(marcus.getByText('Designed', { exact: true })).toBeVisible();
+    await expect(eliza.getByText('Designed', { exact: true })).toBeVisible();
+  });
 });

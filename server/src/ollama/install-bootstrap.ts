@@ -16,13 +16,17 @@
  *   downloading — pull the vendor installer for the host platform from
  *                 https://ollama.com/download/<asset>. Tracks bytes seen.
  *   installing  — spawn the installer in non-interactive mode (or guide
- *                 the user to run it). On macOS/Linux the installer is a
- *                 script; on Windows it's an .exe that requires a GUI
- *                 click — we surface a "downloaded, please double-click"
- *                 state in that case (see WINDOWS_NOTE).
+ *                 the user to run it). On macOS we unzip the app; on
+ *                 Windows it's an .exe that requires a GUI click — we
+ *                 surface a "downloaded, please double-click" state in
+ *                 that case (see WINDOWS_NOTE).
  *   installed   — re-probe `ollama -v`; on success, terminal state.
  *   error       — surface .error for the UI; the job is removed on the
  *                 next POST /install kick.
+ *
+ * Linux is not installed from here (#6138): Ollama's own command needs an
+ * administrator password, so detect() answers `canInstall: false` and the
+ * install route refuses. There detect() counts only an answering server.
  *
  * Dependency-injectable. `httpFn` and `spawnFn` are constructor params so
  * the route's vitest harness can run the full state machine offline. The
@@ -36,12 +40,13 @@
  */
 
 import { createWriteStream } from 'node:fs';
-import { mkdir, stat, chmod } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { spawn as realSpawn, type ChildProcess } from 'node:child_process';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
+import { getResolvedOllamaUrl } from '../config/ollama-resolved.js';
 
 export type InstallJobStatus =
   | 'idle'
@@ -86,7 +91,7 @@ export type SpawnFn = (
 export interface InstallBootstrapOptions {
   /* Override the asset URL builder. Tests stub this to point at a local
      mock so no real download happens. */
-  resolveAssetUrl?: (platform: NodeJS.Platform, arch: string) => string;
+  resolveAssetUrl?: (platform: NodeJS.Platform) => string;
   httpFn?: HttpFn;
   spawnFn?: SpawnFn;
   /* Stubbable platform/arch lookup so tests can simulate macOS from a
@@ -94,33 +99,40 @@ export interface InstallBootstrapOptions {
      process.arch. */
   getPlatform?: () => NodeJS.Platform;
   getArch?: () => string;
-  /* Stubbable Ollama detection. Returns the version string if found,
-     or null if `ollama -v` is not on PATH. */
+  /* Stubbable Ollama detection. Returns the version string if found ('' when
+     found but no version can be read), or null if `ollama -v` is not on PATH. */
   detectOllama?: () => Promise<string | null>;
+  /* Asks the configured Ollama server for its version. detect() uses it when
+     the local check finds nothing (#433: Ollama in its own container or on
+     another machine), and on Linux as the only check (#6138). Returns null when
+     there is no valid answer. */
+  probeOllama?: () => Promise<string | null>;
   /* Directory the installer downloads to. Defaults to OS temp.
      Tests pass an isolated dir. */
   downloadDir?: string;
 }
 
 /** Default vendor URL builder. Mirrors https://ollama.com/download. */
-export function defaultResolveAssetUrl(platform: NodeJS.Platform, arch: string): string {
+export function defaultResolveAssetUrl(platform: NodeJS.Platform): string {
   /* Vendor naming convention as of 2026-05.
      - macOS: Ollama-darwin.zip (universal arm64+x64 in the same archive).
-     - Linux: install.sh (the canonical curl|sh path).
      - Windows: OllamaSetup.exe (GUI installer; user must click).
   */
   if (platform === 'darwin') return 'https://ollama.com/download/Ollama-darwin.zip';
-  if (platform === 'linux') {
-    const arm = arch === 'arm64' || arch === 'aarch64';
-    return arm
-      ? 'https://ollama.com/download/ollama-linux-arm64.tgz'
-      : 'https://ollama.com/download/ollama-linux-amd64.tgz';
-  }
   if (platform === 'win32') return 'https://ollama.com/download/OllamaSetup.exe';
   throw new Error(`Ollama installer is not available for platform '${platform}'.`);
 }
 
-/** Default detector: spawn `ollama -v` and read its first line. */
+/** The version in `ollama -v` output, or '' when none can be read. While no
+    server answers, the client prints only warnings, one of which names its own
+    version; a warning line is never the version (#6138). */
+function versionFromCliOutput(output: string): string {
+  const lines = output.split('\n').map((line) => line.trim());
+  const first = lines.find((line) => line !== '' && !line.startsWith('Warning:'));
+  return first ?? /client version is (\S+)/.exec(output)?.[1] ?? '';
+}
+
+/** Default detector: spawn `ollama -v` and read the version it prints. */
 async function defaultDetectOllama(spawnFn: SpawnFn): Promise<string | null> {
   return new Promise((resolve) => {
     let proc: ChildProcess;
@@ -140,12 +152,27 @@ async function defaultDetectOllama(spawnFn: SpawnFn): Promise<string | null> {
     proc.on('error', () => resolve(null));
     proc.on('close', (code) => {
       if (code === 0 && stdout.trim().length > 0) {
-        resolve(stdout.trim().split('\n')[0]);
+        resolve(versionFromCliOutput(stdout));
       } else {
         resolve(null);
       }
     });
   });
+}
+
+/** Default server probe: GET /api/version on the configured Ollama URL, with a
+    2-second limit. Only a 200 with a string `version` counts. */
+export async function probeOllamaServer(fetchFn: typeof fetch = fetch): Promise<string | null> {
+  try {
+    const res = await fetchFn(`${getResolvedOllamaUrl()}/api/version`, {
+      signal: AbortSignal.timeout(2000),
+    });
+    if (res.status !== 200) return null;
+    const body = (await res.json()) as { version?: unknown } | null;
+    return typeof body?.version === 'string' ? body.version : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Default HTTP fetcher — adapts global fetch to our HttpResponse shape. */
@@ -174,12 +201,13 @@ export class InstallBootstrap {
   private active: string | null = null;
   private nextId = 1;
 
-  private readonly resolveAssetUrl: (platform: NodeJS.Platform, arch: string) => string;
+  private readonly resolveAssetUrl: (platform: NodeJS.Platform) => string;
   private readonly httpFn: HttpFn;
   private readonly spawnFn: SpawnFn;
   private readonly getPlatform: () => NodeJS.Platform;
   private readonly getArch: () => string;
   private readonly detectOllamaFn: () => Promise<string | null>;
+  private readonly probeOllamaFn: () => Promise<string | null>;
   private readonly downloadDir: string;
 
   constructor(opts: InstallBootstrapOptions = {}) {
@@ -196,13 +224,28 @@ export class InstallBootstrap {
     this.getPlatform = opts.getPlatform ?? (() => process.platform);
     this.getArch = opts.getArch ?? (() => process.arch);
     this.detectOllamaFn = opts.detectOllama ?? (() => defaultDetectOllama(this.spawnFn));
+    this.probeOllamaFn =
+      opts.probeOllama ??
+      refuseUnderVitest(
+        () => probeOllamaServer(),
+        'InstallBootstrap: real server probe refused under vitest (#3712); inject probeOllama',
+      );
     this.downloadDir = opts.downloadDir ?? tmpdir();
   }
 
-  /** Detect Ollama without kicking off a job. Used by GET /detect. */
-  async detect(): Promise<{ installed: boolean; version: string | null }> {
-    const version = await this.detectOllamaFn();
-    return { installed: version !== null, version };
+  /** False on Linux, where the app installs nothing (#6138). */
+  canInstall(): boolean {
+    return this.getPlatform() !== 'linux';
+  }
+
+  /** Detect Ollama without kicking off a job. Used by GET /detect. A local
+      `ollama` wins; otherwise a reachable configured server counts as installed.
+      On Linux only the server counts: `ollama -v` exits 0 with a warning while
+      it is stopped, and the card has to tell the user to start it (#6138). */
+  async detect(): Promise<{ installed: boolean; version: string | null; canInstall: boolean }> {
+    const local = this.getPlatform() === 'linux' ? null : await this.detectOllamaFn();
+    const version = local ?? (await this.probeOllamaFn());
+    return { installed: version !== null, version: version || null, canInstall: this.canInstall() };
   }
 
   /** Get the current job snapshot (or null if no install kicked yet). */
@@ -272,13 +315,13 @@ export class InstallBootstrap {
     /* Step 2: resolve + download. We refuse to spawn before the bytes
        are on disk so a half-download doesn't leave a corrupt
        installer in the temp dir. */
-    const url = this.resolveAssetUrl(job.platform, job.arch);
+    const url = this.resolveAssetUrl(job.platform);
     this.transition(job, 'downloading');
     const destPath = await this.download(job, url);
 
     /* Step 3: install. Windows uses a GUI .exe — we surface the path
-       and stop, letting the user double-click. macOS/Linux use a
-       headless install script or tarball, which we can run directly. */
+       and stop, letting the user double-click. macOS uses a zip, which
+       we can unpack directly. */
     if (job.platform === 'win32') {
       this.transition(job, 'installing', { manualInstallerPath: destPath });
       /* Mark installed only after the user finishes; the UI re-probes
@@ -365,14 +408,6 @@ export class InstallBootstrap {
          app — the user kicks it manually after the install completes,
          keeping the GUI-app contract honest. */
       await this.spawnAndWait('unzip', ['-o', path, '-d', '/Applications/']);
-      return;
-    }
-    if (platform === 'linux') {
-      /* Linux: chmod +x then run the bash installer script that
-         downloaded earlier. The vendor script wraps tarball-extract +
-         systemd unit + PATH update. */
-      await chmod(path, 0o755);
-      await this.spawnAndWait('bash', [path]);
       return;
     }
     throw new Error(`runInstaller does not support platform '${platform}'.`);

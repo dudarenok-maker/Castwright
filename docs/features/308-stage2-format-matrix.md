@@ -163,6 +163,14 @@ The bars may be changed until the first scored run, with the owner's agreement; 
 - **The decision bars are unchanged.**
 - **Saved results carried over:** the saved `full` results and the trial's `compact` results are used only because every prompt's SHA-256 is identical to the one this build writes (the first prompt of each passage, rebuilt: 120 of 120 for each format).
 
+## Revision 2026-12-28: main merged in, and results of two builds
+
+Main's parser and engine changes (#6491, #6492, #6494, #6301/#6489, #6490) now apply to both formats. Results made before the merge came from another build.
+
+- The runner already refuses to add to results of another build. The scorer, the cards and the report now refuse mixed builds as well. A card key states its build; a key without one is read as build `348808911e5ce52b`, the only build of the results made before 2026-12-28. The report states the server code of each engine's results.
+- `halfway.json` states no build, and its settled outcomes override new numbers in the report. A run on new code needs that settled by hand.
+- A Chinese or Japanese line ending in `。！？」』）】》］` is a finished line for `hasWrappedLines`.
+
 ## How the default is stored
 
 `UNIT_LANGUAGES` becomes a table: `Record<'local' | 'gemini' | 'openai', readonly string[]>`, starting as `['en']` for all three, so nothing changes until the outcome is applied. `openai` (any OpenAI-compatible endpoint) keeps `['en']` as set by the owner's decision and is marked "not measured". The engine is the one configured for the job; a call that moves to the fallback engine keeps the format already chosen, as today.

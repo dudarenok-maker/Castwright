@@ -26,7 +26,7 @@ plan extends).
 
 - **New seams:** `step-analysis.tsx` + `step-voice.tsx` (replacing the combined `step-models.tsx`); `anyAnalyzerModelPulled(pulledTags, curated)` pure helper in `setup-diagnosis.ts`; the `warn` variant on the client + server `BlockerDiagnosis.status` unions.
 - **Invariants preserved:**
-  - The analyzer pass/fail **gate** (`diagnoseAnalyzer`, plan 240) is byte-identical — the three `fail` branches (no-gemini-key / ollama-unreachable / model-not-pulled) keep their exact cause/message/remediation/action. `warn` only splits the former terminal `pass`.
+  - The analyzer pass/fail **gate** (`diagnoseAnalyzer`, plan 240) is byte-identical — the three `fail` branches (no-gemini-key / ollama-unreachable / model-not-pulled) keep their exact cause/message/remediation/action. `warn` only splits the former terminal `pass`. Later exceptions to `ollama-unreachable`: in a container it offers no action (#433), and on Linux outside a container it points at Model Manager (`navigate`, `#/models`) instead of `ollama-install` (#6138).
   - The boot gate stays server-owned: `layout.tsx` obeys `readiness.ready`; it does not re-derive.
   - Engine classification stays the single `':'` heuristic (`engineForModelId`, `src/lib/models.ts`).
 - **Migration story:** none. No persisted shape changes; `analysisEngine` already existed on `UserSettingsPatch`. The Defaults auto-derive self-heals a stale engine only on the next re-select (accepted for v1).
@@ -45,7 +45,7 @@ plan extends).
 
 ### Automated coverage
 
-- Vitest server (`server/src/routes/setup-diagnosis.test.ts`) — the tri-state matrix (gemini {no-key→fail, key-only→warn, key+local→pass}; local {not-pulled→fail, pulled-no-key→warn, pulled+key→pass}) plus the **regression guards**: gemini+no-key+Ollama-pulled → still `fail`; local+resolved-not-pulled+key → still `fail`; unreachable → `fail`+`ollama-install`; custom-local-primary+key → `pass` (the `|| modelPulled` deviation). Plus `anyAnalyzerModelPulled` unit cases incl. the `nomic-embed-text` exclusion.
+- Vitest server (`server/src/routes/setup-diagnosis.test.ts`) — the tri-state matrix (gemini {no-key→fail, key-only→warn, key+local→pass}; local {not-pulled→fail, pulled-no-key→warn, pulled+key→pass}) plus the **regression guards**: gemini+no-key+Ollama-pulled → still `fail`; local+resolved-not-pulled+key → still `fail`; unreachable → `fail`+`ollama-install` (on Linux `fail`+`navigate`, in a container no action); custom-local-primary+key → `pass` (the `|| modelPulled` deviation). Plus `anyAnalyzerModelPulled` unit cases incl. the `nomic-embed-text` exclusion.
 - Vitest server (`server/src/routes/setup-readiness.test.ts`) — `ready=true` when the only non-pass blocker is analyzer `warn`; `ready=false` on analyzer `fail`.
 - Vitest unit (`src/components/status-popover.test.tsx`) — `warn` renders a non-alarming note, no fix button.
 - Vitest unit (`src/components/setup/step-analysis.test.tsx`) — Local-via-Ollama before Online-via-Gemini; `ModelPullStatus` present (dead-end closed); tri-state badge message-only; bridge line on a pulled analyzer model.

@@ -12,6 +12,12 @@
 *.mjs text eol=lf
 *.cjs text eol=lf
 
+# The Docker files (ops-2, #433). scripts/tests/docker-files.test.mjs reads them
+# as text on the Windows leg too, and they are consumed on Linux.
+Dockerfile text eol=lf
+.dockerignore text eol=lf
+docker-compose*.yml text eol=lf
+
 # Generated files Prettier shouldn't touch — also keep them LF so the
 # openapi-typescript regen diff stays clean across platforms.
 src/lib/api-types.ts text eol=lf

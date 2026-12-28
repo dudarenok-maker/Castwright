@@ -6,7 +6,7 @@
    located by aligning its words with the passage's, letters and digits only, in
    order: a retyped or dropped word loses that word and nothing after it. */
 
-import { MAX_TRIES, sha256, type Arm, type Passage, type ResultLine } from './runner.js';
+import { MAX_TRIES, oneBuildOf, sha256, type Arm, type Passage, type ResultLine } from './runner.js';
 
 export const BOOTSTRAP_DRAWS = 10_000;
 export const BOOTSTRAP_SEED = 6180;
@@ -295,6 +295,8 @@ export function measure(input: MeasureInput): Measurement {
       add(failures[name(line.arm)], line.reason ?? 'unknown');
     }
   }
+
+  oneBuildOf(done.values());
 
   const passages: PassageScore[] = [];
   const fallbacks: Record<string, number> = {};

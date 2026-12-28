@@ -21,7 +21,7 @@
  * Wall-clock budget: ~20 s warm (analysis mock ~7.6 s + click chain). */
 
 import { test, expect } from '@playwright/test';
-import { goToConfirm, confirmCastAndReachManuscript } from './helpers';
+import { goToConfirm, confirmCastAndReachManuscript, openChapter3 } from './helpers';
 
 test.describe('manuscript low-confidence triage', () => {
   test('▼ jumps to low-conf sentence → search picker → roster pick reassigns', async ({
@@ -31,17 +31,7 @@ test.describe('manuscript low-confidence triage', () => {
 
     /* Step 1: confirm cast → cast (fe-46) → manuscript view. */
     await confirmCastAndReachManuscript(page);
-
-    /* Step 2: pick chapter 3 in the sidebar — that's where the
-       canned-data low-confidence sentence (id=13, confidence 0.62)
-       lives. The sidebar chapter list renders chapter titles; the
-       canned `initialChapters` names them. */
-    const chapter3 = page.getByRole('button', { name: /Cold Galley|Chapter 3/i }).first();
-    /* Some viewports render the sidebar inside a drawer; fall back to
-       any chapter button containing "3" if the title isn't visible. */
-    if (await chapter3.isVisible().catch(() => false)) {
-      await chapter3.click();
-    }
+    await openChapter3(page);
 
     /* Step 3: verify the active low-confidence navigator pill is
        present and reports a non-zero count. */
@@ -102,12 +92,7 @@ test.describe('manuscript low-confidence triage', () => {
   }) => {
     await goToConfirm(page);
     await confirmCastAndReachManuscript(page);
-
-    /* Pick chapter 3 (carries the canned low-conf sentence id=13). */
-    const chapter3 = page.getByRole('button', { name: /Cold Galley|Chapter 3/i }).first();
-    if (await chapter3.isVisible().catch(() => false)) {
-      await chapter3.click();
-    }
+    await openChapter3(page);
 
     const stickyBar = page.getByTestId('manuscript-sticky-stats-bar');
     await expect(stickyBar).toBeVisible({ timeout: 5_000 });
@@ -138,6 +123,7 @@ test.describe('manuscript low-confidence triage', () => {
   test('sidebar chapter row shows amber low-conf count badge', async ({ page }) => {
     await goToConfirm(page);
     await confirmCastAndReachManuscript(page);
+    await openChapter3(page);
 
     /* Canned data has at least one chapter with confidence < 0.75
        (chapter 3, sentence 13). The badge should be visible at desktop

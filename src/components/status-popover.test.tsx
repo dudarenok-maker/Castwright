@@ -467,3 +467,71 @@ describe('StatusPopover — Export section (fs-54)', () => {
     expect(onGoToExport).toHaveBeenCalled();
   });
 });
+
+describe('StatusPopover failed runtime update (#433)', () => {
+  it('shows the message and its Retry button for this warn', () => {
+    const sidecar: BlockerDiagnosis = {
+      status: 'warn',
+      cause: 'venv-update-failed',
+      message: 'The voice engine runtime could not be updated.',
+      remediation: '',
+      action: { kind: 'venv-update', label: 'Retry the update' },
+    };
+    render(<StatusPopover {...makeProps({ readiness: readinessWith({ sidecar }) })} />);
+    const tts = within(screen.getByTestId('status-popover-tts'));
+    expect(tts.getByText(/could not be updated/i)).toBeInTheDocument();
+    expect(tts.getByRole('button', { name: 'Retry the update' })).toBeInTheDocument();
+  });
+});
+
+describe('StatusPopover Rebuild confirmation (#433)', () => {
+  /* The pill closes the popover on a document mousedown outside the panel, and
+     the dialog is portalled outside it: its mousedown must not get there, or the
+     popover would unmount the dialog before the click landed. */
+  it('keeps a mousedown in the dialog away from the outside-click listener', async () => {
+    const sidecar: BlockerDiagnosis = {
+      status: 'fail',
+      cause: 'venv-broken',
+      message: 'The voice engine runtime looks incomplete.',
+      remediation: '',
+      action: { kind: 'venv-rebuild', label: 'Rebuild the voice engine runtime' },
+    };
+    const outside = vi.fn();
+    document.addEventListener('mousedown', outside);
+    try {
+      render(<StatusPopover {...makeProps({ readiness: readinessWith({ sidecar }) })} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Rebuild the voice engine runtime' }));
+      fireEvent.mouseDown(await screen.findByRole('button', { name: 'Rebuild runtime' }));
+      expect(outside).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('mousedown', outside);
+    }
+  });
+});
+
+describe('StatusPopover remediation without a fix button (#433)', () => {
+  const ADVICE =
+    'Set COMPOSE_PROFILES=ollama in .env for the bundled Ollama, or OLLAMA_URL for your own, then run docker compose up -d.';
+  const unreachable: BlockerDiagnosis = {
+    status: 'fail',
+    cause: 'ollama-unreachable',
+    message: 'The Ollama analyzer is not reachable.',
+    remediation: ADVICE,
+  };
+
+  it('shows the .env advice a container diagnosis carries', () => {
+    render(<StatusPopover {...makeProps({ readiness: readinessWith({ analyzer: unreachable }) })} />);
+    const advice = screen.getByText(ADVICE);
+    expect(advice).toHaveClass('text-ink/60');
+  });
+
+  it('adds no second line when there is a button', () => {
+    const analyzer: BlockerDiagnosis = {
+      ...unreachable,
+      action: { kind: 'ollama-install', label: 'Install Ollama' },
+    };
+    render(<StatusPopover {...makeProps({ readiness: readinessWith({ analyzer }) })} />);
+    expect(screen.getByRole('button', { name: 'Install Ollama' })).toBeInTheDocument();
+    expect(screen.queryByText(ADVICE)).not.toBeInTheDocument();
+  });
+});

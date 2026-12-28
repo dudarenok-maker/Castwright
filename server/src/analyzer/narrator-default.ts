@@ -29,6 +29,14 @@
 
 import type { SentenceOutput } from '../handoff/schemas.js';
 import type { LanguageConventions } from './dialogue-structure/types.js';
+import { repairMisprintedClosers } from './dialogue-structure/parser.js';
+import {
+  holdsUnreadStraightSingle,
+  mayHoldUnreadStraightSingle,
+  opensStraightSingle,
+  straightSingleRuns,
+  usesStraightSingleQuotes,
+} from './dialogue-structure/straight-single.js';
 
 const NARRATOR_ID = 'narrator';
 
@@ -48,8 +56,9 @@ const NARRATOR_ID = 'narrator';
     no demotion" is a structural property of that function rather than
     something this one has to special-case for a `null` input. */
 export function isSpokenLine(text: string, conventions: LanguageConventions): boolean {
-  const t = (text ?? '').trimStart();
-  if (!t) return false;
+  const printed = (text ?? '').trimStart();
+  if (!printed) return false;
+  const t = conventions.language === 'en' ? repairMisprintedClosers(printed) : printed;
   if (conventions.dialogueOpen && conventions.dialogueOpen.test(t)) return true;
   const pairs = [...conventions.quotePairs, ...conventions.secondaryQuotePairs];
   for (const [open] of pairs) {
@@ -96,9 +105,18 @@ export function applyNarratorDefault(
   conventions: LanguageConventions | null,
 ): SentenceOutput[] {
   if (!conventions) return sentences;
+  /* #6321 — the sentences together say whether the chapter prints speech in `'…'`. */
+  const joined = sentences.map((s) => s.text).join('\n');
+  const straightSingle = conventions.language === 'en' && usesStraightSingleQuotes(joined);
+  const mayHoldUnread = conventions.language === 'en' && mayHoldUnreadStraightSingle(joined);
+  const inStraightSingle = (text: string) =>
+    (straightSingle &&
+      (opensStraightSingle(text.trimStart(), 0) || straightSingleRuns(text).length > 0)) ||
+    (mayHoldUnread &&
+      holdsUnreadStraightSingle(text, straightSingle ? straightSingleRuns(text) : []));
   let clampedThisRun = false;
   return sentences.map((s) => {
-    if (isSpokenLine(s.text, conventions)) {
+    if (isSpokenLine(s.text, conventions) || inStraightSingle(s.text)) {
       clampedThisRun = false;
       return s;
     }

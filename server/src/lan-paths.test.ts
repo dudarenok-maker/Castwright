@@ -1,9 +1,15 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { collapseHomePath, expandHomePath, textForClient } from './lan-paths.js';
+import {
+  collapseHomePath,
+  expandHomePath,
+  jobForClient,
+  pathForClient,
+  textForClient,
+} from './lan-paths.js';
 
 const w = (home: string) => ({ home, platform: 'win32' as const });
 const l = (home: string) => ({ home, platform: 'linux' as const });
@@ -341,5 +347,120 @@ describe('separator-insensitive home matching (#4446 review)', () => {
         rmSync(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
+  });
+});
+
+const peer = { ip: '172.18.0.1', socket: { remoteAddress: '172.18.0.1' }, headers: {} } as any;
+
+describe('in a container the home folder is the data volume (#433)', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('leaves paths unchanged', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    vi.stubEnv('HOME', '/data');
+    const message = 'put ffmpeg in /data/bin, then delete /data/venv';
+    expect(textForClient(peer, message, l('/data'))).toBe(message);
+    expect(collapseHomePath('/data/bin', l('/data'))).toBe('/data/bin');
+    const here = join(homedir(), 'venv');
+    expect(pathForClient(peer, here)).toBe(here);
+    expect(jobForClient(peer, { error: `no space: ${here}` }).error).toBe(`no space: ${here}`);
+  });
+
+  it('still hides the home folder outside a container', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '');
+    expect(textForClient(peer, 'see /data/venv', l('/data'))).toBe('see ~/venv');
+    expect(collapseHomePath('/data/bin', l('/data'))).toBe('~/bin');
+  });
+});
+
+describe('textForClient: a home folder is matched only where a path starts (#433)', () => {
+  it.each([
+    '/srv/data/books',
+    '/srv//data/books',
+    './data/books',
+    'venv/data/books',
+  ])('leaves %s alone', (text) => {
+    expect(textForClient(peer, text, l('/data'))).toBe(text);
+  });
+
+  it('does the same for a rooted home on win32', () => {
+    expect(textForClient(peer, 'D:\\srv\\data\\books', w('\\data'))).toBe('D:\\srv\\data\\books');
+    expect(textForClient(peer, 'see \\data\\books', w('\\data'))).toBe('see ~\\books');
+  });
+
+  it.each([
+    ['/data/books', '~/books'],
+    ['open "/data/books"', 'open "~/books"'],
+    ['--prefix=/data/x', '--prefix=~/x'],
+    ['cwd:/data', 'cwd:~'],
+    ['(/data/x)', '(~/x)'],
+    ['file:///data/x', 'file:~/x'],
+    ['gcc -I/data/include -L/data/lib', 'gcc -I~/include -L~/lib'],
+    ['\x1b[31m/data/x', '\x1b[31m~/x'],
+  ])('still collapses %s', (text, expected) => {
+    expect(textForClient(peer, text, l('/data'))).toBe(expected);
+  });
+
+  it('still collapses a drive-letter home wherever it stands', () => {
+    const o = w('C:\\Users\\ann');
+    expect(textForClient(peer, '-IC:\\Users\\ann\\inc', o)).toBe('-I~\\inc');
+    expect(textForClient(peer, '\\\\.\\C:\\Users\\ann\\x', o)).toBe('\\\\.\\~\\x');
+  });
+});
+
+describe('a home folder reached through a link is matched resolved too (#6264)', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  /* Node resolves links in its own paths, so messages name the real folder. */
+  const linked = (platform: 'linux' | 'darwin', real: string) => ({
+    home: '/home/ann',
+    platform,
+    resolve: (p: string) => (p === '/home/ann' ? real : p),
+  });
+
+  it.each([
+    ['linux', '/mnt/data/home/ann'],
+    ['linux', '/var/home/ann'],
+    ['darwin', '/Volumes/disk/ann'],
+  ] as const)('%s: hides %s', (platform, real) => {
+    const o = linked(platform, real);
+    expect(textForClient(peer, `pip failed at ${real}/castwright/x`, o)).toBe(
+      'pip failed at ~/castwright/x',
+    );
+    expect(collapseHomePath(`${real}/castwright/x`, o)).toBe('~/castwright/x');
+    expect(textForClient(peer, 'see /home/ann/x', o)).toBe('see ~/x');
+    expect(collapseHomePath('/home/ann/x', o)).toBe('~/x');
+  });
+
+  it.each([
+    ['linux', '/home/Ann', '/home/ann'],
+    ['darwin', '/Users/Ann', '/Users/ann'],
+  ] as const)('%s: matches a resolved home that differs only in letter case', (platform, home, real) => {
+    const o = { home, platform, resolve: (p: string) => (p === home ? real : p) };
+    expect(textForClient(peer, `pip failed at ${real}/castwright/x`, o)).toBe(
+      'pip failed at ~/castwright/x',
+    );
+    expect(collapseHomePath(`${real}/castwright/x`, o)).toBe('~/castwright/x');
+    expect(textForClient(peer, `see ${home}/x`, o)).toBe('see ~/x');
+    expect(collapseHomePath(`${home}/x`, o)).toBe('~/x');
+  });
+
+  it('tries the longest spelling first', () => {
+    /* The real home sits below the written one, which would otherwise match first. */
+    const o = linked('linux', '/home/ann/home');
+    expect(textForClient(peer, 'see /home/ann/home/x', o)).toBe('see ~/x');
+    expect(collapseHomePath('/home/ann/home/x', o)).toBe('~/x');
+  });
+
+  it('keeps the leading boundary for the resolved home', () => {
+    const o = linked('linux', '/data/ann');
+    expect(textForClient(peer, 'see /srv/data/ann/x', o)).toBe('see /srv/data/ann/x');
+  });
+
+  it('leaves it alone in a container', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    const o = linked('linux', '/mnt/data/home/ann');
+    expect(textForClient(peer, '/mnt/data/home/ann/x', o)).toBe('/mnt/data/home/ann/x');
+    expect(collapseHomePath('/mnt/data/home/ann/x', o)).toBe('/mnt/data/home/ann/x');
   });
 });

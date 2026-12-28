@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DesignScopePicker } from './design-scope-picker';
+import { localWriter, noWriter } from '../test/persona-writers';
 
 const props = (over = {}) => ({
   baseCount: 21,
@@ -75,5 +76,19 @@ describe('DesignScopePicker', () => {
       />,
     );
     expect(screen.getByTestId('scope-both')).toBeDisabled();
+  });
+});
+
+describe('DesignScopePicker — the persona writer line (#6222)', () => {
+  it('names the writer under the heading, not as a menu item', () => {
+    render(<DesignScopePicker {...props({ personaWriter: localWriter })} />);
+    const line = screen.getByTestId('persona-writer-line');
+    expect(line).toHaveTextContent('Voice descriptions: Ollama, qwen3.5:4b');
+    expect(line.closest('[role="menuitem"]')).toBeNull();
+  });
+
+  it('says why when there is no writer', () => {
+    render(<DesignScopePicker {...props({ personaWriter: noWriter })} />);
+    expect(screen.getByTestId('persona-writer-line')).toHaveTextContent(noWriter.problem!);
   });
 });

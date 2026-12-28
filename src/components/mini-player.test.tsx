@@ -1143,6 +1143,14 @@ describe('MiniPlayer — jump-to-issue + auto-seek', () => {
     expect(el.currentTime).toBe(8);
   });
 
+  it('marks both issue buttons for the dark-theme amber override', async () => {
+    getChapterAudioFn.mockResolvedValue(audioWithIssues as never);
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });
+    const next = await screen.findByLabelText(/Next issue/);
+    expect(next).toHaveClass('mini-player-issue-button');
+    expect(screen.getByLabelText(/Previous issue/)).toHaveClass('mini-player-issue-button');
+  });
+
   it('lists the flagged issues in a hover title on the ⚠ jump button', async () => {
     getChapterAudioFn.mockResolvedValue(audioWithIssues as never);
     renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' });

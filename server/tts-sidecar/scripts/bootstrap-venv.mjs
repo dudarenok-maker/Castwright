@@ -15,8 +15,9 @@
 //        - needs-reinstall (python/profile mismatch, or an un-stamped existing
 //          venv): print reinstall guidance + exit non-zero WITHOUT touching the
 //          venv. Never pip into a mismatched interpreter.
-//        - pip-in-place (only requirements drifted): pip install, refresh the
-//          stamp's reqHash.
+//        - pip-in-place (only requirements drifted): pip install, move Coqui's
+//          packages too when PIP_CONSTRAINT names a tested list and Coqui is
+//          installed (#6265), then refresh the stamp's reqHash.
 //        - noop (everything matches): nothing to do.
 //
 // Usage (the caller resolves <pythonCmd> to a 3.12 interpreter):
@@ -36,7 +37,16 @@ import {
 } from './venv-migration.mjs';
 import { resolveInstallProfile } from './accelerator-profile.mjs';
 import { planTorchPreinstall } from './install-torch.mjs';
-import { planOrtSwap, applyOrtMarkerDelete, applyOrtMarkerWrite } from './install-ort.mjs';
+import {
+  planOrtSwap,
+  applyOrtMarkerDelete,
+  applyOrtMarkerWrite,
+  fallBackToCpuOrt,
+  ortSwapComplete,
+  ORT_LOAD_CHECK,
+} from './install-ort.mjs';
+import { coquiPipInstallSteps } from './install-coqui.mjs';
+import { writeSanitizedConstraintsFile } from './pip-constraints.mjs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
 
 const REAL_MARKER = { del: applyOrtMarkerDelete, write: applyOrtMarkerWrite };
@@ -122,6 +132,26 @@ function readTorchSpecs(profile) {
     .filter((l) => /^(torch|torchaudio)==/.test(l));
 }
 
+/** The pip call for an `install-index` torch plan: the plan's own specs, else the
+ *  overlay's pins. Null when neither names one (nothing to pre-install). */
+function indexPreinstallArgs(torch, profile) {
+  const specs = torch.specs ?? readTorchSpecs(profile);
+  return specs.length > 0 ? ['install', ...specs, '--index-url', torch.url] : null;
+}
+
+/** Turn a failed ROCm attempt into a working CPU install. The ROCm torch goes
+ *  first: `2.11.0+rocm7.2` satisfies `torch==2.11.0`, so it would otherwise stay
+ *  (16 GB) under a `cpu` stamp. */
+function installCpuFallback(runPip, platform) {
+  if (!runPip(['uninstall', '-y', 'torch', 'torchaudio', 'triton-rocm'])) return false;
+  const torch = planTorchPreinstall('cpu', platform);
+  if (torch.action === 'install-index') {
+    const args = indexPreinstallArgs(torch, 'cpu');
+    if (args && !runPip(args)) return false;
+  }
+  return runPip(['install', '-r', overlayPath('cpu')]);
+}
+
 /** Record an accelerator fallback (amd→cpu) next to the venv stamp so the runtime
     / UI can explain "AMD GPU detected but acceleration unavailable — on CPU".
     Best-effort; a write failure never blocks the (already-degraded) install. */
@@ -143,9 +173,10 @@ function writeFallbackMarker(venvDir, requested, effective, reason) {
  * ROCm wheels are alpha previews, so if any amd step fails it FALLS BACK to a CPU
  * install — the app still works (degraded to CPU, surfaced via the fallback marker
  * + an honest 'cpu' stamp) instead of bricking a fresh AMD install. nvidia/cpu/
- * apple install their overlay directly (a failure there is fatal → throws). The
- * torch/ort steps use the same pure planners as the standalone install scripts.
- * `runPip` is injectable for tests.
+ * apple install their overlay directly (a failure there is fatal → throws). A
+ * failed nvidia ORT swap leaves Kokoro on the CPU and is fatal only when no ONNX
+ * Runtime loads (#6170). The torch/ort steps use the same pure planners as the
+ * standalone install scripts. `runPip` and `ortLoads` are injectable for tests.
  * @returns {string} the effective profile ('amd', or 'cpu' on an amd→cpu fallback)
  */
 export function installForProfile(
@@ -162,6 +193,12 @@ export function installForProfile(
   platform = process.platform,
   venvDir = null,
   marker = REAL_MARKER,
+  ortLoads = () => {
+    if (process.env.VITEST) {
+      throw new Error('installForProfile: real load check refused under vitest (#3712); inject ortLoads');
+    }
+    return spawnSync(venvPy, ORT_LOAD_CHECK, { stdio: 'inherit', windowsHide: true }).status === 0;
+  },
 ) {
   const plan = planOrtSwap(profile, platform);
   // Delete FIRST: cpu.txt carries an explicit `onnxruntime` line, and the
@@ -177,10 +214,15 @@ export function installForProfile(
 
   if (profile === 'amd') {
     const torch = planTorchPreinstall('amd', platform);
+    let ok = true;
     if (torch.action === 'install') {
       log(`pre-installing ${torch.wheels.length} ROCm torch wheel(s) for the amd profile`);
+      ok = runPip(['install', '--no-cache-dir', ...torch.wheels]);
+    } else if (torch.action === 'install-index') {
+      log(`pre-installing torch from the amd index (${torch.url})`);
+      const args = indexPreinstallArgs(torch, 'amd');
+      if (args) ok = runPip(args);
     }
-    let ok = torch.action !== 'install' || runPip(['install', '--no-cache-dir', ...torch.wheels]);
     if (ok) {
       log('installing requirements (amd-rocm overlay; this can take several minutes)');
       ok = runPip(['install', '-r', overlayPath('amd')]);
@@ -201,23 +243,24 @@ export function installForProfile(
     log('AMD ROCm install FAILED — falling back to a CPU install so the app still works.');
     log('  GPU acceleration is unavailable; update your AMD driver / confirm ROCm support to retry.');
     if (venvDir) writeFallbackMarker(venvDir, 'amd', 'cpu', 'rocm-install-failed');
-    if (!runPip(['install', '-r', overlayPath('cpu')])) {
+    if (!installCpuFallback(runPip, platform)) {
       throw new Error('CPU fallback install also failed (check network + the sidecar venv)');
     }
     return 'cpu';
   }
 
   // Some profiles need torch pre-installed from a dedicated index BEFORE the
-  // overlay (nvidia: cu128, because PyPI's default torch is CPU-only on Windows).
+  // overlay (nvidia: cu128, because PyPI's default torch is CPU-only on Windows;
+  // cpu on linux: the cpu index, because PyPI's default there is the CUDA build).
   // Isolated `--index-url` for torch/torchaudio only — the overlay's pinned
-  // `torch==X` is then already satisfied by the +cu128 build. A failure here is
-  // fatal: better to fail loudly than ship a GPU box quietly synthesising on CPU.
+  // `torch==X` is then already satisfied by the index build. A failure here is
+  // fatal: better to fail loudly than install the wrong build from PyPI.
   const torch = planTorchPreinstall(profile, platform);
   if (torch.action === 'install-index') {
-    const specs = readTorchSpecs(profile);
-    if (specs.length > 0) {
+    const args = indexPreinstallArgs(torch, profile);
+    if (args) {
       log(`pre-installing torch from the ${profile} index (${torch.url})`);
-      if (!runPip(['install', ...specs, '--index-url', torch.url])) {
+      if (!runPip(args)) {
         throw new Error(`torch index pre-install failed for the ${profile} overlay (${torch.url})`);
       }
     }
@@ -230,14 +273,15 @@ export function installForProfile(
   // Put the right Kokoro ONNX runtime in place. The overlay lands plain
   // `onnxruntime` (kokoro-onnx's core dep); nvidia swaps it for onnxruntime-gpu so
   // CUDAExecutionProvider is actually available (a missing swap = silent CPU-only
-  // Kokoro on a GPU box). A swap failure is fatal here — better to fail the install
-  // loudly than ship a GPU box that quietly synthesises on the CPU.
+  // Kokoro on a GPU box). A failed swap does not fail the install: Kokoro runs on
+  // the CPU and the install says so. Only a runtime where no ONNX Runtime loads is
+  // fatal (#6170).
   const ort = plan;
   if (ort.action === 'swap') {
     log(`swapping ONNX runtime → the ${profile} GPU build`);
+    let failure = null;
     for (const step of ort.steps) {
       if (!runPip(step)) {
-        if (venvDir) marker.del(venvDir, ort);
         // Pass 3 review finding N8 (PR #2617): a failure of the cuDNN/cublas
         // step (extraRuntimeSteps, #2600) used to be reported as "ONNX
         // runtime swap failed" too -- the same headline the actual
@@ -247,15 +291,85 @@ export function installForProfile(
         // hiccup on the cuDNN download doesn't read as an ORT-swap problem.
         const isRuntimeDepsStep = step.some((arg) => arg.startsWith('nvidia-'));
         const label = isRuntimeDepsStep ? 'cuDNN/cublas runtime install' : 'ONNX runtime swap';
-        throw new Error(`${label} failed (pip ${step.join(' ')}) for the ${profile} overlay`);
+        failure = new Error(`${label} failed (pip ${step.join(' ')}) for the ${profile} overlay`);
+        log(failure.message);
+        break;
       }
     }
-    if (venvDir) marker.write(venvDir, ort);
+    if (!failure && venvDir) {
+      try {
+        marker.write(venvDir, ort);
+      } catch (err) {
+        failure = err;
+        // The detail can carry a path, so it stays off the progress line.
+        log('ONNX runtime marker write failed');
+        process.stderr.write(`${err instanceof Error ? err.message : err}\n`);
+      }
+    }
+    if (failure) {
+      if (venvDir) marker.del(venvDir, ort);
+      if (!fallBackToCpuOrt({ runPip, ortLoads })) throw failure;
+      if (!(venvDir && ortSwapComplete(venvDir, ort.ortPackage))) {
+        log(
+          'Kokoro will run on the CPU, which is slower: its GPU support could not be installed. ' +
+            'The other voice engines still use the graphics card.',
+        );
+      }
+    }
   }
   return profile;
 }
 
-function main() {
+/** Prints 'yes' or 'no'. Any other outcome means the question went unanswered. */
+const COQUI_INSTALLED_CODE = [
+  'import importlib.metadata as m',
+  'try:',
+  "    m.distribution('coqui-tts')",
+  "    print('yes')",
+  'except m.PackageNotFoundError:',
+  "    print('no')",
+].join('\n');
+
+function fail(message) {
+  process.stderr.write(`[bootstrap-venv] ${message}\n`);
+  process.exit(1);
+}
+
+/** Run the venv's python for the Coqui update: `capture` returns stdout, else the
+    output goes to the console. Injectable for tests. */
+function defaultRunPython(venvPy, args, { capture = false } = {}) {
+  // #3712: same call-time rule as installForProfile's default runPip.
+  if (process.env.VITEST) {
+    throw new Error(
+      'updateCoquiPackages: real Python run refused under vitest (#3712); inject runPython',
+    );
+  }
+  return spawnSync(venvPy, args, {
+    ...(capture ? { encoding: 'utf8' } : { stdio: 'inherit' }),
+    windowsHide: true,
+  });
+}
+
+/** #6265 — the requirements install moves only what it asks for, so Coqui's own
+    packages need the installer's pip steps to reach a new tested version list.
+    No weights download and no audio check. Exits 1 on any doubt or failure. */
+function updateCoquiPackages(venvPy, runPython = defaultRunPython) {
+  const probe = runPython(venvPy, ['-c', COQUI_INSTALLED_CODE], { capture: true });
+  const answer = probe.status === 0 ? String(probe.stdout).trim() : null;
+  if (answer === 'no') return;
+  if (answer !== 'yes') fail('FAIL: could not check whether Coqui is installed');
+
+  log("Updating Coqui's packages to the tested versions");
+  const constraints = writeSanitizedConstraintsFile(join(SIDECAR_DIR, 'requirements', 'base.txt'));
+  for (const { args, failMsg } of coquiPipInstallSteps(constraints)) {
+    const r = runPython(venvPy, args);
+    if (r.status !== 0) fail(failMsg);
+  }
+}
+
+/** `runPip` and `ortLoads` (see installForProfile) and `runPython` (the Coqui
+    update) are injectable for tests. */
+export function main({ runPip, runPython, ortLoads } = {}) {
   const venvDir =
     process.env.SIDECAR_VENV_DIR || join(REPO_ROOT, 'server', 'tts-sidecar', '.venv');
   const platform = process.platform;
@@ -291,7 +405,9 @@ function main() {
     const venvPy = venvPythonPath(venvDir, platform);
     // installForProfile returns the EFFECTIVE profile — amd may degrade to cpu if
     // the ROCm install fails, so re-stamp the profile + its reqHash accordingly.
-    const effective = runInstall(venvPy, profile, venvDir);
+    const effective = runInstall(venvPy, profile, venvDir, runPip, ortLoads);
+    const constraintList = process.env.PIP_CONSTRAINT;
+    if (constraintList && existsSync(constraintList)) updateCoquiPackages(venvPy, runPython);
     const effReq = resolveRequired(SIDECAR_DIR, effective);
     writeStamp(venvDir, { ...(stamp ?? {}), profile: effective, reqHash: effReq.reqHash });
     log('done');
@@ -319,7 +435,7 @@ function main() {
 
   const venvPy = venvPythonPath(venvDir, platform);
   // Effective profile — amd may degrade to cpu on a ROCm-install failure.
-  const effective = runInstall(venvPy, profile, venvDir);
+  const effective = runInstall(venvPy, profile, venvDir, runPip, ortLoads);
 
   // Stamp the tag of the REAL interpreter, not the required tag, so a
   // mis-supplied 3.11 python stamps cp311 (a later run then flags it). Stamp the
@@ -339,9 +455,17 @@ function main() {
 
 /** Wrap installForProfile so a hard (non-fallback) failure prints a clean message
     and exits non-zero instead of dumping a stack — preserving the prior CLI UX. */
-function runInstall(venvPy, profile, venvDir) {
+function runInstall(venvPy, profile, venvDir, runPip, ortLoads) {
   try {
-    return installForProfile(venvPy, profile, undefined, process.platform, venvDir);
+    return installForProfile(
+      venvPy,
+      profile,
+      runPip,
+      process.platform,
+      venvDir,
+      undefined,
+      ortLoads,
+    );
   } catch (err) {
     process.stderr.write(`[bootstrap-venv] FAIL: ${err instanceof Error ? err.message : err}\n`);
     process.exit(1);

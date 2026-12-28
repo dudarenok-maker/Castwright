@@ -5,6 +5,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { VoiceEnginePicker } from './voice-engine-picker';
+import { localWriter, noWriter } from '../test/persona-writers';
 import type { TtsEngine } from '../lib/types';
 
 const baseProps = {
@@ -165,5 +166,19 @@ describe('VoiceEnginePicker — background design progress', () => {
     /* No DesignProgress in the idle branch; phase defaults to designing here. */
     expect(screen.getByText(/designing the voice/i)).toBeInTheDocument();
     expect(onDesignVoice).not.toHaveBeenCalled();
+  });
+});
+
+describe('VoiceEnginePicker — the persona writer line (#6222)', () => {
+  it('names the writer beside the persona text', () => {
+    render(<VoiceEnginePicker {...baseProps} value="qwen" personaWriter={localWriter} />);
+    expect(screen.getByTestId('persona-writer-line')).toHaveTextContent(
+      'Voice descriptions: Ollama, qwen3.5:4b',
+    );
+  });
+
+  it('says why when there is no writer', () => {
+    render(<VoiceEnginePicker {...baseProps} value="qwen" personaWriter={noWriter} />);
+    expect(screen.getByTestId('persona-writer-line')).toHaveTextContent(noWriter.problem!);
   });
 });

@@ -114,6 +114,27 @@ beforeEach(() => {
 });
 
 describe('GET /api/setup/readiness — orchestration wiring', () => {
+  it('a parked voice engine reads as "runtime not set up", not as gave up (#433)', async () => {
+    getActiveSupervisor.mockReturnValue({
+      tripEvent: () => null,
+      exhaustedEvent: () => true,
+      parked: () => 'The voice engine runtime is not installed yet.',
+    });
+    const res = await request(makeApp()).get('/api/setup/readiness');
+    expect(res.body.blockers.sidecar.cause).toBe('venv-missing');
+  });
+
+  it('an engine parked for a runtime update reads as updating, not "not set up" (#433)', async () => {
+    getActiveSupervisor.mockReturnValue({
+      tripEvent: () => null,
+      exhaustedEvent: () => false,
+      parked: () => 'The voice engine runtime is being updated.',
+    });
+    const res = await request(makeApp()).get('/api/setup/readiness');
+    expect(res.body.blockers.sidecar.cause).toBe('venv-updating');
+    expect(res.body.ready).toBe(false);
+  });
+
   it('sanity: an all-healthy system reports ready:true', async () => {
     const res = await request(makeApp()).get('/api/setup/readiness');
     expect(res.status).toBe(200);
@@ -143,6 +164,27 @@ describe('GET /api/setup/readiness — orchestration wiring', () => {
     expect(res.body.blockers.ffmpeg.message).toContain('4.4');
     // The whole point: untested is not broken.
     expect(res.body.ready).toBe(true);
+  });
+
+  it('in a container a missing ffmpeg keeps the app locked and offers the install (#433)', async () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    probeFfmpeg.mockReturnValue({
+      ffmpeg: false,
+      ffprobe: false,
+      version: null,
+      belowFloor: false,
+      minimum: '6.0',
+    });
+    try {
+      const res = await request(makeApp()).get('/api/setup/readiness');
+      expect(res.body.ready).toBe(false);
+      expect(res.body.blockers.ffmpeg).toMatchObject({
+        status: 'fail',
+        action: { kind: 'ffmpeg-install' },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('a MISSING ffmpeg still blocks readiness — absence outranks staleness', async () => {

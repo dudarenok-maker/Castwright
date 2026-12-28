@@ -8,12 +8,13 @@
  * Pairs with the fs-33/fs-34/fs-35 plans; mirrors manuscript-emotion-preview.spec.ts. */
 
 import { test, expect } from '@playwright/test';
-import { goToConfirm, confirmCastAndReachManuscript } from './helpers';
+import { goToConfirm, confirmCastAndReachManuscript, openChapter3 } from './helpers';
 
 test.describe('manuscript — Detect emotions (fs-33 / fs-35)', () => {
   test('primary runs the current chapter with no confirm, and the done summary shows', async ({ page }) => {
     await goToConfirm(page);
     await confirmCastAndReachManuscript(page);
+    await openChapter3(page);
 
     const button = page.getByTestId('detect-emotions-button');
     await expect(button).toBeVisible({ timeout: 5_000 });
@@ -29,6 +30,7 @@ test.describe('manuscript — Detect emotions (fs-33 / fs-35)', () => {
   test('whole book via the ⌄ menu keeps the confirm popover', async ({ page }) => {
     await goToConfirm(page);
     await confirmCastAndReachManuscript(page);
+    await openChapter3(page);
 
     await page.getByTestId('detect-emotions-menu-toggle').click();
     await page.getByTestId('detect-emotions-wholebook').click();

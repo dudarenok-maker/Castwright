@@ -30,7 +30,9 @@ import {
   mayStartPairingSession,
   pairingOriginHint,
 } from '../lan-auth.js';
-import { enumerateLanUrls } from './export-lan.js';
+import { enumerateLanUrls, isLanHttpsEnabled } from './export-lan.js';
+import { isContainer } from '../container.js';
+import { CONTAINER_LAN_OFF_HINT } from '../container-lan-hint.js';
 import { getLanRuntime } from '../lan-runtime.js';
 import { configValue } from '../config/resolver.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
@@ -80,6 +82,12 @@ devicesRouter.post('/devices', async (req: Request, res: Response) => {
 // device on the friendly hostname (see mayStartPairingSession); requires enforcement so
 // the cookie is meaningful + HTTPS. Bare-LAN-IP access stays loopback-only.
 devicesRouter.post('/devices/pair-session', (req: Request, res: Response) => {
+  // A container with LAN off publishes no HTTPS port, and Docker's bridge makes
+  // every browser look remote: say how to turn LAN on, before the origin check.
+  if (isContainer() && !isLanHttpsEnabled()) {
+    res.status(403).json({ error: CONTAINER_LAN_OFF_HINT });
+    return;
+  }
   if (!mayStartPairingSession(req)) {
     res.status(403).json({ error: pairingOriginHint() });
     return;

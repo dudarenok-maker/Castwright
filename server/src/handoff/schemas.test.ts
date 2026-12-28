@@ -171,6 +171,14 @@ describe('analyzer grammar schemas — required tone (Task 6)', () => {
     ).toBe(false);
   });
 
+  it.each(['sharedVoiceId', 'ownVoiceId'])(
+    'keeps the server-owned %s (#6283) out of the analyzer grammar',
+    (key) => {
+      expect(key in characterSchema.shape).toBe(true);
+      expect(key in analyzerCharacterSchema.shape).toBe(false);
+    },
+  );
+
   it('characterSchema still accepts a character with NO tone (validation tolerant)', () => {
     expect(characterSchema.safeParse(charWithoutTone).success).toBe(true);
   });

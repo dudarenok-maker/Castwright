@@ -1,7 +1,12 @@
 # Security Policy
 
-Castwright is a **local-first, single-user** application: by default the
-analyzer and the voice engine run on your own machine and nothing leaves it.
+Castwright is a **local-first, single-user** application: by default your
+books, audio and voices stay on your machine, where the analyzer and the voice
+engine run. Importing a book with no cover of its own looks up its title and
+author at public book catalogues. Separately, if you set up a remote endpoint or
+save a Gemini API key, text from your books is sent to that endpoint or to
+Google: with a key, by default the material for voice descriptions, and chapter
+text if the local analyzer cannot be reached.
 The remote attack surface is therefore small and almost entirely **opt-in** —
 it appears only when you deliberately expose the app to your home network
 (`npm run start:lan`) or pair the Android companion. The

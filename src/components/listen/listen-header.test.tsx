@@ -3,7 +3,8 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
-import { ListenHeader } from './listen-header';
+import { ListenHeader, ListenMetadataEditor } from './listen-header';
+import type { EditableBookMeta } from '../../store/book-meta-slice';
 
 const baseProps = {
   title: 'A Book',
@@ -72,4 +73,41 @@ describe('ListenHeader — unusable cover URL (#5968)', () => {
       ).toBeInTheDocument();
     },
   );
+});
+
+/* #6424 — the server keeps the stored value for a blank title or author, so the
+   editor refuses to save one, as Library Edit does. */
+describe('ListenMetadataEditor — required fields (#6424)', () => {
+  const meta = {
+    title: 'A Book',
+    author: 'An Author',
+    series: '',
+    narratorCredit: null,
+    genre: null,
+    publicationDate: null,
+    description: null,
+    notes: null,
+  } satisfies EditableBookMeta;
+  const save = (bookMeta: EditableBookMeta) => {
+    render(
+      <ListenMetadataEditor
+        bookMeta={bookMeta}
+        onEditField={vi.fn()}
+        onCommit={vi.fn()}
+        onCancel={vi.fn()}
+        isDirty
+        onReplaceCover={vi.fn()}
+        onRegenerateCover={vi.fn()}
+      />,
+    );
+    return screen.getByRole('button', { name: 'Save changes' });
+  };
+
+  it.each(['title', 'author'] as const)('refuses to save a blank %s', (field) => {
+    expect(save({ ...meta, [field]: '   ' })).toBeDisabled();
+  });
+
+  it('saves with a blank series, which Library Edit allows', () => {
+    expect(save(meta)).toBeEnabled();
+  });
 });

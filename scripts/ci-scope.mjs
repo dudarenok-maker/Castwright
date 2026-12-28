@@ -28,7 +28,51 @@ export function slugFor(stepName) {
 // too broad a fix for this narrow hazard. Note: lockfile_touched fires on
 // (shared || lockfile-specific-match), so it also triggers on non-lockfile
 // shared-scope diffs like .github/actions/**.
+// docker (ops-2, #433) gates the CI-only image build and smoke test: the Docker
+// files, the scripts, config and manifests the image build runs or installs from,
+// the files it copies in (not the app source, which the ordinary build compiles),
+// the four server files that decide who may call the API (the smoke test proves
+// a bare `docker run` exposes nothing and LAN mode demands a token), and the
+// server files behind the first-load install it drives.
+// `shared` covers the root manifests.
+const DOCKER_INPUTS = [
+  /^Dockerfile$/,
+  /^\.dockerignore$/,
+  /^docker-compose[^/]*\.yml$/,
+  /^docker\//,
+  /^scripts\/(build-release-zip|setup-lan-certs)\.mjs$/,
+  /^scripts\/lib\//,
+  /^server\/tts-sidecar\/(requirements|scripts)\//,
+  /^server\/tts-sidecar\/(python-tag\.txt|start\.sh)$/,
+  // The engine the smoke test starts; conftest and the text guard are test code.
+  /^server\/tts-sidecar\/(?!(conftest|exception_text_guard)\.py$)[^/]+\.py$/,
+  /^server\/package-lock\.json$/,
+  /^\.github\/workflows\/verify\.yml$/,
+  /^server\/src\/(bind-host|loopback|lan-auth)\.ts$/,
+  /^server\/src\/routes\/export-lan\.ts$/,
+  // `npm run build` runs both through `prebuild`.
+  /^scripts\/(sync-docs-to-public|clear-stale-vite-lock)\.mjs$/,
+  // The only doc .dockerignore lets into the build context.
+  /^docs\/local-llm\.md$/,
+  /^(LICENSE|NOTICE|vite\.config\.ts)$/,
+  /^server\/package\.json$/,
+  // Plan 307: the first-load install the smoke test drives.
+  /^server\/src\/(index|app)\.ts$/,
+  /^server\/src\/tts\/(venv-bootstrap|sidecar-supervisor|runtime-park)\.ts$/,
+  /^server\/src\/ffmpeg\/install-bootstrap\.ts$/,
+  /^server\/src\/diagnostics\/venv\.ts$/,
+  /^server\/src\/routes\/(setup-readiness|setup-diagnosis|models-status)\.ts$/,
+  /^server\/src\/routes\/(venv-bootstrap|ffmpeg-install|kokoro-install)\.ts$/,
+  /^server\/src\/tts\/(runtime-rebuild|venv-core-package|python-discovery|spawn-sidecar)\.ts$/,
+  /^server\/src\/tts\/(install-bootstrap-shared|kokoro-install-bootstrap|kokoro-install-detect)\.ts$/,
+  /^server\/src\/diagnostics\/ffmpeg\.ts$/,
+  /^server\/src\/container\.ts$/,
+  // The certificate the LAN stage regenerates and downloads.
+  /^server\/src\/routes\/(lan-cert|cert-root)\.ts$/,
+];
+
 const CI_ONLY = {
+  docker: (files) => files.some((f) => DOCKER_INPUTS.some((re) => re.test(f))),
   openapi: (files) => files.some((f) => f === 'openapi.yaml'),
   shared: (files) => computeShared(files),
   lockfile_touched: (files) =>

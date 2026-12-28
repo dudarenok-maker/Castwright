@@ -16,17 +16,19 @@ import {
   learnSliceRevisions,
   landedFieldsSince,
   castWrittenSince,
+  savedTitleOf,
   PERSISTED_ACTION_TYPES,
   type BookFlushOutcome,
 } from './persistence-middleware';
 import { castSlice, castActions } from './cast-slice';
 import { changeLogSlice } from './change-log-slice';
 import { createBookStateDisk } from '../test/book-state-disk';
-import type { Character, SliceRevision } from '../lib/types';
+import type { Character, LibraryBook, SliceRevision } from '../lib/types';
 import { manuscriptSlice, manuscriptActions } from './manuscript-slice';
 import { uiSlice } from './ui-slice';
 import { notificationsSlice } from './notifications-slice';
 import { bookMetaSlice, bookMetaActions, selectEffectiveMeta } from './book-meta-slice';
+import { librarySlice, libraryActions } from './library-slice';
 
 function makeStore(state: Record<string, unknown>) {
   return {
@@ -1483,6 +1485,180 @@ describe('a given-up save toast names the last-saved title (#3421 S2)', () => {
       }),
     );
     expect(toast.payload.message).toContain('"The Library Title"');
+  });
+});
+
+/* A Library Edit rename marks the book `needsFullRead` and reloads the library,
+   but leaves this session's `bookMeta.saved` copy at the old title. */
+describe('savedTitleOf and a stale bookMeta copy (#6424)', () => {
+  const state = (libraryAhead: Record<string, true>) =>
+    baseState({
+      bookMeta: { draft: null, saved: { 'book-1': { title: 'Old Title' } }, libraryAhead },
+      library: { books: [{ bookId: 'book-1', title: 'New Title' }] },
+    }) as never;
+
+  it('takes the library title while the library is ahead of bookMeta', () => {
+    expect(savedTitleOf(state({ 'book-1': true }), 'book-1')).toBe('New Title');
+  });
+
+  it('keeps the bookMeta title otherwise', () => {
+    expect(savedTitleOf(state({}), 'book-1')).toBe('Old Title');
+  });
+
+  it('falls back to bookMeta while the library is ahead but has no entry', () => {
+    const s = baseState({
+      bookMeta: {
+        draft: null,
+        saved: { 'book-1': { title: 'Old Title' } },
+        libraryAhead: { 'book-1': true },
+      },
+      library: { books: [] },
+    }) as never;
+    expect(savedTitleOf(s, 'book-1')).toBe('Old Title');
+  });
+});
+
+/* #6424 — a mark does not mean the library is newer: the stale refusal and
+   Layout's re-mark do not re-read it. So the library entry has to follow every
+   title this tab learns. */
+describe('the library title follows the titles this tab learns (#6424)', () => {
+  const entry = { bookId: 'book-1', title: 'Old Title' } as LibraryBook;
+  const read = {
+    bookId: 'book-1',
+    state: { title: 'Old Title', author: 'Marin Vale', series: '' },
+  };
+  function setup() {
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        manuscript: manuscriptSlice.reducer,
+        changeLog: changeLogSlice.reducer,
+        bookMeta: bookMetaSlice.reducer,
+        library: librarySlice.reducer,
+        notifications: notificationsSlice.reducer,
+      },
+      middleware: (getDefault) =>
+        getDefault({ serializableCheck: false }).concat(persistenceMiddleware),
+    });
+    store.dispatch(
+      libraryActions.hydrate({
+        authors: [{ name: 'Marin Vale', series: [{ name: '', books: [{ ...entry }] }] }],
+      }),
+    );
+    store.dispatch(bookMetaActions.hydrateFromBookState(read));
+    return store;
+  }
+  const rename = (store: ReturnType<typeof setup>) => {
+    store.dispatch(bookMetaActions.setDraftField({ field: 'title', value: 'New Title' }));
+    store.dispatch(bookMetaActions.commitDraft({ bookId: 'book-1' }));
+  };
+  const land = (store: ReturnType<typeof setup>) =>
+    store.dispatch(
+      bookMetaActions.commitFieldsLanded({
+        bookId: 'book-1',
+        landed: { title: 'New Title' },
+        settled: ['title'],
+      }),
+    );
+  const libraryTitles = (store: ReturnType<typeof setup>) => {
+    const { books, authors } = store.getState().library;
+    return [books[0].title, authors[0].series[0].books[0].title];
+  };
+
+  it('names a landed rename while the book is marked by a writer that re-reads no library', () => {
+    const store = setup();
+    rename(store);
+    land(store);
+    store.dispatch(bookMetaActions.markNeedsFullRead({ bookId: 'book-1', refused: [] }));
+    expect(savedTitleOf(store.getState() as never, 'book-1')).toBe('New Title');
+  });
+
+  const oldLibraryRead = () =>
+    libraryActions.hydrate({
+      authors: [{ name: 'Marin Vale', series: [{ name: '', books: [{ ...entry }] }] }],
+    });
+
+  it('keeps a landed rename when an older library read answers late, then a save is refused', () => {
+    const store = setup();
+    rename(store);
+    land(store);
+    store.dispatch(oldLibraryRead());
+    store.dispatch(bookMetaActions.markNeedsFullRead({ bookId: 'book-1', refused: [] }));
+    expect(savedTitleOf(store.getState() as never, 'book-1')).toBe('New Title');
+  });
+
+  it('keeps preferring the library after a re-mark, until a full read reaches bookMeta', () => {
+    const store = setup();
+    store.dispatch(
+      bookMetaActions.markNeedsFullRead({ bookId: 'book-1', libraryReread: true }),
+    );
+    store.dispatch(
+      libraryActions.hydrate({
+        authors: [
+          { name: 'Marin Vale', series: [{ name: '', books: [{ ...entry, title: 'New Title' }] }] },
+        ],
+      }),
+    );
+    /* Layout can clear a mark, re-mark and return without hydrating the read. */
+    store.dispatch(bookMetaActions.clearNeedsFullRead({ bookId: 'book-1', upTo: 1 }));
+    store.dispatch(bookMetaActions.markNeedsFullRead({ bookId: 'book-1' }));
+    expect(savedTitleOf(store.getState() as never, 'book-1')).toBe('New Title');
+
+    store.dispatch(bookMetaActions.hydrateFromBookState(read));
+    expect(store.getState().bookMeta.libraryAhead?.['book-1']).toBeUndefined();
+  });
+
+  it('leaves the library title alone when a blank title lands', () => {
+    const store = setup();
+    store.dispatch(bookMetaActions.setDraftField({ field: 'title', value: '  ' }));
+    store.dispatch(bookMetaActions.commitDraft({ bookId: 'book-1' }));
+    store.dispatch(
+      bookMetaActions.commitFieldsLanded({
+        bookId: 'book-1',
+        landed: { title: '  ' },
+        settled: ['title'],
+      }),
+    );
+    expect(libraryTitles(store)).toEqual(['Old Title', 'Old Title']);
+  });
+
+  it('updates the library title when a title save lands', async () => {
+    const store = setup();
+    store.dispatch(uiSlice.actions.openBook({ id: 'book-1', status: 'complete' }));
+    rename(store);
+    expect(libraryTitles(store)).toEqual(['Old Title', 'Old Title']);
+    await advance(500);
+    expect(putBookState).toHaveBeenCalledWith('book-1', {
+      slice: 'state',
+      patch: { title: 'New Title' },
+    });
+    expect(libraryTitles(store)).toEqual(['New Title', 'New Title']);
+  });
+
+  it('takes the title of a full read', () => {
+    const store = setup();
+    store.dispatch(
+      bookMetaActions.hydrateFromBookState({
+        ...read,
+        state: { ...read.state, title: 'Disk Title' },
+      }),
+    );
+    expect(libraryTitles(store)).toEqual(['Disk Title', 'Disk Title']);
+  });
+
+  it('keeps a landed title over a full read issued before it landed', () => {
+    const store = setup();
+    rename(store);
+    land(store);
+    store.dispatch(
+      bookMetaActions.hydrateFromBookState({
+        ...read,
+        keepDraft: true,
+        landedFields: ['title'],
+      }),
+    );
+    expect(libraryTitles(store)).toEqual(['New Title', 'New Title']);
   });
 });
 
@@ -3037,5 +3213,19 @@ describe('persistenceMiddleware — the cast gate (plan 291, #4031)', () => {
       ]);
     }
     err.mockRestore();
+  });
+});
+
+describe('persistenceMiddleware — a copied voice (#6243)', () => {
+  it('saves nothing for cast/mirrorCopiedVoice', async () => {
+    const next = vi.fn((x) => x);
+    const action = castActions.mirrorCopiedVoice({
+      characterId: 'halloran',
+      row: { id: 'halloran' } as Character,
+    });
+    persistenceMiddleware(makeStore(baseState()))(next)(action);
+    await advance(5000);
+    expect(putBookState).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledOnce();
   });
 });

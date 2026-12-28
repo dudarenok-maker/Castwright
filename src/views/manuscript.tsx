@@ -139,7 +139,7 @@ function IconMenu({ className }: { className?: string }) {
 export function ManuscriptView({
   characters,
   chapters,
-  currentChapterId,
+  currentChapterId: requestedChapterId,
   setCurrentChapterId,
   sentencesFromStore,
   onOpenProfile,
@@ -269,7 +269,13 @@ export function ManuscriptView({
      viewport is a no-op. */
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const currentChapter = chapters.find((c) => c.id === currentChapterId) || chapters[0];
+  /* #6398 — the route can name a chapter the book lacks. Everything below
+     follows the chapter on screen, not the one asked for. */
+  const currentChapter =
+    chapters.find((c) => c.id === requestedChapterId) ??
+    chapters.find((c) => !c.excluded) ??
+    chapters[0];
+  const currentChapterId = currentChapter?.id ?? null;
   const currentIdx = chapters.findIndex((c) => c.id === currentChapterId);
   const prevChapter = chapters[currentIdx - 1];
   const nextChapter = chapters[currentIdx + 1];
@@ -456,44 +462,21 @@ export function ManuscriptView({
 
   /* Promote-first-sentence-to-title (2026-07-01 spec) — the first sentence
      by MINIMUM id within the current chapter, never array position (that
-     array isn't guaranteed id-ordered — see the design spec). Filtered
-     directly against `currentChapter?.id` rather than reusing
-     `chapterSentences` above: that memo falls back to the WHOLE BOOK when
-     `currentChapterId` is null, which would pick the wrong chapter's
-     sentence. This is a deliberate deviation from the spec's literal
-     `chapterSentences.reduce(...)` — the spec's guard was `chapterSentences.length
-     > 0`; this guard is `currentChapter?.id`, which is `undefined` only when
-     `chapters` is empty. `currentChapter` is `chapters.find(...) || chapters[0]`
-     (a few lines above), itself `undefined` on an empty `chapters` array — the
-     optional-chaining here (both in the filter and the dep array) means an
-     empty-chapters render still resolves this memo to `null` instead of
-     throwing, consistent with the existing `if (!currentChapter) return null`
-     guard further down. Also guarded to null on an empty chapter's sentence
-     list — an unguarded `.reduce()` throws on `[]`. */
+     array isn't guaranteed id-ordered — see the design spec).
+     `chapterSentences` above is the whole book only when `currentChapterId`
+     is null, which happens only when `chapters` is empty and the view returns
+     null further down. Guarded to null on an empty chapter's sentence list —
+     an unguarded `.reduce()` throws on `[]`. */
   /* `isOnlySentence` (PR-gate review finding 2 — true when promoting would
-     empty the chapter's narration entirely) is derived from the SAME
-     `inChapter` filter this memo already computes, not a second `.filter()`
-     call — PR-gate review round 2 caught that the sibling-memo version ran
-     the filter twice per render for no reason.
-
-     PR-gate review round 3 — also reuses `chapterSentences` above instead of
-     re-filtering `sentences` from scratch, in the common case where it's
-     already scoped to `currentChapter.id` (i.e. `currentChapterId` is set
-     and matches). Only falls back to a fresh filter in the rare case they
-     diverge — `currentChapterId` is null/stale but `currentChapter` still
-     resolved via the `|| chapters[0]` fallback below, where `chapterSentences`
-     would incorrectly be the whole book. */
+     empty the chapter's narration entirely) is derived from the SAME list
+     this memo already reads, not a second `.filter()` call. */
   const { firstSentence, isOnlySentence } = useMemo(() => {
-    const inChapter =
-      currentChapterId === currentChapter?.id
-        ? chapterSentences
-        : sentences.filter((s) => s.chapterId === currentChapter?.id);
-    if (inChapter.length === 0) return { firstSentence: null, isOnlySentence: false };
+    if (chapterSentences.length === 0) return { firstSentence: null, isOnlySentence: false };
     return {
-      firstSentence: inChapter.reduce((min, s) => (s.id < min.id ? s : min)),
-      isOnlySentence: inChapter.length === 1,
+      firstSentence: chapterSentences.reduce((min, s) => (s.id < min.id ? s : min)),
+      isOnlySentence: chapterSentences.length === 1,
     };
-  }, [sentences, chapterSentences, currentChapterId, currentChapter?.id]);
+  }, [chapterSentences]);
 
   const findChar = useCallback((id: string) => characters.find((c) => c.id === id), [characters]);
 
@@ -1179,7 +1162,10 @@ export function ManuscriptView({
                 onClick={() => dispatch(uiActions.changeView('restructure'))}
                 disabledReason={analysisRunning ? ANALYSIS_RUNNING_REASON : undefined}
               />
-              <DetectEmotionsButton disabled={sentences.length === 0} />
+              <DetectEmotionsButton
+                disabled={sentences.length === 0}
+                chapterId={currentChapterId}
+              />
               {/* #1676 part c — enters the checkbox multi-select mode (gutter
                   checkboxes + shift-click range) that feeds the "Reassign N
                   selected…" floating bar below. Distinct from, and mutually

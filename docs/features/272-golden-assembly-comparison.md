@@ -27,7 +27,7 @@ owner: null
 
 Implementation plan: [`docs/superpowers/plans/2026-07-28-golden-assembly-output-comparison.md`](../superpowers/plans/2026-07-28-golden-assembly-output-comparison.md)
 Related: [`archive/185-golden-audio-regression.md`](archive/185-golden-audio-regression.md)
-(Suite B's original assembly tier, extended here) · [`269-ffmpeg-version-floor.md`](269-ffmpeg-version-floor.md)
+(Suite B's original assembly tier, extended here) · [`269-ffmpeg-version-floor.md`](archive/269-ffmpeg-version-floor.md)
 (the ffmpeg-version contract this plan gates output comparison on) · ops-36 ·
 [#1880](https://github.com/dudarenok-maker/Castwright/issues/1880)
 

@@ -280,6 +280,7 @@ const REQUIRED_LEGS = {
   'test:server:windows': 'shared|step_test_server',
   'test:hooks:windows': 'shared|step_test_hooks',
   'check:onbox-register': 'shared|step_check_onbox_register',
+  docker: 'docker|shared',
 };
 
 test('every required leg is present and gated on exactly its own scope keys', () => {
@@ -2197,4 +2198,15 @@ test('the Windows frontend leg stays an unscoped `npm test` (#4875)', () => {
   const m = /# leg: test:windows\n\s+- name: Frontend tests\n(?:\s+if: .*\n)?\s+shell: bash\n\s+run: (.*)\n/.exec(source);
   assert.ok(m, 'could not find the test:windows leg');
   assert.equal(m[1].trim(), 'npm test');
+});
+
+test('docker leg (#433): the smoke step cannot swallow a failed smoke test', () => {
+  const job = /^ {2}docker:\n((?: {4}.*\n|\n)*)/m.exec(source);
+  assert.ok(job, 'job `docker` not found');
+  const step = /# leg: docker\n((?: {6}- .*\n)(?: {8}.*\n)*)/.exec(job[1]);
+  assert.ok(step, "no '# leg: docker' step in the docker job");
+  assert.match(step[1], /bash docker\/smoke\.sh castwright:ci/);
+  assert.doesNotMatch(step[1], /\|\|\s*true/);
+  // Whole job, not just the step: a job-level continue-on-error swallows it too.
+  assert.doesNotMatch(job[1], /continue-on-error/);
 });

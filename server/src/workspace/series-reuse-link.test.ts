@@ -106,6 +106,37 @@ describe('linkSeriesReuseAtAnalysis (plan 126 Facet A)', () => {
     expect(characters[1].matchedFrom).toBeUndefined();
   });
 
+  /* #6243 — Bob holds Wren's voice id from an old Assign. That id is a definitive match for Wren
+     only; the order of the rows must not matter, because the pass links Wren as it goes. */
+  it.each([[['wren', 'bob']], [['bob', 'wren']]])(
+    'does not link a row to the owner of a voice id it only borrowed (%s)',
+    async (order) => {
+      const rows: Record<string, LinkableCharacter> = {
+        wren: { id: 'wren', name: 'Wren', gender: 'female', ageRange: 'teen' },
+        bob: { id: 'bob', name: 'Bob', gender: 'male', voiceId: 'wren' },
+      };
+      const linked = await linkSeriesReuseAtAnalysis(BOOK2, order.map((id) => rows[id]), baseOptions());
+      expect(linked).toBe(1);
+      expect(rows.wren.matchedFrom?.characterId).toBe('wren');
+      expect(rows.bob.matchedFrom).toBeUndefined();
+    },
+  );
+
+  /* The row Bob borrowed from takes a new voice id when the pass links it. */
+  it('still knows a borrowed voice id after the row it came from was linked', async () => {
+    const source: LinkableCharacter = {
+      id: 'x',
+      name: 'Wren',
+      voiceId: 'marlow',
+      overrideTtsVoices: { qwen: { name: 'qwen-x' } },
+      notLinkedTo: [{ bookId: BOOK1, characterId: 'marlow' }],
+    };
+    const bob: LinkableCharacter = { id: 'bob', name: 'Bob', voiceId: 'marlow' };
+    await linkSeriesReuseAtAnalysis(BOOK2, [source, bob], baseOptions());
+    expect(source.voiceId).toBe('wren');
+    expect(bob.matchedFrom).toBeUndefined();
+  });
+
   it('never auto-links a notLinkedTo pair', async () => {
     const characters: LinkableCharacter[] = [
       {

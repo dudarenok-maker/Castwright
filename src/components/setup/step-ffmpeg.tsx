@@ -1,14 +1,18 @@
-/* fs-21 wave 2 — Step 2: ffmpeg. ffmpeg is an OS-level dependency — no in-app
-   installer. Three render states, keyed off `status` (NOT off `cause`, so a
+/* fs-21 wave 2 — Step 2: ffmpeg. ffmpeg is an OS-level dependency, so outside a
+   container there is no in-app installer. A container has no package manager the
+   user can reach, so there the missing card installs it (plan 307, #433).
+   Three render states, keyed off `status` (NOT off `cause`, so a
    future warn cause can't fall through to the missing card):
      pass  — green "found" card.
      warn  — amber "installed but unsupported" card: upgrade commands + a docs
              link, and it does NOT block. ops-35 (#1877) added this; the floor
              is a support line, so untested is not broken.
-     fail  — per-OS install instructions + Re-check (the venv-bootstrap
-             decision-Z pattern). This is the only blocking state. */
+     fail  — per-OS install instructions (in a container: an Install button)
+             + Re-check. This is the only blocking state. */
 
 import type { SetupReadiness } from '../../lib/api';
+import { useAppInfo } from '../../lib/use-app-info';
+import { FfmpegInstall } from '../ffmpeg-install';
 import { wikiUrl, WIZARD_STEP_WIKI } from '../../lib/wiki-links';
 
 interface Props {
@@ -18,6 +22,10 @@ interface Props {
 
 export function StepFfmpeg({ readiness, onRefetch }: Props) {
   const diagnosis = readiness.blockers.ffmpeg;
+  const { info } = useAppInfo();
+  /* The server offers ffmpeg-install only in a container, so the action settles
+     it before /api/info has answered and no command flashes up. */
+  const inContainer = info?.container === true || diagnosis.action?.kind === 'ffmpeg-install';
   const passed = diagnosis.status === 'pass';
   /* Any 'warn' renders the outdated card, not just cause 'ffmpeg-too-old'.
      Keying on the cause would send the next warn cause added down the "isn't
@@ -132,6 +140,40 @@ export function StepFfmpeg({ readiness, onRefetch }: Props) {
               Prerequisites — supported versions
             </a>
           </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (inContainer) {
+    return (
+      <section className="space-y-4">
+        <h2 className="text-lg font-semibold text-ink">Audio assembly</h2>
+        <p className="text-sm text-ink/60">
+          The final step of every audiobook stitches your generated voice clips into a
+          single, properly-levelled audio file. Castwright does this with a free tool
+          called <span className="font-medium text-ink">ffmpeg</span>.
+        </p>
+        <div
+          data-testid="step-ffmpeg-missing"
+          className="rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-4"
+        >
+          <div>
+            <p className="text-sm font-semibold text-amber-900">ffmpeg isn’t installed yet</p>
+            <p className="mt-1 text-xs text-amber-900/70">
+              Without it, Castwright can generate voices but can’t assemble them into a
+              finished audiobook. Install it here: about 50 MB to download, kept on your
+              data volume.
+            </p>
+          </div>
+          <FfmpegInstall onInstalled={onRefetch} />
+          <button
+            type="button"
+            onClick={onRefetch}
+            className="px-3 py-1.5 rounded-full border border-amber-300 bg-white text-xs text-amber-900 hover:bg-amber-100 min-h-[44px] fine-pointer:min-h-0"
+          >
+            Re-check
+          </button>
         </div>
       </section>
     );

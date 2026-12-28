@@ -20,6 +20,7 @@ import type {
   GenerationTick,
   Character,
   Voice,
+  CastVoice,
   VoiceSample,
   TtsModelKey,
   LibraryResponse,
@@ -508,6 +509,8 @@ export interface UnlinkAliasResponse {
       the cast slice via a delta reducer rather than replacing the full
       list. */
   newCharacter: Character;
+  /** #6283: rows of this book that left a shared voice. */
+  leftShare?: string[];
   /** Chapters whose Phase-0a roster originally listed this alias, each
       with the IDs of sentences currently attributed to the source
       character so the Reassign Lines modal (unlink source) can render
@@ -544,6 +547,8 @@ export interface RepointAliasResponse {
   impactedChapters: UnlinkAliasImpactedChapter[];
   /** Target already carried the alias (or it equals the target's name). */
   alreadyPresent: boolean;
+  /** #6283: rows of this book that left a shared voice. */
+  leftShare?: string[];
 }
 /* POST /api/books/:bookId/cast/:characterId/voice-style/generate (single)
    and /cast/voice-style/generate-all (batch) — plan 108. The server makes
@@ -610,6 +615,8 @@ export interface DesignQwenVoiceResponse {
       The drawer stamps this onto the in-memory voice so the /sample player
       can resolve the uuid-keyed storage key without a full cast refetch. */
   voiceUuid?: string;
+  /** #6259 — an emotion variant only: the voices of the book's rows after it. */
+  castVoices?: CastVoice[];
 }
 
 /** Plan 161 — promote a previewed design onto the character's stable voiceId
@@ -632,9 +639,10 @@ export interface PromoteQwenVoiceResponse {
 
 /** Optional scope for a voice-override write (plan 108). Default
     'workspace' (back-compat); 'series' limits the write to the
-    (author, series) of `bookId`. */
+    (author, series) of `bookId`; with 'book' (#6243) the id is a character
+    id, and only that row of `bookId` is written. */
 export interface VoiceOverrideScope {
-  scope?: 'series' | 'workspace';
+  scope?: 'series' | 'workspace' | 'book';
   bookId?: string;
 }
 export interface StreamArgs {
@@ -844,12 +852,28 @@ async function mockGetBaseVoices(): Promise<{ voices: BaseVoice[] }> {
   return { voices: MOCK_BASE_VOICES };
 }
 
+/** #6259 — with a book named (scope `book` or none), `castVoices` holds its rows' voices after the
+    write. */
+export interface SetVoiceOverrideResponse {
+  castVoices?: CastVoice[];
+}
+
 async function mockSetVoiceOverride(
-  _voiceId: string,
-  _override: BaseVoice | null,
-  _opts?: VoiceOverrideScope,
-): Promise<void> {
+  voiceId: string,
+  override: BaseVoice | null,
+  opts?: VoiceOverrideScope,
+): Promise<SetVoiceOverrideResponse> {
   await wait(20);
+  const prev = opts?.bookId ? MOCK_BOOK_STATES.get(opts.bookId) : undefined;
+  if (!prev?.cast) return {};
+  const characters = prev.cast.characters.map((c) => {
+    if ((opts?.scope === 'book' ? c.id : (c.voiceId ?? c.id)) !== voiceId) return c;
+    if (!override) return { ...c, overrideTtsVoices: undefined };
+    const { engine, name } = override;
+    return { ...c, ttsEngine: engine, overrideTtsVoices: { ...c.overrideTtsVoices, [engine]: { name } } };
+  });
+  MOCK_BOOK_STATES.set(prev.state.bookId, { ...prev, cast: { ...prev.cast, characters } });
+  return { castVoices: characters };
 }
 
 async function mockSetVoiceOverrideLinked(
@@ -2380,7 +2404,7 @@ async function realSetVoiceOverride(
   voiceId: string,
   override: BaseVoice | null,
   opts?: VoiceOverrideScope,
-): Promise<void> {
+): Promise<SetVoiceOverrideResponse> {
   const body: { override: BaseVoice | null; scope?: string; bookId?: string } = { override };
   if (opts?.scope) body.scope = opts.scope;
   if (opts?.bookId) body.bookId = opts.bookId;
@@ -2397,6 +2421,7 @@ async function realSetVoiceOverride(
     throw new Error(
       `Voice override update failed (${res.status}): ${(await res.text()) || res.statusText}`,
     );
+  return res.status === 204 ? {} : ((await res.json()) as SetVoiceOverrideResponse);
 }
 
 /* POST /api/books/:bookId/cast/tier
@@ -2407,11 +2432,13 @@ async function realSetCastTier(
   bookId: string,
   voiceId: string,
   ttsModelKey: 'qwen3-tts-1.7b' | null,
+  /** 'book' (#6243): `voiceId` is a character id, and only that row of the book is written. */
+  scope?: 'book',
 ): Promise<{ updated: number }> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/cast/tier`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ voiceId, ttsModelKey }),
+    body: JSON.stringify({ voiceId, ttsModelKey, scope }),
   });
   if (!res.ok) throw new Error(`setCastTier failed: ${res.status}`);
   return (await res.json()) as { updated: number };
@@ -2421,6 +2448,7 @@ async function mockSetCastTier(
   _bookId: string,
   _voiceId: string,
   _ttsModelKey: 'qwen3-tts-1.7b' | null,
+  _scope?: 'book',
 ): Promise<{ updated: number }> {
   // mock mode: PR4's local redux updateCharacter is the source of truth
   return { updated: 0 };
@@ -2517,11 +2545,17 @@ async function realDesignQwenVoice(
      audition MP3 — which is also the 12s sample the player will hit.
      srv-43: voiceUuid lets the drawer stamp the in-memory voice so /sample
      resolves the uuid-keyed cache key without a full cast refetch. */
-  const data = (await res.json()) as { voiceId?: string; url?: string; voiceUuid?: string };
+  const data = (await res.json()) as {
+    voiceId?: string;
+    url?: string;
+    voiceUuid?: string;
+    castVoices?: CastVoice[];
+  };
   return {
     voiceId: data.voiceId ?? `qwen-${characterId}${preview ? '-preview' : ''}`,
     previewUrl: data.url ?? '',
     voiceUuid: data.voiceUuid,
+    castVoices: data.castVoices,
   };
 }
 
@@ -4731,7 +4765,7 @@ async function realRemoveQwenVariant(
   bookId: string,
   characterId: string,
   emotion: string,
-): Promise<void> {
+): Promise<{ castVoices?: CastVoice[] }> {
   const res = await fetch(
     `/api/books/${encodeURIComponent(bookId)}/cast/${encodeURIComponent(
       characterId,
@@ -4747,10 +4781,12 @@ async function realRemoveQwenVariant(
     }
     throw new Error(detail || `Remove-variant failed (${res.status}).`);
   }
+  return res.json();
 }
 
-async function mockRemoveQwenVariant(): Promise<void> {
+async function mockRemoveQwenVariant(): Promise<{ castVoices?: CastVoice[] }> {
   await wait(50);
+  return {};
 }
 
 async function realMatchVoices({ bookId, characters }: MatchArgs): Promise<VoiceMatchResponse> {
@@ -5390,6 +5426,8 @@ export interface DeclineVoiceLinkResponse {
   separated: boolean;
   /** Other rows of the same book that moved onto `voiceUuid` with it. */
   movedCharacterIds: string[];
+  /** #6259 — the voices of the book's rows after the step. */
+  castVoices?: CastVoice[];
 }
 
 const DECLINE_UNREACHABLE = 'Check the server is running, then try again.';
@@ -5422,6 +5460,77 @@ async function realDeclineVoiceLink(args: DeclineVoiceLinkArgs): Promise<Decline
 async function mockDeclineVoiceLink(args: DeclineVoiceLinkArgs): Promise<DeclineVoiceLinkResponse> {
   await wait(80);
   return { declinedVoiceFrom: [args.fromBookId], declinedVoiceUuids: [], voiceUuid: null, separated: false, movedCharacterIds: [] };
+}
+
+/* #6243 — give a character its own copy of another character's designed voice.
+   `code` carries the server's refusal (`voice_exists`, `book_busy`, ...). */
+export interface CopyVoiceArgs {
+  bookId: string;
+  characterId: string;
+  sourceBookId: string;
+  sourceCharacterId: string;
+  replace?: boolean;
+}
+export interface CopyVoiceResponse {
+  copied: boolean;
+  character: Character;
+}
+
+async function realCopyVoice(args: CopyVoiceArgs): Promise<CopyVoiceResponse> {
+  const { bookId, characterId, sourceBookId, sourceCharacterId, replace } = args;
+  const res = await fetch(
+    `/api/books/${encodeURIComponent(bookId)}/cast/${encodeURIComponent(characterId)}/copy-voice`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sourceBookId, sourceCharacterId, replace }),
+    },
+  ).catch(() => {
+    throw new Error(DECLINE_UNREACHABLE);
+  });
+  if (!res.ok) {
+    let detail = '';
+    let code: string | undefined;
+    try {
+      const body = (await res.json()) as { error?: string; code?: string };
+      detail = body.error ?? '';
+      code = body.code;
+    } catch {
+      /* not json */
+    }
+    throw Object.assign(new Error(detail || DECLINE_UNREACHABLE), { code });
+  }
+  return res.json();
+}
+
+async function mockCopyVoice(args: CopyVoiceArgs): Promise<CopyVoiceResponse> {
+  await wait(80);
+  const prev = MOCK_BOOK_STATES.get(args.bookId);
+  const target = prev?.cast?.characters.find((c) => c.id === args.characterId);
+  if (!prev?.cast || !target) throw new Error('That character is no longer in this book.');
+  if (target.overrideTtsVoices?.qwen?.name && !args.replace) {
+    throw Object.assign(new Error('This character already has a designed voice.'), {
+      code: 'voice_exists',
+    });
+  }
+  const voiceUuid = makeSecureUuid();
+  const character: Character = {
+    ...target,
+    voiceUuid,
+    ttsEngine: 'qwen',
+    voiceState: 'tuned',
+    overrideTtsVoices: { ...target.overrideTtsVoices, qwen: { name: `qwen-${voiceUuid}` } },
+  };
+  delete character.voiceId;
+  delete character.matchedFrom;
+  MOCK_BOOK_STATES.set(args.bookId, {
+    ...prev,
+    cast: {
+      ...prev.cast,
+      characters: prev.cast.characters.map((c) => (c.id === character.id ? character : c)),
+    },
+  });
+  return { copied: true, character };
 }
 
 /* POST /api/books/:bookId/cast/:characterId/reject-orphan-match  (#2040 Task
@@ -7122,7 +7231,7 @@ export interface CastDesignCallbacks {
       srv-43: `voiceUuid` is present when the single-design SSE path emits it. */
   onCharacterDesigned?: (e: { characterId: string; voiceId: string; voiceUuid?: string; separated?: boolean }) => void;
   /** fe-32 — a designed emotion VARIANT was persisted (bulk job). */
-  onVariantDesigned?: (e: { characterId: string; emotion: Emotion; voiceId: string; viaFallback?: boolean; fallbackReason?: 'not-installed' | 'corrupt' }) => void;
+  onVariantDesigned?: (e: { characterId: string; emotion: Emotion; voiceId: string; viaFallback?: boolean; fallbackReason?: 'not-installed' | 'corrupt'; castVoices?: CastVoice[] }) => void;
   /** A character was skipped (already had a Qwen voice when its turn came). */
   onCharacterSkipped?: (e: { characterId: string }) => void;
   /** A character's design failed; the run continues past it. */
@@ -7202,6 +7311,7 @@ interface CastDesignStreamEvent {
   url?: string;
   viaFallback?: boolean;
   fallbackReason?: 'not-installed' | 'corrupt';
+  castVoices?: CastVoice[];
 }
 
 /** Status of a possibly-live design job (the layout cold-boot probe reads this
@@ -7324,6 +7434,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
             emotion: e.emotion as Emotion,
             voiceId: e.voiceId,
             ...(e.viaFallback ? { viaFallback: true, fallbackReason: e.fallbackReason } : {}),
+            ...(e.castVoices ? { castVoices: e.castVoices } : {}),
           });
         break;
       case 'character_skipped':
@@ -8163,9 +8274,15 @@ export function buildMockAppInfo(releaseNotes: string): AppInfo {
     lastSeenAppVersion: buildInfo.version,
     showWhatsNew: false,
     releaseNotes,
+    /* e2e-only: see mockGetSetupReadiness's container hatch. */
+    container: globalThis.sessionStorage?.getItem('mock-container') === 'true',
     hardware: { platform: 'win32', arch: 'x64', appleSilicon: false, label: 'Windows (x64)' },
     devices: { kokoro: 'cuda', coqui: 'cuda', qwen: 'cuda' },
     devicesState: 'ready',
+    /* e2e-only, like the container hatch above (#6170). */
+    kokoroCpuReason:
+      (globalThis.sessionStorage?.getItem('mock-kokoro-cpu-reason') as AppInfo['kokoroCpuReason']) ??
+      null,
     activeEngine: 'kokoro',
     updateAvailable: false,
     latestVersion: null,
@@ -8346,12 +8463,38 @@ const MOCK_AUTOMATIC_ANALYSIS_MODEL: Partial<Record<UserSettings['analysisEngine
   gemini: 'gemini-3.5-flash-lite',
 };
 
+/* #6222 — the mock's personaWriter for the Automatic setting: Gemini with a key, else the saved
+   default analysis model. Like the map above, it does not follow a mock config override. */
+function mockPersonaWriter(): NonNullable<UserSettings['personaWriter']> {
+  const { apiKeyStatus, analysisEngine, defaultAnalysisModel, analyzerEndpoints } = MOCK_USER_SETTINGS;
+  const writer = (engine: string | null, label: string | null) => ({
+    engine,
+    label,
+    problem:
+      engine === null
+        ? 'No model is set up to write voice descriptions. Add a Gemini key or choose a default analysis model in Model Manager.'
+        : null,
+    choice: 'automatic' as const,
+    lockedByEnv: false,
+    sendsChapterTextOnFallback: apiKeyStatus === 'set' && analysisEngine !== 'gemini',
+  });
+  if (apiKeyStatus === 'set') return writer('gemini', 'Gemini');
+  if (analysisEngine === 'local') {
+    return writer('local', `Ollama, ${defaultAnalysisModel ?? MOCK_AUTOMATIC_ANALYSIS_MODEL.local}`);
+  }
+  const match = analysisEngine === 'openai' ? /^openai:([^:]+)::(.+)$/.exec(defaultAnalysisModel ?? '') : null;
+  const endpoint = match && (analyzerEndpoints ?? []).find((e) => e.id === match[1]);
+  return match && endpoint ? writer(match[0], `${endpoint.name}, ${match[2]}`) : writer(null, null);
+}
+
 /** A copy of the mock settings as the server would answer: automaticAnalysisModel is computed from
-    the stored engine at read time, and the key is absent where that engine has none. */
+    the stored engine at read time, and the key is absent where that engine has none. personaWriter
+    is computed the same way. */
 function mockSettingsResponse(): UserSettings {
   const { automaticAnalysisModel: _stale, ...stored } = MOCK_USER_SETTINGS;
   const automatic = MOCK_AUTOMATIC_ANALYSIS_MODEL[stored.analysisEngine];
-  return automatic ? { ...stored, automaticAnalysisModel: automatic } : stored;
+  const answer = { ...stored, personaWriter: mockPersonaWriter() };
+  return automatic ? { ...answer, automaticAnalysisModel: automatic } : answer;
 }
 
 async function mockGetUserSettings(): Promise<UserSettings> {
@@ -9452,8 +9595,8 @@ export type BlockerAction = ApiComponents['schemas']['BlockerAction'];
 export type BlockerDiagnosis = ApiComponents['schemas']['BlockerDiagnosis'];
 export type SetupReadiness = ApiComponents['schemas']['SetupReadiness'];
 
-async function realGetSetupReadiness(): Promise<SetupReadiness> {
-  const res = await fetch('/api/setup/readiness');
+async function realGetSetupReadiness(signal?: AbortSignal): Promise<SetupReadiness> {
+  const res = await fetch('/api/setup/readiness', { signal });
   if (!res.ok) throw new Error(`readiness ${res.status}`);
   return (await res.json()) as SetupReadiness;
 }
@@ -9508,8 +9651,18 @@ const mockSidecarVenvMissing: BlockerDiagnosis = {
   status: 'fail',
   cause: 'venv-missing',
   message: 'Voice engine runtime not set up.',
-  remediation: 'Set up the voice engine runtime — this is a one-time, ~2 GB download.',
+  remediation:
+    'Set up the voice engine runtime — a one-time download that takes about 8 GB of disk space for NVIDIA, 16 GB for AMD and 2 GB for CPU.',
   action: { kind: 'venv-bootstrap', label: 'Set up the voice engine runtime' },
+};
+
+/* Copied from the server's diagnoseFfmpeg() in a container. */
+const mockFfmpegMissingInContainer: BlockerDiagnosis = {
+  status: 'fail',
+  cause: 'both-missing',
+  message: 'ffmpeg and ffprobe are not on PATH.',
+  remediation: 'Install ffmpeg with the button.',
+  action: { kind: 'ffmpeg-install', label: 'Install ffmpeg' },
 };
 
 export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
@@ -9524,13 +9677,19 @@ export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
      reaches 'installed', so the resulting onDone -> onRefetch actually
      observes the fix instead of replaying the same failure forever. */
   const sidecarFixed = sessionStorage.getItem('mock-venv-fixed') === 'true';
+  /* Same e2e hatch for a container without ffmpeg (setup-ffmpeg-container spec):
+     `mock-container` is seeded before load, `mock-ffmpeg-fixed` once the stubbed
+     install job reaches 'installed'. */
+  const ffmpegMissing =
+    sessionStorage.getItem('mock-container') === 'true' &&
+    sessionStorage.getItem('mock-ffmpeg-fixed') !== 'true';
   return notReady
     ? {
         ready: false,
         completedAt: null,
         blockers: {
           sidecar: sidecarFixed ? mockBlocker('pass') : mockSidecarVenvMissing,
-          ffmpeg: mockBlocker('pass'),
+          ffmpeg: ffmpegMissing ? mockFfmpegMissingInContainer : mockBlocker('pass'),
           tts: mockBlocker('fail'),
           analyzer: mockBlocker('fail'),
         },
@@ -9546,7 +9705,7 @@ export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
 
 export async function mockGetModelsStatus(): Promise<ModelsStatus> {
   return {
-    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready' },
+    runtime: { installedOnDisk: true, pythonFound: true, process: 'ready', profile: 'nvidia', wantedProfile: 'nvidia', needsRebuild: null, fallback: null, job: null, kokoroCpuReason: null },
     engines: {
       // Consistent with mockGetModelInventory (all three present + installState
       // 'ready'): a real backend derives both from the same disk state, so
@@ -10289,13 +10448,24 @@ export async function mockGetAnalyzerGpuSplit(): Promise<AnalyzerGpuSplitRespons
   };
 }
 
+/** The mock config values as the server sends them: the persona engine's `auto` option carries the
+    server-made label (#6222). */
+function mockConfigValues(): ConfigValues {
+  const key = 'analyzer.personaGeneration.engine';
+  const auto = `Automatic: ${mockPersonaWriter().label ?? 'no model set up'}`;
+  return {
+    ...MOCK_CONFIG_VALUES,
+    [key]: { ...MOCK_CONFIG_VALUES[key], analyzerEngine: { optionLabels: { auto } } },
+  };
+}
+
 export async function mockGetConfig(): Promise<ConfigResponse> {
   await wait(40);
   return {
     groups: MOCK_CONFIG_GROUPS,
     descriptors: MOCK_CONFIG_DESCRIPTORS,
     values: {
-      ...MOCK_CONFIG_VALUES,
+      ...mockConfigValues(),
       ...((globalThis as unknown as { __SEED_CONFIG_VALUES__?: ConfigValues }).__SEED_CONFIG_VALUES__ ?? {}),
     },
     restartPending: false,
@@ -10430,7 +10600,7 @@ export async function mockPutConfig(
       applied.push(key);
     }
   }
-  return { ok: true, applied, values: { ...MOCK_CONFIG_VALUES } };
+  return { ok: true, applied, values: mockConfigValues() };
 }
 
 export async function mockResetConfig(body: {
@@ -10474,7 +10644,7 @@ export async function mockResetConfig(body: {
       };
     }
   }
-  return { ok: true, values: { ...MOCK_CONFIG_VALUES } };
+  return { ok: true, values: mockConfigValues() };
 }
 
 export async function mockGetPrompt(id: string): Promise<PromptState> {
@@ -11689,6 +11859,7 @@ const real = {
   notLinkedTo: realNotLinkedTo,
   removeNotLinkedTo: realRemoveNotLinkedTo,
   declineVoiceLink: realDeclineVoiceLink,
+  copyVoice: realCopyVoice,
   rejectOrphanMatch: realRejectOrphanMatch,
   undoRejectOrphanMatch: realUndoRejectOrphanMatch,
   linkOrphanMatch: realLinkOrphanMatch,
@@ -12044,6 +12215,7 @@ const mock = {
   notLinkedTo: mockNotLinkedTo,
   removeNotLinkedTo: mockRemoveNotLinkedTo,
   declineVoiceLink: mockDeclineVoiceLink,
+  copyVoice: mockCopyVoice,
   rejectOrphanMatch: mockRejectOrphanMatch,
   undoRejectOrphanMatch: mockUndoRejectOrphanMatch,
   linkOrphanMatch: mockLinkOrphanMatch,

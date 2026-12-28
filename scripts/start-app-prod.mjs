@@ -139,7 +139,7 @@ async function maybeProvisionLanCerts(certPath, keyPath) {
     info(
       res
         ? '[cert] LAN certs provisioned via mkcert — serving HTTPS for phone/tablet access.'
-        : '[cert] LAN certs not provisioned (mkcert unavailable) — serving loopback HTTP. ' +
+        : '[cert] LAN certs not provisioned (mkcert unavailable) — serving plain HTTP, by default on this computer only. ' +
             'Install mkcert + run "npm run install:cert-mobile" to enable phone/tablet access.',
     );
   } catch (err) {

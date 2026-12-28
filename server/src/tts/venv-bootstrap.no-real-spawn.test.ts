@@ -17,7 +17,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
 }));
 vi.mock('../diagnostics/venv.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../diagnostics/venv.js')>()),
-  sidecarVenvPresent: () => false,
+  runtimeState: () => 'absent',
 }));
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -57,7 +57,7 @@ describe('VenvBootstrap never reaches a real spawn / Python lookup under vitest'
   it('G1: default spawnFn is refused', async () => {
     const b = new VenvBootstrap({
       repoRoot: makeRoot(),
-      detectVenvFn: () => false,
+      detectVenvFn: () => 'absent',
       findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
     });
     const job = b.start();
@@ -71,7 +71,7 @@ describe('VenvBootstrap never reaches a real spawn / Python lookup under vitest'
   it('G2: default findPythonFn is refused', () => {
     const b = new VenvBootstrap({
       repoRoot: makeRoot(),
-      detectVenvFn: () => false,
+      detectVenvFn: () => 'absent',
     });
     expect(() => b.detect()).toThrow(/^VenvBootstrap: real Python lookup refused under vitest/);
     expect(spawnSync).toHaveBeenCalledTimes(0);
@@ -102,7 +102,7 @@ describe('VenvBootstrap never reaches a real spawn / Python lookup under vitest'
     });
     const b = new VenvBootstrap({
       repoRoot: makeRoot(),
-      detectVenvFn: () => present,
+      detectVenvFn: () => (present ? 'complete' : 'absent'),
       findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
       spawnFn,
     });

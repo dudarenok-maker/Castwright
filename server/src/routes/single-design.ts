@@ -27,11 +27,14 @@ import { BOOK_GONE } from '../workspace/book-op-lock.js';
 import { runBookJob } from '../workspace/book-jobs.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
 import { sidecarLanguageName } from '../tts/language.js';
-import { castJsonPath } from '../workspace/paths.js';
-import { readJson } from '../workspace/state-io.js';
 import { isTtsModelKey, TTS_MODEL_LABELS, type TtsModelKey } from '../tts/index.js';
-import type { CastCharacter } from '../tts/synthesise-chapter.js';
-import { designQwenVoiceForCharacter, CharacterGoneError, SeriesCloneRefusedError, hasDeclineMarker } from './qwen-voice.js';
+import {
+  designQwenVoiceForCharacter,
+  CharacterGoneError,
+  SeriesCloneRefusedError,
+  hasDeclineMarker,
+  readRowForDesign,
+} from './qwen-voice.js';
 import { applyOverrideToCastFiles, hasClonedSlotAmongMatches } from './voices.js';
 import { isLockAcquisitionTimeout, requestFailureMessage, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
@@ -40,10 +43,6 @@ import { markDesignBusy, clearDesignBusy, designBusyKind, isAnalysisBusy } from 
 import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 
 export const singleDesignRouter = Router();
-
-interface CastFile {
-  characters: CastCharacter[];
-}
 
 interface Subscriber {
   send: (payload: unknown) => void;
@@ -123,8 +122,9 @@ async function runSingleDesign(
     HEARTBEAT_MS,
   );
   try {
-    const cast = await readJson<CastFile>(castJsonPath(job.bookDir));
-    const character = cast?.characters?.find((c) => c.id === job.characterId);
+    /* #6392 -- a row on a shared voice keeps its borrowed link on disk until the design lands.
+       Read it without the link: the persist below is keyed by this row's ids. */
+    const character = await readRowForDesign(job.bookDir, job.characterId, false, true);
     if (!character) {
       endJob(job, { type: 'error', code: 'not_found', message: 'Character no longer exists.' });
       return;
@@ -340,8 +340,9 @@ singleDesignRouter.post(
     const modelKey = body.modelKey;
     const preview = body.preview === true;
 
-    const cast = await readJson<CastFile>(castJsonPath(bookDir));
-    const character = cast?.characters?.find((c) => c.id === characterId);
+    /* #6243 -- before the clone check: a borrowed voice link would be checked, and designed, as
+       the other character's voice. */
+    const character = await readRowForDesign(bookDir, characterId, false, true);
     if (!character) return res.status(404).json({ error: `Character "${characterId}" not found.` });
 
     const isStandalone = located.state?.isStandalone === true;

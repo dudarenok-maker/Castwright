@@ -73,8 +73,9 @@ export const FAILURE_REMEDIATIONS = {
       'Check that Ollama is running (ollama serve), or switch the analyzer to Gemini in ' +
       'Admin → Model Manager with a GEMINI_API_KEY. Then retry the chapter or resume the run.',
     helpDetail:
-      'When GEMINI_API_KEY is set and Cloud fallback is on, an unreachable Ollama retries against Gemini, so this ' +
-      'error usually means no fallback was configured (check Cloud fallback in Admin → Model Manager), or both engines failed. ' +
+      'Analyzer fallback in Advanced settings decides where analysis goes when Ollama cannot be reached. ' +
+      'By default it is Gemini, which needs a Gemini API key, so this error usually means there was no fallback ' +
+      'to use (no key, or Analyzer fallback is Off), or that the fallback failed too. ' +
       'If the analyzer is Gemini, this is a Google-side outage: retry the chapter or resume the run later. ' +
       'Nothing in your setup needs changing.',
   },

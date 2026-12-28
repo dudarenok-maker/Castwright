@@ -11,10 +11,14 @@ Open a cast member's profile drawer — a character with no voice yet is flagged
 </picture>
 
 Edit the persona text (or click "Regenerate" for a fresh draft), pick **Qwen
-(bespoke)** as the voice engine, and click **Design & preview**. Generating
-persona text needs a `GEMINI_API_KEY` set from Admin → Model Manager →
-Server configuration (or in `server/.env` for CI / power users) — the drawer
-warns inline when it's missing.
+(bespoke)** as the voice engine, and click **Design & preview**. A model writes
+the persona text, and you don't need a Gemini key for it. With a key saved,
+Gemini writes it and receives the character's name, profile and up to six of
+their lines. Without one, your default analysis model writes it. The
+**Design full cast** picker, the voice-readiness dialog and the profile drawer
+show "Voice descriptions: " and the model's name, or what to do when no model can
+write them. To choose the model yourself, set **Persona generation engine** in
+[Advanced Settings](Advanced-Settings).
 
 Design runs on the GPU, one character at a time. The top bar shows a
 "Designing · N%" pill while it works, and it's safe to close the drawer —
