@@ -956,8 +956,9 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
   it('[C-2] reconciles against `written` and surfaces a notice — does not silently succeed — when a coqui-routed character declines the entry', async () => {
     assignLibraryVoiceMock.mockResolvedValue({ updated: 1, written: ['qwen'] });
     /* The assign thunk re-fetches the library on success — keep the entry in
-       that response so the "My voices" group (and the error notice inside
-       it) is still mounted once the assign settles. */
+       that response so the "My voices" group (and the amber note inside
+       it) is still mounted once the assign settles; the red error slot must
+       stay absent. */
     listVoiceLibraryMock.mockResolvedValue({ voices: [entry] });
     const coquiChar: Character = { ...marlow, id: 'coqui-char', ttsEngine: 'coqui' };
     const store = configureStore({
