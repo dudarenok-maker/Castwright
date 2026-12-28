@@ -17,6 +17,13 @@
 import { execSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
+import {
+  TORCH_VERSION,
+  TORCHAUDIO_VERSION,
+  TORCH_CUDA_BUILD,
+  TORCH_CUDA_INDEX,
+  NVIDIA_CUDA_PACKAGES,
+} from './cuda-packages.mjs';
 
 /**
  * Parse a GPU-vendor probe into a vendor tag. Pure — no I/O.
@@ -159,13 +166,12 @@ export function ortProviders(profile, platform) {
 }
 
 /**
- * Install recipe per (profile, platform). NVIDIA installs torch from PyPI as an
- * EXPLICIT requirement in `requirements/nvidia-cuda.txt` (the CUDA-bundled wheel
- * on win/linux x86_64) — NOT a separate-wheel pre-install step, so
- * `torchPreinstall` is null (= "the requirements file handles torch"). NB: torch
- * USED to arrive transitively via coqui-tts, but coqui-tts 0.27.5 dropped that
- * declaration, so it is now pinned explicitly in the overlay; null here means
- * "nothing extra beyond the requirements," not "torch is transitive." NVIDIA ORT
+ * Install recipe per (profile, platform). NVIDIA pre-installs torch, torchaudio
+ * and the CUDA libraries torch was built with from the cu132 index, in ONE pip
+ * call (versions in cuda-packages.mjs): new PyTorch beside other libraries does
+ * not load. `requirements/nvidia-cuda.txt` then finds them satisfied. torch is
+ * pinned explicitly in the overlay (coqui-tts 0.27.5 dropped the declaration that
+ * used to pull it in). NVIDIA ORT
  * is `onnxruntime-gpu`, swapped in by install-ort.mjs after the overlay (which
  * carries plain kokoro-onnx → core onnxruntime) — NOT via kokoro-onnx[gpu], whose
  * extra can leave the CPU build owning the namespace. AMD pre-installs the ROCm torch
@@ -179,15 +185,21 @@ export function ortProviders(profile, platform) {
 export function installRecipe(profile, platform) {
   if (profile === 'nvidia')
     return {
-      // PyPI's default `torch` wheel is CPU-only on Windows (the CUDA build lives
-      // only on the cu128 index), so a plain `pip install torch==X` silently lands
-      // a CPU build and drops GPU acceleration. Pre-install torch/torchaudio from
-      // the cu128 index BEFORE the overlay — an ISOLATED `--index-url` scoped to
-      // torch only (NOT `--extra-index-url` on the whole overlay, which PyTorch
-      // warns invites dependency confusion). The overlay's pinned `torch==X` is
-      // then already satisfied by the +cu128 build (versions stay single-sourced
-      // in the overlay; bootstrap reads the exact specs from there).
-      torchPreinstall: { source: 'index', url: 'https://download.pytorch.org/whl/cu128' },
+      // PyPI's default `torch` wheel is CPU-only on Windows, so a plain
+      // `pip install torch==X` silently drops GPU acceleration. An ISOLATED
+      // `--index-url` scoped to this call (NOT `--extra-index-url` on the whole
+      // overlay, which PyTorch warns invites dependency confusion); the index has
+      // all eight packages. A `wheels` list, which v1.17 and v1.18 updaters
+      // already hand to pip.
+      torchPreinstall: {
+        wheels: [
+          `torch==${TORCH_VERSION}+${TORCH_CUDA_BUILD}`,
+          `torchaudio==${TORCHAUDIO_VERSION}+${TORCH_CUDA_BUILD}`,
+          ...NVIDIA_CUDA_PACKAGES,
+          '--index-url',
+          TORCH_CUDA_INDEX,
+        ],
+      },
       ortPackage: 'onnxruntime-gpu',
     };
   if (profile === 'amd') {

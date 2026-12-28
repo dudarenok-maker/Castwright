@@ -147,7 +147,7 @@ This adds no setting to the numbered groups, so their knob count is unchanged.
 | Ending tail words | Trailing source words required present for "ending found" | 8 | integer | live | medium |
 | Min duplicated-sentence run | Smallest contiguous dup run flagged as repeat-loop | 4 | integer | live | medium |
 | Coverage-guard retries | Re-runs when stage-2 coverage fails; 0 disables the guard | 2 | integer | live | medium |
-| Stage-2 output shape | What the model returns when it attributes sentences. "full": every sentence with its text. "compact": speakers only, for sentences the server numbers; a reply that fails the checks is redone in full. "shadow": a measurement mode that also makes the compact call and a second full call, and keeps the first full call's result. "compact" and "shadow" apply to English books analysed by a local model or an OpenAI-compatible endpoint (not Gemini, for now), with the dialogue-structure engine on and the attribution prompt unedited, to chapters without line breaks inside their paragraphs (many PDFs have them; in most plain-text files they are joined first) | compact | full, shadow, compact | live | medium |
+| Stage-2 output shape | What the model returns when it attributes sentences. "full": every sentence with its text. "compact": speakers only, for sentences the server numbers; a reply that fails the checks is redone in full. "shadow": a measurement mode that also makes the compact call and a second full call, and keeps the first full call's result. "compact" and "shadow" apply to English books analysed by a local model or an OpenAI-compatible endpoint (not Gemini, for now), with the dialogue-structure engine on and the attribution prompt unedited, to chapters without line breaks inside their paragraphs, or whose broken lines can be joined first (PDFs and text files often have them) | compact | full, shadow, compact | live | medium |
 
 ## 3. Analyzer prompts & skills
 
@@ -448,7 +448,7 @@ Per-model request, token and daily caps for Gemini models and OpenAI-compatible 
 
 | Knob | What it does | Default | Range | Apply | Risk |
 |---|---|---|---|---|---|
-| Structure engine | Deterministic dialogue-structure pass that corrects tag-proven attributions and derives honest confidence. Off = pre-engine behaviour. | `true` | boolean | live | medium |
+| Structure engine | Deterministic dialogue-structure pass that checks attributions against speech tags and derives honest confidence. Off = pre-engine behaviour. | `true` | boolean | live | medium |
 | Attribution escalation | Second-pass re-query of unresolved dialogue windows: 'local' (default) uses the configured analyzer, 'cloud' the Gemini-API Gemma model, 'off' disables. | `local` | off / local / cloud | live | medium |
 | Escalation windows per chapter | Cap on re-queried conversation windows per chapter. | 120 | integer, min 0 | live | low |
 | Escalation windows per book | Cap on re-queried conversation windows per full-book analysis. | 600 | integer, min 0 | live | low |

@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { planOrtSwap, extraRuntimeSteps, ortRepairSteps, runOrtSwapSteps, writeOrtMarker, isOurMarker, fallBackToCpuOrt, ortSwapComplete, kokoroCpuReason, ORT_CPU_STEP, ORT_LOAD_CHECK } from '../../tts-sidecar/scripts/install-ort.mjs';
-import { fakeOrtVenv, NVIDIA_DISTS } from './test-support/fake-ort-venv.js';
+import { planOrtSwap, extraRuntimeSteps, ortRepairSteps, runOrtSwapSteps, writeOrtMarker, isOurMarker, fallBackToCpuOrt, ortSwapComplete, kokoroCpuReason, applyOrtMarkerDelete, ortSwapFitsRuntime, runOrtCliSwap, ORT_CPU_STEP, ORT_LOAD_CHECK } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { fakeOrtVenv, addTorch, NVIDIA_DISTS } from './test-support/fake-ort-venv.js';
 
 describe('planOrtSwap', () => {
   // The overlay ALWAYS installs plain `onnxruntime` (kokoro-onnx's core dep). The
@@ -28,34 +28,20 @@ describe('planOrtSwap', () => {
     // just "whatever was latest on PyPI on their install date" — bump this
     // assertion's version alongside install-ort.mjs's ONNXRUNTIME_GPU_CONSTRAINT
     // when the pin is next deliberately moved.
-    // #2600: onnxruntime-gpu declares nvidia-cudnn-cu12 only in its OPTIONAL
-    // [cudnn] extra, and `--no-deps` on the install step above suppresses
-    // extras entirely — so nothing here ever lands cuDNN, and a real
-    // CUDAExecutionProvider InferenceSession silently falls back to CPU. The
-    // cuDNN step below is separate and deliberately does NOT carry --no-deps:
-    // cuDNN's own dependency tree (cublas) doesn't intersect the
-    // overlay's numpy/protobuf/flatbuffers pins, so pulling it in full is safe
-    // where dropping --no-deps on the onnxruntime-gpu step itself is not.
-    // cublas is named alongside cuDNN (review finding M2) so pip's
-    // resolver treats its pin as a top-level constraint rather than letting
-    // cuDNN's own unpinned transitive requirement pick whatever is latest.
-    // Pass 2 review (N4/N6, PR #2617): the cublas pin is a floor-plus-cap on
-    // the 12.8.x line torch cu128 actually bundles (`~=12.8.0`, not the prior
-    // `~=12.9` — see install-ort.mjs's own comment for why that excluded the
-    // exact patch it meant to protect). nvrtc is DROPPED from this step:
-    // onnxruntime's own preload_dlls() never looks for it on Windows (it's a
-    // Linux-only entry in its DLL list there), so pinning it here bought
-    // nothing on this platform.
+    // #2600: --no-deps above never lands cuDNN and the rest, so a separate step
+    // without --no-deps installs the six libraries torch was built with (#6319).
     expect(plan.steps).toEqual([
-      ['install', '--force-reinstall', '--no-deps', 'onnxruntime-gpu>=1.26,<1.27'],
+      ['install', '--force-reinstall', '--no-deps', 'onnxruntime-gpu>=1.32,<1.33'],
       ['uninstall', '-y', 'onnxruntime'],
-      ['install', '--force-reinstall', '--no-deps', 'onnxruntime-gpu>=1.26,<1.27'],
+      ['install', '--force-reinstall', '--no-deps', 'onnxruntime-gpu>=1.32,<1.33'],
       [
         'install',
-        'nvidia-cudnn-cu12~=9.19.0',
-        'nvidia-cublas-cu12~=12.8.0',
-        'nvidia-cufft-cu12~=11.3.3',
-        'nvidia-cuda-runtime-cu12~=12.8.0',
+        'nvidia-cudnn-cu13==9.24.0.43',
+        'nvidia-cublas==13.4.1.3',
+        'nvidia-cufft==12.2.0.57',
+        'nvidia-cuda-runtime==13.2.86',
+        'nvidia-cuda-nvrtc==13.2.86',
+        'nvidia-nvjitlink==13.2.86',
       ],
     ]);
   });
@@ -65,22 +51,16 @@ describe('planOrtSwap', () => {
   // TODAY exercises a non-onnxruntime-gpu SWAP (amd/apple/cpu are all
   // 'onnxruntime', i.e. skip): a future onnxruntime-directml re-enable must
   // not silently inherit a CUDA-only cuDNN package.
-  //
-  // cufft/cuda-runtime added 2026-08-31 (register row A28, discharged/on-box confirmed):
-  // onnxruntime's Windows DLL list also wants cufft64_11.dll/cudart64_12.dll,
-  // which neither the system CUDA toolkit nor any pip step here supplied —
-  // real InferenceSession construction with CUDAExecutionProvider silently
-  // fell back to CPU without them. curand/nvjitlink were tried on the same
-  // box and confirmed NOT needed (same "Windows-unused" shape as nvrtc), so
-  // they are deliberately not pinned here either.
-  it('extraRuntimeSteps: only onnxruntime-gpu gets the cuDNN+cublas+cufft+cuda-runtime step (no nvrtc/curand/nvjitlink — Windows-unused)', () => {
+  it('extraRuntimeSteps: only onnxruntime-gpu gets the six CUDA 13 libraries, without --no-deps', () => {
     expect(extraRuntimeSteps('onnxruntime-gpu')).toEqual([
       [
         'install',
-        'nvidia-cudnn-cu12~=9.19.0',
-        'nvidia-cublas-cu12~=12.8.0',
-        'nvidia-cufft-cu12~=11.3.3',
-        'nvidia-cuda-runtime-cu12~=12.8.0',
+        'nvidia-cudnn-cu13==9.24.0.43',
+        'nvidia-cublas==13.4.1.3',
+        'nvidia-cufft==12.2.0.57',
+        'nvidia-cuda-runtime==13.2.86',
+        'nvidia-cuda-nvrtc==13.2.86',
+        'nvidia-nvjitlink==13.2.86',
       ],
     ]);
     expect(extraRuntimeSteps('onnxruntime-directml')).toEqual([]);
@@ -135,7 +115,7 @@ describe('planOrtSwap install-before-uninstall (#5771)', () => {
   });
 
   it('ortRepairSteps: reinstalls the GPU wheel when the failure is at/after the uninstall', () => {
-    const fix = [['install', '--force-reinstall', '--no-deps', 'onnxruntime-gpu>=1.26,<1.27']];
+    const fix = [['install', '--force-reinstall', '--no-deps', 'onnxruntime-gpu>=1.32,<1.33']];
     expect(ortRepairSteps(plan, 1)).toEqual(fix);
     expect(ortRepairSteps(plan, 2)).toEqual(fix);
     expect(ortRepairSteps(plan, 3)).toEqual(fix);
@@ -199,7 +179,7 @@ describe('runOrtSwapSteps (the CLI loop)', () => {
     mkdirSync(sp, { recursive: true });
     const markers = () =>
       readdirSync(sp).filter((d) => /^onnxruntime-\d.*\.dist-info$/.test(d) && isOurMarker(join(sp, d))).length;
-    writeOrtMarker(sp, '1.26.0'); // a stale marker certifying an earlier swap
+    writeOrtMarker(sp, '1.32.0'); // a stale marker certifying an earlier swap
     expect(markers()).toBe(1);
     const seen: number[] = [];
     let n = 0;
@@ -207,7 +187,7 @@ describe('runOrtSwapSteps (the CLI loop)', () => {
       seen.push(markers());
       // A stale marker re-appears mid-run; the failure path must clear it again.
       if (++n === 2) {
-        writeOrtMarker(sp, '1.26.0');
+        writeOrtMarker(sp, '1.32.0');
         return { status: 7 };
       }
       return { status: 0 };
@@ -314,6 +294,14 @@ describe('ortSwapComplete and kokoroCpuReason (#6170)', () => {
     expect(reason(d)).toBe('not-installed');
   });
 
+  it('a runtime with only the four -cu12 libraries is incomplete (#6319)', () => {
+    const d = venv({
+      nvidia: ['nvidia_cudnn_cu12', 'nvidia_cublas_cu12', 'nvidia_cufft_cu12', 'nvidia_cuda_runtime_cu12'],
+    });
+    expect(complete(d)).toBe(false);
+    expect(reason(d)).toBe('not-installed');
+  });
+
   it.each(['gutted', 'empty'] as const)('%s runtime: incomplete, no reason', (owner) => {
     const d = venv({ owner });
     expect(complete(d)).toBe(false);
@@ -327,7 +315,7 @@ describe('ortSwapComplete and kokoroCpuReason (#6170)', () => {
   });
 
   it.each([
-    ['linux', 'arm64', 'no-build'],
+    ['linux', 'arm64', 'not-installed'],
     ['win32', 'arm64', 'no-build'],
     ['linux', 'x64', 'not-installed'],
     ['win32', 'x64', 'not-installed'],
@@ -338,5 +326,186 @@ describe('ortSwapComplete and kokoroCpuReason (#6170)', () => {
 
   it.each(['cpu', 'amd', 'apple'])('the %s profile wants no swap: null', (profile) => {
     expect(reason(venv({ owner: 'plain' }), 'linux', 'x64', profile)).toBeNull();
+  });
+});
+
+describe('applyOrtMarkerDelete completes the RECORD of the GPU wheel (#6319)', () => {
+  const venvs: string[] = [];
+  afterEach(() => {
+    for (const d of venvs.splice(0))
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  const DIST = 'onnxruntime_gpu-1.32.0.dist-info';
+  const INSTALLER = `${DIST}/INSTALLER,,`;
+  const REQUESTED = `${DIST}/REQUESTED,,`;
+  const BODY = 'onnxruntime/__init__.py,sha256=abc,12';
+  const swap = planOrtSwap('nvidia', 'win32');
+
+  /** A GPU runtime whose RECORD is `record` (null: no RECORD file). */
+  function gpuVenv(record: string | null) {
+    const venv = fakeOrtVenv();
+    venvs.push(venv);
+    const dist = join(venv, 'Lib', 'site-packages', DIST);
+    writeFileSync(join(dist, 'REQUESTED'), '');
+    if (record !== null) writeFileSync(join(dist, 'RECORD'), record);
+    const read = () => readFileSync(join(dist, 'RECORD'), 'utf8');
+    return { venv, dist, read };
+  }
+
+  it('adds both lines when both are missing, and a second run adds nothing', () => {
+    const { venv, read } = gpuVenv(`${BODY}\n`);
+    applyOrtMarkerDelete(venv, swap);
+    expect(read()).toBe(`${BODY}\n${INSTALLER}\n${REQUESTED}\n`);
+    applyOrtMarkerDelete(venv, swap);
+    expect(read()).toBe(`${BODY}\n${INSTALLER}\n${REQUESTED}\n`);
+  });
+
+  it.each([
+    ['INSTALLER', INSTALLER, REQUESTED],
+    ['REQUESTED', REQUESTED, INSTALLER],
+  ])('adds only the other line when %s is already listed', (_name, listed, added) => {
+    const { venv, read } = gpuVenv(`${BODY}\n${listed}\n`);
+    applyOrtMarkerDelete(venv, swap);
+    expect(read()).toBe(`${BODY}\n${listed}\n${added}\n`);
+  });
+
+  it('changes nothing when both are listed', () => {
+    const record = `${BODY}\n${INSTALLER}\n${REQUESTED}\n`;
+    const { venv, read } = gpuVenv(record);
+    applyOrtMarkerDelete(venv, swap);
+    expect(read()).toBe(record);
+  });
+
+  it('keeps CRLF line endings', () => {
+    const { venv, read } = gpuVenv(`${BODY}\r\n`);
+    applyOrtMarkerDelete(venv, swap);
+    expect(read()).toBe(`${BODY}\r\n${INSTALLER}\r\n${REQUESTED}\r\n`);
+  });
+
+  it('adds a line break first when the file does not end in one', () => {
+    const { venv, read } = gpuVenv(BODY);
+    applyOrtMarkerDelete(venv, swap);
+    expect(read()).toBe(`${BODY}\n${INSTALLER}\n${REQUESTED}\n`);
+  });
+
+  it('lists no file that does not exist', () => {
+    const { venv, dist, read } = gpuVenv(`${BODY}\n`);
+    rmSync(join(dist, 'REQUESTED'), { force: true });
+    applyOrtMarkerDelete(venv, swap);
+    expect(read()).toBe(`${BODY}\n${INSTALLER}\n`);
+  });
+
+  it('without a RECORD creates none and does not throw', () => {
+    const { venv, dist } = gpuVenv(null);
+    expect(() => applyOrtMarkerDelete(venv, swap)).not.toThrow();
+    expect(existsSync(join(dist, 'RECORD'))).toBe(false);
+  });
+
+  it('does not throw when the RECORD cannot be read', () => {
+    const { venv, dist } = gpuVenv(null);
+    mkdirSync(join(dist, 'RECORD'));
+    expect(() => applyOrtMarkerDelete(venv, swap)).not.toThrow();
+  });
+
+  it('leaves the RECORD alone for a skip plan', () => {
+    const { venv, read } = gpuVenv(`${BODY}\n`);
+    applyOrtMarkerDelete(venv, planOrtSwap('cpu', 'win32'));
+    expect(read()).toBe(`${BODY}\n`);
+  });
+});
+
+describe('a runtime older than the app (#6319)', () => {
+  const made: string[] = [];
+  afterEach(() => {
+    for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  function venvWith(torch: string | null, opts: Parameters<typeof fakeOrtVenv>[0] = {}): string {
+    const venv = fakeOrtVenv(opts);
+    made.push(venv);
+    if (torch !== null) addTorch(join(venv, 'Lib', 'site-packages'), torch);
+    return venv;
+  }
+
+  it.each([
+    ['2.11.0+cu128', false],
+    ['2.11.0', false],
+    ['2.14.1+cu128', false],
+    ['2.14.1+cu132', true],
+    ['2.14.1', true],
+    ['unknown', true],
+    [null, true],
+  ])('ortSwapFitsRuntime with torch %s is %s', (torch, fits) => {
+    expect(ortSwapFitsRuntime(venvWith(torch))).toBe(fits);
+  });
+
+  it('ortSwapFitsRuntime does not read torchaudio as torch, and is true for a missing venv', () => {
+    const venv = venvWith(null);
+    mkdirSync(join(venv, 'Lib', 'site-packages', 'torchaudio-2.11.0.dist-info'));
+    expect(ortSwapFitsRuntime(venv)).toBe(true);
+    expect(ortSwapFitsRuntime(join(venv, 'nowhere'))).toBe(true);
+  });
+
+  it.each([
+    ['2.11.0+cu128', 'gpu', null],
+    ['2.11.0+cu128', 'plain', 'not-installed'],
+    ['2.14.1+cu132', 'gpu', 'not-installed'],
+  ] as const)('kokoroCpuReason with torch %s and %s-owned files is %s', (torch, owner, reason) => {
+    const venvDir = venvWith(torch, { owner, nvidia: [] });
+    expect(kokoroCpuReason({ venvDir, profile: 'nvidia', platform: 'win32', arch: 'x64' })).toBe(reason);
+  });
+
+  /* The command line the restore-failure text names: run by hand (#6319). */
+  function runCli(torch: string, loads: (check: number) => boolean) {
+    const venv = venvWith(torch);
+    const sp = join(venv, 'Lib', 'site-packages');
+    writeOrtMarker(sp, '1.32.0');
+    const calls: string[][] = [];
+    let checks = 0;
+    const spawn = (_py: string, args: string[]) => {
+      calls.push(args);
+      return { status: args[0] === '-c' && !loads(++checks) ? 1 : 0 };
+    };
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const code = runOrtCliSwap('python', venv, planOrtSwap('nvidia', 'win32'), spawn);
+      const text = [...out.mock.calls, ...err.mock.calls].map((c) => String(c[0])).join('');
+      const marked = readdirSync(sp).some(
+        (d) => /^onnxruntime-\d.*\.dist-info$/.test(d) && isOurMarker(join(sp, d)),
+      );
+      return { code, calls, text, marked };
+    } finally {
+      out.mockRestore();
+      err.mockRestore();
+    }
+  }
+  const OUTDATED =
+    'The voice engine runtime is older than the app. Rebuild it in the Model Manager to use the graphics card.';
+
+  it('the command line on a runtime that does not fit: no swap step, marker kept, exit 1', () => {
+    const run = runCli('2.11.0+cu128', () => true);
+    expect(run.code).toBe(1);
+    expect(run.calls).toEqual([ORT_LOAD_CHECK]);
+    expect(run.marked).toBe(true);
+    expect(run.text).toContain(OUTDATED);
+  });
+
+  it('the command line on a runtime that does not fit installs the CPU build when nothing loads', () => {
+    const run = runCli('2.11.0+cu128', (check) => check > 1);
+    expect(run.code).toBe(1);
+    expect(run.calls).toEqual([ORT_LOAD_CHECK, ['-m', 'pip', ...ORT_CPU_STEP], ORT_LOAD_CHECK]);
+    expect(run.marked).toBe(true);
+    expect(run.text).toContain(OUTDATED);
+    expect(run.text).toContain('Kokoro can run on the CPU');
+  });
+
+  it('the command line on a runtime that fits runs the swap, writes the marker and exits 0', () => {
+    const run = runCli('2.14.1+cu132', () => true);
+    expect(run.code).toBe(0);
+    expect(run.calls).toEqual(
+      planOrtSwap('nvidia', 'win32').steps.map((step: string[]) => ['-m', 'pip', ...step]),
+    );
+    expect(run.marked).toBe(true);
+    expect(run.text).not.toContain(OUTDATED);
   });
 });

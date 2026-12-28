@@ -135,14 +135,15 @@ describe('loadCandidatePlanner', () => {
 
   it('(f) does not hand back a stale module for a helper the entry files import', async () => {
     const { root, scripts } = fakeCandidate();
-    const profilePath = join(scripts, 'accelerator-profile.mjs');
-    const real = readFileSync(profilePath, 'utf8');
-    expect(real).toContain('whl/cu128');
+    const packagesPath = join(scripts, 'cuda-packages.mjs');
+    const real = readFileSync(packagesPath, 'utf8');
+    expect(real).toContain('whl/cu132');
     const first = await loadCandidatePlanner(root);
-    expect(first.planTorchPreinstall('nvidia', 'win32').url).toContain('whl/cu128');
-    writeFileSync(profilePath, real.replaceAll('whl/cu128', 'whl/cu130'));
+    const index = (p: typeof first) => (p.planTorchPreinstall('nvidia', 'win32').wheels as string[]).at(-1);
+    expect(index(first)).toContain('whl/cu132');
+    writeFileSync(packagesPath, real.replaceAll('whl/cu132', 'whl/cu999'));
     const second = await loadCandidatePlanner(root);
-    expect(second.planTorchPreinstall('nvidia', 'win32').url).toContain('whl/cu130');
+    expect(index(second)).toContain('whl/cu999');
   });
 });
 

@@ -299,7 +299,8 @@ const G3_STATE_SITES: Record<string, number> = {
   'workspace/revisions-store.ts': 1,
   'workspace/scan.ts': 3,
   'workspace/series-cast-scan.ts': 2,
-  'workspace/series-full-cast-scan.ts': 1,
+  /* #4948 — 2: the Assign picker's strict series walk reads each book's state.json. A read. */
+  'workspace/series-full-cast-scan.ts': 2,
   'workspace/series-reuse-link.ts': 1,
   'workspace/voice-library-usage.ts': 1,
   'workspace/voice-uuid-fork.ts': 1,

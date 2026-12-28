@@ -29,6 +29,8 @@ export interface StageSpec<T> {
   promptMd: string;
   grammarSchema: z.ZodType<unknown>;
   validationSchema: z.ZodType<T>;
+  /** #6490 — reads a reply that does not parse or validate, before another is asked for. */
+  salvage?: (raw: string) => T | null;
 }
 
 export interface EngineRequestSettings {
@@ -75,6 +77,17 @@ export class StageRunner {
        the catalog Auto max-output resolution depends on (wave 2b). */
     const settings = this.settings();
     const structuredOutput = this.structuredOutput(key, spec.grammarSchema, settings);
+    const read = (text: string) => {
+      const parsed = parseAndValidate(text, spec.validationSchema);
+      const salvaged = parsed.ok ? null : spec.salvage?.(text);
+      return salvaged
+        ? { ok: true as const, value: salvaged, repaired: true, byLine: true }
+        : parsed;
+    };
+    const repair = (attempt: object) =>
+      'byLine' in attempt
+        ? 'had broken JSON and was read line by line'
+        : 'required JSON cleanup before parse (markdown fence and/or unescaped quotes)';
 
     const start = Date.now();
     const tick = call.onWaiting ? setInterval(() => call.onWaiting!(Date.now() - start), 500) : null;
@@ -83,10 +96,10 @@ export class StageRunner {
       const firstMessages: ChatMessage[] = [{ role: 'user', content: promptMd }];
       const firstText = await this.send(system, firstMessages, this.policy.initialTemperature(), structuredOutput, call, true);
 
-      const firstAttempt = parseAndValidate(firstText, spec.validationSchema);
+      const firstAttempt = read(firstText);
       if (firstAttempt.ok) {
         if (firstAttempt.repaired && this.policy.warnsOnRepair) {
-          console.warn(`[${tag}] ${model} ${key} required JSON cleanup before parse (markdown fence and/or unescaped quotes)`);
+          console.warn(`[${tag}] ${model} ${key} ${repair(firstAttempt)}`);
         }
         await persistResponse(manuscriptId, key, firstText);
         return firstAttempt.value;
@@ -105,10 +118,10 @@ export class StageRunner {
       const retry = this.policy.buildRetry({ messages: firstMessages, firstRaw: firstText, failure: firstAttempt });
       const secondText = await this.send(system, retry.messages, retry.temperature, structuredOutput, call, true, true);
 
-      const secondAttempt = parseAndValidate(secondText, spec.validationSchema);
+      const secondAttempt = read(secondText);
       if (secondAttempt.ok) {
         if (secondAttempt.repaired && this.policy.warnsOnRepair) {
-          console.warn(`[${tag}] ${model} ${key} required JSON cleanup on retry (markdown fence and/or unescaped quotes)`);
+          console.warn(`[${tag}] ${model} ${key} on retry ${repair(secondAttempt)}`);
         }
         await persistResponse(manuscriptId, key, secondText);
         return secondAttempt.value;

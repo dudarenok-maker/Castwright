@@ -43,6 +43,7 @@ function makeReadiness(status: 'pass' | 'fail' | 'outdated'): SetupReadiness {
       ffmpeg,
     },
     info: { gpu: '', vramTotalMb: null },
+    speechCheck: { mode: 'off', library: 'not-needed' },
   };
 }
 

@@ -45,6 +45,7 @@ import { designWillGeneratePersona } from '../lib/design-persona';
 import { uiActions } from '../store/ui-slice';
 import { castActions } from '../store/cast-slice';
 import { refreshEmotionVariants } from '../store/emotion-variants-refresh';
+import { takeCastVoices } from '../store/take-cast-voices';
 import { selectHeldBookId, selectLoadedBook } from '../store/loaded-book-slice';
 import { notificationsActions } from '../store/notifications-slice';
 import { rebaselineActions, includedProposals, type Proposal } from '../store/rebaseline-slice';
@@ -311,11 +312,14 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
           character ?? { id: characterId },
           character?.sourceBookId ?? bookId,
         );
-      const { voiceId, previewUrl } = await api.designQwenVoice(bookId, characterId, {
+      const before = store.getState().cast.characters;
+      const { voiceId, previewUrl, castVoices } = await api.designQwenVoice(bookId, characterId, {
         persona,
         sampleVoiceId,
         modelKey: modelKeyForEngineChoice('qwen', ttsModelKey),
       });
+      /* #6429 — the design may have moved other rows of this book. */
+      if (bookId === loadedBookNow()) dispatch(takeCastVoices(before, castVoices));
       dispatch(
         rebaselineActions.proposalReady({
           characterId,

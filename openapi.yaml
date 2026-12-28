@@ -2521,7 +2521,7 @@ paths:
                   castVoices:
                     type: array
                     items: { $ref: '#/components/schemas/CastVoice' }
-                    description: "#6259 — the voices of the book's rows after an emotion variant was recorded. No other design carries it. Absent when they could not be read back."
+                    description: "#6259, #6429 — the voices of the book's rows after the design: an emotion variant was recorded, or other rows moved onto a copy of the voice they keep. Absent for a preview, and when the rows could not be read back."
         '400':
           description: persona, sampleVoiceId, modelKey or emotion missing/invalid
         '404':
@@ -2573,7 +2573,13 @@ paths:
           description: The promoted voice and its audition URL
           content:
             application/json:
-              schema: { type: object }
+              schema:
+                type: object
+                properties:
+                  castVoices:
+                    type: array
+                    items: { $ref: '#/components/schemas/CastVoice' }
+                    description: "#6429 — the voices of the book's rows after Keep, which may have moved other rows. Absent when they could not be read back."
         '400':
           description: previewVoiceId, sampleVoiceId or modelKey missing/invalid
         '404':
@@ -4121,6 +4127,41 @@ paths:
                     for the cloned-voice wrong-engine 409 guard below; when absent
                     the guard falls back to the persisted account default
                     (`getResolvedTtsModelKey()`).
+                confirm:
+                  type: object
+                  description: |
+                    #4948 (plan 312) — opts into the asking mode. Without it the
+                    answers and writes are unchanged. With it (`{}` included) the
+                    server asks (409 `confirm_needed`) before it replaces a voice or
+                    moves the character to Qwen, writes `ttsEngine` and `voiceState`
+                    together with the voice, clears `matchFactors`, and answers the
+                    saved `character`. A character on an engine that cannot play the
+                    voice is moved to Qwen rather than refused.
+                  properties:
+                    replace:
+                      type: boolean
+                      description: Answers `replace` - a designed voice or another My voice may be replaced.
+                    switchEngine:
+                      type: boolean
+                      description: Answers `switch_engine` - the character may be moved to Qwen.
+                    series:
+                      type: string
+                      enum: [book, all]
+                      description: |
+                        Answers `series` - only this book, or all books in the series.
+                        `book` separates this character from the same person in the other
+                        books ("Don't reuse"). `all` gives the voice to this character and to
+                        every book listed `differs` (a `same` row gets the shared ids only;
+                        `kept_different`, `not_confirmed` and `other_language` books are left
+                        alone), all of them or none.
+                    seriesDigest:
+                      type: string
+                      description: |
+                        The `seriesDigest` of the `confirm_needed` answer being answered. When
+                        the picked character's voice has changed since, nothing is written and
+                        every question is asked again. `series` `all` must send it: without it,
+                        or when the listed books or the voices to be replaced have changed,
+                        the same happens.
       responses:
         '200':
           description: Character's overrideTtsVoices slot(s) updated
@@ -4131,6 +4172,25 @@ paths:
                 required: [updated, written]
                 properties:
                   updated: { type: integer }
+                  character:
+                    allOf:
+                      - { $ref: '#/components/schemas/Character' }
+                    description: The row as written. Only with `confirm`.
+                  books:
+                    type: array
+                    description: |
+                      The picked book first. With `confirm.series` `all`, one entry per book:
+                      `assigned` got the voice, `unchanged` already had it, `follows` is not
+                      written but borrows the voice from the picked character, `left_alone` is
+                      as before. With `book`, only when later books borrow the voice: the
+                      picked book and those, as `follows`.
+                    items:
+                      type: object
+                      required: [bookId, title, outcome]
+                      properties:
+                        bookId: { type: string }
+                        title: { type: string }
+                        outcome: { type: string, enum: [assigned, unchanged, follows, left_alone] }
                   written:
                     type: array
                     items: { type: string, enum: [qwen, coqui] }
@@ -4183,10 +4243,33 @@ paths:
                       never a 409 (see the cloned-voice per-engine-readiness 409
                       below, which blocks on the ROUTED engine instead of warning
                       about the other one).
+        '400':
+          description: |
+            `bookId` or `characterId` missing, `confirm` not an object, or
+            `confirm.series` other than `book` or `all`.
         '404':
           description: No library entry, book, or character matching the request
         '409':
           description: |
+            With `confirm` only: `code: confirm_needed` (an answer is missing;
+            `needs`, `engine` and `seriesBooks` say which; nothing was written),
+            `code: voice_files_missing` (a designed or imported voice's Qwen file
+            is gone), `code: book_busy` (an analysis or voice design is running
+            for the book) or `code: scan_blind` (the other books could not be read
+            in full; safe to repeat). The engine refusal below then does not apply: the server
+            asks to switch instead.
+
+            With `confirm`, and no `code`: a `state.json` that cannot be read, with no
+            usable backup, in a folder the series uses refuses the request and names the
+            folder relative to the library. One in any other folder is passed over.
+
+            With `confirm.series` `all` the whole request is refused, naming the book,
+            when any book of the plan has a running analysis or design (`book_busy`), a
+            cast that cannot be read (`scan_blind`), no book id, or a clone that cannot
+            be made ready there; `code: book_repaired_reload` for a repaired book not
+            reloaded yet; and, with no `code`, when the series changed while the voice
+            was being assigned (try again) or a book of the plan is gone.
+
             The entry's consent has been revoked, or (cloned entries only) the
             character would route to an engine that isn't clone-capable — cloned
             voices render on Qwen or Coqui XTTS v2, never on a third engine — or
@@ -4206,6 +4289,51 @@ paths:
                 required: [error]
                 properties:
                   error: { type: string }
+                  code: { type: string, enum: [confirm_needed, voice_files_missing, book_busy, scan_blind, book_repaired_reload] }
+                  needs:
+                    type: array
+                    items: { type: string, enum: [replace, switch_engine, series] }
+                  engine:
+                    type: string
+                    enum: [kokoro, qwen, coqui, gemini, piper]
+                    description: The engine the character renders on now.
+                  seriesDigest:
+                    type: string
+                    description: "With `confirm_needed`: names what was asked. Send it back as `confirm.seriesDigest`."
+                  listChanged:
+                    type: boolean
+                    description: "With `confirm_needed`: what `confirm.seriesDigest` named is out of date."
+                  picked:
+                    type: object
+                    description: "With `confirm_needed`: the picked character alone, as it is now."
+                    required: [hasVoice, switchEngine]
+                    properties:
+                      hasVoice:
+                        type: boolean
+                        description: It holds a voice that this one would replace.
+                      switchEngine:
+                        type: boolean
+                        description: It would be moved to Qwen.
+                      overrideTtsVoices:
+                        { $ref: '#/components/schemas/Character/properties/overrideTtsVoices' }
+                  seriesBooks:
+                    type: array
+                    description: The other books of the series that hold the same person, one entry per book.
+                    items:
+                      type: object
+                      required: [bookId, title, state, replaces, switchEngine, borrows]
+                      properties:
+                        bookId: { type: string }
+                        title: { type: string }
+                        state:
+                          type: string
+                          enum: [not_confirmed, other_language, kept_different, same, differs]
+                        replaces:
+                          type: string
+                          nullable: true
+                          enum: [designed, my_voice, clone, null]
+                        switchEngine: { type: boolean }
+                        borrows: { type: boolean }
     delete:
       summary: Remove a library voice's assignment from one character
       operationId: unassignVoiceLibraryEntry
@@ -6382,7 +6510,7 @@ paths:
                   kokoroCpuReason:
                     type: string
                     nullable: true
-                    enum: [no-build, not-installed, null]
+                    enum: [no-build, not-installed, not-working, null]
                     description: |
                       Why Kokoro has no GPU support, as `RuntimeStatus.kokoroCpuReason`.
 
@@ -6770,7 +6898,7 @@ components:
         castVoices:
           type: array
           items: { $ref: '#/components/schemas/CastVoice' }
-          description: "variant_designed only (#6259) — the voices of the book's rows after the variant was recorded. Absent when they could not be read back."
+          description: "character_designed (#6429) and variant_designed (#6259) — the voices of the book's rows after the design. Absent when they could not be read back."
         reason:
           type: string
           enum: [already_cloned]
@@ -6888,6 +7016,10 @@ components:
             the slot keeps its name (#4067).
         voiceId: { type: string, description: designed only. }
         url: { type: string, description: designed only. }
+        castVoices:
+          type: array
+          items: { $ref: '#/components/schemas/CastVoice' }
+          description: "designed only (#6429) — the voices of the book's rows after the design, which may have moved other rows. Absent when they could not be read back."
         code:
           type: string
           enum: [not_found, design_failed, unsupported_language, lock-contention, clone_protected, language_unset]
@@ -9381,6 +9513,12 @@ components:
         cast rows with the same values. An absent field means the row has none.
       properties:
         id: { type: string }
+        voiceId:
+          type: string
+          nullable: true
+          description: |
+            #6429 — the row's linked id. Null when it has none, for example after
+            a design dropped a borrowed one.
         ttsEngine: { $ref: '#/components/schemas/Character/properties/ttsEngine' }
         overrideTtsVoices: { $ref: '#/components/schemas/Character/properties/overrideTtsVoices' }
         voiceUuid: { $ref: '#/components/schemas/Character/properties/voiceUuid' }
@@ -12181,7 +12319,7 @@ components:
 
     SetupReadiness:
       type: object
-      required: [ready, completedAt, blockers, info]
+      required: [ready, completedAt, blockers, info, speechCheck]
       properties:
         ready:
           type: boolean
@@ -12204,6 +12342,19 @@ components:
           properties:
             gpu: { type: string }
             vramTotalMb: { type: integer, nullable: true }
+        speechCheck:
+          type: object
+          required: [mode, library]
+          description: How the speech check is set. Never a blocker; `ready` does not read it.
+          properties:
+            mode:
+              type: string
+              enum: ['off', cpu, gpu]
+              description: "`off` when `qa.asr.enabled` is false; otherwise the kind of device Whisper is set to. `cpu` also when it is set to the card on a runtime that cannot use it."
+            library:
+              type: string
+              enum: [not-needed, present, missing, unsupported]
+              description: The graphics card library for Whisper on this machine, whatever `mode` is.
 
     SetupCompleteResponse:
       type: object
@@ -12309,11 +12460,13 @@ components:
         kokoroCpuReason:
           type: string
           nullable: true
-          enum: [no-build, not-installed, null]
+          enum: [no-build, not-installed, not-working, null]
           description: |
             Why Kokoro runs on the CPU although the runtime is for an NVIDIA card.
             `no-build`: there is no GPU build of ONNX Runtime for this machine.
-            `not-installed`: its GPU support is not installed. Null otherwise,
+            `not-installed`: its GPU support is not installed. `not-working`:
+            the voice engine reports that Kokoro could not use the card, and no
+            other reason applies. Null otherwise,
             while Kokoro's voice files are not installed, while the voice engine
             reports the Kokoro package missing or failing to import, while a
             runtime job runs, and when the voice engine verified CUDA.

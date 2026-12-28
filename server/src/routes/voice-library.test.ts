@@ -6065,6 +6065,1121 @@ describe('POST /api/voice-library/:voiceUuid/revoke (Task 8)', () => {
   });
 });
 
+describe('POST /api/voice-library/:voiceUuid/assign — with confirm (#4948, plan 312)', () => {
+  type SavedRow = {
+    ttsEngine?: string;
+    voiceState?: string;
+    matchFactors?: unknown;
+    overrideTtsVoices?: Record<string, { name?: string; libraryUuid?: string }>;
+  };
+  const castFile = (bookDir: string) => join(bookDir, '.audiobook', 'cast.json');
+  const rawCast = (bookDir: string) => readFileSync(castFile(bookDir), 'utf8');
+  const savedRow = (bookDir: string) =>
+    (JSON.parse(rawCast(bookDir)) as { characters: Array<SavedRow & { id: string }> }).characters.find(
+      (c) => c.id === 'char-marlow',
+    )!;
+
+  function book(characters: object[], bookId = 'book-confirm', title = 'Book One') {
+    return writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', title, bookId, characters);
+  }
+  const marlow = (extra: object = {}) => ({ id: 'char-marlow', name: 'Marlow', ttsEngine: 'qwen', ...extra });
+  const ownDesign = { overrideTtsVoices: { qwen: { name: 'qwen-own-design' } } };
+
+  /* A designed (default) or imported library voice with its Qwen file on disk. */
+  async function voice(
+    voiceUuid: string,
+    opts: { provenance?: 'designed' | 'imported'; pt?: boolean; clip?: boolean } = {},
+  ) {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    await vl.writeEntry(makeEntry({ voiceUuid, provenance: opts.provenance ?? 'designed' }));
+    if (opts.pt !== false) writeFileSync(paths.qwenVoicePtPath(`qwen-${voiceUuid}`), 'PT');
+    if (opts.clip) writeFileSync(paths.qwenVoiceWavPath(`qwen-${voiceUuid}__master`), 'REF-CLIP');
+  }
+
+  const assign = (voiceUuid: string, extra: object = {}) =>
+    request(app)
+      .post(`/api/voice-library/${voiceUuid}/assign`)
+      .send({ bookId: 'book-confirm', characterId: 'char-marlow', ...extra });
+
+  async function expectAsked(
+    bookDir: string,
+    res: import('supertest').Response,
+    needs: string[],
+    engine: string,
+    before: string,
+  ) {
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ code: 'confirm_needed', needs, engine, seriesBooks: [] });
+    expect(typeof res.body.error).toBe('string');
+    expect(rawCast(bookDir)).toBe(before);
+  }
+
+  it('without confirm: engine, voiceState and matchFactors are untouched and no character is answered', async () => {
+    await voice('lib-new');
+    const bookDir = book([marlow({ ttsEngine: 'kokoro', voiceState: 'reused', matchFactors: ['name'] })]);
+    const res = await assign('lib-new');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ updated: 1, written: ['qwen'], castVoices: expect.any(Array) });
+    expect(savedRow(bookDir)).toMatchObject({ ttsEngine: 'kokoro', voiceState: 'reused', matchFactors: ['name'] });
+  });
+
+  it('confirm {} on a Qwen row with no voice writes at once and answers the saved row', async () => {
+    await voice('lib-new');
+    const bookDir = book([marlow({ matchFactors: ['name'] })]);
+    const res = await assign('lib-new', { confirm: {} });
+    expect(res.status).toBe(200);
+    const saved = savedRow(bookDir);
+    expect(saved.ttsEngine).toBe('qwen');
+    expect(saved.voiceState).toBe('tuned');
+    expect(saved).not.toHaveProperty('matchFactors');
+    expect(saved.overrideTtsVoices?.qwen?.libraryUuid).toBe('lib-new');
+    expect(res.body.character).toEqual(saved);
+    expect(res.body.written).toEqual(['qwen']);
+  });
+
+  it('confirm {} keeps a locked row locked', async () => {
+    await voice('lib-new');
+    const bookDir = book([marlow({ voiceState: 'locked' })]);
+    expect((await assign('lib-new', { confirm: {} })).status).toBe(200);
+    expect(savedRow(bookDir).voiceState).toBe('locked');
+  });
+
+  it.each([
+    ['a designed voice of its own', ownDesign],
+    [
+      'another My voice',
+      {
+        overrideTtsVoices: {
+          qwen: { name: 'qwen-lib-other', libraryUuid: 'lib-other', provenance: 'designed' },
+        },
+      },
+    ],
+  ])('asks before replacing %s, then writes with replace: true', async (_label, extra) => {
+    await voice('lib-new');
+    const bookDir = book([marlow(extra)]);
+    const before = rawCast(bookDir);
+    await expectAsked(bookDir, await assign('lib-new', { confirm: {} }), ['replace'], 'qwen', before);
+
+    expect((await assign('lib-new', { confirm: { replace: true } })).status).toBe(200);
+    expect(savedRow(bookDir).overrideTtsVoices?.qwen?.libraryUuid).toBe('lib-new');
+  });
+
+  it('asks before replacing a borrowed voice, then writes with replace: true', async () => {
+    await voice('lib-new');
+    book([marlow({ overrideTtsVoices: { qwen: { name: 'qwen-source' } } })], 'book-source', 'Book Zero');
+    const bookDir = book([
+      marlow({ voiceState: 'reused', matchedFrom: { bookId: 'book-source', characterId: 'char-marlow' } }),
+    ]);
+    const before = rawCast(bookDir);
+    /* The source is the same person in another book of the series: it is listed, and as its
+       state file names no language it does not raise `series`. */
+    const asked = await assign('lib-new', { confirm: {} });
+    expect(asked.status).toBe(409);
+    expect(asked.body).toMatchObject({ code: 'confirm_needed', needs: ['replace'], engine: 'qwen' });
+    expect(asked.body.seriesBooks).toEqual([expect.objectContaining({ bookId: 'book-source', state: 'other_language' })]);
+    expect(rawCast(bookDir)).toBe(before);
+    expect((await assign('lib-new', { confirm: { replace: true } })).status).toBe(200);
+    expect(savedRow(bookDir).voiceState).toBe('tuned');
+  });
+
+  it('asks before replacing another My voice held in the Coqui slot', async () => {
+    await voice('lib-new', { clip: true });
+    const bookDir = book([
+      marlow({
+        ttsEngine: 'coqui',
+        overrideTtsVoices: {
+          qwen: { name: 'qwen-lib-new', libraryUuid: 'lib-new', provenance: 'designed' },
+          coqui: { name: 'xtts-lib-other', libraryUuid: 'lib-other', provenance: 'designed' },
+        },
+      }),
+    ]);
+    const before = rawCast(bookDir);
+    await expectAsked(bookDir, await assign('lib-new', { confirm: {} }), ['replace'], 'coqui', before);
+  });
+
+  it.each([
+    ['kokoro', 'designed'],
+    ['kokoro', 'imported'],
+    ['coqui', 'designed'],
+    ['coqui', 'imported'],
+  ] as const)(
+    'asks before moving a %s row to Qwen for a %s voice, then writes voice and engine together',
+    async (engine, provenance) => {
+      await voice('lib-new', { provenance });
+      const bookDir = book([marlow({ ttsEngine: engine })]);
+      const before = rawCast(bookDir);
+      await expectAsked(bookDir, await assign('lib-new', { confirm: {} }), ['switch_engine'], engine, before);
+
+      const res = await assign('lib-new', { confirm: { switchEngine: true } });
+      expect(res.status).toBe(200);
+      const saved = savedRow(bookDir);
+      expect(saved.ttsEngine).toBe('qwen');
+      expect(saved.overrideTtsVoices?.qwen?.libraryUuid).toBe('lib-new');
+      expect(res.body.character).toEqual(saved);
+    },
+  );
+
+  it('keeps a Coqui row on Coqui when the Coqui slot is written', async () => {
+    await voice('lib-new', { clip: true });
+    const bookDir = book([marlow({ ttsEngine: 'coqui' })]);
+    const res = await assign('lib-new', { confirm: {} });
+    expect(res.status).toBe(200);
+    expect(res.body.written).toEqual(['qwen', 'coqui']);
+    expect(savedRow(bookDir).ttsEngine).toBe('coqui');
+  });
+
+  it('names both questions in one 409', async () => {
+    await voice('lib-new');
+    const bookDir = book([marlow({ ttsEngine: 'kokoro', ...ownDesign })]);
+    const before = rawCast(bookDir);
+    const both = ['replace', 'switch_engine'];
+    await expectAsked(bookDir, await assign('lib-new', { confirm: {} }), both, 'kokoro', before);
+    const half = await assign('lib-new', { confirm: { replace: true } });
+    await expectAsked(bookDir, half, ['switch_engine'], 'kokoro', before);
+    const full = await assign('lib-new', { confirm: { replace: true, switchEngine: true } });
+    expect(full.status).toBe(200);
+  });
+
+  it('does not count a dead slot as a voice', async () => {
+    await voice('lib-new');
+    /* `char-marlow` only borrowed `char-donor`'s link, and no file backs the slot. */
+    const bookDir = book([
+      marlow({ voiceId: 'char-donor', overrideTtsVoices: { qwen: { name: 'qwen-char-donor' } } }),
+      { id: 'char-donor', name: 'Donor' },
+    ]);
+    expect((await assign('lib-new', { confirm: {} })).status).toBe(200);
+    expect(savedRow(bookDir).overrideTtsVoices?.qwen?.libraryUuid).toBe('lib-new');
+  });
+
+  it('does not ask to replace a voice the row already holds', async () => {
+    await voice('lib-new');
+    const bookDir = book([
+      marlow({
+        overrideTtsVoices: {
+          qwen: { name: 'qwen-lib-new', libraryUuid: 'lib-new', provenance: 'designed' },
+        },
+      }),
+    ]);
+    expect((await assign('lib-new', { confirm: {} })).status).toBe(200);
+    expect(savedRow(bookDir).voiceState).toBe('tuned');
+  });
+
+  it.each(['designed', 'imported'] as const)(
+    '409s voice_files_missing for a %s voice without its Qwen file, before any question',
+    async (provenance) => {
+      await voice('lib-new', { provenance, pt: false });
+      const bookDir = book([marlow({ ttsEngine: 'kokoro', ...ownDesign })]);
+      const before = rawCast(bookDir);
+      const res = await assign('lib-new', { confirm: {} });
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('voice_files_missing');
+      expect(rawCast(bookDir)).toBe(before);
+    },
+  );
+
+  it('for a cloned voice on a Kokoro row asks to switch, and refuses a block before asking', async () => {
+    const clone = (voiceUuid: string, status: 'ready' | 'failed') =>
+      makeEntry({
+        voiceUuid,
+        provenance: 'cloned',
+        engines: { qwen: { status, baseModel: 'qwen3-0.6b' } },
+        master: {
+          clipFile: 'master.wav',
+          sampleRate: 24_000,
+          durationSeconds: 5,
+          transcript: 'hello there',
+          transcriptSource: 'whisper',
+          captureMethod: 'record',
+        },
+        consent: {
+          personName: 'Test',
+          relationship: 'family-with-permission',
+          permittedUse: 'personal',
+          attestedAt: '2026-01-01T00:00:00Z',
+          attestedBy: 'test',
+        },
+      });
+    await vl.writeEntry(clone('clone-ok', 'ready'));
+    await vl.writeEntry(clone('clone-bad', 'failed'));
+    writeFileSync(join(vl.entryDir('clone-ok'), 'master.wav'), 'fake-wav-bytes');
+    const bookDir = book([marlow({ ttsEngine: 'kokoro' })]);
+    const before = rawCast(bookDir);
+
+    const blocked = await assign('clone-bad', { confirm: {} });
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.code).toBeUndefined();
+    expect(blocked.body.error).toContain('failed to derive');
+    expect(rawCast(bookDir)).toBe(before);
+
+    await expectAsked(bookDir, await assign('clone-ok', { confirm: {} }), ['switch_engine'], 'kokoro', before);
+  });
+
+  it.each(['analysis', 'design'] as const)('409s book_busy while a %s job runs', async (kind) => {
+    await voice('lib-new');
+    const bookDir = book([marlow()]);
+    const before = rawCast(bookDir);
+    const { runBookJob } = await import('../workspace/book-jobs.js');
+    let finish = () => {};
+    const gate = new Promise<void>((resolve) => (finish = resolve));
+    const job = (await runBookJob('book-confirm', kind, () => gate)) as { done: Promise<void> };
+    try {
+      const res = await assign('lib-new', { confirm: {} });
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('book_busy');
+      expect(res.body.error).toContain('not assigned');
+      expect(rawCast(bookDir)).toBe(before);
+    } finally {
+      finish();
+      await job.done;
+    }
+  });
+
+  it.each(['nonsense'])('400s an unknown confirm.series %s', async (series) => {
+    await voice('lib-new');
+    const bookDir = book([marlow()]);
+    const before = rawCast(bookDir);
+    const res = await assign('lib-new', { confirm: { series } });
+    expect(res.status).toBe(400);
+    expect(typeof res.body.error).toBe('string');
+    expect(rawCast(bookDir)).toBe(before);
+  });
+
+  it.each([[true], [null], ['yes']])('400s a confirm that is not an object (%s)', async (confirm) => {
+    await voice('lib-new');
+    const bookDir = book([marlow()]);
+    const before = rawCast(bookDir);
+    expect((await assign('lib-new', { confirm })).status).toBe(400);
+    expect(rawCast(bookDir)).toBe(before);
+  });
+});
+
+/* #4948 (plan 312), Task 3 — who else in the series is this person, and "Only this book". */
+describe('POST /api/voice-library/:voiceUuid/assign — the same person across a series (#4948)', () => {
+  const AUTHOR = 'Della Renwick';
+  const SERIES = 'The Hollow Tide';
+  type Row = Record<string, any>;
+  interface BookOpts {
+    position?: number | null;
+    confirmed?: boolean;
+    language?: string | null;
+  }
+
+  function seriesBook(bookId: string, characters: Row[], opts: BookOpts = {}) {
+    const bookDir = writeBookOnDisk(dir, AUTHOR, SERIES, `Title ${bookId}`, bookId, characters);
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    writeFileSync(
+      statePath,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(statePath, 'utf8')),
+        seriesPosition: opts.position ?? null,
+        castConfirmed: opts.confirmed ?? true,
+        language: opts.language === undefined ? 'en' : opts.language,
+      }),
+    );
+    return bookDir;
+  }
+  const marlow = (extra: Row = {}): Row => ({ id: 'char-marlow', name: 'Marlow', ttsEngine: 'qwen', ...extra });
+  const design = (name = 'qwen-own') => ({ overrideTtsVoices: { qwen: { name } } });
+  const slot = (uuid: string, provenance = 'designed') => ({
+    name: `qwen-${uuid}`,
+    libraryUuid: uuid,
+    provenance,
+  });
+  const linked = (bookId: string, characterId = 'char-marlow') => ({ matchedFrom: { bookId, characterId } });
+  const rawCast = (bookDir: string) => readFileSync(join(bookDir, '.audiobook', 'cast.json'), 'utf8');
+  const rowOf = (bookDir: string): Row => JSON.parse(rawCast(bookDir)).characters[0];
+
+  beforeEach(async () => {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    await vl.writeEntry(makeEntry({ voiceUuid: 'lib-new', provenance: 'designed' }));
+    writeFileSync(paths.qwenVoicePtPath('qwen-lib-new'), 'PT');
+  });
+
+  const assign = (confirm: object, voiceUuid = 'lib-new') =>
+    request(app)
+      .post(`/api/voice-library/${voiceUuid}/assign`)
+      .send({ bookId: 'pick', characterId: 'char-marlow', confirm });
+  const separate = async (uuid: string) =>
+    (await import('../workspace/separated-voices.js')).recordSeparatedVoice(uuid);
+  /* The entries the 409 (or a probe with nothing else to ask) reports. */
+  async function entries(): Promise<Row[]> {
+    const res = await assign({});
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('confirm_needed');
+    return res.body.seriesBooks;
+  }
+  /* A picked row that already designed a voice always asks `replace`, so every entry shows. */
+  const pickedBook = (extra: Row = {}, opts: BookOpts = {}) =>
+    seriesBook('pick', [marlow({ ...design('qwen-picked'), ...extra })], { position: 2, ...opts });
+
+  describe('state', () => {
+    const playing = { overrideTtsVoices: { qwen: slot('lib-new') } };
+    it.each<[string, string, Row, BookOpts, Row]>([
+      ['an unconfirmed cast', 'not_confirmed', {}, { confirmed: false }, {}],
+      ['another language', 'other_language', {}, { language: 'ru' }, {}],
+      ['no stated language', 'other_language', {}, { language: null }, {}],
+      ['a row that declined the picked book', 'kept_different', { declinedVoiceFrom: ['pick'] }, {}, {}],
+      ['a row that declined the picked voice', 'kept_different', { declinedVoiceUuids: ['u_pick'] }, {}, { voiceUuid: 'u_pick' }],
+      ['a row on a "Don\'t reuse" voice of its own', 'kept_different', { voiceUuid: 'u_sep' }, {}, { voiceUuid: 'u_pick' }],
+      ['a row playing this voice', 'same', playing, {}, {}],
+      ['any other row', 'differs', design(), {}, {}],
+      ['a row the picked row separated itself from', 'differs', design(), {}, { declinedVoiceFrom: ['other'] }],
+      ['unconfirmed before another language', 'not_confirmed', {}, { confirmed: false, language: 'ru' }, {}],
+      ['another language before kept apart', 'other_language', { declinedVoiceFrom: ['pick'] }, { language: 'ru' }, {}],
+      ['kept apart before playing this voice', 'kept_different', { ...playing, declinedVoiceFrom: ['pick'] }, {}, {}],
+      ['not "same" when the picked row is separated from it', 'differs', playing, {}, { declinedVoiceFrom: ['other'] }],
+    ])('%s: %s', async (_label, state, otherExtra, otherOpts, pickedExtra) => {
+      await separate('u_sep');
+      pickedBook(pickedExtra);
+      seriesBook('other', [marlow(otherExtra)], otherOpts);
+      expect(await entries()).toEqual([expect.objectContaining({ bookId: 'other', title: 'Title other', state })]);
+    });
+  });
+
+  describe('what "all" would do to the row', () => {
+    it.each<[string, Row, Row]>([
+      ['a designed voice', design(), { replaces: 'designed', switchEngine: false, borrows: false }],
+      ['another My voice', { overrideTtsVoices: { qwen: slot('lib-other') } }, { replaces: 'my_voice' }],
+      ['a clone', { overrideTtsVoices: { qwen: slot('lib-clone', 'cloned') } }, { replaces: 'clone' }],
+      ['no voice', {}, { replaces: null }],
+      ['this voice already', { overrideTtsVoices: { qwen: slot('lib-new') } }, { replaces: null }],
+      ['a Kokoro row', { ttsEngine: 'kokoro' }, { switchEngine: true }],
+      ['a Coqui row with no Coqui slot to write', { ttsEngine: 'coqui' }, { switchEngine: true }],
+    ])('%s', async (_label, extra, expected) => {
+      pickedBook();
+      seriesBook('other', [marlow(extra)]);
+      expect(await entries()).toEqual([expect.objectContaining(expected)]);
+    });
+
+    it('a row that borrows the picked row says so', async () => {
+      pickedBook();
+      seriesBook('other', [marlow({ voiceState: 'reused', ...linked('pick') })]);
+      expect(await entries()).toEqual([
+        expect.objectContaining({ state: 'differs', borrows: true, replaces: 'designed' }),
+      ]);
+    });
+  });
+
+  describe('needs', () => {
+    it('holds series for a row that differs, with the picked row\'s engine', async () => {
+      const picked = seriesBook('pick', [marlow()]);
+      seriesBook('other', [marlow(design())]);
+      const before = rawCast(picked);
+      const res = await assign({});
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({ needs: ['series'], engine: 'qwen' });
+      expect(rawCast(picked)).toBe(before);
+    });
+
+    it('holds series for a borrower, even one already on this voice', async () => {
+      seriesBook('pick', [marlow({ overrideTtsVoices: { qwen: slot('lib-new') } })]);
+      seriesBook('other', [marlow(linked('pick'))]);
+      const res = await assign({});
+      expect(res.body).toMatchObject({ needs: ['series'] });
+      expect(res.body.seriesBooks).toEqual([expect.objectContaining({ state: 'same', borrows: true })]);
+    });
+
+    it('does not hold series when no entry differs or borrows', async () => {
+      seriesBook('pick', [marlow()]);
+      seriesBook('b-same', [marlow({ overrideTtsVoices: { qwen: slot('lib-new') } })]);
+      seriesBook('b-kept', [marlow({ ...design(), declinedVoiceFrom: ['pick'] })]);
+      seriesBook('b-unconfirmed', [marlow(design())], { confirmed: false });
+      seriesBook('b-language', [marlow(design())], { language: 'ru' });
+      expect((await assign({})).status).toBe(200);
+    });
+
+    it('lists no book of another series, and none for a standalone', async () => {
+      seriesBook('pick', [marlow()]);
+      writeBookOnDisk(dir, AUTHOR, 'Another Series', 'Elsewhere', 'elsewhere', [marlow(design())], 'en');
+      expect((await assign({})).status).toBe(200);
+    });
+  });
+
+  describe('the same person', () => {
+    const stranger = (extra: Row = {}): Row => ({ id: 'char-x', name: 'Xavier', ttsEngine: 'qwen', ...design(), ...extra });
+    const listed = async (pickedExtra: Row, others: Array<[string, Row]>) => {
+      pickedBook(pickedExtra);
+      for (const [id, row] of others) seriesBook(id, [row]);
+      return (await entries()).map((e) => e.bookId).sort();
+    };
+
+    it('by shared voice id', async () => {
+      expect(await listed({ voiceId: 'v_m' }, [['other', stranger({ voiceId: 'v_m' })]])).toEqual(['other']);
+    });
+    it('by alias', async () => {
+      expect(await listed({}, [['other', stranger({ aliases: ['Marlow'] })]])).toEqual(['other']);
+    });
+    it('by matchedFrom, in either direction', async () => {
+      seriesBook('up', [stranger({ id: 'char-up' })]);
+      expect(
+        await listed(linked('up', 'char-up'), [['down', stranger(linked('pick'))]]),
+      ).toEqual(['down', 'up']);
+    });
+    it('through a chain of matchedFrom', async () => {
+      expect(
+        await listed({}, [
+          ['one', stranger({ id: 'char-b', ...linked('pick'), overrideTtsVoices: undefined })],
+          ['two', stranger({ id: 'char-c', name: 'Yorick', ...linked('one', 'char-b') })],
+        ]),
+      ).toEqual(['one', 'two']);
+    });
+    it('through a retired id', async () => {
+      const picked = pickedBook();
+      writeFileSync(
+        join(picked, '.audiobook', 'cast-id-history.json'),
+        JSON.stringify({ schema: 1, supersededBy: { 'char-old': 'char-marlow' } }),
+      );
+      seriesBook('other', [stranger(linked('pick', 'char-old'))]);
+      expect((await entries()).map((e) => e.bookId)).toEqual(['other']);
+    });
+    it('not a notLinkedTo pair, from either side, even with the same voice id', async () => {
+      seriesBook('pick', [
+        marlow({ voiceId: 'v_m', notLinkedTo: [{ bookId: 'a', characterId: 'char-x' }] }),
+      ]);
+      seriesBook('a', [stranger({ voiceId: 'v_m' })]);
+      seriesBook('b', [
+        stranger({ voiceId: 'v_m', notLinkedTo: [{ bookId: 'pick', characterId: 'char-marlow' }] }),
+      ]);
+      expect((await assign({})).status).toBe(200);
+    });
+    it('not an unrelated row, however it is separated', async () => {
+      await separate('u_sep');
+      seriesBook('pick', [marlow()]);
+      seriesBook('other', [stranger({ voiceUuid: 'u_sep', declinedVoiceFrom: ['pick'] })]);
+      expect((await assign({})).status).toBe(200);
+    });
+  });
+
+  it('a series folder that cannot be listed answers the retryable 409 and writes nothing', async () => {
+    const picked = seriesBook('pick', [marlow()]);
+    const blind = join(dir, 'books', AUTHOR, 'Unlisted Series');
+    mkdirSync(blind, { recursive: true });
+    const before = rawCast(picked);
+    const fs = await import('node:fs');
+    const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+    vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+      if (String(p) === blind) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+      return real.readdirSync(p, o);
+    }) as typeof fs.readdirSync);
+    try {
+      const res = await assign({});
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: SCAN_BLIND_MESSAGE, code: 'scan_blind' });
+      expect(rawCast(picked)).toBe(before);
+    } finally {
+      vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
+    }
+  });
+
+  describe('series: "book"', () => {
+    const recordsDir = async () => {
+      const { separatedVoicePath } = await import('../workspace/paths.js');
+      return join(separatedVoicePath('x'), '..');
+    };
+
+    it('writes one cast only, and separates the picked row', async () => {
+      const borrower = seriesBook('b-borrow', [marlow(linked('pick'))], { position: 1 });
+      const earlier = seriesBook('b-earlier', [marlow(design())], { position: 1 });
+      const unknown = seriesBook('b-unknown', [marlow(design())]);
+      const later = seriesBook('b-later', [marlow(design())], { position: 3 });
+      const same = seriesBook('b-same', [marlow({ overrideTtsVoices: { qwen: slot('lib-new') } })], { position: 1 });
+      const picked = pickedBook({ voiceUuid: 'u_old', voiceState: 'reused', ...linked('b-earlier') });
+      const others = [borrower, earlier, unknown, later, same];
+      const before = others.map(rawCast);
+
+      const res = await assign({ replace: true, series: 'book' });
+
+      expect(res.status).toBe(200);
+      expect(others.map(rawCast)).toEqual(before);
+      const row = rowOf(picked);
+      expect(res.body.character).toEqual(row);
+      expect(row.voiceUuid).toEqual(expect.any(String));
+      expect(row.voiceUuid).not.toBe('u_old');
+      expect(row.declinedVoiceUuids).toEqual(['u_old']);
+      expect([...row.declinedVoiceFrom].sort()).toEqual(['b-earlier', 'b-unknown']);
+      expect(row).not.toHaveProperty('matchedFrom');
+      expect(row.voiceState).toBe('tuned');
+      expect(row.overrideTtsVoices.qwen.libraryUuid).toBe('lib-new');
+      const { separatedVoicePath } = await import('../workspace/paths.js');
+      expect(readFileSync(separatedVoicePath(row.voiceUuid), 'utf8')).toBe('');
+    });
+
+    it('keeps a locked row locked', async () => {
+      const picked = pickedBook({ voiceState: 'locked' });
+      seriesBook('other', [marlow(design())]);
+      expect((await assign({ replace: true, series: 'book' })).status).toBe(200);
+      expect(rowOf(picked).voiceState).toBe('locked');
+    });
+
+    it('leaves no separation record behind when the cast write fails', async () => {
+      const picked = pickedBook();
+      seriesBook('other', [marlow(design())]);
+      const before = rawCast(picked);
+      const stateIo = await import('../workspace/state-io.js');
+      const real = await vi.importActual<typeof import('../workspace/state-io.js')>('../workspace/state-io.js');
+      const records = await recordsDir();
+      let recordedAtWrite = 0;
+      const spy = vi.spyOn(stateIo, 'writeJsonAtomic');
+      spy.mockImplementation(async (path, ...rest) => {
+        if (path === castJsonPath(picked)) {
+          recordedAtWrite = readdirSync(records).length;
+          throw new Error('disk full');
+        }
+        return real.writeJsonAtomic(path, ...rest);
+      });
+      try {
+        const res = await assign({ replace: true, series: 'book' });
+        expect(res.status).toBe(500);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(recordedAtWrite).toBe(1);
+      expect(readdirSync(records)).toEqual([]);
+      expect(rawCast(picked)).toBe(before);
+    });
+  });
+
+  it('asks again about a series row that appeared after the question', async () => {
+    const picked = pickedBook();
+    const before = rawCast(picked);
+    expect((await assign({})).body.needs).toEqual(['replace']);
+    seriesBook('other', [marlow(design())]);
+    const res = await assign({ replace: true });
+    expect(res.status).toBe(409);
+    expect(res.body.needs).toEqual(['series']);
+    expect(rawCast(picked)).toBe(before);
+  });
+});
+
+/* #4948 (plan 312), Task 4 — "All books in the series". */
+describe('POST /api/voice-library/:voiceUuid/assign — all books in the series (#4948)', () => {
+  const AUTHOR = 'Della Renwick';
+  const SERIES = 'The Hollow Tide';
+  type Row = Record<string, any>;
+
+  function seriesBook(
+    bookId: string,
+    characters: Row[],
+    opts: { position?: number; confirmed?: boolean; language?: string } = {},
+  ) {
+    const bookDir = writeBookOnDisk(dir, AUTHOR, SERIES, `Title ${bookId}`, bookId, characters);
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    writeFileSync(
+      statePath,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(statePath, 'utf8')),
+        seriesPosition: opts.position ?? null,
+        castConfirmed: opts.confirmed ?? true,
+        language: opts.language ?? 'en',
+      }),
+    );
+    return bookDir;
+  }
+  const marlow = (extra: Row = {}): Row => ({ id: 'char-marlow', name: 'Marlow', ttsEngine: 'qwen', ...extra });
+  const design = (name = 'qwen-own') => ({ overrideTtsVoices: { qwen: { name } } });
+  const slot = (uuid: string) => ({ name: `qwen-${uuid}`, libraryUuid: uuid, provenance: 'designed' });
+  const castPath = (bookDir: string) => join(bookDir, '.audiobook', 'cast.json');
+  const rawCast = (bookDir: string) => readFileSync(castPath(bookDir), 'utf8');
+  const rowOf = (bookDir: string): Row => JSON.parse(rawCast(bookDir)).characters[0];
+  const assign = (confirm: object) =>
+    request(app)
+      .post('/api/voice-library/lib-new/assign')
+      .send({ bookId: 'pick', characterId: 'char-marlow', confirm });
+  const ALL = { replace: true, switchEngine: true, series: 'all' };
+  const pickedBook = (extra: Row = {}) =>
+    seriesBook('pick', [marlow({ ...design('qwen-picked'), ...extra })], { position: 2 });
+  /* As the dialog answers: with the digest of the list it was shown. */
+  const assignAll = async (confirm: object = ALL) => {
+    const { body } = await assign({ series: 'all' });
+    return assign({ ...confirm, seriesDigest: body.seriesDigest });
+  };
+
+  beforeEach(async () => {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    await vl.writeEntry(makeEntry({ voiceUuid: 'lib-new', provenance: 'designed' }));
+    writeFileSync(paths.qwenVoicePtPath('qwen-lib-new'), 'PT');
+  });
+
+  it('puts one voice, one uuid, one voice id and the shared mark on every row, so a later design reaches all', async () => {
+    const picked = pickedBook({ voiceUuid: 'u_pick' });
+    const second = seriesBook('b-two', [marlow({ voiceUuid: 'u_two', ...design() })]);
+    const alias = seriesBook('b-alias', [
+      { id: 'char-tide', name: 'The Tidewarden', aliases: ['Marlow'], ttsEngine: 'qwen', ...design('qwen-alias') },
+    ]);
+
+    const res = await assignAll();
+
+    expect(res.status).toBe(200);
+    expect(res.body.books.map((b: Row) => [b.bookId, b.outcome]).sort()).toEqual([
+      ['b-alias', 'assigned'],
+      ['b-two', 'assigned'],
+      ['pick', 'assigned'],
+    ]);
+    const rows = [picked, second, alias].map(rowOf);
+    for (const row of rows) {
+      expect(row.overrideTtsVoices.qwen.libraryUuid).toBe('lib-new');
+      expect(row.voiceUuid).toBe('u_pick');
+      expect(row.voiceId).toBe('char-marlow');
+    }
+    expect(rows[2].sharedVoiceId).toBe('char-marlow');
+    expect(res.body.character).toEqual(rows[0]);
+
+    /* A design is named after the row's uuid. Each origin starts from the assigned casts. */
+    const { applyOverrideToCastFiles } = await import('./voices.js');
+    const assigned = [picked, second, alias].map(rawCast);
+    for (const [bookDir, characterId] of [
+      [picked, 'char-marlow'],
+      [second, 'char-marlow'],
+      [alias, 'char-tide'],
+    ]) {
+      [picked, second, alias].forEach((d, i) => writeFileSync(castPath(d), assigned[i]));
+      const name = 'qwen-u_pick';
+      await applyOverrideToCastFiles(
+        'char-marlow',
+        { engine: 'qwen', name },
+        { author: AUTHOR, series: SERIES },
+        undefined,
+        undefined,
+        { bookDir, characterId },
+      );
+      expect([picked, second, alias].map((d) => rowOf(d).overrideTtsVoices.qwen.name)).toEqual([name, name, name]);
+    }
+  });
+
+  it('gives each row its own engine, and writes nothing until everything is answered', async () => {
+    const picked = pickedBook({ overrideTtsVoices: {} });
+    const kokoro = seriesBook('b-kokoro', [marlow({ ttsEngine: 'kokoro' })]);
+    const designed = seriesBook('b-designed', [marlow(design())]);
+    const before = [picked, kokoro, designed].map(rawCast);
+
+    const asked = await assign({});
+    expect(asked.body.needs).toEqual(['series']);
+    const listed = { series: 'all', seriesDigest: asked.body.seriesDigest };
+    const again = await assign(listed);
+    expect(again.status).toBe(409);
+    expect(again.body.needs).toEqual(['replace', 'switch_engine']);
+    expect((await assign({ ...listed, replace: true })).body.needs).toEqual(['switch_engine']);
+    expect((await assign({ ...listed, switchEngine: true })).body.needs).toEqual(['replace']);
+    expect([picked, kokoro, designed].map(rawCast)).toEqual(before);
+
+    expect((await assignAll()).status).toBe(200);
+    for (const bookDir of [picked, kokoro, designed]) {
+      expect(rowOf(bookDir)).toMatchObject({ ttsEngine: 'qwen', voiceState: 'tuned' });
+      expect(rowOf(bookDir).overrideTtsVoices.qwen.libraryUuid).toBe('lib-new');
+    }
+  });
+
+  it('leaves kept-different, unconfirmed and other-language books byte for byte, and gives a same row the ids only', async () => {
+    pickedBook({ voiceUuid: 'u_pick' });
+    const kept = seriesBook('b-kept', [marlow({ ...design(), declinedVoiceFrom: ['pick'] })]);
+    const unconfirmed = seriesBook('b-unconfirmed', [marlow(design())], { confirmed: false });
+    const russian = seriesBook('b-russian', [marlow(design())], { language: 'ru' });
+    const same = seriesBook('b-same', [marlow({ voiceState: 'generated', overrideTtsVoices: { qwen: slot('lib-new') } })]);
+    const left = [kept, unconfirmed, russian];
+    const before = left.map(rawCast);
+    const sameBefore = rowOf(same);
+
+    const res = await assignAll();
+
+    expect(res.status).toBe(200);
+    expect(left.map(rawCast)).toEqual(before);
+    expect(
+      Object.fromEntries(res.body.books.map((b: Row) => [b.bookId, b.outcome])),
+    ).toEqual({
+      pick: 'assigned',
+      'b-kept': 'left_alone',
+      'b-unconfirmed': 'left_alone',
+      'b-russian': 'left_alone',
+      'b-same': 'unchanged',
+    });
+    expect(rowOf(same)).toEqual({ ...sameBefore, voiceUuid: 'u_pick', voiceId: 'char-marlow' });
+  });
+
+  it('brings the books together again after "Only this book", dropping only the marks of the books written', async () => {
+    const picked = pickedBook({ voiceUuid: 'u_old', declinedVoiceFrom: ['b-gone'], declinedVoiceUuids: ['u_gone'] });
+    const earlier = seriesBook('b-earlier', [marlow({ voiceUuid: 'u_old', ...design() })], { position: 1 });
+    expect((await assign({ replace: true, series: 'book' })).status).toBe(200);
+    const separated = rowOf(picked).voiceUuid;
+    expect(rowOf(picked).declinedVoiceFrom).toContain('b-earlier');
+
+    const res = await assignAll();
+
+    expect(res.status).toBe(200);
+    const row = rowOf(picked);
+    expect(row.declinedVoiceFrom).toEqual(['b-gone']);
+    expect(row.declinedVoiceUuids).toEqual(['u_gone']);
+    expect(row.voiceUuid).not.toBe(separated);
+    expect(rowOf(earlier).voiceUuid).toBe(row.voiceUuid);
+    expect(row).not.toHaveProperty('ownVoiceId');
+    expect(rowOf(earlier).overrideTtsVoices.qwen.libraryUuid).toBe('lib-new');
+  });
+
+  it('keeps the link of a row that borrows the picked one, and gives it the new voice', async () => {
+    pickedBook();
+    const borrower = seriesBook('b-borrow', [marlow({ matchedFrom: { bookId: 'pick', characterId: 'char-marlow' } })]);
+    expect((await assignAll()).status).toBe(200);
+    expect(rowOf(borrower).matchedFrom).toEqual({ bookId: 'pick', characterId: 'char-marlow' });
+    expect(rowOf(borrower).overrideTtsVoices.qwen.libraryUuid).toBe('lib-new');
+  });
+
+  it.each(['analysis', 'design'] as const)('refuses as a whole while %s runs in another book', async (kind) => {
+    const picked = pickedBook();
+    const other = seriesBook('b-two', [marlow(design())]);
+    const before = [picked, other].map(rawCast);
+    const jobs = await import('../workspace/book-op-lock.js');
+    const real = jobs.bookJobKinds;
+    const spy = vi.spyOn(jobs, 'bookJobKinds').mockImplementation((id) => (id === 'b-two' ? [kind] : real(id)));
+    try {
+      const res = await assign(ALL);
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('book_busy');
+      expect(res.body.error).toContain('Title b-two');
+    } finally {
+      spy.mockRestore();
+    }
+    expect([picked, other].map(rawCast)).toEqual(before);
+  });
+
+  it('refuses as a whole, naming the book, when a cast cannot be read', async () => {
+    const picked = pickedBook();
+    const other = seriesBook('b-two', [marlow(design())]);
+    writeFileSync(castPath(other), '{ broken');
+    const before = [picked, other].map(rawCast);
+    const res = await assign(ALL);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('scan_blind');
+    expect(res.body.error).toContain('Title b-two');
+    expect(res.body.error).not.toContain(dir);
+    expect([picked, other].map(rawCast)).toEqual(before);
+  });
+
+  it('refuses as a whole when another book was repaired and not reloaded', async () => {
+    const picked = pickedBook();
+    const other = seriesBook('b-two', [marlow(design())]);
+    const before = [picked, other].map(rawCast);
+    const gate = await import('../workspace/repaired-book-gate.js');
+    await gate.registerRepairedBook('b-two', null);
+    try {
+      const res = await assign(ALL);
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('book_repaired_reload');
+    } finally {
+      gate.__resetRepairedBookGateForTest();
+    }
+    expect([picked, other].map(rawCast)).toEqual(before);
+  });
+
+  it('refuses as a whole, naming the book, when its folder has no id', async () => {
+    const picked = pickedBook();
+    const other = seriesBook('b-two', [marlow(design())]);
+    const statePath = join(other, '.audiobook', 'state.json');
+    const state = JSON.parse(readFileSync(statePath, 'utf8'));
+    delete state.bookId;
+    writeFileSync(statePath, JSON.stringify(state));
+    const before = [picked, other].map(rawCast);
+    const res = await assign(ALL);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain('Title b-two');
+    expect([picked, other].map(rawCast)).toEqual(before);
+  });
+
+  it.each([false, true])(
+    'restores the casts already written when a later write fails (restore fails too: %s)',
+    async (restoreFails) => {
+      const picked = pickedBook();
+      const other = seriesBook('b-two', [marlow(design())]);
+      /* Indented, so a re-serialised restore is not mistaken for the original bytes. */
+      writeFileSync(castPath(picked), JSON.stringify(JSON.parse(rawCast(picked)), null, 4) + '\n\n');
+      const before = [picked, other].map(rawCast);
+      const stateIo = await import('../workspace/state-io.js');
+      const real = await vi.importActual<typeof import('../workspace/state-io.js')>('../workspace/state-io.js');
+      const json = vi.spyOn(stateIo, 'writeJsonAtomic').mockImplementation(async (path, ...rest) => {
+        if (path === castJsonPath(other)) throw new Error('disk full');
+        return real.writeJsonAtomic(path, ...rest);
+      });
+      const text = restoreFails
+        ? vi.spyOn(stateIo, 'writeTextAtomic').mockRejectedValue(new Error('still full'))
+        : undefined;
+      try {
+        const res = await assignAll();
+        expect(res.status).toBe(500);
+        if (restoreFails) expect(res.body.error).toContain('Title pick');
+      } finally {
+        json.mockRestore();
+        text?.mockRestore();
+      }
+      if (!restoreFails) expect([picked, other].map(rawCast)).toEqual(before);
+    },
+  );
+
+  it('asks to try again when a row changes between the plan and the lock', async () => {
+    const picked = pickedBook();
+    const other = seriesBook('b-two', [marlow(design())]);
+    const changed = JSON.stringify({ characters: [marlow(design('qwen-changed'))] });
+    const pickedBefore = rawCast(picked);
+    const jobs = await import('../workspace/book-op-lock.js');
+    const real = jobs.withBookOps;
+    const spy = vi.spyOn(jobs, 'withBookOps').mockImplementation((ids, fn, opts) => {
+      writeFileSync(castPath(other), changed);
+      return real(ids, fn, opts);
+    });
+    try {
+      const res = await assign(ALL);
+      expect(res.status).toBe(409);
+      expect(res.body.error).toContain('try again');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(rawCast(picked)).toBe(pickedBefore);
+    expect(rawCast(other)).toBe(changed);
+  });
+
+  describe('the list the answer was given for', () => {
+    const clone = { overrideTtsVoices: { qwen: { ...slot('lib-clone'), provenance: 'cloned' } } };
+    const ask = async () => (await assign({})).body.seriesDigest as string;
+
+    it('asks, and writes nothing, when "all" comes without the digest', async () => {
+      const picked = pickedBook();
+      const other = seriesBook('b-two', [marlow(design())]);
+      const before = [picked, other].map(rawCast);
+      const res = await assign(ALL);
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({ code: 'confirm_needed', needs: ['replace', 'series'] });
+      expect(res.body.seriesDigest).toEqual(expect.any(String));
+      expect(res.body).not.toHaveProperty('listChanged');
+      expect([picked, other].map(rawCast)).toEqual(before);
+    });
+
+    it.each<[string, (picked: string, other: string) => void]>([
+      ['a listed book takes a cloned voice', (_p, other) => writeFileSync(castPath(other), JSON.stringify({ characters: [marlow(clone)] }))],
+      ['a listed book takes another designed voice', (_p, other) => writeFileSync(castPath(other), JSON.stringify({ characters: [marlow(design('qwen-later'))] }))],
+      ['the picked character takes another voice', (picked) => writeFileSync(castPath(picked), JSON.stringify({ characters: [marlow(design('qwen-later'))] }))],
+      ['a further book joins the series', () => void seriesBook('b-three', [marlow(clone)])],
+    ])('asks again with the new list when %s before the answer', async (_what, change) => {
+      const picked = pickedBook();
+      const other = seriesBook('b-two', [marlow(design())]);
+      const seriesDigest = await ask();
+      change(picked, other);
+      const before = [picked, other].map(rawCast);
+
+      const res = await assign({ ...ALL, seriesDigest });
+
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({ code: 'confirm_needed', listChanged: true });
+      expect(res.body.needs).toEqual(expect.arrayContaining(['replace', 'series']));
+      expect(res.body.error).toContain('changed');
+      expect(res.body.seriesDigest).not.toBe(seriesDigest);
+      expect([picked, other].map(rawCast)).toEqual(before);
+      expect((await assign({ ...ALL, seriesDigest: res.body.seriesDigest })).status).toBe(200);
+    });
+  });
+
+  /* The question also says what the PICKED row holds, and an answer names it: a voice that row
+     took since is never replaced unasked. */
+  describe('the picked row the answer was given for', () => {
+    const clone = { overrideTtsVoices: { qwen: { ...slot('lib-clone'), provenance: 'cloned' } } };
+
+    it('says what the picked row holds, apart from what the other books hold', async () => {
+      pickedBook({ overrideTtsVoices: {} });
+      seriesBook('b-two', [marlow({ ttsEngine: 'kokoro', ...design() })]);
+      /* "All books" without its list: `needs` counts the other book too. */
+      const { body } = await assign(ALL);
+      expect(body.needs).toEqual(['replace', 'switch_engine', 'series']);
+      expect(body.picked).toEqual({ hasVoice: false, switchEngine: false, overrideTtsVoices: {} });
+    });
+
+    it.each<[string, object]>([
+      ['"Only this book"', { replace: true, series: 'book' }],
+      ['"All books"', ALL],
+    ])('asks again for %s when the picked row took another voice', async (_label, answer) => {
+      const picked = pickedBook();
+      const other = seriesBook('b-two', [marlow(design())]);
+      const { seriesDigest } = (await assign({})).body;
+      writeFileSync(castPath(picked), JSON.stringify({ characters: [marlow(clone)] }));
+      const before = [picked, other].map(rawCast);
+
+      const res = await assign({ ...answer, seriesDigest });
+
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({ code: 'confirm_needed', listChanged: true });
+      expect(res.body.error).toContain('"Marlow" changed voice while you were choosing');
+      expect(res.body.picked).toMatchObject({ hasVoice: true, overrideTtsVoices: clone.overrideTtsVoices });
+      expect([picked, other].map(rawCast)).toEqual(before);
+      expect((await assign({ ...answer, seriesDigest: res.body.seriesDigest })).status).toBe(200);
+    });
+
+    it('asks again for a book with no series when the picked row took another voice', async () => {
+      const bookDir = writeBookOnDisk(dir, AUTHOR, 'Another Series', 'Alone', 'pick', [marlow(design())]);
+      const { seriesDigest } = (await assign({})).body;
+      writeFileSync(castPath(bookDir), JSON.stringify({ characters: [marlow(clone)] }));
+      const res = await assign({ replace: true, seriesDigest });
+      expect(res.status).toBe(409);
+      expect(res.body.listChanged).toBe(true);
+      expect(rowOf(bookDir).overrideTtsVoices).toEqual(clone.overrideTtsVoices);
+    });
+
+    it('does not ask "Only this book" again when just another book changed', async () => {
+      pickedBook();
+      const other = seriesBook('b-two', [marlow(design())]);
+      const { seriesDigest } = (await assign({})).body;
+      writeFileSync(castPath(other), JSON.stringify({ characters: [marlow(clone)] }));
+      expect((await assign({ replace: true, series: 'book', seriesDigest })).status).toBe(200);
+    });
+  });
+
+  describe('a damaged state.json', () => {
+    const damage = (bookDir: string, bytes: string | Buffer) =>
+      writeFileSync(join(bookDir, '.audiobook', 'state.json'), bytes);
+    const kinds: Array<[string, string | Buffer]> = [
+      ['truncated', '{"bookId":"x","ti'],
+      ['zero-filled', Buffer.alloc(64)],
+    ];
+    const bookIn = (author: string, series: string, title: string) =>
+      writeBookOnDisk(dir, author, series, title, `id-${title}`, [marlow()]);
+
+    it.each(kinds)('%s, outside the series folder, does not block the assign', async (_kind, bytes) => {
+      pickedBook();
+      const other = seriesBook('b-two', [marlow(design())]);
+      damage(bookIn('Della Renwick', 'Another Series', 'Elsewhere'), bytes);
+      damage(bookIn('Someone Else', 'The Hollow Tide', 'Their Book'), bytes);
+      expect((await assignAll()).status).toBe(200);
+      expect(rowOf(other).overrideTtsVoices.qwen.libraryUuid).toBe('lib-new');
+    });
+
+    it.each(kinds)('%s, inside the series folder, is refused by its folder', async (_kind, bytes) => {
+      const picked = pickedBook();
+      damage(seriesBook('b-bad', [marlow(design())]), bytes);
+      const before = rawCast(picked);
+      for (const res of [await assign({ replace: true }), await assignAll()]) {
+        expect(res.status).toBe(409);
+        expect(res.body.error).toContain('"Della Renwick/The Hollow Tide/Title b-bad"');
+        expect(res.body.error).not.toContain(dir);
+        expect(res.body.error).not.toMatch(/JSON|position/);
+      }
+      expect(rawCast(picked)).toBe(before);
+    });
+
+    it('beside a series book that lives in another folder is refused', async () => {
+      const picked = pickedBook();
+      const moved = bookIn('Della Renwick', 'Old Folder', 'Moved Book');
+      const statePath = join(moved, '.audiobook', 'state.json');
+      writeFileSync(statePath, JSON.stringify({ ...JSON.parse(readFileSync(statePath, 'utf8')), series: SERIES }));
+      const bad = bookIn('Della Renwick', 'Old Folder', 'Bad Book');
+      damage(bad, '{');
+      const before = [picked, moved].map(rawCast);
+      const res = await assign({ replace: true });
+      expect(res.status).toBe(409);
+      expect(res.body.error).toContain('Della Renwick/Old Folder/Bad Book');
+      expect([picked, moved].map(rawCast)).toEqual(before);
+    });
+  });
+
+  /* A damaged cast.json never heals by itself, so the refusal names the book from the first
+     question on and says what to do. */
+  it.each<[string, () => ReturnType<typeof assign>]>([
+    ['the first question', () => assign({})],
+    ['an "Only this book" answer', () => assign({ replace: true, series: 'book' })],
+    ['an "All books" answer', () => assign(ALL)],
+  ])('names a book whose cast cannot be read at %s', async (_what, send) => {
+    const picked = pickedBook();
+    writeFileSync(castPath(seriesBook('b-bad', [marlow(design())])), Buffer.alloc(64));
+    const before = rawCast(picked);
+    const res = await send();
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('scan_blind');
+    expect(res.body.error).toContain('The cast of "Title b-bad" could not be read');
+    expect(res.body.error).toContain('restore its cast from a backup');
+    expect(res.body.error).not.toContain('in a moment');
+    expect(res.body.error).not.toContain(dir);
+    expect(rawCast(picked)).toBe(before);
+  });
+
+  it('says which books only follow, and which already had the voice', async () => {
+    pickedBook({ voiceUuid: 'u_pick' });
+    const link = { matchedFrom: { bookId: 'pick', characterId: 'char-marlow' } };
+    seriesBook('b-borrow', [marlow(link)]);
+    const res = await assign({ replace: true, series: 'book' });
+    expect(res.status).toBe(200);
+    expect(res.body.books).toEqual([
+      { bookId: 'pick', title: 'Title pick', outcome: 'assigned' },
+      { bookId: 'b-borrow', title: 'Title b-borrow', outcome: 'follows' },
+    ]);
+    seriesBook('b-unconfirmed', [marlow(link)], { confirmed: false });
+    const all = await assignAll();
+    expect(all.status).toBe(200);
+    expect(Object.fromEntries(all.body.books.map((b: Row) => [b.bookId, b.outcome]))).toMatchObject({
+      'b-unconfirmed': 'follows',
+    });
+  });
+
+  it('names the other book, not the picked one, when that book goes before the lock', async () => {
+    const picked = pickedBook();
+    const other = seriesBook('b-two', [marlow(design())]);
+    const seriesDigest = (await assign({})).body.seriesDigest;
+    const before = rawCast(picked);
+    const jobs = await import('../workspace/book-op-lock.js');
+    const real = jobs.withBookOps;
+    const spy = vi.spyOn(jobs, 'withBookOps').mockImplementation((ids, fn, opts) => {
+      rmSync(other, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      return real(ids, fn, opts);
+    });
+    try {
+      const res = await assign({ ...ALL, seriesDigest });
+      expect(res.status).toBe(409);
+      expect(res.body.error).toContain('"Title b-two"');
+      expect(res.body.error).not.toContain('pick');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(rawCast(picked)).toBe(before);
+  });
+
+  it('drops the marks against the books written on every row, not only the picked one', async () => {
+    pickedBook();
+    seriesBook('b-two', [marlow({ voiceUuid: 'u_two', ...design() })]);
+    const third = seriesBook('b-three', [
+      marlow({ ...design('qwen-3'), declinedVoiceFrom: ['b-two', 'b-gone'], declinedVoiceUuids: ['u_two', 'u_gone'] }),
+    ]);
+    expect((await assignAll()).status).toBe(200);
+    expect(rowOf(third).declinedVoiceFrom).toEqual(['b-gone']);
+    expect(rowOf(third).declinedVoiceUuids).toEqual(['u_gone']);
+  });
+
+  it('refuses a clone that another book\'s row could not play, naming that book', async () => {
+    await vl.writeEntry(
+      makeEntry({
+        voiceUuid: 'lib-new',
+        provenance: 'cloned',
+        master: {
+          clipFile: 'master.wav',
+          sampleRate: 24_000,
+          durationSeconds: 5,
+          transcript: 'hello there',
+          transcriptSource: 'whisper',
+          captureMethod: 'record',
+        },
+        engines: { qwen: { status: 'ready', baseModel: 'x' }, xtts: { status: 'failed' } },
+        consent: {
+          personName: 'Test',
+          relationship: 'family-with-permission',
+          permittedUse: 'personal',
+          attestedAt: '2026-01-01T00:00:00Z',
+          attestedBy: 'test',
+        },
+      }),
+    );
+    writeFileSync(join(vl.entryDir('lib-new'), 'master.wav'), 'fake-wav-bytes');
+    const picked = pickedBook();
+    const other = seriesBook('b-two', [marlow({ ttsEngine: 'coqui' })]);
+    const before = [picked, other].map(rawCast);
+    const res = await assignAll();
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain('"Title b-two": "');
+    expect(res.body.error).toContain('failed to derive');
+    expect([picked, other].map(rawCast)).toEqual(before);
+  });
+});
+
 describe('the shared-voice mark on a My voices assign and unassign (#6283)', () => {
   const marked = (id: string, extra: object) => ({
     id,

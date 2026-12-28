@@ -20,7 +20,15 @@ const HAS_RETRY_HELPER =
 
 module.exports = {
   run: [
-    // 1. conda env: Python 3.12 + ffmpeg + mkcert + a pinned Node. mkcert is here so
+    // The two files pinokio.js's menu reads (#6538). Before anything else, drop a marker
+    // left by an earlier Install and record that this one began; only the very last
+    // step writes the marker. Neither step runs Node.
+    { method: 'fs.rm', params: { path: '../.castwright-installed' } },
+    {
+      method: 'fs.write',
+      params: { path: '../.castwright-install-started', text: 'an install or reset has begun\n' },
+    },
+    // 1. conda env (the first command this script runs): Python 3.12 + ffmpeg + mkcert + a pinned Node. mkcert is here so
     //    the LAN-HTTPS default (phone/tablet listening + pairing) can auto-provision
     //    certs in step 7 — Pinokio runs `node dist/index.js` directly and never goes
     //    through start-app-prod.mjs's boot auto-provision, so the install must do it.
@@ -136,6 +144,11 @@ module.exports = {
     {
       method: 'shell.run',
       params: { path: APP_ROOT, conda: CONDA, message: 'node scripts/setup-lan-certs.mjs --best-effort' },
+    },
+    // Keep last: this marker is what tells the menu the install finished (#6538).
+    {
+      method: 'fs.write',
+      params: { path: '../.castwright-installed', text: 'install ran to its last step\n' },
     },
   ],
 };

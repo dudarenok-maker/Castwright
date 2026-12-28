@@ -345,6 +345,15 @@ function buildSummaryRows(readiness: SetupReadiness): SummaryRow[] {
   const voiceDetail = voiceOk
     ? 'Runtime + default voice ready'
     : (sidecarBlocking ? blockers.sidecar.message : blockers.tts.message);
+  const { mode, library } = readiness.speechCheck;
+  const speechCheckNeedsDownload = mode === 'gpu' && library === 'missing';
+  const speechCheckDetail = speechCheckNeedsDownload
+    ? 'Needs a download'
+    : mode === 'off'
+      ? 'Off (optional)'
+      : mode === 'cpu'
+        ? 'On the CPU'
+        : 'On the graphics card';
   const analyzerStatus: SummaryStatus =
     blockers.analyzer.status === 'pass' ? 'ok' : blockers.analyzer.status === 'warn' ? 'warn' : 'attention';
   return [
@@ -380,6 +389,16 @@ function buildSummaryRows(readiness: SetupReadiness): SummaryRow[] {
       label: 'Voice engines',
       detail: voiceDetail,
       status: voiceOk ? 'ok' : 'attention',
+      stepIndex: 3,
+    },
+    {
+      /* #6319 — optional, so never 'attention'. Opens the Voice step, where the
+         Whisper card has the download button. */
+      key: 'speechCheck',
+      label: 'Speech check',
+      detail: speechCheckDetail,
+      status: speechCheckNeedsDownload ? 'warn' : 'ok',
+      warnLabel: 'needs a download',
       stepIndex: 3,
     },
     {
