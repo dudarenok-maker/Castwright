@@ -2000,7 +2000,7 @@ function mockStreamGeneration({
     const queued = chapters.filter((c) => c.state === 'queued');
 
     /* #6420 — e2e knob: fail this stream's in-flight chapter, once, in the
-       server's order (chapter_failed, queue_paused, idle). */
+       server's order (queue_paused for a storm, chapter_failed, idle). */
     const win = window as unknown as {
       __mockGenFailure?: Pick<
         Parameters<StreamArgs['onTick']>[0],
@@ -2011,11 +2011,11 @@ function mockStreamGeneration({
     const failed = failure && inFlight.find((c) => chapterIds?.includes(c.id));
     if (failure && failed) {
       delete win.__mockGenFailure;
-      onTick({ type: 'chapter_failed', chapterId: failed.id, ...failure });
       if (failure.errorCode === 'recycle-storm') {
         mockQueueRequest('/api/queue/pause', { method: 'POST', body: '{"paused":true}' });
         onTick({ type: 'queue_paused', errorCode: 'recycle-storm' });
       }
+      onTick({ type: 'chapter_failed', chapterId: failed.id, ...failure });
       onTick({ type: 'idle' });
       clearInterval(handle);
       return;

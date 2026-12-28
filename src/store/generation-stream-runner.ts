@@ -527,6 +527,11 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
           }),
         );
       }
+      /* #6420 -- the server has paused the queue for a storm; mark it now, so a sibling chapter
+         closing before the next snapshot claims nothing. */
+      if (ev.errorCode === 'recycle-storm' && handle.queueEntryId) {
+        dispatch(queueActions.markPaused());
+      }
       /* #6420 -- recycle-storm and vram-spill need the user to act, so they toast
          with the "What to do:" line and help link, in any book. */
       if (ev.errorCode === 'recycle-storm' || ev.errorCode === 'vram-spill') {

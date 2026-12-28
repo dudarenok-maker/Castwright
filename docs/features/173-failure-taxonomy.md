@@ -46,7 +46,7 @@ owner: null
 ## Test plan
 
 - **Automated:** `server/src/routes/failure-taxonomy.test.ts` feeds real captured strings (XTTS tensor error, CUDA device-side assert, a 429 quota body, `ECONNREFUSED`, `ENOSPC`, the synth-timeout message, an unknown string) and asserts exact `code`, a jargon-free `userMessage`, a non-empty `remediation`, and the legacy `fatal`. `generation-error.test.ts` stays green (asserts `errorReason === userMessage`). `generation-stream-runner.test.ts` asserts a `chapter_failed` tick carrying `remediation` surfaces it on the chapter row (`surfaces a chapter_failed tick carrying remediation + errorCode onto the failed row (fs-19)`), that only `recycle-storm` and `vram-spill` put it on a toast (`recycle-storm and vram-spill toasts (#6420)`) and that a `queue_paused` tick pauses the queue and toasts why (`the queue_paused tick (#6420)`); `toast-stack.test.tsx` asserts the rendered "What to do:" line and help link, and `e2e/failure-toasts.spec.ts` drives both codes in mock mode.
-- **Manual:** force a known failure (stop the sidecar mid-run → `sidecar-unreachable`; oversubscribe VRAM → `vram-spill`) and confirm the Generate view shows the friendly message + a "What to do:" line, and the toast matches.
+- **Manual:** force a known failure (stop the sidecar mid-run → `sidecar-unreachable`; oversubscribe VRAM → `vram-spill`) and confirm the Generate view shows the friendly message + a "What to do:" line; `vram-spill` also raises a toast that matches, `sidecar-unreachable` raises none (#6420).
 
 ## Ship notes
 

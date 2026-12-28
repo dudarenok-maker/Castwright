@@ -249,6 +249,14 @@ describe('srv-17c in-worker recovery after a mid-synth sidecar death', () => {
       throw stormError;
     };
 
+    /* #6420 — the recycle runs before `chapter_failed` is broadcast, so what the queue file says
+       here is what any snapshot says from before the page hears of the failure. */
+    let pausedAtRecycle: boolean | undefined;
+    forceSidecarRecycleMock.mockImplementationOnce(async () => {
+      pausedAtRecycle = (await readQueueFile(queuePath)).paused;
+      return true;
+    });
+
     const consoleErrorSpy = vi.spyOn(console, 'error');
     let body: string;
     let logCalls: unknown[][];
@@ -294,9 +302,10 @@ describe('srv-17c in-worker recovery after a mid-synth sidecar death', () => {
       const file = await readQueueFile(queuePath);
       expect(file.paused).toBe(true);
     });
-    /* #6420 — the connected page is told the queue paused: after the failure,
-       before the run's closing idle, and with no chapterId (the client would
-       read an unknown tick with one as progress on that row). */
+    expect(pausedAtRecycle).toBe(true);
+    /* #6420 — the connected page is told the queue paused: before the failure (and so before the
+       recycle), and with no chapterId (the client would read an unknown tick with one as progress
+       on that row). */
     const frames = body.split('\n').filter((line) => line.startsWith('data:'));
     const ticks = frames.map(
       (line) => JSON.parse(line.slice(line.indexOf('{'))) as Record<string, unknown>,
@@ -305,8 +314,7 @@ describe('srv-17c in-worker recovery after a mid-synth sidecar death', () => {
     expect(types).toContain('queue_paused');
     const paused = ticks[types.indexOf('queue_paused')];
     expect(paused.errorCode).toBe('recycle-storm');
-    expect(types.indexOf('queue_paused')).toBeGreaterThan(types.indexOf('chapter_failed'));
-    expect(types.indexOf('queue_paused')).toBeLessThan(types.indexOf('idle'));
+    expect(types.indexOf('queue_paused')).toBeLessThan(types.indexOf('chapter_failed'));
     expect(paused).not.toHaveProperty('chapterId');
   }, 10_000);
 
