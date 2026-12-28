@@ -17,7 +17,8 @@
                               carries is replaced whole). Files that exist on disk
                               but not in the bundle are LEFT IN PLACE
                               (e.g. user's listen-progress.json which was
-                              intentionally excluded from the bundle). The
+                              intentionally excluded from the bundle), except
+                              the ones plan 316 §5 removes (below). The
                               existing book KEEPS its bookId, and the
                               overwrite is refused (BookBusyError) while a
                               long job is registered for it.
@@ -26,9 +27,15 @@
 
    #6396 (plan 316 §3) — a fresh/`rename` import restores the cast files and
    manuscript-edits.json byte for byte, and `restored` says how complete the
-   restore is. An 'overwrite' ignores those files.
-   §4: a fresh/`rename` import of a book whose bundle bookId another book here
-   already has gets its own Qwen voice files, so its cast is then rewritten.
+   restore is.
+   §4: an imported book that keeps an id other than the bundle's, while another
+   book here has the bundle's, gets its own Qwen voice files, so its cast is then
+   rewritten.
+   §5: an 'overwrite' of a bundle with edits, cast.json or the carryover replaces
+   the edits and the cast files as a set, and removes the local pending script
+   review. A stop at any point leaves `sentencesPredateChapters` set where it was
+   needed, and importing again repairs the book. A bundle with none of the three
+   touches no cast file and no edits.
 
    #3711 — bookIds are unique: a bundle's own id is kept only when nothing in
    the workspace carries it; otherwise a fresh one is minted (`mintBookId`).
@@ -59,7 +66,9 @@ import {
   bookDirByDisplay,
   dotAudiobook,
   ensureWorkspace,
+  manuscriptEditsJsonPath,
   manuscriptHintsJsonPath,
+  scriptReviewLedgerJsonPath,
   stateJsonPath,
 } from '../workspace/paths.js';
 import { reencodeToJpeg } from '../cover/reencode.js';
@@ -83,8 +92,11 @@ import {
 } from '../workspace/chapter-take.js';
 import { mintEditEpoch } from '../workspace/slice-revision.js';
 import { readEditsForHintsCheck } from '../workspace/hints-proof-io.js';
-import { swapLeavesStaleEvidence } from '../workspace/stale-evidence.js';
+import { editsMayHoldSentences, swapLeavesStaleEvidence } from '../workspace/stale-evidence.js';
 import { removeManuscript } from '../store/manuscripts.js';
+import { withCastIdHistoryLock } from '../store/cast-id-history.js';
+import { withCastLock } from '../workspace/cast-lock.js';
+import { updateStateAtDir } from '../workspace/book-state-update.js';
 import { clearAnalysisCacheWithRetry } from '../store/analysis-cache.js';
 import {
   BOOK_GONE,
@@ -391,7 +403,7 @@ export async function importPortableBundle(
     /* Optional top-level entries: cover.{jpg,png,…}, change-log.json,
        manuscript-hints.json, the cast files and manuscript-edits.json. */
     const castAndEditsNames: readonly string[] = [...PORTABLE_CAST_FILES, PORTABLE_EDITS_FILE];
-    /* Their staged paths: the overwrite leaves them out. */
+    /* Their staged paths: the overwrite places them in its own steps. */
     const castAndEditsRel = new Set<string>();
     const coverEntries: [string, Buffer][] = [];
     for (const [name, buf] of entries.entries()) {
@@ -649,18 +661,38 @@ export async function importPortableBundle(
       throw new RetryableForkError(LIBRARY_CHANGED);
     };
 
+    /* #6396 (plan 316 §5) -- what an overwrite replaces beyond the plain files. */
+    const stagedSidecar = (name: string): string | undefined => {
+      const rel = relative(stage, join(dotAudiobook(stage), name));
+      return castAndEditsRel.has(rel) ? rel : undefined;
+    };
+    const editsRel = stagedSidecar(PORTABLE_EDITS_FILE);
+    const bundleHasCast =
+      stagedSidecar('cast.json') !== undefined ||
+      stagedSidecar('cast-reuse-carryover.json') !== undefined;
+    const restores = bundleHasCast || editsRel !== undefined;
+
     /* 'overwrite' into an existing folder, under the claim: re-check the target
-       still carries `expectedId` (null = it carried none), else it is a conflict;
-       then rename the staged files over the live ones, state.json first, holding
-       state-json(target) as before. `audio/` is not in that loop: each chapter
-       take is installed after it, through `handle` (#4320, A14). Files only on
-       disk are LEFT IN PLACE, except a local manuscript-hints.json the bundle
-       does not carry (dropped as soon as state.json lands). */
+       still carries `expectedId` (null = it carried none), else it is a conflict.
+       null = `copy`, decided before the claim, no longer holds: nothing written.
+       Then, in this order (plan 316 §5):
+         1. rename the staged files over the live ones, state.json first, holding
+            state-json(target);
+         2. under the cast lock and then the history lock, replace the cast files
+            as a set;
+         3. clear the analysis cache (in the `finally`);
+         4. take the stale-sentences marker off;
+         5. install each chapter take, through `handle` (#4320, A14).
+       `audio/` is in no rename loop. Files only on disk are LEFT IN PLACE, except
+       the local manuscript-hints.json, edits, script review and cast files that
+       the bundle replaces. */
     const commitOverwrite = (
       targetDir: string,
       expectedId: string | null,
       handle: AnyBookHandle,
-    ): Promise<ImportPortableBundleResult> =>
+      copy: boolean,
+      onVoicesPlaced: () => void,
+    ): Promise<ImportPortableBundleResult | null> =>
       withBookPathClaim(async () => {
         /* A read error is the curated refusal, never "carries no id" (review pass 4). */
         const live = await readBookStateOrThrow(targetDir);
@@ -675,23 +707,25 @@ export async function importPortableBundle(
            analyzer cache is cleared below, owner round 11); pre-existing twins
            are not repaired here. */
         const ids = await takenBookIds();
+        if (voiceRows && (expectedId !== state.bookId && isCopy(ids)) !== copy) return null;
         const bookId = expectedId ?? idForNewBook(ids, baseTitle, true);
         const manuscriptId =
           state.manuscriptId && live?.manuscriptId === state.manuscriptId
             ? state.manuscriptId
             : await freshManuscriptId(ids);
-        /* Plan 290 (#3837, round 10) -- the overwrite ignores a bundle's
-           manuscript-edits.json (#6396) and leaves the local one in place. Its saved sentences are
+        /* Plan 290 (#3837, round 10) -- a bundle with no cast and no edits leaves
+           the local manuscript-edits.json in place. Its saved sentences are
            stale only if the bundle's chapter list or extractor stamp (#4217) differs
            from the one they are keyed to (the target's current state, `live`, read
            above under this same hold), or the target is already marked. Read under this hold
            (book-op for an existing id -> the claim); unknown edits content
-           (corrupt / unreadable) counts as sentences. */
-        const editsPredate = swapLeavesStaleEvidence(
-          await readEditsForHintsCheck(targetDir),
-          state,
-          live,
-        );
+           (corrupt / unreadable) counts as sentences.
+           #6396 -- a bundle that replaces them is marked whenever there is anything
+           to be half replaced, so a stop before step 4 leaves the safe answer. */
+        const localEdits = await readEditsForHintsCheck(targetDir);
+        const editsPredate = restores
+          ? editsRel !== undefined || editsMayHoldSentences(localEdits)
+          : swapLeavesStaleEvidence(localEdits, state, live);
         await writeStagedState(bookId, baseTitle, manuscriptId, editsPredate);
         /* #3703 -- the manuscript on disk is becoming the bundle's, so a local
            restructure's hints describe another book's bodies and can still
@@ -706,6 +740,7 @@ export async function importPortableBundle(
         const order = [
           stateRel,
           ...(bundleHasHints ? [hintsRel] : []),
+          ...(editsRel !== undefined ? [editsRel] : []),
           ...stagedRel.filter(
             (rel) =>
               rel !== stateRel &&
@@ -715,12 +750,14 @@ export async function importPortableBundle(
           ),
         ];
         const takeFiles = bundleTakes.reduce((n, t) => n + t.parts.length, 0);
-        const skipped = stagedRel.length - order.length - castAndEditsRel.size - takeFiles;
+        const skipped =
+          stagedRel.filter((rel) => rel.startsWith(stagedAudioPrefix)).length - takeFiles;
         if (skipped > 0) {
           console.warn(`[import] ${skipped} audio entries are not part of a chapter take; not installed`);
         }
         /* Whether the bundle's state.json (the first rename) landed. */
         let stateLanded = false;
+        let castPlaced = 0;
         try {
           await withStateJsonLock(stateJsonPath(targetDir), async () => {
             for (const [i, rel] of order.entries()) {
@@ -731,12 +768,37 @@ export async function importPortableBundle(
               if (i === 0 && !bundleHasHints) {
                 await rm(manuscriptHintsJsonPath(targetDir), { force: true });
               }
+              if (i === 0 && restores) {
+                /* Both name characters of the cast being replaced. */
+                if (editsRel === undefined) {
+                  await rm(manuscriptEditsJsonPath(targetDir), { force: true });
+                }
+                await rm(scriptReviewLedgerJsonPath(targetDir), { force: true });
+              }
             }
           });
+          if (bundleHasCast) {
+            /* After state-json is released: `cast` is never taken under it. */
+            await withCastLock(targetDir, () =>
+              withCastIdHistoryLock(targetDir, async () => {
+                for (const name of PORTABLE_CAST_FILES) {
+                  const rel = stagedSidecar(name);
+                  const dest = join(dotAudiobook(targetDir), name);
+                  if (rel === undefined) {
+                    await rm(dest, { force: true });
+                    continue;
+                  }
+                  await renameWithRetry(join(stage, rel), dest);
+                  castPlaced += 1;
+                  if (name === voiceRows?.name) onVoicesPlaced();
+                }
+              }),
+            );
+          }
           /* #4320 (A14) -- after the loop, never inside it: the stamp takes
              `book` -> `state-json`, which is not re-entrant. A failed chapter is
              parked until the others are in, then thrown. */
-          await replaceTakesFromBundle(handle, bundleTakes);
+          if (!restores) await replaceTakesFromBundle(handle, bundleTakes);
         } finally {
           /* PR #3714 review pass 5 -- the manuscript on disk was replaced, so a
              warm ManuscriptRecord for the old id or the id now written is stale: drop
@@ -754,10 +816,56 @@ export async function importPortableBundle(
              the claim. In the `finally` for the same reason as above: a later
              rename failing does not undo the state.json that landed. Last, so
              a failure here cannot skip the record drops. */
-          if (editsPredate && stateLanded && manuscriptId) await clearAnalysisCacheWithRetry(manuscriptId);
+          /* #6396 -- replaced cast or edits make the cache stale either way. */
+          if ((restores || editsPredate) && stateLanded && manuscriptId) {
+            await clearAnalysisCacheWithRetry(manuscriptId);
+          }
         }
-        return { bookId, targetPath: targetDir, importedFiles: order.length + takeFiles, restored };
+        if (restores) {
+          /* The bundle's own marker describes the edits it carries, so it stays. */
+          if (editsRel === undefined || state.sentencesPredateChapters !== true) {
+            await updateStateAtDir(targetDir, (fresh) =>
+              fresh.sentencesPredateChapters
+                ? { ...fresh, sentencesPredateChapters: undefined }
+                : null,
+            );
+          }
+          await replaceTakesFromBundle(handle, bundleTakes);
+        }
+        return {
+          bookId,
+          targetPath: targetDir,
+          importedFiles: order.length + castPlaced + takeFiles,
+          restored,
+        };
       });
+
+    /* #6396 (plan 316 §4, §5) -- the overwritten book keeps its own id. When that
+       is not the bundle's and another book has the bundle's, its rows need voices
+       of their own, made before the claim as for a fresh copy. They stay once the
+       cast naming them is on disk. */
+    const overwriteWithVoices = async (
+      targetDir: string,
+      expectedId: string | null,
+      handle: AnyBookHandle,
+    ): Promise<ImportPortableBundleResult> => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const copy =
+          voiceRows !== undefined && expectedId !== state.bookId && isCopy(await takenBookIds());
+        const undo = await stageVoiceRows(copy);
+        let voicesPlaced = false;
+        let written: ImportPortableBundleResult | null = null;
+        try {
+          written = await commitOverwrite(targetDir, expectedId, handle, copy, () => {
+            voicesPlaced = true;
+          });
+        } finally {
+          if (!voicesPlaced) await undo();
+        }
+        if (written) return written;
+      }
+      throw new RetryableForkError(LIBRARY_CHANGED);
+    };
 
     const targetDir = bookDirByDisplay(author, series, baseTitle);
     if (strategy === 'overwrite' && existsSync(targetDir)) {
@@ -777,7 +885,7 @@ export async function importPortableBundle(
            the book an id, and the registered folder refuses take writes to it. */
         const unaddressed = await withBookOpAtDir(targetDir, async (handle) => {
           await replayBeforeOverwrite(handle, carriedSlugs);
-          return commitOverwrite(targetDir, null, handle);
+          return overwriteWithVoices(targetDir, null, handle);
         });
         if (unaddressed !== BOOK_GONE) return unaddressed;
         /* Skipped: its state cannot be read (that error is thrown here), or the
@@ -795,7 +903,7 @@ export async function importPortableBundle(
             throw new BundleConflictError(targetDir);
           }
           await replayBeforeOverwrite(book, carriedSlugs);
-          return commitOverwrite(targetDir, existingId, book);
+          return overwriteWithVoices(targetDir, existingId, book);
         },
         { hintDir: targetDir },
       );

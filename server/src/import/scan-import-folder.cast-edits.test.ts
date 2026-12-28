@@ -180,8 +180,9 @@ describe('portable import: cast and text corrections (#6396)', () => {
     expect(readState(targetOf(state))).not.toHaveProperty('sentencesPredateChapters');
   });
 
-  it('an overwrite ignores the cast files and the edits', async () => {
-    const state = stateOf('Overwrite Ignores', { sentencesPredateChapters: true });
+  /* §5's replacement of the set is scan-import-folder.overwrite-cast.test.ts. */
+  it('an overwrite of a bundle without cast and edits leaves the local ones alone', async () => {
+    const state = stateOf('Overwrite Plain', { sentencesPredateChapters: true });
     const plain = await importPortableBundle(await bundleOf(state));
     const target = targetOf(state);
     const mine = '{"characters":[{"id":"mine"}]}';
@@ -189,10 +190,11 @@ describe('portable import: cast and text corrections (#6396)', () => {
     writeFileSync(local(target, 'manuscript-edits.json'), '{"sentences":[]}');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      const result = await importPortableBundle(
-        await bundleOf(state, { ...EVERY_CAST_FILE, 'manuscript-edits.json': EDITS }),
-        { onConflict: 'overwrite' },
-      );
+      /* No cast.json, no carryover, no edits: the other cast files are not placed. */
+      const { 'cast.json': _cast, 'cast-reuse-carryover.json': _carry, ...others } = EVERY_CAST_FILE;
+      const result = await importPortableBundle(await bundleOf(state, others), {
+        onConflict: 'overwrite',
+      });
       expect(result.importedFiles).toBe(plain.importedFiles);
       expect(warn).not.toHaveBeenCalled();
     } finally {

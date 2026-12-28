@@ -18,6 +18,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+import * as yauzl from 'yauzl';
+import { ZipFile } from 'yazl';
 import { withCapacityRetry } from '../gpu/capacity-retry.js';
 
 vi.mock('undici', async (importOriginal) => {
@@ -51,6 +53,21 @@ vi.mock('../workspace/book-op-lock.js', async (importOriginal) => {
       return fn();
     });
   return { ...actual, withBookPathClaim };
+});
+
+/* While set, a rename onto a path ending in it fails with EBUSY. */
+const failRename = vi.hoisted(() => ({ suffix: null as null | string }));
+vi.mock('node:fs/promises', async () => {
+  const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  return {
+    ...actual,
+    rename: (async (from: string, to: string) => {
+      if (failRename.suffix !== null && to.endsWith(failRename.suffix)) {
+        throw Object.assign(new Error('EBUSY: injected'), { code: 'EBUSY' });
+      }
+      return actual.rename(from, to);
+    }) as typeof actual.rename,
+  };
 });
 
 const AUTHOR = 'Della Renwick';
@@ -151,6 +168,35 @@ const importBundle = async (bundle: Buffer, onConflict = 'rename') =>
     .post(`/api/import/portable?onConflict=${onConflict}`)
     .attach('file', bundle, 'book.zip');
 
+/** `bundle` with one more top-level entry. */
+function withEntry(bundle: Buffer, name: string, text: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    yauzl.fromBuffer(bundle, { lazyEntries: true }, (err, zip) => {
+      if (err || !zip) return reject(err);
+      const out = new ZipFile();
+      const chunks: Buffer[] = [];
+      out.outputStream.on('data', (c: Buffer) => chunks.push(c));
+      out.outputStream.on('end', () => resolve(Buffer.concat(chunks)));
+      zip.on('entry', (entry) => {
+        zip.openReadStream(entry, (e, stream) => {
+          if (e || !stream) return reject(e);
+          const parts: Buffer[] = [];
+          stream.on('data', (c: Buffer) => parts.push(c));
+          stream.on('end', () => {
+            out.addBuffer(Buffer.concat(parts), entry.fileName);
+            zip.readEntry();
+          });
+        });
+      });
+      zip.on('end', () => {
+        out.addBuffer(Buffer.from(text), name);
+        out.end();
+      });
+      zip.readEntry();
+    });
+  });
+}
+
 /* The original out of the library and back, so its bookId is free or taken. */
 const away = () => join(root, 'away');
 const hideOriginal = () => renameSync(bookDir(TITLE), away());
@@ -174,6 +220,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   claim.before = null;
+  failRename.suffix = null;
   for (const dir of ['books', 'voices', 'away']) {
     rmSync(join(root, dir), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
@@ -347,6 +394,77 @@ describe('a portable bundle imported beside its original (#6396)', () => {
     expect(res.body.message).toBe(CHANGED);
     expect(claims).toBe(2);
     expect(books()).toEqual([TITLE]);
+    expect(voices()).toEqual(before);
+    expect(records()).toEqual([]);
+  });
+
+  /* Plan 316 §5: the overwritten book keeps its own id while the original is
+     still in the library under the bundle's. */
+  const OTHER = 'della-renwick__standalones__other';
+  const MOVED = 'Book One moved';
+  /** The bundle of the original, which then moves aside for another book in its folder. */
+  async function overwritten(): Promise<Buffer> {
+    seed();
+    const bundle = await exportBundle();
+    renameSync(bookDir(TITLE), bookDir(MOVED));
+    seed({});
+    const state = JSON.parse(readFileSync(file(TITLE, 'state.json'), 'utf8'));
+    writeFileSync(
+      file(TITLE, 'state.json'),
+      JSON.stringify({ ...state, bookId: OTHER, manuscriptId: 'mns_other' }),
+    );
+    return bundle;
+  }
+
+  it('gives an overwritten book that keeps another id its own voices', async () => {
+    const bundle = await overwritten();
+    const res = await importBundle(bundle, 'overwrite');
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.bookId).toBe(OTHER);
+    const row = rowsOf(TITLE).designed;
+    expect(row.voiceUuid).not.toBe('u_uuid');
+    expect(row.declinedVoiceFrom).toEqual([originalId]);
+    expect(voices()[`qwen-${row.voiceUuid}.pt`]).toBe('PT-u_uuid');
+    expect(readFileSync(file(MOVED, 'cast.json'), 'utf8')).toBe(CAST);
+  });
+
+  it('removes the copies when an overwrite fails before the cast is placed', async () => {
+    const bundle = await overwritten();
+    const before = voices();
+    let made = 0;
+    claim.before = () => {
+      made = Object.keys(voices()).length;
+    };
+    failRename.suffix = 'manuscript.txt';
+    expect((await importBundle(bundle, 'overwrite')).status).toBeGreaterThanOrEqual(400);
+    expect(made).toBeGreaterThan(Object.keys(before).length);
+    expect(voices()).toEqual(before);
+    expect(records()).toEqual([]);
+  });
+
+  it('keeps the copies the placed cast names when an overwrite fails after it', async () => {
+    const bundle = await overwritten();
+    failRename.suffix = 'cast-merges.json';
+    writeFileSync(file(TITLE, 'cast-merges.json'), '{}');
+    const withMerges = await withEntry(bundle, 'cast-merges.json', '{}');
+    expect((await importBundle(withMerges, 'overwrite')).status).toBeGreaterThanOrEqual(400);
+    const row = rowsOf(TITLE).designed;
+    expect(voices()[`qwen-${row.voiceUuid}.pt`]).toBe('PT-u_uuid');
+    expect(row.voiceUuid).not.toBe('u_uuid');
+  });
+
+  it('asks again under the claim when an overwrite finds the original gone', async () => {
+    const bundle = await overwritten();
+    const before = voices();
+    let claims = 0;
+    claim.before = () => {
+      claims += 1;
+      if (claims === 1) renameSync(bookDir(MOVED), away());
+    };
+    const res = await importBundle(bundle, 'overwrite');
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(claims).toBe(2);
+    expect(readFileSync(file(TITLE, 'cast.json'), 'utf8')).toBe(CAST);
     expect(voices()).toEqual(before);
     expect(records()).toEqual([]);
   });
