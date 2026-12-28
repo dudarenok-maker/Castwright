@@ -296,6 +296,27 @@ describe('applyTag — addressee/bystander gate (opt-in languages)', () => {
     expect((sp as any)?.pendingPronoun).toBe('female');
   });
 
+  it.each([
+    '"Come in," he said. Alice opened the window.',
+    '"Come in," he said. The rain went on. Later Alice opened the window.',
+    '"Come in," he asked Alice.',
+  ])('a pronoun right before the speech verb is the subject, names behind it or not (#6679): %s', (body) => {
+    const sp = speech(body, buildNameIndex([{ id: 'alice', name: 'Alice' }], en));
+    expect(sp?.speaker).toBeUndefined();
+    expect((sp as any)?.pendingPronoun).toBe('male');
+  });
+
+  it.each([
+    ['en', '"Come in." He smiled as Alice said nothing more. "Sit."'],
+    ['de', '„Komm rein“, er sagt Alice.'],
+  ])('keeps the name behind the verb elsewhere (%s): %s', (lang, body) => {
+    const idx = buildNameIndex([{ id: 'alice', name: 'Alice' }], conventionsFor(lang)!);
+    const speakers = spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId);
+    expect(speakers).toContain('alice');
+  });
+
   it('opt-in gate: a convention lacking addresseePrepositions stays on the legacy findRosterName route (byte-identical for unsupported languages)', () => {
     const stub = { ...en, addresseePrepositions: undefined, tagClauseConjunctions: undefined };
     const idx = buildNameIndex(

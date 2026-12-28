@@ -202,6 +202,17 @@ export function findSubjectName(text: string, index: NameIndex): SubjectHit | nu
 
   const cand = nameHits.find((n) => n.start > verbStart);
   if (!cand) return null;
+  /* #6679 — `he said. Alice …`: the pronoun right before a speech verb is the subject,
+     and a name behind the verb is somebody else. */
+  const { pronounBeforeVerbIsSubject, speechVerbStems } = index.conventions;
+  if (
+    pronounBeforeVerbIsSubject &&
+    verbIdx > 0 &&
+    isPronounToken(toks[verbIdx - 1].tok, index) &&
+    speechVerbStems.some((s) => toks[verbIdx].tok.startsWith(s))
+  ) {
+    return { id: null, pronoun: toks[verbIdx - 1].tok };
+  }
   const between = toks.filter((t) => t.start > verbStart && t.start < cand.start);
   const preps = new Set(index.conventions.addresseePrepositions ?? []);
   const conjs = new Set(index.conventions.tagClauseConjunctions ?? []);
