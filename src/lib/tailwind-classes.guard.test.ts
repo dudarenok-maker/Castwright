@@ -35,7 +35,7 @@
    CI selection: on a diff touching only .tsx files, the `--changed`-scoped Ubuntu
    leg (verify.yml, frontend-tests) does not select this file, because it reads the
    sources with readFileSync and no import edge leads to it. The unscoped Windows
-   `npm test` leg (windows-tests) runs it. This is why no forceRerunTriggers entry
+   `npm test` leg (windows-frontend) runs it. This is why no forceRerunTriggers entry
    was added to vitest.config.ts.
 
    Failure format, one line per finding: `<token> <- <file>:<line>`. */

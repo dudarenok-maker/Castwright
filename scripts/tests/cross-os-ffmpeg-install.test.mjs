@@ -79,7 +79,7 @@ const WINDOWS_FFMPEG_WORKFLOWS = [
 ];
 
 // Every workflow that calls the composite action. A superset of WORKFLOWS:
-// verify.yml's windows-tests leg (a required check) also installs ffmpeg through
+// verify.yml's windows-server leg (a required check) also installs ffmpeg through
 // it, but has no cross-os-verify job, so it cannot join WORKFLOWS (the #3696
 // timeout loop below iterates that one).
 const COMPOSITE_CALLERS = [
@@ -734,9 +734,9 @@ for (const path of new Set([...COMPOSITE_CALLERS, ...WINDOWS_FFMPEG_WORKFLOWS]))
 // #3696: the macOS + Windows cross-os-verify matrix runs the full
 // verify:quick (test:all) + build (cross-os.yml also audits). Windows' Verify
 // step grew from 10.8 to 17.8 min (job 12.8 -> ~20.3 min); run 38498989695 was
-// cancelled at 20m07s by the old 20-min cap. These legs stay level with
-// verify.yml's windows-tests cap, now 45 (#5225).
-const WINDOWS_TESTS_MIN_TIMEOUT = 45;
+// cancelled at 20m07s by the old 20-min cap. The floor was raised to 45 by
+// #5225 and stays there: these legs still run the whole battery in one job.
+const CROSS_OS_MIN_TIMEOUT = 45;
 
 // Parsed (not text-sliced) so a comment or reordering near a job key can never
 // make the cap be read from a neighbouring job.
@@ -751,25 +751,29 @@ function jobTimeout(path, job) {
 
 const VERIFY_WORKFLOW = resolve(repoRoot, '.github', 'workflows', 'verify.yml');
 
-// #5225: PR #5220's windows-tests run 47398091143 was cancelled at the old
-// 30-min cap, so the cap the cross-os-verify floor follows must itself stay put.
-test(`verify.yml: windows-tests job timeout-minutes is >= ${WINDOWS_TESTS_MIN_TIMEOUT} (#5225)`, () => {
-  const cap = jobTimeout(VERIFY_WORKFLOW, 'windows-tests');
-  assert.ok(
-    cap >= WINDOWS_TESTS_MIN_TIMEOUT,
-    `verify.yml windows-tests timeout-minutes is ${cap}, below the ${WINDOWS_TESTS_MIN_TIMEOUT}-min floor (run 47398091143 was cancelled at 30, #5220/#5225)`,
-  );
-});
+// #5225: a Windows leg of verify.yml cancelled by its own cap blocks a healthy
+// PR. #6657 split the one job (cap 45) into these, each a fraction of the work,
+// so the floor is per split job.
+const WINDOWS_PR_LEG_MIN_TIMEOUT = 30;
+
+for (const job of ['windows-server', 'windows-frontend', 'windows-hooks']) {
+  test(`verify.yml: ${job} job timeout-minutes is >= ${WINDOWS_PR_LEG_MIN_TIMEOUT} (#5225, #6657)`, () => {
+    const cap = jobTimeout(VERIFY_WORKFLOW, job);
+    assert.ok(
+      cap >= WINDOWS_PR_LEG_MIN_TIMEOUT,
+      `verify.yml ${job} timeout-minutes is ${cap}, below the ${WINDOWS_PR_LEG_MIN_TIMEOUT}-min floor (#5220/#5225)`,
+    );
+  });
+}
 
 for (const path of WORKFLOWS) {
   const rel = path.slice(repoRoot.length + 1).replace(/\\/g, '/');
 
-  test(`${rel}: cross-os-verify job timeout-minutes is >= verify.yml's windows-tests cap (#3696)`, () => {
+  test(`${rel}: cross-os-verify job timeout-minutes is >= ${CROSS_OS_MIN_TIMEOUT} (#3696)`, () => {
     const cap = jobTimeout(path, 'cross-os-verify');
-    const floor = jobTimeout(VERIFY_WORKFLOW, 'windows-tests');
     assert.ok(
-      cap >= floor,
-      `cross-os-verify timeout-minutes is ${cap}, below verify.yml's windows-tests cap of ${floor} (#3696, #5225)`,
+      cap >= CROSS_OS_MIN_TIMEOUT,
+      `cross-os-verify timeout-minutes is ${cap}, below the ${CROSS_OS_MIN_TIMEOUT}-min floor (#3696, #5225)`,
     );
   });
 }

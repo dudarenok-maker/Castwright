@@ -60,7 +60,7 @@ def _quiet_kokoro() -> None:
         kok._kokoro = None
 
 
-def test_unload_base17_waits_for_in_flight_base17_then_unloads() -> None:
+def test_unload_base17_waits_for_in_flight_base17_then_unloads(monkeypatch) -> None:
     """A base17 load still in flight when unload_base17() is called must NOT
     be killed — unload_base17() waits for it to clear, then unloads.
 
@@ -73,6 +73,9 @@ def test_unload_base17_waits_for_in_flight_base17_then_unloads() -> None:
     `None`: a mutated `unload_base17()` nulls it immediately instead of
     waiting, so the snapshot 0.2s later reads the post-null state.
     """
+    # The reclaim after the unload cold-imports torch (about 5 s), which raced
+    # the unloader's 5 s join. It is not what this test is about.
+    monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: None)
     engine = main.QwenEngine()
     engine._base17 = _FakeBase17Model()
 

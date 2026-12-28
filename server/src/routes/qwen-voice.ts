@@ -53,6 +53,7 @@ import {
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { isCloneEntry, isLibraryVoiceUuid, readEntry } from '../workspace/voice-library.js';
 import { renameWithRetry, RENAME_RETRY_DELAYS_MS, RETRYABLE_CODES } from '../workspace/atomic-rename.js';
+import { renameOptionalWithRetry } from '../workspace/rename-optional.js';
 import { withCastLock, withCastLocks } from '../workspace/cast-lock.js';
 import {
   borrowsVoiceLink,
@@ -1803,8 +1804,8 @@ async function isolateForKeep(
   const next = previewVoiceIdFor(qwenStorageKey(after, characterId), bookId, characterId);
   if (next === staged) return undefined;
   await renameWithRetry(qwenVoicePtPath(staged), qwenVoicePtPath(next));
-  await renameWithRetry(qwenVoiceSidecarPath(staged), qwenVoiceSidecarPath(next)).catch(() => {});
-  await renameWithRetry(qwenVoiceWavPath(`${staged}__master`), qwenVoiceWavPath(`${next}__master`)).catch(() => {});
+  await renameOptionalWithRetry(qwenVoiceSidecarPath(staged), qwenVoiceSidecarPath(next)).catch(() => {});
+  await renameOptionalWithRetry(qwenVoiceWavPath(`${staged}__master`), qwenVoiceWavPath(`${next}__master`)).catch(() => {});
   await notePreviewCarried(next, staged);
   return next;
 }
