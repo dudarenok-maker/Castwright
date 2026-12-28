@@ -266,6 +266,19 @@ describe('applyTag — addressee/bystander gate (opt-in languages)', () => {
     expect(sp?.speaker).toEqual({ characterId: 'sanguine', source: 'tag-name' });
   });
 
+  it('a pronoun between a name and the verb keeps the name from anchoring (#6679)', () => {
+    const idx = buildNameIndex(
+      [
+        { id: 'rabbit', name: 'Rabbit' },
+        { id: 'alice', name: 'Alice' },
+      ],
+      en,
+    );
+    const sp = speech('When the Rabbit came near her, she said, "If you please."', idx);
+    expect(sp?.speaker).toBeUndefined();
+    expect((sp as any)?.pendingPronoun).toBe('female');
+  });
+
   it('opt-in gate: a convention lacking addresseePrepositions stays on the legacy findRosterName route (byte-identical for unsupported languages)', () => {
     const stub = { ...en, addresseePrepositions: undefined, tagClauseConjunctions: undefined };
     const idx = buildNameIndex(

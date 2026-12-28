@@ -233,6 +233,15 @@ full commit history):
    `noAnchor` tag does not end the reach of an earlier tag. Both the structure engine and the
    stage-2 unit builder read these spans.
 
+7. **A subject pronoun between a name and the speech verb is the speaker, in English only
+   (#6679).** In `When the Rabbit came near her, she said` the name is not taken: `findSubjectName`
+   returns null and the pronoun is settled from the window. Opt-in (`pronounBeforeVerbIsSubject`,
+   set in `lang/en.ts` alone). Measured on the labelled English passages: confident right names
+   900 → 897, confident wrong names 117 → 102. In German 12 of 22 changed lines were wrong (9 right,
+   1 unclear), mostly because the pronoun refers to the dropped name. French was 18 right of 21
+   changed, but a pronoun after a preposition (`vers elle`) also matched. German, Spanish, French
+   and Russian therefore still take the name.
+
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
 | Key | Env var | Type | Default | Help |

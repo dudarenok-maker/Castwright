@@ -77,6 +77,7 @@
 - **Quoted passages in Markdown books no longer keep their `>` marks.** The mark showed on screen and went to the voice with the words. This covers pasted text too. Import a book again to get this. (#6537)
 - **Links on the release notes page are now links you can tap.** They showed as brackets and a long address, which could make the page wider than a phone screen. The What's new banner shows just the link's words. (#6660)
 - **Keeping a voice preview no longer pauses for several seconds when its optional files are missing.** (#6656)
+- **More spoken lines get the right speaker when the text says “he said” or “she said” and names somebody else just before.** Analyse a book again to get this. (#6679)
 
 # Castwright 1.18.0
 

@@ -138,9 +138,10 @@ function rosterIdOf(tok: string, index: NameIndex): string | null {
 }
 
 /** A subject pronoun (per the language's `pronouns` regexes) — used to detect
-    that an after-verb name is NOT the inverted subject (`сказал он Валери`,
-    `sagte er zu X`, `dit-il à X`). The regexes want boundary context, so test
-    the token wrapped in spaces. */
+    that a name is NOT the subject: an after-verb name behind a pronoun
+    (`сказал он Валери`, `sagte er zu X`, `dit-il à X`), or, where the language
+    opts in, a before-verb name with a pronoun between it and the verb. The regexes want boundary context,
+    so test the token wrapped in spaces. */
 function isPronounToken(tok: string, index: NameIndex): boolean {
   const p = index.conventions.pronouns;
   const w = ` ${tok} `;
@@ -149,8 +150,11 @@ function isPronounToken(tok: string, index: NameIndex): boolean {
 
 /** The subject-positioned roster name of a tag clause, or null when the only
     roster match is an addressee (after an addressee preposition or the subject
-    pronoun) or a bystander (after a clause conjunction). Language-general:
-    keyed on per-language markers + the shared pronouns. Non-CJK opt-in path. */
+    pronoun), a bystander (after a clause conjunction), or, with
+    `pronounBeforeVerbIsSubject` (English only), a name before the verb with a
+    subject pronoun between the two (the pronoun is the subject).
+    Language-general: keyed on per-language markers + the shared pronouns.
+    Non-CJK opt-in path. */
 export function findSubjectName(text: string, index: NameIndex): { id: string; tokenStart: number } | null {
   const toks = tokenizeWithOffsets(text);
   const nameHits = toks
@@ -165,6 +169,13 @@ export function findSubjectName(text: string, index: NameIndex): { id: string; t
   const before = nameHits.filter((n) => n.start < verbStart);
   if (before.length) {
     const nearest = before[before.length - 1]; // token order → last before the verb
+    // #6679 — a subject pronoun between that name and the verb is the subject.
+    if (
+      index.conventions.pronounBeforeVerbIsSubject &&
+      toks.some((t) => t.start > nearest.start && t.start < verbStart && isPronounToken(t.tok, index))
+    ) {
+      return null;
+    }
     return { id: nearest.id, tokenStart: nearest.start };
   }
 

@@ -29,6 +29,7 @@ export const en: LanguageConventions = {
   },
   addresseePrepositions: ['to', 'at', 'toward', 'towards', 'for'],
   tagClauseConjunctions: ['and', 'but'],
+  pronounBeforeVerbIsSubject: true,
   abbreviations: [
     'Mr', 'Mrs', 'Ms', 'Dr', 'St', 'Prof', 'Sr', 'Jr', 'Capt', 'Lt', 'Col', 'Gen', 'Rev',
   ],

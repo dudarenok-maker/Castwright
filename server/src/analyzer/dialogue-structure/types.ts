@@ -59,6 +59,12 @@ export interface LanguageConventions {
   /** Coordinating conjunctions introducing a bystander clause after the verb
       (`a voice said and Valkyrie turned`). */
   tagClauseConjunctions?: string[];
+  /** #6679: a subject pronoun between a name and the speech verb is the speaker
+      (`When the Rabbit came near her, she said`), so findSubjectName does not
+      take the name. Opt-in per language, not tied to `pronouns`: German loses
+      more right names than wrong ones (the pronoun mostly refers to that very
+      name), so only English sets it. */
+  pronounBeforeVerbIsSubject?: boolean;
   /** #6491, Chinese: words whose following name is the person ADDRESSED (`A对B道：`).
       PRESENCE switches on the colon-tag rule of `anchorSpansFromTags`, for a language
       that names the speaker before the speech.

@@ -118,6 +118,16 @@ describe('findSubjectName', () => {
   it('does NOT treat `from` as an addressee marker', () => {
     expect(subj('came a shout from Skulduggery')).toBe('skulduggery');
   });
+  it('a pronoun between the name and the verb is the subject (#6679)', () => {
+    expect(subj('when Boris came near her, she said')).toBe(null);
+    expect(subj('Boris waved. He said')).toBe(null);
+  });
+  it('a name before the verb with no pronoun between stays the subject', () => {
+    expect(subj('Anton looked at Boris and said')).toBe('boris');
+  });
+  it('a pronoun ahead of the name does not count (#6679)', () => {
+    expect(subj('he was tired, Anton said')).toBe('anton');
+  });
   it('substring is not a verb match', () => {
     // "essay" must not register as the verb "say"; no verb, single name → that name
     expect(subj('Anton essay')).toBe('anton');
@@ -185,11 +195,17 @@ describe('findSubjectName — other languages', () => {
     // synthetic phrasing to isolate the preposition clause: `к` before the name → reject
     expect(ruSubj('сказал что-то к Антону')).toBe(null);
   });
+  it('ru still takes a name before the verb across a pronoun (#6679, English only)', () => {
+    expect(ruSubj('когда Антон подошёл, она сказала')).toBe('anton');
+  });
 
   const deIdx = buildNameIndex([{ id: 'oduvan', name: 'Oduvan' }, { id: 'maerin', name: 'Maerin' }], de);
   it('de inverted subject with title accepts; `zu` addressee rejected', () => {
     expect(findSubjectName('sagte Meister Oduvan', deIdx)?.id).toBe('oduvan');
     expect(findSubjectName('sagte er zu Maerin', deIdx)).toBeNull();
+  });
+  it('de still takes a name before the verb across a pronoun (#6679, English only)', () => {
+    expect(findSubjectName('als Maerin bei Oduvan war, sie sagte', deIdx)?.id).toBe('oduvan');
   });
 
   const esIdx = buildNameIndex([{ id: 'boris', name: 'Boris' }, { id: 'ana', name: 'Ana' }], es);
@@ -197,10 +213,16 @@ describe('findSubjectName — other languages', () => {
     expect(findSubjectName('dijo a Ana', esIdx)).toBeNull();
     expect(findSubjectName('dijo Boris a Ana', esIdx)?.id).toBe('boris'); // Boris nearer, Ana is addressee
   });
+  it('es still takes a name before the verb across a pronoun (#6679, English only)', () => {
+    expect(findSubjectName('cuando Boris llegó, ella dijo', esIdx)?.id).toBe('boris');
+  });
 
   const frIdx = buildNameIndex([{ id: 'marie', name: 'Marie' }, { id: 'paul', name: 'Paul' }], fr);
   it('fr `à` addressee rejected; inverted subject accepted', () => {
     expect(findSubjectName('dit à Marie', frIdx)).toBeNull();          // à → addressee
     expect(findSubjectName('dit Paul', frIdx)?.id).toBe('paul');       // inverted subject
+  });
+  it('fr still takes a name before the verb across a pronoun (#6679, English only)', () => {
+    expect(findSubjectName('quand Paul arriva, elle dit', frIdx)?.id).toBe('paul');
   });
 });
