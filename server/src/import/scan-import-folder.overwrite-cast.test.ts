@@ -24,12 +24,15 @@ const workspace = await vi.hoisted(async () => {
 });
 
 /* While set, every rename onto `rename` (after `skip` of them) and every rm of
-   `rm` fails with EBUSY. The next rename onto `renameOnce` fails with EPERM. */
+   `rm` fails with EBUSY. The next rename onto `renameOnce` fails with EPERM.
+   The next rm of `rmOnce` meets a brief lock: Node's own `maxRetries` rides it
+   out, a call without it gets EBUSY. */
 const fail = vi.hoisted(() => ({
   rename: null as string | null,
   renameOnce: null as string | null,
   skip: 0,
   rm: null as string | null,
+  rmOnce: null as string | null,
 }));
 vi.mock('node:fs/promises', async () => {
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
@@ -49,6 +52,10 @@ vi.mock('node:fs/promises', async () => {
     }) as typeof actual.rename,
     rm: (async (p: Parameters<typeof actual.rm>[0], o?: Parameters<typeof actual.rm>[1]) => {
       if (fail.rm !== null && String(p) === fail.rm) throw busy('rm');
+      if (String(p) === fail.rmOnce) {
+        fail.rmOnce = null;
+        if (!o?.maxRetries) throw busy('rm');
+      }
       return actual.rm(p, o);
     }) as typeof actual.rm,
   };
@@ -69,6 +76,7 @@ beforeEach(() => {
   fail.renameOnce = null;
   fail.skip = 0;
   fail.rm = null;
+  fail.rmOnce = null;
 });
 
 afterAll(() => {
@@ -253,6 +261,19 @@ describeForms('portable overwrite: cast and text corrections (#6396)', () => {
     expect(fail.renameOnce).toBeNull();
     expect(textOf(book.dir, EDITS)).toBe(BUNDLE_EDITS);
     expect(filesOf(book.dir)).toEqual(replacedBy(FULL));
+  });
+
+  it.each([
+    'manuscript-hints.json',
+    EDITS,
+    REVIEW,
+    'cast-merge-suggestions.json',
+  ])('rides out a brief lock while it removes %s', async (name) => {
+    const book = await target(`Locked Delete ${name}`);
+    fail.rmOnce = local(book.dir, name);
+    await overwrite(book.state, BUNDLE_CAST);
+    expect(fail.rmOnce).toBeNull();
+    expect(existsSync(local(book.dir, name))).toBe(false);
   });
 
   it.each([

@@ -159,6 +159,10 @@ export interface ImportPortableBundleOptions {
 
 const MAX_ENTRY_BYTES = 100 * 1024 * 1024;
 
+/* For the overwrite's removals: a file held for a moment (antivirus, a reader)
+   is tried again, as `renameWithRetry` does for its renames. */
+const RM_LOCKED = { force: true, maxRetries: 5, retryDelay: 100 };
+
 export interface ImportPortableBundleResult {
   bookId: string;
   targetPath: string;
@@ -839,14 +843,14 @@ async function importOpenBundle(
               await renameWithRetry(join(stage, rel), dest);
               if (i === 0) stateLanded = true;
               if (i === 0 && !bundleHasHints) {
-                await rm(manuscriptHintsJsonPath(targetDir), { force: true });
+                await rm(manuscriptHintsJsonPath(targetDir), RM_LOCKED);
               }
               if (i === 0 && restores) {
                 /* Both name characters of the cast being replaced. */
                 if (editsRel === undefined) {
-                  await rm(manuscriptEditsJsonPath(targetDir), { force: true });
+                  await rm(manuscriptEditsJsonPath(targetDir), RM_LOCKED);
                 }
-                await rm(scriptReviewLedgerJsonPath(targetDir), { force: true });
+                await rm(scriptReviewLedgerJsonPath(targetDir), RM_LOCKED);
               }
             }
           });
@@ -858,7 +862,7 @@ async function importOpenBundle(
                   const rel = stagedSidecar(name);
                   const dest = join(dotAudiobook(targetDir), name);
                   if (rel === undefined) {
-                    await rm(dest, { force: true });
+                    await rm(dest, RM_LOCKED);
                     continue;
                   }
                   await renameWithRetry(join(stage, rel), dest);
