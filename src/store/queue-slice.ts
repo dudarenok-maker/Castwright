@@ -102,7 +102,8 @@ export const queueSlice = createSlice({
       s.recycling = a.payload.recycling ?? false;
       s.loaded = true;
     },
-    /** The server has already paused (`queue_paused` tick); the next snapshot confirms it. */
+    /** The server paused for a storm (`queue_paused`, or the storm's `chapter_failed`); the next
+        snapshot confirms it, or undoes the mark if the server's pause write failed. */
     markPaused: {
       reducer: (s, a: PayloadAction<number>) => {
         s.paused = true;

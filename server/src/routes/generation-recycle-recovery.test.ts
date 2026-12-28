@@ -71,6 +71,18 @@ vi.mock('../tts/sidecar-supervisor.js', async (importOriginal) => {
     forceSidecarRecycle: (...args: unknown[]) => forceSidecarRecycleMock(...args),
   };
 });
+/* #6420 — makes the storm's pause write (the only paused:true write here) reject. */
+let failPauseWrite = false;
+vi.mock('../workspace/queue-migrate.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/queue-migrate.js')>();
+  return {
+    ...actual,
+    writeQueueFile: (...args: Parameters<typeof actual.writeQueueFile>) =>
+      failPauseWrite && args[1].paused
+        ? Promise.reject(new Error('queue write failed'))
+        : actual.writeQueueFile(...args),
+  };
+});
 
 const AUTHOR = 'Test Author';
 const SERIES = 'Standalones';
@@ -175,6 +187,7 @@ const ENTRY_ID = 'recycle-entry-1';
 
 beforeEach(async () => {
   forceSidecarRecycleMock.mockClear();
+  failPauseWrite = false;
   ensureReadyCalls = 0;
   ensureReadyImpl = async () => {};
   await writeQueueFile(queuePath, {
@@ -316,6 +329,27 @@ describe('srv-17c in-worker recovery after a mid-synth sidecar death', () => {
     expect(paused.errorCode).toBe('recycle-storm');
     expect(types.indexOf('queue_paused')).toBeLessThan(types.indexOf('chapter_failed'));
     expect(paused).not.toHaveProperty('chapterId');
+  }, 10_000);
+
+  it('still fails the chapter and recycles when the pause write fails, sending no queue_paused', async () => {
+    const { RecycleStormError } = await import('../tts/synthesise-chapter.js');
+    synthesiseImpl = async () => {
+      throw new RecycleStormError(2, new Error('sidecar down'));
+    };
+    failPauseWrite = true;
+
+    const body = await runChapter();
+
+    const ticks = body
+      .split('\n')
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => JSON.parse(line.slice(line.indexOf('{'))) as Record<string, unknown>);
+    expect(ticks.map((t) => t.type)).not.toContain('queue_paused');
+    expect(ticks.filter((t) => t.type === 'chapter_failed')).toEqual([
+      expect.objectContaining({ chapterId: 1, errorCode: 'recycle-storm' }),
+    ]);
+    expect(forceSidecarRecycleMock).toHaveBeenCalledTimes(1);
+    expect((await readQueueFile(queuePath)).paused).toBe(false);
   }, 10_000);
 
   it('sends no queue_paused for a storm on a run without a queueEntryId', async () => {

@@ -527,8 +527,9 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
           }),
         );
       }
-      /* #6420 -- the server has paused the queue for a storm; mark it now, so a sibling chapter
-         closing before the next snapshot claims nothing. */
+      /* #6420 -- the server pauses the queue for a storm; mark it now, so a sibling chapter
+         closing before the next snapshot claims nothing. If its pause write failed it has not
+         paused, and the next snapshot undoes the mark. */
       if (ev.errorCode === 'recycle-storm' && handle.queueEntryId) {
         dispatch(queueActions.markPaused());
       }
