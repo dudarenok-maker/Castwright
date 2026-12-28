@@ -14,6 +14,7 @@
 import { useEffect } from 'react';
 import { useAppDispatch, useAppSelector } from '../store';
 import { IconClose, IconWarning, IconCheck } from '../lib/icons';
+import { helpHrefForFailureCode } from '../lib/router';
 import { notificationsActions, selectToasts, type Toast } from '../store/notifications-slice';
 import { VoiceNudgeToast } from './voice-nudge-toast';
 import { ReasoningOverflowToast } from './reasoning-overflow-toast';
@@ -66,6 +67,7 @@ function ToastItem({ toast }: { toast: Toast }) {
         : 'bg-white text-ink border-ink/10';
 
   const Icon = toast.kind === 'info' ? IconCheck : IconWarning;
+  const helpHref = helpHrefForFailureCode(toast.remediation?.errorCode);
 
   // fs-58 Task 9 — model_load_failed carries a serializable RetryReview
   // scope (bookId/wholeBook/chapterId/model); retryReviewScript re-reads
@@ -98,7 +100,22 @@ function ToastItem({ toast }: { toast: Toast }) {
       className={`flex items-start gap-3 rounded-2xl border px-4 py-3 shadow-card min-w-[280px] max-w-[360px] fade-in ${kindClass}`}
     >
       <Icon className="w-4 h-4 mt-0.5 shrink-0" />
-      <p className="flex-1 text-sm leading-snug">{toast.message}</p>
+      <div className="flex-1">
+        <p className="text-sm leading-snug">{toast.message}</p>
+        {toast.remediation && (
+          <p className="text-sm leading-snug mt-1.5">
+            <span className="font-semibold">What to do:</span> {toast.remediation.text}
+            {helpHref && (
+              <>
+                {' '}
+                <a href={helpHref} className="underline font-semibold">
+                  More help
+                </a>
+              </>
+            )}
+          </p>
+        )}
+      </div>
       {toast.retryReview && (
         <button
           type="button"
