@@ -2,6 +2,7 @@ import type { LanguageConventions, ParagraphEvidence, SpanEvidence } from './typ
 import type { NameIndex } from './name-matcher.js';
 import { findIntroducerName, findRosterName, findSubjectName } from './name-matcher.js';
 import { splitEvidencedInteriorTurns } from './paragraph-recovery.js';
+import { hasStem } from './verb-stems.js';
 import {
   holdsUnreadStraightSingle,
   mayHoldUnreadStraightSingle,
@@ -118,21 +119,6 @@ function inlineTagCuts(text: string, lang: string): Cut[] {
     cuts.push({ at: from + end.index + end[0].length, to: 'speech', inline: true });
   }
   return cuts;
-}
-
-/* #6681 — where a verb stem counts only at the start of a word: `ask` is not in
-   "basket". ru builds speech verbs with a prefix (`проговорил`) and ja has no word
-   spaces, so both keep the substring test; zh drops `nonSpeechWords` first. */
-const WORD_START_STEM_LANGUAGES = new Set(['en', 'de', 'es', 'fr']);
-
-function hasStem(text: string, stems: string[], conv: LanguageConventions): boolean {
-  let lower = text.toLowerCase();
-  /* A space, not nothing: joining the neighbours could make a new word. */
-  for (const word of conv.nonSpeechWords ?? []) lower = lower.replaceAll(word, ' ');
-  const wordStart = WORD_START_STEM_LANGUAGES.has(conv.language);
-  return stems.some((s) =>
-    wordStart ? new RegExp(`(?<!\\p{L})${s}`, 'u').test(lower) : lower.includes(s),
-  );
 }
 
 /** Exported for Task 5: the pronoun classification of a tag clause that had
@@ -371,7 +357,7 @@ function parseDialogueSpans(text: string, base: number, openLen: number, index: 
 
   const verbs = [...conv.speechVerbStems, ...conv.beatVerbStems];
   const hasListedVerb = (tag: SpanEvidence): boolean =>
-    hasStem(text.slice(tag.start - base, tag.end - base), verbs, conv);
+    hasStem(text.slice(tag.start - base, tag.end - base), verbs, index);
   let state: 'speech' | 'tag' = 'speech';
   let segStart = openLen;
   let inline = false;
@@ -425,7 +411,7 @@ function parseDialogueSpans(text: string, base: number, openLen: number, index: 
   if (
     tagSpans.some((t) => {
       const tag = text.slice(t.start - base, t.end - base);
-      return !hasStem(tag, verbs, conv) && !opensWithVerb(tag);
+      return !hasStem(tag, verbs, index) && !opensWithVerb(tag);
     })
   ) {
     return [{ kind: 'speech', start: base + openLen, end: base + text.length }];
@@ -732,7 +718,8 @@ function isGuardSentenceEnd(line: string, i: number): boolean {
     (defect A: the guard is inert where no primary run precedes the candidate),
     which is accepted, priced at <=21 of 1,164, and pinned in `parser.test.ts`.
  */
-function cutsATagClause(line: string, cand: QuoteRun, primaryRuns: QuoteRun[], conv: LanguageConventions): boolean {
+function cutsATagClause(line: string, cand: QuoteRun, primaryRuns: QuoteRun[], index: NameIndex): boolean {
+  const conv = index.conventions;
   /* #2346 defect B (#2427). A colon immediately before the candidate means the
      verb INTRODUCES what follows — `sagte er …: «…»`, the Latin analogue of
      CJK's `：`. Every test below assumes the opposite (that the verb ATTRIBUTES
@@ -766,7 +753,7 @@ function cutsATagClause(line: string, cand: QuoteRun, primaryRuns: QuoteRun[], c
     if (isGuardSentenceEnd(line, i)) { from = i + 1; break; }
   }
   const verbs = [...conv.speechVerbStems, ...conv.beatVerbStems];
-  return hasStem(line.slice(from, cand.start), verbs, conv);
+  return hasStem(line.slice(from, cand.start), verbs, index);
 }
 
 /** Two-tier scan (#2288 M2, rule B). Primary-pair runs are found first and
@@ -795,7 +782,7 @@ function findQuoteRuns(
   line: string,
   pairs: Array<[string, string]>,
   secondary: Array<[string, string]>,
-  conv: LanguageConventions,
+  index: NameIndex,
 ): QuoteRun[] {
   const primaryRuns = scanQuoteRuns(line, pairs);
   if (!secondary.length) return primaryRuns;
@@ -814,7 +801,7 @@ function findQuoteRuns(
       }
     }
     if (straddles) continue;
-    if (cutsATagClause(line, c, primaryRuns, conv)) continue;
+    if (cutsATagClause(line, c, primaryRuns, index)) continue;
     out.push(c);
   }
   return out.sort((a, b) => a.start - b.start);
@@ -1183,7 +1170,7 @@ function parseQuoteParagraph(
   straightSingle: boolean,
 ): ParagraphEvidence {
   const conv = index.conventions;
-  let runs = findQuoteRuns(line, conv.quotePairs, conv.secondaryQuotePairs, conv);
+  let runs = findQuoteRuns(line, conv.quotePairs, conv.secondaryQuotePairs, index);
   if (straightSingle) {
     /* #6321 — leftmost wins: a quotation in one kind of mark keeps what it nests. */
     let cursor = 0;
@@ -1221,8 +1208,8 @@ function parseQuoteParagraph(
     for (const s of spans) {
       if (s.kind !== 'narration') continue;
       const gap = line.slice(s.start - base, s.end - base);
-      const hasSpeechVerb = hasStem(gap, conv.speechVerbStems, conv);
-      const hasBeatVerb = hasStem(gap, conv.beatVerbStems, conv);
+      const hasSpeechVerb = hasStem(gap, conv.speechVerbStems, index);
+      const hasBeatVerb = hasStem(gap, conv.beatVerbStems, index);
       if (!hasSpeechVerb && !hasBeatVerb) continue;
       s.kind = 'tag';
       // A beat-only reclassification is weak evidence: an English "Anton

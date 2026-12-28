@@ -23,6 +23,13 @@ describe('paragraph-recovery — splitEvidencedInteriorTurns (on by default, con
     expect(out).toBe(body); // unchanged: no fabrication
   });
 
+  it('looks for a verb at the start of a word, as the parser does (#6681)', () => {
+    const esIdx = buildNameIndex([{ id: 'ana', name: 'Ana' }], conventionsFor('es')!);
+    const body = 'Era tarde. — La puerta crujió, — encontró Ana la llave.';
+    expect(splitEvidencedInteriorTurns(body, esIdx)).toBe(body);
+    expect(speechOf(parseChapterStructure(body, esIdx))).toHaveLength(0);
+  });
+
   it('does NOT split an apposition dash (no sentence end before it)', () => {
     const body = 'Сумрак — это не место, а состояние.';
     const out = splitEvidencedInteriorTurns(body, idx);

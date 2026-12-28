@@ -2362,6 +2362,29 @@ describe('parser — a speech verb counts only at the start of a word (#6681)', 
     expect(speakersIn('fr', '«Le voleur!» s’écrièrent les amis de Paul.', 'Paul')).toEqual(['x']);
   });
 
+  it.each([
+    ['林小小说：“进来。”', '林小小'],
+    ['“进来。”林小小说。', '林小小'],
+    ['顾行知道：“进来。”', '顾行知'],
+  ])('does not cut a word across the end of a cast name (zh): %s', (body, name) => {
+    const idx = buildNameIndex([{ id: 'x', name }], conventionsFor('zh')!);
+    const speakers = spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId);
+    expect(speakers).toEqual(['x']);
+  });
+
+  it.each([
+    ['林小小知道。', '林小小'],
+    ['顾行知看着小说。', '顾行知'],
+  ])('still cuts the word where it stands behind the name (zh): %s', (gap, name) => {
+    const idx = buildNameIndex([{ id: 'x', name }], conventionsFor('zh')!);
+    const speakers = spansOf(parseChapterStructure(`“进来。”${gap}“很冷。”`, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker);
+    expect(speakers).toEqual([undefined, undefined]);
+  });
+
   it('leaves the Russian substring test alone, where verbs take a prefix', () => {
     expect(speakersIn('ru', '«Войди», — проговорил Антон. «Холодно».', 'Антон')).toEqual(['x', 'x']);
   });
