@@ -38,7 +38,8 @@ import type { OwnStamp } from './separated-voices.js';
 import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
-import { dropStaleVariants } from './variant-base-rev.js';
+import { dropStaleVariants, qwenVariantBaseKey } from './variant-base-rev.js';
+import { hasClonedProvenance } from '../tts/clone-engines.js';
 import { hasSlot } from './borrowed-voice-link.js';
 import { ScanBlindError, assertBookDirStillThere, beginMoveGuard } from './scan-blind.js';
 
@@ -46,6 +47,7 @@ interface CastRow {
   id: string;
   voiceId?: string | null;
   ownVoiceId?: string | null;
+  sharedVoiceId?: string | null;
   voiceUuid?: string | null;
   overrideTtsVoices?: { qwen?: { name?: string; libraryUuid?: string; variants?: object } } | null;
   matchedFrom?: unknown;
@@ -455,8 +457,12 @@ export async function voiceFileRenderedOutside(
 export interface VoiceGroup {
   /** The key the row with the own-voice mark renders. */
   key: string;
-  /** That row first, then its followers, nearest first. */
+  /** That row first, then its followers, nearest first. A left-behind group has no such first
+      row: every member is a follower, nearest to the departed row first. */
   members: LinkFollower[];
+  /** #6597 -- set for a left-behind group: the row its members were left by, which names the
+      group's copy. */
+  departed?: string;
   /** A key some follower was already moved to, when a move stopped half way. */
   movedTo?: string;
 }
@@ -477,6 +483,78 @@ export const hasOwnMark = (row: CastRow): boolean =>
 
 /* What a group's copy is recorded for: its marked row. */
 export const groupRootId = (bookId: string, characterId: string): string => `${bookId}|${characterId}`;
+
+interface At {
+  book: OtherBook;
+  row: CastRow;
+}
+
+/* The row `at.row` is linked to, through that book's id history. */
+async function linkedRow(books: OtherBook[], { row }: At): Promise<At | undefined> {
+  const mf = row.matchedFrom as MatchedFrom;
+  const book = mf?.bookId ? books.find((b) => b.bookId === mf.bookId) : undefined;
+  if (!book) return undefined;
+  const id = mf!.characterId ?? row.id;
+  const found =
+    book.rows.find((c) => c.id === id) ??
+    buildCastResolver<CastRow>(book.rows, await loadCastIdHistory(book.dir)).resolve(id)?.character;
+  return found && { book, row: found };
+}
+
+/* Does the row have a Qwen slot that renders the file at `key`? Never `voiceUuid` alone: a
+   cleared character can keep her old one. */
+const slotOn = (row: CastRow, key: string): boolean =>
+  hasSlot(row as never) && qwenVariantBaseKey(row) === key;
+
+/* #6283 -- a row that shares `key` on purpose changes with the character she shares it with,
+   for as long as that character is on it. A mark that names her own id is no such share. */
+const sharesOnPurpose = (books: OtherBook[], row: CastRow, key: string): boolean =>
+  !!row.sharedVoiceId &&
+  row.sharedVoiceId === row.voiceId &&
+  row.sharedVoiceId !== row.id &&
+  books.some((b) => b.rows.some((c) => c.id === row.sharedVoiceId && slotOn(c, key)));
+
+/* #6597 -- was `start` left behind on `key`: is the character she is linked to, at the end of the
+   walk up `matchedFrom`, on another file now? Answers that row and how far away it is.
+   `copyGroup`: the group a half-finished move made the file at a key for, when it was copied from
+   `key`; such a copy counts as `key` for that group's own rows.
+   A walk that ends at nothing (book, cast or row gone or unreadable, a loop, or a last row with no
+   slot and no link) answers "not left behind": a source that is gone is plan 317 step 4. A row
+   with no `voiceUuid` is step 6. */
+async function leftBehindBy(
+  books: OtherBook[],
+  start: At,
+  key: string,
+  copyGroup: (fileKey: string) => string | undefined = () => undefined,
+): Promise<{ departed: string; depth: number } | undefined> {
+  const { row } = start;
+  if (!row.voiceUuid || row.overrideTtsVoices?.qwen?.libraryUuid) return undefined;
+  if (hasClonedProvenance(row, 'qwen')) return undefined;
+  const copiedFor: string[] = [];
+  const onFile = (r: CastRow): boolean => {
+    if (slotOn(r, key)) return true;
+    const group = hasSlot(r as never) ? copyGroup(qwenVariantBaseKey(r)) : undefined;
+    if (group) copiedFor.push(group);
+    return !!group;
+  };
+  if (!onFile(row)) return undefined;
+  const seen = new Set<string>();
+  let at = start;
+  for (let depth = 0; ; depth++) {
+    /* A row with the own-voice mark heads a group of her own, with whoever follows her. */
+    if (hasOwnMark(at.row) || (hasSlot(at.row as never) && sharesOnPurpose(books, at.row, key))) return undefined;
+    seen.add(rowKey(at.book.dir, at.row.id));
+    const next = await linkedRow(books, at);
+    if (!next || seen.has(rowKey(next.book.dir, next.row.id))) return undefined;
+    if (hasSlot(next.row as never) && !onFile(next.row)) {
+      const mf = at.row.matchedFrom as MatchedFrom;
+      if (!mf?.characterId) return undefined;
+      const departed = groupRootId(next.book.bookId!, next.row.id);
+      return copiedFor.every((g) => g === departed) ? { departed, depth } : undefined;
+    }
+    at = next;
+  }
+}
 
 /* The groups a write to the writer's key has to reckon with. `others` is scanVoiceHolders'
    read of the library; `copyRecord` answers the record a move leaves on its copy, which is
@@ -509,10 +587,31 @@ export async function planVoiceGroups(
     return record?.groupRoot === groupRootId(root.book.bookId!, root.row.id) && record.from.includes(key);
   };
 
-  interface At {
-    book: OtherBook;
-    row: CastRow;
-  }
+  const copyGroupOf =
+    (key: string) =>
+    (fileKey: string): string | undefined => {
+      const record = records.get(fileKey);
+      return record?.from.includes(key) ? record.groupRoot : undefined;
+    };
+  /* #6597 -- every row `departed` left behind on `key`, with the rows that follow them there. */
+  const leftGroup = async (departed: string, key: string): Promise<VoiceGroup> => {
+    const found: Array<At & { depth: number }> = [];
+    for (const book of books) {
+      for (const row of book.rows) {
+        if (!row.matchedFrom) continue;
+        const left = await leftBehindBy(books, { book, row }, key, copyGroupOf(key));
+        if (left?.departed === departed) found.push({ book, row, depth: left.depth });
+      }
+    }
+    found.sort((a, b) => a.depth - b.depth);
+    const moved = found.find((f) => keyOf(f.row) !== key);
+    return {
+      key,
+      departed,
+      members: found.map((f) => ({ dir: f.book.dir, bookId: f.book.bookId!, characterId: f.row.id })),
+      movedTo: moved && keyOf(moved.row),
+    };
+  };
   /* The marked row the link chain above `start` leads to, the topmost one. */
   const rootOf = async (start: At): Promise<At | undefined> => {
     const startKey = keyOf(start.row);
@@ -558,24 +657,45 @@ export async function planVoiceGroups(
   const has = (g: VoiceGroup, dir: string, id: string): boolean =>
     g.members.some((m) => rowKey(m.dir, m.characterId) === rowKey(dir, id));
 
-  const root = leaving ? undefined : await rootOf({ book: self, row: writer });
-  if (root) {
-    const group = await groupOf(root);
-    if (group.members.length < 2 || !has(group, selfDir, writerId)) return { holders: [] };
+  const withOutside = (group: VoiceGroup): VoiceGroups => {
     const heldOutside = books.some((b) =>
       b.rows.some((c) => rendersStorageKey(c) && keyOf(c) === group.key && !has(group, b.dir, c.id)),
     );
     return { own: { ...group, heldOutside }, holders: [] };
+  };
+  const root = leaving ? undefined : await rootOf({ book: self, row: writer });
+  if (root) {
+    const group = await groupOf(root);
+    if (group.members.length < 2 || !has(group, selfDir, writerId)) return { holders: [] };
+    return withOutside(group);
+  }
+  if (!leaving) {
+    /* The keys her file was copied from first: a move that stopped half way left her on a copy. */
+    for (const key of [...(records.get(keyOf(writer))?.from ?? []), keyOf(writer)]) {
+      const left = await leftBehindBy(books, { book: self, row: writer }, key, copyGroupOf(key));
+      if (!left) continue;
+      const group = await leftGroup(left.departed, key);
+      /* A writer alone in her group is plan 317 step 5: only the other groups are asked for. */
+      if (group.members.length > 1) return withOutside(group);
+      break;
+    }
   }
   const holders: VoiceGroup[] = [];
   for (const book of books) {
     for (const row of book.rows) {
-      if (!hasOwnMark(row) || keyOf(row) !== keyOf(writer)) continue;
+      if (keyOf(row) !== keyOf(writer)) continue;
       if (book === self && row.id === writerId) continue;
       if (holders.some((g) => has(g, book.dir, row.id))) continue;
-      const group = await groupOf((await rootOf({ book, row }))!);
+      let group: VoiceGroup;
+      if (hasOwnMark(row)) group = await groupOf((await rootOf({ book, row }))!);
+      else {
+        const key = keyOf(writer);
+        const left = await leftBehindBy(books, { book, row }, key, copyGroupOf(key));
+        if (!left) continue;
+        group = await leftGroup(left.departed, key);
+      }
       /* A leaving writer takes its own followers with it, or leaves the row it follows. */
-      if (leaving && has(group, selfDir, writerId)) continue;
+      if ((leaving || group.departed) && has(group, selfDir, writerId)) continue;
       holders.push(group);
     }
   }
@@ -586,13 +706,25 @@ export async function planVoiceGroups(
 const bookLabel = (dir: string, title: string | undefined): string =>
   title || relative(BOOKS_ROOT, dir).replace(/\\/g, '/');
 
-/* #6429 -- a book with no bookId has a row with a voice of its own that `holds` the voice: it
-   cannot be locked, so it cannot be moved. Its label, or null. */
+/* #6429 -- a book with no bookId has a row that `holds` the voice and has to be kept apart (a voice
+   of its own, or #6597 left behind): it cannot be locked, so it cannot be moved. Its label, or null. */
 export async function unmovableHolderBook(bookDir: string, holds: VoiceHolds): Promise<string | null> {
-  const { books, waiting } = await loadOtherBooks(resolve(bookDir));
-  const book = [...books, ...waiting].find((b) => !b.bookId && b.rows.some((r) => hasOwnMark(r) && holds(r)));
-  if (!book) return null;
-  return bookLabel(book.dir, (await readBookState(book.dir))?.title);
+  const selfDir = resolve(bookDir);
+  const { books, waiting } = await loadOtherBooks(selfDir);
+  const others = [...books, ...waiting];
+  const unnamed = others.filter((b) => !b.bookId);
+  if (!unnamed.length) return null;
+  const selfRows = (await readJson<CastFile>(castJsonPath(selfDir)))?.characters ?? [];
+  const all = [{ dir: selfDir, bookId: await readBookId(selfDir), rows: selfRows }, ...others];
+  for (const book of unnamed) {
+    for (const row of book.rows) {
+      if (!holds(row)) continue;
+      if (hasOwnMark(row) || (await leftBehindBy(all, { book, row }, qwenStorageKey(row, row.id)))) {
+        return bookLabel(book.dir, (await readBookState(book.dir))?.title);
+      }
+    }
+  }
+  return null;
 }
 
 /* #6429 -- a book of this book's series that cannot be read may hold a voice this book is

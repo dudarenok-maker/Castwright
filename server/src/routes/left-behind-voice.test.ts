@@ -1,7 +1,7 @@
 /* Plan 317 -- nobody loses a voice when another character on the same file is designed.
    "Sounds as before" is read from the bytes of the file the row would render. */
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
@@ -57,6 +57,7 @@ let audioDir: string;
 let app: Express;
 let makeBookId: (a: string, s: string, t: string) => string;
 let qwenVoicePtPath: (name: string) => string;
+let mintVoiceCopy: typeof import('./qwen-voice.js').mintVoiceCopy;
 let qwenStorageKey: typeof import('../tts/voice-mapping.js').qwenStorageKey;
 let materialise: typeof import('../workspace/analysis-cast-io.js').materialisePriorAtRunStart;
 let retireCharacterId: typeof import('../store/cast-id-history.js').retireCharacterId;
@@ -157,6 +158,8 @@ beforeAll(async () => {
   process.env.USER_SETTINGS_FILE = join(workspaceRoot, 'user-settings.json');
   vi.stubGlobal('fetch', fetchMock);
   const { qwenVoiceRouter } = await import('./qwen-voice.js');
+  ({ mintVoiceCopy } = await import('./qwen-voice.js'));
+  const { voicesRouter } = await import('./voices.js');
   const { voiceOverrideLinkedRouter } = await import('./voice-override-linked.js');
   const { castDeclineVoiceLinkRouter } = await import('./cast-decline-voice-link.js');
   const { bookStateRouter } = await import('./book-state.js');
@@ -168,6 +171,7 @@ beforeAll(async () => {
   app.use(express.json());
   for (const router of [qwenVoiceRouter, voiceOverrideLinkedRouter, castDeclineVoiceLinkRouter, bookStateRouter])
     app.use('/api/books', router);
+  app.use('/api/voices', voicesRouter);
 });
 
 const okAudio = () => ({
@@ -350,5 +354,351 @@ describe('a row that waits for a new analysis (#6597)', () => {
       expect(res.status).toBe(200);
       expect(readFileSync(carryPath('Book Three'), 'utf8')).toBe(before);
     });
+  });
+});
+
+/* Plan 317 step 3 -- a follower whose source moved to another voice. */
+describe('a linked row whose source has another voice (#6597)', () => {
+  const linkTo = (t: string, characterId = 'wren'): Row => ({
+    matchedFrom: { bookId: bookId(t), characterId },
+  });
+  const wrenOn = (uuid: string, from?: string, extra: Row = {}): Row =>
+    designed('wren', uuid, { name: 'Wren', voiceId: 'wren', ...(from ? linkTo(from) : {}), ...extra });
+  const bare = (from: string): Row => row('wren', { name: 'Wren', voiceId: 'wren', ...linkTo(from) });
+  const zed = (extra: Row = {}): Row => designed('zed', 'k', { name: 'Zed', ...extra });
+  const zedBook = () => writeBook('Book Zed', 0, [zed()]);
+  const onMyVoice = (from?: string): Row =>
+    wrenOn('k', from, {
+      overrideTtsVoices: {
+        qwen: { name: 'qwen-lib-1', libraryUuid: 'lib-1', provenance: 'designed' },
+      },
+    });
+  /* X as she is once she has another voice. */
+  const MOVED: Record<string, () => Row> = {
+    'another file': () => wrenOn('a'),
+    'a My voice': () => onMyVoice(),
+  };
+  const designOk = async (t: string, id: string, body: Row = {}) => {
+    const res = await post(t, `cast/${id}/design-voice`, {
+      modelKey: QWEN_KEY,
+      sampleVoiceId: id,
+      ...body,
+    });
+    expect(res.status).toBe(200);
+  };
+  const wren = (t: string) => readRow(t, 'wren');
+  const voiceFileCount = () => readdirSync(dirname(qwenVoicePtPath('k'))).filter((f) => f.endsWith('.pt')).length;
+
+  beforeEach(() => {
+    writePt('qwen-a', 'A-VOICE');
+    writePt('qwen-b', 'B-VOICE');
+    writePt('qwen-lib-1', 'MY-VOICE');
+  });
+
+  describe.each(Object.keys(MOVED))('X is on %s', (where) => {
+    const x = () => writeBook('Book One', 1, [MOVED[where]()]);
+
+    it('Y alone keeps her voice and her link', async () => {
+      zedBook();
+      x();
+      writeBook('Book Two', 2, [wrenOn('k', 'Book One')]);
+
+      await designOk('Book Zed', 'zed');
+
+      expect(sound(wren('Book Two'))).toBe('K-VOICE');
+      expect(sound(readRow('Book Zed', 'zed'))).not.toBe('K-VOICE');
+      expect(wren('Book Two')).toMatchObject({ voiceId: 'wren', ...linkTo('Book One') });
+    });
+
+    it('Y and Y2 end on one copy', async () => {
+      zedBook();
+      x();
+      writeBook('Book Two', 2, [wrenOn('k', 'Book One')]);
+      writeBook('Book Three', 3, [wrenOn('k', 'Book Two')]);
+
+      await designOk('Book Zed', 'zed');
+
+      expect(sound(wren('Book Two'))).toBe('K-VOICE');
+      expect(sound(wren('Book Three'))).toBe('K-VOICE');
+      expect(wren('Book Three').voiceUuid).toBe(wren('Book Two').voiceUuid);
+      expect(wren('Book Three')).toMatchObject({ voiceId: 'wren', ...linkTo('Book Two') });
+    });
+
+    it('Y2 behind a Y with nothing stored keeps her voice', async () => {
+      zedBook();
+      x();
+      writeBook('Book Two', 2, [bare('Book One')]);
+      writeBook('Book Three', 3, [wrenOn('k', 'Book Two')]);
+
+      await designOk('Book Zed', 'zed');
+
+      expect(sound(wren('Book Three'))).toBe('K-VOICE');
+    });
+
+    it('Y in a book that is not confirmed keeps her voice', async () => {
+      zedBook();
+      x();
+      writeBook('Book Two', 2, [wrenOn('k', 'Book One')], { castConfirmed: false });
+
+      await designOk('Book Zed', 'zed');
+
+      expect(sound(wren('Book Two'))).toBe('K-VOICE');
+    });
+  });
+
+  it('Y2 behind a Y with nothing stored changes with an X that is still on the file', async () => {
+    writeBook('Book One', 1, [wrenOn('k')]);
+    writeBook('Book Two', 2, [bare('Book One')]);
+    writeBook('Book Three', 3, [wrenOn('k', 'Book Two')]);
+    const files = voiceFileCount();
+
+    await designOk('Book One', 'wren');
+
+    expect(wren('Book Three').voiceUuid).toBe('k');
+    expect(sound(wren('Book Three'))).not.toBe('K-VOICE');
+    expect(voiceFileCount()).toBe(files);
+  });
+
+  it('row 42: Y2 keeps the voice when X and Y moved on', async () => {
+    zedBook();
+    writeBook('Book One', 1, [wrenOn('a')]);
+    writeBook('Book Two', 2, [wrenOn('a', 'Book One')]);
+    writeBook('Book Three', 3, [wrenOn('k', 'Book Two')]);
+
+    await designOk('Book Zed', 'zed');
+
+    expect(sound(wren('Book Three'))).toBe('K-VOICE');
+    expect(sound(wren('Book Two'))).toBe('A-VOICE');
+  });
+
+  it('row 44: a move that stopped half way is finished on the same copy', async () => {
+    zedBook();
+    writeBook('Book One', 1, [wrenOn('a')]);
+    writeBook('Book Two', 2, [wrenOn('k', 'Book One')]);
+    writeBook('Book Three', 3, [wrenOn('k', 'Book Two')]);
+    const copy = await mintVoiceCopy('qwen-k', true, true, `${bookId('Book One')}|wren`);
+    writeFileSync(
+      castPath('Book Three'),
+      JSON.stringify({
+        characters: [
+          wrenOn(copy.voiceUuid, 'Book Two'),
+        ],
+      }),
+    );
+
+    await designOk('Book Zed', 'zed');
+
+    expect(wren('Book Two').voiceUuid).toBe(copy.voiceUuid);
+    expect(wren('Book Three').voiceUuid).toBe(copy.voiceUuid);
+    expect(sound(wren('Book Two'))).toBe('K-VOICE');
+  });
+
+  it('row 60: a book in the middle that waits is walked through', async () => {
+    writeBook('Book One', 1, [wrenOn('k')]);
+    writeBook('Book Two', 2, [wrenOn('k', 'Book One')]);
+    writeBook('Book Three', 3, [wrenOn('k', 'Book Two')]);
+    await reparse('Book Two');
+    const files = voiceFileCount();
+
+    await designOk('Book One', 'wren');
+
+    expect(wren('Book Three').voiceUuid).toBe('k');
+    expect(sound(wren('Book Three'))).not.toBe('K-VOICE');
+    expect(voiceFileCount()).toBe(files);
+  });
+
+  it('a source that waits on another file has left her behind', async () => {
+    zedBook();
+    writeBook('Book Two', 2, [wrenOn('a')]);
+    writeBook('Book Three', 3, [wrenOn('k', 'Book Two')]);
+    await reparse('Book Two');
+
+    await designOk('Book Zed', 'zed');
+
+    expect(sound(wren('Book Three'))).toBe('K-VOICE');
+  });
+
+  it('row 63: equal names do not matter once the source is on another file', async () => {
+    writeBook('Book One', 1, [wrenOn('k')]);
+    writeBook('Book Two', 2, [wrenOn('a', 'Book One')]);
+    writeBook('Book Three', 3, [wrenOn('k', 'Book Two')]);
+
+    await designOk('Book One', 'wren');
+
+    expect(sound(wren('Book Three'))).toBe('K-VOICE');
+    expect(sound(wren('Book One'))).not.toBe('K-VOICE');
+  });
+
+  it('row 40b: refuses the design while the left-behind book has no bookId', async () => {
+    zedBook();
+    writeBook('Book One', 1, [wrenOn('a')]);
+    writeBook('Book Two', 2, [wrenOn('k', 'Book One')], { bookId: undefined });
+
+    const res = await design('Book Zed', 'zed');
+
+    expect(res.status).not.toBe(200);
+    expect(res.body.error).toContain('"Book Two" has no book id');
+    expect(res.body.error).not.toContain(workspaceRoot);
+    expect(readPt('qwen-k')).toBe('K-VOICE');
+  });
+
+  it('row 47: an unreadable series book lets X change and refuses a design of Z', async () => {
+    zedBook();
+    writeBook('Book One', 1, [wrenOn('k')]);
+    writeBook('Book Two', 2, [wrenOn('k', 'Book One')]);
+    writeFileSync(castPath('Book Two'), '{ torn');
+
+    const change = await request(app)
+      .put('/api/voices/wren/override')
+      .send({
+        override: { engine: 'kokoro', name: 'af_heart' },
+        scope: 'book',
+        bookId: bookId('Book One'),
+      });
+    const res = await design('Book Zed', 'zed');
+
+    expect(change.status).toBe(200);
+    expect(res.status).not.toBe(200);
+    expect(res.body.error).toContain('"Book Two" in this series could not be read');
+    expect(readPt('qwen-k')).toBe('K-VOICE');
+  });
+
+  it('row 40c: a normal chain with Z at the top takes the new voice without a copy', async () => {
+    writeBook('Book Zed', 0, [zed()]);
+    writeBook('Book One', 1, [wrenOn('k', undefined, linkTo('Book Zed', 'zed'))]);
+    writeBook('Book Two', 2, [wrenOn('k', 'Book One')]);
+    const files = voiceFileCount();
+
+    await designOk('Book Zed', 'zed');
+
+    for (const t of ['Book One', 'Book Two']) {
+      expect(wren(t).voiceUuid).toBe('k');
+      expect(sound(wren(t))).not.toBe('K-VOICE');
+    }
+    expect(voiceFileCount()).toBe(files);
+  });
+
+  it('row 31: X designed in place reaches a Y that is not confirmed', async () => {
+    writeBook('Book One', 1, [wrenOn('k')]);
+    writeBook('Book Two', 2, [wrenOn('k', 'Book One')], { castConfirmed: false });
+    const files = voiceFileCount();
+
+    await designOk('Book One', 'wren');
+
+    expect(wren('Book Two').voiceUuid).toBe('k');
+    expect(sound(wren('Book Two'))).not.toBe('K-VOICE');
+    expect(voiceFileCount()).toBe(files);
+  });
+
+  it('a design of Y changes an X that is still on the file, without a copy', async () => {
+    writeBook('Book One', 1, [wrenOn('k')]);
+    writeBook('Book Two', 2, [wrenOn('k', 'Book One')]);
+    const files = voiceFileCount();
+
+    await designOk('Book Two', 'wren');
+
+    expect(wren('Book One').voiceUuid).toBe('k');
+    expect(sound(wren('Book One'))).not.toBe('K-VOICE');
+    expect(voiceFileCount()).toBe(files);
+  });
+
+  it('two rows of one departed character end on one copy', async () => {
+    zedBook();
+    writeBook('Book One', 1, [wrenOn('a')]);
+    writeBook('Book Two', 2, [wrenOn('k', 'Book One')]);
+    writeBook('Book Three', 3, [wrenOn('k', 'Book One')]);
+
+    await designOk('Book Zed', 'zed');
+
+    expect(sound(wren('Book Two'))).toBe('K-VOICE');
+    expect(sound(wren('Book Three'))).toBe('K-VOICE');
+    expect(wren('Book Three').voiceUuid).toBe(wren('Book Two').voiceUuid);
+  });
+
+  it('a design of one of two left-behind rows leaves Z as he was', async () => {
+    zedBook();
+    writeBook('Book One', 1, [wrenOn('a')]);
+    writeBook('Book Two', 2, [wrenOn('k', 'Book One')]);
+    writeBook('Book Three', 3, [wrenOn('k', 'Book One')]);
+
+    await designOk('Book Two', 'wren');
+
+    expect(sound(readRow('Book Zed', 'zed'))).toBe('K-VOICE');
+    expect(sound(wren('Book Two'))).not.toBe('K-VOICE');
+    expect(sound(wren('Book Three'))).toBe(sound(wren('Book Two')));
+  });
+
+  it('an emotion version of Z leaves the emotion version of Y as it was', async () => {
+    const angry = {
+      overrideTtsVoices: {
+        qwen: { name: 'qwen-k', variants: { angry: { name: 'qwen-k__angry' } } },
+      },
+    };
+    writePt('qwen-k__angry', 'K-ANGRY');
+    writeBook('Book Zed', 0, [zed(angry)]);
+    writeBook('Book One', 1, [wrenOn('a')]);
+    writeBook('Book Two', 2, [wrenOn('k', 'Book One', angry)]);
+
+    await designOk('Book Zed', 'zed', { emotion: 'angry' });
+
+    const y = wren('Book Two');
+    expect(readPt(y.overrideTtsVoices.qwen.variants.angry.name)).toBe('K-ANGRY');
+    expect(readPt('qwen-k__angry')).not.toBe('K-ANGRY');
+  });
+
+  it('X, Y and Y2 re-voiced together keep the voice after X leaves', async () => {
+    const together = { sharedVoiceId: 'wren' };
+    zedBook();
+    writeBook('Book One', 1, [wrenOn('a', undefined, together)]);
+    writeBook('Book Two', 2, [wrenOn('k', 'Book One', together)]);
+    writeBook('Book Three', 3, [wrenOn('k', 'Book Two', together)]);
+
+    await designOk('Book Zed', 'zed');
+
+    expect(sound(wren('Book Two'))).toBe('K-VOICE');
+    expect(sound(wren('Book Three'))).toBe('K-VOICE');
+  });
+
+  it('a row that shares with Z on purpose changes with Z', async () => {
+    zedBook();
+    writeBook('Book One', 1, [wrenOn('a')]);
+    writeBook('Book Two', 2, [
+      wrenOn('k', 'Book One', { voiceId: 'zed', sharedVoiceId: 'zed' }),
+    ]);
+    const files = voiceFileCount();
+
+    await designOk('Book Zed', 'zed');
+
+    expect(wren('Book Two').voiceUuid).toBe('k');
+    expect(sound(wren('Book Two'))).not.toBe('K-VOICE');
+    expect(voiceFileCount()).toBe(files);
+  });
+
+  it('a row with a cloned slot is left alone', async () => {
+    const cloned = {
+      overrideTtsVoices: { qwen: { name: 'qwen-k', provenance: 'cloned' } },
+    };
+    zedBook();
+    writeBook('Book One', 1, [wrenOn('a')]);
+    writeBook('Book Two', 2, [wrenOn('k', 'Book One', cloned)]);
+    const before = readFileSync(castPath('Book Two'), 'utf8');
+
+    await designOk('Book Zed', 'zed');
+
+    expect(readFileSync(castPath('Book Two'), 'utf8')).toBe(before);
+  });
+
+  it('#6597: a left-behind row that waits keeps her voice, and an analysis finds it', async () => {
+    zedBook();
+    writeBook('Book One', 1, [wrenOn('a')]);
+    writeBook('Book Three', 3, [wrenOn('k', 'Book One')]);
+    await reparse('Book Three');
+
+    await designOk('Book Zed', 'zed');
+    expect(sound(waitingRow('Book Three', 'wren'))).toBe('K-VOICE');
+    await analyse('Book Three');
+
+    expect(sound(wren('Book Three'))).toBe('K-VOICE');
+    expect(sound(readRow('Book Zed', 'zed'))).not.toBe('K-VOICE');
   });
 });

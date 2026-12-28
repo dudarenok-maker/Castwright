@@ -802,23 +802,22 @@ function onCopy(
   return next;
 }
 
-/* #6429 -- a member of a moved group on the group's copy. `rootId`: the row the others follow,
-   whose borrowed link goes; a follower points its link id at that row. With no copy (there was
-   no file to copy) the row gives the voice up. */
+/* #6429 -- a member of a moved group on the group's copy. `root`: the row the others follow,
+   whose borrowed link goes; a follower points its link id at that row. A left-behind group
+   (#6597) has no root: each member keeps its link id and its link. With no copy (there was no
+   file to copy) the row gives the voice up. */
 function movedMember(
   row: CastCharacter,
   copy: Pick<VoiceCopy, 'voiceUuid' | 'key' | 'emotions'> | undefined,
-  rootId: string,
-  isRoot: boolean,
-  borrowedId: string | undefined,
+  root?: { id: string; isRoot: boolean; borrowedId: string | undefined },
 ): CastCharacter {
   const { matchedFrom, matchFactors, voiceState } = row as CastCharacter & BorrowableRow;
   let next: CastCharacter = { ...row };
-  if (isRoot || (borrowedId && row.voiceId === borrowedId)) {
+  if (root && (root.isRoot || (root.borrowedId && row.voiceId === root.borrowedId))) {
     next = withoutVoiceLink(next);
     /* A link to an earlier book stays; only the shared id goes. */
     if (matchedFrom?.bookId) next = { ...next, ...{ matchedFrom, matchFactors, voiceState } };
-    if (!isRoot && row.id !== rootId) next.voiceId = rootId;
+    if (!root.isRoot && row.id !== root.id) next.voiceId = root.id;
   }
   delete next.voiceUuid;
   if (row.overrideTtsVoices?.qwen?.libraryUuid) return next;
@@ -920,10 +919,13 @@ const hasCastFile = async (dir: string): Promise<boolean> =>
    where they were, all sounding as before; the next write finds the copy and finishes the move.
    `keep`: the writer's own group, which stays one voice even with no file to copy. */
 async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
-  const [root, ...followers] = group.members;
-  const rootRow = await heldRow(root);
-  if (!rootRow && !(await hasCastFile(root.dir))) throw new HolderBookGoneError();
-  if (!rootRow || !hasOwnMark(rootRow) || qwenStorageKey(rootRow, rootRow.id) !== group.key) return;
+  /* A left-behind group (#6597) has no root: `first` is only its nearest member. */
+  const first = group.members[0];
+  const root = group.departed ? undefined : first;
+  const rootRow = await heldRow(first);
+  if (!rootRow && !(await hasCastFile(first.dir))) throw new HolderBookGoneError();
+  if (root && (!rootRow || !hasOwnMark(rootRow) || qwenStorageKey(rootRow, rootRow.id) !== group.key)) return;
+  const copyFor = group.departed ?? groupRootId(first.bookId, first.characterId);
   let copy: VoiceCopy | undefined;
   if (group.movedTo) {
     const key = group.movedTo;
@@ -932,7 +934,7 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
     copy = { voiceUuid: key.slice('qwen-'.length), key, emotions: present, undo: async () => {} };
   } else {
     try {
-      copy = await mintVoiceCopy(group.key, true, true, groupRootId(root.bookId, root.characterId));
+      copy = await mintVoiceCopy(group.key, true, true, copyFor);
     } catch (e) {
       if (!(e instanceof VoiceFilesMissingError)) throw e;
       if (keep) {
@@ -946,7 +948,7 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
   /* A row ended up on the copy. One found by an earlier move (`movedTo`) has a no-op undo. */
   let adopted = false;
   try {
-    for (const m of [...followers].reverse().concat(root)) {
+    for (const m of [...group.members].reverse()) {
       const stepped = await withBookOp(m.bookId, async ({ bookDir }) =>
         withCastLock(bookDir, async () => {
           /* #6597 -- chosen under the lock: an analysis may have written cast.json since the plan. */
@@ -955,7 +957,11 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
           if (!cast || !row || qwenStorageKey(row, row.id) !== group.key) return;
           const isRoot = m === root;
           if (isRoot ? !hasOwnMark(row) : !(row as BorrowableRow).matchedFrom?.bookId) return;
-          const next = movedMember(row, copy, root.characterId, isRoot, rootRow.voiceId);
+          const next = movedMember(
+            row,
+            copy,
+            root && { id: root.characterId, isRoot, borrowedId: rootRow!.voiceId },
+          );
           cast.characters[cast.characters.indexOf(row)] = next;
           if (waiting) await writeJsonAtomic(castReuseCarryoverJsonPath(bookDir), cast);
           else await writeJsonAtomic(castJsonPath(bookDir), cast);
