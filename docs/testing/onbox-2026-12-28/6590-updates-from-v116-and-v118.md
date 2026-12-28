@@ -55,6 +55,8 @@ It was run a second time, after the `onnxruntime-gpu` failure:
 
 A first try at this second run was thrown away, because the clean copy had landed on top of an old test folder.
 
+Both in-app runs used the command without the `if (-not (Test-Path venv\.req-hash))` guard that `INSTALL.md` now has. It writes the same file on these installs, which had no `.req-hash` before. The guard was checked on its own in Windows PowerShell 5.1: a missing file is written with the stamp's hash, and an existing file is left alone.
+
 ## By hand
 
 **From a clean v1.16.0, with the Windows commands now in `INSTALL.md`. Passed.** Extract, `npm ci` twice, `bootstrap-venv.mjs` with `SIDECAR_VENV_DIR`, `.current-version`, 14:32 to 14:39. On 1.19.0 the voice designed on v1.16, a Coqui line and a new Qwen design all worked.

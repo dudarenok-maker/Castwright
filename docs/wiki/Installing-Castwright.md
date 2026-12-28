@@ -747,7 +747,7 @@ We tested this from 1.16.0. On 1.15 or older, use the manual steps below instead
 2. Open Windows PowerShell in the install folder (the one that contains `releases` and `venv`) and run:
 
    ```powershell
-   (Get-Content venv\.venv-stamp.json | Out-String | ConvertFrom-Json).reqHash | Set-Content venv\.req-hash
+   if (-not (Test-Path venv\.req-hash)) { (Get-Content venv\.venv-stamp.json | Out-String | ConvertFrom-Json).reqHash | Set-Content venv\.req-hash }
    ```
 
 3. Start Castwright and update to 1.18.0 with [`castwright-v1.18.0.zip`](https://github.com/dudarenok-maker/Castwright/releases/tag/v1.18.0). If Qwen didn't work before this, it still won't on 1.18.0; the next step repairs it.
@@ -767,7 +767,7 @@ The in-app flow is just orchestration — you can always swap by hand. Put `cast
 4. From the install folder, update the voice engine's packages. Don't skip this step: the app does not do it by itself when it starts.
 5. Write the new version to `.current-version` and start the app.
 
-Run the lines below one at a time, and stop at the first error. The old version stays current until `.current-version` changes.
+Run the lines below one at a time, and stop at the first error. The old version stays current until `.current-version` changes. If the voice engine step stops halfway, run it again before you go back to the old version.
 
 Windows (PowerShell), from the install folder:
 
