@@ -651,8 +651,9 @@ export interface VoiceCopy {
 }
 
 /** #6243: copy a voice's files onto a fresh key. `undo` is for a caller whose own write then fails.
-    `moved` (#6429): the copy is for a row that moves and keeps its voice, so it records the key it
-    came from; a voice the user chose does not. `groupRoot`: the copy is for that marked row's group. */
+    `moved` (#6429): the copy is for a row that keeps its voice (one that moves, or one of a book
+    copy, #6396), so it records the key it came from and chapters rendered under that key have not
+    drifted; a voice the user chose does not. `groupRoot`: the copy is for that marked row's group. */
 export async function mintVoiceCopy(
   sourceKey: string,
   withVariants: boolean,
@@ -730,7 +731,7 @@ export async function mintVoicesForBookCopy(
       if (cloneKeys.has(key)) continue;
       let copy: Pick<VoiceCopy, 'voiceUuid' | 'key' | 'emotions'>;
       try {
-        const made = await mintVoiceCopy(key, true);
+        const made = await mintVoiceCopy(key, true, true);
         undos.push(made.undo);
         copy = made;
       } catch (e) {

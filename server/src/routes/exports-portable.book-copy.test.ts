@@ -151,6 +151,59 @@ function seed(files: Record<string, string> = { 'cast.json': CAST }) {
   }
 }
 
+/** Two rendered chapters of the original, spoken in the two designed voices. */
+function render() {
+  const slugs = ['01-one', '02-two'];
+  const state = JSON.parse(readFileSync(file(TITLE, 'state.json'), 'utf8'));
+  writeFileSync(
+    file(TITLE, 'state.json'),
+    JSON.stringify({
+      ...state,
+      chapters: slugs.map((slug, i) => ({
+        id: i + 1,
+        title: slug,
+        slug,
+        uuid: `u-${slug}`,
+        duration: '00:10',
+      })),
+    }),
+  );
+  mkdirSync(join(bookDir(TITLE), 'audio'), { recursive: true });
+  const snapshot = (voice: string) => ({
+    gender: 'female',
+    ageRange: 'adult',
+    voiceEngine: 'qwen',
+    modelKey: QWEN_KEY,
+    resolvedVoiceName: voice,
+  });
+  slugs.forEach((slug, i) => {
+    writeFileSync(join(bookDir(TITLE), 'audio', `${slug}.mp3`), 'mp3');
+    writeFileSync(
+      join(bookDir(TITLE), 'audio', `${slug}.segments.json`),
+      JSON.stringify({
+        chapterId: i + 1,
+        chapterTitle: slug,
+        synthesizedAt: '2025-06-01T00:00:00Z',
+        segments: [
+          { characterId: 'designed', voiceName: 'qwen-u_uuid' },
+          { characterId: 'second', voiceName: 'qwen-u_two' },
+        ],
+        characterSnapshots: {
+          designed: snapshot('qwen-u_uuid'),
+          second: snapshot('qwen-u_two'),
+        },
+      }),
+    );
+  });
+}
+
+/** The characters the book reports as changed since a chapter was rendered. */
+async function driftedIn(bookId: string): Promise<string[]> {
+  const res = await request(app).get(`/api/books/${bookId}/revisions`);
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return (res.body.drift as { characterId: string }[]).map((d) => d.characterId).sort();
+}
+
 const exportBundle = async (): Promise<Buffer> => {
   const res = await request(app)
     .get(`/api/books/${originalId}/export/portable`)
@@ -216,6 +269,7 @@ beforeAll(async () => {
   app.use('/api/books', qwen.qwenVoiceRouter);
   app.use('/api/books', routes.portableExportRouter);
   app.use('/api/import', routes.portableImportRouter);
+  app.use('/api/books', (await import('./revisions.js')).revisionsRouter);
 }, 120_000);
 
 beforeEach(() => {
@@ -281,6 +335,23 @@ describe('a portable bundle imported beside its original (#6396)', () => {
     const myKey = rowsOf(mine).designed.overrideTtsVoices.qwen.name as string;
     expect(myKey).not.toBe(theirKey);
     expect(voices()[`${myKey}.pt`]).toMatch(/^DESIGN-/);
+  });
+
+  it('reports no changed voice in the copy until a voice is designed there', async () => {
+    seed();
+    render();
+    const res = await importBundle(await exportBundle());
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const copyId = res.body.bookId as string;
+    expect(rowsOf(COPY).designed.voiceUuid).not.toBe('u_uuid');
+    expect(await driftedIn(copyId)).toEqual([]);
+
+    const design = await request(app)
+      .post(`/api/books/${copyId}/cast/designed/design-voice`)
+      .send({ sampleVoiceId: 'v_designed', modelKey: QWEN_KEY });
+    expect(design.status, JSON.stringify(design.body)).toBe(200);
+    expect(await driftedIn(copyId)).toEqual(['designed', 'designed']);
+    expect(await driftedIn(originalId)).toEqual([]);
   });
 
   it('places the cast byte for byte when the original is not in the library', async () => {
@@ -403,8 +474,9 @@ describe('a portable bundle imported beside its original (#6396)', () => {
   const OTHER = 'della-renwick__standalones__other';
   const MOVED = 'Book One moved';
   /** The bundle of the original, which then moves aside for another book in its folder. */
-  async function overwritten(): Promise<Buffer> {
+  async function overwritten(rendered = false): Promise<Buffer> {
     seed();
+    if (rendered) render();
     const bundle = await exportBundle();
     renameSync(bookDir(TITLE), bookDir(MOVED));
     seed({});
@@ -426,6 +498,14 @@ describe('a portable bundle imported beside its original (#6396)', () => {
     expect(row.declinedVoiceFrom).toEqual([originalId]);
     expect(voices()[`qwen-${row.voiceUuid}.pt`]).toBe('PT-u_uuid');
     expect(readFileSync(file(MOVED, 'cast.json'), 'utf8')).toBe(CAST);
+  });
+
+  it('reports no changed voice in an overwritten book that got its own voices', async () => {
+    const bundle = await overwritten(true);
+    const res = await importBundle(bundle, 'overwrite');
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(rowsOf(TITLE).designed.voiceUuid).not.toBe('u_uuid');
+    expect(await driftedIn(OTHER)).toEqual([]);
   });
 
   it('removes the copies when an overwrite fails before the cast is placed', async () => {
