@@ -131,6 +131,11 @@ export function isHardTimeoutAbort(reason: unknown): boolean {
    handed. */
 const FOREIGN_REFUSE_HEADER = 'X-Capacity-Foreign';
 const FOREIGN_ALLOW_HEADER = 'X-Capacity-Foreign-Allow';
+/* #6417 — sent on every post after this call's levers have run and freed nothing (the post that
+   follows the poll wait). The sidecar refuses a Qwen op that does not fit beside the other resident
+   Qwen tier until it sees this, so an analyzer or other model Node can free is freed first; only
+   this retry is admitted beside that tier. */
+const CAPACITY_RETRY_HEADER = 'X-Capacity-Retry';
 /** After an outside-usage phase for a card, later calls send the card in `X-Capacity-Foreign-Allow` and run no
     levers for it. A SUCCESSFUL phase (a lever unloaded something and the re-post that follows it was admitted: the
     card really came free) starts a FLAT back-off of this length, does not escalate and clears the card's failure
@@ -607,6 +612,7 @@ export async function withCapacityRetry(
       evictEndpointsOnDevice(deviceKey, { loggedBusy, attemptedEndpoints, endpointOutcomes, outsideUsage: { allowAny }, limits }));
   let foreignOptIn = true;
   let reverifyK: string | null = null;
+  let markRetry = false; // #6417 — see CAPACITY_RETRY_HEADER
   /* This call's own re-check after an unload was refused: it is about to load on top of a full card, whatever
      another call's re-check said, so it logs for itself (step 4). */
   let recheckRefused = false;
@@ -737,9 +743,15 @@ export async function withCapacityRetry(
       reverifyK = null;
       const verifying = skipK; // the re-post that follows an unload: its answer decides whether that phase succeeded
       const allow = optedIn ? activeBackoffKeys(now()).filter((k) => k !== skipK) : [];
-      const headers = optedIn
-        ? { [FOREIGN_REFUSE_HEADER]: probeOnly ? 'probe' : 'refuse', ...(allow.length > 0 ? { [FOREIGN_ALLOW_HEADER]: allow.join(',') } : {}) }
-        : undefined;
+      const headers =
+        optedIn || markRetry
+          ? {
+              ...(optedIn
+                ? { [FOREIGN_REFUSE_HEADER]: probeOnly ? 'probe' : 'refuse', ...(allow.length > 0 ? { [FOREIGN_ALLOW_HEADER]: allow.join(',') } : {}) }
+                : {}),
+              ...(markRetry ? { [CAPACITY_RETRY_HEADER]: '1' } : {}),
+            }
+          : undefined;
       const response = await doPost(opts.signal, headers);
       if (response.ok) {
         if (verifying) settleBackoff(verifying, true, now());
@@ -904,6 +916,7 @@ export async function withCapacityRetry(
         waiting = true;
         _capacityWaiters++;
       }
+      markRetry = true; // every lever ran and freed nothing: the next post is the retry
       await abortableDelay(pollMs, opts.signal); // bounded wait; rejects if the caller aborts
     }
   } catch (err) {

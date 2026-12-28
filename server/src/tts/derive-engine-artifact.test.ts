@@ -173,6 +173,15 @@ describe('deriveEngineArtifact (coqui)', () => {
     expect(mockWithCapacityRetry.mock.calls[0][1]).toMatchObject({ engine: 'coqui' });
   });
 
+  it('#6417: a Qwen clone tells withCapacityRetry it runs on the 0.6B; a Coqui derive names no tier', async () => {
+    vi.spyOn(global, 'fetch').mockImplementation(async () =>
+      okResponse(Buffer.from([1]), { 'X-Sample-Rate': '24000', 'X-Base-Model': 'qwen3-0.6b' }),
+    );
+    await deriveEngineArtifact('abc', 'qwen', { masterPcm: Buffer.from([1]), sampleRate: 24000, refText: 't' });
+    await deriveEngineArtifact('u1', 'coqui', { masterPcm: Buffer.from([1]), sampleRate: 24000 });
+    expect(mockWithCapacityRetry.mock.calls.map((c) => c[1].qwenTier)).toEqual(['0.6b', undefined]);
+  });
+
   it('does not require refText for a coqui derive', async () => {
     vi.spyOn(global, 'fetch').mockResolvedValue(okResponse(Buffer.from([1]), { 'X-Sample-Rate': '24000' }));
     await expect(

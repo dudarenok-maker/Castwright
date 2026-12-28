@@ -1727,3 +1727,53 @@ describe('withCapacityRetry — Kokoro exception on a card other than Kokoro (#4
     expect(doPost).toHaveBeenCalledTimes(4);
   });
 });
+
+/* #6417 pass 3 — refuse first, allow on retry: the sidecar admits a Qwen op
+   beside the other resident Qwen tier only on a post carrying
+   `X-Capacity-Retry: 1`, which Node sends once its levers have nothing more to
+   free. */
+describe('withCapacityRetry: the retry marker (#6417)', () => {
+  const markerOf = (call: unknown[]) => (call[1] as Record<string, string> | undefined)?.['X-Capacity-Retry'];
+
+  it('a first noCapacity runs the free-up, and the retry after it carries the marker', async () => {
+    const answers = [noCapacityResponse(2_000, 'cuda:0'), noCapacityResponse(2_000, 'cuda:0'), okResponse()];
+    const doPost = vi.fn(async (_s?: AbortSignal, _h?: Record<string, string>) => answers.shift()!);
+    const evictOllama = vi.fn(async () => {});
+
+    const result = await withCapacityRetry(doPost, {
+      engine: 'qwen',
+      capacityProbe: { read: async () => fakeDevices('cuda:0', 500) },
+      evictOllama,
+      analyzerEvictWouldHelp: async () => true,
+      isAnalysisInFlight: () => false,
+      evictEndpoints: async () => ({ attempted: 0, unloaded: 0 }),
+      pollMs: 1,
+      maxAttempts: 5,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(evictOllama).toHaveBeenCalledTimes(1);
+    // The first post, and the one straight after freeing the analyzer (more
+    // levers may still run), carry no marker; the post after the wait does.
+    expect(doPost.mock.calls.map(markerOf)).toEqual([undefined, undefined, '1']);
+  });
+
+  it('with nothing to free, the first retry carries the marker, and every later one', async () => {
+    const doPost = vi.fn(async (_s?: AbortSignal, _h?: Record<string, string>) => noCapacityResponse(4_000, 'cuda:0'));
+
+    await withCapacityRetry(doPost, {
+      engine: 'qwen',
+      capacityProbe: { read: async () => fakeDevices('cuda:0', 100) },
+      evictOllama: vi.fn(async () => {}),
+      analyzerEvictWouldHelp: async () => false,
+      isAnalysisInFlight: () => false,
+      evictEndpoints: async () => ({ attempted: 0, unloaded: 0 }),
+      pollMs: 0,
+      maxAttempts: 3,
+    }).catch(() => null);
+
+    expect(doPost.mock.calls.map(markerOf)).toEqual([undefined, '1', '1']);
+    // The outside-usage opt-in still rides along.
+    expect(doPost.mock.calls[1][1]).toMatchObject({ 'X-Capacity-Foreign': 'refuse', 'X-Capacity-Retry': '1' });
+  });
+});
