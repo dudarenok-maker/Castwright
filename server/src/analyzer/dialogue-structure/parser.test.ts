@@ -2373,3 +2373,63 @@ describe('parser — a speech verb counts only at the start of a word (#6681)', 
     },
   );
 });
+
+describe('parser — verbs that hold a stem later in the word (#6681)', () => {
+  const speech = (lang: string, body: string, name: string) =>
+    spansOf(
+      parseChapterStructure(body, buildNameIndex([{ id: 'x', name }], conventionsFor(lang)!)),
+    ).filter((s) => s.kind === 'speech');
+  const rows = (lang: string, forms: string) => forms.split(' ').map((form) => [lang, form]);
+  const BODY: Record<string, [name: string, body: (form: string) => string]> = {
+    en: ['Alice', (form) => `"Come in," Alice ${form}.`],
+    de: ['Anna', (form) => `„Komm rein“, wie Anna ${form}.`],
+    es: ['Ana', (form) => `«¡Entra!» ${form} Ana.`],
+    fr: ['Paul', (form) => `«Entre !» ${form} Paul.`],
+  };
+
+  it.each([
+    ...rows('en', 'recalled disagreed disagrees forewarned gainsaid gainsays decried'),
+    ...rows(
+      'de',
+      'geantwortet beantwortete geflüstert zuflüsterte zugeflüstert einflüsterte eingeflüstert ' +
+        'zurückflüsterte zurückgeflüstert gemurmelt zumurmelte zugemurmelt gestammelt gemeint ' +
+        'geäußert gequietscht gegrollt geheult aufheulte zusagte zugesagt absagte abgesagt untersagte ' +
+        'nachfragte nachgefragt anfragte angefragt befragte zurückfragte zurückgefragt weiterfragte ' +
+        'dazwischenfragte zurief ausrief anrief entgegenrief dazwischenrief nachrief hinterherrief ' +
+        'hinzurief zurückrief herbeirief widerrief aufrief zuruft ausruft anruft entgegenruft ' +
+        'dazwischenruft nachruft hinterherruft hinzuruft zurückruft herbeiruft widerruft aufruft',
+    ),
+    ...rows(
+      'de',
+      'genickt zunickte zugenickt gelächelt anlächelte angelächelt zulächelte zugelächelt ' +
+        'zurücklächelte geseufzt aufseufzte aufgeseufzt gerunzelt gelacht auflachte aufgelacht ' +
+        'loslachte losgelacht anlachte angelacht auslachte ausgelacht gezuckt achselzuckte schulterzuckte',
+    ),
+    ...rows(
+      'es',
+      'maldijo predijo bendijo contradijo repreguntó reafirmó lamentó lamentaba lamentaron ' +
+        'argumentó argumentaba argumentaron sonríe sonrío',
+    ),
+    ...rows('fr', 'redit contredit prédit rajouta relança redemanda récria réaffirma rassura'),
+  ])('%s: %s names the speaker', (lang, form) => {
+    const [name, body] = BODY[lang];
+    expect(speech(lang, body(form), name).map((s) => s.speaker?.characterId)).toEqual(['x']);
+  });
+
+  it.each([
+    ['es', '—¿Qué quieres? —argumentó Ana. —Nada.', 'Ana'],
+    ['fr', '— Que veux-tu ? — rajouta Paul. — Rien.', 'Paul'],
+  ])('cuts a line around the tag again (%s)', (lang, body, name) => {
+    expect(speech(lang, body, name).map((s) => s.speaker?.characterId)).toEqual(['x', 'x']);
+  });
+
+  it('does not count "gemein" or Gemeinde for "gemeint" (de)', () => {
+    const body = '„Komm rein.“ Anna und die Gemeinde waren gemein. „Es ist kalt.“';
+    expect(speech('de', body, 'Anna').map((s) => s.speaker)).toEqual([undefined, undefined]);
+  });
+
+  it('does not name anybody from "perdit", which holds "dit" (fr)', () => {
+    const body = '«Entre». Anne perdit la clé. «Il fait froid».';
+    expect(speech('fr', body, 'Anne').map((s) => s.speaker)).toEqual([undefined, undefined]);
+  });
+});

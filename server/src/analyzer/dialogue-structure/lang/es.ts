@@ -23,8 +23,13 @@ export const es: LanguageConventions = {
   speechVerbStems: [
     'dijo', 'pregunt', 'respond', 'susurr', 'grit', 'murmur', 'exclam', 'contest', 'añad', 'insist',
     'coment', 'cont', 'interrump', 'observ', 'manifest', 'asegur', 'afirm', 'ment', 'advier', 'advert',
+    /* #6681 — these hold a stem above later in the word, where it does not count. Past
+       forms of `lamentar` and `argumentar`: the bare stems open `lamentable` and
+       `argumento`. */
+    'maldijo', 'predijo', 'bendijo', 'contradijo', 'repregunt', 'reafirm', 'lamentó', 'lamentaba',
+    'lamentaron', 'argumentó', 'argumentaba', 'argumentaron',
   ],
-  beatVerbStems: ['asint', 'sonri', 'suspi', 'frunc', 'rí', 'encogi'],
+  beatVerbStems: ['asint', 'sonri', 'suspi', 'frunc', 'rí', 'encogi', 'sonrí'],
   nameStemmer: (t) => t,
   minStemLength: 3,
   pronouns: {

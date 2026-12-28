@@ -27,6 +27,8 @@ export const fr: LanguageConventions = {
     /* #6681 — `s’écrier`: `cri` stands behind `é`, so not at the start of the word. The
        forms, not `écri`, which `écrit` also opens with. */
     'écria', 'écrie', 'écrié', 'écriè',
+    'redit', 'contredit', 'prédit', 'rajout', 'relanç', 'redemand', 'récria', 'récrie', 'récrié',
+    'réaffirm', 'rassura',
   ],
   beatVerbStems: ['hocha', 'sourit', 'soupira', 'fronça', 'rit', 'haussa'],
   nameStemmer: (t) => t,

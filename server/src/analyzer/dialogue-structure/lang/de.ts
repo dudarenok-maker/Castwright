@@ -88,10 +88,25 @@ export const de: LanguageConventions = {
   speechVerbStems: [
     'sagt', 'fragt', 'antwortet', 'flüstert', 'rief', 'murmelt', 'erwidert', 'ergänzt', 'bemerkt', 'meint',
     'verkündet', 'ruft', 'stammelt', 'quietscht', 'grollt', 'heult', 'beharrt', 'äußert', 'beteuert', 'versichert',
-    /* #6681 — participles: a stem counts only at the start of a word. */
-    'gesagt', 'gefragt',
+    /* #6681 — a stem counts only at the start of a word, so participles and verbs with a
+       separable prefix are stems of their own. */
+    'gesagt', 'gefragt', 'geantwortet', 'beantwortet', 'geflüstert', 'zuflüstert', 'zugeflüstert',
+    'einflüstert', 'eingeflüstert', 'zurückflüstert', 'zurückgeflüstert', 'gemurmelt', 'zumurmelt',
+    'zugemurmelt', 'gestammelt', 'gemeint', 'geäußert', 'gequietscht', 'gegrollt', 'geheult', 'aufheult',
+    'zusagt', 'zugesagt', 'absagt', 'abgesagt', 'untersagt', 'nachfragt', 'nachgefragt', 'anfragt',
+    'angefragt', 'befragt', 'zurückfragt', 'zurückgefragt', 'weiterfragt', 'dazwischenfragt',
+    'zurief', 'ausrief', 'anrief', 'entgegenrief', 'dazwischenrief', 'nachrief', 'hinterherrief',
+    'hinzurief', 'zurückrief', 'herbeirief', 'widerrief', 'aufrief', 'zuruft', 'ausruft', 'anruft',
+    'entgegenruft', 'dazwischenruft', 'nachruft', 'hinterherruft', 'hinzuruft', 'zurückruft',
+    'herbeiruft', 'widerruft', 'aufruft',
   ],
-  beatVerbStems: ['nickt', 'lächelt', 'seufzt', 'runzelt', 'lacht', 'zuckt'],
+  beatVerbStems: [
+    'nickt', 'lächelt', 'seufzt', 'runzelt', 'lacht', 'zuckt',
+    'genickt', 'zunickt', 'zugenickt', 'gelächelt', 'anlächelt', 'angelächelt', 'zulächelt',
+    'zugelächelt', 'zurücklächelt', 'geseufzt', 'aufseufzt', 'aufgeseufzt', 'gerunzelt', 'gelacht',
+    'auflacht', 'aufgelacht', 'loslacht', 'losgelacht', 'anlacht', 'angelacht', 'auslacht',
+    'ausgelacht', 'gezuckt', 'achselzuckt', 'schulterzuckt',
+  ],
   nameStemmer: (t) => t,
   minStemLength: 3,
   pronouns: {
