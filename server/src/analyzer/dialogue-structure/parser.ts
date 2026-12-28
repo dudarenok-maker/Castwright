@@ -199,12 +199,16 @@ export function anchorSpansFromTags(
     if (tag.noAnchor) return;
     if (!sp || sp.speaker || 'pendingPronoun' in sp) return;
     let name: string | null;
+    let pronounText: string | undefined;
     if (markers && introduces(tag)) {
       name = findIntroducerName(text, index, markers);
       // `对他道` names the person addressed, not the speaker.
       for (const marker of markers) text = text.replace(new RegExp(`${marker}[他她我]`, 'gu'), '');
     } else if (conv.addresseePrepositions) {
-      name = findSubjectName(text, index)?.id ?? null;
+      const subject = findSubjectName(text, index);
+      name = subject?.id ?? null;
+      /* #6679 — the pronoun that stopped the name, not the first one in the text. */
+      if (subject?.id === null) pronounText = subject.pronoun;
     } else {
       name = findRosterName(text, index);
     }
@@ -212,7 +216,8 @@ export function anchorSpansFromTags(
       const weak = 'weakTag' in tag; // set only on beat-only quote-gap tags (parseQuoteParagraph)
       sp.speaker = { characterId: name, source: 'tag-name', ...(weak ? { strength: 'weak' as const } : {}) };
     } else {
-      const { pronoun } = classifyPronoun(text, conv.pronouns);
+      /* The language's pronoun regexes want a boundary around the word. */
+      const { pronoun } = classifyPronoun(pronounText ? ` ${pronounText} ` : text, conv.pronouns);
       if (pronoun) (sp as SpanEvidence & { pendingPronoun?: ParsedTag['pronoun'] }).pendingPronoun = pronoun;
     }
   };

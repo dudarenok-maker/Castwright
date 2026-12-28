@@ -279,6 +279,23 @@ describe('applyTag — addressee/bystander gate (opt-in languages)', () => {
     expect((sp as any)?.pendingPronoun).toBe('female');
   });
 
+  it.each([
+    'He turned to Alice, and she said, “Sit down.”',
+    'I looked at Alice, and she said, “Sit down.”',
+    'When he passed Alice, she said, “Sit down.”',
+  ])('the pending pronoun is the one that stopped the name (#6679): %s', (body) => {
+    const idx = buildNameIndex(
+      [
+        { id: 'alice', name: 'Alice' },
+        { id: 'me', name: 'Watson', aliases: ['I'] },
+      ],
+      en,
+    );
+    const sp = speech(body, idx);
+    expect(sp?.speaker).toBeUndefined();
+    expect((sp as any)?.pendingPronoun).toBe('female');
+  });
+
   it('opt-in gate: a convention lacking addresseePrepositions stays on the legacy findRosterName route (byte-identical for unsupported languages)', () => {
     const stub = { ...en, addresseePrepositions: undefined, tagClauseConjunctions: undefined };
     const idx = buildNameIndex(
