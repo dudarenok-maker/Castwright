@@ -441,11 +441,13 @@ export function readingNoteCleaner(
 const QUOTE_MARKS_RE = /^(?: {0,3}> ?)+/gm;
 
 /* German speech marks `>…<` and `>>…<<` can open a line too. From such a mark this reads
-   to the next angle mark of the paragraph, past HTML tags and the `> ` of later lines, and
-   captures the `<` run it stops at. No two alternatives start alike, so it stays linear. */
+   to the next angle mark of the paragraph, past HTML tags, a whole inner pair on one line
+   and the `> ` of later lines, and captures the `<` run it stops at. It must be run only
+   from a mark on a character: such a read ends by the next line that has an unpaired one,
+   so the reads do not pile up. From an ordinary `> ` line each would run on to the end. */
 const HTML_TAG = String.raw`<(?:!--[^<>\n]*|\/?[A-Za-z][\w:-]*(?:\s[^<>\n=]*=[^<>\n]*|(?:\s*\/)?))>`;
 const NEXT_ANGLE_RE = new RegExp(
-  String.raw`(?:[^<>\n]|${HTML_TAG}|\n(?:(?: {0,3}> )+)?(?![^\S\n]*(?:\n|$)))*(<*)`,
+  String.raw`(?:[^<>\n]|${HTML_TAG}|>+(?=\S)[^<>\n]*[^\s<>]<+|\n(?:(?: {0,3}> )+)?(?![^\S\n]*(?:\n|$)))*(<*)`,
   'y',
 );
 
@@ -458,7 +460,8 @@ function dropQuoteMarks(text: string): string {
     const run = marks.length - open;
     const end = at + marks.length;
     let speech = 0;
-    if (/\S/.test(all[end] ?? '')) {
+    // `run > 0` changes no result; it is what keeps a long quotation linear (see above).
+    if (run > 0 && /\S/.test(all[end] ?? '')) {
       NEXT_ANGLE_RE.lastIndex = end;
       const close = NEXT_ANGLE_RE.exec(all)![1]!.length;
       if (close <= run && /\S/.test(all[NEXT_ANGLE_RE.lastIndex - close - 1]!)) speech = close;

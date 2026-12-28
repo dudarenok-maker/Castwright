@@ -895,6 +895,8 @@ describe('parseText — Markdown block quote marks (#6537)', () => {
     ['a pair after a wrapped line', 'Das Wort\n>Fort< war gefallen.'],
     ['a pair around an HTML element', '>Er <i>rief</i> laut<, sagte sie.'],
     ['a closer with a word glued after it', '>Halt<oder >nein, rief er.'],
+    ['a speech holding a quotation', '>>Er sagte >nein< zu mir<<, rief sie.'],
+    ['a speech holding a double quotation', '>>a >>b<< c<<'],
   ])('keeps the speech marks of %s', (_name, text) => {
     expect(body(`Before.\n\n${text}`)).toBe(`Before.\n\n${text}`);
   });
@@ -921,6 +923,8 @@ describe('parseText — Markdown block quote marks (#6537)', () => {
     ['a space follows the mark', '>> Hallo<', 'Hallo<'],
     ['the next angle mark opens another pair', '>>say >word< now', 'say >word< now'],
     ['it is a comparison', '>90% of them', '90% of them'],
+    ['a space follows an inner mark', '>>a > b< c<<', 'a > b< c<<'],
+    ['an inner < stands after a space', '>>a >b < c<<', 'a >b < c<<'],
     ['no character follows it', 'a\n>\nb<', 'a\n\nb<'],
   ])('removes the mark when %s', (_name, text, out) => {
     expect(body(`Before.\n\n${text}`)).toBe(`Before.\n\n${out}`);
@@ -939,8 +943,12 @@ describe('parseText — Markdown block quote marks (#6537)', () => {
     expect(parse('\uFEFF> For my mother.', 'markdown', 11).sourceText).toBe('> For my mother.');
   });
 
-  it('stays linear on many marks that nothing closes', async () => {
-    const lines = '>word\n'.repeat(50_000) + `>${'a '.repeat(1_000_000)}`;
-    expect(await bestMs(() => body(lines), 2000)).toBeLessThan(2000);
+  it.each([
+    // A plain quotation: no mark sits on a character, so no closer may be looked for.
+    ['a long quotation', '> word\n'.repeat(20_000)],
+    ['many marks that nothing closes', '>word\n'.repeat(50_000) + `>${'a '.repeat(1_000_000)}`],
+    ['many speeches after an open one', '>word\n' + '>a<\n'.repeat(50_000)],
+  ])('stays linear on %s', async (_name, text) => {
+    expect(await bestMs(() => body(text), 2000)).toBeLessThan(2000);
   });
 });
