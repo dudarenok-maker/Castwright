@@ -59,11 +59,9 @@ def qwen(monkeypatch):
     return build
 
 
-def _decide(
-    path: str, free: int, engine: str, model: Optional[str] = None, cfg: Optional[dict] = None, probe=None
-) -> dict:
+def _decide(path: str, free: int, engine: str, model: Optional[str] = None, cfg: Optional[dict] = None) -> dict:
     pc = main.PlacementController(
-        probe=probe or (lambda: _mac(free)),
+        probe=lambda: _mac(free),
         footprints=main.FootprintTable(),
         ledger=main.ReservationLedger(),
         reserve_mb=lambda: 500,
@@ -214,6 +212,7 @@ def test_a_large_measured_other_tier_is_limited_on_a_mac_retry(qwen):
 
 
 # --- memory Metal's allocator keeps -----------------------------------------
+# Never credited: it is emptied when a request would otherwise be refused.
 
 
 class _Metal:
@@ -226,12 +225,6 @@ class _Metal:
     def probe(self) -> list[dict]:
         rows = _mac(self.free_before - self.weights - self.cached)
         return [{**row, "totalMb": self.total} for row in rows]
-
-    def current_allocated_memory(self) -> int:
-        return self.weights * 1_048_576
-
-    def driver_allocated_memory(self) -> int:
-        return (self.weights + self.cached) * 1_048_576
 
     def empty_cache(self) -> None:
         self.emptied += 1
@@ -259,80 +252,124 @@ def metal(monkeypatch):
     return build
 
 
-def _ask(path: str, mac: _Metal, engine: str = "coqui", model: Optional[str] = None) -> dict:
-    return _decide(path, 0, engine, model, probe=mac.probe)
+def _controller(mac: _Metal) -> main.PlacementController:
+    return main.PlacementController(
+        probe=mac.probe,
+        footprints=main.FootprintTable(),
+        ledger=main.ReservationLedger(),
+        reserve_mb=lambda: 500,
+        is_resident=main._is_resident,
+        own_resident_tier=main._own_resident_tier,
+        idle_evict_steps=main._idle_evict_steps,
+    )
 
 
-@pytest.mark.parametrize("path", PATHS)
+async def _ask(
+    pc: main.PlacementController, engine: str = "coqui", model: Optional[str] = None, pinned: Optional[str] = None
+) -> dict:
+    async with pc.reservation(engine, model, {}, cpu_capable=False, heavy=True, pinned=pinned) as adm:
+        return adm
+
+
 @pytest.mark.parametrize(
-    "free,total,cached", [(4100, 8192, 700), (5000, 16384, 1200), (6000, 16384, 1784)]
+    "free,total,cached,reclaims_per_line", [(4100, 8192, 700, 1), (5000, 16384, 1200, 1), (6000, 16384, 1784, 0)]
 )
-def test_line_two_and_a_reload_after_stop_fit_what_line_one_fitted(path, free, total, cached, metal, coqui):
+def test_four_quick_lines_and_a_reload_after_stop(free, total, cached, reclaims_per_line, metal, coqui):
+    """One controller, so no time passes between the lines."""
     mac = metal(free=free, total=total)
     eng = coqui(loaded=False)
-    assert _ask(path, mac) == ON_MPS
 
-    eng._tts, eng._torch = object(), sys.modules["torch"]
-    mac.weights, mac.cached = 1800, cached
-    assert _ask(path, mac) == ON_MPS  # line 2
+    async def body() -> None:
+        pc = _controller(mac)
+        assert await _ask(pc) == ON_MPS
+        assert mac.emptied == 0  # line 1 fits as it is
+        eng._tts, eng._torch = object(), sys.modules["torch"]
+        mac.weights = 1800
+        for line in (2, 3, 4):
+            mac.cached, before = cached, mac.emptied  # what the last line left
+            assert await _ask(pc) == ON_MPS, line
+            assert mac.emptied - before == reclaims_per_line, line
 
-    mac.weights = 0  # the dropped model's tensors
-    eng.unload()
-    assert (mac.emptied, mac.cached) == (1, 0)
-    assert _ask(path, mac) == ON_MPS  # reload
+        mac.cached, mac.weights = cached, 0  # Stop: the model's tensors go
+        eng.unload()
+        assert mac.cached == 0
+        before = mac.emptied
+        assert await _ask(pc) == ON_MPS
+        assert mac.emptied == before  # Stop made the room, not this request
+
+    asyncio.run(body())
 
 
-@pytest.mark.parametrize("path", PATHS)
-def test_cached_memory_counts_with_no_model_loaded(path, metal, coqui):
-    coqui(loaded=False)
-    assert _ask(path, metal(free=4100, cached=700)) == ON_MPS
-
-
-@pytest.mark.parametrize("path", PATHS)
-def test_a_loaded_qwen_is_credited_with_its_cached_memory(path, metal, qwen):
+def test_a_loaded_qwen_gets_its_next_line_by_emptying_the_cache(metal, qwen):
     qwen(_base=object())
-    assert _ask(path, metal(free=3700, weights=1200, cached=1500), "qwen") == ON_MPS
+    mac = metal(free=3700, weights=1200, cached=1500)
+    assert asyncio.run(_ask(_controller(mac), "qwen")) == ON_MPS
+    assert mac.emptied == 1
 
 
-@pytest.mark.parametrize("path", PATHS)
-def test_a_real_shortage_is_still_refused_and_the_cache_given_back(path, metal, coqui):
+def test_a_real_shortage_is_refused_with_what_the_line_needs(metal, coqui):
     coqui()
     mac = metal(free=3000, weights=1800, cached=200)
-    assert _ask(path, mac) == _refused(3584 - 1800 - 200)
+    assert asyncio.run(_ask(_controller(mac))) == _refused(3584 - 1800)
     assert mac.emptied == 1
-    assert _ask(path, mac) == _refused(3584 - 1800)  # nothing cached any more
 
 
-@pytest.mark.parametrize("engine,model", [("kokoro", "kokoro-v1"), ("asr", None), ("spk", None)])
-def test_an_engine_that_does_not_use_torch_on_mps_gets_no_cache_credit(engine, model, metal):
-    metal(cached=1000)
-    assert main._own_resident_tier(engine, model, {})[1] == 0
+@pytest.mark.parametrize("loaded,needed", [(False, 3584), (True, 3584 - 1800)])
+def test_cache_in_use_by_a_running_line_is_not_coquis_to_take(loaded, needed, metal, coqui, qwen):
+    qwen(_base=object())
+    coqui(loaded=loaded)
+    # 8 GB, 2000 used by other programs, Qwen's weights and 1500 of its working memory.
+    mac = metal(free=6192, weights=1200 + (1800 if loaded else 0), cached=1500)
+
+    async def body() -> None:
+        pc = _controller(mac)
+        pc.ledger.hold("mps:0", 3072, "qwen")
+        assert await _ask(pc) == _refused(needed)
+        assert mac.emptied == 0
+
+    asyncio.run(body())
 
 
-def _no_answer() -> int:
+@pytest.mark.parametrize("engine", ["coqui", "qwen"])
+def test_a_pin_to_a_missing_card_is_refused_with_memory_cached(engine, metal, coqui, qwen):
+    coqui(loaded=False)
+    qwen()
+    mac = metal(free=8000, cached=700)
+    got = asyncio.run(_ask(_controller(mac), engine, pinned="cuda:0"))
+    assert got["noCapacity"]["deviceKey"] == "cuda:0"
+
+
+@pytest.mark.parametrize("key,reclaims", [("mps:0", 3), ("cuda:0", 1)])
+def test_only_a_card_waits_30_seconds_between_reclaims(key, reclaims):
+    kind = key.split(":")[0]
+    calls: list[str] = []
+    pc = main.PlacementController(
+        probe=lambda: [{"kind": kind, "index": 0, "label": kind, "totalMb": 8192, "freeMb": 100}],
+        footprints=main.FootprintTable(),
+        ledger=main.ReservationLedger(),
+        reserve_mb=lambda: 500,
+        reclaim=calls.append,
+    )
+
+    async def body() -> None:
+        for _ in range(3):
+            assert "noCapacity" in await _ask(pc)
+
+    asyncio.run(body())
+    assert calls == [key] * reclaims
+
+
+def _no_answer() -> None:
     raise RuntimeError("no Metal")
 
 
 @pytest.mark.parametrize(
-    "setup",
-    [
-        dict(mps=False),
-        dict(available=False),
-        dict(mps=SimpleNamespace(driver_allocated_memory=_no_answer, empty_cache=_no_answer)),
-        dict(
-            mps=SimpleNamespace(
-                driver_allocated_memory=lambda: 0,
-                current_allocated_memory=lambda: 10**9,
-                empty_cache=lambda: None,
-            )
-        ),
-    ],
-    ids=["no-torch-mps", "mps-unavailable", "raises", "negative"],
+    "mps", [False, SimpleNamespace(empty_cache=_no_answer)], ids=["no-torch-mps", "raises"]
 )
-def test_without_a_reading_nothing_extra_is_credited(setup, metal, coqui):
+def test_without_a_cache_to_empty_the_refusal_stands(mps, metal, coqui):
     coqui()
-    metal(cached=1000, **setup)
-    assert main._own_resident_tier("coqui", None, {}) == (None, 1800, "mps:0")
+    mac = metal(mps=mps, free=3000, weights=1800, cached=200)
+    assert asyncio.run(_ask(_controller(mac))) == _refused(3584 - 1800)
 
 
 def _reclaim_coqui(coqui, qwen) -> None:
@@ -385,12 +422,6 @@ def test_on_a_card_only_the_card_cache_is_emptied(name, metal, coqui, qwen):
 def test_a_failing_metal_cache_never_fails_a_reclaim(name, metal, coqui, qwen):
     metal(mps=SimpleNamespace(empty_cache=_no_answer))
     RECLAIMS[name](coqui, qwen)
-
-
-def test_the_weights_limit_does_not_trim_the_cache(metal, coqui):
-    coqui()
-    metal(weights=1800, cached=5000)
-    assert main._own_resident_tier("coqui", None, {}) == (None, 1800 + 5000, "mps:0")
 
 
 @pytest.mark.parametrize("name", RECLAIMS)

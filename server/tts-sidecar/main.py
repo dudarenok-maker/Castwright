@@ -5932,7 +5932,7 @@ class PlacementController:
 
     async def _reclaim_stranded_cache(self, device_key: str) -> None:
         """The #1976 last-resort reclaim: a bare `gc.collect()` +
-        `torch.cuda.empty_cache()`, called by `admit()` /
+        `_empty_torch_cache`, called by `admit()` /
         `_resolve_admission()` AFTER `_evict_until`'s residency ladder has
         already run and failed.
 
@@ -5955,7 +5955,8 @@ class PlacementController:
            reclaiming would instead be racing `_reclaim_device_cache`'s
            process-wide `empty_cache()` (#1993 review M2) against that op's
            own allocator.
-        2. **Cooldown → skip.** `_RECLAIM_COOLDOWN_SECONDS` per `device_key`.
+        2. **Cooldown → skip.** `_RECLAIM_COOLDOWN_SECONDS` per `device_key`,
+           except on Apple's GPU (below).
            Without this, a genuine `noCapacity` 503 gets retried by Node's
            `withCapacityRetry` (`server/src/gpu/capacity-retry.ts`) up to
            `GPU_CAPACITY_MAX_ATTEMPTS` (default 30) every
@@ -5967,6 +5968,12 @@ class PlacementController:
            `_admit_lock` and each one's `cudaFree` implicitly synchronising
            the device.
 
+        #6605 — an `mps:` key has no cooldown. Metal keeps the previous
+        line's working memory cached, which on a Mac short of memory is what
+        refuses the next line, so it is emptied before every refusal. Guard 1
+        still holds, so no admitted op is running on the device when it does;
+        a request refused over and over pays one collection per retry.
+
         Runs on a worker thread via `asyncio.to_thread`, same reasoning as
         every `step.run()` in `_evict_until`: `empty_cache()` can block on
         the CUDA allocator's own lock, and this must not stall the event
@@ -5975,7 +5982,7 @@ class PlacementController:
             return
         now = time.monotonic()
         last = self._last_reclaim.get(device_key)
-        if last is not None and (now - last) < _RECLAIM_COOLDOWN_SECONDS:
+        if not device_key.startswith("mps:") and last is not None and (now - last) < _RECLAIM_COOLDOWN_SECONDS:
             return
         self._last_reclaim[device_key] = now
         await asyncio.to_thread(self.reclaim, device_key)
@@ -7473,37 +7480,16 @@ def _qwen_protect(step: Optional[str], has06: bool) -> str | tuple[str, ...] | N
     return "qwen.base" if step is None else (step, "qwen.base")
 
 
-def _mps_cached_mb() -> int:
-    """MB Metal holds for this process outside its live tensors (#6605): the
-    allocator's cache of finished work, which the next request reuses. 0 off
-    Apple's GPU or without a reading."""
-    if not _mps_available():
-        return 0
-    try:
-        import torch  # type: ignore
-
-        held = torch.mps.driver_allocated_memory() - torch.mps.current_allocated_memory()
-        return max(int(held // 1_048_576), 0)
-    except Exception:
-        return 0
-
-
 def _own_resident_tier(
     engine: str, model: Optional[str], cfg: Optional[dict]
 ) -> tuple[Optional[str], int, Optional[str]]:
     """PlacementController.own_resident_tier: `_own_resident_weights`, with the
-    weights credit limited on Apple's GPU, plus `_mps_cached_mb` there."""
+    credit limited on Apple's GPU."""
     protect, weights, card = _own_resident_weights(engine, model, cfg)
     if card == "mps:0":
         # #6605 — weights measured there can exceed the booked peak, which would
         # leave no working memory to check.
         weights = min(weights, _QWEN_BASE17_WEIGHTS_MB + _QWEN_BASE_WEIGHTS_MB)
-    # #6605 — only the torch engines can reuse the cache, loaded or not. It
-    # holds no live tensor, so it never counts the weights twice.
-    if engine in ("coqui", "qwen") and card in (None, "mps:0"):
-        cached = _mps_cached_mb()
-        if cached:
-            return (protect, weights + cached, "mps:0")
     return (protect, weights, card)
 
 
@@ -7527,8 +7513,8 @@ def _own_resident_weights(
     `("qwen.base", 0, card)`): another engine's load must not free it before
     the op's worker thread claims it.
     On Apple's GPU (#6605) a loaded Coqui, and a loaded 0.6B, are credited with
-    their weights too: free memory there already excludes them. It excludes the
-    memory Metal keeps cached as well, which `_own_resident_tier` adds."""
+    their weights too: free memory there already excludes them. Memory Metal
+    keeps cached is not credited: `_reclaim_stranded_cache` empties it."""
     if engine in ("asr", "spk"):
         card = _is_resident(engine)
         return (engine, 0, card) if card is not None else (None, 0, None)
