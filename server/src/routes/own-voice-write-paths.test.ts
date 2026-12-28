@@ -47,6 +47,20 @@ vi.mock('../workspace/cast-lock.js', async (importOriginal) => {
   };
 });
 
+/* Lets one test fail the clearing of a copied voice json's copy record. */
+const clearFault = vi.hoisted(() => ({ armed: false }));
+vi.mock('../workspace/variant-base-rev.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/variant-base-rev.js')>();
+  return {
+    ...actual,
+    clearCopiedFrom: (key: string): Promise<void> => {
+      if (!clearFault.armed) return actual.clearCopiedFrom(key);
+      clearFault.armed = false;
+      return Promise.reject(Object.assign(new Error('held open'), { code: 'EACCES' }));
+    },
+  };
+});
+
 /* Lets one test hold a file open against its rename. */
 const renameFault = vi.hoisted(() => ({ suffix: '' }));
 vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
@@ -3132,6 +3146,76 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       await routes[route]('Book Two', SPARROW);
       expect(ptOf(readRow('Book One', 'wren'))).toBe('WREN-VOICE');
       expect(new Set(group().map((r) => r.voiceUuid)).size).toBe(1);
+    },
+  );
+
+  const rowsNow = (who: Who[]) => who.map((w) => bytesOf(...at(w, false)));
+  const rootId = (t: string) => `${bookId(t)}|${SPARROW}`;
+  const onCopy = (key: string, uuid: string) => ({
+    voiceUuid: uuid,
+    voiceId: 'wren',
+    ownVoiceId: 'wren',
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name: key, variants: { angry: { name: `${key}__angry` } } } },
+  });
+  const noFour = () =>
+    rmSync(bookDir('Book Four'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+
+  it('a follower on the group copy of another marked row is not taken for a half-finished move', async () => {
+    await start({ here: false, confirmed: true, marks: [], by: 'Two' });
+    noFour();
+    patch('Book Three', SPARROW, { voiceId: 'wren', ownVoiceId: 'wren' });
+    patch('Book Two', SPARROW, { voiceId: 'wren', ownVoiceId: undefined, sharedVoiceId: 'wren' });
+    await routes['the JSON design']('Book One', 'wren');
+    const three = readRow('Book Three', SPARROW);
+    expect((await readCopyRecord(three.overrideTtsVoices.qwen.name)).groupRoot).toBe(rootId('Book Three'));
+    tag('Book Three', SPARROW, 'THREE');
+    await presetThenBack('Book Two');
+    expect(readRow('Book Two', SPARROW).ownVoiceId).toBe('wren');
+    const before = rowsNow(['Wren', 'Three']);
+    await routes['the JSON design']('Book Two', SPARROW);
+    expect(rowsNow(['Wren', 'Three'])).toEqual(before);
+  });
+
+  it('a half-finished move of a follower that had moved on her own is finished for her group', async () => {
+    await start({ here: false, confirmed: true, marks: [], by: 'Three' });
+    const own = await mintVoiceCopy(KEY, true, true);
+    patch('Book Three', SPARROW, onCopy(own.key, own.voiceUuid));
+    writePt(KEY, 'WREN-V1');
+    writePt(`${KEY}__angry`, 'WREN-ANGRY-V1');
+    const half = await mintVoiceCopy(own.key, true, true, rootId('Book Three'));
+    patch('Book Four', SPARROW, { ...onCopy(half.key, half.voiceUuid), ownVoiceId: undefined });
+    /* The character outside the group whose file the move was taking the group off. */
+    writeBook('Book Five', 5, [row('other', { ...onCopy(own.key, own.voiceUuid), voiceId: 'other', ownVoiceId: undefined })]);
+    tag('Book Five', 'other', 'OTHER');
+    const before = [...rowsNow(['Wren', 'Two']), bytesOf('Book Five', 'other')];
+    await routes['the JSON design']('Book Three', SPARROW);
+    expect([...rowsNow(['Wren', 'Two']), bytesOf('Book Five', 'other')]).toEqual(before);
+    const [three, four] = ['Book Three', 'Book Four'].map((t) => readRow(t, SPARROW));
+    expect(four.voiceUuid).toBe(three.voiceUuid);
+    expect(ptOf(four)).toBe('STAGED-BY-SIDECAR');
+  });
+
+  it.each([
+    ['a move of her own', true],
+    ['a voice chosen for her', false],
+  ])(
+    'a copy of a group copy for %s is not the group\'s when its record could not be cleared',
+    async (_why, moved) => {
+      await start({ here: false, confirmed: true, marks: [], by: 'Two' });
+      noFour();
+      /* A move of the group that stopped before any row was written. */
+      const group = await mintVoiceCopy(KEY, true, true, rootId('Book Two'));
+      clearFault.armed = true;
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const hers = await mintVoiceCopy(group.key, true, moved);
+      error.mockRestore();
+      expect(clearFault.armed).toBe(false);
+      patch('Book Three', SPARROW, onCopy(hers.key, hers.voiceUuid));
+      tag('Book Three', SPARROW, 'THREE');
+      const before = rowsNow(['Wren', 'Three']);
+      await routes['the JSON design']('Book Two', SPARROW);
+      expect(rowsNow(['Wren', 'Three'])).toEqual(before);
     },
   );
 

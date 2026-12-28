@@ -114,10 +114,12 @@ export async function readCopiedAt(key: string): Promise<Record<string, string>>
 }
 
 /* The record with the marked row a group's move made this copy for, if one did. A copy made
-   for any other reason names none. */
+   for any other reason names none: the row is bound to the key it was written for, so a json
+   copied onto another key names nobody there, even when its record could not be cleared. */
 export async function readCopyRecord(key: string): Promise<{ from: string[]; groupRoot?: string }> {
   const json = await readJson<Record<string, unknown>>(qwenVoiceSidecarPath(key)).catch(() => null);
-  const root = json?.copiedForRow;
+  const made = json?.copiedFor as { key?: unknown; row?: unknown } | undefined;
+  const root = made?.key === key ? made.row : undefined;
   return { from: await readCopiedFrom(key), ...(typeof root === 'string' ? { groupRoot: root } : {}) };
 }
 
@@ -126,7 +128,8 @@ export async function recordCopiedFrom(key: string, sourceKey: string, groupRoot
   const copiedAt = { ...(await readCopiedAt(sourceKey)), [sourceKey]: new Date().toISOString() };
   const path = qwenVoiceSidecarPath(key);
   const json = await readJson<Record<string, unknown>>(path);
-  await writeJsonAtomic(path, { ...(json ?? {}), copiedFrom, copiedAt, copiedForRow: groupRoot });
+  const copiedFor = groupRoot ? { key, row: groupRoot } : undefined;
+  await writeJsonAtomic(path, { ...(json ?? {}), copiedFrom, copiedAt, copiedFor });
 }
 
 export async function clearCopiedFrom(key: string): Promise<void> {
@@ -135,7 +138,7 @@ export async function clearCopiedFrom(key: string): Promise<void> {
   if (json?.copiedFrom === undefined) return;
   delete json.copiedFrom;
   delete json.copiedAt;
-  delete json.copiedForRow;
+  delete json.copiedFor;
   await writeJsonAtomic(path, json);
 }
 
