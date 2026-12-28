@@ -221,9 +221,15 @@ full commit history):
    there for `es` and `fr` only, and only where the clause opens with a tag verb. A Spanish tag that
    no dash closes ends with its first sentence, and is not cut at all where a question or an
    exclamation comes first: a lost closing dash would otherwise hand speech to the narrator. Such a
-   tag span carries `noAnchor`: it names no speaker. Anchoring on it was measured on saved replies
-   to seed alternation that turned narration into speech. Both the structure engine and the stage-2
-   unit builder read these spans.
+   tag span carries `noAnchor`: it names no speaker (anchoring on it was measured on saved replies
+   to seed alternation that turned narration into speech). Where `TAG_OPEN` cuts at the same place
+   (`—¡Ya!—gritó Ana.`), its tag is the one kept, and it names its speaker as before.
+   **The pieces around a tag are one turn** (`sameTurn` on the later piece) where the tag carries
+   `noAnchor`, or where only these cuts resume the speech behind it: what another tag says about
+   one piece holds for all, and `resolveWindows` alternates over turns, not pieces. A speech
+   resumed behind a full stop after a `TAG_OPEN` tag (`? —preguntó. —Z`) is its own turn, as
+   before. A `noAnchor` tag does not end the reach of an earlier tag. Both the structure engine and
+   the stage-2 unit builder read these spans.
 
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 

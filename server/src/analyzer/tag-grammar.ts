@@ -86,8 +86,9 @@ const DE_TITLES = [
   'Meister', 'Hauptmann',
 ] as const;
 
-// English name token — IDENTICAL to the historical makeTagRegex character class.
-const EN_NAME = "[A-Z][A-Za-z’'-]+";
+// English name token — the historical makeTagRegex character class, except that a hyphen
+// before a hyphen (a typed dash, `Go--Wren`) ends the name (#6493).
+const EN_NAME = "[A-Z](?:[A-Za-z’']|-(?!-))+";
 // Unicode name token (es/ru): a capital letter + letters/apostrophes/hyphens. A hyphen
 // counts only where a letter follows, so typed dashes (`Ana--se`) end the name (#6493).
 const UNI_NAME = "\\p{Lu}(?:[\\p{L}’']|-(?=\\p{L}))+";

@@ -16,6 +16,8 @@ export interface SpanEvidence {
   maybeSpeech?: true;
   /** #6493 — set on a tag span found inside a line: it names no speaker. */
   noAnchor?: true;
+  /** #6493 — set on a speech span that goes on from the one before a tag inside its line. */
+  sameTurn?: true;
 }
 
 export interface ParagraphEvidence {

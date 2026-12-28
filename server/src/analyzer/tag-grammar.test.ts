@@ -19,10 +19,10 @@ describe('grammarFor', () => {
   });
 });
 
-describe('tagRegexesFor — English is byte-identical to the historical regex', () => {
+describe('tagRegexesFor — English is the historical regex, bar a typed `--` (#6493)', () => {
   it('reproduces makeTagRegex source with no u/g flag', () => {
     const re = tagRegexesFor(grammarFor('en')!)[0];
-    expect(re.source).toBe(`\\b([A-Z][A-Za-z’'-]+)\\s+(?:${DIALOGUE_VERBS.join('|')})\\b`);
+    expect(re.source).toBe(`\\b([A-Z](?:[A-Za-z’']|-(?!-))+)\\s+(?:${DIALOGUE_VERBS.join('|')})\\b`);
     expect(re.flags).toBe('');
   });
   it('captures the name before the verb', () => {
@@ -181,5 +181,10 @@ describe('a name never runs over a typed dash (#6493)', () => {
     const found = names(lang, text);
     for (const name of expected) expect(found).toContain(name);
     expect(found.filter((n) => n.includes('--') || n.endsWith('-'))).toEqual([]);
+  });
+
+  it('en: a typed dash ends the name; a single hyphen reads as before', () => {
+    expect(names('en', 'Go--Wren said.')).toEqual(['Wren']);
+    expect(names('en', 'Anne-Marie said. Jean-- said. Wren- said.')).toEqual(['Anne-Marie', 'Wren-']);
   });
 });

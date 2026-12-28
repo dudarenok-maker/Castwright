@@ -2020,6 +2020,56 @@ describe('parser — #6493 a tag inside a line (es, fr)', () => {
     ]);
   });
 
+  /* With no space the old `, —` cut and the inline one start at the same place. */
+  it.each([
+    ['es', '—¡Ya!—gritó Ana.', 'ana'],
+    ['es', '—¿Ya?—preguntó Ana—. Vamos.', 'ana'],
+    ['es', '—Claro,—contestó Juan.', 'juan'],
+    ['fr', '— Oui,— dit Paul.', 'paul'],
+  ])('%s: the tag `%s` reads behind punctuation keeps naming the speaker', (lang, line, who) => {
+    const index = buildNameIndex(roster, conventionsFor(lang)!);
+    const spans = spansOf(parseChapterStructure(line, index));
+    expect(spans.filter((s) => s.kind === 'tag').map((s) => s.noAnchor)).toEqual([undefined]);
+    expect(spans.find((s) => s.kind === 'speech')?.speaker?.characterId).toBe(who);
+  });
+
+  it.each([
+    '—Es tarde —dicho sea de paso— para salir.',
+    '—Vino —alegre como siempre— a verme.',
+  ])('es: an aside is not a tag: %s', (line) => {
+    expect(cut('es', line).map((s) => s.split(':')[0])).toEqual(['speech']);
+  });
+
+  it.each(['alegó', 'alegaba', 'alega'])('es: `%s` still opens a tag', (verb) => {
+    expect(cut('es', `—Yo no fui —${verb} Ana—. Créame.`)).toEqual([
+      'speech: Yo no fui',
+      `tag: —${verb} Ana—.`,
+      'speech: Créame.',
+    ]);
+  });
+
+  /* The reach of an earlier tag runs on over a tag that names nobody. */
+  it.each([
+    ['es', 'Ana contestó: «No lo sé —añadió—, mañana veremos.» Y luego: «Adiós.»'],
+    ['fr', 'Ana répondit: «Je ne sais pas, ajouta-t-elle, nous verrons.» Et puis: «Adieu.»'],
+  ])('%s: a later quotation still hears the tag before a cut one', (lang, line) => {
+    const index = buildNameIndex(roster, conventionsFor(lang)!);
+    const spans = spansOf(parseChapterStructure(line, index));
+    expect(spans.filter((s) => s.kind === 'speech').map((s) => s.speaker?.characterId)).toEqual([
+      'ana',
+      'ana',
+      'ana',
+    ]);
+  });
+
+  it('fr: a tag ended by a comma and a dash hands the line back to speech', () => {
+    expect(cut('fr', '— Halte ! cria-t-il,—car il faut attendre.')).toEqual([
+      'speech: Halte !',
+      'tag: cria-t-il,',
+      'speech: —car il faut attendre.',
+    ]);
+  });
+
   it('leaves other dash languages alone', () => {
     const line = '— Да —сказал Антон—. Нет.';
     expect(spansOf(parseChapterStructure(line, idx)).map((s) => s.kind)).toEqual(['speech']);
