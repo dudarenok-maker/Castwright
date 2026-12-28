@@ -107,6 +107,17 @@ function ManualSetup({ onRecheck, error }: { onRecheck?: () => void; error: stri
   );
 }
 
+/* #6340 — why an AMD card went unused, by the reason in the fallback marker.
+   The rebuild advice names the Model Manager, the only page that always offers it. */
+const AMD_FALLBACK_SENTENCE: Record<string, string> = {
+  'path-too-long':
+    "Your AMD card could not be used, because Castwright's folder path is too long for AMD's files. Running on the CPU. Move Castwright to a folder with a shorter path, or turn on long paths in Windows, then rebuild the runtime in the Model Manager.",
+  'card-unsupported':
+    "Your AMD card could not be used, because it cannot run AMD's current files. Running on the CPU.",
+  'rocm-install-failed':
+    "Your AMD card could not be used, because AMD's files could not be installed. Running on the CPU. Check your internet connection and free disk space, then rebuild the runtime in the Model Manager.",
+};
+
 export function VenvBootstrap({
   status,
   engines,
@@ -220,10 +231,18 @@ export function VenvBootstrap({
     }
   };
 
+  const amdReason =
+    status.fallback?.wanted === 'amd' ? AMD_FALLBACK_SENTENCE[status.fallback.reason] : undefined;
   const fallbackNote = status.fallback ? (
     <p className="text-xs text-amber-800">
-      Your {RUNTIME_NAME[status.fallback.wanted as keyof typeof RUNTIME_NAME] ?? status.fallback.wanted}{' '}
-      card could not be used; running on the CPU.
+      {amdReason ?? (
+        <>
+          Your{' '}
+          {RUNTIME_NAME[status.fallback.wanted as keyof typeof RUNTIME_NAME] ??
+            status.fallback.wanted}{' '}
+          card could not be used; running on the CPU.
+        </>
+      )}
     </p>
   ) : null;
 
@@ -302,7 +321,9 @@ export function VenvBootstrap({
                 ? 'It was built for a different Python and cannot start.'
                 : needsRebuild === 'card'
                   ? 'It was built for a different card than the one now in use.'
-                  : 'The Python runtime is set up — all voice engines can be loaded.'}
+                  : needsRebuild === 'torch'
+                    ? 'It uses an old version of PyTorch with a known security hole.'
+                    : 'The Python runtime is set up — all voice engines can be loaded.'}
             </p>
           </div>
           <button

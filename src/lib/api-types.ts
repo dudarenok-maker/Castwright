@@ -8494,13 +8494,14 @@ export interface components {
             cardUnknown?: boolean;
             /**
              * @description `python`: the runtime was built for another Python, or its
-             *     interpreter is gone. `card`: in a container only, the installed
-             *     profile differs from `wantedProfile`. Null when neither applies.
-             *     A `fallback` naming `wantedProfile` suppresses `card` only; `python`
-             *     is still reported.
+             *     interpreter is gone. `torch`: on Windows only, an AMD runtime holds
+             *     a torch older than 2.10, which has a known security hole; nothing is
+             *     blocked. `card`: in a container only, the installed profile differs
+             *     from `wantedProfile`. Null when none applies. A `fallback` naming
+             *     `wantedProfile` suppresses `card` only; `python` is still reported.
              * @enum {string|null}
              */
-            needsRebuild: "python" | "card" | null;
+            needsRebuild: "python" | "card" | "torch" | null;
             /** @description The card the installer could not use; it installed for CPU. */
             fallback: {
                 wanted: string;

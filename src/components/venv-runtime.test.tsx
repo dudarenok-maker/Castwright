@@ -84,6 +84,7 @@ describe('VenvBootstrap — Rebuild (#433)', () => {
   it.each([
     ['python', /built for a different Python/i],
     ['card', /built for a different card/i],
+    ['torch', /It uses an old version of PyTorch with a known security hole\./],
   ] as const)('shows Rebuild when needsRebuild is %s', (needsRebuild, reason) => {
     render(<VenvBootstrap status={runtime({ needsRebuild })} />);
     expect(screen.getByTestId('venv-bootstrap-ready')).toHaveTextContent(reason);
@@ -229,6 +230,35 @@ describe('VenvBootstrap — following and fallback (#433)', () => {
   ])('shows the %s fallback', (wanted, sentence) => {
     render(<VenvBootstrap status={runtime({ fallback: { wanted, reason: 'pip failed' } })} />);
     expect(screen.getByText(sentence)).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      'path-too-long',
+      "Your AMD card could not be used, because Castwright's folder path is too long for AMD's files. Running on the CPU. Move Castwright to a folder with a shorter path, or turn on long paths in Windows, then rebuild the runtime in the Model Manager.",
+    ],
+    [
+      'card-unsupported',
+      "Your AMD card could not be used, because it cannot run AMD's current files. Running on the CPU.",
+    ],
+    [
+      'rocm-install-failed',
+      "Your AMD card could not be used, because AMD's files could not be installed. Running on the CPU. Check your internet connection and free disk space, then rebuild the runtime in the Model Manager.",
+    ],
+  ])('says why the AMD card is unused: %s (#6340)', (reason, sentence) => {
+    render(<VenvBootstrap status={runtime({ fallback: { wanted: 'amd', reason } })} />);
+    expect(screen.getByText(sentence)).toBeInTheDocument();
+  });
+
+  it('gives no AMD reason for another card (#6340)', () => {
+    render(
+      <VenvBootstrap
+        status={runtime({ fallback: { wanted: 'nvidia', reason: 'path-too-long' } })}
+      />,
+    );
+    expect(
+      screen.getByText('Your NVIDIA card could not be used; running on the CPU.'),
+    ).toBeInTheDocument();
   });
 
   it('shows no fallback line without one', () => {

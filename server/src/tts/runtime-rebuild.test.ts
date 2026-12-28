@@ -164,6 +164,59 @@ describe('readRuntimeRebuildInfo (#433)', () => {
   });
 });
 
+/** #6340 — a Windows AMD runtime still holding the old torch. */
+describe('readRuntimeRebuildInfo, outdated AMD torch (#6340)', () => {
+  const OLD = '2.8.0a0+gitfc14c65';
+  const amdRuntime = (
+    torch: string | null,
+    stamp: Record<string, string> = { profile: 'amd', pythonTag: 'cp312' },
+  ): string => {
+    const root = makeRuntime(stamp);
+    const sp = join(root, 'server', 'tts-sidecar', '.venv', 'Lib', 'site-packages');
+    mkdirSync(sp, { recursive: true });
+    if (torch !== null) mkdirSync(join(sp, `torch-${torch}.dist-info`));
+    return root;
+  };
+  const read = async (root: string, platform: NodeJS.Platform = 'win32') =>
+    (await readRuntimeRebuildInfo(root, { platform, probe: () => 'AMD Radeon', exists: () => false }))
+      .needsRebuild;
+
+  it.each([OLD, '2.9.1+rocm7.10.0'])('on Windows, torch %s needs a rebuild', async (torch) => {
+    expect(await read(amdRuntime(torch))).toBe('torch');
+  });
+
+  it.each(['2.10.0+rocm7.12.0', '2.11.0+rocm7.14.1', '3.0.0'])(
+    'torch %s is new enough',
+    async (torch) => {
+      expect(await read(amdRuntime(torch))).toBeNull();
+    },
+  );
+
+  it('a missing torch asks for nothing', async () => {
+    expect(await read(amdRuntime(null))).toBeNull();
+  });
+
+  it('an unreadable version asks for nothing', async () => {
+    expect(await read(amdRuntime('unknown'))).toBeNull();
+  });
+
+  it('a runtime without site-packages asks for nothing', async () => {
+    expect(await read(makeRuntime({ profile: 'amd', pythonTag: 'cp312' }))).toBeNull();
+  });
+
+  it.each(['nvidia', 'cpu'])('a %s stamp asks for nothing', async (profile) => {
+    expect(await read(amdRuntime(OLD, { profile, pythonTag: 'cp312' }))).toBeNull();
+  });
+
+  it('Linux asks for nothing', async () => {
+    expect(await read(amdRuntime(OLD), 'linux')).toBeNull();
+  });
+
+  it('python wins over torch', async () => {
+    expect(await read(amdRuntime(OLD, { profile: 'amd', pythonTag: 'cp311' }))).toBe('python');
+  });
+});
+
 /** What exec's own timeout rejects with. */
 const timedOut = () => Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM' });
 const linux = (probe: (cmd: string) => string | Promise<string>) => ({
