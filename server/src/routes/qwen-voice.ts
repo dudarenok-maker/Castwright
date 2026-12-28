@@ -53,11 +53,7 @@ import {
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { isCloneEntry, isLibraryVoiceUuid, readEntry } from '../workspace/voice-library.js';
 import { renameWithRetry, RENAME_RETRY_DELAYS_MS, RETRYABLE_CODES } from '../workspace/atomic-rename.js';
-import {
-  ABSENT_RECHECK_MS,
-  renameOptionalWithRetry,
-  waitForAbsentRecheck,
-} from '../workspace/rename-optional.js';
+import { ABSENT_RECHECK_MS, renameOptionalWithRetry } from '../workspace/rename-optional.js';
 import { withCastLock, withCastLocks } from '../workspace/cast-lock.js';
 import {
   borrowsVoiceLink,
@@ -579,7 +575,7 @@ async function copyBaseFamily(oldKey: string, newKey: string, late?: Set<string>
   const copied: string[] = [];
   let pending = family;
   for (let pass = 0; pass < 2 && pending.length > 0; pass++) {
-    if (pass > 0) await waitForAbsentRecheck();
+    if (pass > 0) await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
     const absent: typeof family = [];
     for (const [kind, suffix] of pending) {
       const dest = familyPath(kind, `${newKey}${suffix}`);
@@ -627,7 +623,7 @@ async function copyVariantFamilies(oldKey: string, newKey: string): Promise<stri
   const copied: string[] = [];
   const done = new Set<string>();
   for (let pass = 0; pass < 2; pass++) {
-    if (pass > 0) await waitForAbsentRecheck();
+    if (pass > 0) await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
     let present: Set<string>;
     try {
       present = new Set(await readdir(dir));
@@ -1165,8 +1161,15 @@ const fileSha = (path: string): string | null => {
     throw e;
   }
 };
+/* #6677 -- `fileSha`, with a second look at a file it finds absent. */
+function settledSha(path: string): string | null {
+  const first = fileSha(path);
+  if (first !== null) return first;
+  sleepSync(ABSENT_RECHECK_MS);
+  return fileSha(path);
+}
 function recordMintPrints(prints: Map<string, string | null>, files: string[]): void {
-  for (const f of files) prints.set(f, fileSha(f));
+  for (const f of files) prints.set(f, settledSha(f));
 }
 function refreshVariantCopies(
   c: CastCharacter,
@@ -1183,7 +1186,6 @@ function refreshVariantCopies(
       src: join(dir, `${oldKey}__${emotion}${s}`),
       dest: join(dir, `${newKey}__${emotion}${s}`),
     }));
-    if (members.some((m) => fileSha(m.dest) !== (prints.get(m.dest) ?? null))) continue; // not the mint's
     let lost = false;
     const changed = (): boolean =>
       members.some((m) => {
@@ -1197,6 +1199,9 @@ function refreshVariantCopies(
       sleepSync(ABSENT_RECHECK_MS);
       if (!changed()) continue;
     }
+    const found = members.map((m) => fileSha(m.dest));
+    if (found.includes(null)) sleepSync(ABSENT_RECHECK_MS); // #6677
+    if (members.some((m, i) => (found[i] ?? fileSha(m.dest)) !== (prints.get(m.dest) ?? null))) continue; // not the mint's
     for (const r of replaceFamilyMembers(members)) {
       if (!prints.has(r.dest) || prints.get(r.dest) === null) copied.push(r.dest);
       prints.set(r.dest, r.sha);
@@ -1204,7 +1209,8 @@ function refreshVariantCopies(
   }
 }
 /* Replace each `dest` with its `src`, a member whose src is absent (at both looks, one
-   shared wait apart, #6677) skipped. Each is staged
+   shared wait apart, #6677) skipped. A destination gets the same second look before it is
+   taken to have nothing to back up. Each is staged
    (copy, stamped fresh) next to its destination, and each destination it
    replaces is backed up, before any rename; if a rename still fails after its
    retries, the members already replaced are put back from their backups (or removed,
@@ -1218,16 +1224,18 @@ function replaceFamilyMembers(
   const staged: Array<{ tmp: string; dest: string; bak: string | null; sha: string | null }> = [];
   const keepBak = new Set<string>();
   try {
-    const seen = new Set(members.filter((m) => existsSync(m.src)));
-    if (seen.size < members.length) sleepSync(ABSENT_RECHECK_MS);
+    const paths = members.flatMap((m) => [m.src, m.dest]);
+    const seen = new Set(paths.filter((p) => existsSync(p)));
+    if (seen.size < paths.length) sleepSync(ABSENT_RECHECK_MS);
+    const there = (p: string): boolean => seen.has(p) || existsSync(p);
     for (const m of members) {
-      if (!seen.has(m) && !existsSync(m.src)) continue;
+      if (!there(m.src)) continue;
       const tmp = `${m.dest}.mint-${nanoid(8)}.tmp`;
-      const bak = existsSync(m.dest) ? `${m.dest}.mint-${nanoid(8)}.tmp` : null;
+      const bak = there(m.dest) ? `${m.dest}.mint-${nanoid(8)}.tmp` : null;
       staged.push({ tmp, dest: m.dest, bak, sha: null });
       copyFileSync(m.src, tmp, fsConstants.COPYFILE_EXCL);
       utimesSync(tmp, new Date(), new Date()); // a copy keeps its source's mtime on Windows
-      staged[staged.length - 1].sha = fileSha(tmp);
+      staged[staged.length - 1].sha = settledSha(tmp);
       if (bak) {
         copyFileSync(m.dest, bak, fsConstants.COPYFILE_EXCL);
         utimesSync(bak, new Date(), new Date());

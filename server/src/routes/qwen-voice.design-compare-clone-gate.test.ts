@@ -692,6 +692,23 @@ describe('separated-voice record writers at their own seams (#4109 pass 4)', () 
     expect(readRow('Book Two').voiceUuid).toBe('u_one');
   });
 
+  /* #6677 -- one miss must not leave the separated row on an empty key. */
+  it('a separation whose first copy misses the .pt still moves the row onto it (#6677)', async () => {
+    writeBook('Book One', 1, bookOneId, wren({ voiceUuid: 'u_one' }));
+    writeBook('Book Two', 2, bookTwoId, wren({ ...linkedToBookOne(), voiceUuid: 'u_one' }), false);
+    mkdirSync(qwenDir(), { recursive: true });
+    writeFileSync(join(qwenDir(), 'qwen-u_one.pt'), 'PT');
+    const { withCastLocks } = await import('../workspace/cast-lock.js');
+    const { separateVoiceLocked } = await import('./qwen-voice.js');
+    const dir = bookDir('Book Two');
+    hidden.copy = 'qwen-u_one.pt';
+    await withCastLocks([dir], () => separateVoiceLocked(dir, 'wren', [dir], [], writer, undefined, true));
+    expect(hidden.copy).toBe(''); // the fault fired
+    const u = readRow('Book Two').voiceUuid as string;
+    expect(u).not.toBe('u_one');
+    expect(readFileSync(join(qwenDir(), `qwen-${u}.pt`), 'utf8')).toBe('PT');
+  });
+
   /* M4: the same for the book-scoped mint, reached through the exported design core (an
      unconfirmed base design of a row with no uuid that no other book holds). */
   it('an unconfirmed mint in a book with no bookId writes an unnamed OwnStamp, not the empty file', async () => {

@@ -512,6 +512,82 @@ describe('series mint: a variant landing between the up-front copy and the walk 
     expect(read(`qwen-${uuid}__sad.pt`)).toBe('SAD-NEW');
   });
 
+  it('a mint copy hidden from the refresh’s check still gets the redesign (#6677)', async () => {
+    seed(withVariants({ sad: { name: 'qwen-v_wren__sad' } }));
+    writeBook('Book Two', [withVariants({ sad: { name: 'qwen-v_wren__sad' } })]);
+    plantBase();
+    plant('qwen-v_wren__sad.pt', 'SAD-OLD');
+    let fired = false;
+    castWrite.onCastWrite = (p) => {
+      if (fired || !p.includes('Book One')) return;
+      fired = true;
+      plant('qwen-v_wren__sad.pt', 'SAD-NEW');
+      syncHidden.read = `qwen-${/qwen-([^\\/"]+)__sad/.exec(readFileSync(p, 'utf8'))![1]}__sad.pt`;
+    };
+    const uuid = await mint();
+    expect(fired).toBe(true);
+    expect(syncHidden.read).toBe(''); // the fault fired
+    expect(read(`qwen-${uuid}__sad.pt`)).toBe('SAD-NEW');
+  });
+
+  it('a mint copy hidden just after it was written is still the mint’s to refresh (#6677)', async () => {
+    seed(withVariants({ sad: { name: 'qwen-v_wren__sad' } }));
+    writeBook('Book Two', [withVariants({ sad: { name: 'qwen-v_wren__sad' } })]);
+    plantBase();
+    plant('qwen-v_wren__sad.pt', 'SAD-OLD');
+    let fired = false;
+    castWrite.onCastWrite = (p) => {
+      if (fired || !p.includes('Book One')) return;
+      fired = true;
+      plant('qwen-v_wren__sad.pt', 'SAD-NEW');
+    };
+    syncHidden.read = '__sad.pt'; // the first synchronous read: the print of the new copy
+    const uuid = await mint();
+    expect(fired).toBe(true);
+    expect(syncHidden.read).toBe('');
+    expect(read(`qwen-${uuid}__sad.pt`)).toBe('SAD-NEW');
+  });
+
+  it('a staged refresh copy hidden from its print does not block the next refresh (#6677)', async () => {
+    seed(withVariants({ sad: { name: 'qwen-v_wren__sad' } }));
+    writeBook('Book Two', [withVariants({ sad: { name: 'qwen-v_wren__sad' } })]);
+    writeBook('Book Three', [withVariants({ sad: { name: 'qwen-v_wren__sad' } })]);
+    plantBase();
+    plant('qwen-v_wren__sad.pt', 'SAD-OLD');
+    let writes = 0;
+    castWrite.onCastWrite = () => {
+      if (++writes > 2) return;
+      plant('qwen-v_wren__sad.pt', `SAD-NEW-${writes}`);
+    };
+    syncHidden.read = '.tmp';
+    const uuid = await mint();
+    expect(syncHidden.read).toBe('');
+    expect(read(`qwen-${uuid}__sad.pt`)).toBe('SAD-NEW-2');
+  });
+
+  it('a mint copy hidden when it is backed up is still put back after a failed rename (#6677)', async () => {
+    seed(withVariants({ sad: { name: 'qwen-v_wren__sad' } }));
+    writeBook('Book Two', [withVariants({ sad: { name: 'qwen-v_wren__sad' } })]);
+    plantBase();
+    plant('qwen-v_wren__sad.pt', 'SAD-OLD');
+    plant('qwen-v_wren__sad.json', 'SAD-OLD-J');
+    let fired = false;
+    castWrite.onCastWrite = (p) => {
+      if (fired || !p.includes('Book One')) return;
+      fired = true;
+      plant('qwen-v_wren__sad.pt', 'SAD-NEW');
+      plant('qwen-v_wren__sad.json', 'SAD-NEW-J');
+      syncHidden.exists = `qwen-${/qwen-([^\\/"]+)__sad/.exec(readFileSync(p, 'utf8'))![1]}__sad.pt`;
+    };
+    syncRenameFails.on = /qwen-[^\\/]+__sad\.json$/;
+    syncRenameFails.times = 1;
+    syncRenameFails.code = 'EINVAL';
+    await expect(mint()).rejects.toThrow(/EINVAL/);
+    expect(syncHidden.exists).toBe('');
+    const uuid = rowOf('Book One').voiceUuid;
+    expect(read(`qwen-${uuid}__sad.pt`)).toBe('SAD-OLD');
+  });
+
   it('a transient EPERM on the refresh’s rename is retried, and the refresh completes (PR #4052 pass 4)', async () => {
     seed(withVariants({ sad: { name: 'qwen-v_wren__sad' } }));
     plantBase();
@@ -868,6 +944,7 @@ describe('a variant recorded after the mint re-keyed the rows follows the mint (
     expect(read(`qwen-${uuid}__excited.pt`)).toBe('EXCITED-PT');
   });
 
+  /* #6677 -- one hidden look while the take follows the mint. */
   it('a standalone book follows its own mint too', async () => {
     rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

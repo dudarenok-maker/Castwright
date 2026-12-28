@@ -11,6 +11,19 @@ import express, { type Express } from 'express';
 import request from 'supertest';
 
 const fail = vi.hoisted(() => ({ copySuffix: null as string | null, castWrite: false, fired: false }));
+/* #6677 -- the next `times` existsSync calls for a path ending so do not see it. */
+const hidden = vi.hoisted(() => ({ suffix: '', times: 0 }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const existsSync = (path: Parameters<typeof actual.existsSync>[0]) => {
+    if (hidden.times > 0 && String(path).replace(/\\/g, '/').endsWith(hidden.suffix)) {
+      hidden.times--;
+      return false;
+    }
+    return actual.existsSync(path);
+  };
+  return { ...actual, default: { ...actual, existsSync }, existsSync };
+});
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const inject = (code: string) => {
@@ -148,6 +161,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   Object.assign(fail, { copySuffix: null, castWrite: false, fired: false });
+  Object.assign(hidden, { suffix: '', times: 0 });
   rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(join(root, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(join(root, 'voice-library'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -453,6 +467,29 @@ describe('POST copy-voice', () => {
       [bob()],
     );
     await expectRefused(() => copy(), 409, CLONED);
+  });
+
+  it.each([
+    ['once: refused as unreadable', 1, 503],
+    ['through the recheck: never copied', 2, 409],
+  ])('R1 a library .pt hidden %s (#6677)', async (_what, times, status) => {
+    libraryVoice('{ damaged');
+    books([wren({ overrideTtsVoices: { qwen: libSlot } })], [bob()]);
+    const before = snapshot();
+    Object.assign(hidden, { suffix: 'voices/qwen/qwen-lib.pt', times });
+    const res = await copy();
+    expect(hidden.times).toBe(0); // the fault fired
+    expect(res.status).toBe(status);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('asks before replacing a linked voice whose book’s cast is hidden for one look (#6677)', async () => {
+    books([wren()], [bob(linkTo(threeId, 'far'))]);
+    writeBook('Book Three', threeId, [character('far', 'Far', { overrideTtsVoices: slot(BOB_KEY) })]);
+    voice(`${BOB_KEY}.pt`);
+    Object.assign(hidden, { suffix: 'Book Three/.audiobook/cast.json', times: 1 });
+    await expectRefused(() => copy(), 409, VOICE_EXISTS);
+    expect(hidden.times).toBe(0); // the fault fired
   });
 
   it('R1 refuses a cloned target even with replace: true', async () => {

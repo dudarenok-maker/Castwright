@@ -70,7 +70,7 @@ import { getResolvedSidecarUrl, getResolvedTtsModelKey } from '../workspace/user
 import { bookStateLanguage, bookStateLanguageOrNull } from '../workspace/scan.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { renameWithRetry } from '../workspace/atomic-rename.js';
-import { renameOptionalWithRetry, waitForAbsentRecheck } from '../workspace/rename-optional.js';
+import { renameOptionalWithRetry, onRecheck } from '../workspace/rename-optional.js';
 import { withCastLock, withCastLocks, withLibraryVoiceLock } from '../workspace/cast-lock.js';
 import { BOOK_GONE, bookJobKinds, peekBook, withBookOp, withBookOps, type BookHandle } from '../workspace/book-op-lock.js';
 import {
@@ -1162,35 +1162,33 @@ voiceLibraryRouter.post('/promote', async (req: Request, res: Response) => {
       });
     }
 
+    const sourceKey = assignedLibraryUuid
+      ? `qwen-${assignedLibraryUuid}`
+      : qwenStorageKey({ voiceUuid: character.voiceUuid, voiceId: character.voiceId }, characterId);
+    /* #6677 -- ONE settled answer for the gate below and the copy after it: OneDrive can
+       hide the `.pt` for a moment, and a file that was absent for the gate must never be
+       copied just because it is visible a little later. */
+    const hasPt = await onRecheck(async () => existsSync(qwenVoicePtPath(sourceKey)));
+
     /* Fail CLOSED on absent evidence: the slot names an entry whose manifest
        can't be read (corrupt, EBUSY, an offline placeholder) while its bytes
        exist, so "not a clone" can't be proven. Refuse with a retryable message
        that makes no claim about the voice; a missing `.pt` has nothing to copy
        and still takes the persona-only path below. */
-    if (
-      assignedLibraryUuid &&
-      !sourceEntry &&
-      existsSync(qwenVoicePtPath(`qwen-${assignedLibraryUuid}`))
-    ) {
+    if (assignedLibraryUuid && !sourceEntry && hasPt) {
       return res.status(503).json({
         error: "Couldn't read this voice's details just now, so it wasn't saved. Try again in a moment.",
       });
     }
 
-    const sourceKey = assignedLibraryUuid
-      ? `qwen-${assignedLibraryUuid}`
-      : qwenStorageKey({ voiceUuid: character.voiceUuid, voiceId: character.voiceId }, characterId);
     const libraryUuid = nanoid();
     const targetKey = `qwen-${libraryUuid}`;
 
     let qwenStatus: VoiceLibraryEngineStatus;
-    if (existsSync(qwenVoicePtPath(sourceKey))) {
+    if (hasPt) {
       await copyFile(qwenVoicePtPath(sourceKey), qwenVoicePtPath(targetKey));
-      let hasManifest = existsSync(qwenVoiceSidecarPath(sourceKey));
-      if (!hasManifest) {
-        await waitForAbsentRecheck(); // #6677 -- OneDrive can hide it for a moment
-        hasManifest = existsSync(qwenVoiceSidecarPath(sourceKey));
-      }
+      // #6677 -- OneDrive can hide it for a moment
+      const hasManifest = await onRecheck(async () => existsSync(qwenVoiceSidecarPath(sourceKey)));
       if (hasManifest) {
         await copyFile(qwenVoiceSidecarPath(sourceKey), qwenVoiceSidecarPath(targetKey));
         await stampKeyVoiceId(targetKey).catch(() => {});
