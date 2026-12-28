@@ -61,13 +61,21 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 
 ### NVIDIA machines move to CUDA 13 (#6319)
 
-- **New versions.** NVIDIA installs move to `torch 2.14.1+cu132`, `torchaudio 2.11.1+cu132`, `onnxruntime-gpu 1.32` and the CUDA 13.2 libraries, installed together in one pip call. CPU installs move to torch 2.14.1; macOS stays on 2.11.0. This closes three PyTorch security alerts on Windows and Linux.
+- **New versions.** NVIDIA installs move to `torch 2.14.1+cu132`, `torchaudio 2.11.1+cu132`, `onnxruntime-gpu 1.32` and the CUDA 13.2 libraries, installed together in one pip call. CPU installs move to torch 2.14.1, and so do Macs (#6562, next section). This closes three PyTorch security alerts.
 - **Driver and cards.** NVIDIA driver 580 or newer is checked before anything is changed; a driver that cannot be read does not stop the install. Cards older than the GTX 16 and RTX 20 series are dropped: Kokoro runs on the CPU on them.
 - **Updating.** The first update downloads about 3.5 GB; keep at least 15 GB free. If an update stops, update again; if the voice engine does not start before that, free disk space first. NVIDIA machines on v1.16 or older update to v1.18.0 first: their updater stops at pip and the old version keeps running. After a refused driver check in Pinokio, update the driver and press **Update** again.
 - **Manual installs** on NVIDIA use `pip install -r requirements/manual.txt`; `requirements.txt` alone now stops.
 - **Whisper on the graphics card** needs one extra CUDA 12 library (about 600 MB), installed only for people who use it there. Whisper runs on the CPU until it is in place, and the app says so. The setup wizard has an optional **Speech check** item.
 - **Kokoro says where it really ran.** If ONNX Runtime moves Kokoro to the CPU although the card was asked for, the app reports it.
 - **ARM computers with an NVIDIA card** can now use it for Kokoro, with driver 580 or newer. Nobody has tried it on such a machine yet. Whisper runs on the CPU there.
+
+### Macs move to PyTorch 2.14.1 (#6562, #6563)
+
+- **New versions.** Macs move from torch and torchaudio 2.11.0 to torch 2.14.1 and torchaudio 2.11.1, which includes the security fix GHSA-rrmf-rvhw-rf47. Nobody has run this on a Mac yet.
+- **macOS 14 or newer and Apple Silicon are needed.** Setup, the in-app update and **Rebuild** check this before they change the voice engine. An in-app update on an older Mac stops before it changes anything, and the old version keeps running. From v1.16 or older the stop comes from pip (`No matching distribution found for torch==2.14.1`).
+- **Pinokio.** **Update** has already fetched the new app when the check refuses. People with an older or Intel Mac should not press **Update** or **Reset**.
+- **Intel Macs cannot run the voice engine (#6563).** The documents and the app said otherwise.
+- **Pinokio's Reset checks the computer before it removes anything.**
 
 ## ⚡ Analysis
 

@@ -66,11 +66,39 @@ Pinokio has already fetched the new app when the driver check refuses, and the v
 
 ### An update stopped and the voice engine does not start
 
-Free some disk space, then update again. As a last resort, delete the `venv` folder (see "Going back to v1.18 by hand" for where it is) and run setup.
+Free some disk space, then update again. As a last resort, delete the `venv` folder (see "Going back to v1.18 by hand" for where it is) and run setup. Do not do this on a Mac that 1.19.0 refuses (see "Macs and 1.19.0" below): it cannot make a new one.
 
 ### Whisper runs on the CPU
 
 Whisper uses the CPU unless you set it to the graphics card. On the card it needs one more library (about 600 MB): press **Download** in the notice, or **Try again** if the install failed. If the notice says Whisper could not use the graphics card, the server log has the details. After an error during a transcription, Whisper stays on the CPU until the voice engine restarts. On Linux on ARM it always runs on the CPU.
+
+## Macs and 1.19.0
+
+1.19.0 needs a Mac with Apple Silicon (M1 or newer) and macOS 14 or newer.
+
+### "This Mac's macOS is older than version 14 …"
+
+The full message is: "This Mac's macOS is older than version 14, which this release needs. Update macOS, then try again. The voice engine was not changed." Update macOS, then try again.
+
+### "This is an Intel Mac …"
+
+The full message is: "This is an Intel Mac. This release needs a Mac with Apple Silicon (M1 or newer). The voice engine was not changed." The voice engine cannot be installed on an Intel Mac.
+
+### What a refused Mac keeps
+
+- **A release install that updates in the app** stays complete on its old version.
+- **Pinokio:** **Update** has already fetched the new app when the check refuses, so the app is 1.19.0 and the voice engine is the old one. Nobody has tried that mix.
+- **A source checkout** ends up the same way after `git pull`: the 1.19.0 app and the old voice engine. Nobody has tried that mix either.
+
+So on a Mac that cannot run macOS 14, and on an Intel Mac: in Pinokio, do not press **Update** or **Reset**. Stay on v1.18.0, and do not delete the runtime folder, because 1.19.0 cannot make a new one. Pinokio has no button to go back to an older version. **Reset** in v1.18.0 has no check and removes the runtime first.
+
+### The update stopped and you do not see why
+
+On a phone or another computer the app only says "The new version's install recipe could not be loaded. See the server log for details." In Pinokio, **Update** can end without a visible error; the sentence is in its terminal.
+
+### "No matching distribution found for torch==2.14.1" on a Mac
+
+This is pip's text for the same problem: a Mac with a macOS older than 14, or an Intel Mac. You see it after a manual install, or in the server's window when updating from v1.16 or older. The app itself then only says that the pip step failed.
 
 ## Failures the app can name
 

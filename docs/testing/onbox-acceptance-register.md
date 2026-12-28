@@ -1433,19 +1433,24 @@ These cards are dropped, and none has been tried.
 
 **Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
-### BLK116 · CUDA 13 changes nothing on a Mac ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a Mac**
+### BLK116 · PyTorch 2.14.1 runs on a Mac ([#6562](https://github.com/dudarenok-maker/Castwright/issues/6562)) · **a Mac**
 
-A Mac stays on PyTorch 2.11.0, and nothing has run on macOS.
+A Mac moves to torch 2.14.1 and torchaudio 2.11.1, and nobody has run that pair with Castwright on macOS.
 
-**Owed:**
+**Owed:** On an Apple Silicon Mac with macOS 14 or newer:
 
-- **One start and one line.** The updated app starts the voice engine and Kokoro speaks a line.
+- **Install and update.** A fresh install and an in-app update from v1.18.0 both end with torch 2.14.1 and torchaudio 2.11.1 and a clean `pip check`.
+- **Qwen.** Qwen designs a voice and renders a chapter with `device=mps` in the log.
+- **Coqui and Kokoro.** Each renders a chapter.
+- **Comparison.** Time and sound are compared with v1.18.0 or an earlier `main` on the same Mac.
 
-**Proven so far:** Nothing on macOS.
+Nothing is owed for `TORCH_DISABLE_NATIVE_JIT=1` (plan 313, decision 8): in the Windows build of torch 2.14.1 these kernels exist for CUDA and XPU only, so on a Mac the flag should have nothing to switch off.
 
-**Setup:** Blocked: no Mac available.
+**Proven so far:** Unit tests, and pip resolving the pair for macOS 14. The refusals have unit tests only.
 
-**Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+**Setup:** Blocked: no Mac here; ask the tester in [#6399](https://github.com/dudarenok-maker/Castwright/issues/6399).
+
+**Criteria:** Issue [#6562](https://github.com/dudarenok-maker/Castwright/issues/6562).
 
 ---
 

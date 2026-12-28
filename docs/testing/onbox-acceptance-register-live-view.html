@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="288" data-publish-id="62f62376e768"></div>
+  <div hidden data-published-as="289" data-publish-id="21a28b412fc5"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -1536,16 +1536,20 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">BLK116</span><span class="iname">CUDA 13 changes nothing on a Mac</span><span class="risk">a Mac</span><span class="chev">›</span></summary>
+      <summary><span class="num">BLK116</span><span class="iname">PyTorch 2.14.1 runs on a Mac</span><span class="risk">a Mac</span><span class="chev">›</span></summary>
       <div class="body">
-        <p>A Mac stays on PyTorch 2.11.0, and nothing has run on macOS. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
-        <p><strong>Owed:</strong></p>
+        <p>A Mac moves to torch 2.14.1 and torchaudio 2.11.1, and nobody has run that pair with Castwright on macOS. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a>)</p>
+        <p><strong>Owed:</strong> On an Apple Silicon Mac with macOS 14 or newer:</p>
         <ul>
-          <li><strong>One start and one line.</strong> The updated app starts the voice engine and Kokoro speaks a line.</li>
+          <li><strong>Install and update.</strong> A fresh install and an in-app update from v1.18.0 both end with torch 2.14.1 and torchaudio 2.11.1 and a clean <code>pip check</code>.</li>
+          <li><strong>Qwen.</strong> Qwen designs a voice and renders a chapter with <code>device=mps</code> in the log.</li>
+          <li><strong>Coqui and Kokoro.</strong> Each renders a chapter.</li>
+          <li><strong>Comparison.</strong> Time and sound are compared with v1.18.0 or an earlier <code>main</code> on the same Mac.</li>
         </ul>
-        <p><strong>Proven so far:</strong> Nothing on macOS.</p>
-        <p><strong>Setup:</strong> Blocked: no Mac available.</p>
-        <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
+        <p>Nothing is owed for <code>TORCH_DISABLE_NATIVE_JIT=1</code> (plan 313, decision 8): in the Windows build of torch 2.14.1 these kernels exist for CUDA and XPU only, so on a Mac the flag should have nothing to switch off.</p>
+        <p><strong>Proven so far:</strong> Unit tests, and pip resolving the pair for macOS 14. The refusals have unit tests only.</p>
+        <p><strong>Setup:</strong> Blocked: no Mac here; ask the tester in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>.</p>
+        <p><strong>Criteria:</strong> Issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a>.</p>
       </div>
     </details>
   </section>
