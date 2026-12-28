@@ -24,13 +24,15 @@ const STEPS = {
 
 /** Start a step with its output going straight to the terminal. */
 function start({ command, args }, spawn) {
-  const output = { stdio: 'inherit', windowsHide: true };
-  if (command === 'node') return spawn(process.execPath, args, output);
+  const output = { stdio: 'inherit' };
+  // windowsHide is written inside each call: the repo's guard test reads only that text.
+  if (command === 'node') return spawn(process.execPath, args, { ...output, windowsHide: true });
   // npm is npm.cmd on Windows, which needs a shell. One command string there avoids
   // Node's DEP0190 warning; every part is a fixed string, never user input.
   const windows = process.platform === 'win32';
   return spawn(windows ? [command, ...args].join(' ') : command, windows ? [] : args, {
     ...output,
+    windowsHide: true,
     shell: windows,
   });
 }
