@@ -27,6 +27,7 @@ import {
 import type { Analyzer, StageCall } from '../types.js';
 import type { StageRunner } from './stage-runner.js';
 import { stripReasoningControlTokens } from './parse.js';
+import { readUnitsLineByLine } from './units-lines.js';
 
 export class TransportAnalyzer implements Analyzer {
   constructor(readonly runner: StageRunner) {}
@@ -81,6 +82,7 @@ export class TransportAnalyzer implements Analyzer {
         promptMd,
         grammarSchema: stage2UnitsGrammarSchema,
         validationSchema: stage2UnitsSchema,
+        salvage: (raw) => readUnitsLineByLine(raw, call.inputBody ?? ''),
       },
       call,
     );
