@@ -23,6 +23,7 @@ describe('useSetupDiagnosis', () => {
         analyzer: { status: 'pass' as const, cause: 'pass' as const, message: '', remediation: '' },
       },
       info: { gpu: 'cuda', vramTotalMb: null },
+      speechCheck: { mode: 'off' as const, library: 'not-needed' as const },
     };
     vi.spyOn(api.api, 'getSetupReadiness').mockResolvedValue(readiness);
     const { result } = renderHook(() => useSetupDiagnosis());
@@ -39,6 +40,7 @@ describe('useSetupDiagnosis', () => {
         analyzer: { status: 'pass' as const, cause: 'pass' as const, message: '', remediation: '' },
       },
       info: { gpu: '', vramTotalMb: null },
+      speechCheck: { mode: 'off', library: 'not-needed' },
     });
     renderHook(() => useSetupDiagnosis(5_000));
     await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
@@ -58,6 +60,7 @@ describe('useSetupDiagnosis', () => {
         analyzer: { status: 'pass' as const, cause: 'pass' as const, message: '', remediation: '' },
       },
       info: { gpu: '', vramTotalMb: null },
+      speechCheck: { mode: 'off', library: 'not-needed' },
     });
     const { result } = renderHook(() => useSetupDiagnosis(60_000));
     await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
@@ -75,6 +78,7 @@ describe('useSetupDiagnosis', () => {
         analyzer: { status: 'pass' as const, cause: 'pass' as const, message: '', remediation: '' },
       },
       info: { gpu: '', vramTotalMb: null },
+      speechCheck: { mode: 'off', library: 'not-needed' },
     });
     const { unmount } = renderHook(() => useSetupDiagnosis(5_000));
     await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));

@@ -171,7 +171,7 @@ The picked row and every `seriesBooks` entry with `state: 'differs'` get the voi
 
 ### Manual acceptance walkthrough
 
-On the box, row A150 of the on-box register: a Kokoro character is switched to Qwen from a card and a chapter is rendered in the new voice; in a two-book series, "Only this book" followed by a new design in the other book leaves the first book's voice as it was.
+On the box, row A155 of the on-box register: a Kokoro character is switched to Qwen from a card and a chapter is rendered in the new voice; in a two-book series, "Only this book" followed by a new design in the other book leaves the first book's voice as it was.
 
 ## Ship notes
 

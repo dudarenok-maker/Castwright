@@ -89,8 +89,8 @@ networkx==3.7
 num2words==0.5.14
 numba==0.68.1
 numpy==2.5.5
-onnxruntime-gpu==1.26.0
-onnxruntime==1.26.0
+onnxruntime-gpu==1.32.0
+onnxruntime==1.32.0
 orjson==3.13.0
 packaging==26.4
 pandas==3.1.2

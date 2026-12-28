@@ -6510,7 +6510,7 @@ paths:
                   kokoroCpuReason:
                     type: string
                     nullable: true
-                    enum: [no-build, not-installed, null]
+                    enum: [no-build, not-installed, not-working, null]
                     description: |
                       Why Kokoro has no GPU support, as `RuntimeStatus.kokoroCpuReason`.
 
@@ -12319,7 +12319,7 @@ components:
 
     SetupReadiness:
       type: object
-      required: [ready, completedAt, blockers, info]
+      required: [ready, completedAt, blockers, info, speechCheck]
       properties:
         ready:
           type: boolean
@@ -12342,6 +12342,19 @@ components:
           properties:
             gpu: { type: string }
             vramTotalMb: { type: integer, nullable: true }
+        speechCheck:
+          type: object
+          required: [mode, library]
+          description: How the speech check is set. Never a blocker; `ready` does not read it.
+          properties:
+            mode:
+              type: string
+              enum: ['off', cpu, gpu]
+              description: "`off` when `qa.asr.enabled` is false; otherwise the kind of device Whisper is set to. `cpu` also when it is set to the card on a runtime that cannot use it."
+            library:
+              type: string
+              enum: [not-needed, present, missing, unsupported]
+              description: The graphics card library for Whisper on this machine, whatever `mode` is.
 
     SetupCompleteResponse:
       type: object
@@ -12447,11 +12460,13 @@ components:
         kokoroCpuReason:
           type: string
           nullable: true
-          enum: [no-build, not-installed, null]
+          enum: [no-build, not-installed, not-working, null]
           description: |
             Why Kokoro runs on the CPU although the runtime is for an NVIDIA card.
             `no-build`: there is no GPU build of ONNX Runtime for this machine.
-            `not-installed`: its GPU support is not installed. Null otherwise,
+            `not-installed`: its GPU support is not installed. `not-working`:
+            the voice engine reports that Kokoro could not use the card, and no
+            other reason applies. Null otherwise,
             while Kokoro's voice files are not installed, while the voice engine
             reports the Kokoro package missing or failing to import, while a
             runtime job runs, and when the voice engine verified CUDA.

@@ -28,8 +28,9 @@ owner: null
 
 - **User:** Full-book dialogue attribution — worst today on Russian, but shared across every
   supported language (en/es/fr/de/ru) — becomes fixable in one triage sitting instead of
-  unreviewable. Tag-provable mistakes (the text names the speaker) are corrected before the user
-  ever looks; what the evidence genuinely can't decide lands as an honestly-low-confidence flag
+  unreviewable. A line the model left without a speaker takes the one the text's tag names before
+  the user ever looks; where the model named a cast member and the evidence disagrees, or the
+  evidence can't decide, the line lands as an honestly-low-confidence flag
   in the existing manuscript low-confidence navigator, which today never fires at all (every one
   of 14,065 sentences on the measured book self-reported confidence ≥ 0.8).
 - **Technical:** Model self-reported confidence is discarded and replaced with a derived value
@@ -95,6 +96,7 @@ full commit history):
    export const CONFIDENCE = {
      TAG_CONFIRM: 0.95,
      TAG_CORRECT: 0.9,
+     TAG_KEEP_FLAG: 0.6,
      TAG_SPAN: 0.9,
      PRONOUN_CONFIRM: 0.85,
      PRONOUN_CORRECT: 0.8,
@@ -115,16 +117,35 @@ full commit history):
    outranks `alternation`, which outranks `unanchored` — and every flag-worthy case (anything the
    evidence could not prove) lands strictly below the manuscript view's existing `< 0.75`
    low-confidence triage threshold. Tuning the exact numbers is fine; reordering the tiers is not.
-2. **Strong tags outrank everything (hard invariant).** Nothing — not the model's own guess, not
-   alternation, not escalation (§6) — may override a *strong* `tag-name` attribution. Enforced in
-   `decideAnchoredSpeech`'s `tag-name` case (confirm-or-correct, never
-   flag-and-keep-model) and independently re-asserted in the escalation acceptance rules
-   (`escalation.ts` — a proposed id is rejected if it contradicts any `tag-name` evidence, per
-   spec §6 "Acceptance rules").
+2. **A tag never replaces a cast member the model named (hard invariant, #6492, owner decision
+   2026-12-27).** When a *strong* `tag-name` disagrees with a model speaker that is on the roster
+   and is neither `narrator` nor an unknown bucket, the model's speaker stays and the line is
+   marked for review (`tag-keep-flag:<model>-vs-<tag>`, bucket `flagged`, `TAG_KEEP_FLAG` 0.6).
+   When the model named `narrator`, an unknown bucket or nobody in the cast, the tag still fills in
+   the speaker (`tag-correct`). All languages, both reply formats. Escalation neither queries nor
+   marks a `tag-keep-flag` line, so the mark costs no model call, and it never fills a line that
+   has a `tag-name` speaker. When the current speaker is a cast member, script review is told
+   `structure names <Name>` (keep the current speaker unless the text clearly shows otherwise)
+   instead of `tag→<Name>`, whether the evidence is a tag, a pronoun or turn-taking.
+   `char-narrator` counts as the narrator, like `narrator`.
+
+   Why: on the #6180 saved replies for 120 labelled English passages (54,923 spoken words),
+   replacing was nearly always wrong. Right speaker before -> after this rule: local long
+   89.87 -> 92.07, local short 91.04 -> 93.79, Gemini long 91.61 -> 94.21, Gemini short
+   89.66 -> 92.16.
+
+   Chinese, the same saved replies (long format, local model, 2,984 spoken lines): the engine
+   changed the model's speaker on 905 lines before #6491, on 37 with #6491 and on 5 with this rule
+   too. On spoken lines where the local and Gemini models agree, it keeps that speaker for 98.0%
+   with #6491 and 99.9% with both (passages #6491 was not tuned on: 97.9% and 100%). Chinese has
+   no labels, so this counts lines kept, not lines right. Newly marked lines per 1,000 spoken
+   lines: English novels 25 to 32, German 40 to 54, Chinese 11 to 18, other groups 1 to 11.
+   Russian was not measured.
 
    > **Updated 2026-07-21 (deterministic tuning — spec/plan
    > `docs/superpowers/{specs,plans}/2026-07-21-attribution-deterministic-tuning*`).** The
-   > invariant now holds for *strong* tags only. A `tag-name` minted from a **beat-only
+   > invariant of that time (a tag force-corrects any disagreement) was limited to *strong* tags;
+   > #6492 above then removed the replacement of a cast member altogether. A `tag-name` minted from a **beat-only
    > quote-paragraph narration gap** (e.g. `"Stop." Anton frowned.` — a beat verb, no speech
    > verb) is marked `speaker.strength: 'weak'` in the parser (A1). A weak tag the model
    > **disagrees** with now **keeps the model id and flags** (`tag-weak-keep-flag:<model>-vs-<tag>`,
@@ -199,7 +220,7 @@ full commit history):
 
 | Key | Env var | Type | Default | Help |
 |---|---|---|---|---|
-| `analyzer.structure.enabled` | `STRUCTURE_ENGINE` | boolean | `true` | Deterministic dialogue-structure pass that corrects tag-proven attributions and derives honest confidence. Off = pre-engine behaviour. |
+| `analyzer.structure.enabled` | `STRUCTURE_ENGINE` | boolean | `true` | Deterministic dialogue-structure pass that checks attributions against speech tags and derives honest confidence. Off = pre-engine behaviour. |
 | `analyzer.structure.escalation` | `ATTRIBUTION_ESCALATION` | enum (`off`\|`local`\|`cloud`) | `'local'` | Second-pass re-query of unresolved dialogue windows: `'local'` uses the configured analyzer, `'cloud'` the Gemini-API Gemma model, `'off'` disables. |
 | `analyzer.structure.maxWindowsPerChapter` | `ESCALATION_MAX_WINDOWS_PER_CHAPTER` | integer, min 0 | `120` | Cap on re-queried conversation windows per chapter. |
 | `analyzer.structure.maxWindowsPerBook` | `ESCALATION_MAX_WINDOWS_PER_BOOK` | integer, min 0 | `600` | Cap on re-queried conversation windows per full-book analysis. |
@@ -257,10 +278,10 @@ rules — expected behaviour, not data loss.
   - `aligner.test.ts` — glyph/whitespace drift, dash-variant/ellipsis normalization, duplicate-span
     tolerance, below-floor flag-only fallback.
   - `cross-examine.test.ts` — the full §5.3 matrix as table-driven cases, both hard invariants
-    (continuation exemption; tag-name never overridden) as dedicated cases, derived-vs-model
+    (continuation exemption; a tag never replaces a named cast member) as dedicated cases, derived-vs-model
     confidence replacement.
   - `escalation.test.ts` — selector windowing, acceptance rules, RECITATION-skip (empty-body
-    detection, not exception-based), budget caps, tag-name-never-overridden re-asserted
+    detection, not exception-based), budget caps, tag-line-never-filled re-asserted
     independently inside escalation's own acceptance path.
 - Vitest server, integration:
   - `server/src/routes/analysis.structure-engine.test.ts` (tasks 8/9b) — `attributeChapterStage2`

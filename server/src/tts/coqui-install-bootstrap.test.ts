@@ -9,8 +9,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { CoquiInstallBootstrap, type CoquiInstallOptions } from './coqui-install-bootstrap.js';
 import type { CoquiInstallState } from './coqui-install-detect.js';
+import { addTorch } from './test-support/fake-ort-venv.js';
 // @ts-expect-error — plain-JS install script, no .d.ts.
-import { ORT_LOAD_CHECK } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { ORT_LOAD_CHECK, writeOrtMarker } from '../../tts-sidecar/scripts/install-ort.mjs';
 
 /* Every bootstrap under test gets the offline seams: no real supervisor hold,
    no real pip swap. */
@@ -416,7 +417,7 @@ describe('CoquiInstallBootstrap', () => {
         holdSidecarFn: recordingHold(calls),
         restoreOrtFn: async () => {
           calls.push('ort');
-          throw new Error('pip install --force-reinstall --no-deps onnxruntime-gpu>=1.26,<1.27 exited with code 1. network down');
+          throw new Error('pip install --force-reinstall --no-deps onnxruntime-gpu>=1.32,<1.33 exited with code 1. network down');
         },
       });
       const job = b.start();
@@ -475,8 +476,8 @@ describe('CoquiInstallBootstrap', () => {
           spawned.push({ cmd, args: [...args] });
           if (args.includes('--force-reinstall')) {
             // The GPU wheel landing, as the real pip step would.
-            mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true });
-            writeFileSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info', 'METADATA'), 'Version: 1.26.0\n');
+            mkdirSync(join(sp, 'onnxruntime_gpu-1.32.0.dist-info'), { recursive: true });
+            writeFileSync(join(sp, 'onnxruntime_gpu-1.32.0.dist-info', 'METADATA'), 'Version: 1.32.0\n');
           }
           return makeFakeChild(0) as never;
         },
@@ -495,8 +496,37 @@ describe('CoquiInstallBootstrap', () => {
         ['-m', 'pip', 'install'],
       ]);
       expect(spawned[1].args).toContain('--force-reinstall');
-      expect(existsSync(join(sp, 'onnxruntime-1.26.0.dist-info', 'INSTALLER'))).toBe(true); // marker written last
+      expect(existsSync(join(sp, 'onnxruntime-1.32.0.dist-info', 'INSTALLER'))).toBe(true); // marker written last
     });
+
+    it.each(['2.11.0+cu128', '2.11.0'])(
+      'a runtime with torch %s: no swap step, the marker stays, and a failed installer adds no runtime sentence (#6319)',
+      async (torch) => {
+        vi.stubEnv('ACCELERATOR', undefined);
+        vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+        const { repoRoot, sp } = tempRepo('nvidia');
+        addTorch(sp, torch);
+        writeOrtMarker(sp, '1.26.0');
+        const spawned: string[][] = [];
+        const { fn: detectFn } = detectSequence(['not-installed', 'ready']);
+        const b = new CoquiInstallBootstrap({
+          generationActiveFn: () => false,
+          repoRoot,
+          detectFn,
+          spawnFn: (_cmd, args) => {
+            spawned.push([...args]);
+            return makeFakeChild(args[0].endsWith('install-coqui.mjs') ? 1 : 0) as never;
+          },
+          holdSidecarFn: (fn) => fn(),
+        });
+        const job = b.start();
+        await until(() => b.getJob(job.id)?.status === 'error');
+        expect(spawned.filter((a) => a.includes('pip'))).toEqual([]);
+        expect(spawned.some((a) => a.includes(LOAD_CHECK_CODE))).toBe(true);
+        expect(existsSync(join(sp, 'onnxruntime-1.26.0.dist-info', 'INSTALLER'))).toBe(true);
+        expect(b.getJob(job.id)?.error).toBe('install-coqui.mjs exited with code 1.');
+      },
+    );
 
     it('cpu-stamped venv: no pip after the installer (plain onnxruntime is correct there)', async () => {
       vi.stubEnv('ACCELERATOR', undefined);

@@ -37,6 +37,7 @@ function readinessWith(
     completedAt: null,
     blockers: { sidecar: PASS, tts: PASS, ffmpeg: PASS, analyzer: PASS, ...overrides },
     info: { gpu: '', vramTotalMb: null },
+    speechCheck: { mode: 'off', library: 'not-needed' },
   };
 }
 

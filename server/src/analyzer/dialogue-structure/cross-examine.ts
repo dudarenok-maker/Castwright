@@ -6,6 +6,7 @@ import {
   opensStraightSingle,
   usesStraightSingleQuotes,
 } from './straight-single.js';
+import { NARRATOR_CHARACTER_IDS } from '../narrator-identity.js';
 
 /* Task 7 (spec §5.3). The cross-examiner: replays the model's per-sentence
    attribution against the structural evidence Tasks 4-6 derived (tag-name /
@@ -13,14 +14,14 @@ import {
    and replaces the model's self-reported confidence with a DERIVED one on
    EVERY sentence. Pure: no I/O, no model calls.
 
-   Two hard invariants (spec §5.3): a STRONG `tag-name` attribution is never
-   overridden by anything (model, pronoun, alternation, escalation) — a WEAK
-   one (Wave 3 A2, beat-only quote gap) is contestable: model disagreement
-   keeps the model id and flags instead of force-correcting; and a
-   continuation sentence inside a speech span (no leading dash/quote of its
-   own) is classified as speech, not narration, because it inherits the
-   SPAN's evidence rather than being re-classified from its own bare text
-   (the old `isSpokenLine` trap this replaces).
+   Two hard invariants (spec §5.3): a speaker the model picked from the cast is
+   never replaced by a speech tag (#6492) — on disagreement it is kept and
+   flagged; the tag fills the speaker only when the model named the narrator, an
+   unknown bucket or nobody in the cast. And a continuation sentence inside a
+   speech span (no leading dash/quote of its own) is classified as speech, not
+   narration, because it inherits the SPAN's evidence rather than being
+   re-classified from its own bare text (the old `isSpokenLine` trap this
+   replaces).
 
    All confidence values are derived; the ordering below (not the exact
    numbers) is the contract — tunable in this one block. */
@@ -31,6 +32,7 @@ export const CONFIDENCE = {
   PRONOUN_CONFIRM: 0.85,
   PRONOUN_CORRECT: 0.8,
   PRONOUN_KEEP_FLAG: 0.6,
+  TAG_KEEP_FLAG: 0.6,
   TAG_WEAK_KEEP_FLAG: 0.6,
   ALT_CONFIRM: 0.8,
   ALT_CORRECT_FLAG: 0.7,
@@ -93,7 +95,7 @@ function modelConfidence(s: SentenceOutput): number {
 }
 
 function isNarratorOrUnknown(id: string, opts: CrossExamineOpts): boolean {
-  return id === NARRATOR_ID || opts.unknownBucketIds.has(id);
+  return NARRATOR_CHARACTER_IDS.includes(id) || opts.unknownBucketIds.has(id);
 }
 
 /** The chapter-wide flag-only fallback (§5.2): below the alignment floor,
@@ -131,10 +133,10 @@ function decideUnanchoredSpeech(modelId: string, opts: CrossExamineOpts): Decisi
 }
 
 /** A speech span WITH speaker evidence — the `tag-name` / `tag-pronoun` /
-    `alternation` rows. A STRONG `tag-name` is never overridden: model
-    agreement confirms, disagreement always auto-corrects (no flag — this is
-    the strongest evidence there is). A WEAK `tag-name` (Wave 3 A2) is
-    contestable on disagreement — see the `strength === 'weak'` branch below. */
+    `alternation` rows. On disagreement a `tag-name` only fills a missing
+    speaker (#6492): a cast member the model named is kept and flagged, because
+    a tag can be read as naming somebody else ("said Tom's sister Mara"). A WEAK
+    `tag-name` (Wave 3 A2) does not even fill. */
 function decideAnchoredSpeech(modelId: string, span: SpanEvidence, opts: CrossExamineOpts): Decision {
   const { characterId: x, source } = span.speaker!;
 
@@ -151,6 +153,15 @@ function decideAnchoredSpeech(modelId: string, span: SpanEvidence, opts: CrossEx
           characterId: modelId,
           confidence: CONFIDENCE.TAG_WEAK_KEEP_FLAG,
           reason: `tag-weak-keep-flag:${modelId}-vs-${x}`,
+          bucket: 'flagged',
+          flagged: true,
+        };
+      }
+      if (opts.rosterIds.has(modelId) && !isNarratorOrUnknown(modelId, opts)) {
+        return {
+          characterId: modelId,
+          confidence: CONFIDENCE.TAG_KEEP_FLAG,
+          reason: `tag-keep-flag:${modelId}-vs-${x}`,
           bucket: 'flagged',
           flagged: true,
         };
@@ -323,7 +334,7 @@ function isUnproven(as: AlignedSentence, opts: CrossExamineOpts): boolean {
   const id = as.sentence.characterId;
   return (
     !provesNarrator(as, opts.wrapped) &&
-    id !== NARRATOR_ID &&
+    !NARRATOR_CHARACTER_IDS.includes(id) &&
     (opts.rosterIds.has(id) || opts.unknownBucketIds.has(id))
   );
 }
@@ -359,7 +370,7 @@ function decideTagSpanOnly(): Decision {
     An already-narrator sentence neither breaks nor extends the run,
     matching the old code's exact behaviour. */
 function decideNarrationOnly(modelId: string, block: { active: boolean }): Decision {
-  if (modelId === NARRATOR_ID) {
+  if (NARRATOR_CHARACTER_IDS.includes(modelId)) {
     return { characterId: NARRATOR_ID, confidence: CONFIDENCE.NARRATION_CONFIRM, reason: 'narration-confirm', bucket: 'confirmed', flagged: false };
   }
   if (!block.active) {

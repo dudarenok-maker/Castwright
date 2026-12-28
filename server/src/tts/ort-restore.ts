@@ -20,6 +20,8 @@
  * restore asks, installs plain `onnxruntime` if nothing loads, and reports
  * 'cpu-fallback'. It uninstalls nothing on that path. Only "nothing loads"
  * rethrows the original error.
+ * On a runtime older than the app (ortSwapFitsRuntime false) no swap step runs
+ * and the marker is left alone; only the CPU fallback can run (#6319).
  * Unlike those three callers this runs on a venv that usually needs NOTHING:
  * when the GPU support is already complete (ortSwapComplete), the
  * force-reinstall is skipped and the marker is only re-certified.
@@ -29,7 +31,7 @@
  * swap replaces the very DLLs the sidecar maps). Never spawns anything itself. */
 
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { planOrtSwap, applyOrtMarkerDelete, applyOrtMarkerWrite, ensureOrtMarker, ortSwapComplete, ORT_LOAD_CHECK, ORT_CPU_STEP } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { planOrtSwap, applyOrtMarkerDelete, applyOrtMarkerWrite, ensureOrtMarker, ortSwapComplete, ortSwapFitsRuntime, ORT_LOAD_CHECK, ORT_CPU_STEP } from '../../tts-sidecar/scripts/install-ort.mjs';
 
 /** Python arguments for the "does ONNX Runtime load" check the callers run. */
 export const ORT_LOAD_CHECK_ARGS = ORT_LOAD_CHECK as readonly string[];
@@ -42,7 +44,9 @@ export type OrtRestoreOutcome =
   /** The GPU support is complete after the swap steps. */
   | 'swapped'
   /** The swap failed; ONNX Runtime loads, without complete GPU support. */
-  | 'cpu-fallback';
+  | 'cpu-fallback'
+  /** The installed PyTorch is older than the app's: no swap step ran (#6319). */
+  | 'runtime-outdated';
 
 export interface OrtRestoreDeps {
   venvDir: string;
@@ -86,6 +90,13 @@ export async function restoreOrtRuntime(deps: OrtRestoreDeps): Promise<OrtRestor
   if (plan.action === 'skip') {
     applyOrtMarkerDelete(venvDir, plan);
     return 'not-needed';
+  }
+  if (!ortSwapFitsRuntime(venvDir)) {
+    log('[ort-restore] the voice engine runtime is older than the app; left ONNX Runtime alone.');
+    if (!(await fallBackToCpuOrtAsync({ runPip, ortLoads, log }))) {
+      throw new Error('ONNX Runtime does not load, and installing the CPU build did not repair it.');
+    }
+    return 'runtime-outdated';
   }
   if (ortSwapComplete(venvDir, plan.ortPackage)) {
     ensureOrtMarker(venvDir, log);
