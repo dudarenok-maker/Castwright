@@ -571,8 +571,10 @@ def test_load_keeps_the_other_qwen_tier(monkeypatch, tier_client, caplog, first,
     _tier_card(monkeypatch, fake, total_mb=total_mb)
     fake._ensure_base_loaded() if not first else fake._ensure_base17_loaded()
 
+    # #6417 pass 3 — refused first, admitted on Node's retry.
+    assert tier_client.post("/load", json={"engine": "qwen", **second}).status_code == 503
     with caplog.at_level(logging.WARNING, logger="sidecar"):
-        r = tier_client.post("/load", json={"engine": "qwen", **second})
+        r = tier_client.post("/load", json={"engine": "qwen", **second}, headers=_RETRY)
 
     assert r.status_code == 200
     assert fake._base is not None and fake._base17 is not None
@@ -587,10 +589,10 @@ def test_warm_synth_keeps_the_other_qwen_tier(monkeypatch, tier_client, caplog, 
     fake._ensure_base_loaded()
     fake._ensure_base17_loaded()
 
+    # #6417 pass 3 — refused first, admitted on Node's retry.
+    assert _post_qwen(tier_client, "synthesize", model).status_code == 503
     with caplog.at_level(logging.WARNING, logger="sidecar"):
-        r = tier_client.post(
-            "/synthesize", json={"engine": "qwen", "model": model, "voice": "a", "text": "Hi."}
-        )
+        r = _post_qwen_retry(tier_client, "synthesize", model)
 
     assert r.status_code == 200
     assert fake._base is not None and fake._base17 is not None
@@ -734,13 +736,14 @@ def test_engine_synthesize_loads_on_the_given_device(monkeypatch, engine_cls):
 
 @pytest.mark.parametrize("route", ["load", "synthesize"])
 def test_kept_tier_admits_and_names_the_other_tier(monkeypatch, tier_client, caplog, route):
-    # 6188 - 400 - 4200 = 1588 MiB free, all of it taken by the 1.7B.
+    # 6188 - 400 - 4200 = 1588 MiB free, all of it taken by the 1.7B. Node's
+    # retry (the first attempt is refused, see below).
     fake = tier_client.fake_qwen
     _tier_card(monkeypatch, fake, total_mb=6188)
     fake._ensure_base17_loaded()
 
     with caplog.at_level(logging.WARNING, logger="sidecar"):
-        r = _post_qwen(tier_client, route, "0.6b")
+        r = _post_qwen_retry(tier_client, route, "0.6b")
 
     assert r.status_code == 200
     assert [m for m in caplog.messages if "beside the loaded Qwen 1.7B model" in m]
@@ -749,12 +752,13 @@ def test_kept_tier_admits_and_names_the_other_tier(monkeypatch, tier_client, cap
 
 @pytest.mark.parametrize("route", ["load", "synthesize"])
 def test_outside_usage_beside_the_other_tier_is_no_capacity(monkeypatch, tier_client, route):
-    # 8188 - 400 - 4200 - 3000 = 588 MiB free: not even the 0.6B weights fit.
+    # 8188 - 400 - 4200 - 3000 = 588 MiB free: not even the 0.6B weights fit,
+    # so Node's retry is refused too.
     fake = tier_client.fake_qwen
     _tier_card(monkeypatch, fake, total_mb=8188, outside_mb=3000)
     fake._ensure_base17_loaded()
 
-    r = _post_qwen(tier_client, route, "0.6b")
+    r = _post_qwen_retry(tier_client, route, "0.6b")
 
     assert r.status_code == 503
     assert r.json()["deviceKey"] == "cuda:0"
@@ -763,12 +767,13 @@ def test_outside_usage_beside_the_other_tier_is_no_capacity(monkeypatch, tier_cl
 
 
 def test_a_card_too_small_even_without_the_other_tier_is_no_capacity(monkeypatch, tier_client):
-    # The cold 1.7B does not fit 6144 MiB even with the 0.6B's memory free.
+    # The cold 1.7B does not fit 6144 MiB even with the 0.6B's memory free,
+    # so Node's retry is refused too.
     fake = tier_client.fake_qwen
     _tier_card(monkeypatch, fake, total_mb=6144)
     fake._ensure_base_loaded()
 
-    r = _post_qwen(tier_client, "load", "1.7b")
+    r = _post_qwen_retry(tier_client, "load", "1.7b")
 
     assert r.status_code == 503
     assert fake._base17 is None
@@ -803,9 +808,349 @@ def test_a_kept_tier_card_the_probe_no_longer_lists_is_no_capacity(monkeypatch, 
         lambda: [{"kind": "cuda", "index": 1, "label": "g1", "totalMb": 8188, "freeMb": 7788}],
     )
 
-    r = _post_qwen(tier_client, "load", "0.6b")
+    r = _post_qwen_retry(tier_client, "load", "0.6b")
 
     assert r.status_code == 503
     assert fake._base is None
     assert main._placement.ledger.reserved_mb("cuda:0") == 0
     assert _live_reservations() == []
+
+
+# --- #6417 review pass 3 ---
+
+_RETRY = {"X-Capacity-Retry": "1"}
+
+
+def _loaded_on(device: Optional[str], setting: str) -> str:
+    """The device an engine loads on: a `device` the route hands it wins over
+    its own setting (Kokoro and Coqui `_ensure_loaded`, Qwen `_device_pref`)."""
+    return device if device is not None else setting
+
+
+class _CpuKokoro(main.KokoroEngine):
+    name = "kokoro"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.loaded_on: list[str] = []
+
+    def _ensure_loaded(self, model: str, device: Optional[str] = None) -> None:
+        self.loaded_on.append(_loaded_on(device, self._device))
+        self._kokoro = object()
+
+
+class _CpuCoqui(main.CoquiEngine):
+    name = "coqui"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.loaded_on: list[str] = []
+
+    def _ensure_loaded(self, model: str, device: Optional[str] = None) -> None:
+        self.loaded_on.append(_loaded_on(device, self._device))
+        self._tts = object()
+
+
+class _CpuQwen(main.QwenEngine):
+    name = "qwen"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.loaded_on: list[str] = []
+
+    def _ensure_base_loaded(self, device: Optional[str] = None) -> None:
+        if self._base is None:
+            self.loaded_on.append(_loaded_on(device, self._device_pref))
+            self._base = object()
+
+    def _ensure_base17_loaded(self, device: Optional[str] = None) -> None:
+        if self._base17 is None:
+            self.loaded_on.append(_loaded_on(device, self._device_pref))
+            self._base17 = object()
+
+    def _load(self, model: str, device: Optional[str]) -> None:
+        (self._ensure_base17_loaded if model == "1.7b" else self._ensure_base_loaded)(device)
+
+    def synthesize(self, model, voice, text, language=None, device=None):
+        self._load(model, device)
+        return main.SynthResult(pcm=b"\x00\x00", sample_rate=24000)
+
+    def synthesize_batch(self, model, items, live_instruct=False, device=None):
+        self._load(model, device)
+        return main.SynthBatchResult(pcms=[b"\x00\x00"], sample_rate=24000)
+
+
+_CPU_ENGINES = {"kokoro": (_CpuKokoro, "KOKORO_DEVICE"), "coqui": (_CpuCoqui, "COQUI_DEVICE"), "qwen": (_CpuQwen, "QWEN_DEVICE")}
+
+
+@pytest.fixture
+def cpu_engine(monkeypatch, request):
+    """An engine set to `cpu`, with a GPU card that has room for it."""
+    engine_id = request.param
+    cls, var = _CPU_ENGINES[engine_id]
+    monkeypatch.setenv(var, "cpu")
+    monkeypatch.setenv("SEG_CAPACITY_ADMISSION", "1")
+    monkeypatch.setenv("PRELOAD_KOKORO", "0")
+    engine = cls()
+    monkeypatch.setitem(main.ENGINES, engine_id, engine)
+    if engine_id != "kokoro":
+        monkeypatch.delitem(main.ENGINES, "kokoro", raising=False)
+    _fake_card(monkeypatch, free_mb=_ROOMY_MB)
+    main._reset_poison_for_test()
+    with TestClient(main.app) as c:
+        yield engine_id, engine, c
+    main._reset_poison_for_test()
+
+
+@pytest.mark.parametrize("cpu_engine", ["kokoro", "coqui", "qwen"], indirect=True)
+@pytest.mark.parametrize("route", ["synthesize", "load"])
+def test_a_cpu_setting_loads_on_the_cpu(cpu_engine, route):
+    engine_id, engine, client = cpu_engine
+
+    if route == "load":
+        client.post("/load", json={"engine": engine_id})
+    else:
+        client.post("/synthesize", json={"engine": engine_id, "model": "m", "voice": "a", "text": "Hi."})
+
+    # Coqui's `synthesize` asks for its model twice; every ask is on the CPU.
+    assert engine.loaded_on and set(engine.loaded_on) == {"cpu"}
+    assert _live_reservations() == []
+
+
+@pytest.mark.parametrize("cpu_engine", ["qwen"], indirect=True)
+@pytest.mark.parametrize("route", ["synthesize", "load", "batch"])
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_a_cpu_qwen_setting_loads_either_tier_on_the_cpu(cpu_engine, route, model):
+    _engine_id, engine, client = cpu_engine
+
+    assert _post_qwen(client, route, model).status_code == 200
+
+    assert engine.loaded_on == ["cpu"]
+
+
+# Refuse first, allow on retry (owner ruling, 2026-12-28): an op that does not
+# fit beside the other resident Qwen tier answers noCapacity until Node, having
+# freed what it can, retries with `X-Capacity-Retry: 1`.
+
+
+@pytest.mark.parametrize("route", ["load", "synthesize"])
+def test_first_attempt_beside_the_other_tier_is_no_capacity(monkeypatch, tier_client, route):
+    fake = tier_client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=6188)
+    fake._ensure_base17_loaded()
+
+    r = _post_qwen(tier_client, route, "0.6b")
+
+    assert r.status_code == 503
+    assert r.json()["noCapacity"] is True and r.json()["deviceKey"] == "cuda:0"
+    assert fake._base is None
+    assert _live_reservations() == []
+
+
+@pytest.mark.parametrize("route", ["load", "synthesize"])
+def test_retry_with_a_booking_held_is_still_no_capacity(monkeypatch, tier_client, route):
+    fake = tier_client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=6188)
+    fake._ensure_base17_loaded()
+    token = main._placement.ledger.hold("cuda:0", 1, "asr")
+    try:
+        r = _post_qwen_retry(tier_client, route, "0.6b")
+    finally:
+        main._placement.ledger.release(token)
+
+    assert r.status_code == 503
+    assert fake._base is None
+
+
+@pytest.mark.parametrize("route", ["load", "synthesize"])
+def test_outside_usage_refuses_first_then_the_retry_names_it(monkeypatch, tier_client, caplog, route):
+    # Pass 3's case: 8188 - 400 - 4200 - 2000 = 1588 MiB free beside the 1.7B.
+    fake = tier_client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=8188, outside_mb=2000)
+    fake._ensure_base17_loaded()
+
+    first = _post_qwen(tier_client, route, "0.6b")
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        retry = _post_qwen_retry(tier_client, route, "0.6b")
+
+    assert first.status_code == 503
+    assert retry.status_code == 200
+    [line] = [m for m in caplog.messages if "beside the loaded Qwen 1.7B model" in m]
+    assert "~4200 MiB" in line and "~2400 MiB" in line
+    assert _live_reservations() == []
+
+
+def test_a_batch_is_admitted_beside_the_other_tier_at_once(monkeypatch, tier_client, caplog):
+    """`/synthesize-batch` never refuses, so it does not wait for a retry."""
+    fake = tier_client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=6188)
+    fake._ensure_base17_loaded()
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = _post_batch(tier_client, model="0.6b")
+
+    assert r.status_code == 200
+    assert [m for m in caplog.messages if "beside the loaded Qwen 1.7B model" in m]
+
+
+def test_the_own_resident_weights_count_in_the_retry_fit(monkeypatch, tier_client):
+    # A warm 0.6B synth with both tiers resident and a learned peak of 6500
+    # MiB: it fits only once the 0.6B's own weights count as well as the 1.7B's.
+    fake = tier_client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=8188)
+    fake._ensure_base_loaded()
+    fake._ensure_base17_loaded()
+    for resident in (False, True):
+        for _ in range(10):
+            main._placement.footprints.record("qwen", "0.6b", {}, 6500, resident)
+    assert main._placement.footprints.peak_mb("qwen", "0.6b", {}, True) == 6500
+
+    r = _post_qwen_retry(tier_client, "synthesize", "0.6b")
+
+    assert r.status_code == 200
+
+
+def test_every_admitting_qwen_route_forwards_the_retry_marker(monkeypatch, tier_client):
+    from contextlib import asynccontextmanager
+    import base64
+
+    seen: list[tuple[Optional[dict], bool]] = []
+
+    @asynccontextmanager
+    async def reservation(engine, model, cfg, *args, retry=False, **kwargs):
+        seen.append((cfg, retry))
+        yield {"noCapacity": {"neededMb": 1, "deviceKey": "cuda:0"}}
+
+    monkeypatch.setattr(main._placement, "reservation", reservation)
+    tier_client.post("/load", json={"engine": "qwen"}, headers=_RETRY)
+    tier_client.post("/load", json={"engine": "qwen", "model": "1.7b"}, headers=_RETRY)
+    tier_client.post(
+        "/synthesize", json={"engine": "qwen", "model": "0.6b", "voice": "a", "text": "Hi."}, headers=_RETRY
+    )
+    tier_client.post(
+        "/qwen/clone-voice",
+        content=b"\x00\x00" * 100,
+        headers={
+            **_RETRY,
+            "X-Sample-Rate": "24000",
+            "X-Voice-Id": "qwen-x",
+            "X-Ref-Text": base64.b64encode(b"Hello there.").decode(),
+        },
+    )
+
+    assert [retry for _, retry in seen] == [True, True, True, True]
+    assert (seen[-1][0] or {}).get("op") == "clone"
+
+
+# Two cold tiers admitted at the same time go to one card.
+
+
+class _ColdQwen(main.QwenEngine):
+    name = "qwen"
+
+
+def _two_empty_cards(monkeypatch, total_mb: int) -> None:
+    monkeypatch.setattr(
+        main._placement,
+        "probe",
+        lambda: [
+            {"kind": "cuda", "index": i, "label": f"g{i}", "totalMb": total_mb, "freeMb": total_mb - _CTX_MB}
+            for i in (0, 1)
+        ],
+    )
+
+
+async def _nested_tiers() -> tuple[dict, dict]:
+    async with main._placement.reservation("qwen", "1.7b", {}, heavy=True) as a17:
+        async with main._placement.reservation("qwen", "0.6b", {}, heavy=True) as a06:
+            return a17, a06
+
+
+def test_two_cold_tiers_admitted_together_share_a_card(monkeypatch, tier_client):
+    import asyncio
+
+    monkeypatch.setitem(main.ENGINES, "qwen", _ColdQwen())
+    _two_empty_cards(monkeypatch, total_mb=24000)
+
+    a17, a06 = asyncio.run(_nested_tiers())
+
+    assert a17["device"] == a06["device"]
+    assert _live_reservations() == []
+
+
+def test_a_cold_tier_that_does_not_fit_beside_a_booked_one_is_refused_not_split(monkeypatch, tier_client):
+    import asyncio
+
+    monkeypatch.setitem(main.ENGINES, "qwen", _ColdQwen())
+    _two_empty_cards(monkeypatch, total_mb=8188)
+
+    a17, a06 = asyncio.run(_nested_tiers())
+
+    assert a17["device"] == "cuda:0"
+    assert "noCapacity" in a06, a06
+    assert a06["noCapacity"]["deviceKey"] == "cuda:0"
+
+
+# Between admission and the engine's own claim, another engine's load ladder
+# must not free a Qwen model the op is about to use.
+
+
+def _another_engines_load_ladder() -> None:
+    """What a Coqui `/load` admission's ladder runs on cuda:0, on its own loop."""
+    import asyncio
+
+    asyncio.run(main._placement._evict_until("cuda:0", "coqui", lambda: None, None, "xtts_v2", None, load=True))
+
+
+def test_a_warm_17b_batch_keeps_its_base_before_the_engine_claims_it(monkeypatch, tier_client):
+    fake = tier_client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=8188)
+    fake._ensure_base17_loaded()
+    inside: list[tuple[bool, bool]] = []
+
+    def before_the_claim(model, items, live_instruct=False, device=None):
+        # The route leaves the in-flight counter alone (a design waits on it
+        # while this batch would wait on the design), and protects the step.
+        busy = fake._base17_in_flight.busy
+        _another_engines_load_ladder()
+        inside.append((busy, fake._base17 is not None))
+        return main.SynthBatchResult(pcms=[b"\x00\x00"], sample_rate=24000)
+
+    monkeypatch.setattr(fake, "synthesize_batch", before_the_claim)
+
+    assert _post_batch(tier_client, model="1.7b").status_code == 200
+    assert inside == [(False, True)]
+    assert main._placement._protected_steps.get("qwen.base17", 0) == 0
+
+
+@pytest.mark.parametrize("op", ["mint", "design"])
+@pytest.mark.parametrize("with17", [False, True])
+def test_mint_and_design_keep_the_06b_before_their_claim(monkeypatch, tier_client, op, with17):
+    import asyncio
+
+    fake = tier_client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=24000)
+    fake._ensure_base_loaded()
+    if with17:
+        fake._ensure_base17_loaded()
+    fake._base_last_used = 0.0
+
+    async def admit_then_ladder() -> dict:
+        async with main._placement.reservation("qwen", "1.7b", {"op": op}, heavy=True) as adm:
+            await asyncio.to_thread(_another_engines_load_ladder)
+            return adm
+
+    adm = asyncio.run(admit_then_ladder())
+
+    assert adm["device"] == "cuda:0"
+    assert fake._base is not None
+    assert main._placement._protected_steps.get("qwen.base", 0) == 0
+
+
+def _post_qwen_retry(client, route: str, model: str):
+    """`_post_qwen` as Node's retry sends it, once its levers have nothing more to free."""
+    if route == "load":
+        return client.post("/load", json={"engine": "qwen", "model": model}, headers=_RETRY)
+    return client.post(
+        "/synthesize", json={"engine": "qwen", "model": model, "voice": "a", "text": "Hi."}, headers=_RETRY
+    )
