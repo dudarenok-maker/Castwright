@@ -336,6 +336,18 @@ describe('the question', () => {
     expect(question).toHaveTextContent('Bobby shares a voice with Bob in One and keeps it.');
   });
 
+  it('does not call a row sharing when the picked row borrows its link and renders another voice', async () => {
+    getBookState.mockResolvedValue(
+      bookState(
+        character('bob', 'Bob', { voiceId: 'ann', matchedFrom: { confidence: 1 } }),
+        character('ann', 'Ann', { voiceUuid: 'u-ann' }),
+      ),
+    );
+    assignLibraryVoice.mockRejectedValueOnce(ask(['series'], [other('b2', 'Two')]));
+    open();
+    expect(await toQuestion()).toHaveTextContent('Bob keeps one voice everywhere.');
+  });
+
   it('promises one voice everywhere when a row only follows the picked one', async () => {
     getBookState.mockResolvedValue(
       bookState(

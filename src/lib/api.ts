@@ -7793,6 +7793,10 @@ export interface SidecarHealth {
      SudachiPy). Present only when it ran; also on `unreachable` replies, since
      it runs before the sidecar is spawned. */
   coquiExtras?: { status: 'installing' | 'installed' | 'failed'; message: string };
+  /* #6426 — the server stopped trying to restart the unreachable voice engine. */
+  ttsDown?: boolean;
+  /* `ttsDown` because of a code-43 trip, which the restart route cannot recover. */
+  ttsTripped?: boolean;
   /* #6319 — where the graphics card library for Whisper stands. Present only
      when Whisper is set to the card and there is something to say. */
   whisperGpu?: {

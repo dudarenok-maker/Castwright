@@ -23,7 +23,7 @@ import {
 } from './failure-taxonomy.js';
 import { FS_FAILURE_REQUEST_ERROR, FS_PERMANENT_FAILURE_REQUEST_ERROR } from '../workspace/file-lock.js';
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
-import { NoCapacityError } from '../tts/tts-errors.js';
+import { NoCapacityError, VoiceLoadFailedError } from '../tts/tts-errors.js';
 import { DailyQuotaExhaustedError } from '../analyzer/rate-limit.js';
 import {
   AnalyzerCapabilityRejectedError,
@@ -510,6 +510,7 @@ describe('failure-remediations copy module (fe-29/fs-19 shared copy)', () => {
         'unknown',
         'vram-spill',
         'voice-not-designed',
+        'voice-load-failed',
         'xtts-speaker-desync',
       ].sort(),
     );
@@ -1940,5 +1941,32 @@ describe('classifyAnalysisFailure - a permanent fs refusal gets the permanent re
     const transient = classifyAnalysisFailure(new AnalysisPersistError(fsErr('EBUSY')), 'gemini');
     expect(permanent.remediation).toBe(ANALYSIS_PERMANENT_FS_REMEDIATION);
     expect(transient.remediation).toMatch(/^Wait a few seconds/);
+  });
+});
+
+describe('#6423 — voice-load-failed', () => {
+  it('names the voice id when no character names are set', () => {
+    const r = classifyFailure(new VoiceLoadFailedError('qwen-v1'), 'qwen');
+    expect(r.code).toBe('voice-load-failed');
+    expect(r.fatal).toBe(false);
+    expect(r.userMessage).toBe('The voice qwen-v1 could not be loaded.');
+    expect(r.remediation).toBe(
+      'Re-design it (designed voice) or re-clone it (cloned voice) in the cast view: qwen-v1. Then retry the chapter.',
+    );
+  });
+
+  it('names the characters and the voice id when they are set', () => {
+    const err = new VoiceLoadFailedError('qwen-v1');
+    err.characterNames.push('Mara', 'Tom');
+    const r = classifyFailure(err, 'qwen');
+    expect(r.userMessage).toBe('The voice for Mara, Tom (qwen-v1) could not be loaded.');
+    expect(r.remediation).toBe(
+      'Re-design it (designed voice) or re-clone it (cloned voice) in the cast view: Mara, Tom. Then retry the chapter.',
+    );
+  });
+
+  it('wins over the other generation signatures when the voice id looks like one', () => {
+    const r = classifyFailure(new VoiceLoadFailedError('fetch failed out of memory 429'), 'qwen');
+    expect(r.code).toBe('voice-load-failed');
   });
 });

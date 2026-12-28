@@ -28,6 +28,7 @@ import {
   type ResolveDesignedVoiceDeps,
 } from './clone-voice-resolver.js';
 import { COQUI_PROFILE_VOICES } from './voice-mapping.js';
+import { VoiceLoadFailedError } from './tts-errors.js';
 import type { SentenceOutput } from '../handoff/schemas.js';
 import type { SynthesizeInput, SynthesizeOutput, TtsProvider } from './index.js';
 import {
@@ -119,7 +120,8 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
       designedResolverDepsOverride: {
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
         writeSidecarManifest,
         evictSidecarVoice,
         readEntry: readEntry as unknown as ResolveDesignedVoiceDeps['readEntry'],
@@ -226,7 +228,8 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
       designedResolverDepsOverride: {
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -237,7 +240,7 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
     expect(result.segments.length).toBeGreaterThan(0);
   });
 
-  it('.pt missing + NO retained clip -> no crash, no re-derive, chapter still renders (today\'s behaviour unchanged)', async () => {
+  it(".pt missing + NO retained clip -> no crash, no re-derive, chapter still renders (today's behaviour unchanged)", async () => {
     const provider = makeProvider();
     const ptExists = vi.fn(async () => false);
     const readDesignedMasterPcm = vi.fn(async () => null); // no retained clip at all
@@ -252,7 +255,8 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
       designedResolverDepsOverride: {
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -278,7 +282,8 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
       engine: 'qwen',
       designedResolverDepsOverride: {
         ptExists,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -290,7 +295,10 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
     const ptExists = vi.fn(async () => {
       throw new Error('resolver must not run for a designed voice absent from this chapter');
     });
-    const cast: CastCharacter[] = [...designedCast, { id: 'other', name: 'Other', gender: 'female' }];
+    const cast: CastCharacter[] = [
+      ...designedCast,
+      { id: 'other', name: 'Other', gender: 'female' },
+    ];
 
     const result = await synthesiseChapter({
       sentences: [sentence(1, 'other')],
@@ -298,7 +306,9 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
       provider,
       modelKey: 'qwen3-tts-0.6b',
       engine: 'qwen',
-      designedResolverDepsOverride: { ptExists: ptExists as unknown as ResolveDesignedVoiceDeps['ptExists'] },
+      designedResolverDepsOverride: {
+        ptExists: ptExists as unknown as ResolveDesignedVoiceDeps['ptExists'],
+      },
     });
 
     expect(ptExists).not.toHaveBeenCalled();
@@ -324,7 +334,8 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
       designedResolverDepsOverride: {
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -407,7 +418,8 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
         readEntry: readEntry as unknown as ResolveDesignedVoiceDeps['readEntry'],
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
         writeEntry,
       },
     });
@@ -417,6 +429,79 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
     expect(provider.calls.length).toBeGreaterThan(0);
     expect(provider.calls[0].voiceName).toBe('xtts-lib-designed');
     expect(result.segments.length).toBeGreaterThan(0);
+  });
+
+  /* #6423 — a present, current `.pt` the sidecar cannot load is skipped by the
+     pre-pass, so the repair has to come from the load failure itself. */
+  describe('a corrupt derived xtts file', () => {
+    const run = async (opts: { badLoads: number; clip?: boolean }) => {
+      const provider = makeProvider();
+      const synth = provider.synthesize.bind(provider);
+      let bad = opts.badLoads;
+      provider.synthesize = async (input) => {
+        const out = await synth(input);
+        if (bad-- > 0) throw new VoiceLoadFailedError(input.voiceName);
+        return out;
+      };
+      const entry = designedEntry();
+      const deriveEngineArtifact = vi.fn(async (..._args: unknown[]) => ({
+        previewPcm: Buffer.alloc(10),
+        sampleRate: 24000,
+        coquiVersion: 'v2.0.5',
+      }));
+      const outcome = await synthesiseChapter({
+        sentences: [sentence(1, 'orin')],
+        cast: coquiDesignedCast,
+        provider,
+        modelKey: 'coqui-xtts-v2',
+        engine: 'coqui',
+        designedResolverDepsOverride: {
+          readEntry: vi.fn(async () => entry) as unknown as ResolveDesignedVoiceDeps['readEntry'],
+          ptExists: vi.fn(async () => true),
+          readDesignedMasterPcm: vi.fn(async () =>
+            opts.clip === false
+              ? null
+              : { pcm: Buffer.alloc(1000), sampleRate: 24000, refText: '', manifest: {} },
+          ),
+          deriveEngineArtifact:
+            deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+          updateEntry: vi.fn(async () => null),
+        },
+      }).then(
+        (result) => ({ result, error: undefined }),
+        (error: Error) => ({ result: undefined, error }),
+      );
+      return { ...outcome, provider, deriveEngineArtifact };
+    };
+
+    it('is re-derived from the retained clip and the load retried', async () => {
+      const { error, result, provider, deriveEngineArtifact } = await run({ badLoads: 1 });
+
+      expect(error).toBeUndefined();
+      expect(deriveEngineArtifact).toHaveBeenCalledTimes(1);
+      expect(deriveEngineArtifact.mock.calls[0].slice(0, 2)).toEqual(['lib-designed', 'coqui']);
+      expect(provider.calls.map((c) => c.voiceName)).toEqual([
+        'xtts-lib-designed',
+        'xtts-lib-designed',
+      ]);
+      expect(result!.segments.length).toBeGreaterThan(0);
+    });
+
+    it('surfaces voice_load_failed when the re-derived file fails too, after one retry', async () => {
+      const { error, provider, deriveEngineArtifact } = await run({ badLoads: Infinity });
+
+      expect(error).toBeInstanceOf(VoiceLoadFailedError);
+      expect((error as VoiceLoadFailedError).characterNames).toEqual(['Orin']);
+      expect(deriveEngineArtifact).toHaveBeenCalledTimes(1);
+      expect(provider.calls).toHaveLength(2);
+    });
+
+    it('surfaces voice_load_failed when there is no retained clip', async () => {
+      const { error, deriveEngineArtifact } = await run({ badLoads: Infinity, clip: false });
+
+      expect(error).toBeInstanceOf(VoiceLoadFailedError);
+      expect(deriveEngineArtifact).not.toHaveBeenCalled();
+    });
   });
 
   /* The load-bearing case (brief's own words). */
@@ -445,7 +530,8 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
         readEntry: readEntry as unknown as ResolveDesignedVoiceDeps['readEntry'],
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -477,7 +563,8 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
         readEntry: readEntry as unknown as ResolveDesignedVoiceDeps['readEntry'],
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -512,9 +599,11 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
       designedResolverDepsOverride: {
         readEntry: readEntry as unknown as ResolveDesignedVoiceDeps['readEntry'],
         ptExists,
-        currentArtifactVersion: currentArtifactVersion as unknown as ResolveDesignedVoiceDeps['currentArtifactVersion'],
+        currentArtifactVersion:
+          currentArtifactVersion as unknown as ResolveDesignedVoiceDeps['currentArtifactVersion'],
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -554,7 +643,8 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
         readEntry: readEntry as unknown as ResolveDesignedVoiceDeps['readEntry'],
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -599,7 +689,13 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
     const entry = {
       ...designedEntry(),
       provenance: 'cloned' as const,
-      consent: { personName: 'Ada', relationship: 'self' as const, permittedUse: 'personal' as const, attestedAt: 'x', attestedBy: 'Ada' },
+      consent: {
+        personName: 'Ada',
+        relationship: 'self' as const,
+        permittedUse: 'personal' as const,
+        attestedAt: 'x',
+        attestedBy: 'Ada',
+      },
     };
     const readEntry = vi.fn(async () => entry);
     const ptExists = vi.fn(async () => false);
@@ -846,8 +942,13 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
       bookLanguage: 'ru',
       designedResolverDepsOverride: {
         readEntry: ((uuid: string) =>
-          uuid === 'lib-designed' ? Promise.resolve(entry) : Promise.resolve(null)) as unknown as ResolveDesignedVoiceDeps['readEntry'],
-        ptExists: (async (key: string) => (key === 'xtts-lib-designed' ? ptExists(key) : qwenPtExists(key))) as unknown as ResolveDesignedVoiceDeps['ptExists'],
+          uuid === 'lib-designed'
+            ? Promise.resolve(entry)
+            : Promise.resolve(null)) as unknown as ResolveDesignedVoiceDeps['readEntry'],
+        ptExists: (async (key: string) =>
+          key === 'xtts-lib-designed'
+            ? ptExists(key)
+            : qwenPtExists(key)) as unknown as ResolveDesignedVoiceDeps['ptExists'],
       },
     });
 
@@ -894,7 +995,7 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
      REVOKED cloned voice aborts a chapter before the designed pre-pass
      ever runs) must still fail loud, unaffected by this task's fail-soft
      additions to the sibling function. */
-  it('placebo-proof — a cloned voice still fails loud (UnresolvableClonedVoiceError), unaffected by the designed resolver\'s new fail-soft coqui arm', async () => {
+  it("placebo-proof — a cloned voice still fails loud (UnresolvableClonedVoiceError), unaffected by the designed resolver's new fail-soft coqui arm", async () => {
     const provider = makeProvider();
     const revokedEntry = {
       voiceUuid: 'lib-clone',
@@ -1016,5 +1117,170 @@ describe('synthesiseChapter — designed slot whose library entry is a revoked c
     expect(err).toBeInstanceOf(UnresolvableClonedVoiceError);
     expect((err as Error).message).toContain('"Orin" (revoked)');
     expect(provider.calls).toHaveLength(0);
+  });
+});
+
+/* #6423 — the cloned twin of "a corrupt derived xtts file": the clone resolver
+   finds the present `.pt` healthy, so the repair comes from the load failure. */
+describe('synthesiseChapter — a cloned voice with a corrupt derived xtts file (#6423)', () => {
+  const run = async (opts: {
+    badLoads: number;
+    recording?: 'none' | 'unreadable';
+    deriveStatus?: number;
+    revokeOnLoad?: boolean;
+  }) => {
+    setLastKnownCoquiInstallState('ready');
+    fetchMock.mockResolvedValue({ ok: true }); // the Qwen evict ahead of a Coqui derive.
+    const provider = makeProvider();
+    const synth = provider.synthesize.bind(provider);
+    let bad = opts.badLoads;
+    provider.synthesize = async (input) => {
+      const out = await synth(input);
+      if (bad-- > 0) {
+        /* Revoked after the pre-pass read the entry, before the repair does. */
+        if (opts.revokeOnLoad) {
+          Object.assign(entry.consent, { revokedAt: '2026-01-02T00:00:00.000Z' });
+        }
+        throw new VoiceLoadFailedError(input.voiceName);
+      }
+      return out;
+    };
+    const entry = {
+      voiceUuid: 'lib-clone',
+      name: 'Wren clone',
+      provenance: 'cloned' as const,
+      tags: [],
+      pinned: false,
+      engines: { xtts: { status: 'ready' as const } },
+      master: opts.recording === 'none' ? undefined : { durationSeconds: 8 },
+      consent: {
+        personName: 'Real Person',
+        relationship: 'self' as const,
+        permittedUse: 'personal' as const,
+        attestedAt: '2026-01-01T00:00:00.000Z',
+        attestedBy: 'Real Person',
+      },
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+    const deriveEngineArtifact = vi.fn(async (..._args: unknown[]) => {
+      if (opts.deriveStatus !== undefined) {
+        throw Object.assign(new Error('derive failed'), { status: opts.deriveStatus });
+      }
+      return {
+        previewPcm: Buffer.alloc(10),
+        sampleRate: 24000,
+        coquiVersion: 'v2.0.5',
+        modelId: '',
+      };
+    });
+    const written: unknown[] = [];
+    const updateEntry = vi.fn(
+      async (_uuid: string, mutate: (fresh: typeof entry) => Promise<unknown>) => {
+        const next = await mutate(entry);
+        written.push(next);
+        return next;
+      },
+    );
+    const outcome = await synthesiseChapter({
+      sentences: [sentence(1, 'wren')],
+      cast: [
+        {
+          id: 'wren',
+          name: 'Wren',
+          overrideTtsVoices: {
+            coqui: { name: 'xtts-lib-clone', libraryUuid: 'lib-clone', provenance: 'cloned' },
+          },
+        },
+      ],
+      provider,
+      modelKey: 'coqui-xtts-v2',
+      engine: 'coqui',
+      cloneResolverDepsOverride: {
+        readEntry: vi.fn(async () => entry) as unknown as ResolveChapterDeps['readEntry'],
+        ptExists: vi.fn(async () => true),
+        readMasterPcm: vi.fn(async () => {
+          if (opts.recording === 'unreadable') throw new Error('ENOENT: master.wav');
+          return { pcm: Buffer.alloc(1000), sampleRate: 24000, refText: '' };
+        }),
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveChapterDeps['deriveEngineArtifact'],
+        updateEntry: updateEntry as unknown as ResolveChapterDeps['updateEntry'],
+      },
+    }).then(
+      (result) => ({ result, error: undefined }),
+      (error: Error) => ({ result: undefined, error }),
+    );
+    return { ...outcome, provider, deriveEngineArtifact, written };
+  };
+
+  it('is re-derived from the retained recording and the load retried', async () => {
+    const { error, result, provider, deriveEngineArtifact } = await run({ badLoads: 1 });
+
+    expect(error).toBeUndefined();
+    expect(deriveEngineArtifact).toHaveBeenCalledTimes(1);
+    expect(deriveEngineArtifact.mock.calls[0].slice(0, 2)).toEqual(['lib-clone', 'coqui']);
+    expect(provider.calls.map((c) => c.voiceName)).toEqual(['xtts-lib-clone', 'xtts-lib-clone']);
+    expect(result!.segments.length).toBeGreaterThan(0);
+  });
+
+  it('surfaces voice_load_failed when the re-derived file fails too, after one retry', async () => {
+    const { error, provider, deriveEngineArtifact } = await run({ badLoads: Infinity });
+
+    expect(error).toBeInstanceOf(VoiceLoadFailedError);
+    expect((error as VoiceLoadFailedError).characterNames).toEqual(['Wren']);
+    expect(deriveEngineArtifact).toHaveBeenCalledTimes(1);
+    expect(provider.calls).toHaveLength(2);
+  });
+
+  it.each(['none', 'unreadable'] as const)(
+    'surfaces voice_load_failed when the retained recording is %s',
+    async (recording) => {
+      const { error, deriveEngineArtifact } = await run({ badLoads: Infinity, recording });
+
+      expect(error).toBeInstanceOf(VoiceLoadFailedError);
+      expect(deriveEngineArtifact).not.toHaveBeenCalled();
+    },
+  );
+
+  it('fails the chapter as derive-failed, unstamped, when the re-derive fails transiently', async () => {
+    const { error, provider, deriveEngineArtifact, written } = await run({
+      badLoads: Infinity,
+      deriveStatus: 0,
+    });
+
+    expect(error).toBeInstanceOf(UnresolvableClonedVoiceError);
+    expect((error as UnresolvableClonedVoiceError).broken).toEqual([
+      { name: 'Wren', reason: 'derive-failed', engine: 'coqui' },
+    ]);
+    expect(deriveEngineArtifact).toHaveBeenCalledTimes(1);
+    expect(provider.calls).toHaveLength(1);
+    expect(written).toEqual([]);
+  });
+
+  it('fails the chapter and stamps the slot failed when the sidecar rejects the recording', async () => {
+    const { error, provider, written } = await run({ badLoads: Infinity, deriveStatus: 400 });
+
+    expect(error).toBeInstanceOf(UnresolvableClonedVoiceError);
+    expect((error as UnresolvableClonedVoiceError).broken).toEqual([
+      { name: 'Wren', reason: 'derive-failed', engine: 'coqui' },
+    ]);
+    expect(provider.calls).toHaveLength(1);
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({ engines: { xtts: { status: 'failed' } } });
+  });
+
+  it('fails the chapter as revoked when consent is revoked mid-chapter', async () => {
+    const { error, provider, deriveEngineArtifact } = await run({
+      badLoads: Infinity,
+      revokeOnLoad: true,
+    });
+
+    expect(error).toBeInstanceOf(UnresolvableClonedVoiceError);
+    expect((error as UnresolvableClonedVoiceError).broken).toEqual([
+      { name: 'Wren', reason: 'revoked' },
+    ]);
+    expect(deriveEngineArtifact).not.toHaveBeenCalled();
+    expect(provider.calls).toHaveLength(1);
   });
 });

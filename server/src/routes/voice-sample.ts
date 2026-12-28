@@ -21,7 +21,7 @@ import {
 } from '../tts/index.js';
 import { cloneStorageKey, isCloneEngine, manifestSlotFor } from '../tts/clone-engines.js';
 import { encodePcmToAudio } from '../tts/mp3.js';
-import { NoCapacityError } from '../tts/tts-errors.js';
+import { NoCapacityError, VoiceLoadFailedError } from '../tts/tts-errors.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { isFsPathError } from './failure-taxonomy.js';
 import { pcmDurationSec } from '../tts/pcm.js';
@@ -306,6 +306,11 @@ voiceSampleRouter.post('/:voiceId/sample', async (req: Request, res: Response) =
         message: requestFailureMessageFs(err, err.message),
         blockers: err.blockers,
       });
+    }
+    /* #6423 — ahead of the message scans below: this message carries the voice
+       id, so `qwen-socrates` would match /rate/. */
+    if (err instanceof VoiceLoadFailedError) {
+      return res.status(409).json({ code: 'voice_load_failed', message: err.message });
     }
     const msg = (err as Error).message ?? 'TTS synthesis failed.';
     /* #4236 — a node fs error's message embeds the path, so the regexes below
