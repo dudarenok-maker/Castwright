@@ -45,9 +45,8 @@
  * still needs this floor).
  * Round 1's fix required a SECOND independent sample to agree before
  * writing; round 2 proved that fix unusable in practice — `loadAnalysisCache`
- * resolves `CACHE_DIR` from its own module `__dirname`
- * (server/src/store/analysis-cache.ts), i.e. PER CHECKOUT, so every worktree
- * but the primary one reports zero cache hits and the two-source gate
+ * then resolved the cache PER CHECKOUT (it is in the library since #6599), so
+ * every worktree but the primary one reports zero cache hits and the two-source gate
  * silently no-ops (`0 written, N skipped (single source only)`, exit 0) —
  * on exactly the box this project's own branching workflow mandates running
  * scripts from. Round 2 reverted to a single sample gated on a PROSE-SIGNAL
@@ -68,7 +67,7 @@
  * Text sample preference, per book (unchanged by this round — now a set of
  * chapters rather than one flat string):
  *   1. The book's analysis cache, one sample per non-excluded chapter id
- *      (server/handoff/cache/<manuscriptId>.json) — the same text real
+ *      (<workspace>/.analysis-cache/<manuscriptId>.json) — the same text real
  *      analysis already produced.
  *   2. No cache → the book's own manuscript file, re-parsed the same way
  *      POST /:bookId/reparse does (server/src/parsers, real parseManuscript),
@@ -120,7 +119,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
-import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
+import { analysisCacheDirIn, resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 import {
   detectManuscriptLanguage,
@@ -475,16 +474,17 @@ function findAudiobookDirs(root: string): string[] {
  *  the front-matter selection) and its `excluded` flag both come from the
  *  matching `state.chapters[]` entry, matched by id. Returns null when
  *  there's no cache (the common case for a language-less book — the
- *  analysis cache is install-relative scratch space, see
+ *  analysis cache is scratch space, see
  *  server/src/export/manuscript-sentences.ts), the cache is empty/corrupt,
  *  or every chapter is excluded/empty — either way this never throws, it's
  *  just the preferred sample when it exists. */
 export async function cacheChaptersFor(
   manuscriptId: string,
   stateChapters: BookStateJson['chapters'],
+  cacheDir?: string,
 ): Promise<ChapterSample[] | null> {
   try {
-    const cache = await loadAnalysisCache(manuscriptId);
+    const cache = await loadAnalysisCache(manuscriptId, cacheDir);
     const excludedIds = new Set<number>(stateChapters.filter((c) => c.excluded).map((c) => c.id));
     const titleById = new Map<number, string>(stateChapters.map((c) => [c.id, c.title]));
 
@@ -572,6 +572,9 @@ export async function main(argv: string[] = process.argv.slice(2), booksRootOver
   console.log(`${APPLY ? 'APPLY' : 'DRY RUN'} — workspace books: ${booksRoot}\n`);
 
   const audiobookDirs = findAudiobookDirs(booksRoot);
+  /* The cache of the library being scanned: the server modules' own workspace was
+     fixed at import time, before server/.env was read. */
+  const cacheDir = analysisCacheDirIn(dirname(booksRoot));
 
   let alreadyHad = 0;
   let backfillPlanned = 0;
@@ -625,7 +628,7 @@ export async function main(argv: string[] = process.argv.slice(2), booksRootOver
     let manuscriptChapters: ChapterSample[] | null = null;
     if (!hasLanguageKey) {
       cacheChapters = state.manuscriptId
-        ? await cacheChaptersFor(state.manuscriptId, state.chapters ?? [])
+        ? await cacheChaptersFor(state.manuscriptId, state.chapters ?? [], cacheDir)
         : null;
       if (!cacheChapters) manuscriptChapters = await manuscriptChaptersFor(bookDir, state);
     }

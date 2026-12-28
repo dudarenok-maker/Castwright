@@ -739,7 +739,7 @@ export const KNOBS: ConfigKnob[] = [
     env: 'COQUI_DEVICE',
     group: 'tts-engine',
     label: 'Coqui device',
-    help: 'Device for Coqui XTTS v2. "auto" lets the sidecar pick based on CUDA availability. Changing this requires a sidecar restart.',
+    help: 'Device for Coqui XTTS v2. "auto" (default) picks a graphics card, then Mac graphics (Apple Silicon), then the processor. "cpu" forces the processor. Changing this requires a sidecar restart.',
     type: 'device',
     default: 'auto',
     apply: 'restart-sidecar', risk: 'high',

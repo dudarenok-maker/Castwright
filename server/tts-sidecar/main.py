@@ -1625,7 +1625,7 @@ def _reclaim_host_and_vram() -> None:
       1. gc.collect() FIRST — break the dropped nn.Module's reference cycles so
          its backing host storage is released now, not whenever the lagging
          cyclic collector next runs (the 2026-05-30 leak mechanism).
-      2. torch.cuda.empty_cache() SECOND — return the freed GPU tensors' blocks
+      2. `_empty_torch_cache` SECOND — return the freed GPU tensors' blocks
          from the caching allocator back to the driver.
     Defensive throughout: a torch import / CUDA error must never turn an unload
     (or a watchdog tick) into a failure."""
@@ -1633,10 +1633,20 @@ def _reclaim_host_and_vram() -> None:
     try:
         import torch  # type: ignore
 
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        _empty_torch_cache(torch)
     except Exception:
         pass
+
+
+def _empty_torch_cache(torch_module: Any) -> None:
+    """Give torch's cached, unused memory back to the device: the CUDA/ROCm
+    cache, else Metal's on Apple's GPU (#6605). May raise; callers swallow."""
+    if torch_module.cuda.is_available():
+        torch_module.cuda.empty_cache()
+        return
+    mps = getattr(getattr(torch_module, "backends", None), "mps", None)
+    if mps is not None and mps.is_available():
+        torch_module.mps.empty_cache()
 
 
 def _post_progress(url: str, token: str, phase: str) -> None:
@@ -2148,6 +2158,10 @@ class CoquiEngine(Engine):
         self._language = os.environ.get("COQUI_LANGUAGE", "en")
         self._device = _read_device_env("COQUI_DEVICE") or "auto"  # auto | cpu | cuda | cuda:N
         self._requested_device = self._device  # preserved before any auto-resolution
+        # #6605 — as QwenEngine does: an op Metal lacks runs on the CPU instead
+        # of raising. Set here because torch must not be imported yet.
+        if self._device.strip().lower() in ("auto", "mps"):
+            os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
         # fp16 and DeepSpeed-inference are CUDA-only XTTS speedups. Each ~1.5–2×
         # on top of CUDA itself, no audible quality loss. Defaults flip ON when
         # device resolves to cuda and OFF on cpu — env-var "1"/"0" overrides.
@@ -2624,15 +2638,14 @@ class CoquiEngine(Engine):
         # _reclaim_host_and_vram) — nn.Module graphs aren't refcount-freed, and
         # a lagging cyclic GC under load is what leaked host RAM (2026-05-30).
         gc.collect()
-        # `torch.cuda.empty_cache()` releases the cached allocator blocks
+        # `_empty_torch_cache` releases the cached allocator blocks
         # back to the driver, making the freed VRAM visible to other processes
         # immediately — the whole point of the auto-evict-on-load flow.
         if torch_module is not None:
             try:
-                if torch_module.cuda.is_available():
-                    torch_module.cuda.empty_cache()
+                _empty_torch_cache(torch_module)
             except Exception as e:
-                log.warning("torch.cuda.empty_cache() failed (%s) — model is dropped, VRAM will free on GC.", e)
+                log.warning("emptying torch's cache failed (%s) — model is dropped, VRAM will free on GC.", e)
         log.info("Coqui model %s.", reason)
 
     def _bump_evict_epoch(self, voice_id: str) -> bool:
@@ -4548,6 +4561,9 @@ def _parse_device(value: Optional[str]) -> tuple[str, Optional[int]]:
         return ("auto", None)
     if p in ("cpu", "mps"):
         return (p, None)
+    # #6605 — admission hands an engine "mps:0".
+    if p.startswith("mps:"):
+        return ("mps", _device_index(p.partition(":")[2]))
     if p.startswith("cuda"):
         _, _, idx = p.partition(":")
         return ("cuda", _device_index(idx))
@@ -4687,6 +4703,26 @@ def _capacity_retry(req: Request) -> bool:
         return (req.headers.get("X-Capacity-Retry") or "").strip() == "1"
     except Exception:
         return False
+
+
+def _coqui_runs_on_cpu(engine_id: str, devices: list[dict], constraint: Optional[str]) -> bool:
+    """#6605 — True when admission must place `engine_id` on the processor:
+    Coqui with `COQUI_DEVICE` unset or `auto`, when the probe lists no graphics
+    device and nothing (residency or a pin) names a card. A full card is not
+    "no graphics device", and neither is a card `probe_capacity` omitted because
+    its memory query raised. `COQUI_DEVICE=cpu` never reaches admission
+    (`_engine_env_cpu`)."""
+    if engine_id != "coqui":
+        return False
+    # The raw value, not `_read_device_env`: an unresolvable `cuda-uuid:` pin
+    # reads there as "auto", and it names a card.
+    family, _ = _parse_device(os.environ.get("COQUI_DEVICE"))
+    return (
+        family == "auto"
+        and constraint is None
+        and all(d["kind"] == "cpu" for d in devices)
+        and _cuda_device_count() == 0
+    )
 
 
 # An X-Device-Hint value is a device KEY ("cuda:1", "cuda-uuid:<36-char
@@ -4835,6 +4871,13 @@ def _cuda_is_rocm() -> bool:
         return bool(getattr(torch.version, "hip", None))
     except Exception:
         return False
+
+
+def _qwen_batch_in_flight() -> bool:
+    """#6605 — True while a Qwen Base forward runs. A warm `/synthesize-batch`
+    holds no booking, so these counters are what show it."""
+    qwen = ENGINES.get("qwen")
+    return isinstance(qwen, QwenEngine) and (qwen._base_in_flight.busy or qwen._base17_in_flight.busy)
 
 
 def _mps_available() -> bool:
@@ -5371,9 +5414,9 @@ _reclaim_failure_traced = False
 
 
 def _reclaim_device_cache(device_key: str) -> bool:
-    """Bare `gc.collect()` + `torch.cuda.empty_cache()`, with no target model
-    to unload first (#1976). Returns True if the reclaim ran (CUDA available +
-    no exception), False if CUDA is unavailable or an exception occurred.
+    """Bare `gc.collect()` + `_empty_torch_cache`, with no target model
+    to unload first (#1976). Returns True if the reclaim ran (CUDA or Apple's
+    GPU available + no exception), False otherwise.
 
     Every reclaim ELSEWHERE in this file — `unload()`, `unload_design()`,
     `maybe_free_idle*` (Qwen/Coqui), the `_idle_evict_steps` ladder — is a
@@ -5431,10 +5474,10 @@ def _reclaim_device_cache(device_key: str) -> bool:
     try:
         import torch  # type: ignore
 
-        if not torch.cuda.is_available():
+        if not torch.cuda.is_available() and not _mps_available():
             return False
         gc.collect()
-        torch.cuda.empty_cache()
+        _empty_torch_cache(torch)
         return True
     except Exception:
         log.warning(
@@ -5896,7 +5939,7 @@ class PlacementController:
 
     async def _reclaim_stranded_cache(self, device_key: str) -> None:
         """The #1976 last-resort reclaim: a bare `gc.collect()` +
-        `torch.cuda.empty_cache()`, called by `admit()` /
+        `_empty_torch_cache`, called by `admit()` /
         `_resolve_admission()` AFTER `_evict_until`'s residency ladder has
         already run and failed.
 
@@ -5919,7 +5962,8 @@ class PlacementController:
            reclaiming would instead be racing `_reclaim_device_cache`'s
            process-wide `empty_cache()` (#1993 review M2) against that op's
            own allocator.
-        2. **Cooldown → skip.** `_RECLAIM_COOLDOWN_SECONDS` per `device_key`.
+        2. **Cooldown → skip.** `_RECLAIM_COOLDOWN_SECONDS` per `device_key`,
+           except on Apple's GPU (below).
            Without this, a genuine `noCapacity` 503 gets retried by Node's
            `withCapacityRetry` (`server/src/gpu/capacity-retry.ts`) up to
            `GPU_CAPACITY_MAX_ATTEMPTS` (default 30) every
@@ -5931,15 +5975,24 @@ class PlacementController:
            `_admit_lock` and each one's `cudaFree` implicitly synchronising
            the device.
 
+        #6605 — an `mps:` key has no cooldown. Metal keeps the previous
+        line's working memory cached, which on a Mac short of memory is what
+        refuses the next line, so it is emptied before every refusal. Guard 1
+        still holds, and a warm Qwen batch, which holds no booking, also skips
+        the reclaim there (`_qwen_batch_in_flight`); a request refused over and
+        over pays one collection per retry.
+
         Runs on a worker thread via `asyncio.to_thread`, same reasoning as
         every `step.run()` in `_evict_until`: `empty_cache()` can block on
         the CUDA allocator's own lock, and this must not stall the event
         loop (`/health` etc.) any more than a real eviction step would."""
         if self.ledger.engines_holding(device_key):
             return
+        if device_key.startswith("mps:") and _qwen_batch_in_flight():
+            return
         now = time.monotonic()
         last = self._last_reclaim.get(device_key)
-        if last is not None and (now - last) < _RECLAIM_COOLDOWN_SECONDS:
+        if not device_key.startswith("mps:") and last is not None and (now - last) < _RECLAIM_COOLDOWN_SECONDS:
             return
         self._last_reclaim[device_key] = now
         await asyncio.to_thread(self.reclaim, device_key)
@@ -5993,6 +6046,8 @@ class PlacementController:
         constraint = credit_card if credit_card is not None else (resident if resident is not None else pinned)
         reserve_cap = self.reserve_mb()
         devices = self.probe()
+        if _coqui_runs_on_cpu(engine, devices, constraint):
+            return {"device": "cpu"}
         candidates = self._credit_candidates(self._gpu_candidates(devices, constraint), credit_card, credit_mb)
 
         key = None
@@ -6425,6 +6480,10 @@ class PlacementController:
                     # If preferred is not competitive, drop it
                     if preferred_headroom < 0.75 * winner_headroom:
                         preferred = None
+
+        # #6605 — nothing to hold for a processor run.
+        if _coqui_runs_on_cpu(engine, devices, constraint):
+            return ({"device": "cpu"}, None, resident is not None, None, False, None, (), None)
 
         # #4995 — outside-usage classification for a caller that opted in. It
         # runs BEFORE anything is held or evicted and only ever answers an
@@ -7335,6 +7394,16 @@ _QWEN_DESIGN_WEIGHTS_MB = 3400
 # design's peak includes it, so its fit check credits it beside VoiceDesign (or,
 # with VoiceDesign cold, alone). A mint's peak co-loads it too (#4237).
 _QWEN_BASE_WEIGHTS_MB = 1200
+# #6605 - XTTS v2 resident on Apple's GPU (its checkpoint is about this size).
+_COQUI_WEIGHTS_MB = 1800
+
+
+def _own_qwen_card(qwen: Any) -> Optional[str]:
+    """The card a resident Qwen's weights are credited on: "mps:0" on Apple's
+    GPU (#6605), which `_qwen_resident_device_key` does not report."""
+    if isinstance(qwen, QwenEngine) and _parse_device(qwen._device)[0] == "mps":
+        return "mps:0"
+    return _qwen_resident_device_key(qwen)
 
 
 def _step_names(protect: str | tuple[str, ...] | None) -> tuple[str, ...]:
@@ -7353,7 +7422,7 @@ def _own_resident_qwen_card(engine: str, model: Optional[str]) -> Optional[tuple
     qwen = ENGINES.get("qwen")
     if not isinstance(qwen, QwenEngine) or qwen._base17 is None:
         return None
-    card = _qwen_resident_device_key(qwen)
+    card = _own_qwen_card(qwen)
     if card is None:
         return None
     return (card, getattr(qwen, "_base17_weights_mb", 0) or _QWEN_BASE17_WEIGHTS_MB)
@@ -7376,7 +7445,7 @@ def _own_resident_design(engine: str, model: Optional[str]) -> tuple[Optional[st
     has06 = getattr(qwen, "_base", None) is not None
     if not has_design and not has06:
         return (None, 0, None)
-    card = _qwen_resident_device_key(qwen)
+    card = _own_qwen_card(qwen)
     if card is None:
         return (None, 0, None)
     weights = 0
@@ -7403,7 +7472,7 @@ def _own_resident_mint(engine: str, model: Optional[str]) -> tuple[Optional[str]
     has06 = getattr(qwen, "_base", None) is not None
     if not has17 and not has06:
         return (None, 0, None)
-    card = _qwen_resident_device_key(qwen)
+    card = _own_qwen_card(qwen)
     if card is None:
         return (None, 0, None)
     weights = 0
@@ -7424,7 +7493,20 @@ def _qwen_protect(step: Optional[str], has06: bool) -> str | tuple[str, ...] | N
 def _own_resident_tier(
     engine: str, model: Optional[str], cfg: Optional[dict]
 ) -> tuple[Optional[str], int, Optional[str]]:
-    """PlacementController.own_resident_tier: `("qwen.base17", weights_mb, card)`
+    """PlacementController.own_resident_tier: `_own_resident_weights`, with the
+    credit limited on Apple's GPU."""
+    protect, weights, card = _own_resident_weights(engine, model, cfg)
+    if card == "mps:0":
+        # #6605 — weights measured there can exceed the booked peak, which would
+        # leave no working memory to check.
+        weights = min(weights, _QWEN_BASE17_WEIGHTS_MB + _QWEN_BASE_WEIGHTS_MB)
+    return (protect, weights, card)
+
+
+def _own_resident_weights(
+    engine: str, model: Optional[str], cfg: Optional[dict]
+) -> tuple[Optional[str], int, Optional[str]]:
+    """`("qwen.base17", weights_mb, card)`
     for a 1.7b Qwen synth while the 1.7B-Base is resident, else `(None, 0, None)`.
     A mint (`op == "mint"`, #4102/#4237) is `_own_resident_mint`: the same, with
     the resident 0.6B added to the weights, and `qwen.base` added to `protect`
@@ -7439,10 +7521,19 @@ def _own_resident_tier(
     with NO credit (`("asr"|"spk", 0, card)`); the warm booking covers it.
     So is a resident 0.6B for a 0.6B synth, `/load` or clone (#6417,
     `("qwen.base", 0, card)`): another engine's load must not free it before
-    the op's worker thread claims it."""
+    the op's worker thread claims it.
+    On Apple's GPU (#6605) a loaded Coqui, and a loaded 0.6B, are credited with
+    their weights too: free memory there already excludes them. Memory Metal
+    keeps cached is not credited: `_reclaim_stranded_cache` empties it."""
     if engine in ("asr", "spk"):
         card = _is_resident(engine)
         return (engine, 0, card) if card is not None else (None, 0, None)
+    if engine == "coqui":
+        coqui = ENGINES.get("coqui")
+        loaded = _engine_actual_card(coqui) if coqui is not None else None
+        if loaded is not None and loaded["family"] == "mps":
+            return (None, _COQUI_WEIGHTS_MB, "mps:0")
+        return (None, 0, None)
     if (cfg or {}).get("op") == "design":
         return _own_resident_design(engine, model)
     if (cfg or {}).get("op") == "mint":
@@ -7450,9 +7541,10 @@ def _own_resident_tier(
     if engine == "qwen" and "1.7b" not in (model or "").lower():
         qwen = ENGINES.get("qwen")
         if isinstance(qwen, QwenEngine) and qwen._base is not None:
-            card = _qwen_resident_device_key(qwen)
+            card = _own_qwen_card(qwen)
             if card is not None:
-                return ("qwen.base", 0, card)
+                # Only Apple's GPU credits the weights themselves (#6605).
+                return ("qwen.base", _QWEN_BASE_WEIGHTS_MB if card == "mps:0" else 0, card)
     found = _own_resident_qwen_card(engine, model)
     if found is None:
         return (None, 0, None)
@@ -7468,7 +7560,7 @@ def _kept_qwen_tier_card(
     own_warm_mb, own_load_mb)`, else None. `other_mb` is what the other tier
     holds. The op's own weights are `own_load_mb` when still to be loaded, else
     `own_warm_mb` when resident and not already in `_own_resident_tier`'s credit
-    (the 0.6B; the 1.7B is)."""
+    (the 0.6B; the 1.7B is, and on Apple's GPU both are)."""
     if engine != "qwen" or (cfg or {}).get("op") not in (None, "clone"):
         return None
     qwen = ENGINES.get("qwen")
@@ -7478,15 +7570,18 @@ def _kept_qwen_tier_card(
     mb17 = getattr(qwen, "_base17_weights_mb", 0) or _QWEN_BASE17_WEIGHTS_MB
     wants17 = "1.7b" in (model or "")
     own, other = (qwen._base17, qwen._base) if wants17 else (qwen._base, qwen._base17)
-    card = None if other is None else _qwen_resident_device_key(qwen)
+    card = None if other is None else _own_qwen_card(qwen)
     if card is None:
         return None
+    if card == "mps:0":
+        # #6605 — the same limit as the own-tier credit on Apple's GPU.
+        mb06, mb17 = min(mb06, _QWEN_BASE_WEIGHTS_MB), min(mb17, _QWEN_BASE17_WEIGHTS_MB)
     own_mb = mb17 if wants17 else mb06
     return (
         card,
         "0.6B" if wants17 else "1.7B",
         mb06 if wants17 else mb17,
-        own_mb if own is not None and not wants17 else 0,
+        own_mb if own is not None and not wants17 and card != "mps:0" else 0,
         own_mb if own is None else 0,
     )
 
@@ -9034,8 +9129,7 @@ class QwenEngine(Engine):
             try:
                 import torch  # type: ignore
 
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                _empty_torch_cache(torch)
             except Exception:
                 pass
             # Log the reserved-VRAM delta so a unload that FAILS to free (an
@@ -9097,8 +9191,7 @@ class QwenEngine(Engine):
         try:
             import torch  # type: ignore
 
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            _empty_torch_cache(torch)
         except Exception:
             pass
         log.info("Qwen VoiceDesign unloaded (Base stays resident).")
@@ -9136,8 +9229,7 @@ class QwenEngine(Engine):
         try:
             import torch  # type: ignore
 
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            _empty_torch_cache(torch)
         except Exception:
             pass
         log.info("Qwen VoiceDesign unloaded (Base stays resident).")
@@ -13341,6 +13433,10 @@ def _compute_device_predictions(
             out["coqui"] = _normalize_device_family(
                 coqui._resolve_runtime_options(torch_module)["device"], torch_module
             )
+            # #6605 — an unresolved uuid pin reads as "auto" here, but admission
+            # refuses it rather than using the processor: predict nothing.
+            if out["coqui"] == "cpu" and _parse_device(os.environ.get("COQUI_DEVICE"))[0] == "cuda":
+                out["coqui"] = None
     return out
 
 

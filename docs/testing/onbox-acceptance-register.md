@@ -58,17 +58,17 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 41 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 40 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 14 |
+| — | **Blocked** (hardware absent) | 15 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**65 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**64 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -748,20 +748,6 @@ The trial ran on one RTX 4070 only.
 
 **Criteria:** Plan 313, "Manual acceptance walkthrough", steps 5 and 9; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
-### A154 · CPU installs and the manual commands work on the new versions ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box**
-
-CI builds the runtime but renders nothing with it.
-
-**Owed:**
-
-- **Coqui on a CPU install.** With `ACCELERATOR=cpu`, Coqui renders after its opt-in install. Waits for [#6605](https://github.com/dudarenok-maker/Castwright/issues/6605): today it is always refused there.
-
-**Proven so far:** On 2026-12-28 the NVIDIA container ran Kokoro, Qwen and Whisper on the card, and the manual Linux run with ACCELERATOR=nvidia was green ([evidence](onbox-2026-12-28/6319-cuda13.md)). The same day a fresh `ACCELERATOR=cpu` install rendered with Kokoro, and the setup script that `INSTALL.md` now uses put Kokoro on the card in an empty folder ([evidence](onbox-2026-12-28/6602-manual-and-cpu-install.md)).
-
-**Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
-
-**Criteria:** Plan 313, "Manual acceptance walkthrough", step 8; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
-
 ### A155 · A voice assigned from a My voices card renders on the real engine, and "Only this book" stays different ([#4948](https://github.com/dudarenok-maker/Castwright/issues/4948), plan [312](../features/312-assign-my-voices-card.md)) · **the GPU box, a real Qwen sidecar, a real two-book series with a Kokoro character**
 
 Assign on a My voices card can switch a character to Qwen, and can keep it different in one book of a series. The automated tests prove the writes with fixtures and the dialog against the mock. No engine has loaded or rendered a voice assigned this way.
@@ -1275,7 +1261,7 @@ Not a hardware prerequisite: the blocker is a real-book fixture this repo's corp
 
 ## Blocked — hardware not available
 
-<!-- next-id: BLK117 -->
+<!-- next-id: BLK118 -->
 
 ### BLK101 · AMD GPU support Phase 2 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335))
 
@@ -1473,6 +1459,24 @@ Nothing is owed for `TORCH_DISABLE_NATIVE_JIT=1` (plan 313, decision 8): in the 
 **Setup:** Blocked: no Mac here; ask the tester in [#6399](https://github.com/dudarenok-maker/Castwright/issues/6399).
 
 **Criteria:** Issue [#6562](https://github.com/dudarenok-maker/Castwright/issues/6562).
+
+### BLK117 · Coqui on the processor, and loaded voice models, on an Apple Silicon Mac ([#6605](https://github.com/dudarenok-maker/Castwright/issues/6605)) · **an Apple Silicon Mac**
+
+Coqui is now allowed on the processor, and a model already loaded on Apple's graphics is no longer asked for again. The automated tests use a fake device probe, and neither has run on a Mac. Run it with BLK116, whose renders this row does not repeat. It does not hold the release.
+
+**Owed:**
+
+- **Coqui's device under defaults.** In BLK116's Coqui chapter the log shows `mps`, and the words are the right ones, not garbled.
+- **`COQUI_DEVICE=cpu`.** Set it in `server/.env`, restart and generate a few lines. The log shows `cpu`, the audio is right, and the Model Manager's Coqui card says it is slow. Record the time per line.
+- **No refusal with a model loaded.** No later line is refused for lack of room, with Coqui and with Qwen. Record the Mac's memory size.
+- **Low free memory.** With other programs open until little memory is free, but a first Coqui line still renders: the next three lines render, and after Stop the model loads again without a sidecar restart. Note the free memory Activity Monitor shows before the load, after each line and after Stop, any pause before a line starts, and any swapping.
+- **Both Qwen sizes.** With the 0.6B loaded, render a chapter that needs the 1.7B. It renders.
+
+**Proven so far:** Nothing on macOS. `server/tts-sidecar/tests/test_coqui_cpu_admission.py` and `test_mps_resident_credit.py` prove the admission rules with a fake probe.
+
+**Setup:** Blocked: no Mac available.
+
+**Criteria:** The bullets above; issue [#6605](https://github.com/dudarenok-maker/Castwright/issues/6605).
 
 ---
 

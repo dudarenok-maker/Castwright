@@ -11,7 +11,7 @@ import { readFileSync, renameSync, writeFileSync, existsSync, statSync } from 'n
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lowConcurrency } from './test-concurrency.mjs';
-import { resolveVenvPython } from './run-sidecar-tests.mjs';
+import { resolveVenvPython, REPORT_SKIP_ENV, SKIP_EXIT_CODE } from './run-sidecar-tests.mjs';
 import { scrubGitEnv } from './git-env.mjs';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
 // Part 3 (#3047) prior art, reused rather than reimplemented: killTree is the
@@ -792,6 +792,9 @@ export const STEPS = [
       includeLockfiles: [],
     },
     toolFingerprint: sidecarFingerprint,
+    /* The runner's "some or all tests did not run" signal: no venv, no pytest,
+       or no torch (#6614). */
+    skipSignal: { env: REPORT_SKIP_ENV, exitCode: SKIP_EXIT_CODE },
   },
   {
     name: 'test:e2e',
@@ -1428,8 +1431,9 @@ function detectSiblingContention() {
 
 // Tool fingerprints — strings that change when the relevant tool's
 // availability or version changes. Used to invalidate the cache when a user
-// installs/upgrades Pester, or bootstraps the pytest venv after a previous skip
-// (the Pester runner itself exits 1 without Pester 5.x, so only the venv skips).
+// installs/upgrades Pester, or bootstraps the pytest venv, replaces its
+// interpreter, or changes its pytest version.
+// (Neither skip is ever cached: Pester exits 1, a sidecar skip is SKIP_EXIT_CODE.)
 
 // Same selection as scripts/tests/run.ps1 (highest Pester 5.x, via the shared
 // select-pester5.ps1) under the shell run-powershell.mjs picks (pwsh first,
@@ -2403,7 +2407,7 @@ export async function runPipeline({ argv = [], cwd = process.cwd(), env = proces
     const t0 = Date.now();
     const { code, attempts, timedOut } = await runStepProcess(changedOnlyScript ?? step.name, {
       cwd,
-      env,
+      env: step.skipSignal ? { ...env, [step.skipSignal.env]: '1' } : env,
       retryKey: step.name,
       timeoutMs: stepBudgetMs,
     });
@@ -2412,6 +2416,11 @@ export async function runPipeline({ argv = [], cwd = process.cwd(), env = proces
     if (timedOut) {
       console.log(`[timeout] ${step.name} (exceeded budget after ${formatSecs(dt)}${attemptsNote})`);
       return code === 0 ? 1 : code;
+    }
+    // Not everything ran: not a failure, and never cached as green (#6614).
+    if (step.skipSignal && code === step.skipSignal.exitCode) {
+      console.log(`[skip] ${step.name} (some or all tests did NOT run; see the SKIP message above)`);
+      continue;
     }
     if (code === 0) {
       console.log(`[pass] ${step.name} (took ${formatSecs(dt)}${attemptsNote})`);

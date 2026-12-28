@@ -10,19 +10,15 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { rebuildCacheFromEdits } from './analysis-cache-rebuild.js';
-import { loadAnalysisCache } from './analysis-cache.js';
+import { cachePath, loadAnalysisCache } from './analysis-cache.js';
 import { pickEmotionVariantVoice } from '../tts/voice-mapping.js';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const CACHE_DIR = resolve(__dirname, '..', '..', 'handoff', 'cache');
 
 const manuscriptId = `m_emotion_readpath_${process.pid}`;
 
 afterEach(() => {
-  rmSync(join(CACHE_DIR, `${manuscriptId}.json`), { force: true });
+  rmSync(cachePath(manuscriptId), { force: true });
 });
 
 describe('fs-33 — emotion survives the edits→cache→synth read path', () => {

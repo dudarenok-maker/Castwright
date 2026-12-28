@@ -9,7 +9,7 @@
        for one sent after it (the overwrite drops the old id's record).
 
    Real analysis router and `importPortableBundle`; a stub analyzer records every
-   prompt. Unique manuscript ids per case: server/handoff/cache persists. */
+   prompt. Unique manuscript ids per case: the workspace cache persists. */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
