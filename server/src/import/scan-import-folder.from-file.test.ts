@@ -212,6 +212,20 @@ describe('portable import from a file on disk (#6462)', () => {
     expectCleanedUp(path);
   });
 
+  it('closes the zip after an entry it reads into memory fails', async () => {
+    const path = await bundleFile('Broken Text', { manuscript: randomBytes(300_000) });
+    const bytes = readFileSync(path);
+    const nameAt = bytes.indexOf('manuscript.txt');
+    const dataAt = nameAt + 'manuscript.txt'.length + bytes.readUInt16LE(nameAt - 2);
+    bytes.fill(0xff, dataAt, dataAt + 16);
+    writeFileSync(path, bytes);
+
+    await expect(importPortableBundle({ path })).rejects.toMatchObject({ reason: 'malformed_zip' });
+
+    expect(seen.opened).toBe(1);
+    expectCleanedUp(path);
+  });
+
   it('a failure after staging leaves nothing staged or open', async () => {
     const path = await bundleFile('Already There');
     await importPortableBundle({ path }, { onConflict: 'fail' });

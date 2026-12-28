@@ -254,9 +254,10 @@ describeForms('portable overwrite: cast and text corrections (#6396)', () => {
     expect(textOf(book.dir, 'cast.json')).toBe(LOCAL['cast.json']);
   });
 
-  it('retries a file that is locked for a moment while it is replaced', async () => {
-    const book = await target('Brief Lock');
-    fail.renameOnce = local(book.dir, EDITS);
+  /* One file of each rename loop. */
+  it.each([EDITS, 'cast.json'])('retries %s when it is locked for a moment', async (name) => {
+    const book = await target(`Brief Lock ${name}`);
+    fail.renameOnce = local(book.dir, name);
     await overwrite(book.state, FULL);
     expect(fail.renameOnce).toBeNull();
     expect(textOf(book.dir, EDITS)).toBe(BUNDLE_EDITS);
