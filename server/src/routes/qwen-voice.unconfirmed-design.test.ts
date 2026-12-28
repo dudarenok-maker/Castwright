@@ -80,9 +80,12 @@ vi.mock('../workspace/state-migrate.js', async (importOriginal) => {
 /* Review pass 4, 🟠3 — when armed, the next rename onto a non-preview name fails (the
    promote's own move, after a Keep's isolation has already carried the preview). */
 const failPromoteRename = vi.hoisted(() => ({ armed: false }));
+/* Every source `renameWithRetry` is asked to move. */
+const renameSources = vi.hoisted((): string[] => []);
 vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/atomic-rename.js')>();
   const renameWithRetry: typeof actual.renameWithRetry = async (from, to, ...rest) => {
+    renameSources.push(String(from));
     if (failPromoteRename.armed && String(from).includes('-preview-') && !String(to).includes('-preview-')) {
       failPromoteRename.armed = false;
       throw Object.assign(new Error('EBUSY: simulated'), { code: 'EBUSY' });
@@ -786,6 +789,19 @@ describe('F8 (review pass 3)', () => {
     expect(readFileSync(pt('qwen-v_wren')).equals(LEGACY_PT)).toBe(true);
     expect(bytes('Book One')).toBe(one);
     expect(bytes('Book Two')).toBe(two);
+  });
+
+  it('#6656: Keep of a preview with no manifest or master asks for no rename of either', async () => {
+    seedLegacyDesigned(false);
+    const prev = await design('Book Three', { preview: true });
+    const id = prev.body.voiceId as string;
+    expect(existsSync(join(qwenDir(), `${id}.json`))).toBe(false);
+    expect(existsSync(join(qwenDir(), `${id}__master.wav`))).toBe(false);
+    renameSources.length = 0;
+    const keep = await promote('Book Three', id);
+    expect(keep.status, JSON.stringify(keep.body)).toBe(200);
+    expect(renameSources.some((s) => s.endsWith(`${id}.pt`))).toBe(true); // the carry ran
+    expect(renameSources.filter((s) => s.endsWith(`${id}.json`) || s.endsWith(`${id}__master.wav`))).toEqual([]);
   });
 
   it('D: a legacy row nobody else holds: Keep mints it a uuid (a preview mints none) and carries the preview', async () => {

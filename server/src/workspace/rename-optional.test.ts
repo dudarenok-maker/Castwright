@@ -1,0 +1,60 @@
+/* #6656 -- an optional file that is not there costs one short recheck, not the
+   backoff ladder; one that is there keeps every retry. */
+
+import { describe, it, expect, vi, afterEach } from 'vitest';
+
+const renameMock = vi.fn();
+const statMock = vi.fn();
+
+vi.mock('node:fs/promises', () => ({
+  rename: (...args: unknown[]) => renameMock(...args),
+  stat: (...args: unknown[]) => statMock(...args),
+}));
+
+const { renameOptionalWithRetry } = await import('./rename-optional.js');
+
+afterEach(() => {
+  renameMock.mockReset();
+  statMock.mockReset();
+});
+
+function makeErr(code: string): Error {
+  return Object.assign(new Error(`mock ${code}`), { code });
+}
+
+describe('renameOptionalWithRetry', () => {
+  it('an absent source is rechecked once and never renamed', async () => {
+    statMock.mockRejectedValue(makeErr('ENOENT'));
+    renameMock.mockRejectedValue(makeErr('ENOENT'));
+    await renameOptionalWithRetry('src', 'dest');
+    expect(statMock).toHaveBeenCalledTimes(2);
+    expect(renameMock).not.toHaveBeenCalled();
+  });
+
+  it('a source that appears by the recheck is renamed', async () => {
+    statMock.mockRejectedValueOnce(makeErr('ENOENT')).mockResolvedValue({});
+    renameMock.mockResolvedValue(undefined);
+    await renameOptionalWithRetry('src', 'dest');
+    expect(renameMock).toHaveBeenCalledWith('src', 'dest');
+  });
+
+  for (const code of ['EPERM', 'EBUSY']) {
+    it(`an existing source still retries past ${code}`, async () => {
+      statMock.mockResolvedValue({});
+      renameMock
+        .mockRejectedValueOnce(makeErr(code))
+        .mockRejectedValueOnce(makeErr(code))
+        .mockResolvedValue(undefined);
+      await renameOptionalWithRetry('src', 'dest');
+      expect(renameMock).toHaveBeenCalledTimes(3);
+    });
+  }
+
+  /* Only ENOENT means absent: a stat that fails any other way says nothing. */
+  it('a source that cannot be statted is still renamed', async () => {
+    statMock.mockRejectedValue(makeErr('EPERM'));
+    renameMock.mockResolvedValue(undefined);
+    await renameOptionalWithRetry('src', 'dest');
+    expect(renameMock).toHaveBeenCalledTimes(1);
+  });
+});
