@@ -58,22 +58,22 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 36 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 40 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 11 |
+| — | **Blocked** (hardware absent) | 14 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**60 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**64 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A151 -->
+<!-- next-id: A156 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -725,7 +725,7 @@ Users update with their old release's updater, so nothing can be fixed for them 
 
 - **From v1.18.0 with Coqui installed.** The update finishes, the log has no import error, and `pip list` shows `qwen-tts-hf` but not `qwen-tts` after the first start.
 - **Both engines in that install, in one session.** A chapter on Qwen with voices designed on v1.18, a line on Coqui, then a new Qwen voice. Restart and do Coqui first, then Qwen.
-- **The same update from v1.16.0.** Its updater runs pip while the voice engine is running, which can fail on Windows whatever this change does (#5770, fixed in v1.17). If it fails that way, the old release must stay current, and the update must work with the voice engine stopped. Record what the failed attempt left behind (`pip list`) and whether Qwen still loads on v1.16 at that point.
+- **The same update from v1.16.0.** On an NVIDIA machine (#6319) it stops at pip, `pip list` is unchanged except for our `onnxruntime` marker, v1.16 stays current and Qwen still loads there; then the update through v1.18.0 works. On other machines: its updater runs pip while the voice engine is running, which can fail on Windows whatever this change does (#5770, fixed in v1.17). If it fails that way, the old release must stay current, and the update must work with the voice engine stopped. Record what the failed attempt left behind (`pip list`) and whether Qwen still loads on v1.16 at that point.
 - **Held back after pip has run.** Hold the update back, look at what v1.18 shows, then update again. Qwen and Coqui both work.
 
 **Proven so far:** The trial ran the old updater's pip command on a copy of a v1.18 runtime, and Qwen loaded (plan 315, "Trial"). The update itself has not been tried from any old release.
@@ -734,7 +734,66 @@ Users update with their old release's updater, so nothing can be fixed for them 
 
 **Criteria:** Plan 315, "Manual acceptance" 1 to 4; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
 
-### A150 · Idle voice models are freed before a load would cross the soft recycle threshold ([#6417](https://github.com/dudarenok-maker/Castwright/issues/6417)) · **single 8 GB card**
+### A150 · Updating an installed release to CUDA 13 works, and a stopped update is repaired ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box, real installed v1.18.0 and v1.16.0 releases, network**
+
+Users update with their old release's updater, so nothing can be fixed for them afterwards.
+
+**Owed:**
+
+- **The update from v1.16.0.** It stops at pip and v1.16.0 keeps running. Then update it through v1.18.0.
+
+**Proven so far:** On 2026-12-28 the real updater took a v1.18.0 install to 1.19.0 with every engine on the card, using 7.12 GB of extra disk at most, and it finished after an update stopped three times in a row, and after one killed in the middle of installing ([evidence](onbox-2026-12-28/6319-cuda13.md)).
+
+**Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
+
+**Criteria:** Plan 313, "Manual acceptance walkthrough", step 7; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+
+### A151 · Whisper gets its graphics card library after a rebuild, a fresh install and a failed download ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box, a throwaway voice engine runtime, network**
+
+Whisper on the graphics card needs one CUDA 12 library that a new runtime does not have.
+
+**Owed:**
+
+- **A blocked download.** The notice offers **Try again**, a chapter with the speech check on completes, and Whisper is on the CPU.
+- **A fresh install.** Choose the graphics card in the wizard's Speech check, and transcribe at least one chapter on the GPU with any CUDA toolkit hidden from `PATH`.
+
+**Proven so far:** On 2026-12-28, after a rebuild with no CUDA toolkit in reach, the library installed without a click and Whisper moved from the CPU to the card in the same voice engine process ([evidence](onbox-2026-12-28/6319-cuda13.md)).
+
+**Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
+
+**Criteria:** Plan 313, "Manual acceptance walkthrough", steps 3 and 4; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+
+### A152 · Kokoro, Qwen and Coqui sound right on CUDA 13 on both cards ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the 2-card boot (RTX 4070 and RTX 5070 Ti)**
+
+The trial ran on one RTX 4070 only.
+
+**Owed:**
+
+- **The second card.** The same Kokoro and Qwen lines on the RTX 5070 Ti.
+- **Golden audio.** `npm run test:golden-audio` for Kokoro, Qwen and Coqui on the finished branch.
+
+**Proven so far:** Golden-audio tests passed on a copy of an updated runtime in the trial, before the branch was finished.
+
+**Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
+
+**Criteria:** Plan 313, "Manual acceptance walkthrough", steps 5 and 9; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+
+### A154 · CPU installs and the manual commands work on the new versions ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box**
+
+CI builds the runtime but renders nothing with it.
+
+**Owed:**
+
+- **A CPU install.** With `ACCELERATOR=cpu`, a fresh install renders with Kokoro, and with Coqui after its opt-in install.
+- **The manual commands.** Run the commands from `INSTALL.md` in an empty folder.
+
+**Proven so far:** On 2026-12-28 the NVIDIA container ran Kokoro, Qwen and Whisper on the card, and the manual Linux run with ACCELERATOR=nvidia was green ([evidence](onbox-2026-12-28/6319-cuda13.md)).
+
+**Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
+
+**Criteria:** Plan 313, "Manual acceptance walkthrough", steps 8 and 10; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+
+### A155 · Idle voice models are freed before a load would cross the soft recycle threshold ([#6417](https://github.com/dudarenok-maker/Castwright/issues/6417)) · **single 8 GB card**
 
 The capacity rule and the two new eviction steps are unit-tested with fake cards; only a real card shows whether the sidecar stays under its limits. Related rows: A13 (idle Coqui reclaim, whose mixed render failed on this issue) and A132 (0.6B and 1.7B-Base do not fit together).
 
@@ -1195,7 +1254,7 @@ Not a hardware prerequisite: the blocker is a real-book fixture this repo's corp
 
 ## Blocked — hardware not available
 
-<!-- next-id: BLK114 -->
+<!-- next-id: BLK117 -->
 
 ### BLK101 · AMD GPU support Phase 2 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335))
 
@@ -1288,18 +1347,18 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 
 **Criteria:** The bullets above; plan [307, sections "Task 14 - Acceptance register" and "Verify"](../features/307-docker-lean-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
 
-### BLK110 · Setup finishes with Kokoro on the CPU on Linux on ARM with an NVIDIA GPU ([#6170](https://github.com/dudarenok-maker/Castwright/issues/6170), plan [311](../features/311-kokoro-cpu-fallback-notice.md)) · **a Linux ARM machine with an NVIDIA GPU**
+### BLK110 · Kokoro uses the card on Linux on ARM with an NVIDIA GPU ([#6170](https://github.com/dudarenok-maker/Castwright/issues/6170), [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a Linux ARM machine with an NVIDIA GPU**
 
-`onnxruntime-gpu` 1.26 has no `aarch64` wheel for Python 3.12, so the GPU swap fails there every time. Setup should now finish with Kokoro on the CPU. The reporter of #6170 was asked to try v1.19.
+`onnxruntime-gpu` 1.26 had no `aarch64` wheel for Python 3.12; the CUDA 13 move pins 1.32, which the design expects to work there with driver 580 or newer. Nobody has tried it. The reporter of [#6170](https://github.com/dudarenok-maker/Castwright/issues/6170) was asked to try v1.19.
 
 **Owed:**
 
-- **Setup finishes.** On a Linux ARM machine with an NVIDIA GPU, run setup, or **Rebuild the runtime** on a runtime that stopped at this step. It finishes and Qwen uses the GPU.
-- **The app says why.** The banner and the runtime card say Kokoro's GPU support is not available for ARM processors yet, the Kokoro card has no **Try the GPU again** button, and a Kokoro line renders.
+- **Kokoro on the card.** On a Linux ARM machine with an NVIDIA GPU, run setup, or **Rebuild the runtime** on an older runtime. Kokoro reports `cuda` after a line.
+- **The other engines.** Qwen still uses the card, and Whisper says that it runs on the CPU.
 
 **Setup:** Blocked on a Linux ARM machine with an NVIDIA GPU, which this box is not.
 
-**Criteria:** The bullets above; issue [#6170](https://github.com/dudarenok-maker/Castwright/issues/6170).
+**Criteria:** The bullets above; plan 313, "Blocked here"; issue [#6170](https://github.com/dudarenok-maker/Castwright/issues/6170).
 
 ### BLK111 · The voice engine on Transformers 5 runs on an AMD card ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **an AMD card**
 
@@ -1346,6 +1405,48 @@ eSpeak on macOS ends the voice engine on a data path over 160 characters. Kokoro
 **Setup:** Blocked: no Mac available.
 
 **Criteria:** The bullets above; issue [#6394](https://github.com/dudarenok-maker/Castwright/issues/6394).
+
+### BLK114 · A driver from the 580 branch runs CUDA 13 ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a machine with an NVIDIA driver 580.x**
+
+580 is the oldest driver the check accepts, and nothing has run on one.
+
+**Owed:**
+
+- **Speech on a 580 driver.** Install, then Kokoro and Qwen speak a line on the card.
+
+**Proven so far:** The trial ran on driver 621.47.
+
+**Setup:** Blocked: this box has a newer driver.
+
+**Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+
+### BLK115 · A card older than GTX 16 gets Kokoro on the CPU and says so ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a card older than the GTX 16 series**
+
+These cards are dropped, and none has been tried.
+
+**Owed:**
+
+- **The CPU fallback.** Kokoro speaks a line on the CPU, `cuda_verified` is `false`, and the app says that Kokoro is on the CPU.
+
+**Proven so far:** Unit tests only.
+
+**Setup:** Blocked: no such card.
+
+**Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+
+### BLK116 · CUDA 13 changes nothing on a Mac ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a Mac**
+
+A Mac stays on PyTorch 2.11.0, and nothing has run on macOS.
+
+**Owed:**
+
+- **One start and one line.** The updated app starts the voice engine and Kokoro speaks a line.
+
+**Proven so far:** Nothing on macOS.
+
+**Setup:** Blocked: no Mac available.
+
+**Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
 ---
 

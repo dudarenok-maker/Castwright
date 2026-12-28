@@ -8404,6 +8404,19 @@ export interface components {
                 gpu: string;
                 vramTotalMb: number | null;
             };
+            /** @description How the speech check is set. Never a blocker; `ready` does not read it. */
+            speechCheck: {
+                /**
+                 * @description `off` when `qa.asr.enabled` is false; otherwise the kind of device Whisper is set to. `cpu` also when it is set to the card on a runtime that cannot use it.
+                 * @enum {string}
+                 */
+                mode: "off" | "cpu" | "gpu";
+                /**
+                 * @description The graphics card library for Whisper on this machine, whatever `mode` is.
+                 * @enum {string}
+                 */
+                library: "not-needed" | "present" | "missing" | "unsupported";
+            };
         };
         SetupCompleteResponse: {
             /** @description ISO-8601 timestamp just written. */
@@ -8479,13 +8492,15 @@ export interface components {
             /**
              * @description Why Kokoro runs on the CPU although the runtime is for an NVIDIA card.
              *     `no-build`: there is no GPU build of ONNX Runtime for this machine.
-             *     `not-installed`: its GPU support is not installed. Null otherwise,
+             *     `not-installed`: its GPU support is not installed. `not-working`:
+             *     the voice engine reports that Kokoro could not use the card, and no
+             *     other reason applies. Null otherwise,
              *     while Kokoro's voice files are not installed, while the voice engine
              *     reports the Kokoro package missing or failing to import, while a
              *     runtime job runs, and when the voice engine verified CUDA.
              * @enum {string|null}
              */
-            kokoroCpuReason: "no-build" | "not-installed" | null;
+            kokoroCpuReason: "no-build" | "not-installed" | "not-working" | null;
         };
         EngineStatus: {
             /** @enum {string} */
@@ -16045,7 +16060,7 @@ export interface operations {
                          * @description Why Kokoro has no GPU support, as `RuntimeStatus.kokoroCpuReason`.
                          * @enum {string|null}
                          */
-                        kokoroCpuReason?: "no-build" | "not-installed" | null;
+                        kokoroCpuReason?: "no-build" | "not-installed" | "not-working" | null;
                     } & {
                         [key: string]: unknown;
                     };

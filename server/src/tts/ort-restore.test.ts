@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { restoreOrtRuntime } from './ort-restore.js';
 // @ts-expect-error — plain-JS install script, no .d.ts.
 import { writeOrtMarker, isOurMarker, applyOrtMarkerWrite, ORT_CPU_STEP } from '../../tts-sidecar/scripts/install-ort.mjs';
-import { fakeOrtVenv, NVIDIA_DISTS } from './test-support/fake-ort-venv.js';
+import { fakeOrtVenv, addTorch, NVIDIA_DISTS } from './test-support/fake-ort-venv.js';
 
 // The real helpers, with the marker write wrapped so one test can make it throw.
 vi.mock('../../tts-sidecar/scripts/install-ort.mjs', async (importOriginal) => {
@@ -62,9 +62,9 @@ function fakeVenv(owner: 'swap' | 'plain' | 'none'): { venvDir: string; sp: stri
   // The importable core detectOrtOwner requires (#5771 pass-2).
   writeFileSync(join(sp, 'onnxruntime', '__init__.py'), '');
   writeFileSync(join(capi, 'onnxruntime_pybind11_state.pyd'), 'x');
-  const distInfo = owner === 'swap' ? 'onnxruntime_gpu-1.26.0.dist-info' : 'onnxruntime-1.29.0.dist-info';
+  const distInfo = owner === 'swap' ? 'onnxruntime_gpu-1.32.0.dist-info' : 'onnxruntime-1.29.0.dist-info';
   mkdirSync(join(sp, distInfo));
-  writeFileSync(join(sp, distInfo, 'METADATA'), `Name: ${pkg}\nVersion: ${owner === 'swap' ? '1.26.0' : '1.29.0'}\n`);
+  writeFileSync(join(sp, distInfo, 'METADATA'), `Name: ${pkg}\nVersion: ${owner === 'swap' ? '1.32.0' : '1.29.0'}\n`);
   writeFileSync(join(sp, distInfo, 'INSTALLER'), 'pip\n');
   writeFileSync(join(sp, distInfo, 'RECORD'), 'x\n');
   if (owner === 'swap') for (const name of NVIDIA_DISTS) mkdirSync(join(sp, `${name}-1.0.0.dist-info`));
@@ -78,7 +78,7 @@ function markerDirs(sp: string): string[] {
 describe('restoreOrtRuntime', () => {
   it('cpu profile: no pip, removes any marker of ours, reports not-needed', async () => {
     const { venvDir, sp } = fakeVenv('plain');
-    writeOrtMarker(sp, '1.26.0'); // a stale marker from an earlier life
+    writeOrtMarker(sp, '1.32.0'); // a stale marker from an earlier life
     expect(markerDirs(sp)).toHaveLength(1);
     const pip: string[][] = [];
     const outcome = await restoreOrtRuntime({
@@ -100,12 +100,12 @@ describe('restoreOrtRuntime', () => {
     expect(outcome).toBe('already-in-place');
     expect(pip).toEqual([]);
     // ensureOrtMarker wrote the marker for the installed GPU version.
-    expect(markerDirs(sp)).toEqual(['onnxruntime-1.26.0.dist-info']);
+    expect(markerDirs(sp)).toEqual(['onnxruntime-1.32.0.dist-info']);
   });
 
   it('nvidia profile, plain build clobbered the namespace: marker deleted BEFORE the first pip step, steps awaited in order, marker written LAST', async () => {
     const { venvDir, sp } = fakeVenv('plain');
-    writeOrtMarker(sp, '1.26.0'); // certifies a swap that pip just undid
+    writeOrtMarker(sp, '1.32.0'); // certifies a swap that pip just undid
     const seen: string[] = [];
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
@@ -116,8 +116,8 @@ describe('restoreOrtRuntime', () => {
         // Simulate the GPU wheel landing: the namespace flips to the swap build.
         rmSync(join(sp, 'onnxruntime-1.29.0.dist-info'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         writeFileSync(join(sp, 'onnxruntime', 'capi', 'build_and_package_info.py'), "package_name = 'onnxruntime-gpu'\n");
-        mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true });
-        writeFileSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info', 'METADATA'), 'Name: onnxruntime-gpu\nVersion: 1.26.0\n');
+        mkdirSync(join(sp, 'onnxruntime_gpu-1.32.0.dist-info'), { recursive: true });
+        writeFileSync(join(sp, 'onnxruntime_gpu-1.32.0.dist-info', 'METADATA'), 'Name: onnxruntime-gpu\nVersion: 1.32.0\n');
       }
     };
     const pending = restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip, ortLoads: loads });
@@ -132,12 +132,12 @@ describe('restoreOrtRuntime', () => {
     release();
     expect(await pending).toBe('swapped');
     expect(seen).toEqual(['pip install marker=0', 'pip uninstall marker=0', 'pip install marker=0', 'pip install marker=0']);
-    expect(markerDirs(sp)).toEqual(['onnxruntime-1.26.0.dist-info']);
+    expect(markerDirs(sp)).toEqual(['onnxruntime-1.32.0.dist-info']);
   });
 
   it('a failing pip step with nothing loading rethrows the ORIGINAL error and leaves NO marker behind', async () => {
     const { venvDir, sp } = fakeVenv('plain');
-    writeOrtMarker(sp, '1.26.0');
+    writeOrtMarker(sp, '1.32.0');
     const runPip = async (a: readonly string[]) => {
       if (a[0] === 'install') throw new Error('pip install exited with code 1. network down');
     };
@@ -149,7 +149,7 @@ describe('restoreOrtRuntime', () => {
 
   it('a failing first step while ONNX Runtime still loads: cpu-fallback, no further pip, the failure logged', async () => {
     const { venvDir, sp } = fakeVenv('plain');
-    writeOrtMarker(sp, '1.26.0');
+    writeOrtMarker(sp, '1.32.0');
     const pip: string[][] = [];
     const logs: string[] = [];
     const runPip = async (a: readonly string[]) => {
@@ -188,7 +188,7 @@ describe('restoreOrtRuntime', () => {
     expect(await restoreOrtRuntime({ ...deps, runPip: offline })).toBe('cpu-fallback');
     expect(markerDirs(sp)).toHaveLength(0);
     expect(await restoreOrtRuntime({ ...deps, runPip })).toBe('swapped');
-    expect(markerDirs(sp)).toEqual(['onnxruntime-1.26.0.dist-info']);
+    expect(markerDirs(sp)).toEqual(['onnxruntime-1.32.0.dist-info']);
   });
 
   it('a GPU wheel without cuDNN is not already-in-place: the swap runs', async () => {
@@ -215,15 +215,15 @@ describe('restoreOrtRuntime', () => {
     const runPip = async (a: readonly string[]) => {
       pip.push([...a]);
       if (a.includes('--force-reinstall')) {
-        mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true });
-        writeFileSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info', 'METADATA'), 'Version: 1.26.0\n');
+        mkdirSync(join(sp, 'onnxruntime_gpu-1.32.0.dist-info'), { recursive: true });
+        writeFileSync(join(sp, 'onnxruntime_gpu-1.32.0.dist-info', 'METADATA'), 'Version: 1.32.0\n');
       }
     };
     expect(
       await restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip, ortLoads: loads }),
     ).toBe('swapped');
     expect(pip.map((a) => a[0])).toEqual(['install', 'uninstall', 'install', 'install']);
-    expect(existsSync(join(sp, 'onnxruntime-1.26.0.dist-info'))).toBe(true);
+    expect(existsSync(join(sp, 'onnxruntime-1.32.0.dist-info'))).toBe(true);
   });
 
   it('a failing CPU step does not mask the original error, and is logged (#5771 pass-2)', async () => {
@@ -248,8 +248,8 @@ describe('restoreOrtRuntime', () => {
     const capi = join(sp, 'onnxruntime', 'capi');
     mkdirSync(capi, { recursive: true });
     writeFileSync(join(capi, 'onnxruntime_providers_cuda.dll'), 'x');
-    mkdirSync(join(sp, 'onnxruntime_gpu-1.26.5.dist-info'), { recursive: true });
-    writeFileSync(join(sp, 'onnxruntime_gpu-1.26.5.dist-info', 'METADATA'), 'Name: onnxruntime-gpu\nVersion: 1.26.5\n');
+    mkdirSync(join(sp, 'onnxruntime_gpu-1.32.5.dist-info'), { recursive: true });
+    writeFileSync(join(sp, 'onnxruntime_gpu-1.32.5.dist-info', 'METADATA'), 'Name: onnxruntime-gpu\nVersion: 1.32.5\n');
     const pip: string[][] = [];
     const outcome = await restoreOrtRuntime({
       venvDir, profile: 'nvidia', platform: 'win32', ortLoads: loads,
@@ -261,19 +261,65 @@ describe('restoreOrtRuntime', () => {
 
   it('owner reads swap (importable core) but the GPU dist-info is gone (a kill mid-write): NOT already-in-place, the swap re-runs', async () => {
     const { venvDir, sp } = fakeVenv('swap');
-    rmSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(join(sp, 'onnxruntime_gpu-1.32.0.dist-info'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     const pip: string[][] = [];
     const outcome = await restoreOrtRuntime({
       venvDir, profile: 'nvidia', platform: 'win32', ortLoads: loads,
       runPip: async (a) => {
         pip.push([...a]);
         if (a.includes('--force-reinstall')) {
-          mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true });
-          writeFileSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info', 'METADATA'), 'Version: 1.26.0\n');
+          mkdirSync(join(sp, 'onnxruntime_gpu-1.32.0.dist-info'), { recursive: true });
+          writeFileSync(join(sp, 'onnxruntime_gpu-1.32.0.dist-info', 'METADATA'), 'Version: 1.32.0\n');
         }
       },
     });
     expect(outcome).toBe('swapped');
     expect(pip.length).toBeGreaterThan(0);
+  });
+});
+
+describe('restoreOrtRuntime on a runtime older than the app (#6319)', () => {
+  function outdated(torch: string) {
+    const { venvDir, sp } = fakeVenv('plain');
+    addTorch(sp, torch);
+    writeOrtMarker(sp, '1.26.0');
+    const pip: string[][] = [];
+    const runPip = async (a: readonly string[]) => {
+      pip.push([...a]);
+    };
+    return { sp, pip, deps: { venvDir, profile: 'nvidia', platform: 'win32' as const, runPip } };
+  }
+
+  it.each(['2.11.0+cu128', '2.11.0'])(
+    'torch %s: no swap step, the marker stays, runtime-outdated is logged',
+    async (torch) => {
+      const { sp, pip, deps } = outdated(torch);
+      const logs: string[] = [];
+      expect(await restoreOrtRuntime({ ...deps, ortLoads: loads, log: (m) => logs.push(m) })).toBe('runtime-outdated');
+      expect(pip).toEqual([]);
+      expect(markerDirs(sp)).toEqual(['onnxruntime-1.26.0.dist-info']);
+      expect(logs.some((m) => /older than the app/.test(m))).toBe(true);
+    },
+  );
+
+  it('nothing loads: only the CPU build is installed', async () => {
+    const { sp, pip, deps } = outdated('2.11.0+cu128');
+    expect(await restoreOrtRuntime({ ...deps, ortLoads: loadsAfterCpuStep() })).toBe('runtime-outdated');
+    expect(pip).toEqual([ORT_CPU_STEP]);
+    expect(markerDirs(sp)).toHaveLength(1);
+  });
+
+  it('nothing loads even with the CPU build: rejects', async () => {
+    const { deps } = outdated('2.11.0+cu128');
+    await expect(restoreOrtRuntime({ ...deps, ortLoads: loadsNothing })).rejects.toThrow(/does not load/);
+  });
+
+  it.each(['2.14.1+cu132', '2.14.1', null])('torch %s: the swap runs', async (torch) => {
+    const { venvDir, sp, pip, runPip } = gpuWithoutLibraries();
+    if (torch !== null) addTorch(sp, torch);
+    expect(
+      await restoreOrtRuntime({ venvDir, profile: 'nvidia', platform: 'win32', runPip, ortLoads: loads }),
+    ).toBe('swapped');
+    expect(pip).toHaveLength(4);
   });
 });

@@ -28,6 +28,8 @@ SIDECAR_ROOT = Path(__file__).resolve().parent.parent
 if str(SIDECAR_ROOT) not in sys.path:
     sys.path.insert(0, str(SIDECAR_ROOT))
 
+import pytest
+
 import main  # noqa: E402
 
 
@@ -307,3 +309,37 @@ def test_missing_dunder_file_degrades_to_noop(monkeypatch) -> None:
     added = main._add_nvidia_dll_dirs_to_path()  # must not raise
 
     assert added == []
+
+
+# --- #6319 task 5: the nvidia/cu<digits>/bin/<arch> layout -------------------
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [("per-package",), ("cu",), ("per-package", "cu")],
+    ids=["per-package-alone", "cu-alone", "both"],
+)
+def test_both_nvidia_folder_layouts_reach_path(monkeypatch, tmp_path, layout) -> None:
+    site_packages = tmp_path / "site-packages"
+    nvidia = site_packages / "nvidia"
+    expected = []
+    if "per-package" in layout:
+        expected.append(nvidia / "cudnn" / "bin")
+    if "cu" in layout:
+        expected.append(nvidia / "cu13" / "bin" / "x86_64")
+    for directory in expected:
+        directory.mkdir(parents=True)
+    # A file beside the arch folders is not a folder to add.
+    stray = nvidia / "cu13" / "bin"
+    if stray.is_dir():
+        (stray / "readme.txt").write_text("")
+
+    monkeypatch.setitem(sys.modules, "onnxruntime", _fake_onnxruntime_at(site_packages))
+    monkeypatch.setenv("PATH", "C:\\pre-existing")
+
+    added = main._add_nvidia_dll_dirs_to_path()
+
+    for directory in expected:
+        assert str(directory) in added
+    assert str(stray / "readme.txt") not in added
+    assert os.environ["PATH"] == os.pathsep.join(added) + os.pathsep + "C:\\pre-existing"

@@ -87,9 +87,12 @@ def asr_client(monkeypatch, fake_whisper_module):
 def _swap_asr(monkeypatch, device: str) -> "main.WhisperEngine":
     """Construct a fresh WhisperEngine with ASR_DEVICE=device (mirrors how
     the real engine reads its device at __init__ time) and install it as the
-    module-level ASR singleton the route calls."""
+    module-level ASR singleton the route calls. A cuda engine is told the card
+    is usable (#6319), whatever this machine has."""
     monkeypatch.setenv("ASR_DEVICE", device)
     engine = main.WhisperEngine()
+    if device.startswith("cuda"):
+        monkeypatch.setattr(engine, "gpu_ready", lambda: True)
     monkeypatch.setattr(main, "ASR", engine)
     return engine
 
@@ -482,3 +485,106 @@ def test_spk_ensure_loaded_normalises_admitted_rocm_device_and_the_guard_fires(
     # raw "rocm:0" the pre-fix `== "cuda"` gate would have silently skipped.
     assert eng.device == "cpu"
     assert captured["device"] == "cpu"
+
+
+def test_transcribe_cpu_fallback_never_asks_for_admission(monkeypatch, asr_client) -> None:
+    """#6319: ASR_DEVICE=cuda on a machine where Whisper cannot use the card
+    runs on the CPU with no probe and no error."""
+    monkeypatch.setenv("SEG_CAPACITY_ADMISSION", "1")
+    engine = _swap_asr(monkeypatch, "cuda")
+    monkeypatch.setattr(engine, "gpu_ready", lambda: False, raising=False)
+    probe_calls: list[int] = []
+    monkeypatch.setattr(main._placement, "probe", lambda: probe_calls.append(1) or NO_FIT_PROBE)
+
+    r = asr_client.post("/transcribe", content=_pcm(), headers={"X-Sample-Rate": "24000"})
+
+    assert r.status_code == 200
+    assert probe_calls == []
+    assert engine._model.device == "cpu"
+
+
+# ── Whisper changes its device while the engine runs (#6319) ─────────────
+
+
+def _switching_asr(monkeypatch, ready: bool):
+    """A cuda-configured engine whose card can be switched on and off, with
+    admission on. Returns the engine, the switch and the probe log."""
+    monkeypatch.setenv("SEG_CAPACITY_ADMISSION", "1")
+    monkeypatch.delenv("ASR_MODEL", raising=False)
+    engine = _swap_asr(monkeypatch, "cuda")
+    card = {"ready": ready}
+    monkeypatch.setattr(engine, "gpu_ready", lambda: card["ready"])
+    probes: list[int] = []
+    monkeypatch.setattr(main._placement, "probe", lambda: probes.append(1) or ROOMY_PROBE)
+    return engine, card, probes
+
+
+def _interfere(monkeypatch, engine, other_loads: list[str]) -> list[Optional[str]]:
+    """Before each of the first `len(other_loads)` transcriptions, another
+    request loads the model on the given device. Returns the devices the route
+    passed."""
+    given: list[Optional[str]] = []
+    real = engine.transcribe
+
+    def _transcribe(pcm, sr, language=None, word_timestamps=False, device=None):
+        if len(given) < len(other_loads):
+            engine.unload()
+            engine._ensure_loaded(device=other_loads[len(given)])
+        given.append(device)
+        return real(pcm, sr, language, word_timestamps, device)
+
+    monkeypatch.setattr(engine, "transcribe", _transcribe)
+    return given
+
+
+def _post(client):
+    return client.post("/transcribe", content=_pcm(), headers={"X-Sample-Rate": "24000"})
+
+
+def test_the_library_appearing_moves_whisper_to_the_card_through_admission(
+    monkeypatch, asr_client
+) -> None:
+    engine, card, probes = _switching_asr(monkeypatch, ready=False)
+    assert _post(asr_client).status_code == 200
+    assert (engine._model.device, probes) == ("cpu", [])
+    card["ready"] = True
+    assert _post(asr_client).status_code == 200
+    assert engine._model.device == "cuda"
+    assert engine._device == "cuda:1"  # the admitted card
+    assert probes
+
+
+def test_a_cpu_fallback_model_is_not_unloaded_while_in_flight(monkeypatch, asr_client) -> None:
+    engine, card, probes = _switching_asr(monkeypatch, ready=False)
+    assert _post(asr_client).status_code == 200
+    on_cpu = engine._model
+    card["ready"] = True
+    with engine._in_flight.claim():
+        assert _post(asr_client).status_code == 200
+    assert engine._model is on_cpu
+    assert probes == []
+
+
+def test_a_cpu_request_that_finds_a_card_model_decides_again(monkeypatch, asr_client) -> None:
+    engine, _card, probes = _switching_asr(monkeypatch, ready=False)
+    given = _interfere(monkeypatch, engine, ["cuda:1"])
+    assert _post(asr_client).status_code == 200
+    assert given == ["cpu", "cuda:1"]
+    assert probes
+
+
+def test_a_card_request_that_finds_a_cpu_model_decides_again(monkeypatch, asr_client) -> None:
+    engine, _card, _probes = _switching_asr(monkeypatch, ready=True)
+    given = _interfere(monkeypatch, engine, ["cpu"])
+    assert _post(asr_client).status_code == 200
+    assert given == ["cuda:1", "cuda:1"]
+    assert engine._model.device == "cuda"
+
+
+def test_a_second_device_difference_is_a_500(monkeypatch, asr_client) -> None:
+    engine, _card, _probes = _switching_asr(monkeypatch, ready=True)
+    given = _interfere(monkeypatch, engine, ["cpu", "cpu", "cpu"])
+    r = _post(asr_client)
+    assert r.status_code == 500
+    assert r.json() == {"detail": "Internal error."}
+    assert len(given) == 2

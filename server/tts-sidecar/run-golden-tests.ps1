@@ -52,7 +52,8 @@ if (-not (Test-Path $venvPython)) {
     Write-Host "      Bootstrap once to enable this gate:"
     Write-Host "        cd server\tts-sidecar"
     Write-Host "        python -m venv .venv"
-    Write-Host "        .\.venv\Scripts\python.exe -m pip install -r requirements.txt"
+    Write-Host "        .\.venv\Scripts\python.exe -m pip install -r requirements\manual.txt"
+    Write-Host "        # Without an NVIDIA card, use requirements/cpu.txt instead."
     Write-Host ""
     exit 0
 }
@@ -61,7 +62,8 @@ if (-not (Test-Path $venvPython)) {
 if ($LASTEXITCODE -ne 0) {
     Write-Host ""
     Write-Host "SKIP: golden-audio -- pytest not installed in the sidecar venv."
-    Write-Host "      .\.venv\Scripts\python.exe -m pip install -r server\tts-sidecar\requirements.txt"
+    Write-Host "      .\.venv\Scripts\python.exe -m pip install -r server\tts-sidecar\requirements\manual.txt"
+    Write-Host "      Without an NVIDIA card, use requirements/cpu.txt instead."
     Write-Host ""
     exit 0
 }

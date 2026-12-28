@@ -49,7 +49,7 @@ export interface ApplySteps {
   npmCi: (releaseDir: string) => Promise<void>;
   /** Load the candidate release's install planner from its extracted tree; throws if it cannot. */
   loadPlanner: (releaseDir: string) => Promise<void>;
-  /** pip install -r requirements.txt into the shared venv. */
+  /** Install the engine deps (the profile's requirements overlay) into the shared venv. */
   pipInstall: (releaseDir: string) => Promise<void>;
   /** The shared venv's recorded requirements hash (null if never installed). */
   readReqHash: () => string | null;
@@ -301,7 +301,7 @@ export function extractRelease(zipPath: string, releaseDir: string, topDir: stri
 
 /** Only `.cmd`/`.bat` launchers (npm.cmd) need a shell on Windows; Node refuses
  *  to spawn them without one. A real exe (venv python.exe) must NOT get one:
- *  cmd.exe would read the `>`/`<` in `onnxruntime-gpu>=1.26,<1.27` as
+ *  cmd.exe would read the `>`/`<` in `onnxruntime-gpu>=1.32,<1.33` as
  *  redirection (#5771). */
 export function needsShell(cmd: string, platform: NodeJS.Platform = process.platform): boolean {
   return platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
@@ -405,7 +405,8 @@ export function createApplySteps(
     // reading the CANDIDATE release's requirements overlay (the planners and ORT/torch
     // constants - index URLs, wheel URLs, ORT markers - are the CANDIDATE release's,
     // loaded by loadPlanner after its npm ci; #5809): torch pre-install
-    // (amd: ROCm wheels; nvidia: the overlay's torch pins from the cu128 index,
+    // (amd: ROCm wheels; nvidia: torch and the CUDA libraries from the cu132 index
+    // in one call; cpu on linux: the overlay's torch pins from the cpu index —
     // mirroring bootstrap-venv.mjs) → the profile's requirements overlay →
     // onnxruntime swap (nvidia / amd-win). cpu/apple is just the overlay.
     pipInstall: async (releaseDir) => {
@@ -439,9 +440,10 @@ export function createApplySteps(
           await runFn(venvPython, ['-m', 'pip', 'install', '--no-cache-dir', ...(torch.wheels as string[])], releaseDir);
         }
         if (torch.action === 'install-index') {
-          // PyPI's default torch is CPU-only on Windows; pre-install the overlay's
-          // torch/torchaudio pins from the CUDA index so the overlay's `torch==X`
-          // is already satisfied by the +cu128 build (same as bootstrap-venv.mjs).
+          // PyPI's default torch is the wrong build for some profiles (cpu on
+          // linux: CUDA); pre-install the overlay's torch/torchaudio pins from the
+          // plan's index so the overlay's `torch==X` is already satisfied (same as
+          // bootstrap-venv.mjs).
           // loadPlanner already refused an overlay with no top-level pins (assertTorchPinsPresent).
           const specs = readTorchPinSpecs(join(sidecar, 'requirements', overlayFileForProfile(profile)));
           await runFn(venvPython, ['-m', 'pip', 'install', ...specs, '--index-url', torch.url as string], releaseDir);
