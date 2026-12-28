@@ -2500,6 +2500,7 @@ export function Layout() {
         ttsLifecycle.asr.loadFailureToShow) && (
         <TtsNoticeBanner
           ttsDown={ttsLifecycle.sidecarHealth?.ttsDown}
+          ttsTripped={ttsLifecycle.sidecarHealth?.ttsTripped}
           evictionNotice={ttsLifecycle.evictionNotice}
           loadErrorNotice={ttsLifecycle.loadErrorNotice}
           tripNotice={ttsLifecycle.tripNotice}

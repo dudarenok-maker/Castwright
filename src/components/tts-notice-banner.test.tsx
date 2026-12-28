@@ -367,7 +367,8 @@ describe('TtsNoticeBanner', () => {
 });
 
 describe('TtsNoticeBanner — voice engine down (#6426)', () => {
-  const LINE = 'The voice engine is down: it stopped trying to restart, so chapters will fail.';
+  const LINE =
+    'The voice engine is down: it stopped trying to restart. The running chapter fails, and queued chapters wait.';
   const props = {
     evictionNotice: null,
     loadErrorNotice: null,
@@ -384,6 +385,12 @@ describe('TtsNoticeBanner — voice engine down (#6426)', () => {
     rerender(<TtsNoticeBanner {...props} ttsDown />);
     expect(screen.getByRole('alert')).toHaveTextContent(LINE);
     expect(screen.getAllByRole('button')).toEqual([restartButton()]);
+  });
+
+  it('offers no restart button on a trip, which the restart route refuses', () => {
+    render(<TtsNoticeBanner {...props} ttsDown ttsTripped />);
+    expect(screen.getByRole('alert')).toHaveTextContent(LINE);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('restarts once, disabled while in flight, then says it restarted', async () => {

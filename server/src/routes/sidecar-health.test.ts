@@ -2110,13 +2110,14 @@ describe('GET /api/sidecar/health — ttsDown once the supervisor has given up (
     unreachable();
     const res = await request(makeApp()).get('/api/sidecar/health');
     expect(res.body).toMatchObject({ status: 'unreachable', ttsDown: true });
+    expect(res.body).not.toHaveProperty('ttsTripped');
   });
 
   it('sets ttsDown when a code-43 trip holds the unreachable sidecar down', async () => {
     stubSupervisor(false, { kind: 'trip' });
     unreachable();
     const res = await request(makeApp()).get('/api/sidecar/health');
-    expect(res.body.ttsDown).toBe(true);
+    expect(res.body).toMatchObject({ ttsDown: true, ttsTripped: true });
   });
 
   it('omits ttsDown when given up but the sidecar answers', async () => {

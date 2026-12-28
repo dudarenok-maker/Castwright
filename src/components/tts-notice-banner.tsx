@@ -174,7 +174,7 @@ export function asrLoadFailureRowText(model: string): string {
 
 /* #6426 — its own component so the last restart's outcome is forgotten once
    `ttsDown` clears and this unmounts. Not dismissable. */
-function TtsDownLine() {
+function TtsDownLine({ tripped }: { tripped?: boolean }) {
   const [restarting, setRestarting] = useState(false);
   const [outcome, setOutcome] = useState<string | null>(null);
 
@@ -196,17 +196,21 @@ function TtsDownLine() {
       <p className="inline-flex items-start gap-2 max-w-prose" role="alert">
         <span className="w-1.5 h-1.5 mt-1 rounded-full bg-amber-500 shrink-0" />
         <span>
-          The voice engine is down: it stopped trying to restart, so chapters will fail.
+          The voice engine is down: it stopped trying to restart. The running chapter fails, and
+          queued chapters wait.
         </span>
       </p>
-      <button
-        type="button"
-        onClick={() => void restart()}
-        disabled={restarting}
-        className="min-h-[44px] fine-pointer:min-h-0 px-2 rounded border border-amber-500 font-medium disabled:opacity-50"
-      >
-        Restart voice engine
-      </button>
+      {/* The restart route refuses a trip (409), so no button for one. */}
+      {!tripped && (
+        <button
+          type="button"
+          onClick={() => void restart()}
+          disabled={restarting}
+          className="min-h-[44px] fine-pointer:min-h-0 px-2 rounded border border-amber-500 font-medium disabled:opacity-50"
+        >
+          Restart voice engine
+        </button>
+      )}
       {outcome && (
         <span className="min-w-0 break-words" role="status">
           {outcome}
@@ -220,6 +224,8 @@ interface TtsNoticeBannerProps {
   /** #6426 — the voice-engine supervisor has given up: amber alert line with a
       restart button. */
   ttsDown?: boolean;
+  /** `ttsDown` from a code-43 trip: a restart cannot recover it, so no button. */
+  ttsTripped?: boolean;
   /** "Analyzer unloaded to free VRAM for TTS." — emerald info line. */
   evictionNotice: string | null;
   /** Rose alert line when a Load/Stop returns {status:'error'} or throws. */
@@ -294,6 +300,7 @@ interface TtsNoticeBannerProps {
    triage). */
 export function TtsNoticeBanner({
   ttsDown,
+  ttsTripped,
   evictionNotice,
   loadErrorNotice,
   tripNotice,
@@ -341,7 +348,7 @@ export function TtsNoticeBanner({
   }
   return (
     <div className="max-w-[1500px] mx-auto px-3 sm:px-6 mt-2 flex flex-col gap-1">
-      {ttsDown && <TtsDownLine />}
+      {ttsDown && <TtsDownLine tripped={ttsTripped} />}
       {extras && (
         <p
           className={`inline-flex items-start gap-2 text-[11px] max-w-prose ${
