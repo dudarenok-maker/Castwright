@@ -86,6 +86,10 @@ function heldVoice(
     : `another ${held.provenance === 'cloned' ? 'cloned ' : ''}voice`;
 }
 
+/* What names the Qwen file a row renders: rows with the same one share a voice. */
+const renderKey = (c: Character): string =>
+  c.overrideTtsVoices?.qwen?.libraryUuid ?? c.voiceUuid ?? c.voiceId ?? c.id;
+
 export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
   const dispatch = useAppDispatch();
   const books = useAppSelector((s) => s.library.books);
@@ -293,7 +297,7 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
                 .filter(
                   (c) =>
                     c.id !== row.id &&
-                    (c.voiceId ?? c.id) === (row.voiceId ?? row.id) &&
+                    renderKey(c) === renderKey(row) &&
                     !borrowsVoiceLink(c, cast.rows),
                 )
                 .map((c) => c.name)
