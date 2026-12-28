@@ -107,10 +107,10 @@ The commands further down that start with `.\.venv\` are run from
 
 ## GPU install (NVIDIA)
 
-XTTS v2 on CPU runs at real-time factor ~3× (one second of audio ≈ three
-seconds of compute). On a modern NVIDIA GPU with the CUDA PyTorch wheel
-plus `COQUI_HALF=1` and `COQUI_DEEPSPEED=1`, RTF drops to ~0.1–0.2× —
-**10–25× faster** for the same code path.
+XTTS v2 on CPU is slow: on one Windows laptop the first line, 7 seconds of
+audio, took 58 seconds, about 18 of them loading the model. On a modern NVIDIA
+GPU with the CUDA PyTorch wheel plus `COQUI_HALF=1` and `COQUI_DEEPSPEED=1`,
+RTF drops to ~0.1–0.2×.
 
 The setup script (see [One-time setup](#one-time-setup)) gives you the CUDA 13.2
 (`cu132`) build of torch. It needs NVIDIA driver
@@ -519,8 +519,18 @@ $resp.Headers['X-Sample-Rate']
 ## Environment
 
 - `COQUI_LANGUAGE` (default `en`) — language code passed to XTTS.
-- `COQUI_DEVICE` (default `auto`) — `cpu`, `cuda`, or `auto`. `auto` picks
-  `cuda` when `torch.cuda.is_available()`, else falls back to `cpu`.
+- `COQUI_DEVICE` (default `auto`) — `cpu`, `cuda`, `cuda:N`, `mps`, or `auto`.
+  `auto` picks `cuda`, then `mps` (Apple Silicon), then `cpu`. With capacity
+  admission on (the default), Coqui is admitted on the processor when the
+  computer has no graphics device and no card is pinned, and always when this is
+  `cpu`, Macs included. A full card, a card that is present but cannot report its
+  memory, a Mac short of memory, or a pin to a card that is missing still answers
+  `noCapacity`. A model already loaded on Apple Silicon asks only for its working
+  memory. Metal's cache of earlier work is emptied when a model is unloaded and,
+  with nothing booked there and no Qwen batch running, before a request is
+  refused. When this is `auto` or `mps`, or `QWEN_DEVICE` is `auto` or names
+  `mps`, the sidecar sets `PYTORCH_ENABLE_MPS_FALLBACK=1`, so an operation
+  Metal lacks runs on the processor. Coqui has not been tested on a Mac.
 - `COQUI_HALF` (default: on when device=cuda, forced off on cpu) — fp16
   weight cast. ~30–50% faster on GPU, no audible quality loss in practice.
   Set `COQUI_HALF=0` to fall back to fp32 if a specific voice degrades.
@@ -528,7 +538,7 @@ $resp.Headers['X-Sample-Rate']
   enables DeepSpeed-inference for the XTTS GPT autoregressive decoder.
   Roughly doubles GPU throughput. Best-effort: if deepspeed isn't installed
   the sidecar logs a warning and continues in vanilla mode.
-- `PRELOAD_COQUI` (default `1`) — load XTTS at startup so the first
+- `PRELOAD_COQUI` (default `0`) — load XTTS at startup so the first
   /synthesize doesn't pay the 30–60s model-load cost on top of the synth.
   Set `0` for lazy load during protocol iteration.
 - `KOKORO_MODEL_PATH` (default `voices/kokoro/kokoro-v1.0.onnx`) —

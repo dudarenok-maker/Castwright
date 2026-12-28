@@ -17,7 +17,7 @@ the two-model analyzer split, TTS sidecar tuning, and server configuration.
 
 The **Device** panel shows the GPU(s) detected on this machine and their
 VRAM — this is what determines which engines are even offered (a CPU-only
-box still runs Kokoro; a GPU box can run Qwen/Coqui too).
+box still runs Kokoro, and Coqui slowly; a GPU box can run Qwen/Coqui too).
 
 ## Installed models
 
@@ -41,7 +41,10 @@ models (Ollama)**, and **Speech recognition (ASR)**. Each row shows:
 - **Load / Stop** — the same [Model Control Pill](The-Model-Control-Pill)
   used everywhere else in the app, when the row has a usable install.
 - **Install / Update / Repair** — expands an inline installer under the
-  row for engines that ship one (Kokoro, Coqui, Qwen Base, Whisper).
+  row for engines that ship one (Kokoro, Coqui, Qwen Base, Whisper). When
+  Coqui will run on the processor (no graphics card it can use, or
+  `COQUI_DEVICE=cpu`), its card says that it is slow, before and after install.
+  See [Coqui XTTS v2](Voice-Engines#coqui-xtts-v2).
 - **Remove** — deletes the model's weights from disk, gated by a confirm
   dialog that explains and blocks the three cases the server itself
   refuses: the model is currently loaded, it's the universal fallback

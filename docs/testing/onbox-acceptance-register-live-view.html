@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="298" data-publish-id="ece9c6b187f8"></div>
+  <div hidden data-published-as="301" data-publish-id="d64f8063fbd9"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,9 +201,9 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">66</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">65</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
-    <div class="stat"><div class="n blk">14</div><div class="l">Blocked</div></div>
+    <div class="stat"><div class="n blk">15</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
     <div class="stat"><div class="n">6</div><div class="l">Still owed in A1 (of 60)</div></div>
     <div class="stat"><div class="n">06-01</div><div class="l">Oldest debt</div></div>
@@ -214,7 +214,7 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->42<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->41<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->8<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
@@ -230,7 +230,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">42 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">41 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -873,19 +873,6 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A154</span><span class="iname">CPU installs and the manual commands work on the new versions</span><span class="risk">the GPU box</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>CI builds the runtime but renders nothing with it. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li><strong>Coqui on a CPU install.</strong> With <code>ACCELERATOR=cpu</code>, Coqui renders after its opt-in install. Waits for <a href="https://github.com/dudarenok-maker/Castwright/issues/6605">#6605</a>: today it is always refused there.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> On 2026-12-28 the NVIDIA container ran Kokoro, Qwen and Whisper on the card, and the manual Linux run with ACCELERATOR=nvidia was green (<code>docs/testing/onbox-2026-12-28/6319-cuda13.md</code>). The same day a fresh <code>ACCELERATOR=cpu</code> install rendered with Kokoro, and the setup script that <code>INSTALL.md</code> now uses put Kokoro on the card in an empty folder (<code>docs/testing/onbox-2026-12-28/6602-manual-and-cpu-install.md</code>).</p>
-        <p><strong>Setup:</strong> The GPU box with throwaway runtimes and workspaces, never the real ones.</p>
-        <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", step 8; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
-      </div>
-    </details>
-    <details class="item">
       <summary><span class="num">A155</span><span class="iname">A voice assigned from a My voices card renders on the real engine, and &quot;Only this book&quot; stays different</span><span class="risk">the GPU box, a real Qwen sidecar, a real two-book series with a Kokoro character</span><span class="chev">&#8250;</span></summary>
       <div class="body">
         <p>Assign on a My voices card can switch a character to Qwen, and can keep it different in one book of a series. The automated tests prove the writes with fixtures and the dialog against the mock. No engine has loaded or rendered a voice assigned this way. (<a href="https://github.com/dudarenok-maker/Castwright/issues/4948">#4948</a>)</p>
@@ -1402,7 +1389,7 @@
 
   <section class="group is-blocked" id="blocked">
     <header>
-      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">14 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">15 rows</span></h3>
     </header>
     <details class="item">
       <summary><span class="num">BLK101</span><span class="iname">AMD GPU support Phase 2</span><span class="risk">Dormant, not broken</span><span class="chev">›</span></summary>
@@ -1586,6 +1573,23 @@
         <p><strong>Proven so far:</strong> Unit tests, and pip resolving the pair for macOS 14. The refusals have unit tests only.</p>
         <p><strong>Setup:</strong> Blocked: no Mac here; ask the tester in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>.</p>
         <p><strong>Criteria:</strong> Issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">BLK117</span><span class="iname">Coqui on the processor, and loaded voice models, on an Apple Silicon Mac</span><span class="risk">an Apple Silicon Mac</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>Coqui is now allowed on the processor, and a model already loaded on Apple&#39;s graphics is no longer asked for again. The automated tests use a fake device probe, and neither has run on a Mac. Run it with BLK116, whose renders this row does not repeat. It does not hold the release. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6605">#6605</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>Coqui&#39;s device under defaults.</strong> In BLK116&#39;s Coqui chapter the log shows <code>mps</code>, and the words are the right ones, not garbled.</li>
+          <li><strong><code>COQUI_DEVICE=cpu</code>.</strong> Set it in <code>server/.env</code>, restart and generate a few lines. The log shows <code>cpu</code>, the audio is right, and the Model Manager&#39;s Coqui card says it is slow. Record the time per line.</li>
+          <li><strong>No refusal with a model loaded.</strong> No later line is refused for lack of room, with Coqui and with Qwen. Record the Mac&#39;s memory size.</li>
+          <li><strong>Low free memory.</strong> With other programs open until little memory is free, but a first Coqui line still renders: the next three lines render, and after Stop the model loads again without a sidecar restart. Note the free memory Activity Monitor shows before the load, after each line and after Stop, any pause before a line starts, and any swapping.</li>
+          <li><strong>Both Qwen sizes.</strong> With the 0.6B loaded, render a chapter that needs the 1.7B. It renders.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Nothing on macOS. <code>server/tts-sidecar/tests/test_coqui_cpu_admission.py</code> and <code>test_mps_resident_credit.py</code> prove the admission rules with a fake probe.</p>
+        <p><strong>Setup:</strong> Blocked: no Mac available.</p>
+        <p><strong>Criteria:</strong> The bullets above; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6605">#6605</a>.</p>
       </div>
     </details>
   </section>
