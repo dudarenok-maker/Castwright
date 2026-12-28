@@ -3,7 +3,8 @@
 // Native `fs.rm` is the idiomatic, cross-platform reset primitive. script.start uri
 // is sibling-relative to this script's dir (pinokio-scripts/), so 'install.js'.
 // The install marker goes first, then the "started" file is written (#6538), so a
-// Reset that stops half-way never reads as installed, even on a pre-marker install.
+// Reset run from a release that includes this change never reads as installed when it
+// stops half-way, even on a pre-marker install.
 //
 // This script lives in pinokio-scripts/, one level below the app root — every fs.rm
 // `path` is resolved relative to THIS script's own directory (per Pinokio's
