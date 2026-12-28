@@ -1073,6 +1073,57 @@ describe('VenvBootstrap and the NVIDIA driver check', () => {
     expect(job.status).toBe('error');
     expect(job.error).toBe(SENTENCE);
   });
+  const MAC_SENTENCES = [
+    [
+      'an old macOS',
+      "This Mac's macOS is older than version 14, which this release needs. " +
+        'Update macOS, then try again. The voice engine was not changed.',
+    ],
+    [
+      'an Intel Mac',
+      'This is an Intel Mac. This release needs a Mac with Apple Silicon (M1 or newer). ' +
+        'The voice engine was not changed.',
+    ],
+  ] as const;
+
+  it.each(MAC_SENTENCES)(
+    'rebuild on %s: the sentence, and nothing is touched (#6562)',
+    async (_n, sentence) => {
+      vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+      const { root, dir } = complete();
+      const sup = supervisor(null);
+      const calls: string[][] = [];
+      const b = new VenvBootstrap({
+        repoRoot: root,
+        findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+        spawnFn: (_cmd, args) => {
+          calls.push([...args]);
+          return makeFakeChild(1, { stderr: `[bootstrap-venv] ${sentence}\n` }) as never;
+        },
+        getSupervisorFn: () => sup as never,
+      });
+      const job = await b.waitFor(b.start({ mode: 'rebuild' }).id);
+      expect(job.status).toBe('error');
+      expect(job.error).toBe(sentence);
+      expect(calls).toEqual([[expect.stringMatching(/bootstrap-venv\.mjs$/), '--check']]);
+      expect(existsSync(join(dir, '.venv-stamp.json'))).toBe(true);
+      expect(sup.withSidecarHeld).not.toHaveBeenCalled();
+      expect(sup.park).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(MAC_SENTENCES)('install on %s shows the sentence alone (#6562)', async (_n, sentence) => {
+    const b = new VenvBootstrap({
+      repoRoot: '/repo',
+      detectVenvFn: () => 'absent',
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: () => makeFakeChild(1, { stderr: `[bootstrap-venv] ${sentence}\n` }) as never,
+      getSupervisorFn: () => null,
+    });
+    const job = await b.waitFor(b.start({ mode: 'install' }).id);
+    expect(job.status).toBe('error');
+    expect(job.error).toBe(sentence);
+  });
 });
 
 describe('the call after a runtime job (#6319)', () => {
