@@ -2,6 +2,8 @@
 
 **What's new in 1.19.0**
 
+- **The Assign button on a My voices card now works.** Pick a book, then a character, and Castwright asks before it replaces a voice or switches that character to Qwen. In a series, you choose whether every book gets the voice or only this one. Emotion variants are not offered for a voice from My voices. Chapters you have already made keep the old voice until you generate them again. (#4948)
+- **A voice you keep different in one book of a series now stays that way.** Designing or saving a voice in another book no longer undoes it. Saving a character who uses one of your voices also no longer sends them back to their old voice. (#4948)
 - **When an answer gives all the dialogue in a passage to the narrator, Castwright now asks one more time.** It takes the new answer only if it finds more of your cast in at least as many spoken lines, and is as close to the passage in length. This works for books with quoted speech too, including English, German, Japanese and Chinese. (#6494)
 - **More spoken lines get the right speaker.** A line such as “said Tom's sister Mara” could move Mara's words to Tom. Castwright now keeps the speaker the model picked and marks the line for you to check. Analyse a book again to get this. (#6492)
 - **In Chinese books, spoken lines now stay with the person who says them.** A line could go to whoever spoke next. Analyse a book again to get this. (#6491)

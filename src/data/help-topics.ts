@@ -151,7 +151,9 @@ export const HELP_TOPICS: HelpTopic[] = [
       'without it. Press Continue, name the voice and Save. Record in the language you want the ' +
       'voice to read: you can cast a clone as any character voiced by an engine that can perform ' +
       'one, but it sounds most like its owner in the language you recorded, and Castwright warns ' +
-      'you (it never blocks you) if you cast it into a book in another language. Only Qwen3-TTS ' +
+      'you (it never blocks you) if you cast it into a book in another language. To cast a voice ' +
+      'from My voices, press Assign on its card and pick a book and a character; in a series, ' +
+      'Castwright asks whether every book gets it or only this one. Only Qwen3-TTS ' +
       'and Coqui XTTS can perform a clone; Kokoro and Gemini voices can’t. The recording and ' +
       'the voice built from it stay on your machine — nothing is uploaded or shared. Revoke a voice ' +
       'from its card in My voices whenever you like, and Castwright erases the recording and ' +

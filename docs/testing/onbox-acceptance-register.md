@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 37 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 38 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 14 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**61 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**62 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A155 -->
+<!-- next-id: A156 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -761,6 +761,21 @@ CI builds the runtime but renders nothing with it.
 **Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
 
 **Criteria:** Plan 313, "Manual acceptance walkthrough", steps 8 and 10; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+
+### A155 · A voice assigned from a My voices card renders on the real engine, and "Only this book" stays different ([#4948](https://github.com/dudarenok-maker/Castwright/issues/4948), plan [312](../features/312-assign-my-voices-card.md)) · **the GPU box, a real Qwen sidecar, a real two-book series with a Kokoro character**
+
+Assign on a My voices card can switch a character to Qwen, and can keep it different in one book of a series. The automated tests prove the writes with fixtures and the dialog against the mock. No engine has loaded or rendered a voice assigned this way.
+
+**Owed:**
+
+- **A switched Kokoro character renders in the new voice.** From a My voices card, assign a voice to a character on Kokoro and accept the switch to Qwen. Render a chapter where that character speaks. No fallback question may appear, and the lines must sound like the card's voice.
+- **"Only this book" survives a later design.** In a two-book series where one person is in both, assign with **Only this book** in book one. Design a new voice for that person in book two, render their lines in both books and listen: book one must sound as before, and book two as the new design.
+
+**Proven so far:** `server/src/routes/voice-library.test.ts` and `voices.series-separation.test.ts` prove the writes and the separation, and `e2e/responsive/my-voices-assign.spec.ts` proves the flow against the mock. Nothing on the box.
+
+**Setup:** The GPU box with the real Qwen sidecar, a designed My voice, and a two-book series with confirmed casts that share a character, on a build that contains the #4948 change.
+
+**Criteria:** Plan [312](../features/312-assign-my-voices-card.md), "Manual acceptance walkthrough". Clears when the two bullets are recorded with the voice names and what was heard. Issue [#4948](https://github.com/dudarenok-maker/Castwright/issues/4948).
 
 ## Group B — local Ollama analyzer only
 

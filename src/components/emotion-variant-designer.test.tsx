@@ -152,11 +152,13 @@ describe('fs-25 — EmotionVariantDesigner', () => {
 
     it('does not gate a plain DESIGNED voice-library assignment', () => {
       /* Guard against over-refusing: `provenance: 'designed'` is not a clone,
-         and its variant flow is untouched by this fix. */
+         and its variant flow is untouched by this fix. A row that a link may have
+         lent the slot (`matchedFrom`): on its own My voice it has no variants (#4948). */
       const designedFromLibrary = {
         id: 'wren',
         name: 'Wren',
         attributes: [],
+        matchedFrom: { bookId: 'b0', characterId: 'wren' },
         overrideTtsVoices: {
           qwen: { name: 'qwen-wren', libraryUuid: 'wren-lib', provenance: 'designed' },
         },
@@ -292,5 +294,30 @@ describe('fs-25 — EmotionVariantDesigner', () => {
         .overrideTtsVoices.qwen as { variants?: unknown };
       expect(qwen.variants).toBeUndefined();
     });
+  });
+});
+
+describe('#4948 — a voice from My voices offers no variants', () => {
+  it('shows why instead of the Design buttons', () => {
+    const character = {
+      id: 'wren',
+      name: 'Wren',
+      attributes: [],
+      overrideTtsVoices: { qwen: { name: 'qwen-lib-1', libraryUuid: 'lib-1' } },
+    };
+    render(
+      <Provider store={makeStore([character])}>
+        <EmotionVariantDesigner
+          bookId="b1"
+          character={character as never}
+          sampleVoiceId="v1"
+          modelKey="qwen3-tts-0.6b"
+          baseDesigned
+          variants={undefined}
+        />
+      </Provider>,
+    );
+    expect(screen.getByTestId('variant-my-voice-hint')).toBeTruthy();
+    expect(screen.queryByLabelText('Design the Angry variant')).toBeNull();
   });
 });
