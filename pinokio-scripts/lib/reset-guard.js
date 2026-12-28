@@ -62,10 +62,7 @@ function runResetGuard({
     const sentence = refusalIn(result);
     if (sentence !== null) {
       // The check's text up to here; what follows is the hint CPU_ROUTE replaces.
-      const stated = sentence.slice(
-        0,
-        sentence.indexOf(NOTHING_CHANGED) + NOTHING_CHANGED.length,
-      );
+      const stated = sentence.slice(0, sentence.indexOf(NOTHING_CHANGED) + NOTHING_CHANGED.length);
       let stop = null;
       if (MAC_SENTENCES.some((mac) => stated.includes(mac))) stop = stated;
       // Reset deletes the runtime and its stamp, so setup then resolves the profile
