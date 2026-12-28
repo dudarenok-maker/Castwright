@@ -43,3 +43,19 @@ A server PR waits 24 to 39 minutes for `verify.yml`. Three jobs run the whole se
 4. Push and read the real shard times from CI.
 
 The 8 to 10 minute target assumes #6656 is merged and runners are not queued. A server PR goes from 17 to 26 parallel jobs, and the observed peak was 40 at once, so PRs that land together can queue.
+
+## Addendum 2026-12-29: higher shard counts (#6694)
+
+Approved by the owner. `windows-server` goes from 4 to 6 shards, `windows-frontend` from 1 job to 2 shards and `ffmpeg-floor` from 3 to 4 shards. `server-tests` and `e2e` do not change. This replaces the counts in the Design table and in the `i/4` command above. A server PR gains 4 parallel jobs (26 to 30, not counting `detect` and the aggregator).
+
+Slowest shard per job, in seconds of job time. "Measured" is four runs of 2026-12-28 (52383036477, 52383652575, 52376284851, 52283432289). "Predicted" replays Vitest's shard assignment (sha1 of the path) on the current counts and on the new ones, with the per-file times in those logs on two worker threads for the server suite and three for the frontend.
+
+| Job | Before, measured | Before, predicted | After, predicted |
+|---|---|---|---|
+| `windows-server` (4 to 6) | 439 to 516 | 441 to 516 | 377 to 439 |
+| `windows-frontend` (1 to 2) | 398 to 498 | 450 to 474 | 285 to 297 |
+| `ffmpeg-floor` (3 to 4) | 357 to 378 | 358 to 376 | 307 to 337 |
+
+- The frontend figure is the least certain: it is fitted to three unsharded runs, with up to 52 s of error, and no sharded run exists yet.
+- `windows-server` stays the slowest of the three. 6 shards save less than the count suggests, because one of them collects more of the heavy files. 7 shards are predicted at 362 to 421 s.
+- The measured effect goes here after the first run.
