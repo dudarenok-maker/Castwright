@@ -614,3 +614,26 @@ describe('#2253 — flagged splits into flagged (conflict) and unresolved (no ve
     ]);
   });
 });
+
+/* #6491 — the seam: parser anchoring through the aligner into the verdict. */
+describe('crossExamine — a Chinese paragraph with colon tags (#6491)', () => {
+  it('keeps the model\u2019s speaker on each introduced speech', () => {
+    const zh = conventionsFor('zh')!;
+    const zhIdx = buildNameIndex(
+      [{ id: 'wang', name: '王明' }, { id: 'li', name: '李华' }],
+      zh,
+    );
+    const body = '王明说道：“你来了。”李华答道：“我来了。”';
+    const sentences = [
+      { id: 1, chapterId: 1, characterId: 'wang', text: '你来了。' },
+      { id: 2, chapterId: 1, characterId: 'li', text: '我来了。' },
+    ] as SentenceOutput[];
+    const alignment = alignSentences(sentences, parseChapterStructure(body, zhIdx), body);
+    const result = crossExamine(alignment, {
+      rosterIds: new Set(['wang', 'li', 'narrator']),
+      unknownBucketIds: new Set(),
+      alignmentFloorPct: 80,
+    });
+    expect(result.sentences.map((s) => s.characterId)).toEqual(['wang', 'li']);
+  });
+});
