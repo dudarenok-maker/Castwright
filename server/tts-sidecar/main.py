@@ -5637,7 +5637,7 @@ class PlacementController:
         kept_tier_card: Optional[Callable[[str, Optional[str], Optional[dict]], Optional[str]]] = None,
     ) -> None:
         self.probe = probe
-        # #6417 — the card of a resident model this load must not evict and is
+        # #6417 — the card of a resident model this op must not evict and is
         # admitted beside even when it does not fit, else None.
         self.kept_tier_card = kept_tier_card if kept_tier_card is not None else (lambda engine, model, cfg: None)
         # #6417 — extra eviction steps, run for a model load only.
@@ -5810,6 +5810,9 @@ class PlacementController:
         same methods so the event loop and /health stay live.
         """
         steps = self.idle_evict_steps(device_key, engine)
+        # #6417 — the two Qwen tiers never evict each other, warm op or load.
+        if engine == "qwen" and "1.7b" not in (model or ""):
+            steps = [step for step in steps if step.name != "qwen.base17"]
         if load:
             steps = self.add_load_steps(device_key, engine, model, cfg, steps)
         for step in steps:
@@ -6460,17 +6463,24 @@ class PlacementController:
                         "needs %d MiB, soft capacity %d MiB; admitted anyway",
                         engine, model, held[0], max(peak - credit_mb, 0), soft,
                     )
-            if held is None:
-                card = self.kept_tier_card(engine, model, cfg)
-                # Not over another op's live booking: that shortfall clears when
-                # it releases, so the refusal (and Node's retry) stands.
-                if card is not None and not self.ledger.reserved_mb(card) and any(key == card for key, _, _ in fresh):
-                    held = self.ledger.hold(card, peak, engine)
-                    log.warning(
-                        "admission (%s): loading model=%s over the soft recycle threshold on %s: "
-                        "needs %d MiB and does not fit beside the other Qwen tier; admitted anyway",
-                        engine, model, card, max(peak - credit_mb, 0),
-                    )
+
+        # #6417 — warm op or load: never refused for not fitting beside the
+        # other Qwen tier, which the ladder above does not free.
+        if held is None:
+            card = self.kept_tier_card(engine, model, cfg)
+            # Not over another op's live booking: that shortfall clears when
+            # it releases, so the refusal (and Node's retry) stands.
+            if (
+                card is not None
+                and not self.ledger.reserved_mb(card)
+                and any(key == card for key, _, _ in self._gpu_candidates(devices, constraint))
+            ):
+                held = self.ledger.hold(card, peak, engine)
+                log.warning(
+                    "admission (%s): %s model=%s over the soft recycle threshold on %s: "
+                    "needs %d MiB and does not fit beside the other Qwen tier; admitted anyway",
+                    engine, "loading" if load else "running", model, card, max(peak - credit_mb, 0),
+                )
 
         mem_before_mb: Optional[int] = None
         peak_baseline_mb: Optional[int] = None
@@ -7186,9 +7196,7 @@ def _add_load_steps(
     is no Coqui step).
 
     The two Qwen tiers never evict each other: the 0.6B step is offered to
-    another engine's load only, and a 0.6B load drops `qwen.base17`."""
-    if engine == "qwen" and "1.7b" not in (model or ""):
-        steps = [step for step in steps if step.name != "qwen.base17"]
+    another engine's load only (`_evict_until` drops `qwen.base17`)."""
     added: list["EvictStep"] = []
     kokoro = ENGINES.get("kokoro")
     if engine != "kokoro" and kokoro is not None and _same_card(_is_resident("kokoro"), device_key):
@@ -7336,8 +7344,8 @@ def _own_resident_tier(
 
 def _kept_qwen_tier_card(engine: str, model: Optional[str], cfg: Optional[dict]) -> Optional[str]:
     """#6417 — PlacementController.kept_tier_card: the card of the OTHER Qwen
-    tier when it is resident and this is a synth, `/load` or clone load, else
-    None. That load never evicts it, so it is admitted beside it."""
+    tier when it is resident and this is a synth, `/load` or clone op, else
+    None. That op never evicts it, so it is admitted beside it."""
     if engine != "qwen" or (cfg or {}).get("op") not in (None, "clone"):
         return None
     qwen = ENGINES.get("qwen")
@@ -10122,7 +10130,7 @@ class QwenEngine(Engine):
         )
 
     def synthesize_batch(
-        self, model: str, items: list[dict], live_instruct: bool = False
+        self, model: str, items: list[dict], live_instruct: bool = False, device: Optional[str] = None
     ) -> SynthBatchResult:
         """TRUE batching (plan 112): synth N sentences in ONE batched forward.
 
@@ -10194,7 +10202,7 @@ class QwenEngine(Engine):
             prompt_lists: list[Any] = []
             instructs: list[str] = []
             with self._base17_activity():
-                self._ensure_base17_loaded()
+                self._ensure_base17_loaded(device=device)
                 for i, item in enumerate(items):
                     voice = item.get("voice")
                     text = item.get("text")
@@ -10339,7 +10347,7 @@ class QwenEngine(Engine):
             # method), so a raise here fails the WHOLE batch, not one sentence —
             # still the right fix; the alternative is the defect.
             with self._base_activity():
-                self._ensure_base_loaded()
+                self._ensure_base_loaded(device=device)
                 # Serialise the forward — see `_synth_lock` in __init__. Without this,
                 # two concurrent batches of different sizes (e.g. a full 8 overlapping a
                 # 7-item remainder, which GPU_VRAM_BUDGET>1 schedules in parallel) race
@@ -15272,8 +15280,9 @@ async def synthesize_batch(req: Request) -> Response:
                         "needs %d MiB and does not fit %s; loading anyway",
                         model, adm["noCapacity"]["neededMb"], adm["noCapacity"]["deviceKey"],
                     )
+                # A refusal carries no "device": the engine's own pref then applies.
                 result = await asyncio.to_thread(
-                    engine.synthesize_batch, model, items, live_instruct
+                    engine.synthesize_batch, model, items, live_instruct, adm.get("device")
                 )
         else:
             result = await asyncio.to_thread(

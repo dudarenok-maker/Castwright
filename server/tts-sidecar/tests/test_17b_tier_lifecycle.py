@@ -424,8 +424,10 @@ def test_m4_a_credited_0_6b_freed_mid_ladder_is_not_counted_twice_for_a_mint(mon
     assert booked == 0
 
 
-def test_m5_a_plain_1_7b_synth_does_not_receive_the_0_6b_credit(monkeypatch):
-    """Same resident state as m1, no `op`: free 2588 + 3900 - 409 = 6079 < 6144."""
+def test_m5_a_plain_1_7b_synth_does_not_receive_the_0_6b_credit(monkeypatch, caplog):
+    """Same resident state as m1, no `op`: free 2588 + 3900 - 409 = 6079 < 6144.
+    #6417 — it does not fit beside the 0.6B, so it is admitted with a warning
+    that names the need without the 0.6B credit."""
     qwen = _fake_qwen(weights_mb=3900, base_mb=BASE_MB)
     pc = _tight_wire(monkeypatch, qwen)
 
@@ -433,8 +435,10 @@ def test_m5_a_plain_1_7b_synth_does_not_receive_the_0_6b_credit(monkeypatch):
         async with pc.reservation("qwen", "1.7b", {}, cpu_capable=False, heavy=True) as adm:
             return adm
 
-    adm = asyncio.run(body())
-    assert adm == {"noCapacity": {"neededMb": 6144 - 3900, "deviceKey": "cuda:0"}}
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        adm = asyncio.run(body())
+    assert adm == {"device": "cuda:0"}
+    assert [m for m in caplog.messages if f"needs {6144 - 3900} MiB" in m]
     assert qwen._base17 is not None
 
 

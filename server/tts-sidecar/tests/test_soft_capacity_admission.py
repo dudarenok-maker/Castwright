@@ -447,11 +447,18 @@ def test_load_steps_never_offer_a_base_the_op_needs(monkeypatch, model, cfg, dev
 
 
 @pytest.mark.parametrize("model,cfg", [("0.6b", {}), (None, {}), ("0.6b", {"op": "clone"})])
-def test_a_06b_load_is_never_offered_the_17b_base(monkeypatch, model, cfg):
-    fake_qwen(monkeypatch)
-    steps = [main.EvictStep("qwen.base17", None, lambda: True), coqui_step()]
-    got = main._add_load_steps("cuda:0", "qwen", model, cfg, steps)
-    assert [s.name for s in got] == ["coqui"]
+@pytest.mark.parametrize("load", [True, False], ids=["load", "warm"])
+def test_a_06b_op_is_never_offered_the_17b_base(model, cfg, load):
+    ran: list[str] = []
+    steps = [
+        main.EvictStep(name, None, lambda name=name: ran.append(name) or True)
+        for name in ("qwen.base17", "coqui")
+    ]
+    pc = make({"free": 0}, peak=1, steps=steps)
+
+    asyncio.run(pc._evict_until("cuda:0", "qwen", lambda: None, None, model, cfg, load=load))
+
+    assert ran == ["coqui"]
 
 
 def test_another_engines_load_frees_an_idle_06b_base(monkeypatch, caplog):

@@ -548,7 +548,7 @@ def test_synthesize_batch_1_7b_log_carries_vram_before_and_after(
     engine = qwen_batch_runtime["engine"]
     fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
     monkeypatch.setattr(engine, "_base17", fake17)
-    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda device=None: None)
     monkeypatch.setattr(
         engine,
         "_load_voice_prompt_17b",
@@ -578,7 +578,7 @@ def test_synthesize_batch_vram_before_excludes_the_lazy_0_6b_load(
         reading[0] = (1900.2, 6400.7, 8586.0)
         return result
 
-    def load() -> None:
+    def load(device=None) -> None:
         reading[0] = (1500.4, 2100.9, 8586.0)  # weights land: 100 -> 1500 style jump
 
     monkeypatch.setattr(engine._base, "generate_voice_clone", forward)
@@ -612,7 +612,7 @@ def test_synthesize_batch_vram_before_excludes_the_lazy_1_7b_load(
         reading[0] = (1900.2, 6400.7, 8586.0)
         return result
 
-    def load() -> None:
+    def load(device=None) -> None:
         reading[0] = (1500.4, 2100.9, 8586.0)
 
     monkeypatch.setattr(fake17, "generate_voice_clone", forward)
@@ -636,7 +636,7 @@ def test_synthesize_batch_vram_after_is_not_moved_by_an_overlapping_batch(
     if model_name == "1.7b":
         model = _BatchFakeQwen("qwen3-1.7b-fake")
         monkeypatch.setattr(engine, "_base17", model)
-        monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+        monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda device=None: None)
         monkeypatch.setattr(
             engine,
             "_load_voice_prompt_17b",
@@ -743,7 +743,7 @@ def test_synthesize_batch_1_7b_forward_raise_still_logs_the_batch(
     engine = qwen_batch_runtime["engine"]
     fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
     monkeypatch.setattr(engine, "_base17", fake17)
-    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda device=None: None)
     monkeypatch.setattr(
         engine,
         "_load_voice_prompt_17b",
@@ -950,7 +950,7 @@ def _peak_target(engine, monkeypatch, model: str):
         return engine._base, [{"voice": "a", "text": "Apple."}]
     fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
     monkeypatch.setattr(engine, "_base17", fake17)
-    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda device=None: None)
     monkeypatch.setattr(
         engine,
         "_load_voice_prompt_17b",
@@ -1782,7 +1782,7 @@ def test_synthesize_batch_1_7b_routes_to_base17(qwen_batch_runtime, monkeypatch)
     monkeypatch.setattr(engine, "_base17", fake17)
 
     # Stub _ensure_base17_loaded to a no-op (base17 already set above).
-    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda device=None: None)
 
     # Stub _load_voice_prompt_17b to return a recognisable fake prompt built
     # from the voice name so per-item prompt isolation is verifiable. The
@@ -1824,7 +1824,7 @@ def test_synthesize_batch_1_7b_derives_per_item_prompts_from_load_voice_prompt_1
 
     fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
     monkeypatch.setattr(engine, "_base17", fake17)
-    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda device=None: None)
 
     # 1.7B prompts carry marker+2000; 0.6B prompts carry marker (from _design).
     # If the batch mistakenly calls _load_voice_prompt, the marker recorded in
@@ -1868,7 +1868,7 @@ def test_synthesize_batch_0_6b_does_not_touch_base17(qwen_batch_runtime, monkeyp
     monkeypatch.setattr(engine, "_base17", _Sentry())
     base17_loaded_calls: list[int] = []
     monkeypatch.setattr(
-        engine, "_ensure_base17_loaded", lambda: base17_loaded_calls.append(1)
+        engine, "_ensure_base17_loaded", lambda device=None: base17_loaded_calls.append(1)
     )
 
     res = engine.synthesize_batch(
@@ -1905,7 +1905,7 @@ def _setup_17b_engine(engine, monkeypatch, voices, prompt_offset=5000):
     markers = {v: _design(engine, v) for v in voices}
     fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
     monkeypatch.setattr(engine, "_base17", fake17)
-    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda device=None: None)
 
     def _fake_prompt_17b(voice: str):
         marker = markers.get(voice, 0) + prompt_offset
@@ -2587,7 +2587,7 @@ def _start_model(engine, monkeypatch, model: str):
         return engine._base, "a"
     fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
     monkeypatch.setattr(engine, "_base17", fake17)
-    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda device=None: None)
     monkeypatch.setattr(
         engine,
         "_load_voice_prompt_17b",

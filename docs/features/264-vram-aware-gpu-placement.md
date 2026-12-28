@@ -239,10 +239,10 @@ every heavy GPU op:
     (`kokoro`), then an idle Qwen 0.6B Base (`qwen.base`), on the target card,
     immediately before `coqui` (last if there is no Coqui step). The 0.6B step is
     offered only to another engine's load.
-  - The two Qwen tiers never evict each other (owner, 2026-12-28): a 0.6B load
-    also drops the `qwen.base17` step, freeing the 0.6B keeps a resident 1.7B's
-    `__1.7b` prompts, and a synth, `/load` or clone load that does not fit beside
-    the other tier is admitted with a warning (`_kept_qwen_tier_card`), unless
+  - The two Qwen tiers never evict each other (owner, 2026-12-28): a 0.6B op,
+    warm or load, also drops the `qwen.base17` step, freeing the 0.6B keeps a
+    resident 1.7B's `__1.7b` prompts, and a synth, `/load` or clone op that does
+    not fit beside the other tier is admitted with a warning (`_kept_qwen_tier_card`), unless
     another op holds a reservation on that card (then `noCapacity`, as before).
   - A load still over the soft threshold after the ladder is admitted with a
     warning. Apart from the two cases above (the batch route and the kept Qwen

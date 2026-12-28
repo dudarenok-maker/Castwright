@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -305,7 +306,7 @@ class _FakeBatchQwen(_FakeLoadQwen):
         self.batch_calls = 0
         self.live_reservations_during_batch: list[int] = []
 
-    def synthesize_batch(self, model, items, live_instruct=False):
+    def synthesize_batch(self, model, items, live_instruct=False, device=None):
         self.batch_calls += 1
         self.live_reservations_during_batch.append(len(_live_reservations()))
         return main.SynthBatchResult(pcms=[b"\x00\x00"], sample_rate=24000)
@@ -410,6 +411,51 @@ def test_batch_load_over_soft_threshold_runs_with_a_warning(monkeypatch, batch_c
     assert [m for m in caplog.messages if "soft recycle threshold" in m]
 
 
+class _FakeBase:
+    def generate_voice_clone(self, text, **kwargs):
+        return [np.zeros(10, dtype=np.float32) for _ in text], 24000
+
+
+class _LoadThroughEngineQwen(_FakeLoadQwen):
+    """Runs the real `QwenEngine.synthesize_batch` over fake models, so the
+    device each load is asked for is the one the engine forwarded."""
+
+    def _ensure_base_loaded(self, device: Optional[str] = None) -> None:
+        self.base_load_calls.append(device)
+        self._base = _FakeBase()
+
+    def _ensure_base17_loaded(self, device: Optional[str] = None) -> None:
+        self.base17_load_calls.append(device)
+        self._base17 = _FakeBase()
+
+    def _load_voice_prompt(self, voice):
+        return ["p"], "English", True
+
+    def _load_voice_prompt_17b(self, voice):
+        return ["p"], "English", True
+
+
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_batch_load_goes_to_the_admitted_card(monkeypatch, batch_client, model):
+    fake = _LoadThroughEngineQwen()
+    monkeypatch.setitem(main.ENGINES, "qwen", fake)
+    _fake_card(monkeypatch, free_mb=_ROOMY_MB)
+    monkeypatch.setattr(
+        main._placement,
+        "probe",
+        lambda: [
+            {"kind": "cuda", "index": 0, "label": "g0", "totalMb": 8192, "freeMb": 5000},
+            {"kind": "cuda", "index": 1, "label": "g1", "totalMb": 24000, "freeMb": 20000},
+        ],
+    )
+
+    r = _post_batch(batch_client, model=model)
+
+    assert r.status_code == 200
+    calls = fake.base17_load_calls if model == "1.7b" else fake.base_load_calls
+    assert calls[0] == "cuda:1"
+
+
 def test_batch_warm_model_takes_no_reservation(monkeypatch, batch_client):
     probes = _fake_card(monkeypatch, free_mb=_NO_ROOM_MB, total_mb=8000)
     batch_client.fake_qwen._base = object()
@@ -440,7 +486,10 @@ _CTX_MB, _BASE_MB, _BASE17_MB = 400, 1800, 4200
 
 
 class _TierQwen(_FakeLoadQwen):
-    def synthesize_batch(self, model, items, live_instruct=False):
+    def synthesize(self, model, voice, text, language=None):
+        return main.SynthResult(pcm=b"\x00\x00", sample_rate=24000)
+
+    def synthesize_batch(self, model, items, live_instruct=False, device=None):
         if model == "1.7b":
             self._ensure_base17_loaded()
             self._prompt_cache["a__1.7b"] = (["p"], "English")
@@ -516,6 +565,24 @@ def test_load_keeps_the_other_qwen_tier_on_a_6gb_card(monkeypatch, tier_client, 
 
     with caplog.at_level(logging.WARNING, logger="sidecar"):
         r = tier_client.post("/load", json={"engine": "qwen", **second})
+
+    assert r.status_code == 200
+    assert fake._base is not None and fake._base17 is not None
+    assert [m for m in caplog.messages if "soft recycle threshold" in m]
+    assert _live_reservations() == []
+
+
+@pytest.mark.parametrize("model", ["0.6b", "1.7b"])
+def test_warm_synth_keeps_the_other_qwen_tier_on_a_6gb_card(monkeypatch, tier_client, caplog, model):
+    fake = tier_client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=6144)
+    fake._ensure_base_loaded()
+    fake._ensure_base17_loaded()
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = tier_client.post(
+            "/synthesize", json={"engine": "qwen", "model": model, "voice": "a", "text": "Hi."}
+        )
 
     assert r.status_code == 200
     assert fake._base is not None and fake._base17 is not None
