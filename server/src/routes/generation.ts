@@ -3010,6 +3010,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
           `[generation] chapter ${chapter.id} (${chapter.slug}) RECYCLE STORM: sidecar recycled ` +
             `${recoveries}× on one chapter — recorded non-fatal. On the queue path the run is ` +
             `stopped by pausing the queue (below); the back-compat \`*\` job relies on the cascade.`,
+          e,
         );
         await forceSidecarRecycle(
           `chapter ${chapter.id} hit a recycle storm (${recoveries} in-loop recoveries exhausted)`,

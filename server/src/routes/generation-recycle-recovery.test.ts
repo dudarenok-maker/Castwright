@@ -244,11 +244,27 @@ describe('srv-17c in-worker recovery after a mid-synth sidecar death', () => {
 
   it('surfaces chapter_failed when synthesiseChapter throws RecycleStormError', async () => {
     const { RecycleStormError } = await import('../tts/synthesise-chapter.js');
+    const stormError = new RecycleStormError(2, new Error('sidecar down'));
     synthesiseImpl = async () => {
-      throw new RecycleStormError(2, new Error('sidecar down'));
+      throw stormError;
     };
 
-    const body = await runChapter();
+    const consoleErrorSpy = vi.spyOn(console, 'error');
+    let body: string;
+    let logCalls: unknown[][];
+    try {
+      body = await runChapter();
+      logCalls = [...consoleErrorSpy.mock.calls];
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+
+    /* #6420 — the page gets plain copy, so the server log is the only place
+       left that records the raw error. */
+    const stormLog = logCalls.find((args) =>
+      String(args[0]).includes('RECYCLE STORM: sidecar recycled'),
+    );
+    expect(stormLog?.slice(1)).toContain(stormError);
 
     expect(body).toContain('"type":"chapter_failed"');
     expect(body).not.toContain('"type":"chapter_complete"');
