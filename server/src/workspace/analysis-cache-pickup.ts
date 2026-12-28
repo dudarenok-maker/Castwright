@@ -1,19 +1,23 @@
 /* #6599 — the analysis cache moved from the install folder
    (`server/handoff/cache`) into the library (`<library>/.analysis-cache`). This
-   copies the old files across once per library: from this install and, for a
-   versioned install, from the other releases/v* folders (an in-app update's new
-   release folder is empty). Copied, not moved, so the older version still finds
-   its own. index.ts awaits it before anything reads the cache and before the
-   upgrade coordinator prunes old releases; nothing else runs yet, so no lock.
+   copies the old files across: from this install and, for a versioned install,
+   from the other releases/v* folders (an in-app update's new release folder is
+   empty). Copied, not moved, so the older version still finds its own. index.ts
+   awaits it before anything reads the cache and before the upgrade coordinator
+   prunes old releases; nothing else in this process runs yet, so no lock.
 
-   The marker is written only when every copy succeeded. With it present nothing
-   is picked up again, so a cache the app deleted on purpose stays deleted. */
+   Several installs can open one library, so the marker lists the SOURCE folders
+   already picked up, not the library. A folder is listed once it held a .json
+   and every one of them is in the library; it is then never read again, so a
+   cache the app deleted on purpose stays deleted. A folder with nothing to copy
+   is not listed: files put there later are still picked up. */
 
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { resolveUpgradePaths } from '../upgrade/paths.js';
 import { renameWithRetry } from './atomic-rename.js';
 import { analysisCacheDir } from './paths.js';
+import { writeJsonAtomic } from './state-io.js';
 
 export const PICKUP_MARKER = '.picked-up';
 
@@ -36,27 +40,26 @@ async function sourceDirs(repoRoot: string): Promise<string[]> {
       if (name.startsWith('v')) roots.push(join(releasesDir, name));
     }
   }
-  return roots.map((root) => join(root, 'server', 'handoff', 'cache'));
+  /* A versioned install's own folder is also one of releases/v*. */
+  return [...new Set(roots.map((root) => join(root, 'server', 'handoff', 'cache')))];
 }
 
-/** Every `<name>.json` in the sources; the newest file wins a name. */
-async function newestByName(dirs: string[], failed: (what: string, err: unknown) => void) {
-  const found = new Map<string, { path: string; mtimeMs: number }>();
-  for (const dir of dirs) {
-    try {
-      for (const name of (await orAbsent(readdir(dir))) ?? []) {
-        if (!name.endsWith('.json')) continue;
-        const path = join(dir, name);
-        const info = await stat(path);
-        if (!info.isFile()) continue;
-        const best = found.get(name);
-        if (!best || info.mtimeMs > best.mtimeMs) found.set(name, { path, mtimeMs: info.mtimeMs });
-      }
-    } catch (err) {
-      failed(dir, err);
+/** The `.json` files of one source folder. `complete` is false when some of it
+    could not be looked at, so the folder must not be recorded. */
+async function listSource(dir: string, failed: (what: string, err: unknown) => void) {
+  const files: { name: string; path: string; mtimeMs: number }[] = [];
+  try {
+    for (const name of (await orAbsent(readdir(dir))) ?? []) {
+      if (!name.endsWith('.json')) continue;
+      const path = join(dir, name);
+      const info = await stat(path);
+      if (info.isFile()) files.push({ name, path, mtimeMs: info.mtimeMs });
     }
+    return { dir, files, complete: true };
+  } catch (err) {
+    failed(dir, err);
+    return { dir, files, complete: false };
   }
-  return found;
 }
 
 /** Bytes verbatim (a corrupt cache keeps failing loud on load, rather than being
@@ -73,38 +76,82 @@ async function copyWhole(src: string, dest: string): Promise<void> {
   }
 }
 
-/** Never throws: a failure is logged, leaves no marker, and is retried next start. */
+/** The source folders already picked up. Throws on a marker it cannot trust. */
+async function readMarker(path: string): Promise<string[]> {
+  const text = await orAbsent(readFile(path, 'utf8'));
+  if (text === null) return [];
+  const list: unknown = JSON.parse(text);
+  if (!Array.isArray(list) || !list.every((entry) => typeof entry === 'string'))
+    throw new Error('not a list of folders');
+  return list;
+}
+
+/** Never throws: a failure is logged, leaves its folder unrecorded, and is
+    retried next start. */
 export async function pickUpAnalysisCache(
   repoRoot: string,
   {
     targetDir = analysisCacheDir(),
     log = (m: string) => console.log(m),
     warn = (m: string) => console.warn(m),
+    caseInsensitive = process.platform === 'win32',
   } = {},
 ): Promise<void> {
-  let failures = 0;
-  const failed = (what: string, err: unknown) => {
-    failures += 1;
+  const failed = (what: string, err: unknown) =>
     warn(`[analysis-cache] could not copy ${what} into the library: ${(err as Error).message}`);
-  };
+  const key = (path: string) => (caseInsensitive ? resolve(path).toLowerCase() : resolve(path));
+  const marker = join(targetDir, PICKUP_MARKER);
+
+  /* A marker that cannot be read or parsed: copy nothing and leave it. Treating
+     it as empty could bring back caches the app deleted, while the old folders
+     keep their files until someone removes the marker. */
+  let done: string[];
   try {
-    const marker = join(targetDir, PICKUP_MARKER);
-    if (await orAbsent(stat(marker))) return;
-    const found = await newestByName(await sourceDirs(repoRoot), failed);
+    done = await readMarker(marker);
+  } catch (err) {
+    warn(
+      `[analysis-cache] skipped the analysis cache pick-up: cannot read ${marker} ` +
+        `(${(err as Error).message}). Delete that file to run the pick-up again.`,
+    );
+    return;
+  }
+
+  try {
+    const recorded = new Set(done.map(key));
+    const sources = [];
+    for (const dir of await sourceDirs(repoRoot)) {
+      if (!recorded.has(key(dir))) sources.push(await listSource(dir, failed));
+    }
+
+    /* The newest file wins a name among the folders read this start. */
+    const newest = new Map<string, { path: string; mtimeMs: number }>();
+    for (const { name, ...file } of sources.flatMap((s) => s.files)) {
+      const best = newest.get(name);
+      if (!best || file.mtimeMs > best.mtimeMs) newest.set(name, file);
+    }
+    if (newest.size === 0) return;
+
     await mkdir(targetDir, { recursive: true });
+    const present = new Set<string>();
     let copied = 0;
-    for (const [name, { path }] of found) {
+    for (const [name, { path }] of newest) {
       try {
         const dest = join(targetDir, name);
-        if (await orAbsent(stat(dest))) continue;
-        await copyWhole(path, dest);
-        copied += 1;
+        if (!(await orAbsent(stat(dest)))) {
+          await copyWhole(path, dest);
+          copied += 1;
+        }
+        present.add(name);
       } catch (err) {
         failed(path, err);
       }
     }
     if (copied > 0) log(`[analysis-cache] copied ${copied} file(s) into ${targetDir}.`);
-    if (failures === 0) await writeFile(marker, '', { flush: true });
+
+    const added = sources.filter(
+      (s) => s.complete && s.files.length > 0 && s.files.every((f) => present.has(f.name)),
+    );
+    if (added.length > 0) await writeJsonAtomic(marker, [...done, ...added.map((s) => s.dir)]);
   } catch (err) {
     failed('the analysis cache', err);
   }

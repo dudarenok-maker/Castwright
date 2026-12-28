@@ -26,6 +26,7 @@ import { cachePath, clearAnalysisCache, loadAnalysisCache } from '../store/analy
 const faults = vi.hoisted(() => ({
   read: null as string | null,
   rename: null as string | null,
+  stat: null as string | null,
 }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs/promises')>();
@@ -36,6 +37,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
       return (real.readFile as (...a: unknown[]) => unknown)(path, ...rest);
     }) as typeof real.readFile,
+    stat: (async (path: unknown, ...rest: unknown[]) => {
+      if (faults.stat && String(path) === faults.stat)
+        throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+      return (real.stat as (...a: unknown[]) => unknown)(path, ...rest);
+    }) as typeof real.stat,
   };
 });
 vi.mock('./atomic-rename.js', async (importOriginal) => {
@@ -78,9 +84,14 @@ function versionedInstall(...versions: string[]): string[] {
   });
 }
 
-const half = JSON.stringify({ version: 2, chapters: { 1: [{ id: 1, chapterId: 1, characterId: 'narrator', text: 'a' }] } });
+const half = JSON.stringify({
+  version: 2,
+  chapters: { 1: [{ id: 1, chapterId: 1, characterId: 'narrator', text: 'a' }] },
+});
 const inLibrary = (name: string) => join(analysisCacheDir(), name);
 const read = (p: string) => readFileSync(p, 'utf8');
+const cacheDirOf = (repoRoot: string) => join(repoRoot, 'server', 'handoff', 'cache');
+const pickedUp = () => JSON.parse(read(inLibrary(PICKUP_MARKER))) as string[];
 const lines: string[] = [];
 const log = (m: string) => void lines.push(m);
 const run = (repoRoot: string, targetDir?: string) =>
@@ -90,10 +101,12 @@ beforeEach(() => {
   lines.length = 0;
   faults.read = null;
   faults.rename = null;
+  faults.stat = null;
   rmSync(analysisCacheDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 afterEach(() => {
-  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  for (const dir of roots.splice(0))
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('the analysis cache lives in the library (#6599)', () => {
@@ -103,13 +116,13 @@ describe('the analysis cache lives in the library (#6599)', () => {
 });
 
 describe('pickUpAnalysisCache (#6599)', () => {
-  it('source install: copies its own cache, keeps the original, writes the marker', async () => {
+  it('source install: copies its own cache, keeps the original, records the folder', async () => {
     const repo = tmp();
     const src = seed(repo, 'm_src.json', half);
     await run(repo);
     expect(read(inLibrary('m_src.json'))).toBe(half);
     expect(read(src)).toBe(half);
-    expect(existsSync(inLibrary(PICKUP_MARKER))).toBe(true);
+    expect(pickedUp()).toEqual([cacheDirOf(repo)]);
     expect((await loadAnalysisCache('m_src')).chapters[1]).toHaveLength(1);
   });
 
@@ -149,6 +162,7 @@ describe('pickUpAnalysisCache (#6599)', () => {
     writeFileSync(inLibrary('m_keep.json'), '{"mine":true}');
     await run(repo);
     expect(read(inLibrary('m_keep.json'))).toBe('{"mine":true}');
+    expect(pickedUp()).toEqual([cacheDirOf(repo)]);
   });
 
   it('a second start does not bring back a cache the app deleted', async () => {
@@ -159,6 +173,132 @@ describe('pickUpAnalysisCache (#6599)', () => {
     await run(repo);
     expect(existsSync(inLibrary('m_gone.json'))).toBe(false);
   });
+
+  it('an install with nothing to copy does not stop a later install from being picked up', async () => {
+    const empty = tmp();
+    mkdirSync(cacheDirOf(empty), { recursive: true });
+    await run(empty);
+    const withProgress = tmp();
+    seed(withProgress, 'm_late.json', half);
+    await run(withProgress);
+    expect(read(inLibrary('m_late.json'))).toBe(half);
+  });
+
+  it('a second install is picked up after the first one, and both are recorded', async () => {
+    const [a, b] = [tmp(), tmp()];
+    seed(a, 'm_a.json', half);
+    seed(b, 'm_b.json', half);
+    await run(a);
+    await clearAnalysisCache('m_a');
+    await run(b);
+    expect(readdirSync(analysisCacheDir()).sort()).toEqual([PICKUP_MARKER, 'm_b.json']);
+    expect(pickedUp()).toEqual([cacheDirOf(a), cacheDirOf(b)]);
+  });
+
+  it('files put into a so-far-empty folder after the first start are still picked up', async () => {
+    const repo = tmp();
+    mkdirSync(cacheDirOf(repo), { recursive: true });
+    await run(repo);
+    seed(repo, 'm_copied_later.json', half);
+    await run(repo);
+    expect(read(inLibrary('m_copied_later.json'))).toBe(half);
+  });
+
+  it('an empty folder read beside a full one is not recorded', async () => {
+    const [old, next] = versionedInstall('v1.18.0', 'v1.19.0');
+    seed(old, 'm_old.json', half);
+    mkdirSync(cacheDirOf(next), { recursive: true });
+    await run(next);
+    expect(pickedUp()).toEqual([cacheDirOf(old)]);
+    seed(next, 'm_next.json', half);
+    await run(next);
+    expect(read(inLibrary('m_next.json'))).toBe(half);
+  });
+
+  it('a folder with a file that cannot be looked at is not recorded', async () => {
+    const repo = tmp();
+    seed(repo, 'm_first.json', half);
+    faults.stat = seed(repo, 'm_second.json', half);
+    await expect(run(repo)).resolves.toBeUndefined();
+    expect(existsSync(inLibrary(PICKUP_MARKER))).toBe(false);
+    faults.stat = null;
+    await run(repo);
+    expect(read(inLibrary('m_second.json'))).toBe(half);
+  });
+
+  it('a failing folder is retried; the good one is not repeated', async () => {
+    const [good, bad] = versionedInstall('v1.18.0', 'v1.19.0');
+    seed(good, 'm_good.json', half);
+    faults.read = seed(bad, 'm_bad.json', half);
+    await run(bad);
+    expect(pickedUp()).toEqual([cacheDirOf(good)]);
+    await clearAnalysisCache('m_good');
+    faults.read = null;
+    await run(bad);
+    expect(existsSync(inLibrary('m_good.json'))).toBe(false);
+    expect(read(inLibrary('m_bad.json'))).toBe(half);
+    expect(pickedUp()).toEqual([cacheDirOf(good), cacheDirOf(bad)]);
+  });
+
+  it('when the newest copy of a name fails, no folder holding that name is recorded', async () => {
+    const [a, b] = versionedInstall('v1.18.0', 'v1.19.0');
+    seed(a, 'm_one.json', half, 1_700_000_100);
+    faults.read = seed(b, 'm_one.json', half, 1_700_000_200);
+    await run(b);
+    expect(existsSync(inLibrary(PICKUP_MARKER))).toBe(false);
+  });
+
+  it.each([
+    ['not JSON', '{oops'],
+    ['empty', ''],
+    ['not a list of folders', '{"done":true}'],
+  ])(
+    'a marker that is %s: nothing is copied, it is left alone, and the log names it',
+    async (_what, body) => {
+      const repo = tmp();
+      seed(repo, 'm_z.json', half);
+      mkdirSync(analysisCacheDir(), { recursive: true });
+      writeFileSync(inLibrary(PICKUP_MARKER), body);
+      await expect(run(repo)).resolves.toBeUndefined();
+      expect(existsSync(inLibrary('m_z.json'))).toBe(false);
+      expect(read(inLibrary(PICKUP_MARKER))).toBe(body);
+      expect(lines.join('\n')).toContain(inLibrary(PICKUP_MARKER));
+    },
+  );
+
+  it('a marker that cannot be read is treated the same way', async () => {
+    const repo = tmp();
+    seed(repo, 'm_z.json', half);
+    mkdirSync(analysisCacheDir(), { recursive: true });
+    writeFileSync(inLibrary(PICKUP_MARKER), '[]');
+    faults.read = inLibrary(PICKUP_MARKER);
+    await expect(run(repo)).resolves.toBeUndefined();
+    expect(existsSync(inLibrary('m_z.json'))).toBe(false);
+  });
+
+  it('a marker write that fails leaves no marker and does not throw', async () => {
+    const repo = tmp();
+    seed(repo, 'm_m.json', half);
+    faults.rename = PICKUP_MARKER;
+    await expect(run(repo)).resolves.toBeUndefined();
+    expect(readdirSync(analysisCacheDir()).filter((n) => n === PICKUP_MARKER)).toEqual([]);
+    expect(read(inLibrary('m_m.json'))).toBe(half);
+  });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])(
+    'compares recorded folders ignoring case only when told to (%s)',
+    async (caseInsensitive, copied) => {
+      const repo = tmp();
+      seed(repo, 'm_case.json', half);
+      mkdirSync(analysisCacheDir(), { recursive: true });
+      writeFileSync(inLibrary(PICKUP_MARKER), JSON.stringify([cacheDirOf(repo).toUpperCase()]));
+      await pickUpAnalysisCache(repo, { log, warn: log, caseInsensitive });
+      expect(existsSync(inLibrary('m_case.json'))).toBe(copied);
+    },
+  );
 
   it('the marker is per library: a second library gets its own pick-up', async () => {
     const repo = tmp();
@@ -179,10 +319,13 @@ describe('pickUpAnalysisCache (#6599)', () => {
     expect(lines.join('\n')).toContain('m_b.json');
     faults.rename = null;
     await run(repo);
-    expect(readdirSync(analysisCacheDir()).sort()).toEqual([PICKUP_MARKER, 'm_a.json', 'm_b.json'].sort());
+    expect(readdirSync(analysisCacheDir()).sort()).toEqual(
+      [PICKUP_MARKER, 'm_a.json', 'm_b.json'].sort(),
+    );
+    expect(pickedUp()).toEqual([cacheDirOf(repo)]);
   });
 
-  it('an unreadable source file is logged; the others are copied; no marker', async () => {
+  it('an unreadable source file is logged; the others are copied; the folder is not recorded', async () => {
     const repo = tmp();
     faults.read = seed(repo, 'm_locked.json', half);
     seed(repo, 'm_ok.json', half);
@@ -210,19 +353,19 @@ describe('pickUpAnalysisCache (#6599)', () => {
     await expect(loadAnalysisCache('m_corrupt')).rejects.toThrow();
   });
 
-  it('ignores files that are not .json, and folders', async () => {
+  it('ignores files that are not .json, and folders; such a folder is not recorded', async () => {
     const repo = tmp();
     seed(repo, '.gitkeep', '');
     seed(repo, 'm_y.json.tmp-12-34', 'half a write');
     seed(repo, 'm_y.json.bak', 'old');
     mkdirSync(join(repo, 'server', 'handoff', 'cache', 'folder.json'));
     await run(repo);
-    expect(readdirSync(analysisCacheDir())).toEqual([PICKUP_MARKER]);
+    expect(existsSync(analysisCacheDir())).toBe(false);
   });
 
-  it('no source folder at all: nothing to copy, marker written', async () => {
+  it('no source folder at all: nothing is written', async () => {
     await run(tmp());
-    expect(readdirSync(analysisCacheDir())).toEqual([PICKUP_MARKER]);
+    expect(existsSync(analysisCacheDir())).toBe(false);
   });
 
   it('follows a linked handoff folder, as the Docker image has it, and survives a dangling one', async () => {
@@ -238,7 +381,7 @@ describe('pickUpAnalysisCache (#6599)', () => {
     rmSync(analysisCacheDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     rmSync(join(data, 'handoff'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await run(repo);
-    expect(readdirSync(analysisCacheDir())).toEqual([PICKUP_MARKER]);
+    expect(existsSync(analysisCacheDir())).toBe(false);
   });
 
   it('runs before the upgrade prunes old releases: the pruned release has already been read', async () => {
