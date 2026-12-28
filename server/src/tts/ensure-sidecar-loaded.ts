@@ -39,7 +39,7 @@
    same-book displacement) cancels the wait promptly. */
 
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
-import { forceSidecarRecycle } from './sidecar-supervisor.js';
+import { forceSidecarRecycle, isTtsGivenUp } from './sidecar-supervisor.js';
 import type { TtsEngine } from './index.js';
 import { fetch as undiciFetch, Agent } from 'undici';
 import { setReconcileResidentQwenTiersProvider, type ResidentTtsKeep } from '../gpu/qwen-tier-reconcile-gate.js';
@@ -74,6 +74,17 @@ export interface EnsureReadyOpts {
 }
 
 type LoadOutcome = { ready: true } | { ready: false; reason: string };
+
+/** #6426 — the sidecar is not ready and the supervisor has given up on it. */
+export class SidecarDownError extends Error {
+  constructor() {
+    super(
+      'Local TTS sidecar not reachable: the voice engine gave up restarting (TTS is down). ' +
+        'Restart the voice engine, then retry.',
+    );
+    this.name = 'SidecarDownError';
+  }
+}
 
 /** GET `/health` once. Returns `{ready:true}` when the sidecar is reachable and
     settled (not mid-recycle, not poisoned, this engine's package installed) —
@@ -119,8 +130,9 @@ async function tryReadyOnce(
 /** Preload `engine`'s sidecar model and resolve once it reports ready. Polls
     through a respawn (unreachable / loading) until ready or the readiness
     budget is exhausted; on exhaustion it returns best-effort (lazy load is a
-    correct fallback). Throws only on a run-level abort, so the caller's
-    AbortError handling treats it as a clean stop. */
+    correct fallback). Throws on a run-level abort, so the caller's AbortError
+    handling treats it as a clean stop, and throws `SidecarDownError` when the
+    sidecar is not ready and the supervisor has given up (#6426). */
 export async function ensureSidecarEngineReady(
   engine: TtsEngine,
   signal?: AbortSignal,
@@ -151,6 +163,7 @@ export async function ensureSidecarEngineReady(
       const outcome = await tryReadyOnce(target, engine, signal);
       if (outcome.ready) return; // resolves the withGpuLoad callback; ensureSidecarEngineReady then returns void
       lastReason = outcome.reason;
+      if (isTtsGivenUp()) throw new SidecarDownError();
       if (Date.now() >= deadline) {
         console.warn(
           `[generation] readiness ${engine}: sidecar not ready after ${timeoutMs}ms (last: ${lastReason}) — proceeding to lazy load.`,

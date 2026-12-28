@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="294" data-publish-id="df8950ee17da"></div>
+  <div hidden data-published-as="295" data-publish-id="4ce1e9bf0271"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,7 +201,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">63</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">64</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">14</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -214,7 +214,7 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->39<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->40<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->8<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
@@ -230,7 +230,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">39 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">40 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -249,7 +249,7 @@
           <li><b>B-03, the audition sounds like the person (by ear).</b> Play the source clip F-1, then the wizard audition, then the library card&#39;s sample (<code>POST /:uuid/sample</code>, a fresh synth off the <code>.pt</code>). Ask a second listener, blind, if one is available. The audition must be clearly the same speaker (timbre, pitch range, accent), not a stock Qwen or Kokoro voice, with no fragments of the reference transcript spoken. Record the verdict: same speaker, arguably same, or clearly different. The ear kit is staged and complete at <code>C:\Claude\Projects\castwright-listening-checks\register-A1-B03-and-E06__fs-38-voice-cloning__clone-sounds-like-person\LISTEN-fs38-wave12.md</code> and awaits the owner&#39;s verdict.</li>
           <li><b>B-05, fidelity-unavailable is advisory.</b> Make <code>/embed</code> fail transiently while <code>/qwen/clone-voice</code> still works (fill the GPU with a large render on the same card so <code>/embed</code> admission returns 503, then clone), then run the wizard to Save with F-1. The clone must still succeed with 200, the entry and <code>.pt</code> must exist, <code>sampleMeta.qualityChecks</code> must be <code>{ cloneFidelityUnavailable: true }</code> with no <code>cloneCosine</code>, and there must be no orphaned <code>.pt</code> and no leaked <code>_candidates\</code> directory. There is no config knob to fail <code>/embed</code> on its own, because the embed client shares <code>getResolvedSidecarUrl()</code> with the clone path, so this may be impossible to set up; if so, mark it blocked and rely on <code>voice-library.test.ts</code>. Marked blocked on 2026-12-27: there is still no way to fail <code>/embed</code> alone without also breaking the clone.</li>
           <li><b>B-11 (iii), listen to the clone on Coqui (by ear).</b> The API and UI halves of B-11 passed on 2026-12-27. Still owed: play <code>C:\Claude\Projects\castwright-listening-checks\register-A1-B11iii__issue-1933__wren-clone-on-coqui\A1-B11-wren-coqui-clone-ch3.mp3</code> (chapter 3, Wren rendered on Coqui from the clone after the case (iii) assignment) and say whether her lines are audibly the cloned voice (<a href="https://github.com/dudarenok-maker/Castwright/issues/1933">#1933</a>).</li>
-          <li><b>C-13, engine-unavailable contrast.</b> With Qwen healthy and the book routed to Qwen, stop the sidecar and generate: the failure reason must read <code>(engine-unavailable)</code> with the <code>Re-enable Qwen or restore the missing voice(s)</code> remedy, visibly different from the <code>(wrong-engine)</code> message. Not reproduced on 2026-12-27 (old sidecar packages (Transformers 4), rig commit <code>ff23cbe59</code>): with the sidecar port blocked the supervisor gave up (<code>TTS is DOWN</code>), but generation still waited out recoveries and failed as <code>recycle-storm</code> after about 11 minutes. Blocked on <a href="https://github.com/dudarenok-maker/Castwright/issues/6426">#6426</a>; re-run once it is fixed.</li>
+          <li><b>C-13, engine-unavailable contrast.</b> With Qwen healthy and the book routed to Qwen, start generating a chapter first. While it is running, kill the sidecar and occupy its port with another process that drops connections, then wait for <code>TTS is DOWN</code> in the server log (merely stopping the sidecar is not enough: the supervisor respawns it). The <strong>running</strong> chapter must fail with <code>sidecar-unreachable</code> (not <code>cloned-voice-broken</code>, not <code>recycle-storm</code>), visibly different from the <code>(wrong-engine)</code> message. The &ldquo;voice engine is down&rdquo; banner must show, a chapter queued afterwards must <strong>stay queued</strong> (not fail), the queue must not be paused by a recycle storm, and after the port is freed the banner&#39;s restart button must recover. Not reproduced on 2026-12-27 (old sidecar packages (Transformers 4), rig commit <code>ff23cbe59</code>): with the sidecar port blocked the supervisor gave up (<code>TTS is DOWN</code>), but generation still waited out recoveries and failed as <code>recycle-storm</code> after about 11 minutes. Fixed by <a href="https://github.com/dudarenok-maker/Castwright/issues/6426">#6426</a>&#39;s PR; re-run.</li>
           <li><b>D-02, spot-listen (by ear).</b> The full-book render passed its other criteria on 2026-12-27. Still owed: play <code>C:\Claude\Projects\castwright-listening-checks\register-A1-D02__fs-38-voice-cloning__wren-same-voice-whole-book\A1-D02-wren-clone-ch3-ch4.mp3</code> (all 13 Wren lines of chapters 3 and 4, the whole book apart from two excluded title pages) and confirm the character sounds identical throughout. The export step was not run.</li>
           <li><b>E-06, designed voice on a Coqui book (by ear).</b> Generate a chapter for a character with a designed Qwen voice and no Coqui artifact, on a Coqui-routed book. This triggers the lazy derive from the retained calibration clip. Listen to the result against the stock Coqui catalogue voice it replaces and record better, worse or about the same, plus any artifacting. It is a recorded verdict, not a pass or fail. The ear kit is staged at <code>C:\Claude\Projects\castwright-listening-checks\register-A1-B03-and-E06__fs-38-voice-cloning__clone-sounds-like-person\LISTEN-fs38-wave12.md</code>, but its Coqui-derive half could not be produced on 2026-09-06 for lack of GPU memory.</li>
         </ul>
@@ -912,6 +912,20 @@
         <p><strong>Proven so far:</strong> On 2026-12-28 the manual <code>verify.yml</code> run with ACCELERATOR=nvidia was green, and Kokoro, Qwen and Whisper ran in the NVIDIA container (<code>docs/testing/onbox-2026-12-28/6319-cuda13.md</code>). Coqui was not installed there.</p>
         <p><strong>Setup:</strong> The GPU box with Docker Desktop, the NVIDIA container with <code>--gpus all</code>, throwaway volumes.</p>
         <p><strong>Criteria:</strong> Plan 315, &quot;Manual acceptance&quot; 5; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A158</span><span class="iname">A voice file that cannot load fails its chapter at once</span><span class="risk">the GPU box with Qwen</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>A voice file that cannot load now fails its chapter at once and names the voice. The automated tests raise the load error themselves, so no real sidecar and no real voice file has run this path. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6423">#6423</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>A truncated designed voice fails at once.</strong> On a real sidecar, truncate a designed Qwen voice&#39;s <code>.pt</code> (keep a copy) and generate a chapter that uses it. It fails within one synth attempt with <code>voice-load-failed</code>, the reason names the character, the sidecar does not restart and the queue is not paused.</li>
+          <li><strong>A cloned voice does the same, and the restored file renders.</strong> Repeat once with a cloned voice, then restore the file: the chapter renders.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Not yet run.</p>
+        <p><strong>Setup:</strong> The GPU box with Qwen.</p>
+        <p><strong>Criteria:</strong> This row; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6423">#6423</a>.</p>
       </div>
     </details>
 
