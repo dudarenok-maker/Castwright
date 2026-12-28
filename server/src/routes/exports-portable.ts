@@ -28,6 +28,8 @@ import multer from 'multer';
 import { existsSync } from 'node:fs';
 import { mkdir, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { buildPortableBundle, readPortableSnapshot } from '../export/build-portable-book.js';
 import {
   BundleConflictError,
@@ -113,7 +115,10 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
         res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
         res.setHeader('Content-Length', result.buffer.length.toString());
         res.setHeader('Cache-Control', 'no-cache');
-        res.status(200).send(result.buffer);
+        res.status(200);
+        /* Not awaited: the bytes are in memory, so the download does not keep the
+           book's `export` job registered. */
+        void sendInPieces(res, result.buffer);
       } catch (e) {
         if (e instanceof PendingRestructureJournalError) {
           /* Its sentence is fixed and path-free. */
@@ -136,6 +141,21 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
   if (registered === BOOK_GONE) return res.status(404).json({ error: 'book_not_found' });
   await registered.done;
 });
+
+const SEND_PIECE_BYTES = 8 * 1024 * 1024;
+
+/* #6396: not `res.send`, which hashes the whole body for its ETag and throws over
+   2 GB. A client that leaves part-way is logged. */
+async function sendInPieces(res: Response, buf: Buffer): Promise<void> {
+  const pieces = function* () {
+    for (let at = 0; at < buf.length; at += SEND_PIECE_BYTES) {
+      yield buf.subarray(at, at + SEND_PIECE_BYTES);
+    }
+  };
+  await pipeline(Readable.from(pieces()), res).catch((e: unknown) =>
+    console.warn('[portable-export] download not completed', (e as NodeJS.ErrnoException).code),
+  );
+}
 
 async function stagePortableLocally(bookDir: string, filename: string, buf: Buffer): Promise<void> {
   const exportsRoot = bookExportsDir(bookDir);

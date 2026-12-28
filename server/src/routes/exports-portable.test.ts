@@ -5,7 +5,7 @@
    endpoint with supertest to download the zip, then POSTs the same zip
    back to the import endpoint and verifies the new book lands on disk. */
 
-import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import {
   mkdtempSync,
   mkdirSync,
@@ -16,6 +16,8 @@ import {
   readFileSync,
   existsSync,
 } from 'node:fs';
+import { get as httpGet, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
@@ -223,6 +225,89 @@ describe('GET /api/books/:bookId/export/portable', () => {
     }
     expect(readdirSync(exportsDir).filter((n) => n.includes('.tmp-'))).toEqual([]);
   });
+});
+
+/* #6396: `res.send` hashes the whole body for its ETag, which throws over 2 GB, so
+   the bundle goes out in pieces and without one. */
+describe('GET /export/portable: sending a large bundle (#6396)', () => {
+  const PIECE = 8 * 1024 * 1024;
+  const audio = (): string => join(bookDir, 'audio', '01-chapter-one.mp3');
+  let audioBefore: Buffer;
+  /* The size of every chunk the route gave the response. */
+  let sent: number[];
+  let server: Server;
+  let url: string;
+
+  beforeAll(async () => {
+    audioBefore = readFileSync(audio());
+    writeFileSync(audio(), Buffer.alloc(3 * PIECE, 7));
+    const watched = express();
+    watched.use((_req, res, next) => {
+      for (const method of ['write', 'end'] as const) {
+        const real = res[method].bind(res) as (...args: unknown[]) => unknown;
+        res[method] = ((chunk: unknown, ...rest: unknown[]) => {
+          if (Buffer.isBuffer(chunk)) sent.push(chunk.length);
+          return real(chunk, ...rest);
+        }) as never;
+      }
+      next();
+    });
+    watched.use('/api/books', (await import('./exports-portable.js')).portableExportRouter);
+    server = watched.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/books/${encodeURIComponent(bookId)}/export/portable`;
+  });
+
+  afterAll(async () => {
+    writeFileSync(audio(), audioBefore);
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  beforeEach(() => {
+    sent = [];
+  });
+
+  it('sends the bundle in bounded pieces, with its length and no ETag', async () => {
+    const res = await fetch(url);
+    const body = Buffer.from(await res.arrayBuffer());
+    expect(res.status).toBe(200);
+    expect(res.headers.get('etag')).toBeNull();
+    expect(res.headers.get('content-type')).toBe('application/zip');
+    expect(res.headers.get('content-disposition')).toMatch(/attachment; filename=".*\.portable\.zip"/);
+    expect(res.headers.get('cache-control')).toBe('no-cache');
+    expect(Number(res.headers.get('content-length'))).toBe(body.length);
+    expect(body.length).toBeGreaterThan(3 * PIECE);
+    expect(Math.max(...sent)).toBeLessThanOrEqual(PIECE);
+    expect(sent.reduce((a, b) => a + b, 0)).toBe(body.length);
+    expect(body.equals(readFileSync(join(bookDir, 'exports', 'portable-test-book.portable.zip')))).toBe(
+      true,
+    );
+  }, 30_000);
+
+  it('logs a client that leaves part-way, and serves the next one', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await new Promise<void>((resolve, reject) => {
+      const client = httpGet(url, (res) => {
+        res.once('data', () => {
+          client.destroy();
+          resolve();
+        });
+      });
+      client.once('error', reject);
+    });
+    await vi.waitFor(
+      () =>
+        expect(warn).toHaveBeenCalledWith(
+          '[portable-export] download not completed',
+          'ERR_STREAM_PREMATURE_CLOSE',
+        ),
+      { timeout: 5_000 },
+    );
+    const res = await fetch(url);
+    expect((await res.arrayBuffer()).byteLength).toBe(Number(res.headers.get('content-length')));
+    warn.mockRestore();
+  }, 30_000);
 });
 
 describe('GET /export/portable: cast and text corrections (#6396)', () => {
