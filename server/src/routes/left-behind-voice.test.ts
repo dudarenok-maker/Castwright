@@ -394,6 +394,31 @@ describe('a linked row whose source has another voice (#6597)', () => {
     expect(res.status).toBe(200);
   };
   const wren = (t: string) => readRow(t, 'wren');
+  const keepOk = async (t: string, id: string) => {
+    const preview = await post(t, `cast/${id}/design-voice`, {
+      modelKey: QWEN_KEY,
+      sampleVoiceId: id,
+      preview: true,
+    });
+    expect(preview.status).toBe(200);
+    const kept = await post(t, `cast/${id}/promote-voice`, {
+      previewVoiceId: preview.body.voiceId,
+      sampleVoiceId: id,
+      modelKey: QWEN_KEY,
+    });
+    expect(kept.status).toBe(200);
+  };
+  const ANGRY = () => ({
+    overrideTtsVoices: {
+      qwen: { name: 'qwen-k', variants: { angry: { name: 'qwen-k__angry' } } },
+    },
+  });
+  const angryOf = (r: Row) => readPt(r.overrideTtsVoices.qwen.variants.angry.name);
+  const zedSounds = () => sound(readRow('Book Zed', 'zed'));
+  const WRITES: Record<string, (t: string) => Promise<void>> = {
+    'a design': (t) => designOk(t, 'wren'),
+    'Keep of a preview': (t) => keepOk(t, 'wren'),
+  };
   const voiceFileCount = () => readdirSync(dirname(qwenVoicePtPath('k'))).filter((f) => f.endsWith('.pt')).length;
 
   beforeEach(() => {
@@ -440,6 +465,49 @@ describe('a linked row whose source has another voice (#6597)', () => {
       await designOk('Book Zed', 'zed');
 
       expect(sound(wren('Book Three'))).toBe('K-VOICE');
+    });
+
+    describe.each(Object.keys(WRITES))('row 39: %s of Y', (how) => {
+      it('Y alone takes the new voice, and Z and X are unchanged', async () => {
+        zedBook();
+        x();
+        writeBook('Book Two', 2, [wrenOn('k', 'Book One')]);
+        const xBefore = sound(wren('Book One'));
+
+        await WRITES[how]('Book Two');
+
+        expect(sound(wren('Book Two'))).toBe('STAGED-BY-SIDECAR');
+        expect(zedSounds()).toBe('K-VOICE');
+        expect(sound(wren('Book One'))).toBe(xBefore);
+        expect(wren('Book Two')).toMatchObject({ voiceId: 'wren', ...linkTo('Book One') });
+      });
+
+      it('Y2 changes with Y', async () => {
+        zedBook();
+        x();
+        writeBook('Book Two', 2, [wrenOn('k', 'Book One')]);
+        writeBook('Book Three', 3, [wrenOn('k', 'Book Two')]);
+
+        await WRITES[how]('Book Two');
+
+        expect(sound(wren('Book Two'))).toBe('STAGED-BY-SIDECAR');
+        expect(sound(wren('Book Three'))).toBe('STAGED-BY-SIDECAR');
+        expect(zedSounds()).toBe('K-VOICE');
+      });
+    });
+
+    it('an emotion version of Y leaves the one of Z as it was', async () => {
+      writePt('qwen-k__angry', 'K-ANGRY');
+      writeBook('Book Zed', 0, [zed(ANGRY())]);
+      x();
+      writeBook('Book Two', 2, [wrenOn('k', 'Book One', ANGRY())]);
+
+      await designOk('Book Two', 'wren', { emotion: 'angry' });
+
+      expect(angryOf(wren('Book Two'))).not.toBe('K-ANGRY');
+      expect(angryOf(readRow('Book Zed', 'zed'))).toBe('K-ANGRY');
+      expect(zedSounds()).toBe('K-VOICE');
+      expect(sound(wren('Book Two'))).toBe('K-VOICE');
     });
 
     it('Y in a book that is not confirmed keeps her voice', async () => {
@@ -793,6 +861,55 @@ describe('a linked row whose source has another voice (#6597)', () => {
       expect(wren('Book Two').matchedFrom).toEqual(follower().matchedFrom);
     });
 
+    /* What X sounds like, when a row of hers is still there with a voice. */
+    const xSounds = () =>
+      existsSync(castPath('Book One'))
+        ? rowsIn(castPath('Book One'))
+            .filter((r) => r.overrideTtsVoices?.qwen)
+            .map(sound)
+        : [];
+
+    describe.each(Object.keys(WRITES))('row 39: %s of Y', (how) => {
+      it('Y alone takes the new voice, and Z and X are unchanged', async () => {
+        zedBook();
+        writeBook('Book Two', 2, [follower()]);
+        await lose();
+        const xBefore = xSounds();
+
+        await WRITES[how]('Book Two');
+
+        expect(sound(wren('Book Two'))).toBe('STAGED-BY-SIDECAR');
+        expect(zedSounds()).toBe('K-VOICE');
+        expect(xSounds()).toEqual(xBefore);
+      });
+
+      it('Y2, who follows Y, changes with her', async () => {
+        zedBook();
+        writeBook('Book Two', 2, [follower()]);
+        writeBook('Book Three', 3, [wrenOn('k', 'Book Two')]);
+        await lose();
+
+        await WRITES[how]('Book Two');
+
+        expect(sound(wren('Book Two'))).toBe('STAGED-BY-SIDECAR');
+        expect(sound(wren('Book Three'))).toBe('STAGED-BY-SIDECAR');
+        expect(zedSounds()).toBe('K-VOICE');
+      });
+    });
+
+    it('an emotion version of Y leaves the one of Z as it was', async () => {
+      writePt('qwen-k__angry', 'K-ANGRY');
+      writeBook('Book Zed', 0, [zed(ANGRY())]);
+      writeBook('Book Two', 2, [{ ...follower(), ...ANGRY() }]);
+      await lose();
+
+      await designOk('Book Two', 'wren', { emotion: 'angry' });
+
+      expect(angryOf(wren('Book Two'))).not.toBe('K-ANGRY');
+      expect(angryOf(readRow('Book Zed', 'zed'))).toBe('K-ANGRY');
+      expect(zedSounds()).toBe('K-VOICE');
+    });
+
     it('Y and Y2 end on one copy', async () => {
       zedBook();
       writeBook('Book Two', 2, [follower()]);
@@ -883,7 +1000,16 @@ describe('a linked row whose source has another voice (#6597)', () => {
       expect(sound(readRow('Book One', 'sparrow'))).not.toBe('K-VOICE');
     });
 
-    /* One is not alone in her group here: a kept row alone in hers is plan 317 step 5. */
+    it('row 64: One alone has the own-voice mark, and her design leaves Three as she was', async () => {
+      writeBook('Book One', 1, [wrenOn('k', undefined, { ownVoiceId: 'wren' })]);
+      three();
+
+      await designOk('Book One', 'wren');
+
+      expect(sound(wren('Book Three'))).toBe('K-VOICE');
+      expect(sound(wren('Book One'))).toBe('STAGED-BY-SIDECAR');
+    });
+
     it('row 64: One has the own-voice mark, so a design of One leaves Three on her voice', async () => {
       writeBook('Book Zero', 0, [wrenOn('k', 'Book One')]);
       writeBook('Book One', 1, [wrenOn('k', undefined, { ownVoiceId: 'wren' })]);
@@ -956,6 +1082,58 @@ describe('a linked row whose source has another voice (#6597)', () => {
 
       expect(wren('Book Three').voiceUuid).toBe('k');
       expect(wren('Book Four').voiceUuid).toBe('k');
+      expect(voiceFileCount()).toBe(files);
+    });
+  });
+
+  /* Plan 317 step 5 -- a kept row is alone in her group. */
+  describe('a kept row whose own-voice mark names her own id', () => {
+    const kept = (extra: Row = {}) => wrenOn('k', undefined, { ownVoiceId: 'wren', ...extra });
+
+    it.each([
+      ['a mark that names another id', () => kept({ voiceId: 'bob', ownVoiceId: 'bob' })],
+      [
+        'no voiceUuid',
+        () => kept({ voiceUuid: undefined, overrideTtsVoices: { qwen: { name: 'qwen-wren' } } }),
+      ],
+    ])('a group of one with %s is still given up', async (_what, make) => {
+      const { planVoiceGroups } = await import('../workspace/voice-uuid-fork.js');
+      writeBook('Book One', 1, [make()]);
+
+      const plan = await planVoiceGroups(bookDir('Book One'), 'wren', [], async () => ({ from: [] }));
+
+      expect(plan).toEqual({ holders: [] });
+    });
+
+    it.each(Object.keys(WRITES))('%s leaves the other row on her file as it was', async (how) => {
+      zedBook();
+      writeBook('Book One', 1, [kept()]);
+
+      await WRITES[how]('Book One');
+
+      expect(sound(wren('Book One'))).toBe('STAGED-BY-SIDECAR');
+      expect(zedSounds()).toBe('K-VOICE');
+    });
+
+    it('an emotion version of hers leaves the one of the other row as it was', async () => {
+      writePt('qwen-k__angry', 'K-ANGRY');
+      writeBook('Book Zed', 0, [zed(ANGRY())]);
+      writeBook('Book One', 1, [kept(ANGRY())]);
+
+      await designOk('Book One', 'wren', { emotion: 'angry' });
+
+      expect(angryOf(wren('Book One'))).not.toBe('K-ANGRY');
+      expect(angryOf(readRow('Book Zed', 'zed'))).toBe('K-ANGRY');
+    });
+
+    it.each(Object.keys(WRITES))('with nobody else on the file, %s makes no copy', async (how) => {
+      writeBook('Book One', 1, [kept()]);
+      const files = voiceFileCount();
+
+      await WRITES[how]('Book One');
+
+      expect(wren('Book One').voiceUuid).toBe('k');
+      expect(sound(wren('Book One'))).toBe('STAGED-BY-SIDECAR');
       expect(voiceFileCount()).toBe(files);
     });
   });

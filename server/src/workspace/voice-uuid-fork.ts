@@ -479,7 +479,7 @@ export interface VoiceGroup {
 }
 
 export interface VoiceGroups {
-  /** The writer's group, when it has more than the writer in it. */
+  /** The writer's group: more than the writer, or a writer nothing else would move (#6597). */
   own?: VoiceGroup & { heldOutside: boolean };
   /** When the writer is in no group: the other groups on the writer's key. */
   holders: VoiceGroup[];
@@ -749,7 +749,11 @@ export async function planVoiceGroups(
   const root = leaving ? undefined : await rootOf({ book: self, row: writer });
   if (root) {
     const group = await groupOf(root);
-    if (group.members.length < 2 || !has(group, selfDir, writerId)) return { holders: [] };
+    if (!has(group, selfDir, writerId)) return { holders: [] };
+    /* #6597 -- alone in her group, she counts only when her mark names her own id: nothing else
+       moves her off the file. A row alone with another id borrows that link, and readRowForDesign
+       moves her. A row with no `voiceUuid` is plan 317 step 6. */
+    if (group.members.length < 2 && !(writer.voiceId === writer.id && writer.voiceUuid)) return { holders: [] };
     return withOutside(group);
   }
   if (!leaving) {
@@ -757,10 +761,8 @@ export async function planVoiceGroups(
     for (const key of [...(records.get(keyOf(writer))?.from ?? []), keyOf(writer)]) {
       const left = await leftBehindBy(books, { book: self, row: writer }, key, copyGroupOf(key), unreadable);
       if (!left) continue;
-      const group = await leftGroup(left.departed, key);
-      /* A writer alone in her group is plan 317 step 5: only the other groups are asked for. */
-      if (group.members.length > 1) return withOutside(group);
-      break;
+      /* A left-behind writer is a group even alone: nothing else moves her off the file. */
+      return withOutside(await leftGroup(left.departed, key));
     }
   }
   const holders: VoiceGroup[] = [];
