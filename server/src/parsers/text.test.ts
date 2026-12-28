@@ -770,3 +770,186 @@ describe('parseText — Japanese reading notes (#6245)', () => {
     expect(ms).toBeLessThan(2000);
   });
 });
+
+describe('parseText — Markdown block quote marks (#6537)', () => {
+  const parse = (
+    text: string,
+    format: 'markdown' | 'plaintext' = 'markdown',
+    extractorVersion = MANUSCRIPT_EXTRACTOR_VERSION,
+  ) => parseTextAt(text, { format, extractorVersion });
+  const body = (text: string) => parse(text).sourceText;
+
+  it.each([
+    ['a mark and a space', '> quoted', 'quoted'],
+    ['a mark with no space', '>quoted', 'quoted'],
+    ['one leading space', ' > quoted', 'quoted'],
+    ['three leading spaces', '   > quoted', 'quoted'],
+    ['adjacent nested marks', '>> quoted', 'quoted'],
+    ['spaced nested marks', '> > quoted', 'quoted'],
+    ['nested marks three spaces apart', '>    > quoted', 'quoted'],
+    ['three nested marks', '> >> quoted', 'quoted'],
+  ])('removes %s', (_name, line, out) => {
+    expect(body(`Before.\n\n${line}`)).toBe(`Before.\n\n${out}`);
+  });
+
+  it('removes the mark from every line, so a wrapped quote holds none mid-sentence', () => {
+    expect(body('> The lamp was\n> still burning.')).toBe('The lamp was\nstill burning.');
+  });
+
+  it('removes the mark of a line that follows an unquoted paragraph line', () => {
+    expect(body('He read it out:\n> Keep the lamp lit.')).toBe('He read it out:\nKeep the lamp lit.');
+  });
+
+  it.each([['>'], ['> '], ['>>'], ['> >']])('leaves %j as an empty line', (line) => {
+    expect(body(`> One.\n${line}\n> Two.`)).toBe('One.\n\nTwo.');
+  });
+
+  it.each([
+    ['inside a line', 'Five > four.'],
+    ['after other text at a line start', '- > a list item'],
+    ['behind four spaces (indented code)', '    > code'],
+    ['nested behind four spaces', '>     > code'],
+  ])('keeps a > %s', (_name, line) => {
+    expect(body(`Before.\n\n${line}`)).toBe(`Before.\n\n${line.replace(/^> {5}/, '    ')}`);
+  });
+
+  it('handles CRLF line ends', () => {
+    expect(body('> One.\r\n>\r\n> Two.')).toBe('One.\n\nTwo.');
+  });
+
+  it('does not recognise fenced code blocks', () => {
+    expect(body('```\n>>> run\n```')).toBe('```\nrun\n```');
+  });
+
+  it('leaves plain text alone', () => {
+    const source = '> quoted\n>\n>> nested';
+    expect(parse(source, 'plaintext').sourceText).toBe(source);
+  });
+
+  it('keeps the marks for a book pinned to extractor version 11', () => {
+    const source = '> quoted\n>\n>> nested';
+    expect(parse(source, 'markdown', 11).sourceText).toBe(source);
+  });
+
+  it.each([
+    '> # Lamp Light\n\nText.',
+    '> ## Day One\n\nText.',
+    '> Chapter 3\n\nhe said nothing.',
+    '> ### Deep\n\nText.',
+    'Text.\n\n> Prologue\n\nmore text.',
+    '> 第三章\n\n灯台は暗かった。',
+  ])('splits and titles %j as before', (source) => {
+    const shape = (p: ReturnType<typeof parse>) => [p.title, p.chapters.map((c) => c.title)];
+    expect(shape(parse(source))).toEqual(shape(parse(source, 'markdown', 11)));
+    expect(body(source)).not.toContain('>');
+  });
+
+  it('removes the mark from a subtitle merged into a bare heading', () => {
+    expect(parse('Chapter 3\n\n> The Lamp Room\n\nText.').chapters[0]!.title).toBe(
+      'Chapter 3 — The Lamp Room',
+    );
+  });
+
+  it('does not take a lone mark for a subtitle', () => {
+    expect(parse('Chapter 3\n\n>\n> it was dark.').chapters[0]!.title).toBe('Chapter 3');
+  });
+
+  it('removes the marks when headings leave no chapter body', () => {
+    expect(body('> Chapter 3\n>> Chapter 4')).toBe('Chapter 3\nChapter 4');
+  });
+
+  it('tags speech and emphasis in a quote, and ends a quotation at a lone mark', () => {
+    expect(body('> "Stop!" she *really* said. "Unclosed\n>\n> "Go!"')).toBe(
+      '"[excited] Stop!" she [emphatic] really said. "Unclosed\n\n"[excited] Go!"',
+    );
+  });
+
+  it('drops Japanese reading notes in a quoted line', () => {
+    expect(body('彼はながいあいだ待っていた。\n\n> 港町《みなとまち》の灯《ひ》。')).toBe(
+      '彼はながいあいだ待っていた。\n\n港町の灯。',
+    );
+  });
+
+  const TABLE = '彼はながいあいだ待っていた。\n\n> |漢字《かんじ》|よみ|\n>> |灯《ひ》|ひ|';
+
+  it('keeps the bars of a quoted table row beside a reading', () => {
+    expect(body(TABLE)).toBe('彼はながいあいだ待っていた。\n\n|漢字|よみ|\n|灯|ひ|');
+  });
+
+  it.each([
+    ['Markdown at extractor version 11', 'markdown', 11],
+    ['plain text', 'plaintext', MANUSCRIPT_EXTRACTOR_VERSION],
+  ] as const)('reads a quoted table row as before in %s', (_name, format, version) => {
+    expect(parse(TABLE, format, version).sourceText).toBe(
+      '彼はながいあいだ待っていた。\n\n> 漢字|よみ|\n>> 灯|ひ|',
+    );
+  });
+
+  it.each([
+    ['a pair', '>Hallo<, sagte er.'],
+    ['a double pair', '>>Wo bist du?<<, fragte er.'],
+    ['an indented pair', '  >Hallo<, sagte er.'],
+    ['two pairs in a line', '>Ja<, rief er, >nein<.'],
+    ['several such lines', '>Ja.<\n>Nein.<\n>>Doch.<<'],
+    ['a pair closed on a later line', '>Das ist\nalles<, sagte er.'],
+    ['a pair after a wrapped line', 'Das Wort\n>Fort< war gefallen.'],
+    ['a pair around an HTML element', '>Er <i>rief</i> laut<, sagte sie.'],
+    ['a closer with a word glued after it', '>Halt<oder >nein, rief er.'],
+    ['a speech holding a quotation', '>>Er sagte >nein< zu mir<<, rief sie.'],
+    ['a speech holding a double quotation', '>>a >>b<< c<<'],
+  ])('keeps the speech marks of %s', (_name, text) => {
+    expect(body(`Before.\n\n${text}`)).toBe(`Before.\n\n${text}`);
+  });
+
+  it.each([
+    ['a quotation holding speech', '> >Hallo<, sagte er.', '>Hallo<, sagte er.'],
+    ['an adjacent quotation holding speech', '>>Hallo<, sagte er.', '>Hallo<, sagte er.'],
+    ['a quotation holding double marks', '> >>Wo?<<', '>>Wo?<<'],
+    ['a pair closed on a quoted later line', '> >Das ist\n> alles<', '>Das ist\nalles<'],
+  ])('removes only the quotation mark of %s', (_name, text, out) => {
+    expect(body(`Before.\n\n${text}`)).toBe(`Before.\n\n${out}`);
+  });
+
+  it.each([
+    ['nothing closes it', '>Hallo, sagte er.', 'Hallo, sagte er.'],
+    ['the closer is in the next paragraph', '>One\n\ntwo<', 'One\n\ntwo<'],
+    ['the closer is after a quoted blank line', '> >One\n> \ntwo<', 'One\n\ntwo<'],
+    ['the < stands after a space', '>if a < b', 'if a < b'],
+    ['the < stands at a line start', '>One\n<two', 'One\n<two'],
+    ['the < opens a tag', '>see<b>x</b>', 'see<b>x</b>'],
+    ['the < opens a tag with attributes', '>see<a href="x">y</a>', 'see<a href="x">y</a>'],
+    ['the < opens a comment', '>see<!-- x -->', 'see<!-- x -->'],
+    ['more < close it than > open it', '>Hallo<<', 'Hallo<<'],
+    ['a space follows the mark', '>> Hallo<', 'Hallo<'],
+    ['the next angle mark opens another pair', '>>say >word< now', 'say >word< now'],
+    ['it is a comparison', '>90% of them', '90% of them'],
+    ['a space follows an inner mark', '>>a > b< c<<', 'a > b< c<<'],
+    ['an inner < stands after a space', '>>a >b < c<<', 'a >b < c<<'],
+    ['an inner pair is broken over two lines', '>>a >b\nc< d<<', 'a >b\nc< d<<'],
+    ['no character follows it', 'a\n>\nb<', 'a\n\nb<'],
+  ])('removes the mark when %s', (_name, text, out) => {
+    expect(body(`Before.\n\n${text}`)).toBe(`Before.\n\n${out}`);
+  });
+
+  it('finds a closer across CRLF lines, and stops at a CRLF paragraph break', () => {
+    expect(body('>Das\r\nist<')).toBe('>Das\nist<');
+    expect(body('>One\r\n\r\ntwo<')).toBe('One\n\ntwo<');
+  });
+
+  it('removes the mark of a first line behind a byte order mark', () => {
+    expect(body('\uFEFF> For my mother.\n> Always.\n\n# Lamp\n\nText.')).toBe(
+      'For my mother.\nAlways.\n\n\nText.',
+    );
+    expect(body('\uFEFF>Hallo<')).toBe('>Hallo<');
+    expect(parse('\uFEFF> For my mother.', 'markdown', 11).sourceText).toBe('> For my mother.');
+  });
+
+  it.each([
+    // A plain quotation: no mark sits on a character, so no closer may be looked for.
+    ['a long quotation', '> word\n'.repeat(20_000)],
+    ['many marks that nothing closes', '>word\n'.repeat(50_000) + `>${'a '.repeat(1_000_000)}`],
+    ['many speeches after an open one', '>word\n' + '>a<\n'.repeat(50_000)],
+  ])('stays linear on %s', async (_name, text) => {
+    expect(await bestMs(() => body(text), 2000)).toBeLessThan(2000);
+  });
+});
