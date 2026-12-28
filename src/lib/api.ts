@@ -605,6 +605,9 @@ export interface DesignQwenVoiceArgs {
       `<base>__<emotion>` with an emotion-augmented instruct; the server records
       it on `overrideTtsVoices.qwen.variants[emotion]`. Omit for the base voice. */
   emotion?: Emotion;
+  /** #6601 -- the series re-voice window: a book of the series that cannot be read does not
+      refuse the design; the character moves to a voice that book cannot be on. */
+  moveOffUnreadable?: boolean;
 }
 
 export interface DesignQwenVoiceResponse {
@@ -2524,7 +2527,7 @@ async function realDesignQwenVoice(
   characterId: string,
   args: DesignQwenVoiceArgs,
 ): Promise<DesignQwenVoiceResponse> {
-  const { persona, sampleVoiceId, modelKey, preview, emotion } = args;
+  const { persona, sampleVoiceId, modelKey, preview, emotion, moveOffUnreadable } = args;
   const res = await fetch(
     `/api/books/${encodeURIComponent(bookId)}/cast/${encodeURIComponent(characterId)}/design-voice`,
     {
@@ -2536,6 +2539,7 @@ async function realDesignQwenVoice(
         modelKey,
         ...(preview ? { preview: true } : {}),
         ...(emotion ? { emotion } : {}),
+        ...(moveOffUnreadable ? { moveOffUnreadable: true } : {}),
       }),
     },
   );

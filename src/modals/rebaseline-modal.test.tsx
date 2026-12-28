@@ -1301,6 +1301,37 @@ describe('RebaselineModal — approve', () => {
   });
 });
 
+describe('RebaselineModal — a design beside an unreadable book (#6601)', () => {
+  it('asks the server to move off that book, and keeps the earlier proposal when a Regenerate fails', async () => {
+    const store = makeStore(CHARACTERS, VOICES);
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await waitFor(() => expect(store.getState().rebaseline.status).toBe('proposed'));
+    expect(designQwenVoice.mock.calls[0]).toEqual([
+      'book-1',
+      'maerin',
+      expect.objectContaining({ moveOffUnreadable: true }),
+    ]);
+
+    designQwenVoice.mockRejectedValueOnce(new Error('The voice engine is busy.'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-regenerate-maerin'));
+    });
+    const row = screen.getByTestId('rebaseline-proposal-maerin');
+    await waitFor(() => expect(within(row).getByRole('alert')).toHaveTextContent('The voice engine is busy.'));
+    expect(within(row).getByText('Ready')).toBeInTheDocument();
+    expect(screen.getByTestId('rebaseline-include-maerin')).toBeChecked();
+    expect(store.getState().rebaseline.proposals.maerin.proposedVoiceId).toBe('qwen-maerin');
+  });
+});
+
 describe('RebaselineModal — per-character failure', () => {
   it('marks a failed row and still proposes + approves the others', async () => {
     designQwenVoice.mockImplementation(async (_bookId: string, characterId: string) => {

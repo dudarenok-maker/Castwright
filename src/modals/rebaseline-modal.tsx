@@ -344,6 +344,8 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         persona,
         sampleVoiceId,
         modelKey: modelKeyForEngineChoice('qwen', ttsModelKey),
+        /* #6601 — a broken book of the series must not stop the re-voice. */
+        moveOffUnreadable: true,
       });
       /* #6429 — the design may have moved other rows of this book. */
       if (bookId === loadedBookNow()) dispatch(takeCastVoices(before, castVoices));
@@ -1181,7 +1183,7 @@ function ProposeStep({
                   </div>
                 )}
 
-                {p.status === 'failed' && p.error && (
+                {p.error && (
                   <p className="mt-2 text-[11px] text-red-600/90" role="alert">
                     ⚠ {p.error}
                   </p>
