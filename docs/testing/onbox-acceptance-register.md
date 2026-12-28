@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 40 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 39 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 14 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**64 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**63 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A156 -->
+<!-- next-id: A158 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -113,15 +113,16 @@ Voice cloning (ingest, consent, Qwen and Coqui clones, the resolver that refuses
 
 ### A10 · Structured failure taxonomy (plan 173, fs-19)
 
-Tests cover the failure classifier, but the friendly message and remediation line have not been confirmed end to end for either of the two real failure modes the plan names: `recycle-storm` is confirmed on the chapter row and in the Activity log but raises no toast ([#6420](https://github.com/dudarenok-maker/Castwright/issues/6420)), and `vram-spill`'s row and Activity-log surfacing were never checked. *Shipped* 2026-06-03 (`affa489`, closes #469).
+Tests cover the failure classifier, but the friendly message and remediation line have not been confirmed end to end for either of the two real failure modes the plan names: `recycle-storm` is confirmed on the chapter row and in the Activity log; its toast and the queue-paused toast ([#6420](https://github.com/dudarenok-maker/Castwright/issues/6420)) are covered by mock-mode tests but not seen on real hardware; and `vram-spill` surfacing was never checked. *Shipped* 2026-06-03 (`affa489`, closes #469).
 
 **Owed:**
 
 - With a real `vram-spill` failure (the GPU ran out of video memory mid-render), confirm the friendly message plus the "What to do:" remediation line appear on the chapter row, that the row carries a `#/help?code=vram-spill` link and that the same message persists in the Activity log. Not forced on 2026-12-27.
-- The `vram-spill` toast, matching the row. Blocked on [#6420](https://github.com/dudarenok-maker/Castwright/issues/6420) (same code path as `recycle-storm`; design decision owed).
-- The `recycle-storm` toast, with the same friendly message and "What to do:" line as the row. Blocked on [#6420](https://github.com/dudarenok-maker/Castwright/issues/6420): on 2026-12-27 no toast was raised at all, so the earlier miss was not timing.
+- The `vram-spill` toast: the friendly message, the "What to do:" line and the `More help` link.
+- The `recycle-storm` toast: the friendly message, the "What to do:" line and the `More help` link.
+- After the recycle storm, a "Queue paused" toast appears, the queue shows paused, and no further chapter starts.
 
-**Proven so far:** 2026-09-06, repeated `POST /api/sidecar/restart` mid-chapter forced a real `recycle-storm` failure ("Synthesis failed", friendly message, a "What to do:" line, and a `#/help?code=recycle-storm` link, identical in the Activity log); this is the class the codebase gives to repeated mid-chapter sidecar loss, rather than `sidecar-unreachable` (`onbox-mechanical-batch1-results/step-3-a8-a9-a10.md`). A real `errorCode: "vram-spill"` also occurred organically with Qwen 1.7B and Coqui XTTS resident together, with the right message and a clean sidecar recovery, but its row and Activity-log surfacing was not checked (`onbox-mechanical-batch1-results/step-4-a5-a13-a17-a19.md`). On 2026-12-27, on-box session (Claude, owner-run box), on old sidecar packages (Transformers 4), rig commit `ff23cbe59`: a UI Regenerate forced `recycle-storm`; the row showed "Synthesis failed", the friendly message, the "What to do:" line and the help link, and polling every 150 ms saw no `recycle-storm` toast (the code raises none for it, [#6420](https://github.com/dudarenok-maker/Castwright/issues/6420)). The Activity entry had the friendly message without the "What to do:" line or help link, then listed generation entries although the server rendered nothing after the pause, and the page later showed 1 of 2 complete with 0 failed. API-started renders do not drive the page's row or toast, so re-runs must start from the UI. Evidence: `C:\Claude\Projects\castwright-workspace-onbox-1227\_evidence\A10\recycle-storm-ui\` (scratch, not committed).
+**Proven so far:** 2026-09-06, repeated `POST /api/sidecar/restart` mid-chapter forced a real `recycle-storm` failure ("Synthesis failed", friendly message, a "What to do:" line, and a `#/help?code=recycle-storm` link, identical in the Activity log); this is the class the codebase gives to repeated mid-chapter sidecar loss, rather than `sidecar-unreachable` (`onbox-mechanical-batch1-results/step-3-a8-a9-a10.md`). A real `errorCode: "vram-spill"` also occurred organically with Qwen 1.7B and Coqui XTTS resident together, with the right message and a clean sidecar recovery, but its row and Activity-log surfacing was not checked (`onbox-mechanical-batch1-results/step-4-a5-a13-a17-a19.md`). On 2026-12-27, on-box session (Claude, owner-run box), on old sidecar packages (Transformers 4), rig commit `ff23cbe59`: a UI Regenerate forced `recycle-storm`; the row showed "Synthesis failed", the friendly message, the "What to do:" line and the help link, and polling every 150 ms saw no `recycle-storm` toast (the code raises none for it, [#6420](https://github.com/dudarenok-maker/Castwright/issues/6420)). The Activity entry had the friendly message without the "What to do:" line or help link, then listed generation entries although the server rendered nothing after the pause, and the page later showed 1 of 2 complete with 0 failed. API-started renders do not drive the page's row or toast, so re-runs must start from the UI. Evidence: `C:\Claude\Projects\castwright-workspace-onbox-1227\_evidence\A10\recycle-storm-ui\` (scratch, not committed). [#6420](https://github.com/dudarenok-maker/Castwright/issues/6420) has since added the `recycle-storm`, `vram-spill` and queue-paused toasts, not yet seen on hardware.
 
 **Setup:** The toast auto-dismisses, so watch the UI (or record the screen) while the failure lands rather than re-polling afterwards. A genuine VRAM spill is hard to force safely. Forcing a real out-of-memory failure means defeating the capacity queueing in `capacity-retry.ts` on a GPU other jobs may be using.
 
@@ -717,37 +718,6 @@ A failed GPU swap for ONNX Runtime no longer fails setup. The automated tests in
 
 **Criteria:** This row and plan [311](../features/311-kokoro-cpu-fallback-notice.md), "Manual acceptance walkthrough". Clears when the three bullets are recorded with what was seen. Issue [#6170](https://github.com/dudarenok-maker/Castwright/issues/6170).
 
-### A149 · Updating an installed release to Transformers 5 works, from v1.18.0 and v1.16.0 ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **the GPU box, real installed v1.18.0 and v1.16.0 releases with Coqui and Qwen**
-
-Users update with their old release's updater, so nothing can be fixed for them afterwards. These four checks **must pass before the v1.19.0 tag**, and a failure holds the tag. No real updater run has been made.
-
-**Owed:**
-
-- **From v1.18.0 with Coqui installed.** The update finishes, the log has no import error, and `pip list` shows `qwen-tts-hf` but not `qwen-tts` after the first start.
-- **Both engines in that install, in one session.** A chapter on Qwen with voices designed on v1.18, a line on Coqui, then a new Qwen voice. Restart and do Coqui first, then Qwen.
-- **The same update from v1.16.0.** On an NVIDIA machine (#6319) it stops at pip, `pip list` is unchanged except for our `onnxruntime` marker, v1.16 stays current and Qwen still loads there; then the update through v1.18.0 works. On other machines: its updater runs pip while the voice engine is running, which can fail on Windows whatever this change does (#5770, fixed in v1.17). If it fails that way, the old release must stay current, and the update must work with the voice engine stopped. Record what the failed attempt left behind (`pip list`) and whether Qwen still loads on v1.16 at that point.
-- **Held back after pip has run.** Hold the update back, look at what v1.18 shows, then update again. Qwen and Coqui both work.
-
-**Proven so far:** The trial ran the old updater's pip command on a copy of a v1.18 runtime, and Qwen loaded (plan 315, "Trial"). The update itself has not been tried from any old release.
-
-**Setup:** Build a release-candidate zip from `main` and stage it into a real installed release. Keep the pip output, and `pip list` before and after the first start, in this row. During these runs, count the `meta tensor` and `recovered on in-process retry` lines in the log.
-
-**Criteria:** Plan 315, "Manual acceptance" 1 to 4; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
-
-### A150 · Updating an installed release to CUDA 13 works, and a stopped update is repaired ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box, real installed v1.18.0 and v1.16.0 releases, network**
-
-Users update with their old release's updater, so nothing can be fixed for them afterwards.
-
-**Owed:**
-
-- **The update from v1.16.0.** It stops at pip and v1.16.0 keeps running. Then update it through v1.18.0.
-
-**Proven so far:** On 2026-12-28 the real updater took a v1.18.0 install to 1.19.0 with every engine on the card, using 7.12 GB of extra disk at most, and it finished after an update stopped three times in a row, and after one killed in the middle of installing ([evidence](onbox-2026-12-28/6319-cuda13.md)).
-
-**Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
-
-**Criteria:** Plan 313, "Manual acceptance walkthrough", step 7; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
-
 ### A151 · Whisper gets its graphics card library after a rebuild, a fresh install and a failed download ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box, a throwaway voice engine runtime, network**
 
 Whisper on the graphics card needs one CUDA 12 library that a new runtime does not have.
@@ -807,6 +777,21 @@ Assign on a My voices card can switch a character to Qwen, and can keep it diffe
 **Setup:** The GPU box with the real Qwen sidecar, a designed My voice, and a two-book series with confirmed casts that share a character, on a build that contains the #4948 change.
 
 **Criteria:** Plan [312](../features/312-assign-my-voices-card.md), "Manual acceptance walkthrough". Clears when the two bullets are recorded with the voice names and what was heard. Issue [#4948](https://github.com/dudarenok-maker/Castwright/issues/4948).
+
+### A156 · Coqui installs in the NVIDIA container and speaks ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **the GPU box with Docker Desktop**
+
+Coqui is an optional install, and nobody has installed it in the NVIDIA container on Transformers 5. This row does not hold the v1.19.0 tag.
+
+**Owed:**
+
+- **Install Coqui in the container.** In the NVIDIA container, after the voice engine is installed, install Coqui from the Model Manager. The install finishes, and `pip check` in the runtime is clean.
+- **Both engines speak.** One Coqui line, then one Qwen line. The log has no import error.
+
+**Proven so far:** On 2026-12-28 the manual `verify.yml` run with ACCELERATOR=nvidia was green, and Kokoro, Qwen and Whisper ran in the NVIDIA container ([evidence](onbox-2026-12-28/6319-cuda13.md)). Coqui was not installed there.
+
+**Setup:** The GPU box with Docker Desktop, the NVIDIA container with `--gpus all`, throwaway volumes.
+
+**Criteria:** Plan 315, "Manual acceptance" 5; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
 
 ## Group B — local Ollama analyzer only
 
