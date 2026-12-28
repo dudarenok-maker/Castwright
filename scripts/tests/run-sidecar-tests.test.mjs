@@ -289,15 +289,36 @@ function cleanup(...dirs) {
 // A fake pytest.py that behaves like real pytest closely enough for main()'s
 // two spawnSync calls to be told apart: succeeds (and prints a version
 // string) for `--version`, otherwise exits with a controlled code from an
-// env var.
+// env var. A run also writes the --junitxml report it was asked for (none when
+// STUB_PYTEST_NO_REPORT is set), holding STUB_PYTEST_JUNIT.
 const CONTROLLABLE_PYTEST = `
 import sys, os
 if '--version' in sys.argv:
     print('pytest 9.1.1 (stub)')
     sys.exit(0)
 else:
+    print('stub args: ' + ' '.join(sys.argv[1:]))
+    for arg in sys.argv:
+        if arg.startswith('--junitxml=') and not os.environ.get('STUB_PYTEST_NO_REPORT'):
+            with open(arg.split('=', 1)[1], 'w', encoding='utf-8') as f:
+                f.write(os.environ.get('STUB_PYTEST_JUNIT', '<testsuites/>'))
     sys.exit(int(os.environ.get('STUB_PYTEST_EXIT_CODE', '0')))
 `;
+
+// The skip entries real pytest 9.1.1 writes, shapes copied from a run with torch hidden.
+const junit = (...cases) => `<testsuites><testsuite name="pytest">${cases.join('')}</testsuite></testsuites>`;
+const skipCase = (reason) =>
+  `<testcase name="t"><skipped type="pytest.skip" message="${reason}">C:\\t.py:3: ${reason}</skipped></testcase>`;
+const moduleSkipCase = (reason) =>
+  `<testcase name="test_mod"><skipped message="collection skipped">('C:\\\\t.py', 2, "Skipped: ${reason}")</skipped></testcase>`;
+const NO_TORCH = "could not import 'torch': No module named 'torch'";
+const NO_TORCH_VIA_DEPENDENCY = "could not import 'speechbrain': No module named 'torch'";
+const OTHER_SKIPS = [
+  skipCase('weights absent'),
+  skipCase("could not import 'torchaudio': No module named 'torchaudio'"),
+  moduleSkipCase("could not import 'qwen_tts': No module named 'qwen_tts'"),
+  '<testcase name="passed" />',
+];
 
 // A fake pytest.py that is importable but always fails --version — this is
 // how "pytest present in the venv but not usable" is simulated, since
@@ -438,6 +459,92 @@ for (const [pytestCode, cliCode] of [[0, 0], [7, 7], [77, 1]]) {
     }
   });
 }
+
+// #6614 -- in a venv without torch, the torch tests skip and pytest exits 0.
+function runStub(env) {
+  const root = makeFixtureRoot();
+  const { pythonPathDir } = makeFakeVenv(root, CONTROLLABLE_PYTEST);
+  try {
+    return runEntryPoint(root, [], { PYTHONPATH: pythonPathDir, ...env });
+  } finally {
+    cleanup(root, pythonPathDir);
+  }
+}
+
+test('run-sidecar-tests.mjs (real CLI): torch skips + SIDECAR_REPORT_SKIP -> exit 77 with the count', { skip: PYTHON_SKIP_REASON ?? false }, () => {
+  const out = runStub({
+    SIDECAR_REPORT_SKIP: '1',
+    STUB_PYTEST_JUNIT: junit(skipCase(NO_TORCH), skipCase(NO_TORCH_VIA_DEPENDENCY), ...OTHER_SKIPS),
+  });
+  assert.equal(out.status, 77, out.stdout);
+  assert.match(out.stdout, /SKIP: 2 sidecar tests need torch and did not run \(torch is not installed in this venv\)/);
+  assert.doesNotMatch(out.stdout, /whole test file/i);
+});
+
+test('run-sidecar-tests.mjs (real CLI): a whole-file torch skip is counted once and flagged', { skip: PYTHON_SKIP_REASON ?? false }, () => {
+  const out = runStub({
+    SIDECAR_REPORT_SKIP: '1',
+    STUB_PYTEST_JUNIT: junit(skipCase(NO_TORCH), moduleSkipCase(NO_TORCH)),
+  });
+  assert.equal(out.status, 77, out.stdout);
+  assert.match(out.stdout, /SKIP: 2 sidecar tests need torch/);
+  assert.match(out.stdout, /Whole test files among them: 1, so more tests than that did not run/);
+});
+
+test('run-sidecar-tests.mjs (real CLI): only non-torch skips + SIDECAR_REPORT_SKIP -> exit 0', { skip: PYTHON_SKIP_REASON ?? false }, () => {
+  const out = runStub({ SIDECAR_REPORT_SKIP: '1', STUB_PYTEST_JUNIT: junit(...OTHER_SKIPS) });
+  assert.equal(out.status, 0, out.stdout);
+  assert.doesNotMatch(out.stdout, /SKIP:/);
+});
+
+test('run-sidecar-tests.mjs (real CLI): torch skips beside a failure keep pytest\'s exit code', { skip: PYTHON_SKIP_REASON ?? false }, () => {
+  const out = runStub({
+    SIDECAR_REPORT_SKIP: '1',
+    STUB_PYTEST_EXIT_CODE: '1',
+    STUB_PYTEST_JUNIT: junit(skipCase(NO_TORCH)),
+  });
+  assert.equal(out.status, 1, out.stdout);
+});
+
+test('run-sidecar-tests.mjs (real CLI): no SIDECAR_REPORT_SKIP -> no report asked for, pytest exit code', { skip: PYTHON_SKIP_REASON ?? false }, () => {
+  const out = runStub({ SIDECAR_REPORT_SKIP: '', STUB_PYTEST_JUNIT: junit(skipCase(NO_TORCH)) });
+  assert.equal(out.status, 0, out.stdout);
+  assert.match(out.stdout, /stub args: /);
+  assert.doesNotMatch(out.stdout, /junitxml|SKIP:/);
+});
+
+test('run-sidecar-tests.mjs (real CLI): no report to read + SIDECAR_REPORT_SKIP -> exit 77, never a cached pass', { skip: PYTHON_SKIP_REASON ?? false }, () => {
+  const out = runStub({ SIDECAR_REPORT_SKIP: '1', STUB_PYTEST_NO_REPORT: '1' });
+  assert.equal(out.status, 77, out.stdout);
+  assert.match(out.stdout, /SKIP: sidecar pytest -- could not read pytest's report/);
+});
+
+test('run-sidecar-tests.mjs (real CLI): a pytest probe traceback prints the last line of its stderr', { skip: PYTHON_SKIP_REASON ?? false }, () => {
+  const root = makeFixtureRoot();
+  const { pythonPathDir } = makeFakeVenv(root, "raise RuntimeError('the actual error')\n");
+  try {
+    const out = runEntryPoint(root, [], { PYTHONPATH: pythonPathDir });
+    assert.equal(out.status, 0);
+    assert.match(out.stdout, /pytest could not run in the venv\n +RuntimeError: the actual error\n/);
+    assert.doesNotMatch(out.stdout, /Traceback/);
+  } finally {
+    cleanup(root, pythonPathDir);
+  }
+});
+
+test('run-sidecar-tests.mjs (real CLI): a venv python that cannot be spawned prints why', { skip: PYTHON_SKIP_REASON ?? false }, () => {
+  const root = makeFixtureRoot();
+  const pyPath = join(root, 'server', 'tts-sidecar', ...VENV_PY_REL);
+  mkdirSync(dirname(pyPath), { recursive: true });
+  writeFileSync(pyPath, 'not a real executable', 'utf8');
+  try {
+    const out = runEntryPoint(root, []);
+    assert.equal(out.status, 0);
+    assert.match(out.stdout, /pytest could not run in the venv\n +spawnSync .*python.* E[A-Z]+|pytest could not run in the venv\n +spawnSync .*python.* UNKNOWN/);
+  } finally {
+    cleanup(root);
+  }
+});
 
 test('run-sidecar-tests.mjs (real CLI): a python.exe that exists but is not a valid executable never reports exit 0', { skip: PYTHON_SKIP_REASON ?? false }, () => {
   // Exploits a real OS-level failure mode directly: on Windows, a file named

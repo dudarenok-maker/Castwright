@@ -792,7 +792,8 @@ export const STEPS = [
       includeLockfiles: [],
     },
     toolFingerprint: sidecarFingerprint,
-    /* The runner's "no venv / no pytest, nothing ran" signal (#6614). */
+    /* The runner's "some or all tests did not run" signal: no venv, no pytest,
+       or no torch (#6614). */
     skipSignal: { env: REPORT_SKIP_ENV, exitCode: SKIP_EXIT_CODE },
   },
   {
@@ -1432,7 +1433,7 @@ function detectSiblingContention() {
 // availability or version changes. Used to invalidate the cache when a user
 // installs/upgrades Pester, or bootstraps the pytest venv, replaces its
 // interpreter, or changes its pytest version.
-// (Neither skip is ever cached: Pester exits 1, a venv skip is SKIP_EXIT_CODE.)
+// (Neither skip is ever cached: Pester exits 1, a sidecar skip is SKIP_EXIT_CODE.)
 
 // Same selection as scripts/tests/run.ps1 (highest Pester 5.x, via the shared
 // select-pester5.ps1) under the shell run-powershell.mjs picks (pwsh first,
@@ -2416,9 +2417,9 @@ export async function runPipeline({ argv = [], cwd = process.cwd(), env = proces
       console.log(`[timeout] ${step.name} (exceeded budget after ${formatSecs(dt)}${attemptsNote})`);
       return code === 0 ? 1 : code;
     }
-    // The step ran nothing: not a failure, and never cached as green (#6614).
+    // Not everything ran: not a failure, and never cached as green (#6614).
     if (step.skipSignal && code === step.skipSignal.exitCode) {
-      console.log(`[skip] ${step.name} (tests did NOT run; see the SKIP message above)`);
+      console.log(`[skip] ${step.name} (some or all tests did NOT run; see the SKIP message above)`);
       continue;
     }
     if (code === 0) {

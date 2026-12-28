@@ -346,8 +346,10 @@ Design rationale:
   Uses the sidecar venv at `server/tts-sidecar/.venv\Scripts\python.exe`; emits
   a SKIP banner and exits 0 when the venv isn't bootstrapped yet (fresh clone).
   Through `verify-cache.mjs` (pre-push, `verify`, `verify:fast:branch`) that case
-  prints `[skip] test:sidecar (tests did NOT run ...)`, not `[pass]`, and is not
-  cached (#6614).
+  prints `[skip] test:sidecar (some or all tests did NOT run ...)`, not `[pass]`,
+  and is not cached (#6614). So does a venv without torch: pytest passes, the
+  runner prints how many tests skipped for want of torch, and the next run runs
+  the step again.
   Runs `-m "not golden"` so the opt-in golden-audio tier never loads a model here.
 - `npm run test:golden-audio` — **opt-in** golden-audio regression gate (ops-11,
   plan 185; content-drift check added by ops-45 / #1911). NOT in `test:all` /

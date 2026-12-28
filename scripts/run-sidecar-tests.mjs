@@ -14,8 +14,13 @@
 // A SKIP still exits 0 for a direct caller. verify-cache.mjs sets REPORT_SKIP_ENV
 // and gets SKIP_EXIT_CODE instead, so it reports the step as skipped rather
 // than passed, and does not cache it (#6614).
+//
+// The same goes for a run pytest passed in a venv without torch: the tests
+// that need it skipped themselves, so the count is printed and the exit code is
+// SKIP_EXIT_CODE. It is read from pytest's junit report.
 
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +33,22 @@ export const SKIP_EXIT_CODE = 77;
 
 function skipExitCode() {
   return process.env[REPORT_SKIP_ENV] ? SKIP_EXIT_CODE : 0;
+}
+
+// Counts the skips in a junit report whose reason names torch: importorskip("torch"),
+// or of a package that itself imports torch. A module-level skip is one entry
+// however many tests the file holds. Returns null when there is no report.
+function countTorchSkips(reportPath) {
+  let xml;
+  try {
+    xml = readFileSync(reportPath, 'utf8');
+  } catch {
+    return null;
+  }
+  const skips = (xml.match(/<skipped\b[^>]*>[^<]*<\/skipped>/g) ?? []).filter((s) =>
+    /(could not import|No module named) 'torch['.]/.test(s),
+  );
+  return { total: skips.length, files: skips.filter((s) => s.includes('"collection skipped"')).length };
 }
 
 // platform is injected rather than read from process.platform so the layout
@@ -72,7 +93,9 @@ export function main(argv = process.argv.slice(2), sidecarDir = SIDECAR_DIR) {
   const probe = spawnSync(python, ['-m', 'pytest', '--version'], { encoding: 'utf8', windowsHide: true });
   if ((probe.status ?? 1) !== 0) {
     const msg = 'sidecar pytest -- pytest could not run in the venv';
-    const cause = probe.stderr?.trim().split(/\r?\n/)[0];
+    // A traceback ends with the error; anything else leads with it.
+    const lines = probe.stderr?.trim().split(/\r?\n/) ?? [];
+    const cause = probe.error?.message ?? (lines[0]?.startsWith('Traceback') ? lines.at(-1) : lines[0]);
     if (requireVenv) {
       process.stderr.write(`ERROR: ${msg}\n`);
       if (cause) process.stderr.write(`${cause}\n`);
@@ -90,18 +113,44 @@ export function main(argv = process.argv.slice(2), sidecarDir = SIDECAR_DIR) {
   // must never load a model here. `--tb=short -q` and the explicit tests/ path
   // also mirror it, so output is comparable to the PowerShell runner's.
   const passthrough = argv.filter((a) => a !== '--require-venv');
-  const result = spawnSync(
-    python,
-    ['-m', 'pytest', '-m', 'not golden', '--tb=short', '-q', 'tests', ...passthrough],
-    { cwd: sidecarDir, stdio: 'inherit', windowsHide: true },
-  );
-  if (result.error) {
-    process.stderr.write(`run-sidecar-tests: failed to spawn python: ${result.error.message}\n`);
-    return 1;
+  const reportDir = process.env[REPORT_SKIP_ENV] ? mkdtempSync(join(tmpdir(), 'sidecar-junit-')) : null;
+  const reportPath = reportDir && join(reportDir, 'report.xml');
+  try {
+    const result = spawnSync(
+      python,
+      ['-m', 'pytest', '-m', 'not golden', '--tb=short', '-q', 'tests',
+        ...(reportPath ? [`--junitxml=${reportPath}`] : []), ...passthrough],
+      { cwd: sidecarDir, stdio: 'inherit', windowsHide: true },
+    );
+    if (result.error) {
+      process.stderr.write(`run-sidecar-tests: failed to spawn python: ${result.error.message}\n`);
+      return 1;
+    }
+    // A real run must never read as a skip to verify-cache.
+    if (result.status === SKIP_EXIT_CODE && reportPath) return 1;
+    if (result.status === 0 && reportPath) return passExitCode(countTorchSkips(reportPath));
+    return result.status ?? 1;
+  } finally {
+    if (reportDir) rmSync(reportDir, { recursive: true, force: true });
   }
-  // A real run must never read as a skip to verify-cache.
-  if (result.status === SKIP_EXIT_CODE && process.env[REPORT_SKIP_ENV]) return 1;
-  return result.status ?? 1;
+}
+
+// pytest passed. That is only a cacheable pass if no test skipped for want of torch.
+function passExitCode(skips) {
+  if (!skips) {
+    process.stdout.write("\nSKIP: sidecar pytest -- could not read pytest's report, so torch skips are unknown.\n");
+    return SKIP_EXIT_CODE;
+  }
+  if (!skips.total) return 0;
+  process.stdout.write(
+    `\nSKIP: ${skips.total} sidecar tests need torch and did not run (torch is not installed in this venv).\n`,
+  );
+  if (skips.files) {
+    process.stdout.write(
+      `      Whole test files among them: ${skips.files}, so more tests than that did not run.\n`,
+    );
+  }
+  return SKIP_EXIT_CODE;
 }
 
 // Guarded so tests can import resolveVenvPython/main without running pytest.

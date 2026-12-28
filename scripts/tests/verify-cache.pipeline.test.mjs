@@ -879,7 +879,7 @@ test('runPipeline: test:sidecar with no venv prints [skip], passes and is not ca
   for (let i = 0; i < 2; i += 1) {
     const { result, out } = await run();
     assert.equal(result, 0, out);
-    assert.match(out, /^\[skip\] test:sidecar \(tests did NOT run/m);
+    assert.match(out, /^\[skip\] test:sidecar \(some or all tests did NOT run/m);
     assert.doesNotMatch(out, /\[(pass|cached|fail)\] test:sidecar/);
     assert.equal(cached(), undefined, 'a skip must not be cached as green');
   }
