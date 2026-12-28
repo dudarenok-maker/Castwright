@@ -10,6 +10,10 @@
 // fresh clone doesn't fail the gate. CI passes --require-venv to turn that
 // same condition into a hard failure, because on CI a missing venv means the
 // bootstrap broke, not that the developer hasn't run it yet.
+//
+// A SKIP still exits 0 for a direct caller. verify-cache.mjs sets REPORT_SKIP_ENV
+// and gets SKIP_EXIT_CODE instead, so it reports the step as skipped rather
+// than passed, and does not cache it (#6614).
 
 import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -18,6 +22,13 @@ import { fileURLToPath } from 'node:url';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
 
 const SIDECAR_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'server', 'tts-sidecar');
+
+export const REPORT_SKIP_ENV = 'SIDECAR_REPORT_SKIP';
+export const SKIP_EXIT_CODE = 77;
+
+function skipExitCode() {
+  return process.env[REPORT_SKIP_ENV] ? SKIP_EXIT_CODE : 0;
+}
 
 // platform is injected rather than read from process.platform so the layout
 // probe is testable on either OS.
@@ -41,6 +52,7 @@ export function main(argv = process.argv.slice(2), sidecarDir = SIDECAR_DIR) {
       return 1;
     }
     process.stdout.write(`\nSKIP: ${msg}\n`);
+    process.stdout.write('      The sidecar tests did NOT run.\n');
     const win = process.platform === 'win32';
     const py = win ? 'py -3.12' : 'python3.12';
     const venvPy = `server/tts-sidecar/.venv/${win ? 'Scripts/python.exe' : 'bin/python'}`;
@@ -49,7 +61,7 @@ export function main(argv = process.argv.slice(2), sidecarDir = SIDECAR_DIR) {
     process.stdout.write(`        ${venvPy} -m pip install -r server/tts-sidecar/requirements-dev.txt\n`);
     process.stdout.write('      For the CPU only, set ACCELERATOR=cpu for the first command.\n');
     process.stdout.write('      NVIDIA card but no lspci, or WSL: put ACCELERATOR=nvidia in front of it.\n\n');
-    return 0;
+    return skipExitCode();
   }
 
   // run-tests.ps1 also probes for pytest itself and SKIPs when a venv exists
@@ -64,8 +76,9 @@ export function main(argv = process.argv.slice(2), sidecarDir = SIDECAR_DIR) {
       return 1;
     }
     process.stdout.write(`\nSKIP: ${msg}\n`);
+    process.stdout.write('      The sidecar tests did NOT run.\n');
     process.stdout.write('        .venv/bin/python -m pip install -r requirements-dev.txt\n');
-    return 0;
+    return skipExitCode();
   }
 
   // -m "not golden" mirrors the existing runner: the opt-in golden-audio tier

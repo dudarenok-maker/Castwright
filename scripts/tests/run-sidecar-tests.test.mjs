@@ -327,6 +327,32 @@ test('run-sidecar-tests.mjs (real CLI): absent venv, no flag -> exit 0 with the 
   }
 });
 
+// #6614 -- verify-cache.mjs asks for a distinct exit code so it can report a
+// skip as a skip; every other caller keeps exit 0 (the test above).
+test('run-sidecar-tests.mjs (real CLI): absent venv + SIDECAR_REPORT_SKIP -> exit 77 and says the tests did NOT run', () => {
+  const root = makeFixtureRoot();
+  try {
+    const out = runEntryPoint(root, [], { SIDECAR_REPORT_SKIP: '1' });
+    assert.equal(out.status, 77);
+    assert.match(out.stdout, /SKIP: sidecar pytest -- venv not found/);
+    assert.match(out.stdout, /sidecar tests did NOT run/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('run-sidecar-tests.mjs (real CLI): venv without usable pytest + SIDECAR_REPORT_SKIP -> exit 77', { skip: PYTHON_SKIP_REASON ?? false }, () => {
+  const root = makeFixtureRoot();
+  const { pythonPathDir } = makeFakeVenv(root, BROKEN_PYTEST);
+  try {
+    const out = runEntryPoint(root, [], { PYTHONPATH: pythonPathDir, SIDECAR_REPORT_SKIP: '1' });
+    assert.equal(out.status, 77);
+    assert.match(out.stdout, /sidecar tests did NOT run/);
+  } finally {
+    cleanup(root, pythonPathDir);
+  }
+});
+
 test('run-sidecar-tests.mjs (real CLI): venv present, pytest not usable, no flag -> exit 0 with the SKIP banner', { skip: PYTHON_SKIP_REASON ?? false }, () => {
   const root = makeFixtureRoot();
   const { pythonPathDir } = makeFakeVenv(root, BROKEN_PYTEST);
