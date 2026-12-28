@@ -4246,8 +4246,8 @@ export async function attributeChapterStage2(opts: {
   /* srv-59 — deterministic dialogue-structure engine: replays the model's
      per-sentence attribution against the chapter's structural evidence (dash/
      quote dialogue tags, conversation-window alternation, pronoun resolution)
-     and derives an honest confidence for every sentence, auto-correcting
-     tag-proven misattributions. The engine itself is gated by the
+     and derives an honest confidence for every sentence, filling in speakers
+     the model left to the narrator and flagging the rest. The engine is gated by the
      `analyzer.structure.enabled` knob AND language support; #2245 split
      conventions resolution off the knob (it was `knob ? conventionsFor(lang)
      : null`, so turning the engine off also threw the language away) so the
