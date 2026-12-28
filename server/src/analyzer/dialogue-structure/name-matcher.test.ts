@@ -217,6 +217,40 @@ describe('buildNameIndex — a name that names someone by their owner (#6680)', 
   });
 });
 
+describe('findSubjectName — a name that owns the subject (#6680)', () => {
+  const idx = buildNameIndex(
+    [
+      { id: 'alice', name: 'Alice' },
+      { id: 'sister', name: "Alice's Sister" },
+      { id: 'tom', name: 'Tom' },
+    ],
+    en,
+  );
+  const who = (t: string) => findSubjectName(t, idx)?.id ?? null;
+
+  it.each([
+    "said Alice's sister",
+    'said Alice’s sister',
+    "asked Alice'S Sister",
+    'Alice’s sister said',
+  ])('goes to the sister, not to Alice: %s', (tag) => {
+    expect(who(tag)).toBe('sister');
+  });
+  it("does not take the owner of somebody outside the cast", () => {
+    expect(who("said Alice's mother")).toBeNull();
+  });
+  it('takes the subject behind the verb where the earlier name carries a contraction', () => {
+    expect(who("Alice's gone, said Tom")).toBe('tom');
+  });
+  it('keeps a name whose possessive is followed by no other word', () => {
+    expect(who("said that friend of Alice's, Tom")).toBe('alice');
+  });
+  it('is not put off by an apostrophe inside a name', () => {
+    const own = buildNameIndex([{ id: 'tom', name: "Tom O'Shea" }], en);
+    expect(findSubjectName("said Tom O'Shea quietly", own)?.id).toBe('tom');
+  });
+});
+
 describe('findSubjectName — other languages', () => {
   const ruIdx = buildNameIndex(
     [{ id: 'anton', name: 'Антон' }, { id: 'valeri', name: 'Валери' }, { id: 'olga', name: 'Ольга' }],

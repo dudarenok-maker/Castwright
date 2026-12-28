@@ -154,16 +154,31 @@ function isPronounToken(tok: string, index: NameIndex): boolean {
   return [p.firstPerson, p.male, p.female].some((re) => re != null && re.test(w));
 }
 
+/* The owner in `said Alice's sister`: `'s` and another word behind a name. Sticky,
+   for `lastIndex` at the end of the name. */
+const OWNS_NEXT_WORD_RE = /['’]s\s+\p{L}/iuy;
+
+function ownsNextWord(lower: string, end: number): boolean {
+  OWNS_NEXT_WORD_RE.lastIndex = end;
+  return OWNS_NEXT_WORD_RE.test(lower);
+}
+
+/** A subject name, or the subject pronoun that stands where a name would be taken. */
+export type SubjectHit = { id: string; tokenStart: number } | { id: null; pronoun: string };
+
 /** The subject-positioned roster name of a tag clause, or null when the only
     roster match is an addressee (after an addressee preposition or the subject
     pronoun), a bystander (after a clause conjunction), or, with
     `pronounBeforeVerbIsSubject` (English only), a name before the verb with a
-    subject pronoun between the two (the pronoun is the subject).
+    subject pronoun between the two (the pronoun is the subject, and it is what
+    comes back). A name that owns the next word (`Alice's sister`) is passed over.
     Language-general: keyed on per-language markers + the shared pronouns.
     Non-CJK opt-in path. */
-export function findSubjectName(text: string, index: NameIndex): { id: string; tokenStart: number } | null {
+export function findSubjectName(text: string, index: NameIndex): SubjectHit | null {
   const toks = tokenizeWithOffsets(text);
+  const lower = text.toLowerCase();
   const nameHits = toks
+    .filter((t) => !ownsNextWord(lower, t.start + t.tok.length))
     .map((t) => ({ start: t.start, id: rosterIdOf(t.tok, index) }))
     .filter((t): t is { start: number; id: string } => t.id !== null);
   if (nameHits.length === 0) return null;
@@ -176,11 +191,11 @@ export function findSubjectName(text: string, index: NameIndex): { id: string; t
   if (before.length) {
     const nearest = before[before.length - 1]; // token order → last before the verb
     // #6679 — a subject pronoun between that name and the verb is the subject.
-    if (
-      index.conventions.pronounBeforeVerbIsSubject &&
-      toks.some((t) => t.start > nearest.start && t.start < verbStart && isPronounToken(t.tok, index))
-    ) {
-      return null;
+    if (index.conventions.pronounBeforeVerbIsSubject) {
+      const pronoun = toks.findLast(
+        (t) => t.start > nearest.start && t.start < verbStart && isPronounToken(t.tok, index),
+      );
+      if (pronoun) return { id: null, pronoun: pronoun.tok };
     }
     return { id: nearest.id, tokenStart: nearest.start };
   }
