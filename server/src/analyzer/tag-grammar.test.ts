@@ -19,10 +19,10 @@ describe('grammarFor', () => {
   });
 });
 
-describe('tagRegexesFor — English is byte-identical to the historical regex', () => {
+describe('tagRegexesFor — English is the historical regex, bar a typed `--` (#6493)', () => {
   it('reproduces makeTagRegex source with no u/g flag', () => {
     const re = tagRegexesFor(grammarFor('en')!)[0];
-    expect(re.source).toBe(`\\b([A-Z][A-Za-z’'-]+)\\s+(?:${DIALOGUE_VERBS.join('|')})\\b`);
+    expect(re.source).toBe(`\\b([A-Z](?:[A-Za-z’']|-(?!-))+)\\s+(?:${DIALOGUE_VERBS.join('|')})\\b`);
     expect(re.flags).toBe('');
   });
   it('captures the name before the verb', () => {
@@ -166,5 +166,25 @@ describe('tagScanRegexesFor — body-scan flags (R-4)', () => {
     }
     const m = res[0].exec('Wren said hello.');
     expect(m?.[1]).toBe('Wren');
+  });
+});
+
+describe('a name never runs over a typed dash (#6493)', () => {
+  const names = (lang: string, text: string): string[] =>
+    tagScanRegexesFor(grammarFor(lang)!).flatMap((re) => [...text.matchAll(re)].map((m) => m[1]));
+
+  it.each([
+    ['es', '--Bien, Fernando--se dijo.--dijo Ojeda--a la puerta.', ['Ojeda']],
+    ['es', '—Sí —dijo Ana-María—.', ['Ana-María']],
+    ['fr', '— Non, dit Rosa--de loin. — Oui, dit Jean-Luc.', ['Rosa', 'Jean-Luc']],
+  ])('%s: %s', (lang, text, expected) => {
+    const found = names(lang, text);
+    for (const name of expected) expect(found).toContain(name);
+    expect(found.filter((n) => n.includes('--') || n.endsWith('-'))).toEqual([]);
+  });
+
+  it('en: a typed dash ends the name; a single hyphen reads as before', () => {
+    expect(names('en', 'Go--Wren said.')).toEqual(['Wren']);
+    expect(names('en', 'Anne-Marie said. Jean-- said. Wren- said.')).toEqual(['Anne-Marie', 'Wren-']);
   });
 });
