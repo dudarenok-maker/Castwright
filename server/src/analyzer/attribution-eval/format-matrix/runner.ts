@@ -26,12 +26,19 @@ import type { TransportUsage } from '../../runner/transport-usage.js';
 import type { Analyzer, StageCall } from '../../types.js';
 import { rosterToStage1 } from '../run-eval.js';
 import { parseRosterSnapshot } from '../roster-schema.js';
-import { callShape, type CallSession, type MissingCall, type RequestStat, type SavedCall } from './reuse.js';
+import {
+  callShape,
+  sha256,
+  type Arm,
+  type CallSession,
+  type Engine,
+  type MissingCall,
+  type RequestStat,
+  type SavedCall,
+} from './reuse.js';
 
-export type Engine = 'local' | 'gemini';
 export type Group = 'pilot' | 'en' | 'other' | 'all';
 export const GROUPS: readonly Group[] = ['pilot', 'en', 'other', 'all'];
-export type Arm = 'full' | 'units';
 
 /* How many English passages the local model runs a second time in both formats. */
 const REPEATED_PASSAGES = 10;
@@ -284,9 +291,8 @@ export interface ResultLine {
   coverageIssues?: string[];
 }
 
-export function sha256(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
-}
+export { sha256 };
+export type { Arm, Engine };
 
 const BUILD_PATHS = [
   'analyzer',

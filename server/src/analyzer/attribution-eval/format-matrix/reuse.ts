@@ -7,11 +7,18 @@
    nothing in the app. */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TransportAnalyzer } from '../../runner/transport-analyzer.js';
 import type { ChatTransport, TransportRequest, TransportResult } from '../../runner/transport.js';
-import { sha256, type Arm, type Engine } from './runner.js';
+
+/* Here rather than in the runner, which imports this module. */
+export type Engine = 'local' | 'gemini';
+export type Arm = 'full' | 'units';
+export function sha256(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
 
 export interface RequestContext {
   engine: Engine;
