@@ -120,7 +120,8 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
       designedResolverDepsOverride: {
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
         writeSidecarManifest,
         evictSidecarVoice,
         readEntry: readEntry as unknown as ResolveDesignedVoiceDeps['readEntry'],
@@ -227,7 +228,8 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
       designedResolverDepsOverride: {
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -238,7 +240,7 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
     expect(result.segments.length).toBeGreaterThan(0);
   });
 
-  it('.pt missing + NO retained clip -> no crash, no re-derive, chapter still renders (today\'s behaviour unchanged)', async () => {
+  it(".pt missing + NO retained clip -> no crash, no re-derive, chapter still renders (today's behaviour unchanged)", async () => {
     const provider = makeProvider();
     const ptExists = vi.fn(async () => false);
     const readDesignedMasterPcm = vi.fn(async () => null); // no retained clip at all
@@ -253,7 +255,8 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
       designedResolverDepsOverride: {
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -279,7 +282,8 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
       engine: 'qwen',
       designedResolverDepsOverride: {
         ptExists,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -291,7 +295,10 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
     const ptExists = vi.fn(async () => {
       throw new Error('resolver must not run for a designed voice absent from this chapter');
     });
-    const cast: CastCharacter[] = [...designedCast, { id: 'other', name: 'Other', gender: 'female' }];
+    const cast: CastCharacter[] = [
+      ...designedCast,
+      { id: 'other', name: 'Other', gender: 'female' },
+    ];
 
     const result = await synthesiseChapter({
       sentences: [sentence(1, 'other')],
@@ -299,7 +306,9 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
       provider,
       modelKey: 'qwen3-tts-0.6b',
       engine: 'qwen',
-      designedResolverDepsOverride: { ptExists: ptExists as unknown as ResolveDesignedVoiceDeps['ptExists'] },
+      designedResolverDepsOverride: {
+        ptExists: ptExists as unknown as ResolveDesignedVoiceDeps['ptExists'],
+      },
     });
 
     expect(ptExists).not.toHaveBeenCalled();
@@ -325,7 +334,8 @@ describe('synthesiseChapter — designed-voice orphan self-heal pre-pass (fs-38 
       designedResolverDepsOverride: {
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -408,7 +418,8 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
         readEntry: readEntry as unknown as ResolveDesignedVoiceDeps['readEntry'],
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
         writeEntry,
       },
     });
@@ -519,7 +530,8 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
         readEntry: readEntry as unknown as ResolveDesignedVoiceDeps['readEntry'],
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -551,7 +563,8 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
         readEntry: readEntry as unknown as ResolveDesignedVoiceDeps['readEntry'],
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -586,9 +599,11 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
       designedResolverDepsOverride: {
         readEntry: readEntry as unknown as ResolveDesignedVoiceDeps['readEntry'],
         ptExists,
-        currentArtifactVersion: currentArtifactVersion as unknown as ResolveDesignedVoiceDeps['currentArtifactVersion'],
+        currentArtifactVersion:
+          currentArtifactVersion as unknown as ResolveDesignedVoiceDeps['currentArtifactVersion'],
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -628,7 +643,8 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
         readEntry: readEntry as unknown as ResolveDesignedVoiceDeps['readEntry'],
         ptExists,
         readDesignedMasterPcm,
-        deriveEngineArtifact: deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+        deriveEngineArtifact:
+          deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
       },
     });
 
@@ -673,7 +689,13 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
     const entry = {
       ...designedEntry(),
       provenance: 'cloned' as const,
-      consent: { personName: 'Ada', relationship: 'self' as const, permittedUse: 'personal' as const, attestedAt: 'x', attestedBy: 'Ada' },
+      consent: {
+        personName: 'Ada',
+        relationship: 'self' as const,
+        permittedUse: 'personal' as const,
+        attestedAt: 'x',
+        attestedBy: 'Ada',
+      },
     };
     const readEntry = vi.fn(async () => entry);
     const ptExists = vi.fn(async () => false);
@@ -920,8 +942,13 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
       bookLanguage: 'ru',
       designedResolverDepsOverride: {
         readEntry: ((uuid: string) =>
-          uuid === 'lib-designed' ? Promise.resolve(entry) : Promise.resolve(null)) as unknown as ResolveDesignedVoiceDeps['readEntry'],
-        ptExists: (async (key: string) => (key === 'xtts-lib-designed' ? ptExists(key) : qwenPtExists(key))) as unknown as ResolveDesignedVoiceDeps['ptExists'],
+          uuid === 'lib-designed'
+            ? Promise.resolve(entry)
+            : Promise.resolve(null)) as unknown as ResolveDesignedVoiceDeps['readEntry'],
+        ptExists: (async (key: string) =>
+          key === 'xtts-lib-designed'
+            ? ptExists(key)
+            : qwenPtExists(key)) as unknown as ResolveDesignedVoiceDeps['ptExists'],
       },
     });
 
@@ -968,7 +995,7 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
      REVOKED cloned voice aborts a chapter before the designed pre-pass
      ever runs) must still fail loud, unaffected by this task's fail-soft
      additions to the sibling function. */
-  it('placebo-proof — a cloned voice still fails loud (UnresolvableClonedVoiceError), unaffected by the designed resolver\'s new fail-soft coqui arm', async () => {
+  it("placebo-proof — a cloned voice still fails loud (UnresolvableClonedVoiceError), unaffected by the designed resolver's new fail-soft coqui arm", async () => {
     const provider = makeProvider();
     const revokedEntry = {
       voiceUuid: 'lib-clone',
