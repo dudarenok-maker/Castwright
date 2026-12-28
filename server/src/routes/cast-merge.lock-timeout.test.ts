@@ -31,7 +31,6 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } 
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
@@ -269,8 +268,7 @@ beforeAll(async () => {
   mergeApp.use('/api/books', castMerge.castMergeRouter);
 
   /* Same fixed-relative cache path cast-merge.test.ts computes. */
-  const testFileDir = dirname(fileURLToPath(import.meta.url));
-  cachePath = resolve(testFileDir, '..', '..', 'handoff', 'cache', `${MANUSCRIPT_ID}.json`);
+  cachePath = resolve((await import('../workspace/paths.js')).analysisCacheDir(), `${MANUSCRIPT_ID}.json`);
   mkdirSync(dirname(cachePath), { recursive: true });
 });
 

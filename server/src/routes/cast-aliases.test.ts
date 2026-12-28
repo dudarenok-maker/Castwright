@@ -23,7 +23,6 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vites
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
@@ -224,8 +223,7 @@ beforeAll(async () => {
      their roster; chapter 2 did not (so the chapter-2 sentence currently
      attributed to Saltgrave should NOT surface as a candidate). Chapter
      3 only had Wren. */
-  const testFileDir = dirname(fileURLToPath(import.meta.url));
-  cachePath = resolve(testFileDir, '..', '..', 'handoff', 'cache', `${MANUSCRIPT_ID}.json`);
+  cachePath = resolve((await import('../workspace/paths.js')).analysisCacheDir(), `${MANUSCRIPT_ID}.json`);
   mkdirSync(dirname(cachePath), { recursive: true });
   writeFileSync(
     cachePath,

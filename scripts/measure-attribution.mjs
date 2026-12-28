@@ -25,8 +25,8 @@
  * Three properties are requirements, not style (spec §The measurement
  * script):
  *   - It walks the LIBRARY (`<workspace>/books/<author>/<series>/<title>`),
- *     never the cache directory. On the reference box 54 of 76 caches have
- *     no book at all.
+ *     never the cache directory (`<workspace>/.analysis-cache`, #6599). On the
+ *     reference box 54 of 76 caches have no book at all.
  *   - It skips `.upgrade-backups/` — automatically, by construction: that
  *     directory is a SIBLING of `books/` under the workspace root
  *     (server/src/workspace/upgrade-coordinator.ts), never nested inside
@@ -43,11 +43,9 @@
  *   resolves like the server: the folder saved in Settings, then WORKSPACE_DIR in server/.env, then
  *   ../castwright-workspace. A WORKSPACE_DIR that only comes from server/.env is not explicit.
  *   REPORT_PATH   where the JSON report is written; default
- *                 server/handoff/cache/attribution-measurement-report.json
- *                 (git-ignored scratch space — server/handoff/cache/* per
- *                 .gitignore, and the location the owner's own #1984
- *                 comments already call "scratch" for this strand's
- *                 harnesses).
+ *                 server/handoff/outbox/attribution-measurement-report.json
+ *                 (git-ignored scratch space; not handoff/cache, whose .json
+ *                 files the server takes for analysis caches, #6599).
  *   LIST_NARRATOR_SPOKEN=1  also list every narrator-read dialogue line, as `narratorSpoken` on
  *                 each book row of the JSON report (not printed in the table).
  *
@@ -61,7 +59,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
-import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
+import { analysisCacheDirIn, resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -220,10 +218,10 @@ function resolveWorkspaceDir() {
   return resolveWorkspaceRoot({ explicitEnvKeys: ['BASE', 'AUDIOBOOK_WORKSPACE'] });
 }
 
-function resolveReportPath() {
+export function resolveReportPath() {
   return process.env.REPORT_PATH
     ? path.resolve(process.env.REPORT_PATH)
-    : path.join(REPO_ROOT, 'server', 'handoff', 'cache', 'attribution-measurement-report.json');
+    : path.join(REPO_ROOT, 'server', 'handoff', 'outbox', 'attribution-measurement-report.json');
 }
 
 /** Walk `<workspaceDir>/books/<author>/<series>/<title>` — the library, not
@@ -290,16 +288,27 @@ export function wantsNarratorSpoken(env) {
     injected so the `LIST_NARRATOR_SPOKEN` hand-off is unit testable without a
     build. Throws the stale-`server/dist` error when the flag is set and a
     measured row comes back without `narratorSpoken`. */
-export async function measureBooks(bookDirs, { resolveAttributionState, attributionShare }, env) {
+export async function measureBooks(
+  bookDirs,
+  { resolveAttributionState, attributionShare },
+  env,
+  cacheDir,
+) {
   const collectNarratorSpoken = wantsNarratorSpoken(env);
 
   const rows = [];
   for (const { bookDir, label } of bookDirs) {
     let stateResult;
     try {
+      /* The server build resolves its library on its own, so it is told which
+         cache belongs to the books walked here. */
+      const options = {
+        ...(collectNarratorSpoken ? { collectNarratorSpoken: true } : {}),
+        ...(cacheDir ? { cacheDir } : {}),
+      };
       stateResult = await resolveAttributionState(
         bookDir,
-        collectNarratorSpoken ? { collectNarratorSpoken: true } : undefined,
+        Object.keys(options).length ? options : undefined,
       );
     } catch (err) {
       // A single book's I/O failure must not abort the whole run.
@@ -319,10 +328,16 @@ export async function measureBooks(bookDirs, { resolveAttributionState, attribut
   return rows;
 }
 
-async function main() {
+/* `loadModules` is injectable so the test needs no `server/dist` build. */
+export async function main({ loadModules = loadServerModules } = {}) {
   const workspaceDir = resolveWorkspaceDir();
-  const serverModules = await loadServerModules();
-  const rows = await measureBooks(collectBookDirs(workspaceDir), serverModules, process.env);
+  const serverModules = await loadModules();
+  const rows = await measureBooks(
+    collectBookDirs(workspaceDir),
+    serverModules,
+    process.env,
+    analysisCacheDirIn(workspaceDir),
+  );
 
   printReport(rows);
 

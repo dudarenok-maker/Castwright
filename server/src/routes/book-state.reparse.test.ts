@@ -21,15 +21,14 @@
         erased.
 
    Mirrors the tempdir + supertest pattern from book-state.test.ts. The
-   analysis cache (server/handoff/cache/<manuscriptId>.json) is a server-
+   analysis cache (<library>/.analysis-cache/<manuscriptId>.json) is a server-
    relative module constant — we write directly to it for cases that need
    a populated cache and clean up in afterAll. */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
@@ -64,9 +63,7 @@ vi.mock('../workspace/cast-lock.js', async (importOriginal) => {
   return { ...actual, withCastLock: vi.fn(actual.withCastLock) };
 });
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const SERVER_ROOT = resolve(__dirname, '..', '..');
-const CACHE_DIR = join(SERVER_ROOT, 'handoff', 'cache');
+let CACHE_DIR: string;
 
 const AUTHOR = 'Reparse Test';
 const SERIES = 'Standalones';
@@ -91,6 +88,8 @@ beforeAll(async () => {
      real, unmocked export. */
   const { bookStateRouter } = await import('./book-state.js');
   const { makeBookId } = await import('../workspace/paths.js');
+  CACHE_DIR = (await import('../workspace/paths.js')).analysisCacheDir();
+  mkdirSync(CACHE_DIR, { recursive: true });
   const { castAliasesRouter } = await import('./cast-aliases.js');
   bookId = makeBookId(AUTHOR, SERIES, TITLE);
   cachePath = join(CACHE_DIR, `${MANUSCRIPT_ID}.json`);
