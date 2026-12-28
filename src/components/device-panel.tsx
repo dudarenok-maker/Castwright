@@ -103,7 +103,8 @@ export function DevicePanel() {
       )}
       {!devices && hw && !hw.appleSilicon && hw.platform === 'darwin' && (
         <p className="mt-2 text-xs text-ink/60">
-          Intel Macs run on the CPU — slower than an 8&nbsp;GB GPU or Apple Silicon, but it works.
+          On a Mac, the voice engine needs Apple Silicon (M1 or newer). It can&apos;t be installed on
+          an Intel Mac.
         </p>
       )}
       {!devices && hw && (hw.platform === 'win32' || hw.platform === 'linux') && (
