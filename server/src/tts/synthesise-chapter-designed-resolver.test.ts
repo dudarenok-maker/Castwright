@@ -28,6 +28,7 @@ import {
   type ResolveDesignedVoiceDeps,
 } from './clone-voice-resolver.js';
 import { COQUI_PROFILE_VOICES } from './voice-mapping.js';
+import { VoiceLoadFailedError } from './tts-errors.js';
 import type { SentenceOutput } from '../handoff/schemas.js';
 import type { SynthesizeInput, SynthesizeOutput, TtsProvider } from './index.js';
 import {
@@ -417,6 +418,79 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
     expect(provider.calls.length).toBeGreaterThan(0);
     expect(provider.calls[0].voiceName).toBe('xtts-lib-designed');
     expect(result.segments.length).toBeGreaterThan(0);
+  });
+
+  /* #6423 — a present, current `.pt` the sidecar cannot load is skipped by the
+     pre-pass, so the repair has to come from the load failure itself. */
+  describe('a corrupt derived xtts file', () => {
+    const run = async (opts: { badLoads: number; clip?: boolean }) => {
+      const provider = makeProvider();
+      const synth = provider.synthesize.bind(provider);
+      let bad = opts.badLoads;
+      provider.synthesize = async (input) => {
+        const out = await synth(input);
+        if (bad-- > 0) throw new VoiceLoadFailedError(input.voiceName);
+        return out;
+      };
+      const entry = designedEntry();
+      const deriveEngineArtifact = vi.fn(async (..._args: unknown[]) => ({
+        previewPcm: Buffer.alloc(10),
+        sampleRate: 24000,
+        coquiVersion: 'v2.0.5',
+      }));
+      const outcome = await synthesiseChapter({
+        sentences: [sentence(1, 'orin')],
+        cast: coquiDesignedCast,
+        provider,
+        modelKey: 'coqui-xtts-v2',
+        engine: 'coqui',
+        designedResolverDepsOverride: {
+          readEntry: vi.fn(async () => entry) as unknown as ResolveDesignedVoiceDeps['readEntry'],
+          ptExists: vi.fn(async () => true),
+          readDesignedMasterPcm: vi.fn(async () =>
+            opts.clip === false
+              ? null
+              : { pcm: Buffer.alloc(1000), sampleRate: 24000, refText: '', manifest: {} },
+          ),
+          deriveEngineArtifact:
+            deriveEngineArtifact as unknown as ResolveDesignedVoiceDeps['deriveEngineArtifact'],
+          updateEntry: vi.fn(async () => null),
+        },
+      }).then(
+        (result) => ({ result, error: undefined }),
+        (error: Error) => ({ result: undefined, error }),
+      );
+      return { ...outcome, provider, deriveEngineArtifact };
+    };
+
+    it('is re-derived from the retained clip and the load retried', async () => {
+      const { error, result, provider, deriveEngineArtifact } = await run({ badLoads: 1 });
+
+      expect(error).toBeUndefined();
+      expect(deriveEngineArtifact).toHaveBeenCalledTimes(1);
+      expect(deriveEngineArtifact.mock.calls[0].slice(0, 2)).toEqual(['lib-designed', 'coqui']);
+      expect(provider.calls.map((c) => c.voiceName)).toEqual([
+        'xtts-lib-designed',
+        'xtts-lib-designed',
+      ]);
+      expect(result!.segments.length).toBeGreaterThan(0);
+    });
+
+    it('surfaces voice_load_failed when the re-derived file fails too, after one retry', async () => {
+      const { error, provider, deriveEngineArtifact } = await run({ badLoads: Infinity });
+
+      expect(error).toBeInstanceOf(VoiceLoadFailedError);
+      expect((error as VoiceLoadFailedError).characterNames).toEqual(['Orin']);
+      expect(deriveEngineArtifact).toHaveBeenCalledTimes(1);
+      expect(provider.calls).toHaveLength(2);
+    });
+
+    it('surfaces voice_load_failed when there is no retained clip', async () => {
+      const { error, deriveEngineArtifact } = await run({ badLoads: Infinity, clip: false });
+
+      expect(error).toBeInstanceOf(VoiceLoadFailedError);
+      expect(deriveEngineArtifact).not.toHaveBeenCalled();
+    });
   });
 
   /* The load-bearing case (brief's own words). */

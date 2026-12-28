@@ -8,7 +8,7 @@
 - **More spoken lines get the right speaker.** A line such as “said Tom's sister Mara” could move Mara's words to Tom. Castwright now keeps the speaker the model picked and marks the line for you to check. Analyse a book again to get this. (#6492)
 - **In Chinese books, spoken lines now stay with the person who says them.** A line could go to whoever spoke next. Analyse a book again to get this. (#6491)
 - **Kokoro no longer stops the voice engine when Castwright is in a folder with a long path, and it now works when your Windows user name or folder has accents or other special letters.** (#6394)
-- **A damaged voice file now fails its chapter straight away.** If one character's voice file can't be loaded, Castwright tells you whose voice to design or clone again, instead of restarting the voice engine for minutes and pausing the queue. (#6423)
+- **A damaged voice file now fails its chapter straight away.** If one character's voice file can't be loaded, Castwright tells you whose voice to design or clone again, instead of restarting the voice engine for minutes and pausing the queue. A designed voice's damaged Coqui copy is rebuilt from its saved clip first. (#6423)
 - **A stopped voice engine is reported straight away.** When the voice engine has stopped trying to restart, the chapter being generated now fails at once and says the engine is not running, and queued chapters wait, instead of waiting about 11 minutes and blaming a restart loop. (#6426)
 - **If the voice engine has stopped for good, Castwright now says so at the top of the screen, with a button to restart it when a restart can help.** (#6426)
 - **A short book's Manuscript page no longer opens empty.** (#6398)

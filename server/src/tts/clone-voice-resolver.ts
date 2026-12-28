@@ -713,6 +713,9 @@ export interface DesignedVoiceRequest {
       code path; that boundary holds INSIDE this function too, between the
       two engine arms. */
   engine: CloneEngine;
+  /** #6423 — COQUI ARM ONLY: the sidecar could not load the `.pt` that is on
+      disk, so re-derive it as if it were stale. */
+  unloadable?: boolean;
 }
 
 /** fs-38 Wave 3c, Task 20a — the designed-voice pre-pass's result. This
@@ -962,7 +965,7 @@ export async function resolveDesignedVoicesForChapter(
   }
   if (revokedClones.length > 0) throw UnresolvableClonedVoiceError.fromList(revokedClones);
 
-  for (const { characterName, characterId, libraryUuid, engine } of requests) {
+  for (const { characterName, characterId, libraryUuid, engine, unloadable } of requests) {
     if (!libraryUuid) continue;
 
     /* Task 20a fix round 1 (F1) — set from inside the coqui branch below the
@@ -1044,7 +1047,7 @@ export async function resolveDesignedVoicesForChapter(
            locally re-derived one. */
         const currentCoquiVersion = deps.currentArtifactVersion('coqui');
         const stale = isArtifactVersionStale(entry.engines.xtts?.coquiVersion, currentCoquiVersion);
-        if (ptExists && !stale) continue; // present and current — leave alone.
+        if (ptExists && !stale && !unloadable) continue; // present and current — leave alone.
 
         const master = await deps.readDesignedMasterPcm(libraryUuid, 'coqui');
         if (!master) {
@@ -1063,7 +1066,7 @@ export async function resolveDesignedVoicesForChapter(
           } else {
             console.warn(
               `[clone-voice-resolver] designed coqui voice for "${characterName}" (${libraryUuid}) is ` +
-                `stale but has no retained clip to refresh from — keeping the existing artifact rather ` +
+                `${unloadable ? 'unloadable' : 'stale'} but has no retained clip to refresh from — keeping the existing artifact rather ` +
                 `than downgrading to a catalogue voice.`,
             );
           }

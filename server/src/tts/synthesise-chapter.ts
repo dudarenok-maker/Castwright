@@ -2411,6 +2411,33 @@ export async function synthesiseChapter(
     err.characterNames.splice(0, err.characterNames.length, ...names);
   }
 
+  /* #6423 — a designed voice's derived XTTS file that is current but corrupt
+     passes the pre-pass, so it is re-derived when the load fails. Memoised: the
+     chapter's concurrent calls share one derive per voice. Resolves false when
+     `voiceName` is not such a slot. */
+  const xttsRepairs = new Map<string, Promise<boolean>>();
+  function repairDerivedXtts(voiceName: string): Promise<boolean> {
+    let repair = xttsRepairs.get(voiceName);
+    if (!repair) {
+      const request = designedVoiceRequests.find(
+        (r) =>
+          r.engine === 'coqui' &&
+          r.libraryUuid !== undefined &&
+          cloneStorageKey('coqui', r.libraryUuid) === voiceName,
+      );
+      repair = request
+        ? withVoicePrepareHeartbeat(() =>
+            resolveDesignedVoicesForChapter(
+              [{ ...request, unloadable: true }],
+              designedResolverDeps!,
+            ),
+          ).then(() => true)
+        : Promise.resolve(false);
+      xttsRepairs.set(voiceName, repair);
+    }
+    return repair;
+  }
+
   /* C1 in-loop recovery. Re-attempt `fn` after waiting out a sidecar respawn,
      WITHOUT discarding completed groups (the function never restarts, so every
      filled `results[]` slot survives). The shared `recycleRecoveries` counter
@@ -2423,12 +2450,18 @@ export async function synthesiseChapter(
     engineForItem: TtsEngine,
     fn: () => Promise<T>,
   ): Promise<T> {
+    let reloaded = false;
     for (;;) {
       try {
         return await fn();
       } catch (err) {
-        /* #6423 — the same file fails the same way again: never recovered. */
+        /* #6423 — the same file fails the same way again: never recovered,
+           unless it can be re-derived, and then retried once. */
         if ((err as { name?: string })?.name === 'VoiceLoadFailedError') {
+          if (!reloaded && (await repairDerivedXtts((err as VoiceLoadFailedError).voiceName))) {
+            reloaded = true;
+            continue;
+          }
           nameVoiceUsers(err as VoiceLoadFailedError);
           throw err;
         }
