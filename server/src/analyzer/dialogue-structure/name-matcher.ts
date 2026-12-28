@@ -11,9 +11,10 @@ function tokensOf(s: string): string[] {
 }
 
 /** #6680 — `Alice's` in `Alice's Sister` names the owner, not this character, and indexing
-    it made `alice` ambiguous. The last word always stays (`Fagin's`). */
+    it made `alice` ambiguous. So does `James'` in `James' Wife`. The last word always
+    stays (`Fagin's`). */
 function withoutOwnerWords(toks: string[]): string[] {
-  return toks.filter((tok, i) => i === toks.length - 1 || !/['’]s$/iu.test(tok));
+  return toks.filter((tok, i) => i === toks.length - 1 || !/(?:['’]s|s['’])$/iu.test(tok));
 }
 
 /** A cased-lowercase leading char marks a determiner/common word, not a
@@ -154,13 +155,16 @@ function isPronounToken(tok: string, index: NameIndex): boolean {
   return [p.firstPerson, p.male, p.female].some((re) => re != null && re.test(w));
 }
 
-/* The owner in `said Alice's sister`: `'s` and another word behind a name. Sticky,
-   for `lastIndex` at the end of the name. */
-const OWNS_NEXT_WORD_RE = /['’]s\s+\p{L}/iuy;
+/* The owner in `said Alice's sister` or `said James' wife`: a possessive mark and
+   another word behind a name, a bare apostrophe after a final s only. Sticky, for
+   `lastIndex` at the end of the name. */
+const OWNS_NEXT_WORD_RE = /(?:['’]s|(?<=s)['’])\s+\p{L}/iuy;
 
-function ownsNextWord(lower: string, end: number): boolean {
+function ownsNextWord(lower: string, start: number, end: number): boolean {
   OWNS_NEXT_WORD_RE.lastIndex = end;
-  return OWNS_NEXT_WORD_RE.test(lower);
+  if (!OWNS_NEXT_WORD_RE.test(lower)) return false;
+  /* The mark behind `‘James’` closes the quotation of a name. */
+  return lower[end + 1] === 's' || !/[‘'’]/u.test(lower[start - 1] ?? '');
 }
 
 /** A subject name, or the subject pronoun that stands where a name would be taken. */
@@ -178,7 +182,7 @@ export function findSubjectName(text: string, index: NameIndex): SubjectHit | nu
   const toks = tokenizeWithOffsets(text);
   const lower = text.toLowerCase();
   const nameHits = toks
-    .filter((t) => !ownsNextWord(lower, t.start + t.tok.length))
+    .filter((t) => !ownsNextWord(lower, t.start, t.start + t.tok.length))
     .map((t) => ({ start: t.start, id: rosterIdOf(t.tok, index) }))
     .filter((t): t is { start: number; id: string } => t.id !== null);
   if (nameHits.length === 0) return null;
@@ -192,9 +196,9 @@ export function findSubjectName(text: string, index: NameIndex): SubjectHit | nu
     const nearest = before[before.length - 1]; // token order → last before the verb
     // #6679 — a subject pronoun between that name and the verb is the subject.
     if (index.conventions.pronounBeforeVerbIsSubject) {
-      const pronoun = toks.findLast(
-        (t) => t.start > nearest.start && t.start < verbStart && isPronounToken(t.tok, index),
-      );
+      const pronoun = toks
+        .filter((t) => t.start > nearest.start && t.start < verbStart && isPronounToken(t.tok, index))
+        .at(-1);
       if (pronoun) return { id: null, pronoun: pronoun.tok };
     }
     return { id: nearest.id, tokenStart: nearest.start };

@@ -205,6 +205,35 @@ describe('buildNameIndex — a name that names someone by their owner (#6680)', 
     const idx = buildNameIndex([{ id: 'fagin', name: "Fagin's" }], en);
     expect(findSubjectName('said Fagin', idx)?.id).toBe('fagin');
   });
+  it.each([
+    ['James', "James' Wife", 'said James'],
+    ['James', 'James’ Wife', 'said James'],
+    ['Jenkins', "Jenkins' Daughter", 'said Jenkins'],
+  ])('keeps %s when the other name is %s', (name, other, tag) => {
+    const idx = buildNameIndex(
+      [
+        { id: 'owner', name },
+        { id: 'other', name: other },
+      ],
+      en,
+    );
+    expect(findSubjectName(tag, idx)?.id).toBe('owner');
+  });
+  it.each(["said James' wife", 'said James’ Wife'])('goes to the wife: %s', (tag) => {
+    const idx = buildNameIndex(
+      [
+        { id: 'james', name: 'James' },
+        { id: 'wife', name: "James' Wife" },
+      ],
+      en,
+    );
+    expect(findSubjectName(tag, idx)?.id).toBe('wife');
+  });
+  it('does not read the closing mark of a quoted name as a possessive', () => {
+    const idx = buildNameIndex([{ id: 'james', name: 'James' }], en);
+    expect(findSubjectName('said ‘James’ quietly', idx)?.id).toBe('james');
+  });
+
   it('leaves a first name shared by two characters ambiguous', () => {
     const idx = buildNameIndex(
       [
