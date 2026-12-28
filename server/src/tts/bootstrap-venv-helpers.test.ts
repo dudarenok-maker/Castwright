@@ -15,6 +15,8 @@ import {
   // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
 } from '../../tts-sidecar/scripts/bootstrap-venv.mjs';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
+import { ROCM_PACKAGES } from '../../tts-sidecar/scripts/accelerator-profile.mjs';
+// @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
 import { ORT_CPU_STEP, ORT_LOAD_CHECK, writeOrtMarker } from '../../tts-sidecar/scripts/install-ort.mjs';
 import { readStamp, writeStamp, resolveRequired } from '../../tts-sidecar/scripts/venv-migration.mjs';
 import { dirname, resolve } from 'node:path';
@@ -136,7 +138,7 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
     expect(installForProfile('/py', 'amd', pip.run, 'win32', null)).toBe('amd');
     const joined = pip.calls.map((c) => c.join(' '));
     expect(joined[0]).toBe(
-      'install --no-cache-dir torch[device-all]==2.11.0+rocm7.14.1 torchaudio==2.11.0+rocm7.14.1 ' +
+      'install --no-cache-dir --retries 2 torch[device-all]==2.11.0+rocm7.14.1 torchaudio==2.11.0+rocm7.14.1 ' +
         '--index-url https://repo.amd.com/rocm/whl-multi-arch --timeout 120',
     ); // ROCm torch
     expect(joined.some((c) => /install -r .*amd-rocm\.txt/.test(c))).toBe(true);
@@ -146,7 +148,12 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
     const d = mkdtempSync(join(tmpdir(), 'venv-'));
     try {
       const pip = fakePip(['rocm7.14.1']); // the ROCm wheel install fails
-      expect(installForProfile('/py', 'amd', pip.run, 'win32', d)).toBe('cpu');
+      // Long paths "on", so the length of the temp folder does not matter.
+      expect(
+        installForProfile('/py', 'amd', pip.run, 'win32', d, undefined, undefined, {
+          longPathProbe: () => '0x1',
+        }),
+      ).toBe('cpu');
       const joined = pip.calls.map((c) => c.join(' '));
       // fell back to the cpu overlay, and never installed the amd overlay
       expect(joined.some((c) => /install -r .*cpu\.txt/.test(c))).toBe(true);
@@ -254,8 +261,9 @@ describe('installForProfile — AMD pip calls in order (#433)', () => {
 
   const shown = (calls: string[][]) => calls.map((c) => c.join(' ').replace(/-r \S+[\\/]/, '-r '));
   const ROCM =
-    'install torch==2.14.1+rocm7.14 torchaudio==2.11.1+rocm7.14 --index-url https://download.pytorch.org/whl/rocm7.14';
-  const UNINSTALL = 'uninstall -y torch torchaudio triton-rocm';
+    'install --no-cache-dir --retries 2 torch==2.14.1+rocm7.14 torchaudio==2.11.1+rocm7.14 ' +
+    '--index-url https://download.pytorch.org/whl/rocm7.14 --timeout 120';
+  const UNINSTALL = ['uninstall -y torch torchaudio', ...ROCM_PACKAGES].join(' ');
   const CPU_INDEX =
     'install torch==2.14.1 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cpu';
 
@@ -282,7 +290,8 @@ describe('installForProfile — AMD pip calls in order (#433)', () => {
   it('win32 fallback has no CPU pre-install: uninstall, then the CPU overlay', () => {
     const pip = fakePip(['rocm7.14.1']);
     expect(installForProfile('/py', 'amd', pip.run, 'win32', null)).toBe('cpu');
-    expect(shown(pip.calls).slice(1)).toEqual([UNINSTALL, 'install -r cpu.txt']);
+    // The first three calls are the torch step and its two retries.
+    expect(shown(pip.calls).slice(3)).toEqual([UNINSTALL, 'install -r cpu.txt']);
   });
 
   it('a failed uninstall is fatal: the ROCm torch would otherwise stay under a cpu stamp', () => {
@@ -745,5 +754,238 @@ describe('main(): the Mac check (#6562)', () => {
     main({ runPip: pip.run, macHost: host });
     expect(stderr).toBe('');
     expect(pip.calls).toEqual([]);
+  });
+});
+
+/* #6340 (plan 314, task 3): the path check, the retried download and the clean-up. */
+describe('AMD installs: path check, retry and clean-up (#6340)', () => {
+  const dirs: string[] = [];
+  const realArgv = process.argv;
+  const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  const LONG_PATHS_OFF = () => '    LongPathsEnabled    REG_DWORD    0x0';
+  const ROCM_WHEELS = [
+    'torch[device-all]==2.11.0+rocm7.14.1',
+    'torchaudio==2.11.0+rocm7.14.1',
+    '--index-url',
+    'https://repo.amd.com/rocm/whl-multi-arch',
+    '--timeout',
+    '120',
+  ];
+  const TOO_LONG_LOG =
+    "[bootstrap-venv] AMD's files do not fit in this folder, because its path is too long. " +
+    'Installing for the CPU instead.';
+  let stdout = '';
+  let stderr = '';
+
+  beforeEach(() => {
+    stdout = '';
+    stderr = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation((c) => {
+      stdout += String(c);
+      return true;
+    });
+    vi.spyOn(process.stderr, 'write').mockImplementation((c) => {
+      stderr += String(c);
+      return true;
+    });
+    vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
+  });
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', realPlatform);
+    process.argv = realArgv;
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    for (const d of dirs.splice(0))
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  /** A runtime folder whose resolved path is exactly `length` characters. */
+  function folder(length: number) {
+    const root = mkdtempSync(join(tmpdir(), 'v-'));
+    dirs.push(root);
+    const d = join(root, 'x'.repeat(length - resolve(root).length - 1));
+    mkdirSync(d);
+    expect(resolve(d)).toHaveLength(length); // control: the folder is what the test says
+    return d;
+  }
+
+  const install = (d: string, run: (a: string[]) => boolean, platform = 'win32') =>
+    installForProfile('/py', 'amd', run, platform, d, undefined, loads, {
+      longPathProbe: LONG_PATHS_OFF,
+    });
+  const fallbackMarker = (d: string) =>
+    JSON.parse(readFileSync(join(d, '.accelerator-fallback.json'), 'utf8'));
+
+  /** A fake pip that writes the download cache like the real one, and fails the
+      first `failures` torch calls. */
+  function cachingPip(failures = 0) {
+    const calls: string[][] = [];
+    const cacheSeenLater: boolean[] = [];
+    let cache = '';
+    let failed = 0;
+    const run = (args: string[]) => {
+      calls.push(args);
+      const at = args.indexOf('--cache-dir');
+      if (at < 0) {
+        if (cache) cacheSeenLater.push(existsSync(cache));
+        return true;
+      }
+      cache = args[at + 1]!;
+      mkdirSync(cache, { recursive: true });
+      writeFileSync(join(cache, 'finished.whl'), '');
+      if (failed >= failures) return true;
+      failed += 1;
+      return false;
+    };
+    return { run, calls, cacheSeenLater };
+  }
+
+  it('too long: the CPU, the reason path-too-long, and no ROCm package in any pip call', () => {
+    const d = folder(77);
+    vi.stubEnv('SIDECAR_VENV_DIR', d);
+    const pip = fakePip();
+    expect(install(d, pip.run)).toBe('cpu');
+    expect(fallbackMarker(d)).toEqual({
+      requested: 'amd',
+      effective: 'cpu',
+      reason: 'path-too-long',
+    });
+    expect(pip.calls.length).toBeGreaterThan(0); // control: the CPU install ran
+    const words = pip.calls.flat();
+    expect(words.filter((w) => ROCM_PACKAGES.includes(w) || /\+rocm|amd-rocm\.txt/.test(w))).toEqual(
+      [],
+    );
+    expect(stdout).toContain(TOO_LONG_LOG);
+    expect(stdout).not.toContain('characters');
+  });
+
+  it('fits: the torch step keeps a download cache in the runtime folder', () => {
+    const d = folder(76);
+    const pip = fakePip();
+    expect(install(d, pip.run)).toBe('amd');
+    expect(pip.calls[0]).toEqual([
+      'install',
+      '--cache-dir',
+      join(d, '.pip-cache'),
+      '--retries',
+      '2',
+      ...ROCM_WHEELS,
+    ]);
+    expect(stdout).toContain('pre-installing ROCm torch and torchaudio');
+  });
+
+  it('fits, in a Linux container: the same options around the index specs', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    const d = folder(100); // the path limit is Windows only
+    const pip = fakePip();
+    expect(install(d, pip.run, 'linux')).toBe('amd');
+    expect(pip.calls[0]).toEqual([
+      'install',
+      '--cache-dir',
+      join(d, '.pip-cache'),
+      '--retries',
+      '2',
+      'torch==2.14.1+rocm7.14',
+      'torchaudio==2.11.1+rocm7.14',
+      '--index-url',
+      'https://download.pytorch.org/whl/rocm7.14',
+      '--timeout',
+      '120',
+    ]);
+  });
+
+  it('retry: two failures, then success → amd, three identical calls, no cache left', () => {
+    const d = folder(70);
+    const pip = cachingPip(2);
+    expect(install(d, pip.run)).toBe('amd');
+    expect(pip.calls.slice(0, 3)).toEqual([pip.calls[0], pip.calls[0], pip.calls[0]]);
+    expect(pip.calls.filter((c) => c.includes('--cache-dir'))).toHaveLength(3);
+    expect(existsSync(join(d, '.pip-cache'))).toBe(false);
+    expect(pip.cacheSeenLater.length).toBeGreaterThan(0); // control: later calls ran
+    expect(pip.cacheSeenLater).not.toContain(true); // gone before the overlay
+  });
+
+  it('retry: three failures → cpu, rocm-install-failed, no cache left', () => {
+    const d = folder(70);
+    const pip = cachingPip(3);
+    expect(install(d, pip.run)).toBe('cpu');
+    expect(pip.calls.filter((c) => c.includes('--cache-dir'))).toHaveLength(3);
+    expect(fallbackMarker(d).reason).toBe('rocm-install-failed');
+    expect(existsSync(join(d, '.pip-cache'))).toBe(false);
+  });
+
+  it('retry: the cache is deleted even when pip throws', () => {
+    const d = folder(70);
+    let made = false;
+    const run = (args: string[]) => {
+      const at = args.indexOf('--cache-dir');
+      if (at >= 0) {
+        mkdirSync(args[at + 1]!, { recursive: true });
+        made = existsSync(join(d, '.pip-cache'));
+      }
+      throw new Error('spawn failed');
+    };
+    expect(() => install(d, run)).toThrow('spawn failed');
+    expect(made).toBe(true); // control: there was a cache to delete
+    expect(existsSync(join(d, '.pip-cache'))).toBe(false);
+  });
+
+  it('clean-up: the fallback first uninstalls torch, torchaudio and every ROCm package', () => {
+    const d = folder(70);
+    const pip = fakePip(['amd-rocm.txt']);
+    expect(install(d, pip.run)).toBe('cpu');
+    const after = pip.calls.findIndex((c) => c.join(' ').includes('amd-rocm.txt')) + 1;
+    expect(ROCM_PACKAGES.length).toBeGreaterThan(50); // control: the list is the long one
+    expect(pip.calls[after]).toEqual([
+      'uninstall',
+      '-y',
+      'torch',
+      'torchaudio',
+      ...ROCM_PACKAGES,
+    ]);
+  });
+
+  /** main() over an existing amd runtime whose requirements changed, on Windows. */
+  function amdRuntime(length: number) {
+    const d = folder(length);
+    Object.defineProperty(process, 'platform', { ...realPlatform, value: 'win32' });
+    const py = venvPythonPath(d, 'win32');
+    mkdirSync(dirname(py), { recursive: true });
+    writeFileSync(py, '');
+    const { pythonTag } = resolveRequired(SIDECAR_DIR, 'amd');
+    writeStamp(d, { pythonTag, profile: 'amd', reqHash: 'old' });
+    vi.stubEnv('SIDECAR_VENV_DIR', d);
+    vi.stubEnv('ACCELERATOR', 'amd');
+    vi.stubEnv('PIP_CONSTRAINT', '');
+    process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', 'python'];
+    return d;
+  }
+
+  it('in place, too long: exit 1 with the sentence, no pip call, stamp unchanged', () => {
+    const d = amdRuntime(77);
+    const stamp = readStamp(d);
+    const pip = fakePip();
+    expect(() =>
+      main({ runPip: pip.run, ortLoads: loads, longPathProbe: LONG_PATHS_OFF }),
+    ).toThrow('exit 1');
+    expect(stderr).toBe(
+      '[bootstrap-venv] The folder of the voice engine runtime has a path of 77 characters. ' +
+        "AMD's files need 76 or fewer. Move Castwright to a folder with a shorter path, or turn on " +
+        'long paths in Windows, then try again. The voice engine was not changed.\n',
+    );
+    expect(pip.calls).toEqual([]);
+    expect(readStamp(d)).toEqual(stamp);
+    expect(existsSync(join(d, '.accelerator-fallback.json'))).toBe(false);
+  });
+
+  it('in place at 77 with long paths on: main() passes its probe on, and updates', () => {
+    const d = amdRuntime(77);
+    const pip = fakePip();
+    main({ runPip: pip.run, ortLoads: loads, longPathProbe: () => '0x1' });
+    expect(pip.calls[0]!.slice(-ROCM_WHEELS.length)).toEqual(ROCM_WHEELS);
+    expect(readStamp(d)).toMatchObject({ profile: 'amd' });
+    expect(readStamp(d)!.reqHash).not.toBe('old');
   });
 });

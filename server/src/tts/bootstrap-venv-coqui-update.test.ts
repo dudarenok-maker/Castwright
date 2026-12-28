@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 
 vi.mock('node:child_process', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:child_process')>()),
+  // main() looks for the GPU through this: no real PowerShell or lspci.
+  execSync: vi.fn(() => ''),
   spawnSync: vi.fn(),
 }));
 
