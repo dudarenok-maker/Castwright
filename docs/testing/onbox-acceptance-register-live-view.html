@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="289" data-publish-id="fafb1465527f"></div>
+  <div hidden data-published-as="293" data-publish-id="74dbe71f4611"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,7 +201,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">65</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">64</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">14</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -214,7 +214,7 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->41<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->40<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->8<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
@@ -230,7 +230,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">41 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">40 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -844,35 +844,6 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A149</span><span class="iname">Updating an installed release to Transformers 5 works, from v1.18.0 and v1.16.0</span><span class="risk">Must pass before the v1.19.0 tag</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>Users update with their old release&#39;s updater, so nothing can be fixed for them afterwards. These four checks <strong>must pass before the v1.19.0 tag</strong>, and a failure holds the tag. No real updater run has been made. (<a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>)</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li><strong>From v1.18.0 with Coqui installed.</strong> The update finishes, the log has no import error, and <code>pip list</code> shows <code>qwen-tts-hf</code> but not <code>qwen-tts</code> after the first start.</li>
-          <li><strong>Both engines in that install, in one session.</strong> A chapter on Qwen with voices designed on v1.18, a line on Coqui, then a new Qwen voice. Restart and do Coqui first, then Qwen.</li>
-          <li><strong>The same update from v1.16.0.</strong> On an NVIDIA machine (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>) it stops at pip, <code>pip list</code> is unchanged except for our <code>onnxruntime</code> marker, v1.16 stays current and Qwen still loads there; then the update through v1.18.0 works. On other machines: its updater runs pip while the voice engine is running, which can fail on Windows whatever this change does (<a href="https://github.com/dudarenok-maker/Castwright/issues/5770">#5770</a>, fixed in v1.17). If it fails that way, the old release must stay current, and the update must work with the voice engine stopped. Record what the failed attempt left behind (<code>pip list</code>) and whether Qwen still loads on v1.16 at that point.</li>
-          <li><strong>Held back after pip has run.</strong> Hold the update back, look at what v1.18 shows, then update again. Qwen and Coqui both work.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> The trial ran the old updater&#39;s pip command on a copy of a v1.18 runtime, and Qwen loaded (plan 315, &quot;Trial&quot;). The update itself has not been tried from any old release.</p>
-        <p><strong>Setup:</strong> Build a release-candidate zip from <code>main</code> and stage it into a real installed release. Keep the pip output, and <code>pip list</code> before and after the first start, in this row. During these runs, count the <code>meta tensor</code> and <code>recovered on in-process retry</code> lines in the log.</p>
-        <p><strong>Criteria:</strong> Plan 315, &quot;Manual acceptance&quot; 1 to 4; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>.</p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">A150</span><span class="iname">Updating an installed release to CUDA 13 works, and a stopped update is repaired</span><span class="risk">the GPU box, real installed v1.18.0 and v1.16.0 releases, network</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>Users update with their old release's updater, so nothing can be fixed for them afterwards. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li><strong>The update from v1.16.0.</strong> It stops at pip and v1.16.0 keeps running. Then update it through v1.18.0.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> On 2026-12-28 the real updater took a v1.18.0 install to 1.19.0 with every engine on the card, using 7.12 GB of extra disk at most, and it finished after an update stopped three times in a row, and after one killed in the middle of installing (<code>docs/testing/onbox-2026-12-28/6319-cuda13.md</code>).</p>
-        <p><strong>Setup:</strong> The GPU box with throwaway runtimes and workspaces, never the real ones.</p>
-        <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", step 7; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
-      </div>
-    </details>
-    <details class="item">
       <summary><span class="num">A151</span><span class="iname">Whisper gets its graphics card library after a rebuild, a fresh install and a failed download</span><span class="risk">the GPU box, a throwaway voice engine runtime, network</span><span class="chev">›</span></summary>
       <div class="body">
         <p>Whisper on the graphics card needs one CUDA 12 library that a new runtime does not have. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
@@ -929,7 +900,21 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A156</span><span class="iname">A voice file that cannot load fails its chapter at once</span><span class="risk">the GPU box with Qwen</span><span class="chev">›</span></summary>
+      <summary><span class="num">A156</span><span class="iname">Coqui installs in the NVIDIA container and speaks</span><span class="risk">the GPU box with Docker Desktop</span><span class="chev">&#8250;</span></summary>
+      <div class="body">
+        <p>Coqui is an optional install, and nobody has installed it in the NVIDIA container on Transformers 5. This row does not hold the v1.19.0 tag. (<a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>Install Coqui in the container.</strong> In the NVIDIA container, after the voice engine is installed, install Coqui from the Model Manager. The install finishes, and <code>pip check</code> in the runtime is clean.</li>
+          <li><strong>Both engines speak.</strong> One Coqui line, then one Qwen line. The log has no import error.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> On 2026-12-28 the manual <code>verify.yml</code> run with ACCELERATOR=nvidia was green, and Kokoro, Qwen and Whisper ran in the NVIDIA container (<code>docs/testing/onbox-2026-12-28/6319-cuda13.md</code>). Coqui was not installed there.</p>
+        <p><strong>Setup:</strong> The GPU box with Docker Desktop, the NVIDIA container with <code>--gpus all</code>, throwaway volumes.</p>
+        <p><strong>Criteria:</strong> Plan 315, &quot;Manual acceptance&quot; 5; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A158</span><span class="iname">A voice file that cannot load fails its chapter at once</span><span class="risk">the GPU box with Qwen</span><span class="chev">›</span></summary>
       <div class="body">
         <p>A voice file that cannot load now fails its chapter at once and names the voice. The automated tests raise the load error themselves, so no real sidecar and no real voice file has run this path. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6423">#6423</a>)</p>
         <p><strong>Owed:</strong></p>
