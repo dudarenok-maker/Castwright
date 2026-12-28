@@ -6,10 +6,11 @@ import { z } from 'zod';
 import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
 import type { SentenceOutput, Stage1Output, Stage2UnitsOutput } from '../handoff/schemas.js';
 import { AUDIO_TAGS } from '../parsers/audio-tags.js';
+import { unicodeKebab } from '../util/safe-id.js';
 import { locateSentenceRanges } from './dialogue-structure/aligner.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
 import type { AnalysisEngine } from './model-id.js';
-import { buildNameIndex } from './dialogue-structure/name-matcher.js';
+import { buildNameIndex, type RosterEntry } from './dialogue-structure/name-matcher.js';
 import { parseChapterStructure } from './dialogue-structure/parser.js';
 import type {
   LanguageConventions,
@@ -17,6 +18,7 @@ import type {
   SpanEvidence,
 } from './dialogue-structure/types.js';
 import { REASONING_LEVELS } from './reasoning-level.js';
+import { isStopword } from './roster-coverage.js';
 import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
 import { cutTags, cutTagsWithMap, WORD_TOKEN_RE } from './stage2-compact.js';
 
@@ -497,16 +499,136 @@ export function orderUnitEntries(
   return { ok: true, entries: [...reply.u].sort(([a], [b]) => a - b) };
 }
 
+/* Titles that stand before a name. */
+const HONORIFICS = new Set(
+  (
+    'm mr mister mrs ms miss mx dr doctor madame monsieur mademoiselle mme mlle signor signora ' +
+    'signorina herr frau fraulein senor senora senorita don dona sir lady lord dame master ' +
+    'mistress madam rev reverend father brother sister mother uncle aunt captain colonel ' +
+    'general major admiral lieutenant sergeant corporal inspector detective constable officer ' +
+    'commander commodore professor judge mayor bishop archdeacon vicar rector nurse count ' +
+    'countess duke duchess baron baroness prince princess king queen emperor saint st comrade'
+  ).split(' '),
+);
+/* Words that name nobody by themselves, with the honorifics and `isStopword`: relations,
+   roles, epithets, particles. */
+const OTHER_GENERIC_WORDS = new Set(
+  (
+    'husband wife son daughter parent baby friend cousin nephew niece grandfather grandmother ' +
+    'grandpa grandma granny gran mamma mama papa nanny mum mummy widow servant maid footman ' +
+    'butler waiter porter driver coachman clerk cook solicitor lawyer landlord keeper ' +
+    'policeman secretary president gentleman stranger unknown male female narrator old young ' +
+    'little elder junior senior late poor dear first second third fourth his her my their ' +
+    'of and van der den de la le du von y'
+  ).split(' '),
+);
+/* Ids that are never read as some other member. */
+const FIXED_IDS = new Set(['narrator', 'unknown-male', 'unknown-female']);
+/* `'s`, or the bare apostrophe of a plural or a name in s. */
+const POSSESSIVE_RE = /['’]s(?![\p{L}\p{N}])|s['’](?=\s|$)/iu;
+const ARTICLES = new Set(['the', 'a', 'an']);
+
+const idWords = (text: string): string[] => unicodeKebab(text).split('-').filter(Boolean);
+/* A single letter of an alphabet is an initial; a single Han character can be a name. */
+const isGeneric = (word: string): boolean =>
+  /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]$/u.test(word) ||
+  isStopword(word) ||
+  HONORIFICS.has(word) ||
+  OTHER_GENERIC_WORDS.has(word);
+const withoutArticle = (words: string[]): string[] =>
+  words.length > 1 && ARTICLES.has(words[0]) ? words.slice(1) : words;
+
+interface ReplyForm {
+  words: string[];
+  /* It says whose somebody is (a possessive, `of`): it names its member whole only. */
+  relational: boolean;
+}
+
+const sameWords = (a: string[], b: string[]): boolean =>
+  withoutArticle(a).join('-') === withoutArticle(b).join('-');
+const hasWords = (words: string[], form: string[]): boolean =>
+  words.every((word) => form.includes(word));
+
+/* Whether the shortened `words` may name the member one of whose forms is `form`. */
+function namesForm(words: string[], { words: form, relational }: ReplyForm): boolean {
+  if (sameWords(words, form)) return true;
+  /* A description matches whole only: one that is relational, starts with an article, or
+     ends in a relation, a role or a title. */
+  if (relational || ARTICLES.has(form[0]) || isGeneric(form.at(-1) ?? '')) return false;
+  if (!hasWords(words, form) || words.every(isGeneric)) return false;
+  /* The one name behind a title (`Mr. Weston`) is a family's: it takes a title to name it. */
+  const titled = HONORIFICS.has(form[0]) && form.filter((word) => !isGeneric(word)).length === 1;
+  return !titled || words.some((word) => HONORIFICS.has(word));
+}
+
+function replyForms(member: RosterEntry): ReplyForm[] {
+  const form = (words: string[], raw: string): ReplyForm => ({
+    words,
+    relational: POSSESSIVE_RE.test(raw) || words.includes('of'),
+  });
+  const named = [member.name, ...(member.aliases ?? [])].map((raw) => form(idWords(raw), raw));
+  if (member.id === 'narrator') return named;
+  /* An id that a name or alias spells is covered by that form, which kept its
+     apostrophes. */
+  const words = idWords(member.id);
+  const spelled = named.some((f) => f.words.join('-') === words.join('-'));
+  return spelled ? named : [form(words, ''), ...named];
+}
+
+/** #6489 — the reply with each shortened speaker id (`harriet` for `harriet-smith`)
+    read as the one roster member it names: a whole id, name or alias (a leading article
+    aside), or words of a personal name of theirs. No other member may have those words
+    in any form, one that could not match included. The narrator is reached by name or alias only. An
+    exact id stands, and so does one that names nobody or several. A wrong person is worse
+    than an unknown one.
+    This reads a model reply against its own prompt's roster, before anything is saved;
+    it is not a matcher for stored cast ids (`buildCastResolver` is). */
+export function resolveReplySpeakers(
+  entries: Stage2UnitsOutput['u'],
+  roster: readonly RosterEntry[],
+): Stage2UnitsOutput['u'] {
+  const ids = new Set(['narrator', ...roster.map((c) => c.id)]);
+  const members = roster.map((c) => ({ id: c.id, forms: replyForms(c) }));
+  const resolve = (who: string): string => {
+    if (ids.has(who) || FIXED_IDS.has(unicodeKebab(who))) return who;
+    const words = idWords(who);
+    if (!words.length) return who;
+    const holders = members.filter((m) =>
+      m.forms.some((f) => sameWords(words, f.words) || hasWords(words, f.words)),
+    );
+    const [only] = holders;
+    return holders.length === 1 && only.forms.some((f) => namesForm(words, f)) ? only.id : who;
+  };
+  return entries.map(([n, w, who, extras]): Stage2UnitsOutput['u'][number] => {
+    if (!extras) return [n, w, resolve(who)];
+    const { split } = extras;
+    const resolved = split && { ...split, who: resolve(split.who) };
+    return [n, w, resolve(who), resolved ? { ...extras, split: resolved } : extras];
+  });
+}
+
+/** `resolveReplySpeakers` for a full-text reply's sentences (`shadow`'s comparison). */
+export function resolveSentenceSpeakers(
+  sentences: readonly SentenceOutput[],
+  roster: readonly RosterEntry[],
+): SentenceOutput[] {
+  const resolved = resolveReplySpeakers(
+    sentences.map((s) => [s.id, '', s.characterId]),
+    roster,
+  );
+  return sentences.map((s, i) => ({ ...s, characterId: resolved[i][2] }));
+}
+
 /** Rebuild full sentences from a units reply and the body its units were cut
-    from; the entry numbered k answers `units[k - 1]`. `rosterIds` is the roster
-    of the call's prompt, `narrator` included. The reply is accepted whole or
+    from; the entry numbered k answers `units[k - 1]`. `roster` is the roster of
+    the call's prompt; `narrator` counts as on it. The reply is accepted whole or
     rejected whole (rules U1 to U5). */
 export function rehydrateUnitsStage2(
   body: string,
   chapterId: number,
   units: Stage2Unit[],
   reply: Stage2UnitsOutput,
-  rosterIds: ReadonlySet<string>,
+  roster: readonly RosterEntry[],
 ): UnitsRehydrateResult {
   const ordered = orderUnitEntries(units.length, reply);
   if (!ordered.ok) {
@@ -519,7 +641,8 @@ export function rehydrateUnitsStage2(
       unknownSpeakers: null,
     };
   }
-  const { entries } = ordered;
+  const entries = resolveReplySpeakers(ordered.entries, roster);
+  const rosterIds = new Set(['narrator', ...roster.map((c) => c.id)]);
 
   const classes = classifyEchoes(
     body,
@@ -807,6 +930,8 @@ export const shadowRecordSchema = z.object({
   /* `accepted`, a UnitsRejectReason, or the class of an error the units call threw. */
   verdict: z.string(),
   detail: z.string().nullable(),
+  /* #6494 — an accepted units reply that live use would ask a second opinion on. */
+  narratedDialogue: z.boolean().optional(),
   fullA: fullOutcomeSchema,
   fullB: fullOutcomeSchema,
   /* The units call made two transport calls (two `onUsage` fires). */
