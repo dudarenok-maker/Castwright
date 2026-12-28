@@ -59,7 +59,7 @@ A row another lane published to the live view has to be carried by every later p
 | Group | Setup | Rows |
 |---|---|---|
 | **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 35 |
-| **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
+| **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
@@ -68,7 +68,7 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 11 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -736,7 +736,7 @@ Users update with their old release's updater, so nothing can be fixed for them 
 
 ## Group B — local Ollama analyzer only
 
-<!-- next-id: B114 -->
+<!-- next-id: B115 -->
 
 A real Ollama daemon and a long (about 110,000 characters) chapter. No TTS engine resident. B1 has a CPU-only sub-case, the only check here that wants the analyzer off the GPU.
 
@@ -850,12 +850,27 @@ The numbered-units shape for stage 2 (`analyzer.stage2.outputShape`, default `co
 - `compact` on the same chapters. Record wall clock per chapter, the count of `fallback` lines, and the narrator share against a run with the knob at `full`. Run the walkthrough's steps 2 to 4.
 - Endpoint leg: `shadow` then `compact` on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.
 - Read the speech units that differ between units and fullA, up to 50, picked by script, the two answers in random order (reported to the owner, not a bar).
-- Gate legs, each after clearing the handoff directory (the first three passed in run 1; the gate code has changed since, so run all five; the fourth and fifth, for the wrapped-lines gate, are new and have not been run): with the knob at `compact`, a Russian chapter logs `skipped: language=ru engine=local` once and writes no `stagec2-ch*` file; with `prompt.sentenceAttribution` forked, the fork skip line appears once and no `stagec2-ch*` file is written; with `analyzer.structure.enabled` off, `skipped: analyzer.structure.enabled is off` appears once and no `stagec2-ch*` file is written; with the knob at `compact`, one prose chapter of an English PDF logs `skipped: line breaks inside paragraphs ch=<id> (source)` once and writes no `stagec2-ch*` file; with the knob at `compact`, one prose chapter of an English hard-wrapped `.txt` with blank lines between its paragraphs logs `joined wrapped lines ch=<id>` once, writes a `stagec2-ch*` file, and the sentences shown for it are whole: none is cut at a line end of the file, and none has a stray hyphen.
+- Gate legs, each after clearing the handoff directory (the first three passed in run 1; the gate code has changed since, so run all five; the fourth and fifth, for the wrapped-lines gate, are new and have not been run): with the knob at `compact`, a Russian chapter logs `skipped: language=ru engine=local` once and writes no `stagec2-ch*` file; with `prompt.sentenceAttribution` forked, the fork skip line appears once and no `stagec2-ch*` file is written; with `analyzer.structure.enabled` off, `skipped: analyzer.structure.enabled is off` appears once and no `stagec2-ch*` file is written; with the knob at `compact`, one prose chapter of an English PDF logs `joined wrapped lines ch=<id>` once, writes a `stagec2-ch*` file, and the sentences shown for it are whole; with the knob at `compact`, one prose chapter of an English hard-wrapped `.txt` with blank lines between its paragraphs logs `joined wrapped lines ch=<id>` once, writes a `stagec2-ch*` file, and the sentences shown for it are whole: none is cut at a line end of the file, and none has a stray hyphen.
 - Pass (the go bars, as defined in the plan's "Rollout"; the script's verdict is not `insufficient`): reject rate ≤ 5%; pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA + 0.5 points; zero `shift` runs in accepted replies (every run, not only the longest); no lost speaker (bar 5, each case read by a person); no stored sentence carries a `[tag]`; pooled output-token ratio ≤ 0.40 with reasoning off, fallbacks and rejects included. Wall clock and with-reasoning figures are reported, not bars.
 
 **Setup:** The eGPU box, local analyzer at its usual context size (model recorded), structure engine on, `allowCloudFallback` off, two English books the operator owns. Reasoning off. Every measured run on a copy of the book.
 
 **Criteria:** Plan [298](../features/298-stage2-compact-output.md) "Shadow mode" and "Rollout"; run sheet [`2366-stage2-units-onbox-acceptance.md`](2366-stage2-units-onbox-acceptance.md) (section 4); issue [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366). Every figure comes from `npx tsx server/scripts/stage2-units-aggregate.ts`.
+
+---
+
+### B114 · Script review keeps a speaker the engine kept against the structure ([#6492](https://github.com/dudarenok-maker/Castwright/issues/6492), PR [#6536](https://github.com/dudarenok-maker/Castwright/pull/6536)) · **a real local Ollama review model; a scratch copy of an analysed book; no TTS**
+
+The analysis now keeps a cast member the model named when a tag, a pronoun or turn-taking points to somebody else, and script review gets `[structure: speech, structure names <Name>]` with an instruction to keep the current speaker unless the text clearly shows otherwise. Unit tests pin the hint; how a real review model acts on that wording is not measured.
+
+**Owed:**
+
+- Analyse an English book, then run script review on a chapter short enough to be reviewed in one call. In `server/handoff/inbox/<manuscript>-stagereview-ch<N>.md`, count the lines that hold `structure names` (`grep -c "structure names"` on that file). A chapter reviewed in several parts leaves only the last part in that file, so there the count covers that part only. Find each counted line among the reassigns the review proposes, and read each proposal against the text: how many of them are right. Record the review model, the build, the number of counted lines, the number reassigned and the number right.
+- The hint is on a line where the current speaker is a cast member and the structure names somebody else from a speech tag, an action-beat tag, a pronoun tag or turn-taking, provided that the named person has a clear speech tag somewhere in the chapter. The count takes all of these together; the app does not show which kind a line is.
+
+**Setup:** A local Ollama analyzer (model recorded) with the structure engine on, `allowCloudFallback` off, no TTS. Work on a scratch copy of the workspace; never write to the owner's library.
+
+**Criteria:** Issue [#6492](https://github.com/dudarenok-maker/Castwright/issues/6492): right reassignments outnumber wrong ones, or there are none. A review that reassigns mostly wrongly is a finding against the hint wording.
 
 ---
 

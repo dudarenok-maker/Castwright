@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="283" data-publish-id="a604a081044a"></div>
+  <div hidden data-published-as="285" data-publish-id="66391a8e8c3f"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,7 +201,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">58</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">59</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">11</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -215,7 +215,7 @@
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
       <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->35<!-- END GENERATED:glance:A --></td></tr>
-      <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->7<!-- END GENERATED:glance:B --></td></tr>
+      <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->8<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
       <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->14<!-- END GENERATED:glance:E --></td></tr>
@@ -865,7 +865,7 @@
   <!-- B -->
   <section class="group" id="gb">
     <header>
-      <h3 class="gtitle"><span class="gtag">B</span> Local Ollama analyzer only <span class="gcount">7 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">B</span> Local Ollama analyzer only <span class="gcount">8 rows</span></h3>
       <p class="setup">
         A real Ollama daemon and a long (about 110,000 characters) chapter. No TTS engine resident. B1 has a
         <strong>CPU-only sub-case</strong>, the only check here that wants the analyzer off the GPU.
@@ -977,11 +977,24 @@
         <li><code>compact</code> on the same chapters. Record wall clock per chapter, the count of <code>fallback</code> lines, and the narrator share against a run with the knob at <code>full</code>. Run the walkthrough&#39;s steps 2 to 4.</li>
         <li>Endpoint leg: <code>shadow</code> then <code>compact</code> on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.</li>
         <li>Read the speech units that differ between units and fullA, up to 50, picked by script, the two answers in random order (reported to the owner, not a bar).</li>
-        <li>Gate legs, each after clearing the handoff directory (the first three passed in run 1; the gate code has changed since, so run all five; the fourth and fifth, for the wrapped-lines gate, are new and have not been run): with the knob at <code>compact</code>, a Russian chapter logs <code>skipped: language=ru engine=local</code> once and writes no <code>stagec2-ch*</code> file; with <code>prompt.sentenceAttribution</code> forked, the fork skip line appears once and no <code>stagec2-ch*</code> file is written; with <code>analyzer.structure.enabled</code> off, <code>skipped: analyzer.structure.enabled is off</code> appears once and no <code>stagec2-ch*</code> file is written; with the knob at <code>compact</code>, one prose chapter of an English PDF logs <code>skipped: line breaks inside paragraphs ch=&lt;id&gt; (source)</code> once and writes no <code>stagec2-ch*</code> file; with the knob at <code>compact</code>, one prose chapter of an English hard-wrapped <code>.txt</code> with blank lines between its paragraphs logs <code>joined wrapped lines ch=&lt;id&gt;</code> once, writes a <code>stagec2-ch*</code> file, and the sentences shown for it are whole: none is cut at a line end of the file, and none has a stray hyphen.</li>
+        <li>Gate legs, each after clearing the handoff directory (the first three passed in run 1; the gate code has changed since, so run all five; the fourth and fifth, for the wrapped-lines gate, are new and have not been run): with the knob at <code>compact</code>, a Russian chapter logs <code>skipped: language=ru engine=local</code> once and writes no <code>stagec2-ch*</code> file; with <code>prompt.sentenceAttribution</code> forked, the fork skip line appears once and no <code>stagec2-ch*</code> file is written; with <code>analyzer.structure.enabled</code> off, <code>skipped: analyzer.structure.enabled is off</code> appears once and no <code>stagec2-ch*</code> file is written; with the knob at <code>compact</code>, one prose chapter of an English PDF logs <code>joined wrapped lines ch=&lt;id&gt;</code> once, writes a <code>stagec2-ch*</code> file, and the sentences shown for it are whole; with the knob at <code>compact</code>, one prose chapter of an English hard-wrapped <code>.txt</code> with blank lines between its paragraphs logs <code>joined wrapped lines ch=&lt;id&gt;</code> once, writes a <code>stagec2-ch*</code> file, and the sentences shown for it are whole: none is cut at a line end of the file, and none has a stray hyphen.</li>
         <li>Pass (the go bars, as defined in the plan&#39;s "Rollout"; the script&#39;s verdict is not <code>insufficient</code>): reject rate ≤ 5%; pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA + 0.5 points; zero <code>shift</code> runs in accepted replies (every run, not only the longest); no lost speaker (bar 5, each case read by a person); no stored sentence carries a <code>[tag]</code>; pooled output-token ratio ≤ 0.40 with reasoning off, fallbacks and rejects included. Wall clock and with-reasoning figures are reported, not bars.</li>
         </ul>
         <p>Setup: The eGPU box, local analyzer at its usual context size (model recorded), structure engine on, <code>allowCloudFallback</code> off, two English books the operator owns. Reasoning off. Every measured run on a copy of the book.</p>
         <p class="src">a real local model on the eGPU box, no TTS sidecar &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/2366">#2366</a>, plan 298 &#183; run sheet <code>docs/testing/2366-stage2-units-onbox-acceptance.md</code> (section 4); every figure from <code>npx tsx server/scripts/stage2-units-aggregate.ts</code></p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">B114</span><span class="iname">Script review keeps a speaker the engine kept against the structure</span><span class="risk">a real local Ollama review model; a scratch copy of an analysed book; no TTS</span><span class="chev">&#8250;</span></summary>
+      <div class="body">
+        <p>The analysis now keeps a cast member the model named when a tag, a pronoun or turn-taking points to somebody else, and script review gets <code>[structure: speech, structure names &lt;Name&gt;]</code> with an instruction to keep the current speaker unless the text clearly shows otherwise. Unit tests pin the hint; how a real review model acts on that wording is not measured.</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+        <li>Analyse an English book, then run script review on a chapter short enough to be reviewed in one call. In <code>server/handoff/inbox/&lt;manuscript&gt;-stagereview-ch&lt;N&gt;.md</code>, count the lines that hold <code>structure names</code> (<code>grep -c "structure names"</code> on that file). A chapter reviewed in several parts leaves only the last part in that file, so there the count covers that part only. Find each counted line among the reassigns the review proposes, and read each proposal against the text: how many of them are right. Record the review model, the build, the number of counted lines, the number reassigned and the number right.</li>
+        <li>The hint is on a line where the current speaker is a cast member and the structure names somebody else from a speech tag, an action-beat tag, a pronoun tag or turn-taking, provided that the named person has a clear speech tag somewhere in the chapter. The count takes all of these together; the app does not show which kind a line is.</li>
+        </ul>
+        <p>Setup: a local Ollama analyzer (model recorded) with the structure engine on, <code>allowCloudFallback</code> off, no TTS. Work on a scratch copy of the workspace; never write to the owner&#39;s library.</p>
+        <p class="src">a real local Ollama review model, no TTS sidecar &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/6492">#6492</a> &#183; PR <a href="https://github.com/dudarenok-maker/Castwright/pull/6536">#6536</a> &#183; pass: right reassignments outnumber wrong ones, or there are none</p>
       </div>
     </details>
   </section>

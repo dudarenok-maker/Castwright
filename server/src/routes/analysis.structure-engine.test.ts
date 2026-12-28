@@ -23,7 +23,11 @@ import type {
 import { applyNarratorDefault } from '../analyzer/narrator-default.js';
 import { CONFIDENCE } from '../analyzer/dialogue-structure/cross-examine.js';
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
-import { attributeChapterStage2, reconcileSentenceCharacterIds } from './analysis.js';
+import {
+  attributeChapterStage2,
+  reconcileSentenceCharacterIds,
+  runStructureEngine,
+} from './analysis.js';
 
 const CHAPTER_BODY =
   '— Ты уверен, что это сработает, — спросил Антон.\n\nОльга кивнула и отвернулась.';
@@ -81,13 +85,13 @@ afterEach(() => {
 });
 
 describe('attributeChapterStage2 — structure engine wiring (srv-59)', () => {
-  it('(a)+(b)+(c): corrects a tag-contradicted sentence, replaces confidence with the derived constants, and populates structureReport', async () => {
+  it('(a)+(b)+(c): keeps and flags a tag-contradicted cast member, replaces confidence with the derived constants, and populates structureReport', async () => {
     const result = await attributeChapterStage2(baseOpts('ru', mockSentences()));
 
-    // (a) tag-contradicted sentence corrected to the tag speaker.
-    expect(result.sentences[0].characterId).toBe('anton');
+    // (a) #6492 — the model named a cast member, so the tag only marks the line.
+    expect(result.sentences[0].characterId).toBe('olga');
     // (b) confidence is the DERIVED constant, not the mock's 0.42.
-    expect(result.sentences[0].confidence).toBe(CONFIDENCE.TAG_CORRECT);
+    expect(result.sentences[0].confidence).toBe(CONFIDENCE.TAG_KEEP_FLAG);
     expect(result.sentences[0].confidence).not.toBe(0.42);
 
     // Narration line stays narrator, confidence replaced with the derived constant too.
@@ -101,8 +105,8 @@ describe('attributeChapterStage2 — structure engine wiring (srv-59)', () => {
       language: 'ru',
       alignedPct: 100,
       confirmed: 1,
-      corrected: 1,
-      flagged: 0,
+      corrected: 0,
+      flagged: 1,
       lumped: 0,
     });
   });
@@ -485,4 +489,65 @@ it('sceneBreakBefore survives the spread-based reconcileSentenceCharacterIds rew
     sceneBreakBefore: true, // survived the spread
   });
   expect(out.find((s) => s.id === 1)?.sceneBreakBefore).toBeUndefined();
+});
+
+/* #6492 — through the parser, not hand-made spans. */
+describe('runStructureEngine — the model\u2019s speaker against a tag (#6492)', () => {
+  const run = (language: string, names: string[][], body: string, said: string[][]) =>
+    runStructureEngine({
+      sentences: said.map(([characterId, text], i) => ({
+        id: i + 1,
+        chapterId: 1,
+        characterId,
+        text,
+      })),
+      body,
+      stage1: {
+        characters: names.map(([id, name]) => ({ id, name, role: 'x', color: '#000000' })),
+        chapters: [{ id: 1, title: 'One' }],
+      },
+      conventions: conventionsFor(language)!,
+    }).examined;
+  const EN = [
+    ['mara', 'Mara'],
+    ['tom', 'Tom'],
+  ];
+
+  it('keeps the model\u2019s speaker when the tag names a relative first', () => {
+    const res = run('en', EN, '"Stop!" said Tom\u2019s sister Mara. "Listen."', [
+      ['mara', 'Stop!'],
+      ['mara', 'Listen.'],
+    ]);
+    expect(res.sentences.map((s) => s.characterId)).toEqual(['mara', 'mara']);
+    expect(res.flags.map((f) => f.reason)).toEqual([
+      'tag-keep-flag:mara-vs-tom',
+      'tag-keep-flag:mara-vs-tom',
+    ]);
+  });
+
+  it('marks, but does not replace, a model speaker the tag proves against', () => {
+    const res = run('en', EN, '"Stop!" said Mara, laying her hand on Tom\u2019s knee. "Listen."', [
+      ['tom', 'Stop!'],
+      ['narrator', 'Listen.'],
+    ]);
+    expect(res.sentences.map((s) => s.characterId)).toEqual(['tom', 'mara']);
+    expect(res.flags.map((f) => f.reason)).toEqual(['tag-keep-flag:tom-vs-mara']);
+  });
+
+  it('does the same in Chinese', () => {
+    const res = run(
+      'zh',
+      [
+        ['wang', '王明'],
+        ['li', '李华'],
+      ],
+      '“你来了。”王明拍着李华的肩膀说。“坐吧。”',
+      [
+        ['li', '你来了。'],
+        ['narrator', '坐吧。'],
+      ],
+    );
+    expect(res.sentences.map((s) => s.characterId)).toEqual(['li', 'wang']);
+    expect(res.flags.map((f) => f.reason)).toEqual(['tag-keep-flag:li-vs-wang']);
+  });
 });
