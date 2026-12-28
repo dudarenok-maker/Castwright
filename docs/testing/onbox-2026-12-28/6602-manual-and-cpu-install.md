@@ -14,6 +14,8 @@ Plan [313](../../features/313-cuda-13.md), "Manual acceptance walkthrough", step
 | Old steps, plus `install-ort.mjs` by hand | CPU | 2.7 s |
 | Setup script | the card | 0.7 s |
 
+**Rebuild on a hand-made runtime** (the call behind **Rebuild the runtime** in the Model Manager, on the runtime from the old steps with the GPU package added): 10 minutes with the packages already downloaded. It wrote the stamp (profile `nvidia`), `pip check` was clean, and Kokoro ran on the card, `cuda_verified: true`. **Passed.**
+
 ## Step 8: a fresh install with `ACCELERATOR=cpu`
 
 `$env:ACCELERATOR = 'cpu'`, then `node server\tts-sidecar\scripts\bootstrap-venv.mjs py -3.12`: 6.5 minutes, profile `cpu`, no NVIDIA packages, `pip check` clean. The app was then started without the variable.
