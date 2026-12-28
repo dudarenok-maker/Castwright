@@ -366,6 +366,13 @@ describe('classifyEchoes', () => {
     expect(classes(['“[excited] Oh no!”'], [echo])).toEqual(['own']);
   });
 
+  it('counts the leading tag of the line before or after as neighbour (#6648)', () => {
+    expect(classes(['“[excited] Run!”', 'Bravo hid.'], ['Bravo', '[excited]'])).toEqual([
+      'neighbour',
+      'neighbour',
+    ]);
+  });
+
   it('counts a tag the unit does not open with as stray', () => {
     expect(classes(['“[excited] Oh no!”'], ['[sighs]'])).toEqual(['stray']);
     expect(classes(['Oh no!'], ['[excited]'])).toEqual(['stray']);
