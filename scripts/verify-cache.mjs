@@ -485,7 +485,18 @@ export const STEPS = [
          `shared` scope matches root package.json. This closes the LOCAL half.)
          Same shape as the runtime-read pin that went inert under
          `vitest --changed` in #1847. */
-      extraFiles: ['pinokio.js', 'scripts/run-pinokio-tests.mjs', 'package.json'],
+      /* The rest are imported or read by the tests from outside the glob (#6562).
+         The two .mjs files write the sentences reset-guard.js holds copies of. */
+      extraFiles: [
+        'pinokio.js',
+        'scripts/run-pinokio-tests.mjs',
+        'package.json',
+        'server/tts-sidecar/scripts/mac-support.mjs',
+        'server/tts-sidecar/scripts/nvidia-driver.mjs',
+        'scripts/git-env.mjs',
+        'server/.env.example',
+        'public/icon-512.png',
+      ],
       includeLockfiles: [],
     },
   },

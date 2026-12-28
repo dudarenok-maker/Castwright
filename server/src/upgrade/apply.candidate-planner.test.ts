@@ -473,3 +473,18 @@ describe('createApplySteps: an old NVIDIA driver', () => {
     expect(h.run).not.toHaveBeenCalled();
   });
 });
+
+/* ---- #6562: the candidate's Mac check stops the upgrade before any pip call ---- */
+
+describe('createApplySteps: an unsupported Mac', () => {
+  const SENTENCE =
+    "This Mac's macOS is older than version 14, which this release needs. " +
+    'Update macOS, then try again. The voice engine was not changed.';
+
+  it('loadPlanner rejects with the sentence, before any pip call', async () => {
+    const h = pipHarness('apple', { markerDel: () => {}, markerWrite: () => {} });
+    overrideExport(h.rel, 'mac-support.mjs', 'macRefusal', `() => ${JSON.stringify(SENTENCE)}`);
+    await expect(h.steps.loadPlanner(h.rel)).rejects.toThrow(SENTENCE);
+    expect(h.run).not.toHaveBeenCalled();
+  });
+});

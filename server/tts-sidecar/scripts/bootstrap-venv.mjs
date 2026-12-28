@@ -6,8 +6,9 @@
 // Cross-platform Node ESM (Windows + macOS + Linux).
 //
 // With `--check` in place of the python command it only asks whether a fresh
-// install would pass the NVIDIA driver check, changes nothing and exits 0 or 1
-// (#6319). Rebuild runs that before it removes the runtime.
+// install would be refused: an unsupported Mac, for every profile (#6562), or an
+// old NVIDIA driver, for nvidia (#6319). It changes nothing and exits 0 or 1.
+// Rebuild runs that before it removes the runtime.
 //
 // What it does (Phase 1 — detect-and-reinstall, NO in-place rebuild):
 //   1. Resolve the venv directory (SIDECAR_VENV_DIR env or the canonical
@@ -50,6 +51,7 @@ import {
   ORT_LOAD_CHECK,
 } from './install-ort.mjs';
 import { assertNvidiaDriver } from './nvidia-driver.mjs';
+import { assertMacSupported } from './mac-support.mjs';
 import { coquiPipInstallSteps } from './install-coqui.mjs';
 import { writeSanitizedConstraintsFile } from './pip-constraints.mjs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
@@ -361,6 +363,16 @@ function checkDriver(probe, freshSetup) {
   }
 }
 
+/** Stop on a Mac this release cannot run on (#6562), whatever the profile: the
+    CPU install needs the same torch, so there is no CPU way out to offer. */
+function checkMac(macHost) {
+  try {
+    assertMacSupported(macHost);
+  } catch (err) {
+    fail(err.message);
+  }
+}
+
 /** Run the venv's python for the Coqui update: `capture` returns stdout, else the
     output goes to the console. Injectable for tests. */
 function defaultRunPython(venvPy, args, { capture = false } = {}) {
@@ -393,9 +405,12 @@ function updateCoquiPackages(venvPy, runPython = defaultRunPython) {
   }
 }
 
-/** `runPip` and `ortLoads` (see installForProfile), `runPython` (the Coqui
-    update) and `driverProbe` (see nvidia-driver.mjs) are injectable for tests. */
-export function main({ runPip, runPython, ortLoads, driverProbe } = {}) {
+/** Bring the venv up to what this release requires. An up-to-date venv is left
+    alone and never refused; an unsupported Mac is refused before the reinstall
+    advice or any change. `runPip` and `ortLoads` (see installForProfile),
+    `runPython` (the Coqui update), `driverProbe` (see nvidia-driver.mjs) and
+    `macHost` (see mac-support.mjs) are injectable for tests. */
+export function main({ runPip, runPython, ortLoads, driverProbe, macHost } = {}) {
   const venvDir =
     process.env.SIDECAR_VENV_DIR || join(REPO_ROOT, 'server', 'tts-sidecar', '.venv');
   const platform = process.platform;
@@ -411,6 +426,7 @@ export function main({ runPip, runPython, ortLoads, driverProbe } = {}) {
     platform,
   });
   if (checkOnly) {
+    checkMac(macHost);
     if (profile === 'nvidia') checkDriver(driverProbe, true);
     return;
   }
@@ -421,6 +437,10 @@ export function main({ runPip, runPython, ortLoads, driverProbe } = {}) {
     log('venv up to date — nothing to do');
     return;
   }
+
+  // Before the reinstall advice: on an unsupported Mac, deleting the runtime
+  // would leave the person with no way to build a new one.
+  checkMac(macHost);
 
   if (action === 'needs-reinstall') {
     process.stderr.write(

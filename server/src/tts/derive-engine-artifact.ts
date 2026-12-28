@@ -165,7 +165,8 @@ export async function deriveEngineArtifact(
           body: input.masterPcm,
           dispatcher: DERIVE_DISPATCHER,
         }) as unknown as Promise<Response>,
-      { engine, signal: bounded },
+      // #6417 — a Qwen clone runs on the 0.6B.
+      { engine, signal: bounded, qwenTier: engine === 'qwen' ? '0.6b' : undefined },
     );
   } catch (e) {
     if (e instanceof NoCapacityError) {

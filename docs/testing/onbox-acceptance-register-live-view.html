@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="297" data-publish-id="e93d488b5494"></div>
+  <div hidden data-published-as="298" data-publish-id="8fb85d184b2a"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,7 +201,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">64</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">65</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">15</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -214,7 +214,7 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->40<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->41<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->8<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
@@ -230,7 +230,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">40 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">41 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -629,24 +629,24 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A122</span><span class="iname">A voice design or a Quality render on an 8 GB card frees the resident standard Qwen and Kokoro first</span><span class="risk">Qwen sidecar + Kokoro, single 8 GB GPU</span><span class="chev">›</span></summary>
+      <summary><span class="num">A122</span><span class="iname">A voice design on an 8 GB card frees the resident standard Qwen and Kokoro first; a Quality render keeps both Qwen tiers</span><span class="risk">Qwen sidecar + Kokoro, single 8 GB GPU</span><span class="chev">›</span></summary>
       <div class="body">
-        <p>The automated tests prove the lever&#39;s decisions against a mocked sidecar: what it unloads for a design or a Quality op, that it does nothing during a render, and the wording of the capacity error. Only a real 8 GB card shows that freeing the standard Qwen base and Kokoro is enough for the 6144 MB admission to fit, and that the design or Quality render then completes.</p>
+        <p>The automated tests prove the lever&#39;s decisions against a mocked sidecar: what it unloads for a design or a Quality op, that it does nothing during a render, and the wording of the capacity error. Only a real 8 GB card shows that freeing the standard Qwen base and Kokoro is enough for the design&#39;s 6144 MB admission to fit, and that a Quality render completes beside the standard base, which is never unloaded for it (#6417).</p>
         <p><strong>Owed:</strong></p>
         <ul>
-        <li><strong>A Quality chapter render whose single-line 1.7B synth is refused (the failing variant, never exercised since the fix).</strong> Start a real chapter render at the Quality tier (1.7B) with Kokoro resident on the GPU (<code>devices.kokoro</code> is <code>cuda</code>), the 0.6B base resident, and at least one undesigned speaking character whose lines fall back to Kokoro. The run must contain a single-line 1.7B <code>/synthesize</code> call on a card tight enough that the credited fit refuses; any of these produces one: a Quality speaker with exactly one line, the anchor group when there is no title beat, a designed-Qwen narrator&#39;s title beat, or an ASR re-record of one line. The run completes with no <code>noCapacity</code> (the 2026-11-10 run failed here after about 60 s with <code>NoCapacityError ... qwen (6144MB). Kokoro is loaded</code>), <code>logs/server.log</code> shows the render&#39;s own refused line freeing Kokoro, and the 1.7B base is not unloaded by the idle watchdog mid-render. A 53-line chapter whose 1.7B lines all went through <code>/synthesize-batch</code> (which runs no admission) completed on 2026-11-12 but proves nothing here, so check the sidecar log that a single-line <code>/synthesize</code> actually ran.
+        <li><strong>A Quality chapter render with a single-line 1.7B synth (the 2026-11-10 failing variant, never exercised since the fix).</strong> Start a real chapter render at the Quality tier (1.7B) with Kokoro resident on the GPU (<code>devices.kokoro</code> is <code>cuda</code>), the 0.6B base resident, and at least one undesigned speaking character whose lines fall back to Kokoro. The run must contain a single-line 1.7B <code>/synthesize</code> call; any of these produces one: a Quality speaker with exactly one line, the anchor group when there is no title beat, a designed-Qwen narrator&#39;s title beat, or an ASR re-record of one line. The run completes with no <code>noCapacity</code> (the 2026-11-10 run failed here after about 60 s with <code>NoCapacityError ... qwen (6144MB). Kokoro is loaded</code>), neither Qwen tier is unloaded for the other, and the 1.7B base is not unloaded by the idle watchdog mid-render. Record any <code>beside the loaded Qwen 0.6B model</code> warning, and whether the line was first refused and <code>logs/server.log</code> shows the render&#39;s own refused line freeing Kokoro. A 53-line chapter whose 1.7B lines all went through <code>/synthesize-batch</code> (which takes a reservation only to load a model, and never refuses one) completed on 2026-11-12 but proves nothing here, so check the sidecar log that a single-line <code>/synthesize</code> actually ran.
         </li>
         <li><strong>A clean Quality chapter render again, on the fixed build.</strong> With every speaking character designed, Kokoro resident on the GPU and nothing else running, start a Quality render. <code>logs/server.log</code> shows <code>VRAM reconcile: evicting unused Qwen tier(s) [… Kokoro]</code> at the run&#39;s start, before the first chapter&#39;s first line (that log line is the observation; do not read <code>GET /api/sidecar/health</code> instead, because a Kokoro fallback line may load Kokoro again, which is accepted). The run completes with no <code>noCapacity</code> and no <code>[generation] failed to unload Kokoro</code> line. Kokoro is dropped only when no other chapter is rendering, so a later <code>[… Kokoro]</code> line mid-run is a chapter that started alone, not a failure. Repeat once at the Standard tier with no character set to Quality: no <code>VRAM reconcile</code> line names Kokoro, and it stays loaded.
         </li>
-        <li><strong>The top-bar notice and the refusal message in a browser.</strong> Press Design after a render with the 0.6B base and Kokoro (on the GPU) resident. The notice under the top bar reads &#8220;Qwen 0.6B and Kokoro unloaded to free VRAM for the voice design.&#8221; (observed in the API within about 0.4 s, though the row says within 30 s); a Quality sample&#39;s notice ends &#8220;… for the Quality render.&#8221; Also read a refused design&#39;s message as rendered. Earlier runs checked only the API fields behind these (<code>lastTtsAutoFree</code> on <code>GET /api/gpu/queue</code>, the 503 body).
+        <li><strong>The top-bar notice and the refusal message in a browser.</strong> Press Design after a render with the 0.6B base and Kokoro (on the GPU) resident. The notice under the top bar reads &#8220;Qwen 0.6B and Kokoro unloaded to free VRAM for the voice design.&#8221; (observed in the API within about 0.4 s, though the row says within 30 s). Also read a refused design&#39;s message as rendered. Earlier runs checked only the API fields behind these (<code>lastTtsAutoFree</code> on <code>GET /api/gpu/queue</code>, the 503 body).
         </li>
         <li><strong>The six design and preview checks, on a build with the 1.7B fix (PR #4093).</strong> They passed through the API on 2026-11-10 on <code>main</code> at 126e10a4, before that fix, and the 2026-11-12 run did not re-run them against it. Repeat each:
           <ul>
           <li>Design after a render: render a chapter at the standard tier (and let a line fall back to Kokoro, or press Load on Kokoro). <code>GET /api/sidecar/health</code> shows <code>qwenLoaded: true</code>, <code>kokoroLoaded: true</code> and <code>devices.kokoro</code> of <code>cuda</code> (a CPU Kokoro is deliberately left alone, so a CPU reading does not exercise this). Press Design on a character. It completes with no <code>noCapacity</code> and no manual <code>POST /api/sidecar/unload</code>, and <code>logs/server.log</code> shows <code>VRAM reconcile: evicting unused Qwen tier(s) [0.6B Kokoro]</code> with no <code>[generation] failed to unload Kokoro</code> line after it.</li>
-          <li>Quality preview after a render: with the 0.6B base resident again and Kokoro on the GPU, play a character&#39;s sample at the Quality tier (1.7B) for a voice that has a <code>voiceUuid</code>. It plays, and the notice ends &#8220;… for the Quality render.&#8221;</li>
+          <li>Quality preview after a render: with the 0.6B base resident again and Kokoro on the GPU, play a character&#39;s sample at the Quality tier (1.7B) for a voice that has a <code>voiceUuid</code>. It plays with the 0.6B base still loaded (<code>qwenLoaded</code> stays <code>true</code>): no <code>VRAM reconcile</code> line and no notice names Qwen 0.6B. If the sample is first refused, only Kokoro may be unloaded (&#8220;Kokoro unloaded to free VRAM for the Quality render.&#8221;). Record any <code>beside the loaded Qwen 0.6B model</code> warning.</li>
           <li>During a render, nothing is unloaded: start a single-chapter render at the Standard tier (a multi-chapter or Quality run can print its own <code>VRAM reconcile</code> line mid-run), note the time, then press Design while it runs. <code>logs/server.log</code> has no new <code>VRAM reconcile</code> line after that time until the render ends (the render&#39;s own run-start line is earlier and does not count) and no &#8220;unloaded to free VRAM&#8221; notice appears. If the design is refused, the message names the standard Qwen model as in use by the render, or tells you to wait for the render or pause it; it never says to press &#8220;Stop Kokoro&#8221;.</li>
           <li>The message with Preload Kokoro off: with Preload Kokoro off, Kokoro resident on the GPU and no render running, start an analysis (so the analyzer&#39;s own free-up stays blocked), then play a character&#39;s sample at the Standard tier. The sample is refused after about a minute (code <code>no_capacity</code>); the text never says &#8220;Turn off Preload Kokoro&#8221;; it names Kokoro and says to press &#8220;Stop Kokoro&#8221; in the &#8220;Voice engines loaded&#8221; row. Another running design does not set this up: it evicts Kokoro itself.</li>
-          <li>A design that starts during a repair: start a design (or a Quality preview) while a QA repair or a splice is running and ends within the design&#39;s wait (about a minute). Once the repair ends, the design completes with no <code>noCapacity</code> and no manual unload, and <code>logs/server.log</code> shows one <code>VRAM reconcile: evicting unused Qwen tier(s)</code> line dated after the repair finished (none during it). If the repair outlasts the wait and the design is refused, the message says &#8220;A chapter repair is in progress and may be using it &#8212; wait for it to finish, then try again.&#8221; or names the Qwen model as in use by &#8220;the chapter repair&#8221;, and never says to pause. A design pressed while a chapter render is running is refused and does not retry the unload, so the design&#39;s own &#8220;unloaded to free VRAM for the voice design&#8221; notice (<code>lastTtsAutoFree</code>) never appears for it. A render prints its own run-start and post-score <code>VRAM reconcile</code> lines, so a bare line is not evidence either way. A Listen-row QA repair running during a render can read as repair-only in the render&#39;s chapter gap, no wider than the pre-existing #1839 residual window; that is not covered.</li>
+          <li>A design that starts during a repair: start a design while a QA repair or a splice is running and ends within the design&#39;s wait (about a minute). Once the repair ends, the design completes with no <code>noCapacity</code> and no manual unload, and <code>logs/server.log</code> shows one <code>VRAM reconcile: evicting unused Qwen tier(s)</code> line dated after the repair finished (none during it). If the repair outlasts the wait and the design is refused, the message says &#8220;A chapter repair is in progress and may be using it &#8212; wait for it to finish, then try again.&#8221; or names the Qwen model as in use by &#8220;the chapter repair&#8221;, and never says to pause. A design pressed while a chapter render is running is refused and does not retry the unload, so the design&#39;s own &#8220;unloaded to free VRAM for the voice design&#8221; notice (<code>lastTtsAutoFree</code>) never appears for it. A render prints its own run-start and post-score <code>VRAM reconcile</code> lines, so a bare line is not evidence either way. A Listen-row QA repair running during a render can read as repair-only in the render&#39;s chapter gap, no wider than the pre-existing #1839 residual window; that is not covered.</li>
           <li>A design pressed during a multi-chapter Fix-audio batch waits for the batch: run Fix audio for one character across at least 4 chapters (one splice request per chapter, so the server briefly reads idle between chapters), include several short-audio chapters in a row, and press Design on another character a few seconds in (not in the first second). The design frees room only after the whole batch has ended and the server has been idle on two consecutive polls about 2 s apart (expect up to a few seconds&#39; delay); no &#8220;unloaded to free VRAM&#8221; notice and no <code>VRAM reconcile</code> line for the design appears before then, and then the design completes. A design whose first capacity check lands before it has seen any splice (pressed in the first second of a batch of very short splices) can still free the card in a gap between chapters; that is the accepted residual (#4075, PR #4076), not a failure. If the design is refused before the batch ends, the message names the chapter repair and says to wait. The between-polls case is proven by the unit test &#8220;a short chapter that splices wholly BETWEEN two polls&#8221; (<code>capacity-retry.test.ts</code>), not by this run.</li>
           </ul>
         </li>
@@ -925,6 +925,27 @@
         <p><strong>Proven so far:</strong> Not yet run.</p>
         <p><strong>Setup:</strong> The GPU box with Qwen.</p>
         <p><strong>Criteria:</strong> This row; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6423">#6423</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A159</span><span class="iname">Idle voice models are freed before a load would cross the soft recycle threshold</span><span class="risk">single 8 GB card</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>The capacity rule, the two new eviction steps and the Qwen tier rule are unit-tested with fake cards; only a real card shows whether the sidecar stays under its limits. Related rows: A13 (idle Coqui reclaim, whose mixed render failed on this issue) and A132 (0.6B and 1.7B-Base do not fit together). (<a href="https://github.com/dudarenok-maker/Castwright/issues/6417">#6417</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>Coqui chapter, then Qwen chapter.</strong> Render a chapter whose whole cast is on Coqui, then at once a Qwen chapter. Coqui counts as idle only 30 seconds after its last use (<code>COQUI_IDLE_TTL</code>), and admission does not wait for that. Record the time from Coqui&#39;s last use to the Qwen load, whether <code>evicted step coqui</code> appears, whether reserved memory stays under the soft threshold (7727 MB on an 8 GB card), and whether a restart follows. A load inside the 30 seconds leaves Coqui resident.</li>
+          <li><strong>Standard and Quality characters in one Qwen chapter, with one Kokoro fallback line.</strong> The two Qwen tiers never evict each other: the log shows no <code>Qwen 0.6B Base unloaded (evicted for admission)</code> and no <code>Qwen 1.7B-Base unloaded (evicted for admission)</code> line during the chapter, and each tier loads once. An idle Kokoro may be freed (<code>evicted step kokoro</code>) before a Qwen load. Record reserved memory with both tiers resident and whether a soft or hard restart follows.</li>
+          <li><strong>Two Coqui chapters in a row.</strong> XTTS loads once, not once per chapter.</li>
+          <li><strong>The over-threshold warning.</strong> Record every <code>over the soft recycle threshold</code> line: the engine, model, needed MiB and soft capacity, what was resident at that moment, and whether a soft or hard recycle followed. It should appear only when no model idle by its own idle time was left to free, the other Qwen tier excepted.</li>
+          <li><strong>No new failure.</strong> No chapter fails with a no-capacity error that rendered before. Record any <code>noCapacity</code> line, and the sidecar&#39;s peak committed memory.</li>
+          <li><strong>The smallest card at hand.</strong> If a 4 GB or 6 GB card is available, load Coqui on it, then render a Quality (1.7B) line: both must still load, with the warning if over the threshold, and no <code>noCapacity</code> from the batch route.</li>
+          <li><strong>Two cards.</strong> On the 2-card boot (not pinned to one card), render a chapter that opens on a Quality voice and then uses a Standard one. Both tiers load on the same card (<code>beside</code> warnings and <code>GET /api/sidecar/health</code> name one Qwen device), and neither moves during the chapter.</li>
+          <li><strong>A single Quality line with both Qwen tiers resident.</strong> On the 8 GB card, a single-line 1.7B synth (a render&#39;s title beat) books the cold 6144 MiB seed. With both tiers loaded and the allocator cache high (late in a long chapter), the sidecar refuses it first and admits Node&#39;s retry (<code>X-Capacity-Retry</code>), so the line renders about 2 s later and the render does not fail with <code>noCapacity</code>. Record reserved memory at that moment and each <code>noCapacity</code> or <code>beside the loaded Qwen</code> line.</li>
+          <li><strong>The analyzer frees first.</strong> With the analyzer model loaded on the 8 GB card and the 1.7B resident, press Load on the Standard (0.6B) Qwen model. Node must unload the analyzer before the 0.6B is admitted beside the 1.7B. Record whether the analyzer was unloaded, whether a <code>beside the loaded Qwen</code> warning appeared, and the MiB it names as in use besides the other tier.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Not yet run.</p>
+        <p><strong>Setup:</strong> The 8 GB card pinned with <code>CUDA_VISIBLE_DEVICES=0</code>, no other program using it. A book with Coqui chapters and Qwen chapters, with at least one character set to Quality and one line that falls back to Kokoro. Run the server from an isolated worktree, not under <code>tsx watch</code> in a checkout other sessions use.</p>
+        <p><strong>Criteria:</strong> The bullets above; the owner&#39;s decision comment on <a href="https://github.com/dudarenok-maker/Castwright/issues/6417">#6417</a>.</p>
       </div>
     </details>
 
@@ -1318,10 +1339,11 @@
         <li><strong>The marker after a fresh Install.</strong> When Install finishes, <code>&lt;app&gt;\.castwright-installed</code> and <code>&lt;app&gt;\.castwright-install-started</code> exist, <code>git -C &lt;app&gt; status --short</code> lists neither once a release carrying #6538 is checked out, and the menu shows Start, Update and Reset.</li>
         <li><strong>A failed Reset-Install.</strong> On a release carrying #6538, press Reset. Reset deletes <code>node_modules</code>, so make the hold after its deletes, while Install is still on the conda or resolve-release step: create the folder if it is missing (<code>New-Item -ItemType Directory -Force &#39;&lt;app&gt;\node_modules&#39;</code>), then create <code>&lt;app&gt;\node_modules\hold.txt</code> and hold it open in PowerShell with <code>$h = [IO.File]::Open(&#39;&lt;app&gt;\node_modules\hold.txt&#39;,&#39;OpenOrCreate&#39;,&#39;ReadWrite&#39;,&#39;None&#39;)</code>, so that <code>npm ci</code> fails on every attempt. While it runs and after it stops, <code>.castwright-installed</code> is absent, and the menu afterwards shows Install, not Start. Release the file with <code>$h.Close()</code>, run Install: the marker is back and Start is offered.</li>
         <li><strong>An upgraded pre-change install.</strong> Update an install made before #6538 (neither file present) to a release carrying it: the menu still shows Start, Update and Reset, <code>.castwright-installed</code> now exists and <code>.castwright-install-started</code> does not.</li>
+        <li><strong>Reset stops on a refused computer (#6562).</strong> On a box whose NVIDIA driver is older than 580, or in a scratch install with the minimum driver version raised above the box&#39;s own, press Reset. The terminal shows &quot;Error: Reset stopped, nothing was removed.&quot; with the driver sentence, the script stops, and <code>server\tts-sidecar\.venv</code> and <code>node_modules</code> are still there. Add <code>ACCELERATOR=cpu</code> to the app&#39;s <code>ENVIRONMENT</code> file (Settings, then Edit file) and press Reset again: it goes through and the voice engine runs on the CPU.</li>
         </ul>
         <p><strong>Proven so far:</strong> Not yet run.</p>
         <p><strong>Setup:</strong> A Windows box with Pinokio and Castwright installed; no GPU. The retry lives in <code>update.js</code>, and Pinokio runs the <code>update.js</code> of the release being updated FROM, so the retry bullets need an install already on a release carrying #6460 (update once to get there, then test on the next Update).</p>
-        <p><strong>Criteria:</strong> The bullets above; issues <a href="https://github.com/dudarenok-maker/Castwright/issues/6460">#6460</a> and <a href="https://github.com/dudarenok-maker/Castwright/issues/6538">#6538</a>.</p>
+        <p><strong>Criteria:</strong> The bullets above; issues <a href="https://github.com/dudarenok-maker/Castwright/issues/6460">#6460</a> and <a href="https://github.com/dudarenok-maker/Castwright/issues/6538">#6538</a>, and <a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a> for the Reset check.</p>
       </div>
     </details>
   </section>
@@ -1535,29 +1557,34 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">BLK116</span><span class="iname">CUDA 13 changes nothing on a Mac</span><span class="risk">a Mac</span><span class="chev">›</span></summary>
+      <summary><span class="num">BLK116</span><span class="iname">PyTorch 2.14.1 runs on a Mac</span><span class="risk">a Mac</span><span class="chev">›</span></summary>
       <div class="body">
-        <p>A Mac stays on PyTorch 2.11.0, and nothing has run on macOS. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
-        <p><strong>Owed:</strong></p>
+        <p>A Mac moves to torch 2.14.1 and torchaudio 2.11.1, and nobody has run that pair with Castwright on macOS. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a>)</p>
+        <p><strong>Owed:</strong> On an Apple Silicon Mac with macOS 14 or newer:</p>
         <ul>
-          <li><strong>One start and one line.</strong> The updated app starts the voice engine and Kokoro speaks a line.</li>
+          <li><strong>Install and update.</strong> A fresh install and an in-app update from v1.18.0 both end with torch 2.14.1 and torchaudio 2.11.1 and a clean <code>pip check</code>.</li>
+          <li><strong>Qwen.</strong> Qwen designs a voice and renders a chapter with <code>device=mps</code> in the log.</li>
+          <li><strong>Coqui and Kokoro.</strong> Each renders a chapter.</li>
+          <li><strong>Comparison.</strong> Time and sound are compared with v1.18.0 or an earlier <code>main</code> on the same Mac.</li>
         </ul>
-        <p><strong>Proven so far:</strong> Nothing on macOS.</p>
-        <p><strong>Setup:</strong> Blocked: no Mac available.</p>
-        <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
+        <p>Nothing is owed for <code>TORCH_DISABLE_NATIVE_JIT=1</code> (plan 313, decision 8): in the Windows build of torch 2.14.1 these kernels exist for CUDA and XPU only, so on a Mac the flag should have nothing to switch off.</p>
+        <p><strong>Proven so far:</strong> Unit tests, and pip resolving the pair for macOS 14. The refusals have unit tests only.</p>
+        <p><strong>Setup:</strong> Blocked: no Mac here; ask the tester in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>.</p>
+        <p><strong>Criteria:</strong> Issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a>.</p>
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">BLK117</span><span class="iname">Coqui speaks on an Apple Silicon Mac, on its graphics and on the processor</span><span class="risk">an Apple Silicon Mac</span><span class="chev">›</span></summary>
+      <summary><span class="num">BLK117</span><span class="iname">Coqui on the processor, and loaded voice models, on an Apple Silicon Mac</span><span class="risk">an Apple Silicon Mac</span><span class="chev">›</span></summary>
       <div class="body">
-        <p>Coqui is now allowed on the processor, and uses the Mac&#39;s graphics by default with processor fallback for operations Metal lacks. The automated tests use a fake device probe, and Coqui has not run on a Mac. This row does not hold the release. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6605">#6605</a>)</p>
+        <p>Coqui is now allowed on the processor, and a model already loaded on Apple&#39;s graphics is no longer asked for again. The automated tests use a fake device probe, and neither has run on a Mac. Run it with BLK116, whose renders this row does not repeat. It does not hold the release. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6605">#6605</a>)</p>
         <p><strong>Owed:</strong></p>
         <ul>
-          <li><strong>Default settings.</strong> Install Coqui and generate several lines. The log shows the device (<code>mps</code>), and the audio is the right words in the right voice, not garbled. Record the time per line.</li>
-          <li><strong><code>COQUI_DEVICE=cpu</code>.</strong> Set it in <code>server/.env</code>, restart and generate the same lines. The log shows <code>cpu</code>, the audio is right, and the Model Manager&#39;s Coqui card says it is slow. Record the time per line.</li>
-          <li><strong>A second line with the model loaded.</strong> Under the default, a later line is not refused for lack of room, with Coqui and then with Qwen. Record the Mac&#39;s memory size.</li>
+          <li><strong>Coqui&#39;s device under defaults.</strong> In BLK116&#39;s Coqui chapter the log shows <code>mps</code>, and the words are the right ones, not garbled.</li>
+          <li><strong><code>COQUI_DEVICE=cpu</code>.</strong> Set it in <code>server/.env</code>, restart and generate a few lines. The log shows <code>cpu</code>, the audio is right, and the Model Manager&#39;s Coqui card says it is slow. Record the time per line.</li>
+          <li><strong>No refusal with a model loaded.</strong> No later line is refused for lack of room, with Coqui and with Qwen. Record the Mac&#39;s memory size.</li>
+          <li><strong>Both Qwen sizes.</strong> With the 0.6B loaded, render a chapter that needs the 1.7B. It renders.</li>
         </ul>
-        <p><strong>Proven so far:</strong> Nothing on macOS. <code>server/tts-sidecar/tests/test_coqui_cpu_admission.py</code> proves the admission rules with a fake probe.</p>
+        <p><strong>Proven so far:</strong> Nothing on macOS. <code>server/tts-sidecar/tests/test_coqui_cpu_admission.py</code> and <code>test_mps_resident_credit.py</code> prove the admission rules with a fake probe.</p>
         <p><strong>Setup:</strong> Blocked: no Mac available.</p>
         <p><strong>Criteria:</strong> The bullets above; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6605">#6605</a>.</p>
       </div>

@@ -119,33 +119,6 @@ def test_resident_card_that_vanished_still_refuses(path):
     assert "noCapacity" in _decide(path, NO_GPU, resident="cuda:0")
 
 
-@pytest.mark.parametrize("path", PATHS)
-@pytest.mark.parametrize("value", ["cpu", " CPU "])
-@pytest.mark.parametrize(
-    "devices", [MAC, FULL_MAC, ROOMY_CARD, FULL_CARD, NO_GPU],
-    ids=["mps", "full-mps", "card", "full-card", "none"],
-)
-def test_coqui_device_cpu_wins_on_every_platform(path, value, devices, monkeypatch):
-    monkeypatch.setenv("COQUI_DEVICE", value)
-    assert _decide(path, devices) == {"device": "cpu"}
-
-
-def test_coqui_device_cpu_beats_a_device_hint_and_an_outside_usage_refusal(monkeypatch):
-    monkeypatch.setenv("COQUI_DEVICE", "cpu")
-    card = {**_cuda(8000), "driverFreeMb": 100}
-    out = _decide(
-        "reservation", [card, _cpu()], preferred="cuda:0",
-        foreign={"refuse": True, "allow": frozenset()},
-    )
-    assert out == {"device": "cpu"}
-
-
-@pytest.mark.parametrize("path", PATHS)
-def test_coqui_device_cpu_does_not_move_qwen(path, monkeypatch):
-    monkeypatch.setenv("COQUI_DEVICE", "cpu")
-    assert _decide(path, ROOMY_CARD, engine="qwen") == {"device": "cuda:0"}
-
-
 # --- the routes that admit Coqui -------------------------------------------
 
 
@@ -157,16 +130,15 @@ class _FakeCoqui(main.CoquiEngine):
         self.devices: list[Optional[str]] = []
 
     def _ensure_loaded(self, model: str, device: Optional[str] = None) -> None:
-        self.devices.append(device)
+        self.devices.append(device or self._device)
         self._tts = object()
 
     def synthesize(self, model, voice, text, language=None, device=None):
-        # A lazy load inside synthesize resolves the engine's own device.
-        self.devices.append(self._device)
+        self.devices.append(device or self._device)
         return main.SynthResult(pcm=b"\x00\x00", sample_rate=24000)
 
     def clone_voice(self, voice_id, ref_audio, sample_rate, audition_text, *, language=None, device=None):
-        self.devices.append(device)
+        self.devices.append(device or self._device)
         return main.SynthResult(pcm=b"\x00\x00", sample_rate=24000)
 
 
@@ -212,18 +184,22 @@ def test_route_on_a_computer_without_graphics_uses_the_cpu(route, route_client):
     client, fake = route_client(NO_GPU)
     r = _call(client, route)
     assert r.status_code == 200, r.text
-    # /synthesize loads lazily from the engine's own "auto", which resolves to
-    # cpu on such a computer (see the prediction tests below).
-    assert fake.devices == [("auto" if route == "/synthesize" else "cpu")]
+    assert fake.devices == ["cpu"]
 
 
 @pytest.mark.parametrize("route", ROUTES)
-def test_route_with_coqui_device_cpu_on_a_mac_uses_the_cpu(route, route_client, monkeypatch):
-    monkeypatch.setenv("COQUI_DEVICE", "cpu")
-    client, fake = route_client(FULL_MAC)
+@pytest.mark.parametrize("value", ["cpu", " CPU "])
+@pytest.mark.parametrize(
+    "devices", [MAC, FULL_MAC, ROOMY_CARD, FULL_CARD, NO_GPU],
+    ids=["mps", "full-mps", "card", "full-card", "none"],
+)
+def test_route_with_coqui_device_cpu_runs_on_the_cpu_everywhere(route, value, devices, route_client, monkeypatch):
+    """#6417's `_engine_env_cpu` skips admission, so no card is passed."""
+    monkeypatch.setenv("COQUI_DEVICE", value)
+    client, fake = route_client(devices)
     r = _call(client, route)
     assert r.status_code == 200, r.text
-    assert fake.devices == ["cpu"]
+    assert [d.strip().lower() for d in fake.devices] == ["cpu"]
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -289,7 +265,8 @@ def test_the_health_prediction_agrees_with_admission(value, torch, devices, expe
     monkeypatch.setitem(main.ENGINES, "coqui", main.CoquiEngine())
     predicted = main._compute_device_predictions(torch, None)["coqui"]
     assert predicted == expected
-    assert main._normalize_device_family(_decide("reservation", devices)["device"]) == expected
+    if value is None:
+        assert main._normalize_device_family(_decide("reservation", devices)["device"]) == expected
 
 
 # --- a graphics card the probe could not read -------------------------------
@@ -302,11 +279,12 @@ def test_an_unreadable_graphics_card_is_not_no_graphics(path, monkeypatch):
     assert "noCapacity" in _decide(path, NO_GPU)
 
 
-@pytest.mark.parametrize("path", PATHS)
-def test_coqui_device_cpu_still_wins_with_an_unreadable_card(path, monkeypatch):
+def test_coqui_device_cpu_still_wins_with_an_unreadable_card(route_client, monkeypatch):
     monkeypatch.setattr(main, "_cuda_device_count", lambda: 1)
     monkeypatch.setenv("COQUI_DEVICE", "cpu")
-    assert _decide(path, NO_GPU) == {"device": "cpu"}
+    client, fake = route_client(NO_GPU)
+    assert _call(client, "/synthesize").status_code == 200
+    assert fake.devices == ["cpu"]
 
 
 def test_an_unresolved_uuid_pin_is_not_predicted_as_cpu(monkeypatch):

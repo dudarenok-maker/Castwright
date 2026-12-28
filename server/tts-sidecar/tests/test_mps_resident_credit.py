@@ -142,4 +142,4 @@ def test_a_large_measured_size_never_removes_the_working_memory_check(path, qwen
 def test_the_06_credit_is_for_mps_only(qwen):
     """cuda decisions stay as they were."""
     qwen("cuda:0", _base=object())
-    assert main._own_resident_tier("qwen", None, {}) == (None, 0, None)
+    assert main._own_resident_tier("qwen", None, {}) == ("qwen.base", 0, "cuda:0")

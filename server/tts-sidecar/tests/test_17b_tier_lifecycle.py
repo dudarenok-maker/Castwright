@@ -225,7 +225,8 @@ def test_the_credit_lands_only_on_the_card_base17_is_on(monkeypatch):
     out = {}
 
     async def body():
-        assert main._is_resident("qwen") is None
+        # #6417: the resident 1.7B alone holds Qwen to its card.
+        assert main._is_resident("qwen") == "cuda:0"
         async with pc.reservation("qwen", "1.7b", {}, cpu_capable=False, heavy=True) as a:
             out["a"] = a
             out["held"] = (pc.ledger.reserved_mb("cuda:0"), pc.ledger.reserved_mb("cuda:1"))
@@ -255,10 +256,10 @@ def test_own_resident_tier_resolver(monkeypatch):
     only06._base = object()  # Qwen is on a card, but the 1.7B-Base is not loaded
     monkeypatch.setitem(main.ENGINES, "qwen", only06)
     assert main._own_resident_tier("qwen", "1.7b", {}) == (None, 0, None)
-    # #4237: a mint with ONLY the 0.6B resident credits it, protecting no tier
-    assert main._own_resident_tier("qwen", "1.7b", {"op": "mint"}) == (None, 1200, "cuda:0")
+    # #4237: a mint with ONLY the 0.6B resident credits it; #6417: and protects it
+    assert main._own_resident_tier("qwen", "1.7b", {"op": "mint"}) == ("qwen.base", 1200, "cuda:0")
     only06._base_weights_mb = BASE_MB
-    assert main._own_resident_tier("qwen", "1.7b", {"op": "mint"}) == (None, BASE_MB, "cuda:0")
+    assert main._own_resident_tier("qwen", "1.7b", {"op": "mint"}) == ("qwen.base", BASE_MB, "cuda:0")
     assert main._own_resident_tier("qwen", "0.6b", {"op": "mint"}) == (None, 0, None)
     assert main._own_resident_tier("qwen", "1.7b", {}) == (None, 0, None)
 
@@ -424,17 +425,46 @@ def test_m4_a_credited_0_6b_freed_mid_ladder_is_not_counted_twice_for_a_mint(mon
     assert booked == 0
 
 
-def test_m5_a_plain_1_7b_synth_does_not_receive_the_0_6b_credit(monkeypatch):
-    """Same resident state as m1, no `op`: free 2588 + 3900 - 409 = 6079 < 6144."""
+@pytest.mark.parametrize("op", ["mint", "design"])
+def test_a_0_6b_freed_mid_ladder_shrinks_the_credit_and_does_not_drop_it(monkeypatch, op):
+    """A ladder step frees another engine's 2500 MiB while the 0.6B is unloaded
+    from outside. The mint's 1.7B-Base / the design's VoiceDesign stays resident
+    and keeps its credit, so the re-probe fits (#4102)."""
+    mint = op == "mint"
+    qwen = _fake_qwen(resident=mint, design_mb=0 if mint else BASE17_MB, base_mb=BASE_MB)
+    other = [2500]
+    card = lambda: _tight_card(qwen, other_mb=400 + other[0])()
+
+    def free_other_and_the_06b():
+        other[0] = 0
+        qwen._base = None
+        return True
+
+    steps = lambda device_key, engine: [main.EvictStep("other", None, free_other_and_the_06b)]
+    pc = _wire(monkeypatch, qwen, card, steps=steps)
+    monkeypatch.setattr(pc, "reserve_mb", lambda: 409)
+
+    adm, booked = (_mint if mint else _design)(pc)
+
+    assert adm == {"device": "cuda:0"}
+    assert booked == 6144
+
+
+def test_m5_a_plain_1_7b_synth_does_not_receive_the_0_6b_credit(monkeypatch, caplog):
+    """Same resident state as m1, no `op`: free 2588 + 3900 - 409 = 6079 < 6144.
+    #6417 — it does not fit beside the 0.6B, so Node's retry is admitted with a
+    warning that names the need without the 0.6B credit."""
     qwen = _fake_qwen(weights_mb=3900, base_mb=BASE_MB)
     pc = _tight_wire(monkeypatch, qwen)
 
     async def body():
-        async with pc.reservation("qwen", "1.7b", {}, cpu_capable=False, heavy=True) as adm:
+        async with pc.reservation("qwen", "1.7b", {}, cpu_capable=False, heavy=True, retry=True) as adm:
             return adm
 
-    adm = asyncio.run(body())
-    assert adm == {"noCapacity": {"neededMb": 6144 - 3900, "deviceKey": "cuda:0"}}
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        adm = asyncio.run(body())
+    assert adm == {"device": "cuda:0"}
+    assert [m for m in caplog.messages if f"needs {6144 - 3900} MiB" in m]
     assert qwen._base17 is not None
 
 
@@ -504,22 +534,26 @@ def test_d3_another_admissions_ladder_cannot_evict_voicedesign_under_the_hold(mo
 def test_d4_design_resolver(monkeypatch):
     monkeypatch.setitem(main.ENGINES, "qwen", _fake_qwen(resident=False, design_mb=3900))
     assert main._own_resident_tier("qwen", "1.7b", DESIGN) == ("qwen.design", 3900, "cuda:0")
-    # the resident 0.6B audition base is credited beside it (measured, else the constant)
+    # the resident 0.6B audition base is credited beside it (measured, else the
+    # constant), and #6417 protects it too
     monkeypatch.setitem(main.ENGINES, "qwen", _fake_qwen(resident=False, design_mb=3900, base_mb=BASE_MB))
-    assert main._own_resident_tier("qwen", "1.7b", DESIGN) == ("qwen.design", 3900 + BASE_MB, "cuda:0")
+    assert main._own_resident_tier("qwen", "1.7b", DESIGN) == (
+        ("qwen.design", "qwen.base"), 3900 + BASE_MB, "cuda:0"
+    )
     unmeasured_base = _fake_qwen(resident=False, design_mb=3900, base_mb=1)
     unmeasured_base._base_weights_mb = 0
     monkeypatch.setitem(main.ENGINES, "qwen", unmeasured_base)
     assert main._own_resident_tier("qwen", "1.7b", DESIGN)[1] == 3900 + 1200
     # a mint credits the resident 0.6B beside the 1.7B-Base (#4237); a plain synth does not
     monkeypatch.setitem(main.ENGINES, "qwen", _fake_qwen(True, weights_mb=3900, base_mb=BASE_MB))
-    assert main._own_resident_tier("qwen", "1.7b", MINT) == ("qwen.base17", 3900 + BASE_MB, "cuda:0")
+    assert main._own_resident_tier("qwen", "1.7b", MINT) == (("qwen.base17", "qwen.base"), 3900 + BASE_MB, "cuda:0")
     assert main._own_resident_tier("qwen", "1.7b", {}) == ("qwen.base17", 3900, "cuda:0")
     monkeypatch.setitem(main.ENGINES, "qwen", _fake_qwen(resident=False, design_mb=0))
     assert main._own_resident_tier("qwen", "1.7b", DESIGN) == (None, 0, None)
-    # VoiceDesign cold, only the 0.6B resident (#4237): protect None, the measured 0.6B alone
+    # VoiceDesign cold, only the 0.6B resident (#4237): the measured 0.6B alone,
+    # protected (#6417)
     monkeypatch.setitem(main.ENGINES, "qwen", _fake_qwen(resident=False, design_mb=0, base_mb=BASE_MB))
-    assert main._own_resident_tier("qwen", "1.7b", DESIGN) == (None, BASE_MB, "cuda:0")
+    assert main._own_resident_tier("qwen", "1.7b", DESIGN) == ("qwen.base", BASE_MB, "cuda:0")
     unmeasured = _fake_qwen(resident=False, design_mb=1)
     unmeasured._design_weights_mb = 0
     monkeypatch.setitem(main.ENGINES, "qwen", unmeasured)
