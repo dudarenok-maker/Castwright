@@ -1,0 +1,18 @@
+{
+  "build": "8c1188e0221784fc",
+  "local": {
+    "de": "undecided",
+    "es": "undecided",
+    "fr": "undecided",
+    "ja": "undecided",
+    "zh": "on"
+  },
+  "gemini": {
+    "en": "on",
+    "de": "undecided",
+    "es": "undecided",
+    "fr": "undecided",
+    "ja": "off",
+    "zh": "undecided"
+  }
+}
