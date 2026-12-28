@@ -903,7 +903,14 @@ async function planGroups(writer: VoiceWriter, leaving = false) {
   if (!self) return { scan: undefined, plan: none };
   const scan = await scanVoiceHolders(writer.bookDir, self, (y) => hasOwnMark(y));
   const books = [...scan.books, ...scan.waiting];
-  const plan = await planVoiceGroups(writer.bookDir, writer.characterId, books, readCopyRecord, leaving);
+  const plan = await planVoiceGroups(
+    writer.bookDir,
+    writer.characterId,
+    books,
+    readCopyRecord,
+    leaving,
+    scan.unreadableBookIds,
+  );
   return { scan, plan };
 }
 
