@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="294" data-publish-id="b13bca6afd4e"></div>
+  <div hidden data-published-as="295" data-publish-id="4a48cee7f7a9"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -926,6 +926,7 @@
           <li><strong>No new failure.</strong> No chapter fails with a no-capacity error that rendered before. Record any <code>noCapacity</code> line, and the sidecar&#39;s peak committed memory.</li>
           <li><strong>The smallest card at hand.</strong> If a 4 GB or 6 GB card is available, load Coqui on it, then render a Quality (1.7B) line: both must still load, with the warning if over the threshold, and no <code>noCapacity</code> from the batch route.</li>
           <li><strong>Two cards.</strong> On the 2-card boot (not pinned to one card), render a chapter that opens on a Quality voice and then uses a Standard one. Both tiers load on the same card (<code>beside</code> warnings and <code>GET /api/sidecar/health</code> name one Qwen device), and neither moves during the chapter.</li>
+          <li><strong>A single Quality line with both Qwen tiers resident.</strong> On the 8 GB card, a single-line 1.7B synth (a render&#39;s title beat) books the cold 6144 MiB seed. With both tiers loaded and the allocator cache high (late in a long chapter), it must not get <code>noCapacity</code>. Record reserved memory at that moment and any <code>noCapacity</code> or <code>beside the loaded Qwen</code> line.</li>
         </ul>
         <p><strong>Proven so far:</strong> Not yet run.</p>
         <p><strong>Setup:</strong> The 8 GB card pinned with <code>CUDA_VISIBLE_DEVICES=0</code>, no other program using it. A book with Coqui chapters and Qwen chapters, with at least one character set to Quality and one line that falls back to Kokoro. Run the server from an isolated worktree, not under <code>tsx watch</code> in a checkout other sessions use.</p>

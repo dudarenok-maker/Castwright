@@ -805,6 +805,7 @@ The capacity rule, the two new eviction steps and the Qwen tier rule are unit-te
 - **No new failure.** No chapter fails with a no-capacity error that rendered before. Record any `noCapacity` line, and the sidecar's peak committed memory.
 - **The smallest card at hand.** If a 4 GB or 6 GB card is available, load Coqui on it, then render a Quality (1.7B) line: both must still load, with the warning if over the threshold, and no `noCapacity` from the batch route.
 - **Two cards.** On the 2-card boot (not pinned to one card), render a chapter that opens on a Quality voice and then uses a Standard one. Both tiers load on the same card (`beside` warnings and `GET /api/sidecar/health` name one Qwen device), and neither moves during the chapter.
+- **A single Quality line with both Qwen tiers resident.** On the 8 GB card, a single-line 1.7B synth (a render's title beat) books the cold 6144 MiB seed. With both tiers loaded and the allocator cache high (late in a long chapter), it must not get `noCapacity`. Record reserved memory at that moment and any `noCapacity` or `beside the loaded Qwen` line.
 
 **Proven so far:** Not yet run.
 
