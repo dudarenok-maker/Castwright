@@ -42,7 +42,7 @@ const STATES = [
   { installed: true, running: false, url: null, resetting: true },
 ];
 const stubInfo = (s) => ({
-  exists: () => s.installed, // pinokio.js ANDs node_modules + server/.env
+  exists: () => s.installed, // pinokio.js needs node_modules, server/.env, dist/ and the completion marker (or the pre-change migration)
   running: (script) =>
     Boolean(
       {
