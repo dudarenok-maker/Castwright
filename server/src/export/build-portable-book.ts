@@ -250,9 +250,8 @@ export async function buildPortableBundle(
   const manuscriptBuf = readFileSync(manuscriptPath);
   const manuscriptHash = sha256Hex(manuscriptBuf);
 
-  /* Cover — optional. We accept the workspace's canonical .jpg path AND
-     a sibling .png (some upload paths produced PNG before plan 40 settled
-     on JPEG). When the bytes are missing the bundle simply omits cover.*. */
+  /* Cover — optional. Only the workspace's canonical cover.jpg is read. When
+     the bytes are missing the bundle simply omits cover.*. */
   let coverEntry: { name: string; buf: Buffer; hash: string } | null = null;
   const coverJpg = coverImagePath(bookDir);
   if (existsSync(coverJpg)) {
