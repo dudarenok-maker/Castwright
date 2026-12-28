@@ -129,7 +129,7 @@ def test_preload_that_loads_nothing_is_reported_as_failed(monkeypatch, caplog) -
     ), "a real load failure must log at WARNING, not INFO"
 
 
-def _ort_132(tmp_path, calls: list) -> types.ModuleType:
+def _ort_132(tmp_path) -> types.ModuleType:
     """onnxruntime 1.32: preload_dlls() prints nothing for a cuDNN, cuFFT or
     nvrtc DLL that does not load."""
     init = tmp_path / "onnxruntime" / "__init__.py"
@@ -156,7 +156,7 @@ def test_preload_reports_a_dll_onnxruntime_calls_optional(
             raise OSError("not found")
 
     monkeypatch.setattr(main.ctypes, "CDLL", _cdll)
-    monkeypatch.setitem(sys.modules, "onnxruntime", _ort_132(tmp_path, tried))
+    monkeypatch.setitem(sys.modules, "onnxruntime", _ort_132(tmp_path))
 
     with caplog.at_level(logging.INFO, logger="sidecar"):
         result = main._preload_ort_cuda_dlls()
@@ -180,13 +180,59 @@ def test_preload_does_not_report_an_optional_dll_that_loads_by_name(
             raise OSError("bad image")
 
     monkeypatch.setattr(main.ctypes, "CDLL", _cdll)
-    monkeypatch.setitem(sys.modules, "onnxruntime", _ort_132(tmp_path, []))
+    monkeypatch.setitem(sys.modules, "onnxruntime", _ort_132(tmp_path))
 
     with caplog.at_level(logging.INFO, logger="sidecar"):
         result = main._preload_ort_cuda_dlls()
 
     assert result == "preloaded"
     assert not any("Failed to load" in r.message for r in caplog.records)
+
+
+def test_preload_loads_nothing_itself_on_a_build_without_cuda(
+    monkeypatch, caplog, tmp_path
+) -> None:
+    """A CPU or AMD onnxruntime has an empty `cuda_version` but still names
+    the DLLs, which are not there."""
+    tried: list[str] = []
+
+    def _cdll(path, *args, **kwargs):
+        tried.append(str(path))
+        raise OSError("not found")
+
+    monkeypatch.setattr(main.ctypes, "CDLL", _cdll)
+    fake = _ort_132(tmp_path)
+    fake.cuda_version = ""
+    monkeypatch.setitem(sys.modules, "onnxruntime", fake)
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        result = main._preload_ort_cuda_dlls()
+
+    assert result == "no-cuda-build"
+    assert tried == []
+
+
+def test_preload_loads_nothing_itself_when_onnxruntime_skipped_for_torch(
+    monkeypatch, caplog, tmp_path
+) -> None:
+    tried: list[str] = []
+
+    def _cdll(path, *args, **kwargs):
+        tried.append(str(path))
+        raise OSError("not found")
+
+    monkeypatch.setattr(main.ctypes, "CDLL", _cdll)
+    fake = _ort_132(tmp_path)
+    fake.preload_dlls = lambda **kwargs: print(
+        "Skip loading CUDA and cuDNN DLLs since torch is imported."
+    )
+    monkeypatch.setitem(sys.modules, "onnxruntime", fake)
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        result = main._preload_ort_cuda_dlls()
+
+    assert result == "torch-skip"
+    assert tried == []
 
 
 def test_preload_missing_symbol_degrades_to_noop(monkeypatch, caplog) -> None:
