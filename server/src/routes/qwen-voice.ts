@@ -1026,7 +1026,10 @@ async function moveOwnGroup(
         return undefined;
       }
       /* A voice with no uuid is under a borrowed name: the row leaves it in any case. */
-      if (!(own.heldOutside || own.movedTo || !rootRow.voiceUuid || scan!.unreadableMayHold)) return undefined;
+      /* #6597 -- a left-behind group with no uuid and nobody else on the file is not moved: the mint
+         gives it its uuid, so two designs of one link at the same time end on one (#4072). */
+      const unnamed = !rootRow.voiceUuid && !own.departed;
+      if (!(own.heldOutside || own.movedTo || unnamed || scan!.unreadableMayHold)) return undefined;
       await refuseIfSeriesUnreadable(writer, key);
       if (refuse && (await refuse(own.members.map((m) => m.bookId)))) return 'refused' as const;
       await moveVoiceGroup(own, true);
@@ -1043,11 +1046,12 @@ async function moveOwnGroup(
    rows on its link id in its book along: each group with a row there moves first, whole, and
    nothing is refused for a book the writer will not write. The caller holds no book-op or cast
    lock. Otherwise a row that cannot be moved, or a series book that cannot be read while the file
-   already exists, refuses the write. `refuse` as in moveOwnGroup. */
+   already exists, refuses the write. `refuse` as in moveOwnGroup. `minted`: the design's own uuid
+   step made `key`, so both refusals were asked on the key before it, ahead of the render. */
 async function moveOwnVoiceHolders(
   writer: VoiceWriter,
   key: string,
-  opts: { leaving?: boolean; refuse?: (bookIds: string[]) => Promise<boolean> } = {},
+  opts: { leaving?: boolean; minted?: boolean; refuse?: (bookIds: string[]) => Promise<boolean> } = {},
 ): Promise<'refused' | undefined> {
   const move = async (): Promise<'refused' | undefined> => {
     const { plan } = await planGroups(writer, opts.leaving);
@@ -1057,8 +1061,10 @@ async function moveOwnVoiceHolders(
     } else {
       /* One of a group itself: moveOwnGroup has done what it needs. */
       if (plan.own) return undefined;
-      await refuseIfSeriesUnreadable(writer, key);
-      await refuseIfHolderUnmovable(writer, key);
+      if (!opts.minted) {
+        await refuseIfSeriesUnreadable(writer, key);
+        await refuseIfHolderUnmovable(writer, key);
+      }
     }
     const bookIds = groups.flatMap((g) => g.members.map((m) => m.bookId));
     if (opts.refuse && (await opts.refuse(bookIds))) return 'refused';
@@ -2758,8 +2764,11 @@ async function landStagedDesign(
   variantBaseRev?: string,
   /** F8 — the series a first design is shared with: none in an unconfirmed book. */
   shareSeries?: { author: string; series: string },
-  /** #6429 — this design gave the row its key, so no other row can be on it. */
+  /** #6429 -- the design moved the row to a copy, so no other row can be on its key. */
   newKey?: boolean,
+  /** #6597 -- the uuid step made the key. A mint stamps every row on the link id, so the rows that
+      keep their voice still have to move off it. */
+  minted?: boolean,
 ): Promise<{ voiceId: string; url: string; voiceUuid?: string }> {
   const audition = (voiceName: string) =>
     voiceSampleFileName({ cacheScope: p.sampleVoiceId, modelKey: p.modelKey, text: calibrationText, voiceName });
@@ -2843,7 +2852,7 @@ async function landStagedDesign(
   if (!p.preview && !newKey) {
     const row = (await readJson<CastFile>(castJsonPath(p.bookDir)))?.characters?.find((c) => c.id === p.characterId);
     if (row && !(await refusalOf(row)) && (await exists(qwenVoicePtPath(staging)))) {
-      await moveOwnVoiceHolders(p, watcher.key);
+      await moveOwnVoiceHolders(p, watcher.key, { minted });
     }
   }
   const planned = await firstDesignOf(
@@ -3069,8 +3078,8 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       if (after && (after.voiceId ?? after.id) !== watcher.linkId) throw new DesignVoiceChangedError();
       let landed: Awaited<ReturnType<typeof landStagedDesign>>;
       try {
-        const newKey = !!movedFrom || watcher.key !== keyBeforeStep;
-        landed = await landStagedDesign(p, voiceId, calibrationText, watcher, variantBaseRev, shareSeries, newKey);
+        const minted = watcher.key !== keyBeforeStep;
+        landed = await landStagedDesign(p, voiceId, calibrationText, watcher, variantBaseRev, shareSeries, !!movedFrom, minted);
       } catch (err) {
         if (err instanceof SeriesCloneRefusedError) {
           err.voiceUuid = uuid;

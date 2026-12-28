@@ -1191,4 +1191,132 @@ describe('a linked row whose source has another voice (#6597)', () => {
     expect(wren('Book Two').voiceUuid).toBe('k');
     expect(voiceFileCount()).toBe(files);
   });
+
+  /* Plan 317 step 6 -- an old voice with no `voiceUuid`: the file is named after the link id, and
+     the design mints a uuid and stamps it on every row with that link id. */
+  describe('rows without a voiceUuid', () => {
+    const old = (id: string, extra: Row = {}): Row =>
+      row(id, {
+        voiceId: 'wren',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: { name: 'qwen-wren' } },
+        ...extra,
+      });
+    const x = () => writeBook('Book One', 1, [wrenOn('a')]);
+    const y = (extra: Row = {}) => old('wren', { name: 'Wren', ...linkTo('Book One'), ...extra });
+    const marked = () => old('wren', { name: 'Wren', ownVoiceId: 'wren' });
+    const zedOld = () => writeBook('Book Zed', 0, [old('wren', { name: 'Zed' })]);
+    const HOW: Record<string, (t: string, id: string) => Promise<void>> = {
+      'a design': (t, id) => designOk(t, id),
+      'Keep of a preview': keepOk,
+    };
+    interface Shape {
+      write: () => void;
+      z: [string, string];
+      y: [string, string];
+    }
+    const ROW_40A: Record<string, Shape> = {
+      'X left, and Y has the id of Z': {
+        write: () => {
+          zedOld();
+          x();
+          writeBook('Book Two', 2, [y()]);
+        },
+        z: ['Book Zed', 'wren'],
+        y: ['Book Two', 'wren'],
+      },
+      'Y has the own-voice mark and no link': {
+        write: () => {
+          zedOld();
+          writeBook('Book Two', 2, [marked()]);
+        },
+        z: ['Book Zed', 'wren'],
+        y: ['Book Two', 'wren'],
+      },
+      'Y and Z are in one book': {
+        write: () => {
+          x();
+          writeBook('Book Two', 2, [
+            y({ id: 'wren-y' }),
+            old('wren', { name: 'Zed' }),
+          ]);
+        },
+        z: ['Book Two', 'wren'],
+        y: ['Book Two', 'wren-y'],
+      },
+    };
+
+    beforeEach(() => writePt('qwen-wren', 'K-VOICE'));
+
+    describe.each(Object.keys(ROW_40A))('row 40a: %s', (shape) => {
+      it.each(Object.keys(HOW))('%s of Z leaves Y with the sound of K', async (how) => {
+        const s = ROW_40A[shape];
+        s.write();
+
+        await HOW[how](...s.z);
+
+        expect(sound(readRow(...s.y))).toBe('K-VOICE');
+        expect(sound(readRow(...s.z))).toBe('STAGED-BY-SIDECAR');
+      });
+    });
+
+    describe.each([
+      ['left behind', () => y()],
+      ['marked', marked],
+    ])('a design of Y herself, %s', (_what, make) => {
+      it.each(Object.keys(HOW))('%s leaves Z with the sound of K', async (how) => {
+        zedOld();
+        x();
+        writeBook('Book Two', 2, [make()]);
+
+        await HOW[how]('Book Two', 'wren');
+
+        expect(sound(wren('Book Two'))).toBe('STAGED-BY-SIDECAR');
+        expect(zedSounds()).toBe('K-VOICE');
+      });
+    });
+
+    const zedSounds = () => sound(readRow('Book Zed', 'wren'));
+
+    const twoAtOnce = async () => {
+      const results = await Promise.all([design('Book Two', 'wren'), design('Book Three', 'wren')]);
+      expect(results.map((r) => r.status)).toEqual([200, 200]);
+      expect(wren('Book Two').voiceUuid).toBeTruthy();
+      expect(wren('Book Three').voiceUuid).toBe(wren('Book Two').voiceUuid);
+    };
+
+    it('#4072: two books nobody protects, designed at once, end on one uuid', async () => {
+      writeBook('Book Two', 2, [old('wren')]);
+      writeBook('Book Three', 3, [old('wren')]);
+
+      await twoAtOnce();
+    });
+
+    it('#4072: two left-behind rows alone on the file, designed at once, end on one uuid', async () => {
+      x();
+      writeBook('Book Two', 2, [y()]);
+      writeBook('Book Three', 3, [y()]);
+
+      await twoAtOnce();
+    });
+
+    it('a series book that turns unreadable during the render does not refuse the landing', async () => {
+      zedOld();
+      x();
+      writeBook('Book Two', 2, [y()]);
+      /* Unconfirmed: the mint's walk passes over it, so only the landing could be refused by it. */
+      writeBook('Book Four', 4, [row('other')], { castConfirmed: false });
+      fetchMock.mockImplementationOnce(async () => {
+        writeFileSync(castPath('Book Four'), '{ torn');
+        return okAudio();
+      });
+
+      const res = await design('Book Zed', 'wren');
+
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(readFileSync(castPath('Book Four'), 'utf8')).toBe('{ torn');
+      expect(sound(wren('Book Two'))).toBe('K-VOICE');
+      expect(zedSounds()).toBe('STAGED-BY-SIDECAR');
+    });
+  });
 });

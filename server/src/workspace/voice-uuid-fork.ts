@@ -536,8 +536,8 @@ const sharesOnPurpose = (books: OtherBook[], row: CastRow, key: string): boolean
    no slot and no link. Then the topmost row of the walk that has a slot on the file stays if
    another copy of her still speaks with it (`spokenFor`); the rows below her change as she does.
    `judged`: the rows that question is already being asked about, each counted as left behind, so
-   two rows whose sources are gone never vouch for each other. A row with no `voiceUuid` is plan 317
-   step 6. */
+   two rows whose sources are gone never vouch for each other. A row needs no `voiceUuid`: an old
+   voice's file is named after its link id. */
 async function leftBehindBy(
   books: OtherBook[],
   start: At,
@@ -547,7 +547,7 @@ async function leftBehindBy(
   judged: Set<string> = new Set(),
 ): Promise<{ departed: string; depth: number } | undefined> {
   const { row } = start;
-  if (!row.voiceUuid || row.overrideTtsVoices?.qwen?.libraryUuid) return undefined;
+  if (row.overrideTtsVoices?.qwen?.libraryUuid) return undefined;
   if (hasClonedProvenance(row, 'qwen')) return undefined;
   const copiedFor: string[] = [];
   const onFile = (r: CastRow): boolean => {
@@ -752,9 +752,10 @@ export async function planVoiceGroups(
     if (!has(group, selfDir, writerId)) return { holders: [] };
     /* #6597 -- alone in her group, she counts only when her mark names her own id: nothing else
        moves her off the file. A row alone with another id borrows that link, and readRowForDesign
-       moves her. A row with no `voiceUuid` is plan 317 step 6. */
-    if (group.members.length < 2 && !(writer.voiceId === writer.id && writer.voiceUuid)) return { holders: [] };
-    return withOutside(group);
+       moves her. With no `voiceUuid` and nobody else on the file, the mint gives her her own. */
+    const planned = withOutside(group);
+    const counts = writer.voiceId === writer.id && (!!writer.voiceUuid || planned.own!.heldOutside);
+    return group.members.length < 2 && !counts ? { holders: [] } : planned;
   }
   if (!leaving) {
     /* The keys her file was copied from first: a move that stopped half way left her on a copy. */
