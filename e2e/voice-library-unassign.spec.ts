@@ -100,9 +100,10 @@ test.describe('Voice library — assign reconciliation + Remove voice (GATE 1)',
 
     /* The partial result is surfaced, not swallowed: the server wrote qwen
        and declined coqui, and the user asked for coqui. */
-    const notice = drawer.getByTestId('profile-drawer-my-voices-error');
+    const notice = drawer.getByTestId('profile-drawer-my-voices-notice');
     await expect(notice).toBeVisible({ timeout: 5_000 });
     await expect(notice).toContainText('Coqui XTTS v2');
+    await expect(drawer.getByTestId('profile-drawer-my-voices-error')).toHaveCount(0);
 
     /* THE regression. Pre-fix the drawer mirrored the routed (coqui) slot on
        any 200, so this control appeared — the visible proof of an assignment
