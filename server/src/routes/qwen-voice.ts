@@ -993,7 +993,10 @@ async function leaveUnreadableKey(writer: VoiceWriter, key: string): Promise<boo
     return await rescanOnce(async () => {
       const readSelf = async () => (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
       const self = await readSelf();
-      if (!self || qwenStorageKey(self, self.id) !== key || !(await unreadableBookOn(writer, key))) return false;
+      /* A My voices uuid's file is the entry's, a clone's among them: readRowForDesign alone
+         decides whether it is copied. */
+      if (!self || isLibraryVoiceUuid(self.voiceUuid)) return false;
+      if (qwenStorageKey(self, self.id) !== key || !(await unreadableBookOn(writer, key))) return false;
       await refuseIfHolderUnmovable(writer, key);
       /* A row with a voice of its own takes its group, as any other write to it does. */
       const { plan } = await planGroups(writer);
@@ -1002,6 +1005,8 @@ async function leaveUnreadableKey(writer: VoiceWriter, key: string): Promise<boo
         const moved = await readSelf();
         if (moved && qwenStorageKey(moved, moved.id) !== key) return true;
       }
+      /* A borrowed voice is the lender's: readRowForDesign takes the row off it. */
+      if (borrowsVoiceLink(self, await readRows(writer.bookDir))) return false;
       const { followers } = await scanVoiceHolders(writer.bookDir, self, voiceHeldBy(self));
       const copy = await mintVoiceCopy(key, true);
       let written = false;

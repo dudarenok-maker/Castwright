@@ -2904,6 +2904,36 @@ describe('a design from the re-voice window beside a broken book (#6601)', () =>
     expect(wrenIn('Book Two').voiceUuid).not.toBe('wren-uuid');
   });
 
+  it('never copies a cloned My voices entry to move off its key', async () => {
+    await writeEntry({
+      voiceUuid: 'lib-clone',
+      name: 'Aunt Wren',
+      provenance: 'cloned',
+      tags: [],
+      pinned: false,
+      engines: { qwen: { status: 'ready' } },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      consent: {
+        personName: 'Della',
+        relationship: 'self',
+        permittedUse: 'personal',
+        attestedAt: new Date().toISOString(),
+        attestedBy: 'Della',
+      },
+    });
+    writePt('qwen-lib-clone', 'CLONE-VOICE');
+    writeBook('Book One', 1, [designed('wren', 'lib-clone', { name: 'Wren' })]);
+    writeBook('Book Three', 3, [wren()]);
+    breakThree('cast.json');
+    const res = await design();
+    expect(res.status).toBe(500);
+    expect(res.body.error).toContain('cannot be copied');
+    expect(wrenIn('Book One').voiceUuid).toBe('lib-clone');
+    const voices = readdirSync(dirname(qwenVoicePtPath('qwen-lib-clone'))).filter((f) => f.endsWith('.pt'));
+    expect(voices).toEqual(['qwen-lib-clone.pt']);
+  });
+
   it('writes in place when every book reads', async () => {
     series(slotted());
     const res = await design();
