@@ -23,8 +23,10 @@
                               existing book KEEPS its bookId, and the
                               overwrite is refused (BookBusyError) while a
                               long job is registered for it.
-     - 'fail'                — throws BundleConflictError without touching
-                              disk.
+     - 'fail'                — throws BundleConflictError and imports
+                              nothing. The route's upload and the staged
+                              entries are on disk before the refusal; the
+                              existing book is not changed.
 
    #6396 (plan 316 §3) — a fresh/`rename` import restores the cast files and
    manuscript-edits.json byte for byte, and `restored` says how complete the

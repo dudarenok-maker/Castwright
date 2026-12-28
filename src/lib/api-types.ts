@@ -2832,7 +2832,7 @@ export interface paths {
          *     MANIFEST.json
          *     state.json
          *     manuscript.<ext>
-         *     cover.<ext>           (optional — .jpg, .png, ...)
+         *     cover.jpg             (optional)
          *     change-log.json       (optional)
          *     manuscript-hints.json (optional)
          *     cast.json             (optional)

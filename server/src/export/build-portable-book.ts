@@ -3,19 +3,20 @@
    Walks a single book directory and bundles every artifact needed to
    re-create it on another machine into a single .zip:
 
-     portable-book/
-       state.json         (BookStateJson — workspace/state-migrate.ts shape)
-       manuscript.<ext>   (original ext preserved — txt/md/epub/pdf/mobi)
-       cover.<ext>        (optional — .jpg today, format-detected for forward-compat)
-       change-log.json    (optional — empty array if no events have been logged)
-       manuscript-hints.json (optional — restructured chapter bodies, #3703)
-       cast.json ... manuscript-edits.json (optional — the cast files and the
-                           text corrections, workspace/portable-files.ts, #6396)
-       audio/
-         <chapter-slug>.mp3              (per-chapter audio; ext mirrors what's on disk)
-         <chapter-slug>.segments.json    (timing metadata + speaker manifest)
-         <chapter-slug>.peaks.json       (waveform peaks, when present)
-       MANIFEST.json      (envelope — see PortableBundleManifest below)
+     MANIFEST.json      (envelope — see PortableBundleManifest below)
+     state.json         (BookStateJson — workspace/state-migrate.ts shape)
+     manuscript.<ext>   (original ext preserved — txt/md/epub/pdf/mobi)
+     cover.jpg          (optional)
+     change-log.json    (optional — only when the book has one)
+     manuscript-hints.json (optional — restructured chapter bodies, #3703)
+     cast.json ... manuscript-edits.json (optional — the cast files and the
+                         text corrections, workspace/portable-files.ts, #6396)
+     audio/
+       <chapter-slug>.mp3              (per-chapter audio; ext mirrors what's on disk)
+       <chapter-slug>.segments.json    (timing metadata + speaker manifest)
+       <chapter-slug>.peaks.json       (waveform peaks, when present)
+
+   Entry names are relative to the root of the zip; there is no wrapper folder.
 
    Excluded from the bundle:
 
@@ -28,13 +29,13 @@
      - listening stats.
      - .audiobook/state.json.bak.*      — rotating backups handled
        implicitly by writeJsonAtomic, no point re-shipping them.
-     - .audiobook/exports/              — staged export artifacts.
+     - exports/, .audiobook/exports/    — staged export artifacts.
      - .audiobook/dropped-quotes.json   — operator-audit only, large,
        not needed to re-create the book.
 
-   Uses yazl streaming write — chapter audio files are added via
-   addReadStream so a multi-hundred-MB book doesn't load every MP3 into
-   RAM before flushing.
+   Uses yazl. Chapter audio files are added via addReadStream, but the zip
+   output is collected into one Buffer, so the whole bundle, audio
+   included, is held in RAM.
 
    Entries are emitted in deterministic order: MANIFEST first (for early
    schema-version sniffs), then state.json, manuscript, cover (if any),
@@ -140,9 +141,10 @@ function sha256Hex(buf: Buffer): string {
   return createHash('sha256').update(buf).digest('hex');
 }
 
-/** Resolve the cover file extension from the path on disk. Today we only
-    write `.jpg` (OpenLibrary serves JPEGs) and `.png` (user uploads),
-    so the helper accepts both and falls back to `.jpg` for safety. */
+/** Resolve the cover file extension from the path on disk. The only path
+    passed in is `coverImagePath`, always `.audiobook/cover.jpg` (user
+    uploads are re-encoded to JPEG and stored there too), so this returns
+    `jpg`, which is also the fallback for a path without an extension. */
 function coverExtFromPath(path: string): string {
   const m = path.toLowerCase().match(/\.([a-z0-9]+)$/);
   return m ? m[1] : 'jpg';
