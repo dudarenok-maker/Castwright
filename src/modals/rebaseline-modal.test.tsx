@@ -57,6 +57,7 @@ const setVoiceOverrideLinked = vi.fn(
     canonicalVoiceId: string;
     updated: Array<{ bookId: string; bookTitle: string; characterId: string }>;
     failed: Array<{ bookId: string; bookTitle: string; error: string }>;
+    unreadableBooks?: string[];
   }> => ({
     canonicalVoiceId: `v_${characterId}`,
     updated: [],
@@ -1933,4 +1934,123 @@ describe('RebaselineModal — a book of the series cannot be read (#6601)', () =
       expect(screen.queryByTestId('rebaseline-notice')).not.toBeInTheDocument();
     },
   );
+});
+
+describe('RebaselineModal — a failed request and an unreadable book at Approve (#6601)', () => {
+  type Answer = Awaited<ReturnType<typeof setVoiceOverrideLinked>>;
+  const answer = (characterId: string, unreadableBooks?: string[]): Answer => ({
+    canonicalVoiceId: `v_${characterId}`,
+    updated: [],
+    failed: [],
+    ...(unreadableBooks ? { unreadableBooks } : {}),
+  });
+  const messages = (store: ReturnType<typeof makeStore>) =>
+    store.getState().notifications.toasts.map((t) => t.message);
+
+  async function proposeAll(store: ReturnType<typeof makeStore>) {
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await waitFor(() => {
+      expect(store.getState().rebaseline.proposals.maerin.status).toBe('ready');
+      expect(store.getState().rebaseline.proposals.marlow.status).toBe('ready');
+    });
+  }
+
+  async function approve() {
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-approve'));
+    });
+  }
+
+  async function renderAndApprove() {
+    const store = makeStore(CHARACTERS, VOICES);
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await proposeAll(store);
+    await approve();
+    await waitFor(() => expect(store.getState().rebaseline.status).toBe('done'));
+    return store;
+  }
+
+  it('marks the row of a rejected request with its sentence, changes the other and names only the first', async () => {
+    setVoiceOverrideLinked.mockImplementation(async (_b: string, characterId: string) => {
+      if (characterId === 'maerin') throw new Error('The cast file is damaged.');
+      return answer(characterId);
+    });
+    const store = await renderAndApprove();
+    const { proposals, appliedCount } = store.getState().rebaseline;
+    expect(proposals.maerin.status).toBe('failed');
+    expect(screen.getByTestId('rebaseline-proposal-maerin')).toHaveTextContent('The cast file is damaged.');
+    expect(proposals.marlow.status).toBe('applied');
+    expect(appliedCount).toBe(1);
+    expect(messages(store)).toContain("Couldn't change the voice of: Maerin.");
+  });
+
+  it('names every character when all requests reject', async () => {
+    setVoiceOverrideLinked.mockImplementation(async () => {
+      throw new Error('The voice could not be saved (500).');
+    });
+    const store = await renderAndApprove();
+    expect(messages(store)).toContain('No characters were rebaselined.');
+    expect(messages(store)).toContain("Couldn't change the voice of: Maerin, Marlow.");
+  });
+
+  it('gives a rejection without a message a sentence of its own', async () => {
+    setVoiceOverrideLinked.mockImplementation(async () => {
+      throw new Error('');
+    });
+    const store = await renderAndApprove();
+    expect(store.getState().rebaseline.proposals.maerin.error).toBe('The voice could not be saved.');
+  });
+
+  it.each([
+    [['Book Three'], "Couldn't read: Book Three. Its voices were not changed."],
+    [['Book Three', 'Book Four'], "Couldn't read: Book Three, Book Four. Their voices were not changed."],
+  ])('names the unreadable books %j once across the answers', async (titles, sentence) => {
+    setVoiceOverrideLinked.mockImplementation(async (_b: string, characterId: string) =>
+      answer(characterId, titles),
+    );
+    const store = await renderAndApprove();
+    expect(messages(store).filter((m) => m.startsWith("Couldn't read"))).toEqual([sentence]);
+  });
+
+  it('says nothing about unreadable books when the answers have no such field', async () => {
+    const store = await renderAndApprove();
+    expect(messages(store).some((m) => m.startsWith("Couldn't read"))).toBe(false);
+  });
+
+  it('does not mark a row of the next run when a request of a closed window rejects', async () => {
+    let reject: (e: Error) => void = () => undefined;
+    setVoiceOverrideLinked.mockImplementationOnce(
+      () => new Promise<Answer>((_resolve, rej) => (reject = rej)),
+    );
+    const store = makeStore(CHARACTERS, VOICES);
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await proposeAll(store);
+    await approve();
+    act(() => {
+      store.dispatch(uiSlice.actions.closeRebaselineModal());
+      store.dispatch(rebaselineSlice.actions.reset());
+    });
+    act(() => {
+      store.dispatch(uiSlice.actions.openRebaselineModal({ bookId: 'book-1' }));
+    });
+    await proposeAll(store);
+    await act(async () => {
+      reject(new Error('Too late.'));
+    });
+    await waitFor(() =>
+      expect(messages(store)).toContain("Couldn't change the voice of: Maerin."),
+    );
+    expect(store.getState().rebaseline.proposals.maerin.status).toBe('ready');
+  });
 });

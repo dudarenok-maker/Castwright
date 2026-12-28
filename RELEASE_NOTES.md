@@ -66,6 +66,7 @@
 - **Re-design in the Rebaseline window now replaces a voice from My voices.** It reported success, but the books went on using the old voice. (#6456)
 - **In Pinokio, Start is no longer offered while an Install, Update or Reset is still running,** so none of them can be broken by starting the app half-way. (#6460)
 - **Quoted passages in Markdown books no longer keep their `>` marks.** The mark showed on screen and went to the voice with the words. This covers pasted text too. Import a book again to get this. (#6537)
+- **One damaged book in your library no longer stops you from re-voicing a series,** and Castwright tells you when it can't read a book of that series, or when a change fails. (#6601)
 
 # Castwright 1.18.0
 

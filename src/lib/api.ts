@@ -2507,10 +2507,15 @@ async function realSetVoiceOverrideLinked(
       body: JSON.stringify({ override }),
     },
   );
-  if (!res.ok)
-    throw new Error(
-      `Linked voice override failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+  if (!res.ok) {
+    let detail = '';
+    try {
+      detail = ((await res.json()) as { error?: string }).error ?? '';
+    } catch {
+      /* not json */
+    }
+    throw new Error(detail || `The voice could not be saved (${res.status}).`);
+  }
   return res.json();
 }
 

@@ -228,6 +228,15 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
   /* Guards the approve loop against a second click + a close mid-flight (so a
      dispatch doesn't fire against a reset slice). */
   const runningRef = useRef(false);
+  /* The book of the window on screen; null once it closed. A request of a run that is over
+     must not mark a row of the next one. */
+  const shownBookRef = useRef<string | null>(null);
+  useEffect(() => {
+    shownBookRef.current = bookId;
+    return () => {
+      shownBookRef.current = null;
+    };
+  }, [bookId]);
 
   /* Serial design queue — every voice design (the propose batch, Re-design,
      Regenerate) runs through this single FIFO so only one /qwen/design-voice
@@ -466,6 +475,9 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     /* PR #4109 review pass 3 -- every other `failed` entry (the route's name guard, lock
        contention, a missing cast) is not a kept clone, and is reported as what it is. */
     const failedBookTitles = new Set<string>();
+    /* #6601 */
+    const unreadableTitles = new Set<string>();
+    const rejectedNames: string[] = [];
     for (const p of included) {
       const character = charById.get(p.characterId);
       if (!character || !p.proposedVoiceId) continue;
@@ -481,6 +493,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
           engine: 'qwen',
           name: p.proposedVoiceId,
         });
+        for (const title of linked.unreadableBooks ?? []) unreadableTitles.add(title);
         for (const f of linked.failed) {
           (isCloneRefusal(f) ? refusedBookTitles : failedBookTitles).add(f.bookTitle);
         }
@@ -545,9 +558,18 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         }
         dispatch(rebaselineActions.proposalApplied({ characterId: p.characterId }));
         applied += 1;
-      } catch {
-        /* A failed series write leaves the row un-applied; the next cast
+      } catch (e) {
+        /* A failed series write leaves the row un-applied and says why; the next cast
            hydrate reconciles. We don't abort the rest of the batch. */
+        rejectedNames.push(character.name);
+        if (shownBookRef.current === bookId) {
+          dispatch(
+            rebaselineActions.proposalFailed({
+              characterId: p.characterId,
+              error: (e as Error).message || 'The voice could not be saved.',
+            }),
+          );
+        }
       }
     }
     dispatch(rebaselineActions.approveDone({ appliedCount: applied }));
@@ -576,6 +598,24 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
           kind: 'error',
           message: `Couldn't update the voice in: ${[...failedBookTitles].join(', ')}.`,
           dedupeKey: `rebaseline-failed:${bookId}`,
+        }),
+      );
+    }
+    if (rejectedNames.length > 0) {
+      dispatch(
+        notificationsActions.pushToast({
+          kind: 'error',
+          message: `Couldn't change the voice of: ${rejectedNames.join(', ')}.`,
+          dedupeKey: `rebaseline-request-failed:${bookId}`,
+        }),
+      );
+    }
+    if (unreadableTitles.size > 0) {
+      dispatch(
+        notificationsActions.pushToast({
+          kind: 'error',
+          message: `Couldn't read: ${[...unreadableTitles].join(', ')}. ${unreadableTitles.size === 1 ? 'Its' : 'Their'} voices were not changed.`,
+          dedupeKey: `rebaseline-unreadable:${bookId}`,
         }),
       );
     }
