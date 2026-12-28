@@ -419,10 +419,7 @@ def test_qwen_maybe_free_idle_base_declines_a_recently_used_model(monkeypatch):
     assert q._base is not None
 
 
-@pytest.mark.parametrize(
-    "engine,model,cfg",
-    [("kokoro", None, {}), ("coqui", None, {}), ("qwen", "1.7b", {})],
-)
+@pytest.mark.parametrize("engine,model,cfg", [("kokoro", None, {}), ("coqui", None, {})])
 def test_load_steps_offer_the_idle_base_before_coqui(monkeypatch, engine, model, cfg):
     q = fake_qwen(monkeypatch)
     got = main._add_load_steps("cuda:0", engine, model, cfg, [coqui_step()])
@@ -435,12 +432,12 @@ def test_load_steps_offer_the_idle_base_before_coqui(monkeypatch, engine, model,
 @pytest.mark.parametrize(
     "model,cfg,device",
     [
+        ("1.7b", {}, "cuda:0"),
         ("1.7b", {"op": "design"}, "cuda:0"),
         ("1.7b", {"op": "mint"}, "cuda:0"),
         ("1.7b", {"op": "clone"}, "cuda:0"),
         ("0.6b", {}, "cuda:0"),
         (None, {}, "cuda:0"),
-        ("1.7b", {}, "cuda:1"),
     ],
 )
 def test_load_steps_never_offer_a_base_the_op_needs(monkeypatch, model, cfg, device):
@@ -449,7 +446,15 @@ def test_load_steps_never_offer_a_base_the_op_needs(monkeypatch, model, cfg, dev
     assert [s.name for s in got] == ["coqui"]
 
 
-def test_a_17b_load_frees_an_idle_06b_base_to_get_under_the_threshold(monkeypatch, caplog):
+@pytest.mark.parametrize("model,cfg", [("0.6b", {}), (None, {}), ("0.6b", {"op": "clone"})])
+def test_a_06b_load_is_never_offered_the_17b_base(monkeypatch, model, cfg):
+    fake_qwen(monkeypatch)
+    steps = [main.EvictStep("qwen.base17", None, lambda: True), coqui_step()]
+    got = main._add_load_steps("cuda:0", "qwen", model, cfg, steps)
+    assert [s.name for s in got] == ["coqui"]
+
+
+def test_another_engines_load_frees_an_idle_06b_base(monkeypatch, caplog):
     state = {"free": 4600}
     q = fake_qwen(monkeypatch)
     monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: state.update(free=7000))
@@ -457,12 +462,49 @@ def test_a_17b_load_frees_an_idle_06b_base_to_get_under_the_threshold(monkeypatc
     pc.add_load_steps = main._add_load_steps
 
     async def body():
-        assert await resolve(pc) == {"device": "cuda:0"}
+        assert await resolve(pc, engine="coqui", model=None) == {"device": "cuda:0"}
         assert q._base is None
         assert warnings_of(caplog) == []
         return _RAN
 
     run_case(body())
+
+
+def test_freeing_the_06b_base_keeps_the_resident_17b_prompts(monkeypatch):
+    q = fake_qwen(monkeypatch)
+    q._base17 = LOADED
+    q._prompt_cache.update({"v": (["p"], "English"), "v__1.7b": (["p"], "English")})
+    assert q.maybe_free_idle_base(0.0) is True
+    assert list(q._prompt_cache) == ["v__1.7b"]
+
+
+class _LateClaimLock:
+    """Stands in for the lock a free waits on: a use claims the model while it
+    waits, i.e. after the unlocked check and before the one under the lock."""
+
+    def __init__(self, counter):
+        self.claim = counter.claim()
+
+    def __enter__(self):
+        self.claim.__enter__()
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_qwen_free_rechecks_for_a_claim_under_the_lock(monkeypatch):
+    q = fake_qwen(monkeypatch)
+    q._synth_lock = _LateClaimLock(q._base_in_flight)
+    assert q.maybe_free_idle_base(0.0) is False
+    assert q._base is not None
+
+
+def test_kokoro_free_rechecks_for_a_claim_under_the_lock(monkeypatch):
+    k = fake_kokoro(monkeypatch)
+    # The counter keeps the real lock; only the free waits on this one.
+    k._drop_lock = _LateClaimLock(k._in_flight)
+    assert k.maybe_free_idle(0.0) is False
+    assert k._kokoro is not None
 
 
 class _StubBase:

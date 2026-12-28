@@ -344,23 +344,47 @@ def _fake_card(monkeypatch, free_mb: int, total_mb: int = 24000) -> list[int]:
     return probes
 
 
-def _post_batch(client):
+def _post_batch(client, model="0.6b", headers=None):
     return client.post(
         "/synthesize-batch",
-        json={"engine": "qwen", "model": "0.6b", "items": [{"voice": "a", "text": "Hi."}]},
+        json={"engine": "qwen", "model": model, "items": [{"voice": "a", "text": "Hi."}]},
+        headers=headers,
     )
 
 
-def test_batch_load_nocapacity_returns_503(monkeypatch, batch_client):
+def test_batch_load_that_does_not_fit_runs_with_a_warning(monkeypatch, batch_client, caplog):
+    """The route had no admission before #6417, so it never refuses a load."""
     _fake_card(monkeypatch, free_mb=_NO_ROOM_MB, total_mb=8000)
     inflight_before = main._inflight_synth
 
-    r = _post_batch(batch_client)
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = _post_batch(batch_client)
 
-    assert r.status_code == 503
-    assert r.json()["noCapacity"] is True
-    assert batch_client.fake_qwen.batch_calls == 0
+    assert r.status_code == 200
+    assert batch_client.fake_qwen.batch_calls == 1
+    assert [m for m in caplog.messages if "soft recycle threshold" in m]
     assert main._inflight_synth == inflight_before
+
+
+def test_batch_cold_17b_on_a_6gb_card_loads(monkeypatch, batch_client):
+    _fake_card(monkeypatch, free_mb=5744, total_mb=6144)
+
+    r = _post_batch(batch_client, model="1.7b")
+
+    assert r.status_code == 200
+    assert batch_client.fake_qwen.batch_calls == 1
+
+
+def test_batch_load_ignores_the_outside_usage_header(monkeypatch, batch_client):
+    """#4995's `X-Capacity-Foreign: refuse` never applied to this route."""
+    row = {"kind": "cuda", "index": 0, "label": "g0", "totalMb": 24000, "freeMb": 20000, "driverFreeMb": 500}
+    _fake_card(monkeypatch, free_mb=_ROOMY_MB)
+    monkeypatch.setattr(main._placement, "probe", lambda: [dict(row)])
+
+    r = _post_batch(batch_client, headers={"X-Capacity-Foreign": "refuse"})
+
+    assert r.status_code == 200
+    assert batch_client.fake_qwen.batch_calls == 1
 
 
 def test_batch_load_reserves_and_releases(monkeypatch, batch_client):
@@ -406,3 +430,94 @@ def test_batch_flag_off_takes_no_reservation(monkeypatch, batch_client):
     assert r.status_code == 200
     assert batch_client.fake_qwen.live_reservations_during_batch == [0]
     assert probes == []
+
+
+# --- The two Qwen tiers never evict each other (#6417) ---
+# The real ladder, load steps and footprint seeds over a fake card whose free
+# memory follows which tiers are resident.
+
+_CTX_MB, _BASE_MB, _BASE17_MB = 400, 1800, 4200
+
+
+class _TierQwen(_FakeLoadQwen):
+    def synthesize_batch(self, model, items, live_instruct=False):
+        if model == "1.7b":
+            self._ensure_base17_loaded()
+            self._prompt_cache["a__1.7b"] = (["p"], "English")
+        else:
+            self._ensure_base_loaded()
+        return main.SynthBatchResult(pcms=[b"\x00\x00"], sample_rate=24000)
+
+
+@pytest.fixture
+def tier_client(monkeypatch):
+    monkeypatch.delenv("QWEN_DEVICE", raising=False)
+    monkeypatch.delenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", raising=False)
+    fake = _TierQwen()
+    fake._device = "cuda:0"
+    monkeypatch.setitem(main.ENGINES, "qwen", fake)
+    monkeypatch.delitem(main.ENGINES, "kokoro", raising=False)
+    monkeypatch.setenv("SEG_CAPACITY_ADMISSION", "1")
+    monkeypatch.setattr(main._placement, "footprints", main.FootprintTable())
+    monkeypatch.setattr(main._placement, "reclaim", lambda device_key: False)
+    monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: None)
+    main._reset_poison_for_test()
+    with TestClient(main.app) as c:
+        c.fake_qwen = fake  # type: ignore[attr-defined]
+        yield c
+    main._reset_poison_for_test()
+
+
+def _tier_card(monkeypatch, fake, total_mb: int) -> None:
+    def probe():
+        free = total_mb - _CTX_MB
+        free -= _BASE_MB if fake._base is not None else 0
+        free -= _BASE17_MB if fake._base17 is not None else 0
+        return [{"kind": "cuda", "index": 0, "label": "g0", "totalMb": total_mb, "freeMb": free}]
+
+    monkeypatch.setattr(main._placement, "probe", probe)
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        "0.6b,1.7b,0.6b,0.6b,1.7b,0.6b,1.7b,1.7b,0.6b",
+        "1.7b,0.6b,1.7b,0.6b",
+    ],
+)
+def test_mixed_tier_batches_never_evict_a_qwen_tier(monkeypatch, tier_client, order):
+    fake = tier_client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=8188)
+    seen: set[str] = set()
+    evicted: list[tuple[int, str]] = []
+
+    for i, model in enumerate(order.split(",")):
+        assert _post_batch(tier_client, model=model).status_code == 200
+        seen.add(model)
+        if "0.6b" in seen and fake._base is None:
+            evicted.append((i, "0.6b"))
+        if "1.7b" in seen and fake._base17 is None:
+            evicted.append((i, "1.7b"))
+        if "1.7b" in seen and "a__1.7b" not in fake._prompt_cache:
+            evicted.append((i, "1.7b prompts"))
+
+    assert evicted == []
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [({}, {"model": "1.7b"}), ({"model": "1.7b"}, {})],
+    ids=["17b-beside-06b", "06b-beside-17b"],
+)
+def test_load_keeps_the_other_qwen_tier_on_a_6gb_card(monkeypatch, tier_client, caplog, first, second):
+    fake = tier_client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=6144)
+    fake._ensure_base_loaded() if not first else fake._ensure_base17_loaded()
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = tier_client.post("/load", json={"engine": "qwen", **second})
+
+    assert r.status_code == 200
+    assert fake._base is not None and fake._base17 is not None
+    assert [m for m in caplog.messages if "soft recycle threshold" in m]
+    assert _live_reservations() == []

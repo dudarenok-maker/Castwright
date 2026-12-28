@@ -5634,8 +5634,12 @@ class PlacementController:
         add_load_steps: Optional[
             Callable[[str, str, Optional[str], Optional[dict], list["EvictStep"]], list["EvictStep"]]
         ] = None,
+        kept_tier_card: Optional[Callable[[str, Optional[str], Optional[dict]], Optional[str]]] = None,
     ) -> None:
         self.probe = probe
+        # #6417 — the card of a resident model this load must not evict and is
+        # admitted beside even when it does not fit, else None.
+        self.kept_tier_card = kept_tier_card if kept_tier_card is not None else (lambda engine, model, cfg: None)
         # #6417 — extra eviction steps, run for a model load only.
         self.add_load_steps = (
             add_load_steps if add_load_steps is not None
@@ -6456,6 +6460,15 @@ class PlacementController:
                         "needs %d MiB, soft capacity %d MiB; admitted anyway",
                         engine, model, held[0], max(peak - credit_mb, 0), soft,
                     )
+            if held is None:
+                card = self.kept_tier_card(engine, model, cfg)
+                if card is not None and any(key == card for key, _, _ in fresh):
+                    held = self.ledger.hold(card, peak, engine)
+                    log.warning(
+                        "admission (%s): loading model=%s over the soft recycle threshold on %s: "
+                        "needs %d MiB and does not fit beside the other Qwen tier; admitted anyway",
+                        engine, model, card, max(peak - credit_mb, 0),
+                    )
 
         mem_before_mb: Optional[int] = None
         peak_baseline_mb: Optional[int] = None
@@ -7170,19 +7183,16 @@ def _add_load_steps(
     Base, on the target card. Both go immediately before Coqui (last when there
     is no Coqui step).
 
-    The 0.6B step is offered only to a load that does not itself use the 0.6B:
-    another engine's, or a plain 1.7b Qwen synth. Design, mint, clone and 0.6B
-    ops never get it."""
+    The two Qwen tiers never evict each other: the 0.6B step is offered to
+    another engine's load only, and a 0.6B load drops `qwen.base17`."""
+    if engine == "qwen" and "1.7b" not in (model or ""):
+        steps = [step for step in steps if step.name != "qwen.base17"]
     added: list["EvictStep"] = []
     kokoro = ENGINES.get("kokoro")
     if engine != "kokoro" and kokoro is not None and _same_card(_is_resident("kokoro"), device_key):
         added.append(EvictStep("kokoro", "kokoro", lambda: kokoro.maybe_free_idle(0.0)))
     qwen = ENGINES.get("qwen")
-    if (
-        isinstance(qwen, QwenEngine)
-        and _same_card(qwen._device, device_key)
-        and (engine != "qwen" or ("1.7b" in (model or "") and not (cfg or {}).get("op")))
-    ):
+    if engine != "qwen" and isinstance(qwen, QwenEngine) and _same_card(qwen._device, device_key):
         # `reserved_key=None` for the reason given on the other Qwen steps.
         added.append(EvictStep(
             "qwen.base", None, lambda: qwen.maybe_free_idle_base(0.0, "evicted for admission")
@@ -7322,6 +7332,19 @@ def _own_resident_tier(
     return ("qwen.base17", weights, card)
 
 
+def _kept_qwen_tier_card(engine: str, model: Optional[str], cfg: Optional[dict]) -> Optional[str]:
+    """#6417 — PlacementController.kept_tier_card: the card of the OTHER Qwen
+    tier when it is resident and this is a synth, `/load` or clone load, else
+    None. That load never evicts it, so it is admitted beside it."""
+    if engine != "qwen" or (cfg or {}).get("op") not in (None, "clone"):
+        return None
+    qwen = ENGINES.get("qwen")
+    if not isinstance(qwen, QwenEngine):
+        return None
+    other = qwen._base if "1.7b" in (model or "") else qwen._base17
+    return None if other is None else _qwen_resident_device_key(qwen)
+
+
 def _will_load_model(engine: str, model: Optional[str], cfg: Optional[dict]) -> bool:
     """#6417 — PlacementController.will_load: True when admitting this op would
     load a model. ASR, SPK, an unknown engine and any error answer False."""
@@ -7357,6 +7380,7 @@ _placement = PlacementController(
     any_model_resident=_engine_any_model_resident,
     will_load=_will_load_model,
     add_load_steps=_add_load_steps,
+    kept_tier_card=_kept_qwen_tier_card,
 )
 
 
@@ -8404,8 +8428,12 @@ class QwenEngine(Engine):
                 return False
             self._base = None
             # Cached clone-prompt tensors hold GPU memory, as in `unload()`.
+            # A resident 1.7B-Base keeps its own `__1.7b` entries.
+            keep17 = self._base17 is not None
             with self._cache_lock:
-                self._prompt_cache.clear()
+                for key in list(self._prompt_cache):
+                    if not (keep17 and key.endswith("__1.7b")):
+                        del self._prompt_cache[key]
         _reclaim_host_and_vram()
         log.info("Qwen 0.6B Base unloaded (%s).", reason)
         return True
@@ -15227,18 +15255,21 @@ async def synthesize_batch(req: Request) -> Response:
         # (potentially multi-second) batched forward runs on a worker thread.
         #
         # #6417 — this is normally where a render's Qwen model loads, so a batch
-        # that would load one is admitted like /synthesize: idle models are freed
-        # first, and a load that does not fit the card is refused. A warm batch
-        # takes no reservation.
+        # that would load one frees idle models first. This route never refuses
+        # a load: one that still does not fit goes ahead with a warning. A warm
+        # batch takes no reservation.
         if _capacity_admission_enabled() and _placement.will_load("qwen", model, {}):
             cap = _ENGINE_CAPACITY_PROFILE.get("qwen", {"cpu_capable": False, "heavy": True})
             async with _placement.reservation(
                 "qwen", model, {}, cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
                 pinned=_engine_env_pin("qwen"),
-                foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
-                    return _no_capacity(adm)
+                    log.warning(
+                        "admission (qwen): loading model=%s over the soft recycle threshold: "
+                        "needs %d MiB and does not fit %s; loading anyway",
+                        model, adm["noCapacity"]["neededMb"], adm["noCapacity"]["deviceKey"],
+                    )
                 result = await asyncio.to_thread(
                     engine.synthesize_batch, model, items, live_instruct
                 )
