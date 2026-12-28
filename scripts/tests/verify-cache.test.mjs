@@ -672,6 +672,20 @@ test('stepTouchedByDiff: a scripts/*.mts diff matches test:hooks via globs (#221
   assert.equal(stepTouchedByDiff(stepByName['test:hooks'], diff), true);
 });
 
+// #6562 — Pinokio tests import or read these outside pinokio-scripts/**. Above all,
+// reset-guard.test.js holds reset-guard.js's copy of the refusal sentences to the two
+// .mjs files that write them: without them here, rewording a sentence runs no such test.
+for (const file of [
+  'server/tts-sidecar/scripts/mac-support.mjs',
+  'server/tts-sidecar/scripts/nvidia-driver.mjs',
+  'scripts/git-env.mjs',
+  'server/.env.example',
+]) {
+  test(`stepTouchedByDiff: a ${file} diff matches test:pinokio (#6562)`, () => {
+    assert.equal(stepTouchedByDiff(stepByName['test:pinokio'], [file]), true);
+  });
+}
+
 // Defect D (#2119 review): verify.yml matched NO scope, so a workflow-only
 // PR ran zero legs — in cloud AND locally. This suite's own stepTouchedByDiff
 // assertions against real workflow paths are what must stay in scope when
