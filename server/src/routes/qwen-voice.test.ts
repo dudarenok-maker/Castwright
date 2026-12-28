@@ -107,7 +107,12 @@ vi.mock('node:fs', async (importOriginal) => {
     if (fsFault.hide(args[0])) throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
     return found;
   }) as typeof actual.readFileSync;
-  return { ...actual, existsSync, readFileSync };
+  const statSync = ((...args: Parameters<typeof actual.statSync>) => {
+    const found = actual.statSync(...args);
+    if (fsFault.hide(args[0])) throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    return found;
+  }) as typeof actual.statSync;
+  return { ...actual, existsSync, readFileSync, statSync };
 });
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
@@ -3331,5 +3336,51 @@ describe('#6665 -- a voice file hidden for one look', () => {
     const outcome = await persistEmotionVariant(bookDir, 'maerin', 'angry', 'qwen-v_maerin__angry');
     fsFault.hidden = '';
     expect(outcome).toBe('applied');
+  });
+
+  /* maerin re-keyed to `qwen-minted-1` while a take of hers was rendering on the legacy key. */
+  async function minted() {
+    const bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, BOOK);
+    const castPath = join(bookDir, '.audiobook', 'cast.json');
+    const cast = JSON.parse(readFileSync(castPath, 'utf8'));
+    Object.assign(cast.characters.find((c: { id: string }) => c.id === 'maerin'), {
+      voiceId: 'v_maerin',
+      voiceUuid: 'minted-1',
+    });
+    writeFileSync(castPath, JSON.stringify(cast));
+    mkdirSync(qwenDir(), { recursive: true });
+    writeFileSync(real('.pt'), 'BASE');
+    writeFileSync(join(qwenDir(), 'qwen-minted-1.pt'), 'BASE');
+    writeFileSync(real('__angry.pt'), 'STALE');
+    const { persistEmotionVariant } = await import('./qwen-voice.js');
+    const run = () => persistEmotionVariant(bookDir, 'maerin', 'angry', 'qwen-v_maerin__angry');
+    const dest = join(qwenDir(), 'qwen-minted-1__angry.pt');
+    return { run, dest };
+  }
+
+  it.each(
+    ['qwen-minted-1.json', 'qwen-minted-1__angry.json', 'qwen-minted-1__angry.pt'].flatMap((name) =>
+      [0, 1].map((n) => [name, n] as const),
+    ),
+  )('a stale take does not replace the current one though %s is hidden at look %i', async (name, n) => {
+    const { run, dest } = await minted();
+    writeFileSync(join(qwenDir(), 'qwen-minted-1.json'), JSON.stringify({ rev: 'r2' }));
+    writeFileSync(join(qwenDir(), 'qwen-minted-1__angry.json'), JSON.stringify({ baseRev: 'r2' }));
+    writeFileSync(real('__angry.json'), JSON.stringify({ baseRev: 'r1' }));
+    writeFileSync(dest, 'CURRENT');
+    Object.assign(fsFault, { hidden: name, skip: n });
+    await run();
+    fsFault.hidden = '';
+    expect(readFileSync(dest, 'utf8')).toBe('CURRENT');
+  });
+
+  it('a take is not written over a separated voice whose record is hidden once', async () => {
+    const { run, dest } = await minted();
+    const { recordSeparatedVoice, UNNAMED_OWN_STAMP } = await import('../workspace/separated-voices.js');
+    await recordSeparatedVoice('minted-1', UNNAMED_OWN_STAMP);
+    fsFault.hidden = join('separated', 'minted-1');
+    await run();
+    expect(fsFault.hidden).toBe(''); // the fault fired
+    expect(existsSync(dest)).toBe(false);
   });
 });

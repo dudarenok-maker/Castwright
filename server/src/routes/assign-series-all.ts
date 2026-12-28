@@ -17,7 +17,7 @@ import {
 import { castJsonPath } from '../workspace/paths.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { readJson, writeTextAtomic } from '../workspace/state-io.js';
-import { isLibraryVoiceUuid } from '../workspace/voice-library.js';
+import { isLibraryVoiceUuidOnRecheck } from '../workspace/voice-library.js';
 import type { SeriesBooks } from './assign-series-books.js';
 import { normaliseCastCharacter } from './voices.js';
 
@@ -56,7 +56,7 @@ export async function sharedIdentity(picked: Row, rows: Row[]): Promise<{ voiceI
   const voiceId = voiceLinkId(asRejoining(picked), rows);
   const lent = borrowsVoiceLink(asRejoining(picked), rows);
   const own = lent ? undefined : picked.voiceUuid;
-  const voiceUuid = own && !isLibraryVoiceUuid(own) && !(await isSeparatedVoice(own)) ? own : nanoid();
+  const voiceUuid = own && !(await isLibraryVoiceUuidOnRecheck(own)) && !(await isSeparatedVoice(own)) ? own : nanoid();
   return { voiceId, voiceUuid };
 }
 

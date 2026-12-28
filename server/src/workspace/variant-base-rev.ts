@@ -236,16 +236,15 @@ export async function dropStaleVariants<T>(rows: T[]): Promise<T[]> {
       if (baseRev === UNKNOWN) return row;
       const kept: Record<string, unknown> = {};
       let dropped = false;
-      for (const [emotion, v] of Object.entries(variants)) {
-        if (v) {
-          const variantRev = await readRevField(`${baseKey}__${emotion}`, 'baseRev');
-          if (variantRev !== UNKNOWN && variantRev !== baseRev) {
-            dropped = true;
-            continue;
-          }
-        }
-        kept[emotion] = v;
-      }
+      /* #6665 -- read together: the absent ones then share one recheck wait. */
+      const entries = Object.entries(variants);
+      const revs = await Promise.all(
+        entries.map(([emotion, v]) => (v ? readRevField(`${baseKey}__${emotion}`, 'baseRev') : UNKNOWN)),
+      );
+      entries.forEach(([emotion, v], i) => {
+        if (revs[i] !== UNKNOWN && revs[i] !== baseRev) dropped = true;
+        else kept[emotion] = v;
+      });
       if (!dropped) return row;
       const nextQwen: Record<string, unknown> = { ...qwen };
       if (Object.keys(kept).length > 0) nextQwen.variants = kept;

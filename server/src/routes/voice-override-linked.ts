@@ -52,7 +52,7 @@ import {
 import { existsSync } from 'node:fs';
 import { nanoid } from 'nanoid';
 import { qwenVoicePtPath } from '../workspace/paths.js';
-import { isCloneEntry, isLibraryVoiceUuid, readEntry } from '../workspace/voice-library.js';
+import { isCloneEntry, isLibraryVoiceUuidOnRecheck, readEntry } from '../workspace/voice-library.js';
 import {
   forgetSeparatedVoice,
   isDeclineSeparatedVoiceSync,
@@ -401,7 +401,7 @@ interface SavedRow {
    is not one that is gone, unless no written row plays one (`played`). */
 async function voiceToLeaveWith(row: PersistedCharacter, key: string, played: boolean): Promise<VoiceCopy> {
   if (!row.overrideTtsVoices?.qwen?.libraryUuid) {
-    if (isLibraryVoiceUuid(row.voiceUuid)) {
+    if (await isLibraryVoiceUuidOnRecheck(row.voiceUuid)) {
       const entry = await readEntry(row.voiceUuid!);
       if (!entry || isCloneEntry(entry)) {
         throw new RetryableForkError('It is a My voices file that cannot be copied. Assign the character a voice again.');

@@ -80,6 +80,20 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...actual, default: { ...actual, stat }, stat };
 });
 
+/* #6665 -- the Nth look that would find a My voices entry's folder finds nothing. */
+const entryFault = vi.hoisted(() => ({ uuid: '', skip: 0 }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const existsSync = (path: Parameters<typeof actual.existsSync>[0]) => {
+    const found = actual.existsSync(path);
+    const entryDir = found && entryFault.uuid && /voice-library[\\/][^\\/]+$/.test(String(path));
+    if (!entryDir || !String(path).endsWith(entryFault.uuid) || entryFault.skip-- > 0) return found;
+    entryFault.uuid = '';
+    return false;
+  };
+  return { ...actual, default: { ...actual, existsSync }, existsSync };
+});
+
 /* Lets one test hold a file open against its rename. */
 const renameFault = vi.hoisted(() => ({ suffix: '' }));
 vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
@@ -2113,6 +2127,37 @@ describe('a Save of a My voices name and the entry it names (#6456)', () => {
     },
   );
 
+  it.each(['JSON design', 'Keep'].flatMap((way) => [0, 1, 2, 3].map((n) => [way, n] as const)))(
+    'a %s of a row on the entry’s uuid leaves the library file, its folder hidden at look %i (#6665)',
+    async (way, n) => {
+      await entry();
+      writeBook('Book One', 1, [badRow()]);
+      let preview: Row = {};
+      if (way === 'Keep') preview = (await design('Book One', { preview: true })).body;
+      Object.assign(entryFault, { uuid: 'lib-1', skip: n });
+      const res =
+        way === 'Keep'
+          ? await post('Book One', 'wren/promote-voice', {
+              previewVoiceId: preview.voiceId,
+              sampleVoiceId: 'wren',
+              modelKey: QWEN_KEY,
+            })
+          : await design('Book One');
+      entryFault.uuid = '';
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(readPt(LIB)).toBe('LIB-VOICE');
+    },
+  );
+
+  it('the series’ shared uuid is never the entry’s, its folder hidden once (#6665)', async () => {
+    await entry();
+    const { sharedIdentity } = await import('./assign-series-all.js');
+    entryFault.uuid = 'lib-1';
+    const identity = await sharedIdentity(badRow() as never, [badRow() as never]);
+    expect(entryFault.uuid).toBe('');
+    expect(identity.voiceUuid).not.toBe('lib-1');
+  });
+
   it.each(['JSON design', 'Keep'])(
     'a rebaseline Re-design (%s) leaves every book off the My voices slot',
     async (way) => {
@@ -3933,7 +3978,7 @@ describe('a series write from a row that borrows its link and holds a slot on th
     expect(readPt('qwen-bob-uuid__angry')).toBe('BOB-ANGRY');
   });
 
-  it('a cloned My voice is never copied to an ordinary uuid', async () => {
+  it.each([undefined, 0, 1])('a cloned My voice is never copied to an ordinary uuid (folder hidden at look %s)', async (n) => {
     await writeEntry({
       voiceUuid: 'clone-1',
       name: 'A Clone',
@@ -3949,7 +3994,9 @@ describe('a series write from a row that borrows its link and holds a slot on th
     writeBook('Book One', 1, [designed('bob', 'clone-1'), designed('wren', 'clone-1')]);
     const folder = dirname(qwenVoicePtPath('qwen-clone-1'));
     const files = readdirSync(folder).sort();
+    if (n !== undefined) Object.assign(entryFault, { uuid: 'clone-1', skip: n }); // #6665
     await refused('cannot be copied');
+    entryFault.uuid = '';
     expect(readdirSync(folder).sort()).toEqual(files);
   });
 

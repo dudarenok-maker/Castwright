@@ -51,7 +51,7 @@ import {
   qwenVoicesDir,
 } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
-import { isCloneEntry, isLibraryVoiceUuid, readEntry } from '../workspace/voice-library.js';
+import { isCloneEntry, isLibraryVoiceUuidOnRecheck, readEntry } from '../workspace/voice-library.js';
 import { renameWithRetry, RENAME_RETRY_DELAYS_MS, RETRYABLE_CODES } from '../workspace/atomic-rename.js';
 import { ABSENT_RECHECK_MS, existsOnRecheck, onRecheck, renameOptionalWithRetry } from '../workspace/rename-optional.js';
 import { withCastLock, withCastLocks } from '../workspace/cast-lock.js';
@@ -457,14 +457,15 @@ function variantOnMintedKey(
   variantVoiceId: string,
 ): string | null {
   if (landedBase !== `qwen-${c.voiceId ?? c.id}` || !c.voiceUuid || c.overrideTtsVoices?.qwen?.libraryUuid) return null;
-  if (isSeparatedVoiceSync(c.voiceUuid)) return null;
+  /* #6665 -- no record is believed only on a second look: a miss would write over that voice. */
+  if (onRecheckSync(() => isSeparatedVoiceSync(c.voiceUuid!))) return null;
   const newKey = `qwen-${c.voiceUuid}`;
   const dir = dirname(qwenVoicePtPath(landedBase));
   const landedPt = shaOnRecheck(join(dir, `${landedBase}.pt`));
   if (landedPt === null || landedPt !== shaOnRecheck(join(dir, `${newKey}.pt`))) return null;
   const dest = `${newKey}__${emotion}`;
   const newRev = jsonField(dir, newKey, 'rev');
-  const destCurrent = existsSync(join(dir, `${dest}.pt`)) && jsonField(dir, dest, 'baseRev') === newRev;
+  const destCurrent = shaOnRecheck(join(dir, `${dest}.pt`)) !== null && jsonField(dir, dest, 'baseRev') === newRev;
   if (destCurrent && jsonField(dir, variantVoiceId, 'baseRev') !== newRev) return dest;
   const same = VARIANT_MEMBERS.every((s) => fileSha(join(dir, `${variantVoiceId}${s}`)) === fileSha(join(dir, `${dest}${s}`)));
   if (!same) {
@@ -475,20 +476,30 @@ function variantOnMintedKey(
   return shaOnRecheck(join(dir, `${dest}.pt`)) ? dest : null;
 }
 
-/* #6665 -- `fileSha`, with a second look at a file it finds absent. Synchronous,
-   like its caller inside a cast lock's transform. */
-function shaOnRecheck(path: string): string | null {
-  const first = fileSha(path);
-  if (first !== null) return first;
+/* #6665 -- `onRecheck`, synchronous, like the callers inside a cast lock's transform. */
+function onRecheckSync<T>(look: () => T): T {
+  const first = look();
+  if (first) return first;
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ABSENT_RECHECK_MS);
-  return fileSha(path);
+  return look();
 }
+
+const shaOnRecheck = (path: string): string | null => onRecheckSync(() => fileSha(path));
 
 /* A sidecar json's `rev` / `baseRev` (variant-base-rev.ts), read synchronously for a
    decision inside a cast lock's sync transform; undefined when absent or unreadable. */
 function jsonField(dir: string, key: string, field: 'rev' | 'baseRev'): string | undefined {
+  const read = () => readFileSync(join(dir, `${key}.json`), 'utf8');
   try {
-    const v = (JSON.parse(readFileSync(join(dir, `${key}.json`), 'utf8')) as Record<string, unknown>)[field];
+    let text: string;
+    try {
+      text = read();
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ABSENT_RECHECK_MS); // #6665
+      text = read();
+    }
+    const v = (JSON.parse(text) as Record<string, unknown>)[field];
     return typeof v === 'string' && v ? v : undefined;
   } catch {
     return undefined;
@@ -746,7 +757,7 @@ export async function readRowForDesign(
       !!(row as BorrowableRow | undefined)?.matchedFrom?.bookId &&
       (!hasSlot(row!) || slotOnLinkFile(row!));
     const borrowed = !!row && !linkedVoice && borrowsVoiceLink(row, cast!.characters);
-    const onEntry = isLibraryVoiceUuid(row?.voiceUuid);
+    const onEntry = await isLibraryVoiceUuidOnRecheck(row?.voiceUuid);
     return { cast, row, borrowed, repair: !!row && !damagedClone && (borrowed || onEntry), onEntry };
   };
   const peek = await read();
@@ -1073,7 +1084,7 @@ async function refuseDesignIfSeriesUnreadable(writer: VoiceWriter, key: string):
   if (!(await bookCastConfirmedOrRetry(writer.bookDir))) return;
   const leaves =
     borrowsVoiceLink(self, rows) ||
-    isLibraryVoiceUuid(self.voiceUuid) ||
+    (await isLibraryVoiceUuidOnRecheck(self.voiceUuid)) ||
     (await needsDesignSeparation(writer.bookDir, self as MarkedCharacter));
   if (leaves && !(await planGroups(writer)).plan.own) return;
   await refuseIfSeriesUnreadable(writer, key);
@@ -1709,7 +1720,7 @@ async function isolateForKeep(
   const staged = body.previewVoiceId;
   const expected = previewVoiceIdFor(qwenStorageKey(row, characterId), bookId, characterId);
   /* The common case: nothing to move or carry. */
-  if (confirmed && staged === expected && !borrowsVoiceLink(row, cast.characters) && !isLibraryVoiceUuid(row.voiceUuid))
+  if (confirmed && staged === expected && !borrowsVoiceLink(row, cast.characters) && !(await isLibraryVoiceUuidOnRecheck(row.voiceUuid)))
     return undefined;
   if (staged !== expected) {
     /* A retry after an earlier Keep carried this preview and then failed: the carried one says so. */
@@ -3006,7 +3017,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
           await notePreviewRowMoved(movedFrom, watcher.key, p.bookId, p.characterId);
         }
       }
-      const onEntry = isLibraryVoiceUuid(current.voiceUuid);
+      const onEntry = await isLibraryVoiceUuidOnRecheck(current.voiceUuid);
       if (!p.preview && (current.voiceId || onEntry)) {
         const moved = await readRowForDesign(p.bookDir, p.characterId, !!p.emotion);
         if (moved && (onEntry ? moved.voiceUuid !== current.voiceUuid : !moved.voiceId)) {

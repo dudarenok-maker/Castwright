@@ -9,10 +9,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /* #6665 -- the next look at the named file finds nothing, as a OneDrive placeholder can. */
-const hidden = vi.hoisted(() => ({ name: '' }));
+const hidden = vi.hoisted(() => ({ name: '', looks: [] as string[] }));
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
   const existsSync = (path: Parameters<typeof actual.existsSync>[0]) => {
+    hidden.looks.push(String(path));
     if (!hidden.name || !String(path).endsWith(hidden.name)) return actual.existsSync(path);
     hidden.name = '';
     return false;
@@ -183,5 +184,26 @@ describe('#6665 -- a voice json hidden for one look', () => {
     await mod.recordCopiedFrom('qwen-dst', 'qwen-src');
     expect(read('qwen-dst').copiedFrom).toEqual(['qwen-src', 'qwen-first']);
     expect(read('qwen-dst').copiedAt['qwen-first']).toBe('t1');
+  });
+
+  it('a row’s moods are looked for together, so their rechecks share one wait', async () => {
+    write('qwen-u1', { rev: 'r2' });
+    const names = ['angry', 'sad', 'excited'];
+    const variants = Object.fromEntries(names.map((e) => [e, { name: `qwen-u1__${e}` }]));
+    hidden.looks.length = 0;
+    await mod.dropStaleVariants([row(variants)]);
+    const looks = hidden.looks.filter((p) => p.includes('__'));
+    expect(looks).toHaveLength(6);
+    expect(new Set(looks.slice(0, 3)).size).toBe(3);
+  });
+
+  it('the moods kept stay in their order', async () => {
+    write('qwen-u1', { rev: 'r2' });
+    write('qwen-u1__sad', { baseRev: 'r2' });
+    write('qwen-u1__angry', { baseRev: 'r1' });
+    write('qwen-u1__excited', { baseRev: 'r2' });
+    const variants = Object.fromEntries(['sad', 'angry', 'excited'].map((e) => [e, { name: `qwen-u1__${e}` }]));
+    const [out] = await mod.dropStaleVariants([row(variants)]);
+    expect(Object.keys(variantsOf(out)!)).toEqual(['sad', 'excited']);
   });
 });
