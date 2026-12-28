@@ -9,7 +9,7 @@
 // it points at. These tests load pinokio.js for real and assert the layout.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { existsSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const path = require('node:path');
 
 const LAUNCHER_DIR = path.resolve(__dirname, '..'); //         .../pinokio-scripts
@@ -42,7 +42,7 @@ const STATES = [
   { installed: true, running: false, url: null, resetting: true },
 ];
 const stubInfo = (s) => ({
-  exists: () => s.installed, // pinokio.js ANDs node_modules + server/.env
+  exists: () => s.installed, // pinokio.js needs node_modules, server/.env, dist/ and the completion marker (or the pre-change migration)
   running: (script) =>
     Boolean(
       {
@@ -188,4 +188,56 @@ test('install.js falls back to bare npm ci, under the negated condition, next to
     NPM_CI_PAIRS.map(([, fallback]) => fallback),
     'install.js has a bare npm ci outside the guarded fallbacks',
   );
+});
+
+// #6538 — Install and Reset maintain the two files the menu reads. The names come
+// from pinokio.js's own source, so a rename on one side only goes red.
+const PINOKIO_SOURCE = readFileSync(path.join(REPO_ROOT, 'pinokio.js'), 'utf8');
+const rootFile = (constant) => {
+  const found = PINOKIO_SOURCE.match(new RegExp(`^const ${constant} = '([^']+)';`, 'm'));
+  assert.ok(found, `pinokio.js: no ${constant} constant`);
+  return `../${found[1]}`;
+};
+const MARKER_PATH = rootFile('MARKER');
+const STARTED_PATH = rootFile('STARTED');
+const assertRemoves = (step, file, label) => {
+  assert.equal(step.method, 'fs.rm', label);
+  assert.equal(step.params.path, file, label);
+};
+// Pinokio ignores an empty fs.write and creates no file.
+const assertWrites = (step, file, label) => {
+  assert.equal(step.method, 'fs.write', label);
+  assert.equal(step.params.path, file, label);
+  assert.ok(typeof step.params.text === 'string' && step.params.text.length > 0, `${label}: empty text`);
+};
+const writesOf = (steps, file) => steps.filter((s) => s.method === 'fs.write' && s.params.path === file);
+
+test('install.js removes any old marker first, then records that an install began (#6538)', () => {
+  const steps = scriptSteps('install');
+  assertRemoves(steps[0], MARKER_PATH, 'install.js step 0 must remove the marker');
+  assertWrites(steps[1], STARTED_PATH, 'install.js step 1 must write the started file');
+});
+
+test('install.js writes the marker as its very last step and nowhere else (#6538)', () => {
+  const steps = scriptSteps('install');
+  assertWrites(steps.at(-1), MARKER_PATH, 'the last install.js step must write the marker');
+  assert.equal(writesOf(steps, MARKER_PATH).length, 1, 'only the last step may write the marker');
+});
+
+test('reset.js removes the marker first, records that it began, then reinstalls (#6538)', () => {
+  const steps = scriptSteps('reset');
+  assertRemoves(steps[0], MARKER_PATH, 'reset.js step 0 must remove the marker');
+  assertWrites(steps[1], STARTED_PATH, 'reset.js step 1 must write the started file');
+  assert.equal(writesOf(steps, MARKER_PATH).length, 0, 'reset.js must not write the marker');
+  assert.equal(steps.at(-1).method, 'script.start');
+  assert.deepEqual(steps.at(-1).params, { uri: 'install.js' });
+});
+
+test('install.js and reset.js use exactly the file names pinokio.js reads (#6538)', () => {
+  for (const name of ['install', 'reset']) {
+    const used = scriptSteps(name)
+      .filter((s) => ['fs.write', 'fs.rm'].includes(s.method) && s.params.path.includes('castwright'))
+      .map((s) => s.params.path);
+    assert.deepEqual([...new Set(used)].sort(), [STARTED_PATH, MARKER_PATH].sort(), `${name}.js`);
+  }
 });

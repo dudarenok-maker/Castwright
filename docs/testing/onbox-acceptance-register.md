@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 39 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 40 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 14 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**63 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**64 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A155 -->
+<!-- next-id: A156 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -793,6 +793,21 @@ CI builds the runtime but renders nothing with it.
 
 **Criteria:** Plan 313, "Manual acceptance walkthrough", steps 8 and 10; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
+### A155 · A voice assigned from a My voices card renders on the real engine, and "Only this book" stays different ([#4948](https://github.com/dudarenok-maker/Castwright/issues/4948), plan [312](../features/312-assign-my-voices-card.md)) · **the GPU box, a real Qwen sidecar, a real two-book series with a Kokoro character**
+
+Assign on a My voices card can switch a character to Qwen, and can keep it different in one book of a series. The automated tests prove the writes with fixtures and the dialog against the mock. No engine has loaded or rendered a voice assigned this way.
+
+**Owed:**
+
+- **A switched Kokoro character renders in the new voice.** From a My voices card, assign a voice to a character on Kokoro and accept the switch to Qwen. Render a chapter where that character speaks. No fallback question may appear, and the lines must sound like the card's voice.
+- **"Only this book" survives a later design.** In a two-book series where one person is in both, assign with **Only this book** in book one. Design a new voice for that person in book two, render their lines in both books and listen: book one must sound as before, and book two as the new design.
+
+**Proven so far:** `server/src/routes/voice-library.test.ts` and `voices.series-separation.test.ts` prove the writes and the separation, and `e2e/responsive/my-voices-assign.spec.ts` proves the flow against the mock. Nothing on the box.
+
+**Setup:** The GPU box with the real Qwen sidecar, a designed My voice, and a two-book series with confirmed casts that share a character, on a build that contains the #4948 change.
+
+**Criteria:** Plan [312](../features/312-assign-my-voices-card.md), "Manual acceptance walkthrough". Clears when the two bullets are recorded with the voice names and what was heard. Issue [#4948](https://github.com/dudarenok-maker/Castwright/issues/4948).
+
 ## Group B — local Ollama analyzer only
 
 <!-- next-id: B115 -->
@@ -1192,13 +1207,16 @@ The menu guard and the retry are unit-tested with fake Pinokio accessors and a f
 - **Menu during Reset.** On an install of a release carrying #6460, press Reset. Until it finishes the menu shows only "Resetting…" (or "Installing…" once Reset hands over to Install): never Start, Update or Reset.
 - **A fresh Install runs the expected npm ci step and completes.** In the Install terminal, record which step ran for each of the root and `server/` installs: the helper (`node pinokio-scripts/lib/npm-ci-retry.js --retry-action Install`, with `--prefix server` for `server/`) or the bare fallback (`npm ci --include=dev`, `npm --prefix server ci --include=dev`), and that the Install completed. Before a release carrying #6460 is published, a fresh Install checks out v1.18.0, which has no helper and no menu guard: expect the fallback, and the helper and "Installing…" bullets need a published release that carries #6460, where the helper is expected.
 - **A brief lock is retried.** During an Update, hold one file under `node_modules` open without sharing (for example, in PowerShell, `$f=[IO.File]::Open('<app>\node_modules\<any package>\package.json','Open','Read','None')`, then `$f.Close()` about 5 seconds later). The terminal shows `[npm-ci-retry] npm ci hit a Windows file lock (EBUSY)` or `(EPERM)` with a retry line, and the Update completes.
-- **A lock that stays is reported.** Hold the file for the whole Update: after the last attempt the terminal shows the "still hit a file lock … run Update again" line and the Update stops; release the file, run Update again, and it completes. During an Install, including the one a Reset starts, the final line reads "run Install again, or Reset if the menu shows Start instead", so after a Reset it names Reset as well and record the menu after it stops: Install, or Start, Update and Reset, never Resetting… or Installing… alone.
+- **A lock that stays is reported.** Hold the file for the whole Update: after the last attempt the terminal shows the "still hit a file lock … run Update again" line and the Update stops; release the file, run Update again, and it completes. During an Install, including the one a Reset starts (held as in the failed Reset-Install bullet below), on a release carrying #6538 the final line ends "run Install again." and, after a Reset, the menu shows Install.
+- **The marker after a fresh Install.** When Install finishes, `<app>\.castwright-installed` and `<app>\.castwright-install-started` exist, `git -C <app> status --short` lists neither once a release carrying #6538 is checked out, and the menu shows Start, Update and Reset.
+- **A failed Reset-Install.** On a release carrying #6538, press Reset. Reset deletes `node_modules`, so make the hold after its deletes, while Install is still on the conda or resolve-release step: create the folder if it is missing (`New-Item -ItemType Directory -Force '<app>\node_modules'`), then create `<app>\node_modules\hold.txt` and hold it open in PowerShell with `$h = [IO.File]::Open('<app>\node_modules\hold.txt','OpenOrCreate','ReadWrite','None')`, so that `npm ci` fails on every attempt. While it runs and after it stops, `.castwright-installed` is absent, and the menu afterwards shows Install, not Start. Release the file with `$h.Close()`, run Install: the marker is back and Start is offered.
+- **An upgraded pre-change install.** Update an install made before #6538 (neither file present) to a release carrying it: the menu still shows Start, Update and Reset, `.castwright-installed` now exists and `.castwright-install-started` does not.
 
 **Proven so far:** Not yet run.
 
 **Setup:** A Windows box with Pinokio and Castwright installed; no GPU. The retry lives in `update.js`, and Pinokio runs the `update.js` of the release being updated FROM, so the retry bullets need an install already on a release carrying #6460 (update once to get there, then test on the next Update).
 
-**Criteria:** The bullets above; issue [#6460](https://github.com/dudarenok-maker/Castwright/issues/6460).
+**Criteria:** The bullets above; issues [#6460](https://github.com/dudarenok-maker/Castwright/issues/6460) and [#6538](https://github.com/dudarenok-maker/Castwright/issues/6538).
 
 ## Group G — GitHub Actions itself
 

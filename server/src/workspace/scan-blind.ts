@@ -50,11 +50,14 @@ export const SCAN_BLIND_MESSAGE =
 export class ScanBlindError extends Error {
   /** Server-log-only specifics (e.g. `cannot list <absolute path>`). Never send to a client. */
   readonly detail: string;
+  /** The book whose file could not be read, when the walk knows it. A title, safe to send. */
+  readonly bookTitle?: string;
 
-  constructor(detail: string, options?: { cause?: unknown }) {
+  constructor(detail: string, options?: { cause?: unknown; bookTitle?: string }) {
     super(SCAN_BLIND_MESSAGE, options);
     this.name = 'ScanBlindError';
     this.detail = detail;
+    this.bookTitle = options?.bookTitle;
   }
 }
 
