@@ -2,6 +2,8 @@
 
 **What's new in 1.19.0**
 
+- **More spoken lines get the right speaker.** A line such as “said Tom's sister Mara” could move Mara's words to Tom. Castwright now keeps the speaker the model picked and marks the line for you to check. Analyse a book again to get this. (#6492)
+- **In Chinese books, spoken lines now stay with the person who says them.** A line could go to whoever spoke next. Analyse a book again to get this. (#6491)
 - **Kokoro no longer stops the voice engine when Castwright is in a folder with a long path, and it now works when your Windows user name or folder has accents or other special letters.** (#6394)
 - **A short book's Manuscript page no longer opens empty.** (#6398)
 - **The Manuscript page now opens on the first chapter that isn't excluded, not on chapter 3.** (#6488)
