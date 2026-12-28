@@ -730,6 +730,20 @@ describe('rehydrateUnitsStage2 a split found nowhere (#6490)', () => {
     expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
   });
 
+  it('only ever lowers the confidence of a marked line', () => {
+    const marked = (confidence?: number) => ({
+      id: 1,
+      chapterId: 1,
+      characterId: 'a',
+      text: 'Word was said.',
+      ...(confidence === undefined ? {} : { confidence }),
+      review: 'split' as const,
+    });
+    const lines = [marked(0.3), marked()];
+    applyReviewMarks(lines);
+    expect(lines.map((line) => line.confidence)).toEqual([0.3, 0.5]);
+  });
+
   it('accepts as many as 5% of the lines and rejects one more', () => {
     expect(accepted(withLost(40, [3, 9])).sentences).toHaveLength(40);
     expect(rejected(withLost(40, [3, 9, 20]))).toMatchObject({ reason: 'split-not-found' });
