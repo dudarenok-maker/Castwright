@@ -9,7 +9,7 @@
 // `Error:`, so a refusal starts with that, and the check's own output is never
 // passed on (a crash text would stop Reset too).
 const { spawnSync } = require('node:child_process');
-const { readFileSync } = require('node:fs');
+const { existsSync } = require('node:fs');
 const path = require('node:path');
 
 const APP_ROOT = path.resolve(__dirname, '..', '..');
@@ -24,6 +24,10 @@ const MAC_SENTENCES = [
     NOTHING_CHANGED,
 ];
 const DRIVER_SENTENCE = /Your NVIDIA driver is version /;
+// Replaces the check's own hint: Reset reads no in-app choice, only its environment.
+const CPU_ROUTE =
+  'If there is no such driver for your card, add the line ACCELERATOR=cpu to the ENVIRONMENT ' +
+  'file of this app (Configure in Pinokio), then press Reset again. Everything then runs on the CPU.';
 const GOES_ON = '[reset-guard] The computer check did not stop Reset. Going on.\n';
 
 /** The refusal in the check's result, or null when it did not clearly refuse. */
@@ -35,20 +39,10 @@ function refusalIn({ status, error, stdout, stderr }) {
   return line ? line.replace(PREFIX, '') : null;
 }
 
-/** `--check` reads no stamp, so it also refuses the driver for a runtime that does not use it. */
-function runtimeIsNvidia(readFile) {
-  try {
-    const stamp = readFile(path.join(SIDECAR_DIR, '.venv', '.venv-stamp.json'), 'utf8');
-    return JSON.parse(stamp)?.profile === 'nvidia';
-  } catch {
-    return false; // no runtime to lose, or one nobody can read
-  }
-}
-
 /** @returns {number} the exit code: 1 to stop Reset, 0 to let it go on. */
 function runResetGuard({
   spawn = spawnSync,
-  readFile = readFileSync,
+  exists = existsSync,
   write = (text) => process.stderr.write(text),
 } = {}) {
   try {
@@ -66,13 +60,23 @@ function runResetGuard({
     );
     if (!result.error && result.status === 0) return 0;
     const sentence = refusalIn(result);
-    const refuses =
-      sentence !== null &&
-      (MAC_SENTENCES.some((mac) => sentence.includes(mac)) ||
-        (DRIVER_SENTENCE.test(sentence) && runtimeIsNvidia(readFile)));
-    if (refuses) {
-      write(`Error: Reset stopped, nothing was removed. ${sentence}\n`);
-      return 1;
+    if (sentence !== null) {
+      // The check's text up to here; what follows is the hint CPU_ROUTE replaces.
+      const stated = sentence.slice(
+        0,
+        sentence.indexOf(NOTHING_CHANGED) + NOTHING_CHANGED.length,
+      );
+      let stop = null;
+      if (MAC_SENTENCES.some((mac) => stated.includes(mac))) stop = stated;
+      // Reset deletes the runtime and its stamp, so setup then resolves the profile
+      // `--check` did: whatever built this runtime, a refused driver would lose it.
+      else if (DRIVER_SENTENCE.test(stated) && exists(path.join(SIDECAR_DIR, '.venv'))) {
+        stop = `${stated} ${CPU_ROUTE}`;
+      }
+      if (stop !== null) {
+        write(`Error: Reset stopped, nothing was removed. ${stop}\n`);
+        return 1;
+      }
     }
   } catch {
     // The check could not run: fall through and let Reset go on.

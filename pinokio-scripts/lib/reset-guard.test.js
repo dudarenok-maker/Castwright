@@ -23,31 +23,35 @@ const DRIVER =
   'If there is no such driver for your card, choose CPU only under GPU accelerator, or set the ' +
   'environment variable ACCELERATOR to cpu, and try again. Everything then runs on the CPU.';
 
+// What the guard prints for that: Reset reads no in-app choice, so the hint is replaced.
+const DRIVER_STOP =
+  'Your NVIDIA driver is version 551.61. This release needs version 580 or newer. ' +
+  'Update the driver, then try again. The voice engine was not changed. ' +
+  'If there is no such driver for your card, add the line ACCELERATOR=cpu to the ENVIRONMENT ' +
+  'file of this app (Configure in Pinokio), then press Reset again. Everything then runs on the CPU.';
+
 const refused = (sentence) => ({ status: 1, stdout: '', stderr: `[bootstrap-venv] ${sentence}\n` });
 
-/** Run the guard against one faked `--check` result and one faked stamp. */
-function guard(result, { stamp } = {}) {
+/** Run the guard against one faked `--check` result, with or without a runtime folder. */
+function guard(result, { runtime = true } = {}) {
   const spawns = [];
-  const reads = [];
+  const looks = [];
   let terminal = '';
   const code = runResetGuard({
     spawn: (command, args, options) => {
       spawns.push({ command, args, options });
       return result;
     },
-    readFile: (file) => {
-      reads.push(file);
-      if (stamp === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
-      return stamp;
+    exists: (file) => {
+      looks.push(file);
+      return runtime;
     },
     write: (text) => {
       terminal += text;
     },
   });
-  return { code, terminal, spawns, reads };
+  return { code, terminal, spawns, looks };
 }
-
-const stampOf = (profile) => JSON.stringify({ pythonTag: 'cp312', profile, reqHash: 'x' });
 
 /** The guard let Reset go on: exit 0, at most one line, nothing Pinokio stops on. */
 function assertGoesOn(run) {
@@ -75,22 +79,22 @@ for (const [name, sentence] of [
   ['an old macOS', MACOS],
   ['an Intel Mac', INTEL],
 ]) {
-  test(`refuses on ${name}, whatever the stamp`, () => {
-    for (const stamp of [undefined, stampOf('cpu')]) {
-      const run = guard(refused(sentence), { stamp });
+  test(`refuses on ${name}, with or without a runtime`, () => {
+    for (const runtime of [true, false]) {
+      const run = guard(refused(sentence), { runtime });
       assert.equal(run.code, 1);
       assert.equal(run.terminal, `Error: Reset stopped, nothing was removed. ${sentence}\n`);
     }
   });
 }
 
-test('refuses on an old NVIDIA driver when the runtime was built for nvidia', () => {
-  const run = guard(refused(DRIVER), { stamp: stampOf('nvidia') });
+// Reset deletes the folder with its stamp, so setup then resolves what `--check` did: the
+// stamp says nothing about whether setup will refuse.
+test('refuses on an old NVIDIA driver while a runtime folder exists', () => {
+  const run = guard(refused(DRIVER));
   assert.equal(run.code, 1);
-  assert.equal(run.terminal, `Error: Reset stopped, nothing was removed. ${DRIVER}\n`);
-  assert.deepEqual(run.reads, [
-    path.join(ROOT, 'server', 'tts-sidecar', '.venv', '.venv-stamp.json'),
-  ]);
+  assert.equal(run.terminal, `Error: Reset stopped, nothing was removed. ${DRIVER_STOP}\n`);
+  assert.deepEqual(run.looks, [path.join(ROOT, 'server', 'tts-sidecar', '.venv')]);
 });
 
 test('finds the refusal among other lines, with Windows line ends', () => {
@@ -103,16 +107,9 @@ test('finds the refusal among other lines, with Windows line ends', () => {
   assert.equal(run.terminal, `Error: Reset stopped, nothing was removed. ${MACOS}\n`);
 });
 
-for (const [name, stamp] of [
-  ['a cpu stamp', stampOf('cpu')],
-  ['no stamp', undefined],
-  ['an unreadable stamp', '{ not json'],
-  ['a stamp that is null', 'null'],
-]) {
-  test(`goes on past an old NVIDIA driver with ${name}`, () => {
-    assertGoesOn(guard(refused(DRIVER), { stamp }));
-  });
-}
+test('goes on past an old NVIDIA driver when there is no runtime to lose', () => {
+  assertGoesOn(guard(refused(DRIVER), { runtime: false }));
+});
 
 test('goes on when the check passes', () => {
   const run = guard({ status: 0, stdout: '', stderr: '' });
@@ -122,7 +119,7 @@ test('goes on when the check passes', () => {
 
 test('goes on when the check exits 1 with other text', () => {
   assertGoesOn(
-    guard(refused('FAIL: this venv needs a fresh reinstall'), { stamp: stampOf('nvidia') }),
+    guard(refused('FAIL: this venv needs a fresh reinstall')),
   );
 });
 
@@ -137,7 +134,6 @@ test('goes on when the check crashes, and never prints its output', () => {
       stdout: '',
       stderr: "node:internal/modules\nError: Cannot find module 'bootstrap-venv.mjs'\nerrno -4058\n",
     },
-    { stamp: stampOf('nvidia') },
   );
   assertGoesOn(run);
   assert.doesNotMatch(run.terminal, /Cannot find module/);
@@ -167,7 +163,7 @@ test('refuses on the sentences the setup scripts really write', async () => {
   );
   assert.equal(sentences.length, 3);
   for (const sentence of sentences) {
-    assert.equal(guard(refused(sentence), { stamp: stampOf('nvidia') }).code, 1, sentence);
+    assert.equal(guard(refused(sentence)).code, 1, sentence);
   }
 });
 
