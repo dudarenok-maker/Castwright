@@ -3615,14 +3615,11 @@ qwenVoiceRouter.post(
         renameWithRetry(qwenVoicePtPath(previewVoiceId), qwenVoicePtPath(realVoiceId)),
       );
       /* Best-effort: a preview with no `.json` drops the old one rather than
-         pairing the new embedding with the old voice's manifest. */
-      if (await exists(qwenVoiceSidecarPath(previewVoiceId))) {
-        await renameWithRetry(qwenVoiceSidecarPath(previewVoiceId), qwenVoiceSidecarPath(realVoiceId)).catch(
-          () => {},
-        );
-      } else {
-        await rm(qwenVoiceSidecarPath(realVoiceId), { force: true }).catch(() => {});
-      }
+         pairing the new embedding with the old voice's manifest. #6665 — absent
+         only after a recheck; a manifest that cannot be moved leaves the old one. */
+      await renameOptionalWithRetry(qwenVoiceSidecarPath(previewVoiceId), qwenVoiceSidecarPath(realVoiceId))
+        .then((there) => (there ? undefined : rm(qwenVoiceSidecarPath(realVoiceId), { force: true })))
+        .catch(() => {});
       await stampKeyVoiceId(realVoiceId).catch((e) =>
         console.error('[qwen-voice] could not record the promoted key in the voice json', e),
       );
@@ -3638,12 +3635,17 @@ qwenVoiceRouter.post(
          clip (§2.3, written by the sidecar's design_voice) onto the real key too.
          Best-effort like the .json above (only the .pt is required): a voice
          designed before this fix, or one whose sidecar never wrote a clip, has
-         no `-preview__master.wav` to move — must not 409 the whole promote. */
-      await rm(qwenVoiceWavPath(`${realVoiceId}__master`), { force: true }).catch(() => {});
-      await rename(
+         no `-preview__master.wav` to move — must not 409 the whole promote.
+         #6665 — renamed over the old clip, with retries; the old one is removed
+         only if the preview has none, or has one that cannot be moved. */
+      const clipMoved = await renameOptionalWithRetry(
         qwenVoiceWavPath(`${previewVoiceId}__master`),
         qwenVoiceWavPath(`${realVoiceId}__master`),
-      ).catch(() => {});
+      ).catch((e) => {
+        console.warn('[qwen-voice] promote: could not move the preview reference clip', e);
+        return false;
+      });
+      if (!clipMoved) await rm(qwenVoiceWavPath(`${realVoiceId}__master`), { force: true }).catch(() => {});
 
       /* Refresh the cached audition under the real id (same text, voiceName flips
          preview → real). Best-effort — a miss just means the next "Play 12s"

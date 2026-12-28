@@ -80,6 +80,35 @@ vi.mock('../workspace/cast-lock.js', async (importOriginal) => {
   return { ...actual, withCastLock: vi.fn(actual.withCastLock) };
 });
 
+/* #6665 — passthrough unless a test names a file: `locked` fails its rename with
+   EBUSY, `hidden` fails its first stat or rename with ENOENT (OneDrive). */
+const { fsFault } = vi.hoisted(() => ({
+  fsFault: { locked: '', lockedTimes: 0, hidden: '' },
+}));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const fail = (code: string) => Object.assign(new Error(`mock ${code}`), { code });
+  const hide = (path: unknown) => {
+    if (!fsFault.hidden || !String(path).endsWith(fsFault.hidden)) return;
+    fsFault.hidden = '';
+    throw fail('ENOENT');
+  };
+  return {
+    ...actual,
+    stat: async (...args: Parameters<typeof actual.stat>) => {
+      hide(args[0]);
+      return actual.stat(...args);
+    },
+    rename: async (...args: Parameters<typeof actual.rename>) => {
+      hide(args[0]);
+      if (fsFault.locked && String(args[0]).endsWith(fsFault.locked) && fsFault.lockedTimes-- > 0) {
+        throw fail('EBUSY');
+      }
+      return actual.rename(...args);
+    },
+  };
+});
+
 const AUTHOR = 'Della Renwick';
 const SERIES = 'The Hollow Tide';
 const BOOK = 'The Hollow Tide';
@@ -1174,6 +1203,62 @@ describe('Preview / promote / discard (plan 161 — non-destructive A/B)', () =>
 
     expect(res.status).toBe(200);
     expect(existsSync(join(qwenDir(), 'qwen-v_maerin__master.wav'))).toBe(false);
+  });
+
+  /* #6665 — Keep must ride out a briefly locked or hidden clip or manifest. */
+  describe('promote-voice with a locked or hidden preview file (#6665)', () => {
+    const real = (suffix: string) => join(qwenDir(), `qwen-v_maerin${suffix}`);
+    function stageOldAndNew() {
+      stagedPreviewArtifacts(PREVIEW);
+      writeFileSync(join(qwenDir(), `${PREVIEW}__master.wav`), 'NEW-CLIP');
+      writeFileSync(real('.pt'), 'OLD-EMBEDDING');
+      writeFileSync(real('.json'), JSON.stringify({ voiceId: 'qwen-v_maerin', instruct: 'old' }));
+      writeFileSync(real('__master.wav'), 'OLD-CLIP');
+    }
+    const keep = () =>
+      request(app)
+        .post(`/api/books/${bookId}/cast/maerin/promote-voice`)
+        .send({ previewVoiceId: PREVIEW, sampleVoiceId: 'v_maerin', modelKey: QWEN_KEY });
+    afterEach(() => {
+      Object.assign(fsFault, { locked: '', lockedTimes: 0, hidden: '' });
+    });
+
+    it('a briefly locked reference clip is retried and lands', async () => {
+      stageOldAndNew();
+      Object.assign(fsFault, { locked: `${PREVIEW}__master.wav`, lockedTimes: 2 });
+      expect((await keep()).status).toBe(200);
+      expect(readFileSync(real('__master.wav'), 'utf8')).toBe('NEW-CLIP');
+    });
+
+    it.each([
+      ['manifest', '.json'],
+      ['reference clip', '__master.wav'],
+    ])('a briefly hidden %s is rechecked and lands', async (_what, suffix) => {
+      stageOldAndNew();
+      fsFault.hidden = `${PREVIEW}${suffix}`;
+      expect((await keep()).status).toBe(200);
+      expect(existsSync(join(qwenDir(), `${PREVIEW}${suffix}`))).toBe(false);
+      expect(JSON.parse(readFileSync(real('.json'), 'utf8')).instruct).toBe('a brand new take');
+      expect(readFileSync(real('__master.wav'), 'utf8')).toBe('NEW-CLIP');
+    });
+
+    it('a clip that stays locked takes the old voice’s clip with it, and Keep succeeds', async () => {
+      stageOldAndNew();
+      Object.assign(fsFault, { locked: `${PREVIEW}__master.wav`, lockedTimes: Infinity });
+      expect((await keep()).status).toBe(200);
+      expect(existsSync(real('__master.wav'))).toBe(false);
+    }, 20_000);
+
+    it('a preview with no clip and no manifest leaves none of the old voice’s behind', async () => {
+      stageOldAndNew();
+      rmSync(join(qwenDir(), `${PREVIEW}.json`));
+      rmSync(join(qwenDir(), `${PREVIEW}__master.wav`));
+      expect((await keep()).status).toBe(200);
+      expect(existsSync(real('__master.wav'))).toBe(false);
+      /* The route writes a fresh manifest afterwards; none of the old one survives. */
+      const manifest = existsSync(real('.json')) ? readFileSync(real('.json'), 'utf8') : '';
+      expect(manifest).not.toContain('"old"');
+    });
   });
 
   it('promote-voice makes the redesigned character’s emotion variants stale (no cast.json write; files left for the startup sweep)', async () => {

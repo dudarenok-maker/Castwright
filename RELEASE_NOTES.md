@@ -68,6 +68,7 @@
 - **In Pinokio, Start is no longer offered while an Install, Update or Reset is still running,** so none of them can be broken by starting the app half-way. (#6460)
 - **Quoted passages in Markdown books no longer keep their `>` marks.** The mark showed on screen and went to the voice with the words. This covers pasted text too. Import a book again to get this. (#6537)
 - **Keeping a voice preview no longer pauses for several seconds when its optional files are missing.** (#6656)
+- **Keeping a voice preview no longer loses its saved recording or details when another program, such as OneDrive or a virus scanner, holds a file for a moment.** (#6665)
 
 # Castwright 1.18.0
 

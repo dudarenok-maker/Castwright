@@ -26,7 +26,7 @@ describe('renameOptionalWithRetry', () => {
   it('an absent source is rechecked once and never renamed', async () => {
     statMock.mockRejectedValue(makeErr('ENOENT'));
     renameMock.mockRejectedValue(makeErr('ENOENT'));
-    await renameOptionalWithRetry('src', 'dest');
+    expect(await renameOptionalWithRetry('src', 'dest')).toBe(false);
     expect(statMock).toHaveBeenCalledTimes(2);
     expect(renameMock).not.toHaveBeenCalled();
   });
@@ -34,7 +34,7 @@ describe('renameOptionalWithRetry', () => {
   it('a source that appears by the recheck is renamed', async () => {
     statMock.mockRejectedValueOnce(makeErr('ENOENT')).mockResolvedValue({});
     renameMock.mockResolvedValue(undefined);
-    await renameOptionalWithRetry('src', 'dest');
+    expect(await renameOptionalWithRetry('src', 'dest')).toBe(true);
     expect(renameMock).toHaveBeenCalledWith('src', 'dest');
   });
 
