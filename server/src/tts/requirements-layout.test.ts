@@ -99,9 +99,8 @@ describe('layered requirements (base + nvidia/cpu/amd overlays)', () => {
   // so Kokoro ran on the CPU. Whatever a user reads names the setup script.
   it.each([
     'server/src/tts/venv-bootstrap.ts',
-    'server/tts-sidecar/scripts/install-coqui.mjs',
-    'server/tts-sidecar/scripts/install-qwen3.mjs',
-    'server/tts-sidecar/scripts/install-whisper.mjs',
+    // The three engine installers print this one.
+    'server/tts-sidecar/scripts/venv-hint.mjs',
     'server/tts-sidecar/start.ps1',
     'server/tts-sidecar/start.sh',
     'src/components/venv-bootstrap.tsx',

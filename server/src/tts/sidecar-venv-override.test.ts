@@ -5,6 +5,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { venvCorePackageInstalled } from './venv-core-package.js';
 import { kokoroPackageInstalled } from './kokoro-install-detect.js';
@@ -142,3 +144,23 @@ describe('install-coqui.mjs empty SIDECAR_VENV_DIR', () => {
     expect(coquiInstaller.venvDir({ SIDECAR_VENV_DIR: '' })).toBe(coquiInstaller.venvDir({}));
   });
 });
+
+/* #6602 — what each installer actually prints when the venv has no python. It
+   exits before any pip step, so the real script is safe to run. */
+describe.each(['install-coqui.mjs', 'install-qwen3.mjs', 'install-whisper.mjs'])(
+  '%s run without a venv python',
+  (name) => {
+    it('on a versioned install points at the launcher, not the setup script', () => {
+      const script = fileURLToPath(new URL(`../../tts-sidecar/scripts/${name}`, import.meta.url));
+      const run = spawnSync(process.execPath, [script], {
+        env: { ...process.env, SIDECAR_VENV_DIR: join(mk(), 'venv') },
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      expect(run.status).toBe(1);
+      expect(run.stdout).toContain('Reinstall or repair from the launcher, then re-run.');
+      expect(run.stdout).not.toContain('bootstrap-venv');
+      expect(run.stdout).not.toContain('.venv');
+    });
+  },
+);

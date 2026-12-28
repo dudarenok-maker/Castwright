@@ -40,6 +40,7 @@ import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { writeSanitizedConstraintsFile } from './pip-constraints.mjs';
+import { venvMissingHint } from './venv-hint.mjs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -188,28 +189,7 @@ export function findVenvPython(env = process.env, sidecarDir = SIDECAR_DIR) {
   return null;
 }
 
-/* The advice lines printed under the FAIL line when the venv python is absent.
-   With SIDECAR_VENV_DIR set the venv lives outside the release folder and a
-   hand-built .venv would be ignored, so the advice is the launcher's. */
-export function venvMissingHint(env = process.env) {
-  if (env.SIDECAR_VENV_DIR) {
-    return [
-      'This install keeps its voice-engine venv at the path above (SIDECAR_VENV_DIR).',
-      'Reinstall or repair from the launcher, then re-run.',
-    ];
-  }
-  const win = process.platform === 'win32';
-  return [
-    'Set it up from the Castwright folder, then re-run:',
-    win
-      ? '  node server\\tts-sidecar\\scripts\\bootstrap-venv.mjs py -3.12'
-      : '  node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12',
-    win
-      ? 'For the CPU only, first run: $env:ACCELERATOR = "cpu"'
-      : 'For the CPU only, put ACCELERATOR=cpu in front of the command.',
-    'If server/tts-sidecar/.venv already exists, delete it first.',
-  ];
-}
+export { venvMissingHint };
 
 function run(python, pyArgs, env) {
   const res = spawnSync(python, pyArgs, {

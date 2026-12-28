@@ -47,6 +47,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeSanitizedConstraintsFile } from './pip-constraints.mjs';
+import { venvMissingHint } from './venv-hint.mjs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -340,18 +341,7 @@ function main() {
   const python = findVenvPython();
   if (!python) {
     step(`FAIL: sidecar venv not bootstrapped at ${venvDir()}.`);
-    step('      Set it up from the Castwright folder, then re-run:');
-    step(
-      process.platform === 'win32'
-        ? '        node server\\tts-sidecar\\scripts\\bootstrap-venv.mjs py -3.12'
-        : '        node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12',
-    );
-    step(
-      process.platform === 'win32'
-        ? '      For the CPU only, first run: $env:ACCELERATOR = "cpu"'
-        : '      For the CPU only, put ACCELERATOR=cpu in front of the command.',
-    );
-    step('      If server/tts-sidecar/.venv already exists, delete it first.');
+    for (const line of venvMissingHint()) step(`      ${line}`);
     process.exit(1);
   }
   step(`Using venv python: ${python}`);
