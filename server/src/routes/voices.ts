@@ -1344,6 +1344,7 @@ export async function applyOverrideToCastFiles(
 }> {
   let keptOwnSlot = false;
   let leftOrigin = false;
+  let originTook = false;
   const otherThanEngine = override === null ? undefined : override.engine;
   /* Which sentinel a caller gets right: forEachMatchingCastCharacter's own
      branch at voices.ts:809 only honours `onlyBookDir` when `seriesFilter`
@@ -1537,7 +1538,8 @@ export async function applyOverrideToCastFiles(
         const hasVoice = !!original.overrideTtsVoice || Object.keys(original.overrideTtsVoices ?? {}).length > 0;
         if (hasVoice && typeof onlyBook !== 'object') {
           const saved = !!origin && resolve(dir) === resolve(origin.bookDir) && original.id === origin.characterId;
-          if (libraryName && saved) leftOrigin = true;
+          /* A row with no Qwen slot only follows a link: it has no other voice to be left on. */
+          if (libraryName && saved && heldSlot?.name) leftOrigin = true;
           return original;
         }
         if (!libraryName) replacement.voiceUuid = designedUuid;
@@ -1550,6 +1552,7 @@ export async function applyOverrideToCastFiles(
           provenance: holdsEntry ? heldSlot!.provenance : handedOn!.provenance,
         };
       }
+      if (origin && resolve(dir) === resolve(origin.bookDir)) originTook = true;
       /* #6283 — a voice chosen for one row by its own id is that row's: a later
          write to the shared id must not overwrite it. */
       return typeof onlyBook === 'object' ? withOwnVoice(replacement) : replacement;
@@ -1561,7 +1564,8 @@ export async function applyOverrideToCastFiles(
      sidecar was bounced in between. Cheap and side-effect free. */
   if (updated > 0) invalidateBaseVoiceCache();
   return { updated, skipped, ...(keptOwnSlot ? { keptOwnSlot: true as const } : {}),
-    ...(leftOrigin ? { leftOrigin: true as const } : {}) };
+    /* Another row of the book on this voice id may be the one the Save was made on. */
+    ...(leftOrigin && !originTook ? { leftOrigin: true as const } : {}) };
 }
 
 /* Set or clear the per-character Qwen quality tier (ttsModelKey) across every

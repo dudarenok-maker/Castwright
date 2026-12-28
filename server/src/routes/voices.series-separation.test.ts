@@ -610,6 +610,28 @@ describe("a drawer Save naming a My voices entry, beside a book on another My vo
     expect(readRow('Book Two')).toEqual(before);
   });
 
+  it('answers success when the saved row only follows a link and the source was switched', async () => {
+    writeBook('Book One', 1, one, wren());
+    writeBook('Book Two', 2, two, wren({ matchedFrom: { bookId: one, characterId: 'wren' } }));
+    await assignPlain([['L1', one]]);
+    /* The drawer's preset pick: this book only, by the character's own id. */
+    const pick = await request(app)
+      .put('/api/voices/wren/override')
+      .send({ override: { engine: 'kokoro', name: 'bm_george' }, scope: 'book', bookId: two });
+    expect(pick.status).toBeLessThan(300);
+    expect((await put({ engine: 'qwen', name: 'qwen-L1' }, { bookId: two })).status).toBeLessThan(300);
+  });
+
+  it('answers success when another row of the book on the same voice id took it', async () => {
+    writeBook('Book One', 1, one, wren());
+    await assignPlain([['L1', one]]);
+    const onL1 = readRow('Book One');
+    await assignPlain([['L2', one]]);
+    const sparrow = { ...onL1, id: 'wren-sparrow', sharedVoiceId: 'v_wren' };
+    writeFileSync(castPath('Book One'), JSON.stringify({ characters: [readRow('Book One'), sparrow] }));
+    expect((await put({ engine: 'qwen', name: 'qwen-L1' }, { bookId: one })).status).toBeLessThan(300);
+  });
+
   it('"All books" does not spread a uuid that names an entry', async () => {
     writeBook('Book One', 1, one, wren());
     writeBook('Book Two', 2, two, wren());
