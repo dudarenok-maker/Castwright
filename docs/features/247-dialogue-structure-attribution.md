@@ -233,30 +233,43 @@ full commit history):
    `noAnchor` tag does not end the reach of an earlier tag. Both the structure engine and the
    stage-2 unit builder read these spans.
 
-7. **A subject pronoun between a name and the speech verb is the speaker, in English only
-   (#6679).** In `When the Rabbit came near her, she said` the name is not taken: `findSubjectName`
-   returns null and the pronoun is settled from the window. Opt-in (`pronounBeforeVerbIsSubject`,
-   set in `lang/en.ts` alone). Measured on the labelled English passages: confident right names
-   900 → 897, confident wrong names 117 → 102. In German 12 of 22 changed lines were wrong (9 right,
-   1 unclear), mostly because the pronoun refers to the dropped name. French was 18 right of 21
-   changed, but a pronoun after a preposition (`vers elle`) also matched. German, Spanish, French
-   and Russian therefore still take the name.
+7. **A subject pronoun at the speech verb is the speaker, in English only (#6679).** In
+   `When the Rabbit came near her, she said` the name is not taken, and in
+   `"Come in," he said. Alice opened the window.` neither is the name behind the verb (the pronoun
+   must stand directly before a speech verb, with no name in front). `findSubjectName` returns the
+   pronoun that stopped the name, and the line's pending pronoun is that one, not the first one in
+   the tag (`He turned to Alice, and she said` is female). The window then settles it. Opt-in
+   (`pronounBeforeVerbIsSubject`, set in `lang/en.ts` alone). German, tried with the first half of
+   the rule, lost more right names than it removed wrong ones, mostly because the pronoun refers to
+   the dropped name; French also matched a pronoun behind a preposition (`vers elle`). German,
+   Spanish, French and Russian therefore still take the name.
 
-8. **A word that names the owner is not a name (#6680).** In a name or alias such as
-   `Alice's Sister`, a word ending in `'s` or `’s` (any case) that is not the last word is left out of
-   `buildNameIndex`. Indexed, `alice` belonged to two characters and was dropped for both, so
-   `said Alice` named nobody. A one-word name such as `Fagin's` is its own last word and stays. On
-   the labelled English passages, after step 7: confident right names 897 → 958, confident wrong
-   names 102 → 96.
+8. **A word that names the owner is not a name (#6680).** In a name or alias, a word ending in
+   `'s` or `’s` (any case), or in `s'` or `s’`, that is not the last word is left out of
+   `buildNameIndex` (`Alice's Sister`, `James' Wife`). Indexed, `alice` belonged to two characters
+   and was dropped for both. A one-word name such as `Fagin's` is its own last word and stays. In
+   a tag the same holds for the text: `findSubjectName` passes over a name followed by `'s` (or a
+   bare apostrophe after a final s) and another word, so `said Alice's sister` goes to the sister.
+   So does the name in `Dallas's eyebrows went up`, which then names nobody.
 
-9. **A speech or beat verb counts only at the start of a word (#6681).** `hasStem` in `parser.ts`
-   was a substring test, so `ask` was found in "basket" and `add` in "ladder", and narration beside
-   a quotation became a tag. In English, German, Spanish and French no letter may now stand directly
-   before a stem; a dash, a quotation mark or an apostrophe may. Chinese has no word spaces, so the
-   words in `nonSpeechWords` (知道, 道路, 问题 and others, set in `lang/zh.ts`) are taken out of the
-   text before the search. Russian builds speech verbs with a prefix (`проговорил`) and Japanese has
-   no word spaces, so both keep the substring test. German `gesagt` / `gefragt` and French `écria`,
-   `écrie`, `écrié`, `écriè` were found only inside a word and are now stems.
+9. **A speech or beat verb counts only at the start of a word (#6681).** `hasStem` in
+   `verb-stems.ts`, shared by the parser and paragraph recovery, was a substring test, so `ask`
+   was found in "basket" and `add` in "ladder", and narration beside a quotation became a tag. In
+   English, German, Spanish and French no letter may now stand directly before a stem; a dash, a
+   quotation mark or an apostrophe may. So a speech verb that holds a stem later in the word is a
+   stem of its own (German participles and separable verbs such as `gemurmelt` and `zurief`,
+   Spanish `argumentó`, French `rajouta`, English `recalled`). The lists are not exhaustive: a
+   form that is missing names nobody. Chinese has no word spaces, so the words in `nonSpeechWords`
+   (知道, 道路, 问题 and others, set in `lang/zh.ts`) are taken out of the text before the search,
+   except where a cast name ends inside the word (`林小小说`). Russian builds speech verbs with a
+   prefix (`проговорил`) and Japanese has no word spaces, so both keep the substring test.
+
+**Figures for 7 to 9**, on the labelled English passages (strong and weak names together, final
+rules): right names 910 → 997, wrong names 121 → 83. The steps, in the order they were built:
+pronoun between name and verb 907 / 105; owner words left out of the index 1002 / 94; owner words
+passed over in the tag 1000 / 93; pronoun directly before the verb 997 / 83. Of the lines that lost
+a name and now carry a pronoun, its gender matches the labelled speaker in 29, differs in 6 and
+cannot be told in 1.
 
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
