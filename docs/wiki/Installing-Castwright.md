@@ -44,7 +44,7 @@ After install you'll have a single command (`npm run start:prod`) that brings up
 
 > **AMD GPU (experimental preview).** The installer detects an AMD GPU and selects the **`amd`** accelerator profile (or force it with `ACCELERATOR=amd` in `server/.env`, the first-run wizard, or the `#/advanced` **Accelerator profile** knob). On that profile **Qwen and Coqui run on ROCm** (alpha preview `torch` wheels from `repo.radeon.com`, pre-installed before the requirements) and **Kokoro runs on CPU** — DirectML was validated and **cannot run the Kokoro model** (its ConvTranspose op fails in `onnxruntime-directml`), so Kokoro stays on the CPU EP. Requirements: a **ROCm-supported AMD GPU** + a recent AMD driver (Windows: latest Adrenalin). Because the ROCm wheels are alpha previews, the install is **best-effort with an automatic CPU fallback** — if any AMD step fails, the bootstrap completes a working **CPU** install instead of erroring (it records `.accelerator-fallback.json` and the app reports it's running on CPU). The accelerator profile is stamped into the venv, so switching it later rebuilds the environment; your books and designed voices are untouched (they live in the workspace dir, not the venv). More detail: [`server/tts-sidecar/README.md`](https://github.com/dudarenok-maker/Castwright/blob/main/server/tts-sidecar/README.md#accelerator-profiles-nvidia--amd--cpu--apple).
 
-> **Upgrading an existing install?** A venv is bound to its Python, so a pre-3.12 (e.g. 3.11) venv can't be upgraded in place — the app detects the mismatch and asks you to reinstall fresh. Delete the old venv (`server/tts-sidecar/.venv`) and re-bootstrap; **your books and designed voices are safe** (they live in `WORKSPACE_DIR`, outside the install).
+> **Upgrading an existing install?** A venv is bound to its Python, so a pre-3.12 (e.g. 3.11) venv can't be upgraded in place — the app detects the mismatch and asks you to reinstall fresh. Delete the old venv (`server/tts-sidecar/.venv`) and re-bootstrap; **your books and designed voices are safe** (they live in your library folder, not in the venv). By default that folder is inside the Castwright folder, so don't delete the Castwright folder.
 
 > **Note for Linux deployers**: validated on Ubuntu 24.04+. The same scripts should work on any glibc Linux with `bash`, `curl`, and the prereqs above. 22.04 was previously listed; it is no longer validated, because its archive ffmpeg (4.4) sits below the 6.0 support floor. Snap-installed ffmpeg sometimes ends up at `/snap/bin/ffmpeg` instead of `/usr/bin/ffmpeg`; if `which ffmpeg` returns empty after `apt install`, prepend `/snap/bin` to your PATH.
 
@@ -151,7 +151,8 @@ cd ../..
 
 # 4. Configure server.
 cp server/.env.example server/.env
-# Open server/.env and edit WORKSPACE_DIR (e.g. ~/Documents/audiobooks).
+# Open server/.env and edit WORKSPACE_DIR. Write the full path, for example
+# /Users/you/Documents/audiobooks. `~` doesn't work here.
 
 # 5. Run.
 npm run start:prod
@@ -192,7 +193,8 @@ cd ../..
 
 # 4. Configure server.
 cp server/.env.example server/.env
-# Edit WORKSPACE_DIR to a writable folder.
+# Open server/.env and edit WORKSPACE_DIR. Write the full path, for example
+# /home/you/Documents/audiobooks. `~` doesn't work here.
 
 # 5. Run.
 npm run start:prod
@@ -708,7 +710,16 @@ Build/sideload instructions for the app live in [`apps/android/README.md`](https
 
 ## Updating
 
-Upgrading is one click in the app: open **Account → Application updates**, pick
+First check which kind of install you have:
+
+- **Pinokio:** press **Update** in Pinokio. The rest of this section isn't for you.
+- **Docker:** see [Update](#update) in the Docker section.
+- **A releases install:** the folder holds a `.current-version` file and a `releases` folder with at least one `vX.Y.Z` folder in it (such as `v1.18.0`), and no `server` folder next to them. Update in the app, as described just below.
+- **One plain folder:** there is a `server` folder right inside it. This is what the Install steps in this guide make. The app can't update itself there. Follow [Updating a plain folder](#updating-a-plain-folder). An empty `releases` folder in it is left over from an update that failed.
+
+If you had a plain folder, updated it in the app and then saw an empty library, your books are still where they were, so don't delete anything. Follow [Updating a plain folder](#updating-a-plain-folder) and use the top folder (the one with `server` in it) as the old folder. In step 1, don't write down the path the app shows now; work it out as step 5 describes.
+
+In a releases install, upgrading is one click in the app: open **Account → Application updates**, pick
 the new `castwright-vX.Y.Z.zip`, confirm the version delta, and the app stages,
 validates, swaps, reinstalls dependencies, migrates your book data (with an
 automatic backup first), and restarts itself. No terminal commands.
@@ -718,8 +729,7 @@ lives in its own `releases/vX.Y.Z/` folder, a stable `launch.mjs` at the install
 root always runs the current one, and your data lives in shared siblings outside
 the release folders. An upgrade extracts the new release into a *fresh* folder and
 only flips a pointer once it's ready — the running version is never touched, so a
-failed upgrade just keeps running the previous one. A fresh install already ships
-this machinery, so there is nothing to convert.
+failed upgrade just keeps running the previous one.
 
 ```
 <install>/
@@ -735,6 +745,96 @@ Your account settings live in `~/.castwright/user-settings.json` (outside any
 install folder) and carry over automatically; copy your old `server/.env` into
 `releases/vX.Y.Z/server/.env` if you set custom keys.
 
+### From 1.16 on Windows with an NVIDIA card
+
+These steps are for an install folder that contains `releases` and `venv`.
+
+Version 1.16's updater can't replace the voice engine's packages on Windows with an NVIDIA card. One command makes it skip a step it doesn't need, and after that you can update in the app as usual. This also works if an update has already failed.
+
+We tested this from 1.16.0. On 1.15 or older, use the manual steps below instead; we haven't tested those from 1.15 or older.
+
+1. Restart the computer, and don't open Castwright until step 3.
+2. Open Windows PowerShell in the install folder (the one that contains `releases` and `venv`) and run:
+
+   ```powershell
+   if (-not (Test-Path venv\.req-hash)) { (Get-Content venv\.venv-stamp.json | Out-String | ConvertFrom-Json).reqHash | Set-Content venv\.req-hash }
+   ```
+
+3. Start Castwright and update to 1.18.0 with [`castwright-v1.18.0.zip`](https://github.com/dudarenok-maker/Castwright/releases/tag/v1.18.0). If Qwen didn't work before this, it still won't on 1.18.0; the next step repairs it.
+4. Update to the newest version.
+
+If the update to 1.18.0 still stops, use the manual steps below. This can happen if version 1.15 or older first set up your voice engine.
+
 ### Manual fallback (any version)
 
-The in-app flow is just orchestration — you can always swap by hand: `npm run stop:prod`, extract the new release into a new `releases/vX.Y.Z/`, set `.current-version`, `npm ci && npm --prefix server ci`, then `node launch.mjs`. Your `workspace/`, `venv/`, and `models/` are untouched.
+These steps are for an install folder that contains `releases` and `venv`.
+
+The in-app flow is just orchestration — you can always swap by hand. Put `castwright-vX.Y.Z.zip` in the install folder and replace `X.Y.Z` below with the new version.
+
+1. Restart the computer, and don't open Castwright until step 5.
+2. Extract the zip into `releases` and name the new folder `releases/vX.Y.Z`.
+3. Install the app's packages in that folder.
+4. From the install folder, update the voice engine's packages. Don't skip this step: the app does not do it by itself when it starts.
+5. Write the new version to `.current-version` and start the app.
+
+Run the lines below one at a time, and stop at the first error. The old version stays current until `.current-version` changes. If the voice engine step stops halfway, run it again before you go back to the old version.
+
+Windows (PowerShell), from the install folder:
+
+```powershell
+Expand-Archive castwright-vX.Y.Z.zip releases
+Rename-Item releases\castwright-vX.Y.Z vX.Y.Z
+Set-Location releases\vX.Y.Z
+npm ci
+npm --prefix server ci
+Set-Location ..\..
+$env:SIDECAR_VENV_DIR = "$PWD\venv"
+node releases\vX.Y.Z\server\tts-sidecar\scripts\bootstrap-venv.mjs python
+Set-Content .current-version X.Y.Z
+node launch.mjs
+```
+
+macOS / Linux, from the install folder. We haven't tested these commands.
+
+```bash
+unzip castwright-vX.Y.Z.zip -d releases
+mv releases/castwright-vX.Y.Z releases/vX.Y.Z
+(cd releases/vX.Y.Z && npm ci && npm --prefix server ci)
+SIDECAR_VENV_DIR="$PWD/venv" node releases/vX.Y.Z/server/tts-sidecar/scripts/bootstrap-venv.mjs python3
+echo X.Y.Z > .current-version
+node launch.mjs
+```
+
+Your `workspace/` and `models/` are untouched. `venv/` is updated in place.
+
+### Updating a plain folder
+
+A plain folder is one where you extracted the zip and ran the Install steps right there. It has a `server` folder inside. You set up the new version in a new folder and keep your library.
+
+> **Don't delete the old folder until you have done step 8.** Your books may be inside it.
+
+1. **Note where your library is, then stop the old Castwright.** While the old version is still running, open it on the same computer at a `localhost` address (`http://localhost:8080`, or `https://localhost:8443`), because other addresses shorten the path to `~\...`. Go to **Account → Workspace** and write down **Active workspace root** (the full path of your library) and **Source**. If Source is `override` and the **Workspace directory override** box holds a path that doesn't start with a drive letter or `/`, replace it with the full path you wrote down and save. Then open a terminal in the old folder and run `npm run stop:prod`.
+2. **Extract the new zip into a new folder**, not over the old one. Keep the old folder until the new one works.
+3. **Set up the new folder.** Check the Prerequisites at the top of this page, because a new version can need newer software. Then do steps 1 to 3 of the Install section for your system: [Windows](#install--windows), [macOS](#install--macos) or [Linux](#install--linux). For Kokoro in step 3, use the terminal command (Option B), or install it in the app after step 6. Don't start the app yet.
+4. **Instead of Install step 4, copy your old settings.** Copy `server/.env` from the old folder into the `server` folder of the new one. If the old folder has a `server/handoff` folder, copy that too: it holds analysis progress, and without it a half-analysed book has to be analysed again. On macOS, press Cmd+Shift+. in Finder to see `.env`.
+5. **Tell the new version where your library is.** If Source in step 1 was `override`, you chose the folder in the app. That choice carries over by itself, so go to step 6. Otherwise open the new `server/.env` in a text editor, find the line that starts with `WORKSPACE_DIR=` and set it to the full path you wrote down, for example `WORKSPACE_DIR=C:\Castwright\castwright-workspace`. Add the line if it isn't there. Without this, the new version can open an empty library.
+
+   If you couldn't open the old version, or you already updated a plain folder inside the app, work the path out from the line in the old `server/.env`:
+   - `../castwright-workspace`, or no line: the `castwright-workspace` folder inside the old folder.
+   - `../audiobook-workspace` (the default up to v1.15.0): the `audiobook-workspace` folder inside the old folder.
+   - A path starting with `~`: Castwright doesn't read `~` as your home folder. Your library is inside the old folder, under `server`, in a folder named `~` (for example `server/~/Documents/audiobooks`).
+   - Any other path that doesn't start with a drive letter or `/`: it is counted from the old folder's `server` folder.
+   - A full path: keep it.
+
+   A folder you chose in the app carries over by itself. If it wasn't a full path, set the full path in **Account → Workspace** in the new version, then stop and start it.
+6. **Start the new version.** Run `npm run start:prod` in the new folder and check that your books are there. If the library is empty, stop it and check step 5.
+7. **Add the extras again.** If you used Coqui, install it again in **Admin → Model Manager**. Do the same for Qwen if its card says it isn't installed. Paired phones and tablets stay paired, because the pairing is kept in your library folder. One paired with version 1.15 or older needs pairing again, as does any device that can't get in.
+8. **Before you delete the old folder, make sure your library isn't inside it.** Compare your library's full path with the old folder's path.
+
+   > **You can lose your books here.** If your library is inside the old folder, deleting that folder deletes your books and voices.
+
+   If it is inside, move it out first:
+   - **You chose the folder in the app** (Source was `override`): in the new version, go to **Account → Workspace**, change the override to the full path where the library will be, and save. Then run `npm run stop:prod` in the new folder, move the library folder to exactly that path, and start Castwright.
+   - **Otherwise:** run `npm run stop:prod` in the new folder, move the library folder, change `WORKSPACE_DIR` in the new `server/.env` to its new full path, and start Castwright.
+
+   Check that your books are there. Only then delete the old folder.

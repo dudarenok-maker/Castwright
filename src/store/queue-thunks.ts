@@ -15,7 +15,7 @@
  * `enqueueQueueEntries` in Wave 4). */
 
 import type { AppDispatch, RootState } from './index';
-import { queueActions, type QueueEntry, type QueueScope } from './queue-slice';
+import { nextQueueSeq, queueActions, type QueueEntry, type QueueScope } from './queue-slice';
 import type { TtsModelKey, ReviewRequest } from '../lib/types';
 import { notificationsActions } from './notifications-slice';
 import { chaptersActions } from './chapters-slice';
@@ -32,13 +32,20 @@ import { selectAnalysisBusyForBook, analysisBusyMessage } from './analysis-subst
    mock returns a fetch-Response-like object so `readSnapshot` is unchanged. */
 const USE_MOCKS = import.meta.env.VITE_USE_MOCKS === 'true';
 
-function queueRequest(
+/* #6420 -- when each response's request left, for setSnapshot's stale-pause check. */
+const requestSeqs = new WeakMap<Response, number>();
+
+async function queueRequest(
   path: string,
   init?: { method?: string; headers?: Record<string, string>; body?: string },
 ): Promise<Response> {
-  if (USE_MOCKS) return Promise.resolve(mockQueueRequest(path, init) as unknown as Response);
+  const seq = nextQueueSeq();
   /* #3713 -- a write carries the repair epoch, and a refusal for a repaired book reloads the page. */
-  return repairFetch(path, init);
+  const res = USE_MOCKS
+    ? (mockQueueRequest(path, init) as unknown as Response)
+    : await repairFetch(path, init);
+  requestSeqs.set(res, seq);
+  return res;
 }
 
 export interface EnqueueInput {
@@ -70,6 +77,7 @@ interface QueueSnapshotResponse {
   entries: QueueEntry[];
   paused: boolean;
   recycling?: boolean;
+  requestSeq?: number;
 }
 
 async function readSnapshot(res: Response): Promise<QueueSnapshotResponse> {
@@ -77,7 +85,8 @@ async function readSnapshot(res: Response): Promise<QueueSnapshotResponse> {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error ?? `${res.status} ${res.statusText}`);
   }
-  return res.json() as Promise<QueueSnapshotResponse>;
+  const snapshot = (await res.json()) as QueueSnapshotResponse;
+  return { ...snapshot, requestSeq: requestSeqs.get(res) };
 }
 
 /** Build a QueueSnapshotResponse from the live queue slice — used when all

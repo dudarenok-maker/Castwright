@@ -22,6 +22,7 @@ import {
   buildHintFromCast,
   type CastCharacter,
 } from './synthesise-chapter.js';
+import { VoiceLoadFailedError } from './tts-errors.js';
 import { pickVoiceForEngine } from './voice-mapping.js';
 import { normaliseForTts } from './text-normalize.js';
 import { textHashForStale } from '../audio/segments-io.js';
@@ -3314,6 +3315,88 @@ describe('synthesiseChapter C1 in-loop recycle recovery', () => {
       }),
     ).rejects.toMatchObject({ transient: true });
   }, 15_000);
+});
+
+describe('synthesiseChapter — a voice that cannot load fails at once, naming its characters (#6423)', () => {
+  const voiceCast: CastCharacter[] = [
+    {
+      id: 'narrator',
+      name: 'Storyteller',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-narrator' } },
+    },
+    {
+      id: 'maerin',
+      name: 'Maerin',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-maerin' } },
+    },
+    {
+      id: 'brann',
+      name: 'Brann',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-brann' } },
+    },
+  ];
+  const sentences = [
+    sentence(1, 'narrator', 'First line.'),
+    sentence(2, 'maerin', 'Second line.'),
+    sentence(3, 'brann', 'Third line.'),
+    sentence(4, 'maerin', 'Fourth line.'),
+  ];
+  const ok = (): SynthesizeOutput => ({
+    pcm: Buffer.alloc(2),
+    sampleRate: 24000,
+    mimeType: 'audio/pcm',
+  });
+  const run = (
+    provider: TtsProvider,
+    onRecoverRecycle: () => Promise<void>,
+    chapterTitleNarration?: string,
+  ): Promise<unknown> =>
+    synthesiseChapter({
+      sentences,
+      cast: voiceCast,
+      provider,
+      modelKey: 'qwen3-tts-0.6b',
+      engine: 'qwen',
+      chapterTitleNarration,
+      groupHeartbeatMs: 0,
+      onRecoverRecycle,
+    }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+
+  it("a batch failure on one character's voice is not retried or recovered, and names that character", async () => {
+    const onRecoverRecycle = vi.fn(async () => {});
+    const synthesize = vi.fn(async (): Promise<SynthesizeOutput> => ok());
+    const synthesizeBatch = vi.fn(async (): Promise<SynthesizeBatchOutput> => {
+      throw new VoiceLoadFailedError('qwen-maerin');
+    });
+
+    const err = await run({ synthesize, synthesizeBatch }, onRecoverRecycle);
+
+    expect(err).toBeInstanceOf(VoiceLoadFailedError);
+    expect((err as VoiceLoadFailedError).characterNames).toEqual(['Maerin']);
+    expect(onRecoverRecycle).not.toHaveBeenCalled();
+    expect(synthesize).toHaveBeenCalledTimes(1); // the anchor group
+    expect(synthesizeBatch).toHaveBeenCalledTimes(1); // no retry
+  });
+
+  it("a title-beat failure on the narrator's voice names the narrator", async () => {
+    const onRecoverRecycle = vi.fn(async () => {});
+    const synthesize = vi.fn(async (): Promise<SynthesizeOutput> => {
+      throw new VoiceLoadFailedError('qwen-narrator');
+    });
+
+    const err = await run({ synthesize }, onRecoverRecycle, 'Chapter One.');
+
+    expect(err).toBeInstanceOf(VoiceLoadFailedError);
+    expect((err as VoiceLoadFailedError).characterNames).toEqual(['Storyteller']);
+    expect(onRecoverRecycle).not.toHaveBeenCalled();
+    expect(synthesize).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('srv-43 — toVoiceLike carries voiceUuid (blocker fix)', () => {

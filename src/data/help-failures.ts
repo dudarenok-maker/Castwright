@@ -50,6 +50,7 @@ const CATEGORIES = {
   'cuda-poisoned': 'performance',
   'gpu-acceleration-unavailable': 'performance',
   'voice-not-designed': 'voices',
+  'voice-load-failed': 'voices',
   'cloned-voice-broken': 'voices',
   /* #2260 — contention over a book's own files, so it belongs with the other
      file-level classes rather than with `analysis`, even though the analysis
@@ -87,6 +88,7 @@ const TITLES = {
   'cuda-poisoned': 'GPU error (auto-recovering)',
   'gpu-acceleration-unavailable': 'Running on CPU (GPU acceleration unavailable)',
   'voice-not-designed': 'Non-English chapter missing a designed voice',
+  'voice-load-failed': 'A voice file could not be loaded',
   'cloned-voice-broken': "Cloned voice can't render as itself",
   'lock-contention': 'Something else had the book open',
   'cast-unreadable': "The book's cast file couldn't be used",

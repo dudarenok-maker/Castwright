@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="289" data-publish-id="21a28b412fc5"></div>
+  <div hidden data-published-as="295" data-publish-id="9b5179787a58"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -249,7 +249,7 @@
           <li><b>B-03, the audition sounds like the person (by ear).</b> Play the source clip F-1, then the wizard audition, then the library card&#39;s sample (<code>POST /:uuid/sample</code>, a fresh synth off the <code>.pt</code>). Ask a second listener, blind, if one is available. The audition must be clearly the same speaker (timbre, pitch range, accent), not a stock Qwen or Kokoro voice, with no fragments of the reference transcript spoken. Record the verdict: same speaker, arguably same, or clearly different. The ear kit is staged and complete at <code>C:\Claude\Projects\castwright-listening-checks\register-A1-B03-and-E06__fs-38-voice-cloning__clone-sounds-like-person\LISTEN-fs38-wave12.md</code> and awaits the owner&#39;s verdict.</li>
           <li><b>B-05, fidelity-unavailable is advisory.</b> Make <code>/embed</code> fail transiently while <code>/qwen/clone-voice</code> still works (fill the GPU with a large render on the same card so <code>/embed</code> admission returns 503, then clone), then run the wizard to Save with F-1. The clone must still succeed with 200, the entry and <code>.pt</code> must exist, <code>sampleMeta.qualityChecks</code> must be <code>{ cloneFidelityUnavailable: true }</code> with no <code>cloneCosine</code>, and there must be no orphaned <code>.pt</code> and no leaked <code>_candidates\</code> directory. There is no config knob to fail <code>/embed</code> on its own, because the embed client shares <code>getResolvedSidecarUrl()</code> with the clone path, so this may be impossible to set up; if so, mark it blocked and rely on <code>voice-library.test.ts</code>. Marked blocked on 2026-12-27: there is still no way to fail <code>/embed</code> alone without also breaking the clone.</li>
           <li><b>B-11 (iii), listen to the clone on Coqui (by ear).</b> The API and UI halves of B-11 passed on 2026-12-27. Still owed: play <code>C:\Claude\Projects\castwright-listening-checks\register-A1-B11iii__issue-1933__wren-clone-on-coqui\A1-B11-wren-coqui-clone-ch3.mp3</code> (chapter 3, Wren rendered on Coqui from the clone after the case (iii) assignment) and say whether her lines are audibly the cloned voice (<a href="https://github.com/dudarenok-maker/Castwright/issues/1933">#1933</a>).</li>
-          <li><b>C-13, engine-unavailable contrast.</b> With Qwen healthy and the book routed to Qwen, stop the sidecar and generate: the failure reason must read <code>(engine-unavailable)</code> with the <code>Re-enable Qwen or restore the missing voice(s)</code> remedy, visibly different from the <code>(wrong-engine)</code> message. Not reproduced on 2026-12-27 (old sidecar packages (Transformers 4), rig commit <code>ff23cbe59</code>): with the sidecar port blocked the supervisor gave up (<code>TTS is DOWN</code>), but generation still waited out recoveries and failed as <code>recycle-storm</code> after about 11 minutes. Blocked on <a href="https://github.com/dudarenok-maker/Castwright/issues/6426">#6426</a>; re-run once it is fixed.</li>
+          <li><b>C-13, engine-unavailable contrast.</b> With Qwen healthy and the book routed to Qwen, start generating a chapter first. While it is running, kill the sidecar and occupy its port with another process that drops connections, then wait for <code>TTS is DOWN</code> in the server log (merely stopping the sidecar is not enough: the supervisor respawns it). The <strong>running</strong> chapter must fail with <code>sidecar-unreachable</code> (not <code>cloned-voice-broken</code>, not <code>recycle-storm</code>), visibly different from the <code>(wrong-engine)</code> message. The &ldquo;voice engine is down&rdquo; banner must show, a chapter queued afterwards must <strong>stay queued</strong> (not fail), the queue must not be paused by a recycle storm, and after the port is freed the banner&#39;s restart button must recover. Not reproduced on 2026-12-27 (old sidecar packages (Transformers 4), rig commit <code>ff23cbe59</code>): with the sidecar port blocked the supervisor gave up (<code>TTS is DOWN</code>), but generation still waited out recoveries and failed as <code>recycle-storm</code> after about 11 minutes. Fixed by <a href="https://github.com/dudarenok-maker/Castwright/issues/6426">#6426</a>&#39;s PR; re-run.</li>
           <li><b>D-02, spot-listen (by ear).</b> The full-book render passed its other criteria on 2026-12-27. Still owed: play <code>C:\Claude\Projects\castwright-listening-checks\register-A1-D02__fs-38-voice-cloning__wren-same-voice-whole-book\A1-D02-wren-clone-ch3-ch4.mp3</code> (all 13 Wren lines of chapters 3 and 4, the whole book apart from two excluded title pages) and confirm the character sounds identical throughout. The export step was not run.</li>
           <li><b>E-06, designed voice on a Coqui book (by ear).</b> Generate a chapter for a character with a designed Qwen voice and no Coqui artifact, on a Coqui-routed book. This triggers the lazy derive from the retained calibration clip. Listen to the result against the stock Coqui catalogue voice it replaces and record better, worse or about the same, plus any artifacting. It is a recorded verdict, not a pass or fail. The ear kit is staged at <code>C:\Claude\Projects\castwright-listening-checks\register-A1-B03-and-E06__fs-38-voice-cloning__clone-sounds-like-person\LISTEN-fs38-wave12.md</code>, but its Coqui-derive half could not be produced on 2026-09-06 for lack of GPU memory.</li>
         </ul>
@@ -273,16 +273,17 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A10</span><span class="iname">Structured failure taxonomy (plan 173)</span><span class="risk hot">Toasts blocked on #6420 · vram-spill row owed</span><span class="chev">›</span></summary>
+      <summary><span class="num">A10</span><span class="iname">Structured failure taxonomy (plan 173)</span><span class="risk hot">Toasts unseen on hardware · vram-spill row owed</span><span class="chev">›</span></summary>
       <div class="body">
-        <p>Tests cover the failure classifier, but the friendly message and remediation line have not been confirmed end to end for either of the two real failure modes the plan names: <code>recycle-storm</code> is confirmed on the chapter row and in the Activity log but raises no toast (<a href="https://github.com/dudarenok-maker/Castwright/issues/6420">#6420</a>), and <code>vram-spill</code>&#39;s row and Activity-log surfacing were never checked.</p>
+        <p>Tests cover the failure classifier, but the friendly message and remediation line have not been confirmed end to end for either of the two real failure modes the plan names: <code>recycle-storm</code> is confirmed on the chapter row and in the Activity log; its toast and the queue-paused toast (<a href="https://github.com/dudarenok-maker/Castwright/issues/6420">#6420</a>) are covered by mock-mode tests but not seen on real hardware; and <code>vram-spill</code> surfacing was never checked.</p>
         <p><strong>Owed:</strong></p>
         <ul>
           <li>With a real <code>vram-spill</code> failure (the GPU ran out of video memory mid-render), confirm the friendly message plus the &quot;What to do:&quot; remediation line appear on the chapter row, that the row carries a <code>#/help?code=vram-spill</code> link and that the same message persists in the Activity log. Not forced on 2026-12-27.</li>
-          <li>The <code>vram-spill</code> toast, matching the row. Blocked on <a href="https://github.com/dudarenok-maker/Castwright/issues/6420">#6420</a> (same code path as <code>recycle-storm</code>; design decision owed).</li>
-          <li>The <code>recycle-storm</code> toast, with the same friendly message and &quot;What to do:&quot; line as the row. Blocked on <a href="https://github.com/dudarenok-maker/Castwright/issues/6420">#6420</a>: on 2026-12-27 no toast was raised at all, so the earlier miss was not timing.</li>
+          <li>The <code>vram-spill</code> toast: the friendly message, the &quot;What to do:&quot; line and the <code>More help</code> link.</li>
+          <li>The <code>recycle-storm</code> toast: the friendly message, the &quot;What to do:&quot; line and the <code>More help</code> link.</li>
+          <li>After the recycle storm, a &quot;Queue paused&quot; toast appears, the queue shows paused, and no further chapter starts.</li>
         </ul>
-        <p><strong>Proven so far:</strong> 2026-09-06, repeated <code>POST /api/sidecar/restart</code> mid-chapter forced a real <code>recycle-storm</code> failure ("Synthesis failed", friendly message, a "What to do:" line, and a <code>#/help?code=recycle-storm</code> link, identical in the Activity log); this is the class the codebase gives to repeated mid-chapter sidecar loss, rather than <code>sidecar-unreachable</code>. A real <code>errorCode: "vram-spill"</code> also occurred organically with Qwen 1.7B and Coqui XTTS resident together, with the right message and a clean sidecar recovery, but its row and Activity-log surfacing was not checked. On 2026-12-27, on-box session (Claude, owner-run box), on old sidecar packages (Transformers 4), rig commit <code>ff23cbe59</code>: a UI Regenerate forced <code>recycle-storm</code>; the row showed &quot;Synthesis failed&quot;, the friendly message, the &quot;What to do:&quot; line and the help link, and polling every 150 ms saw no <code>recycle-storm</code> toast (the code raises none for it, <a href="https://github.com/dudarenok-maker/Castwright/issues/6420">#6420</a>). The Activity entry had the friendly message without the &quot;What to do:&quot; line or help link, then listed generation entries although the server rendered nothing after the pause, and the page later showed 1 of 2 complete with 0 failed. API-started renders do not drive the page&#39;s row or toast, so re-runs must start from the UI. Evidence: <code>C:\Claude\Projects\castwright-workspace-onbox-1227\_evidence\A10\recycle-storm-ui\</code> (scratch, not committed).</p>
+        <p><strong>Proven so far:</strong> 2026-09-06, repeated <code>POST /api/sidecar/restart</code> mid-chapter forced a real <code>recycle-storm</code> failure ("Synthesis failed", friendly message, a "What to do:" line, and a <code>#/help?code=recycle-storm</code> link, identical in the Activity log); this is the class the codebase gives to repeated mid-chapter sidecar loss, rather than <code>sidecar-unreachable</code>. A real <code>errorCode: "vram-spill"</code> also occurred organically with Qwen 1.7B and Coqui XTTS resident together, with the right message and a clean sidecar recovery, but its row and Activity-log surfacing was not checked. On 2026-12-27, on-box session (Claude, owner-run box), on old sidecar packages (Transformers 4), rig commit <code>ff23cbe59</code>: a UI Regenerate forced <code>recycle-storm</code>; the row showed &quot;Synthesis failed&quot;, the friendly message, the &quot;What to do:&quot; line and the help link, and polling every 150 ms saw no <code>recycle-storm</code> toast (the code raises none for it, <a href="https://github.com/dudarenok-maker/Castwright/issues/6420">#6420</a>). The Activity entry had the friendly message without the &quot;What to do:&quot; line or help link, then listed generation entries although the server rendered nothing after the pause, and the page later showed 1 of 2 complete with 0 failed. API-started renders do not drive the page&#39;s row or toast, so re-runs must start from the UI. Evidence: <code>C:\Claude\Projects\castwright-workspace-onbox-1227\_evidence\A10\recycle-storm-ui\</code> (scratch, not committed). <a href="https://github.com/dudarenok-maker/Castwright/issues/6420">#6420</a> has since added the <code>recycle-storm</code>, <code>vram-spill</code> and queue-paused toasts, not yet seen on hardware.</p>
         <p><strong>Setup:</strong> The toast auto-dismisses, so watch the UI (or record the screen) while the failure lands rather than re-polling afterwards. A genuine VRAM spill is hard to force safely. Forcing a real out-of-memory failure means defeating the capacity queueing in <code>capacity-retry.ts</code> on a GPU other jobs may be using.</p>
         <p class="src">Shipped 2026-06-03 (<code>affa489</code>, closes #469) · <code>plan 173:9,41,45</code></p>
       </div>
@@ -844,35 +845,6 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A149</span><span class="iname">Updating an installed release to Transformers 5 works, from v1.18.0 and v1.16.0</span><span class="risk">Must pass before the v1.19.0 tag</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>Users update with their old release&#39;s updater, so nothing can be fixed for them afterwards. These four checks <strong>must pass before the v1.19.0 tag</strong>, and a failure holds the tag. No real updater run has been made. (<a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>)</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li><strong>From v1.18.0 with Coqui installed.</strong> The update finishes, the log has no import error, and <code>pip list</code> shows <code>qwen-tts-hf</code> but not <code>qwen-tts</code> after the first start.</li>
-          <li><strong>Both engines in that install, in one session.</strong> A chapter on Qwen with voices designed on v1.18, a line on Coqui, then a new Qwen voice. Restart and do Coqui first, then Qwen.</li>
-          <li><strong>The same update from v1.16.0.</strong> On an NVIDIA machine (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>) it stops at pip, <code>pip list</code> is unchanged except for our <code>onnxruntime</code> marker, v1.16 stays current and Qwen still loads there; then the update through v1.18.0 works. On other machines: its updater runs pip while the voice engine is running, which can fail on Windows whatever this change does (<a href="https://github.com/dudarenok-maker/Castwright/issues/5770">#5770</a>, fixed in v1.17). If it fails that way, the old release must stay current, and the update must work with the voice engine stopped. Record what the failed attempt left behind (<code>pip list</code>) and whether Qwen still loads on v1.16 at that point.</li>
-          <li><strong>Held back after pip has run.</strong> Hold the update back, look at what v1.18 shows, then update again. Qwen and Coqui both work.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> The trial ran the old updater&#39;s pip command on a copy of a v1.18 runtime, and Qwen loaded (plan 315, &quot;Trial&quot;). The update itself has not been tried from any old release.</p>
-        <p><strong>Setup:</strong> Build a release-candidate zip from <code>main</code> and stage it into a real installed release. Keep the pip output, and <code>pip list</code> before and after the first start, in this row. During these runs, count the <code>meta tensor</code> and <code>recovered on in-process retry</code> lines in the log.</p>
-        <p><strong>Criteria:</strong> Plan 315, &quot;Manual acceptance&quot; 1 to 4; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>.</p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">A150</span><span class="iname">Updating an installed release to CUDA 13 works, and a stopped update is repaired</span><span class="risk">the GPU box, real installed v1.18.0 and v1.16.0 releases, network</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>Users update with their old release's updater, so nothing can be fixed for them afterwards. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li><strong>The update from v1.16.0.</strong> It stops at pip and v1.16.0 keeps running. Then update it through v1.18.0.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> On 2026-12-28 the real updater took a v1.18.0 install to 1.19.0 with every engine on the card, using 7.12 GB of extra disk at most, and it finished after an update stopped three times in a row, and after one killed in the middle of installing (<code>docs/testing/onbox-2026-12-28/6319-cuda13.md</code>).</p>
-        <p><strong>Setup:</strong> The GPU box with throwaway runtimes and workspaces, never the real ones.</p>
-        <p><strong>Criteria:</strong> Plan 313, "Manual acceptance walkthrough", step 7; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>.</p>
-      </div>
-    </details>
-    <details class="item">
       <summary><span class="num">A151</span><span class="iname">Whisper gets its graphics card library after a rebuild, a fresh install and a failed download</span><span class="risk">the GPU box, a throwaway voice engine runtime, network</span><span class="chev">›</span></summary>
       <div class="body">
         <p>Whisper on the graphics card needs one CUDA 12 library that a new runtime does not have. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
@@ -926,6 +898,34 @@
         <p><strong>Proven so far:</strong> <code>server/src/routes/voice-library.test.ts</code> and <code>voices.series-separation.test.ts</code> prove the writes and the separation, and <code>e2e/responsive/my-voices-assign.spec.ts</code> proves the flow against the mock. Nothing on the box.</p>
         <p><strong>Setup:</strong> The GPU box with the real Qwen sidecar, a designed My voice, and a two-book series with confirmed casts that share a character, on a build that contains the <a href="https://github.com/dudarenok-maker/Castwright/issues/4948">#4948</a> change.</p>
         <p><strong>Criteria:</strong> Plan 312, &quot;Manual acceptance walkthrough&quot;. Clears when the two bullets are recorded with the voice names and what was heard. Issue <a href="https://github.com/dudarenok-maker/Castwright/issues/4948">#4948</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A156</span><span class="iname">Coqui installs in the NVIDIA container and speaks</span><span class="risk">the GPU box with Docker Desktop</span><span class="chev">&#8250;</span></summary>
+      <div class="body">
+        <p>Coqui is an optional install, and nobody has installed it in the NVIDIA container on Transformers 5. This row does not hold the v1.19.0 tag. (<a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>Install Coqui in the container.</strong> In the NVIDIA container, after the voice engine is installed, install Coqui from the Model Manager. The install finishes, and <code>pip check</code> in the runtime is clean.</li>
+          <li><strong>Both engines speak.</strong> One Coqui line, then one Qwen line. The log has no import error.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> On 2026-12-28 the manual <code>verify.yml</code> run with ACCELERATOR=nvidia was green, and Kokoro, Qwen and Whisper ran in the NVIDIA container (<code>docs/testing/onbox-2026-12-28/6319-cuda13.md</code>). Coqui was not installed there.</p>
+        <p><strong>Setup:</strong> The GPU box with Docker Desktop, the NVIDIA container with <code>--gpus all</code>, throwaway volumes.</p>
+        <p><strong>Criteria:</strong> Plan 315, &quot;Manual acceptance&quot; 5; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A158</span><span class="iname">A voice file that cannot load fails its chapter at once</span><span class="risk">the GPU box with Qwen</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>A voice file that cannot load now fails its chapter at once and names the voice. The automated tests raise the load error themselves, so no real sidecar and no real voice file has run this path. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6423">#6423</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>A truncated designed voice fails at once.</strong> On a real sidecar, truncate a designed Qwen voice&#39;s <code>.pt</code> (keep a copy) and generate a chapter that uses it. It fails within one synth attempt with <code>voice-load-failed</code>, the reason names the character, the sidecar does not restart and the queue is not paused.</li>
+          <li><strong>A cloned voice does the same, and the restored file renders.</strong> Repeat once with a cloned voice, then restore the file: the chapter renders.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Not yet run.</p>
+        <p><strong>Setup:</strong> The GPU box with Qwen.</p>
+        <p><strong>Criteria:</strong> This row; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6423">#6423</a>.</p>
       </div>
     </details>
 

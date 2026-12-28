@@ -1378,6 +1378,12 @@ recite:
     to its other callers** (PR #6431: a design's "rewrite a My voice row" also
     ran for the drawer's Save).
 
+103. **A unit cut into pieces, while later steps still treat each piece as a
+    whole unit** (PR #6583, #6493: once a tag inside a spoken line was cut out,
+    an outer tag named only one half, turn-taking counted two turns, and an
+    earlier tag reached past the line's own). Checkable: list every consumer
+    that counts, names or walks the units, and give each a cut one.
+
 ### Keeping the catalogue current
 
 A catalogue written once is a snapshot that decays, and the next new shape

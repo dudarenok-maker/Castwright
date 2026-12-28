@@ -6507,6 +6507,11 @@ paths:
                 additionalProperties: true
                 properties:
                   repairEpoch: { type: string, nullable: true }
+                  plainFolder:
+                    type: boolean
+                    description: |
+                      True when the server is not in a versioned install, where
+                      the in-app updater is off.
                   kokoroCpuReason:
                     type: string
                     nullable: true
@@ -8914,7 +8919,7 @@ components:
       properties:
         type:
           type: string
-          enum: [progress, chapter_assembling, chapter_verifying, chapter_recovering, chapter_preparing_voice, chapter_complete, chapter_failed, idle, resume_from, warning, chapter_awaiting_fallback_confirm, scoring_started, scoring_progress, scoring_complete]
+          enum: [progress, chapter_assembling, chapter_verifying, chapter_recovering, chapter_preparing_voice, chapter_complete, chapter_failed, idle, resume_from, warning, chapter_awaiting_fallback_confirm, scoring_started, scoring_progress, scoring_complete, queue_paused]
           description: |
             `chapter_assembling` is emitted between the last per-group synthesis
             tick and `chapter_complete`, while the server concatenates the PCM,
@@ -8964,6 +8969,9 @@ components:
             `charactersChecked`/`charactersOnRoster`/`mismatchCount`. Scoped to
             the book the stream handle belongs to (no separate `bookId` field
             needed — same as every other tick type here).
+            `queue_paused` is emitted after the server has paused the workspace
+            queue on its own (today only after a recycle storm); it carries
+            `errorCode` (the reason) and no `chapterId`.
         chapterId: { type: integer }
         characterId:
           type: string
@@ -9071,7 +9079,7 @@ components:
           allOf:
             - $ref: '#/components/schemas/FailureCode'
           description: |
-            Only on `chapter_failed` — fs-19 stable machine code for the failure
+            On `chapter_failed` and `queue_paused` — fs-19 stable machine code for the failure
             class. Lets the frontend render the matching remediation + persist
             it without parsing `errorReason`.
         remediation:
@@ -9454,6 +9462,14 @@ components:
               bookId: { type: string }
               bookTitle: { type: string }
               characterId: { type: string }
+              saved:
+                type: object
+                description: >-
+                  What the write left on the row. A voice that somebody else also
+                  renders is copied first, so these can differ from what was sent.
+                properties:
+                  voiceUuid: { type: string, description: Absent when the row has none. }
+                  qwen: { type: object, additionalProperties: true, description: The row's Qwen slot. }
         failed:
           type: array
           items:
@@ -10734,6 +10750,7 @@ components:
         - attribution-ungrounded
         - gpu-acceleration-unavailable
         - voice-not-designed
+        - voice-load-failed
         - cloned-voice-broken
         - lock-contention
         - cast-unreadable

@@ -1749,7 +1749,7 @@ async function isolateForKeep(
 
 /* #6392 -- a design moved the row off a shared voice while it had a base preview waiting on the old
    key: the preview's manifest records where the row went, so Keep still takes it. Best-effort. */
-async function notePreviewRowMoved(from: string, to: string, bookId: string, characterId: string): Promise<void> {
+export async function notePreviewRowMoved(from: string, to: string, bookId: string, characterId: string): Promise<void> {
   if (from === to) return;
   const path = qwenVoiceSidecarPath(previewVoiceIdFor(from, bookId, characterId));
   try {

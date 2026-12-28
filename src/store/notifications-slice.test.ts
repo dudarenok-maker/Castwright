@@ -181,3 +181,27 @@ describe('notifications nudge merge-dedupe', () => {
     expect(s.toasts[0].nudge?.characterIds).toEqual(['mara']);
   });
 });
+
+describe('notificationsSlice — remediation (#6420)', () => {
+  const push = (text: string) =>
+    notificationsActions.pushToast({
+      kind: 'error',
+      message: 'x',
+      dedupeKey: 'k',
+      remediation: { text, errorCode: 'recycle-storm' },
+    });
+
+  it('stores remediation on a new toast', () => {
+    const s = notificationsSlice.reducer(emptyState(), push('first'));
+    expect(s.toasts[0].remediation).toEqual({ text: 'first', errorCode: 'recycle-storm' });
+  });
+
+  it('replaces remediation on a dedupe push', () => {
+    const s = notificationsSlice.reducer(
+      notificationsSlice.reducer(emptyState(), push('first')),
+      push('second'),
+    );
+    expect(s.toasts).toHaveLength(1);
+    expect(s.toasts[0].remediation).toEqual({ text: 'second', errorCode: 'recycle-storm' });
+  });
+});

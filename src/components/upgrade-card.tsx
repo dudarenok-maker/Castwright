@@ -21,7 +21,17 @@ import { useAppInfo } from '../lib/use-app-info';
 import { api } from '../lib/api';
 import type { UpdateStatus } from '../lib/types';
 
-function Card({ inContainer, children }: { inContainer: boolean; children: React.ReactNode }) {
+const UPDATE_GUIDE_URL = 'https://github.com/dudarenok-maker/Castwright/blob/main/INSTALL.md#updating';
+
+function Card({
+  inContainer,
+  plainFolder,
+  children,
+}: {
+  inContainer: boolean;
+  plainFolder: boolean;
+  children: React.ReactNode;
+}) {
   return (
     <section
       data-testid="upgrade-card"
@@ -29,9 +39,24 @@ function Card({ inContainer, children }: { inContainer: boolean; children: React
     >
       <h2 className="text-base font-semibold text-ink">Application updates</h2>
       <p className="mt-1 text-xs text-ink/60">
-        {inContainer
-          ? 'Castwright is running in a container. To update, run docker compose pull, then docker compose up -d. Your library, settings and voices are kept.'
-          : 'Apply a release package (.zip) to upgrade in place. Your library, settings, and voices are preserved, and every book is backed up before any data migration.'}
+        {inContainer ? (
+          'Castwright is running in a container. To update, run docker compose pull, then docker compose up -d. Your library, settings and voices are kept.'
+        ) : plainFolder ? (
+          <>
+            This copy of Castwright can&apos;t update itself. With Pinokio, press Update there.
+            Otherwise, install the new version in a new folder and keep your library.{' '}
+            <a
+              href={UPDATE_GUIDE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[44px] fine-pointer:min-h-0 items-center font-medium text-magenta underline"
+            >
+              How to update
+            </a>
+          </>
+        ) : (
+          'Apply a release package (.zip) to upgrade in place. Your library, settings, and voices are preserved, and every book is backed up before any data migration.'
+        )}
       </p>
       <div className="mt-4">{children}</div>
     </section>
@@ -45,6 +70,7 @@ export function UpgradeCard() {
   const fileRef = useRef<HTMLInputElement>(null);
   const runningVersion = info?.appVersion ?? '…';
   const inContainer = info?.container === true;
+  const plainFolder = info?.plainFolder === true;
 
   /* Best-effort "is a newer release out?" check. Fail-open: on an unreachable
      source (private repo / offline) `update` stays null OR carries
@@ -74,7 +100,7 @@ export function UpgradeCard() {
   };
 
   return (
-    <Card inContainer={inContainer}>
+    <Card inContainer={inContainer} plainFolder={plainFolder}>
       <p className="text-sm text-ink/80">
         You&apos;re running <span className="font-semibold">v{runningVersion}</span>
         {info?.sidecarVersion ? ` · sidecar v${info.sidecarVersion}` : ''}.
@@ -110,7 +136,7 @@ export function UpgradeCard() {
         </Link>
       </p>
 
-      {!inContainer && (
+      {!inContainer && !plainFolder && (
         <>
           <input ref={fileRef} type="file" accept=".zip" onChange={onPick} className="hidden" />
           <button

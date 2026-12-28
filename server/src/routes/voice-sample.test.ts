@@ -631,6 +631,21 @@ describe('voice-sample router', () => {
       expect(res.body.code).toBe('rate_limited');
     });
 
+    /* #6423 — the error's message carries the voice id, and `qwen-socrates`
+       matches the /rate/ scan. */
+    it('409 voice_load_failed, not 429, for a voice id containing "rate"', async () => {
+      const { VoiceLoadFailedError } = await import('../tts/tts-errors.js');
+      synthesize.mockRejectedValueOnce(new VoiceLoadFailedError('qwen-socrates'));
+      const res = await request(app)
+        .post('/api/voices/v_marlow/sample')
+        .send({ modelKey: 'coqui-xtts-v2', text: 'x' });
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        code: 'voice_load_failed',
+        message: "Voice 'qwen-socrates' could not be loaded.",
+      });
+    });
+
     it('502 tts_failed on a generic synthesis failure', async () => {
       synthesize.mockRejectedValueOnce(new Error('Something else went wrong.'));
       const res = await request(app)
