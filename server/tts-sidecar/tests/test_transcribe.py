@@ -1211,6 +1211,10 @@ def gpu_host(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(main, "ctypes", fake_ctypes, raising=False)
     monkeypatch.setattr(main, "_site_packages_dir", lambda: str(tmp_path), raising=False)
+    # App startup preloads ONNX Runtime's CUDA DLLs through `main.ctypes`. With
+    # GPU onnxruntime and no torch imported yet, that lands in `host.loads`
+    # (#6691), which is here to record only what Whisper loads.
+    monkeypatch.setattr(main, "_preload_ort_cuda_dlls", lambda: "stubbed")
     monkeypatch.setenv("ASR_DEVICE", "cuda")
     monkeypatch.delenv("ASR_MODEL", raising=False)
     monkeypatch.delenv("ASR_COMPUTE_TYPE", raising=False)
