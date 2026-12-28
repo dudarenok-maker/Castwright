@@ -2816,26 +2816,35 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Stream the portable book bundle (plan 75)
-         * @description Plan 75 — returns a single `.zip` containing every artifact needed
-         *     to re-create the book on another machine: `state.json` +
-         *     manuscript file + every chapter's audio + cover image +
-         *     change-log + a `MANIFEST.json` envelope with schemaVersion +
-         *     hashes. Excludes the private `listen-progress.json` and any
+         * Download the portable book bundle (plan 75)
+         * @description Plan 75 — returns a single `.zip` backup of one book:
+         *     `state.json`, the manuscript file, each chapter's audio with its
+         *     segments and peaks, the cover, the change log, the restructured
+         *     chapter bodies (`manuscript-hints.json`), the cast files, the
+         *     text corrections (`manuscript-edits.json`) and a `MANIFEST.json`
+         *     envelope with schemaVersion and sha256 hashes of `state.json`,
+         *     the manuscript and the cover. Voice files and voice samples are
+         *     not in it. Excludes the private `listen-progress.json` and any
          *     `.previous.*` rollback files.
          *
-         *     Internal layout:
+         *     Internal layout (entry names are relative to the root of the zip):
          *     ```
-         *     portable-book/
-         *       MANIFEST.json
-         *       state.json
-         *       manuscript.<ext>
-         *       cover.<ext>           (optional)
-         *       change-log.json       (optional)
-         *       audio/
-         *         <slug>.mp3
-         *         <slug>.peaks.json
-         *         <slug>.segments.json
+         *     MANIFEST.json
+         *     state.json
+         *     manuscript.<ext>
+         *     cover.<ext>           (optional — .jpg, .png, ...)
+         *     change-log.json       (optional)
+         *     manuscript-hints.json (optional)
+         *     cast.json             (optional)
+         *     cast-id-history.json  (optional)
+         *     cast-merges.json      (optional)
+         *     cast-merge-suggestions.json (optional)
+         *     cast-reuse-carryover.json   (optional)
+         *     manuscript-edits.json (optional — the text corrections)
+         *     audio/
+         *       <chapter-slug>.mp3         (or .m4a / .ogg, mirroring disk)
+         *       <chapter-slug>.segments.json
+         *       <chapter-slug>.peaks.json  (when present)
          *     ```
          *
          *     Response `Content-Disposition` carries an `attachment` filename
@@ -2894,10 +2903,15 @@ export interface paths {
          *                     removes local text corrections it does not carry.
          *                     Returns 409 (`book_busy`) while a long job runs on
          *                     the book.
-         *     - `fail`      — returns 409 without touching disk.
+         *     - `fail`      — returns 409 and imports nothing; the existing
+         *                     book is not changed.
          *
-         *     Per-file atomic write: each entry lands in a `.tmp-<pid>-<ts>`
-         *     sibling before being renamed over its final path.
+         *     Every file the import keeps is first written under
+         *     `<workspace>/.staging/`. A new book is put in place by one folder
+         *     rename. An overwrite renames the staged files over the live ones
+         *     one by one and installs each chapter's audio take through the
+         *     take module, so it is not atomic as a whole: after a crash
+         *     part-way, import again with `onConflict=overwrite`.
          */
         post: operations["importPortableBook"];
         delete?: never;
@@ -14277,6 +14291,19 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An interrupted chapter change of this book could not be finished first. No bundle was built; try again in a moment. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "restructure_pending";
+                        message: string;
+                    };
+                };
             };
             /** @description Build failed (manuscript missing, etc.) */
             500: {
