@@ -103,13 +103,16 @@ export function venvMissingHint(env = process.env) {
       'Reinstall or repair from the launcher, then re-run.',
     ];
   }
+  const win = process.platform === 'win32';
   return [
-    'Create it first, then re-run:',
-    '  python -m venv .venv',
-    process.platform === 'win32'
-      ? '  .venv\\Scripts\\pip install -r requirements\\manual.txt'
-      : '  .venv/bin/pip install -r requirements/manual.txt',
-    'Without an NVIDIA card, use requirements/cpu.txt instead.',
+    'Set it up from the Castwright folder, then re-run:',
+    win
+      ? '  node server\\tts-sidecar\\scripts\\bootstrap-venv.mjs py -3.12'
+      : '  node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12',
+    win
+      ? 'For the CPU only, first run: $env:ACCELERATOR = "cpu"'
+      : 'For the CPU only, put ACCELERATOR=cpu in front of the command.',
+    'If server/tts-sidecar/.venv already exists, delete it first.',
   ];
 }
 

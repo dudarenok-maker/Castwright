@@ -340,14 +340,18 @@ function main() {
   const python = findVenvPython();
   if (!python) {
     step(`FAIL: sidecar venv not bootstrapped at ${venvDir()}.`);
-    step('      Create it first, then re-run:');
-    step('        python -m venv .venv');
+    step('      Set it up from the Castwright folder, then re-run:');
     step(
       process.platform === 'win32'
-        ? '        .venv\\Scripts\\pip install -r requirements\\manual.txt'
-        : '        .venv/bin/pip install -r requirements/manual.txt',
+        ? '        node server\\tts-sidecar\\scripts\\bootstrap-venv.mjs py -3.12'
+        : '        node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12',
     );
-    step('      Without an NVIDIA card, use requirements/cpu.txt instead.');
+    step(
+      process.platform === 'win32'
+        ? '      For the CPU only, first run: $env:ACCELERATOR = "cpu"'
+        : '      For the CPU only, put ACCELERATOR=cpu in front of the command.',
+    );
+    step('      If server/tts-sidecar/.venv already exists, delete it first.');
     process.exit(1);
   }
   step(`Using venv python: ${python}`);

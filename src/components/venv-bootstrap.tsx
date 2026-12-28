@@ -289,19 +289,21 @@ export function VenvBootstrap({
           <p className="text-sm font-semibold text-ink">Python 3.12 not found</p>
           <p className="mt-1 text-xs text-ink/60">
             The voice engine runtime requires Python 3.12. Install it from{' '}
-            <span className="font-medium text-ink">python.org</span>, then run these
-            commands from the <code className="text-xs bg-ink/5 px-1 rounded">server/tts-sidecar</code>{' '}
-            directory:
+            <span className="font-medium text-ink">python.org</span>, then run one of these
+            commands from the Castwright folder:
           </p>
           <p className="mt-1 text-xs text-ink/60">
-            Without an NVIDIA card, use requirements/cpu.txt instead of requirements/manual.txt.
+            The script finds your graphics card. To use the CPU instead, first run{' '}
+            <code className="text-xs bg-ink/5 px-1 rounded">{'$env:ACCELERATOR = "cpu"'}</code>{' '}
+            (Windows PowerShell), or put ACCELERATOR=cpu in front of the command (macOS / Linux).
+            If server/tts-sidecar/.venv already exists, delete it first.
           </p>
         </div>
 
         <div className="space-y-2">
           <p className="text-xs font-semibold text-ink/70 uppercase tracking-wide">Windows</p>
           <pre className="text-xs bg-ink/5 text-ink rounded-lg p-3 overflow-x-auto leading-relaxed">
-            {`py -3.12 -m venv .venv\n.venv\\Scripts\\python -m pip install -r requirements/manual.txt`}
+            {`node server\\tts-sidecar\\scripts\\bootstrap-venv.mjs py -3.12`}
           </pre>
         </div>
 
@@ -310,7 +312,7 @@ export function VenvBootstrap({
             macOS / Linux
           </p>
           <pre className="text-xs bg-ink/5 text-ink rounded-lg p-3 overflow-x-auto leading-relaxed">
-            {`python3.12 -m venv .venv\n.venv/bin/python -m pip install -r requirements/manual.txt`}
+            {`node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12`}
           </pre>
         </div>
 

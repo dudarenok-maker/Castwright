@@ -171,12 +171,12 @@ const NO_PYTHON_INSTRUCTIONS =
   'No Python 3.12 found (the sidecar requires exactly 3.12). The quickest path is:\n' +
   '  node server/tts-sidecar/scripts/ensure-python312.mjs\n' +
   '  (auto-installs 3.12 via winget on Windows, or prints package-manager guidance)\n' +
-  'Or install Python 3.12 from https://www.python.org/downloads/ and bootstrap manually:\n' +
-  '  cd server/tts-sidecar\n' +
-  '  py -3.12 -m venv .venv   (Windows)  /  python3.12 -m venv .venv   (macOS/Linux)\n' +
-  '  .venv/Scripts/python -m pip install -r requirements/manual.txt   (Windows)  /  ' +
-  '.venv/bin/python -m pip install -r requirements/manual.txt   (macOS/Linux)\n' +
-  'Without an NVIDIA card, use requirements/cpu.txt instead.';
+  'Or install Python 3.12 from https://www.python.org/downloads/ and run the setup script\n' +
+  'from the Castwright folder:\n' +
+  '  node server/tts-sidecar/scripts/bootstrap-venv.mjs py -3.12   (Windows)\n' +
+  '  node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12   (macOS/Linux)\n' +
+  'To use the CPU, set the environment variable ACCELERATOR to cpu first.\n' +
+  'If server/tts-sidecar/.venv already exists, delete it first.';
 
 export class VenvBootstrap {
   private jobs = new Map<string, VenvBootstrapJob>();

@@ -15,12 +15,12 @@ $venvPython = Join-Path $venvDir "Scripts\python.exe"
 if (-not (Test-Path $venvPython)) {
     Write-Error @"
 Local TTS sidecar venv not found at $venvPython.
-Run the one-time setup first (see server\tts-sidecar\README.md):
+Run the one-time setup from the Castwright folder (see server\tts-sidecar\README.md):
 
-  cd server\tts-sidecar
-  python -m venv .venv
-  .\.venv\Scripts\python.exe -m pip install -r requirements/manual.txt
-  # Without an NVIDIA card, use requirements/cpu.txt instead.
+  node server\tts-sidecar\scripts\bootstrap-venv.mjs py -3.12
+
+For the CPU only, first run: `$env:ACCELERATOR = "cpu"
+If server\tts-sidecar\.venv already exists, delete it first.
 "@
     exit 1
 }

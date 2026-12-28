@@ -41,13 +41,19 @@ describe('VenvBootstrap — controlled idle states', () => {
     );
     expect(screen.getByTestId('venv-bootstrap-manual')).toBeInTheDocument();
     // decision-Z: both Windows and macOS/Linux instructions must be visible
-    expect(screen.getByText(/py -3\.12/i)).toBeInTheDocument();
-    expect(screen.getByText(/python3\.12 -m venv/i)).toBeInTheDocument();
-    // #6319: a plain requirements install cannot find the +cu132 build.
-    expect(screen.getAllByText(/pip install -r requirements\/manual\.txt/)).toHaveLength(2);
-    expect(screen.getByTestId('venv-bootstrap-manual')).toHaveTextContent(
-      'Without an NVIDIA card, use requirements/cpu.txt instead of requirements/manual.txt.',
-    );
+    // #6602: the setup script, not a hand-made venv (that left Kokoro on the CPU).
+    expect(
+      screen.getByText('node server\\tts-sidecar\\scripts\\bootstrap-venv.mjs py -3.12'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12'),
+    ).toBeInTheDocument();
+    const card = screen.getByTestId('venv-bootstrap-manual');
+    expect(card).toHaveTextContent('from the Castwright folder');
+    expect(card).toHaveTextContent('$env:ACCELERATOR = "cpu"');
+    expect(card).toHaveTextContent('ACCELERATOR=cpu in front of the command');
+    expect(card).toHaveTextContent('If server/tts-sidecar/.venv already exists, delete it first.');
+    expect(card).not.toHaveTextContent('pip install');
     expect(screen.getByRole('button', { name: /re-check/i })).toBeInTheDocument();
   });
 

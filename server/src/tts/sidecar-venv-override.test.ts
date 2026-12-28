@@ -107,13 +107,17 @@ describe.each(installers)('%s findVenvPython / venvDir', (_name, mod) => {
   it('the failure hint on a versioned install points at the launcher, not a hand-built .venv', () => {
     const hint = mod.venvMissingHint({ SIDECAR_VENV_DIR: join(mk(), 'venv') }).join('\n');
     expect(hint).toMatch(/launcher/);
-    expect(hint).not.toMatch(/python -m venv/);
+    expect(hint).not.toMatch(/bootstrap-venv/);
   });
 
-  it('the failure hint on a dev checkout keeps the python -m venv .venv advice', () => {
+  it('the failure hint on a dev checkout names the setup script and where to run it', () => {
     const hint = mod.venvMissingHint({}).join('\n');
-    expect(hint).toMatch(/python -m venv \.venv/);
-    expect(hint).toMatch(/pip install -r requirements[\\/]manual\.txt/);
+    expect(hint).toMatch(/from the Castwright folder/);
+    expect(hint).toMatch(
+      process.platform === 'win32'
+        ? /node server\\tts-sidecar\\scripts\\bootstrap-venv\.mjs py -3\.12/
+        : /node server\/tts-sidecar\/scripts\/bootstrap-venv\.mjs python3\.12/,
+    );
   });
 
   it('treats an empty SIDECAR_VENV_DIR as unset', () => {
@@ -121,7 +125,7 @@ describe.each(installers)('%s findVenvPython / venvDir', (_name, mod) => {
     const py = seedPython(join(sidecarDir, '.venv'));
     expect(mod.venvDir({ SIDECAR_VENV_DIR: '' }, sidecarDir)).toBe(join(sidecarDir, '.venv'));
     expect(mod.findVenvPython({ SIDECAR_VENV_DIR: '' }, sidecarDir)).toBe(py);
-    expect(mod.venvMissingHint({ SIDECAR_VENV_DIR: '' }).join('\n')).toMatch(/python -m venv \.venv/);
+    expect(mod.venvMissingHint({ SIDECAR_VENV_DIR: '' }).join('\n')).toMatch(/bootstrap-venv\.mjs/);
   });
 
   it('defaults to <sidecar>/.venv when SIDECAR_VENV_DIR is unset', () => {

@@ -95,7 +95,8 @@ describe('layered requirements (base + nvidia/cpu/amd overlays)', () => {
     }
   });
 
-  // Every copy of the manual command also says what a machine without the card uses.
+  // #6602 — a runtime pip-installed by hand has no stamp and no onnxruntime-gpu,
+  // so Kokoro ran on the CPU. Whatever a user reads names the setup script.
   it.each([
     'server/src/tts/venv-bootstrap.ts',
     'server/tts-sidecar/scripts/install-coqui.mjs',
@@ -103,6 +104,21 @@ describe('layered requirements (base + nvidia/cpu/amd overlays)', () => {
     'server/tts-sidecar/scripts/install-whisper.mjs',
     'server/tts-sidecar/start.ps1',
     'server/tts-sidecar/start.sh',
+    'src/components/venv-bootstrap.tsx',
+    'INSTALL.md',
+    'docs/wiki/Installing-Castwright.md',
+    'docs/wiki/Troubleshooting.md',
+    'server/tts-sidecar/README.md',
+  ])('%s sets the runtime up with bootstrap-venv.mjs, not a hand-made venv', (file) => {
+    const source = readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
+    expect(source).toMatch(/scripts[\\/]+bootstrap-venv\.mjs/);
+    expect(source).toContain('ACCELERATOR');
+    expect(source).not.toMatch(/-m venv \.venv|requirements[\\/]+manual\.txt/);
+  });
+
+  // The developer test harness still builds its venv by hand, and says what a
+  // machine without the card uses.
+  it.each([
     'server/tts-sidecar/run-tests.ps1',
     'server/tts-sidecar/run-golden-tests.ps1',
     'scripts/run-sidecar-tests.mjs',
