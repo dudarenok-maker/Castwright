@@ -3,6 +3,7 @@
 **What's new in 1.19.0**
 
 - **Coqui now works on a computer without a graphics card Castwright can use.** It runs on the processor, so it is slow, and the Coqui card in the Model Manager says so. On a Mac, a voice model that is already loaded is no longer asked for room a second time. We have not tried either change on a Mac. (#6605)
+- **A half-analysed book now carries on after an update.** Analysis progress is now kept in your library folder, and an in-app update brings your current progress with it. (#6599)
 - **When a voice model needs room on your graphics card, Castwright now frees Kokoro if it is sitting idle.** (#6417)
 - **A Qwen chapter now checks there is room on the graphics card, and frees idle voice models, before it loads Qwen.** (#6417)
 - **The two Qwen voice sizes now stay loaded together and never push each other out, on the same card if you have two.** When a load really does not fit, Castwright frees other models first. (#6417)

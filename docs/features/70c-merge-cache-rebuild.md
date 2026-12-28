@@ -57,7 +57,7 @@ owner: null
 ### Manual acceptance walkthrough
 
 1. With the dev server running and a book mid-generation (analysed + at least one chapter rendered), open the Restructure view and merge two adjacent chapters.
-2. **Expected:** the merge response returns 200, the chapter list shrinks by one, and the analysis cache file `server/handoff/cache/{manuscriptId}.json` still exists on disk with a `chapters` map keyed against the new chapter ids.
+2. **Expected:** the merge response returns 200, the chapter list shrinks by one, and the analysis cache file `<library>/.analysis-cache/{manuscriptId}.json` still exists on disk with a `chapters` map keyed against the new chapter ids.
 3. Click Generate / Resume.
 4. **Expected:** no red "Generation halted — No analysed sentences cached for this book" banner appears. Generation proceeds from the first unrendered chapter.
 5. For the regression check on a never-analysed book: import a fresh manuscript, do not run analysis, click Generate.
