@@ -47,8 +47,9 @@ vi.mock('../workspace/cast-lock.js', async (importOriginal) => {
   };
 });
 
-/* Lets one test fail the clearing of a copied voice json's copy record. */
-const clearFault = vi.hoisted(() => ({ armed: false }));
+/* Lets one test fail the clearing of a copied voice json's copy record (`armed`), or every
+   closing of a finished move's record (`close`). */
+const clearFault = vi.hoisted(() => ({ armed: false, close: false }));
 vi.mock('../workspace/variant-base-rev.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/variant-base-rev.js')>();
   return {
@@ -58,6 +59,10 @@ vi.mock('../workspace/variant-base-rev.js', async (importOriginal) => {
       clearFault.armed = false;
       return Promise.reject(Object.assign(new Error('held open'), { code: 'EACCES' }));
     },
+    clearCopiedFor: (key: string): Promise<void> =>
+      clearFault.close
+        ? Promise.reject(Object.assign(new Error('held open'), { code: 'EACCES' }))
+        : actual.clearCopiedFor(key),
   };
 });
 
@@ -3397,6 +3402,21 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       expect(others.map(sounds)).toEqual(before);
     });
 
+    it.each([
+      ['the same mood on both', 'A', 'A', true],
+      ['a mood only the copy has', null, 'A', false],
+      ['a mood only the source has', 'A', null, false],
+      ['a mood that differs', 'A', 'B', false],
+      ['a mood that cannot be read', 'unreadable', null, false],
+    ] as const)('an open record over %s', async (_why, source, copy, counts) => {
+      writePt(KEY, 'V0');
+      const made = await mintVoiceCopy(KEY, false, true, 'some-row');
+      if (source === 'unreadable') mkdirSync(qwenVoicePtPath(`${KEY}__angry`));
+      else if (source) writePt(`${KEY}__angry`, source);
+      if (copy) writePt(`${made.key}__angry`, copy);
+      expect((await readCopyRecord(made.key)).groupRoot).toBe(counts ? 'some-row' : undefined);
+    });
+
     it('a move stopped part way keeps its record, the next write finishes it and closes it', async () => {
       await begin(CAPTAIN, 'Captain Sparrow');
       await presetThenBack('Book Two');
@@ -3408,6 +3428,134 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       expect(two.voiceUuid).toBe(captain.voiceUuid);
       expect(ptOf(two)).toBe('STAGED-BY-SIDECAR');
       expect((await readCopyRecord(key)).groupRoot).toBeUndefined();
+    });
+
+    /* The bytes of a row's base and of its angry mood, both read beside its own key. */
+    const soundsOf = ([t, id]: [string, string]) => {
+      const r = readRow(t, id);
+      const mood = `qwen-${r.voiceUuid}__angry`;
+      return [t, ptOf(r), existsSync(qwenVoicePtPath(mood)) ? readPt(mood) : null];
+    };
+    const everyRow: Array<[string, string]> = [
+      ['Book One', 'wren'],
+      ['Book Two', SPARROW],
+      ['Book Three', CAPTAIN],
+    ];
+    const design = (t: string, id: string, extra: Row = {}) =>
+      post(t, `${id}/design-voice`, { modelKey: QWEN_KEY, sampleVoiceId: id, ...extra });
+    /* A move of the group that leaves its record on the copy: it stops after the follower
+       landed, or it finishes and the record cannot be removed. */
+    async function leftOpen(how: 'stopped' | 'not closed', run: () => Promise<unknown>) {
+      const was = readRow('Book Three', CAPTAIN).voiceUuid;
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      if (how === 'stopped') {
+        lockFault.armed = true;
+        lockFault.when = () => readRow('Book Three', CAPTAIN).voiceUuid !== was;
+      } else clearFault.close = true;
+      await run();
+      error.mockRestore();
+      expect(lockFault.armed).toBe(false);
+      lockFault.when = undefined;
+      clearFault.close = false;
+      const copy = readRow('Book Three', CAPTAIN).voiceUuid;
+      expect(copy).not.toBe(was);
+      const json = qwenVoicePtPath(`qwen-${copy}`).replace(/\.pt$/, '.json');
+      expect(JSON.parse(readFileSync(json, 'utf8')).copiedFor).toBeDefined();
+    }
+    async function nobodyElseChanges(by: [string, string], run: () => Promise<unknown>) {
+      const others = everyRow.filter(([t]) => t !== by[0]);
+      const before = others.map(soundsOf);
+      await run();
+      expect(others.map(soundsOf)).toEqual(before);
+    }
+
+    it.each(['a design in Book Two', 'Keep in Book Two', 'an angry mood in Book Two', 'a design in Book Three'])(
+      'a move stopped by a mood, then a mood of the follower\'s own: %s changes nobody else',
+      async (step) => {
+        await begin(CAPTAIN, 'Captain Sparrow');
+        await presetThenBack('Book Two');
+        await leftOpen('stopped', () => design('Book One', 'wren', { emotion: 'angry' }));
+        await rebaseline();
+        await routes['a variant']('Book Three', CAPTAIN);
+        writePt(`qwen-${readRow('Book Three', CAPTAIN).voiceUuid}__angry`, 'HERS-ANGRY');
+        await presetThenBack('Book Two');
+        const [t, id, route] =
+          step === 'a design in Book Three'
+            ? ['Book Three', CAPTAIN, 'the JSON design']
+            : [
+                'Book Two',
+                SPARROW,
+                step === 'Keep in Book Two' ? 'Keep' : step.includes('mood') ? 'a variant' : 'the JSON design',
+              ];
+        await nobodyElseChanges([t, id], () => routes[route](t, id));
+      },
+    );
+
+    it('a record that could not be removed: the next mood keeps the follower\'s last copy', async () => {
+      await begin(CAPTAIN, 'Captain Sparrow');
+      await presetThenBack('Book Two');
+      await leftOpen('not closed', () => design('Book Two', SPARROW, { emotion: 'angry' }));
+      writePt(`qwen-${readRow('Book Three', CAPTAIN).voiceUuid}__angry`, 'MOOD-1');
+      await rebaseline();
+      await presetThenBack('Book Two');
+      await nobodyElseChanges(['Book Two', SPARROW], () => routes['a variant']('Book Two', SPARROW));
+    });
+
+    it('a mood only the source has: a stopped move does not take the marked row off it', async () => {
+      await begin(CAPTAIN, 'Captain Sparrow');
+      await presetThenBack('Book Two');
+      await leftOpen('stopped', () => design('Book One', 'wren', { emotion: 'angry' }));
+      await rebaseline();
+      await routes['a variant']('Book One', 'wren');
+      writePt(`${KEY}__angry`, 'WREN-ANGRY');
+      patch('Book Two', SPARROW, {
+        overrideTtsVoices: {
+          qwen: { name: KEY, variants: { angry: { name: `${KEY}__angry` } } },
+        },
+      });
+      await presetThenBack('Book Two');
+      await nobodyElseChanges(['Book One', 'wren'], () => routes['a variant']('Book One', 'wren'));
+    });
+
+    it.each([
+      ['not closed', 'the JSON design'],
+      ['stopped', 'Keep'],
+    ] as const)(
+      'an open record (%s) over a base that landed without its json: %s keeps the follower\'s voice',
+      async (how, route) => {
+        await begin(CAPTAIN, 'Captain Sparrow');
+        await designWren('WREN-V1');
+        await presetThenBack('Book Two');
+        await leftOpen(how, () => design('Book One', 'wren', { emotion: 'angry' }));
+        await rebaseline();
+        /* What a new design of Wren leaves when its `.pt` lands and its json does not: new
+           bytes under the old `rev`. */
+        writePt(KEY, 'WREN-V2');
+        await presetThenBack('Book Two');
+        await nobodyElseChanges(['Book Two', SPARROW], () => routes[route]('Book Two', SPARROW));
+      },
+    );
+
+    it.each([
+      ['with a slot for it', true],
+      ['with no slot for it', false],
+    ])('a move stopped over a voice with a mood, the rows %s, still finishes', async (_how, slots) => {
+      await begin(CAPTAIN, 'Captain Sparrow');
+      await presetThenBack('Book Two');
+      writePt(`${KEY}__angry`, 'V0-ANGRY');
+      if (slots)
+        for (const [t, id] of everyRow.slice(1))
+          patch(t, id, {
+            overrideTtsVoices: {
+              qwen: { name: KEY, variants: { angry: { name: `${KEY}__angry` } } },
+            },
+          });
+      await leftOpen('stopped', () => design('Book One', 'wren'));
+      await routes['the JSON design']('Book Two', SPARROW);
+      const [two, captain] = [readRow('Book Two', SPARROW), readRow('Book Three', CAPTAIN)];
+      expect(two.voiceUuid).toBe(captain.voiceUuid);
+      expect(ptOf(captain)).toBe('STAGED-BY-SIDECAR');
+      expect(readPt(`qwen-${captain.voiceUuid}__angry`)).toBe('V0-ANGRY');
     });
 
     /* A copy record left open (its closing failed): a `rev` tells whether the source is still
@@ -3422,6 +3570,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       ['no source json', null, {}, 'V0', true],
       ['no source json for a copy with a rev', null, { rev: 'a' }, 'V0', false],
       ['no source base file', {}, {}, null, false],
+      ['the same rev over different bytes', { rev: 'a' }, { rev: 'a' }, 'V1', false],
     ] as const)('an open record over %s', async (_why, source, copy, bytes, counts) => {
       const json = (key: string) => qwenVoicePtPath(key).replace(/\.pt$/, '.json');
       writePt(KEY, 'V0');

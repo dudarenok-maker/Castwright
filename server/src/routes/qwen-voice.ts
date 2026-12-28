@@ -922,7 +922,7 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
     copy = { voiceUuid: key.slice('qwen-'.length), key, emotions: present, undo: async () => {} };
   } else {
     try {
-      copy = await mintVoiceCopy(group.key, group.hasVariants, true, groupRootId(root.bookId, root.characterId));
+      copy = await mintVoiceCopy(group.key, true, true, groupRootId(root.bookId, root.characterId));
     } catch (e) {
       if (!(e instanceof VoiceFilesMissingError)) throw e;
       if (keep) {
