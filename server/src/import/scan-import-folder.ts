@@ -160,7 +160,8 @@ export interface ImportPortableBundleOptions {
 const MAX_ENTRY_BYTES = 100 * 1024 * 1024;
 
 /* For the overwrite's removals: a file held for a moment (antivirus, a reader)
-   is tried again, as `renameWithRetry` does for its renames. */
+   is tried again, as `renameWithRetry` does for its renames. Node documents `maxRetries` as
+   needing `recursive`, but its code honours it without (checked in Node 24.16 to 27). */
 const RM_LOCKED = { force: true, maxRetries: 5, retryDelay: 100 };
 
 export interface ImportPortableBundleResult {

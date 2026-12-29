@@ -419,6 +419,35 @@ describe('a portable bundle imported beside its original (#6396)', () => {
     expect(await driftedIn(copyId)).toEqual(['second']);
   }, 60_000);
 
+  it.each([
+    ['chapters rendered before v1.15.0', ['designed', 'second']],
+    ['a character who entered through a re-record', ['second']],
+  ])('reports no changed voice after a partial write in a copy of %s', async (_, undated) => {
+    seed();
+    render();
+    await renderAudio();
+    for (const slug of ['01-one', '02-two']) {
+      const path = join(bookDir(TITLE), 'audio', `${slug}.segments.json`);
+      const chapter = JSON.parse(readFileSync(path, 'utf8'));
+      for (const id of undated) delete chapter.characterSnapshots[id].renderedAt;
+      writeFileSync(path, JSON.stringify(chapter));
+    }
+    const res = await importBundle(await exportBundle());
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const copyId = res.body.bookId as string;
+
+    const splice = await request(app)
+      .post(`/api/books/${copyId}/chapters/2/splice`)
+      .send({ mode: 'remix', characterId: 'designed', gainDb: 3 });
+    expect(splice.status, splice.text).toBe(200);
+    const written = JSON.parse(
+      readFileSync(join(bookDir(COPY), 'audio', '02-two.segments.json'), 'utf8'),
+    );
+    expect(written.synthesizedAt, splice.text).not.toBe('2025-06-01T00:00:00Z');
+    for (const id of undated) expect(written.characterSnapshots[id].renderedAt).toBeUndefined();
+    expect(await driftedIn(copyId)).toEqual([]);
+  }, 60_000);
+
   it('lists the rendered voices of the copy as generated, until a voice is designed there', async () => {
     seed();
     render();
