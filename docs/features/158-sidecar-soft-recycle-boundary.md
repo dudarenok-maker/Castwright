@@ -38,8 +38,9 @@ owner: null
   - Sidecar module flag `_recycle_pending` (advisory; never exits) set by the
     watchdog's new soft branch.
   - `/health` gains `recycle_pending: bool` + `committed_mb: float|None` (additive).
-  - Sidecar `POST /recycle` — server-triggered clean recycle, delegates to the
-    existing `_schedule_restart_exit()` (idempotent via `_restart_scheduled`).
+  - Sidecar `POST /recycle` — server-triggered clean recycle, delegates to
+    `_schedule_recycle_exit()`, the drain→exit flow `_schedule_restart_exit()`
+    also uses (idempotent via `_restart_scheduled`).
   - Server: `getSidecarRecyclePending()` + `triggerSidecarRecycle()` helpers in
     `generation.ts`; the chapter-loop boundary check; `SIDECAR_ENGINES` is now
     exported from `ensure-sidecar-loaded.ts`.
@@ -60,7 +61,7 @@ owner: null
 - The watchdog's hard branch (`if _should_restart(...): _schedule_restart_exit(...); continue`)
   is evaluated **before** the soft branch and `continue`s, so a committed value over
   the hard ceiling can never also set `_recycle_pending`.
-- `POST /recycle` delegates to `_schedule_restart_exit`, guarded by
+- `POST /recycle` delegates to `_schedule_recycle_exit`, guarded by
   `_restart_scheduled` → at most one self-exit regardless of repeat POSTs or a
   concurrent hard tick.
 - The boundary check in `generation.ts` runs only for `SIDECAR_ENGINES`
