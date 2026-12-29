@@ -4,6 +4,12 @@ This is the register's change log up to 2026-11-28, moved out of [the register](
 
 From 2026-12-11 each on-box run's discharges are recorded in a section below, newest first; nothing else is logged here. A discharge's full observations stay in the run sheet, the results folder or the issue, and the pull request carries the rest.
 
+## Rows discharged on 2026-12-30
+
+### A161, the app runs AMD from setup to a chapter on the Radeon 780M (#6340, #1335) (since removed from the register)
+
+Run on 2026-12-30 by Claude on the owner's PC, at a time the owner chose (`main` at `e12f29113`). All four bullets passed: the card check, the app reporting the AMD card, voice design and a chapter. Group A 40 → 39, owed 59 → 58. The Qwen halves of BLK106 and BLK111 are proven by the same run, and those rows now ask for the rest. Observations: [`onbox-2026-12-30/6340-radeon-780m.md`](onbox-2026-12-30/6340-radeon-780m.md).
+
 ## Rows discharged on 2026-12-29
 
 ### B112, B114, E125, B110 and A113, settled by the stage-2 format test work (#2366, #6492, #2254, #3084) (since removed from the register)

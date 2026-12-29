@@ -40,9 +40,10 @@ ROCm build fails to install, the bootstrap degrades to a working CPU install
 (writes `.accelerator-fallback.json`, stamps `cpu`) rather than failing. An update of a
 working AMD runtime that fails before torch changes stops and leaves it as it was. A failure
 after the new torch is installed also keeps the runtime; update again to finish. AMD is
-an experimental preview: tried on a built-in Radeon 780M, not on a separate AMD card. Only
-the Qwen speech model was tried, run directly, with the same PyTorch version that Windows now
-installs but before the move to Transformers 5. The app has not been run on an AMD chip.
+an experimental preview: tried on Windows on a built-in Radeon 780M, not on a separate AMD
+card. The app installed, designed Qwen voices and rendered a short chapter there, at about 1.4
+times real time ([results](../../docs/testing/onbox-2026-12-30/6340-radeon-780m.md)).
+Coqui has not been run on an AMD chip.
 
 | AMD install | torch | torchaudio | Source |
 |---|---|---|---|
@@ -56,7 +57,7 @@ Linux outside a container gets no ROCm build.
   RX 6000 cards are not on AMD's list, but their files are included, so they may work. RX
   Vega 56/64, Radeon VII and the graphics in older Ryzen chips run on the CPU.
 - **Drivers:** Windows 11 25H2 with Adrenalin 26.6.4 (older Windows versions may not work;
-  an older driver may still work, as it did here when Qwen was run directly). Linux `amdgpu`
+  an older driver may still work, as it did here). Linux `amdgpu`
   30.10.0 to 31.40.1.
 - **Windows path limit:** the runtime's folder may have at most 76 characters, so the
   Castwright folder may have 51 (git install or plain folder) or 71 (versioned install).
