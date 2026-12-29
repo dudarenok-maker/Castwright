@@ -1,6 +1,6 @@
 # 308 — Test the short stage-2 format across styles, languages and engines
 
-> Status: active. 2026-12-29: the defaults are set (see "How the default is stored"); Gemini `zh` is still being measured.
+> Status: active. 2026-12-29: the defaults are set (see "How the default is stored"). Results: [6180-stage2-format-matrix.md](../testing/6180-stage2-format-matrix.md). Left: the app leg on the local model.
 > Issue: [#6180](https://github.com/dudarenok-maker/Castwright/issues/6180). Builds on plan [298](298-stage2-compact-output.md) (#2366).
 > URL: none (measurement tooling, then a default change).
 > Revised 2026-12-24 after an adversarial review that ran the real code on the sources: see "What the review changed".
@@ -212,7 +212,7 @@ A later build's card sets are drawn after the earlier ones, so that cards alread
 
 ## How the default is stored
 
-`UNIT_LANGUAGES` is a table: `Record<'local' | 'gemini' | 'openai', readonly string[]>`. Since 2026-12-29: `local` has `en`, `de`, `es`, `fr`, `ja`, `zh`; `gemini` has `en`, `de`, `es`, `fr` (Japanese and Chinese stay on the full format: `ja` had too many rejected replies, `zh` is still being measured); `openai` (any OpenAI-compatible endpoint) keeps `['en']` as set by the owner's decision and is marked "not measured". The engine is the one in use when a chapter starts, so a chapter after a fallback follows the new engine's list.
+`UNIT_LANGUAGES` is a table: `Record<'local' | 'gemini' | 'openai', readonly string[]>`. Since 2026-12-29: `local` has `en`, `de`, `es`, `fr`, `ja`, `zh`; `gemini` has `en`, `de`, `es`, `fr` (Japanese and Chinese stay on the full format: `ja` saved no time, with 14 of 38 replies rejected and redone; `zh` scored -5.19); `openai` (any OpenAI-compatible endpoint) keeps `['en']` as set by the owner's decision and is marked "not measured". The engine is the one in use when a chapter starts, so a chapter after a fallback follows the new engine's list.
 
 Gemini results of the test (score of the short format against the full one): Spanish +1.38 (short took 42% of the time of the full one), French -0.26 (40%), German +1.99, English +0.77.
 

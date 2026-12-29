@@ -24,9 +24,9 @@ import { cutTags, cutTagsWithMap, WORD_TOKEN_RE } from './stage2-compact.js';
 
 /** Languages the units shape is switched on for, per analyzer engine, set from
     the #6180 test (2026-12-29). `gemini`: ja and zh stay on full text (ja:
-    too many replies were rejected; zh is still being measured). `openai` (any
-    OpenAI-compatible endpoint) is not measured: it keeps `en` by the owner's
-    decision. */
+    no time saved, too many replies were rejected and redone; zh: scored
+    -5.19). `openai` (any OpenAI-compatible endpoint) is not measured: it keeps
+    `en` by the owner's decision. */
 export const UNIT_LANGUAGES: Record<AnalysisEngine, readonly string[]> = {
   local: ['en', 'de', 'es', 'fr', 'ja', 'zh'],
   gemini: ['en', 'de', 'es', 'fr'],

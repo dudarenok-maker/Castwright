@@ -6,6 +6,16 @@ From 2026-12-11 each on-box run's discharges are recorded in a section below, ne
 
 ## Rows discharged on 2026-12-29
 
+### B112, B114, E125, B110 and A113, settled by the stage-2 format test work (#2366, #6492, #2254, #3084) (since removed from the register)
+
+Recorded on 2026-12-29 by Claude. B112 and B114 were run on the owner's box by the owner's Claude session. E125, B110 and A113 were closed by the repo owner's decision. Group A 39 → 38, Group B 8 → 5, Group E 13 → 12, owed 62 → 57.
+
+- **B112, numbered units on a real local model (since removed from the register): passed.** 18 of 18 checks passed in the app on the RTX 5070 Ti, model `qwen38-cw-iq3-80k:latest`, build `c3333604e`, including all five gate legs and the llama-swap endpoint legs (structured output `schema` and off) with 0 fallbacks. The on-screen counter climbed through 246 distinct counts with 0 page errors. One real fallback (unknown speaker) was handled. Wall clock, short format against full: *The Coalfall Commission* 205 s against 493 s; a 7-chapter English book 776 s against 2207 s. **The run sheet's shadow go bars were not re-run.** Quality rests on the [#6180](https://github.com/dudarenok-maker/Castwright/issues/6180) blind test (local English +2.27 points for the short format, 95% interval +0.66 to +4.19, 120 passages). The owner decided to accept that.
+- **E125, numbered units on Gemini (since removed from the register): closed by owner decision on the #6180 blind test**, not on the run sheet's shadow and go-bar steps. `gemini-3.5-flash-lite`, English +0.77 (interval −1.19 to +2.93), 60 passages, 298 s against 1348 s, 64,385 against 407,390 output tokens, 0 of 76 short calls fell back. **Gemini `schema` mode was not measured.** From the #6180 PR on, the app uses the short format on Gemini for English and German.
+- **B114, script review keeps a speaker the engine kept (since removed from the register): passed.** 21 lines carried the `structure names` hint and the review reassigned none of them. All seven review legs passed (one per chapter of the 7-chapter English book). Local model and build as for B112, on a scratch copy.
+- **B110, recovery of merged paragraphing on a real book (since removed from the register): closed by owner decision.** The library scan ran on 2026-11-22. Narrator-read spoken lines were 5.3% with recovery on and 6.8% with it off, and [#2254](https://github.com/dudarenok-maker/Castwright/issues/2254) was closed on 2026-12-16. **The blind hand-check was never done.** `MERGED_TURNS_DEGRADED` stays provisional.
+- **A113, live structured output and the Test action (since removed from the register): closed by owner decision.** The row gated Gemini `schema` as the default, which is not planned. The Test action was live-checked on several Gemini and Gemma models (E114), and B112's llama-swap schema leg ran with 0 fallbacks. **Not run:** Test on Ollama, on llama-swap with thinking on and off, and on a small-context endpoint.
+
 ### E129, the published Docker image runs on a native Linux host with an NVIDIA GPU (#433) (since removed from the register)
 
 Discharged on 2026-12-29 by the repo owner's decision, recorded by Claude. **It was not run on a native Linux host.** The owner has no Linux host to test on, and accepted the row as satisfied by the Docker runs: "assume this is fine as long as it works for docker". The owner's grounds: the app has supported Linux from the start, and CI runs on Linux. The Docker runs were on Docker Desktop on Windows, which reaches the GPU another way. Group E 14 → 13, owed 64 → 63.
@@ -461,7 +471,7 @@ The owner reviewed these 13 entries during the cleanup and ruled each one not wo
 > **Prior change: 2026-10-17 (#3084 W3d, task 3d.10), 65 → 68.** Rows **A115**
 > (long silent prefill completes on an endpoint), **A116** (same-card eviction of
 > an endpoint for a Qwen load) and **A117** (fallback to a smaller context leaves
-> room to answer) added, and row **A113** extended with the real-chapter
+> room to answer) added, and row **A113** (since removed from the register) extended with the real-chapter
 > structured-output checks, from #3084 PR 3d's run sheet
 > (`3084-openai-analyzer-onbox-acceptance.md` §6–§9). Group A 36 → 39. `next-id`
 > bumped A115 → A118 in the same change. Rows are owed; not run here.
@@ -498,7 +508,7 @@ The owner reviewed these 13 entries during the cleanup and ruled each one not wo
 > once (#3587); no row added or removed. Owed count unchanged at 64; Blocked stays 6,
 > Unconfirmed stays 2.
 >
-> **Prior change: 2026-10-10 (#3084 W3c, PR 3c), 63 → 64.** Row **A113** (live
+> **Prior change: 2026-10-10 (#3084 W3c, PR 3c), 63 → 64.** Row **A113** (since removed from the register) (live
 > structured output — Test action records match real model behaviour) added
 > from #3084 PR 3c's run sheet (`3084-openai-analyzer-onbox-acceptance.md`
 > § "Live structured output"). Group A 34 → 35. `next-id` bumped A113 → A114
