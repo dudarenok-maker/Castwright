@@ -1532,3 +1532,36 @@ def test_a_model_dropped_for_the_failed_library_asks_for_a_new_decision(
     monkeypatch.setattr(engine, "_ensure_loaded", lambda device=None: None)
     with pytest.raises(main.AsrDeviceChanged):
         engine.transcribe(_pcm(), 24000, device="cuda")
+
+
+# ── idle stamp on load (#6759) ───────────────────────────────────────────
+
+
+def test_a_load_counts_as_a_use_for_the_idle_check(fake_whisper_module, monkeypatch) -> None:
+    """A cold load stamps `_last_used` when it ENDS and before the model is
+    visible, so the idle watchdog keeps it for the full TTL from there."""
+    clock = [1000.0]
+    seen: list[float] = []
+
+    class _SlowModel(_FakeWhisperModel):
+        def __init__(self, *a: Any, **kw: Any) -> None:
+            clock[0] += 300.0  # a first load can outlast the TTL
+            super().__init__(*a, **kw)
+
+    class _Spy(main.WhisperEngine):
+        def __setattr__(self, name: str, value: Any) -> None:
+            if name == "_model" and value is not None:
+                seen.append(self._last_used)
+            object.__setattr__(self, name, value)
+
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _SlowModel)
+    monkeypatch.setattr(main, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: None)
+    engine = _Spy()
+    engine._ensure_loaded()
+    assert seen == [clock[0]]
+    assert engine.maybe_free_idle(120.0) is False
+    assert engine._model is not None
+    clock[0] += 121.0
+    assert engine.maybe_free_idle(120.0) is True
+    assert engine._model is None

@@ -38,6 +38,10 @@ export const es: LanguageConventions = {
     'diría', 'juraría', 'rogaría', 'negaría', 'explicaría', 'confesaría', 'aconsejaría',
     'protestaría', 'prometería', 'llamaría', 'hablaría', 'refería', 'profería', 'sugerí', 'inquirí',
   ],
+  determiners: [
+    'su', 'sus', 'mi', 'mis', 'tu', 'tus', 'nuestro', 'nuestra', 'nuestros', 'nuestras', 'vuestro',
+    'vuestra', 'este', 'esta', 'ese', 'esa', 'aquel', 'aquella',
+  ],
   nameStemmer: (t) => t,
   minStemLength: 3,
   pronouns: {
@@ -47,4 +51,5 @@ export const es: LanguageConventions = {
   },
   addresseePrepositions: ['a'],
   tagClauseConjunctions: ['y', 'pero'],
+  articles: ['el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas'],
 };
