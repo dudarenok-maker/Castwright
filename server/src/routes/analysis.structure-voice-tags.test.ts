@@ -37,7 +37,7 @@ const TAGGED = [
 const PLAIN = [
   '"Never again," said Tom.',
   '"We should go home now," said Mara.',
-  '"It is far too late " said Tom.',
+  '"It is far too late" said Tom.',
   '"Stop right there!" said Mara.',
   'The sign read [sic] in red paint.',
   '"Then we wait."',
@@ -48,7 +48,7 @@ const TEXTS: Array<[string, string]> = [
   ['narrator', 'said Tom.'],
   ['mara', '"We should go home now,"'],
   ['narrator', 'said Mara.'],
-  ['tom', '"It is far too late "'],
+  ['tom', '"It is far too late"'],
   ['narrator', 'said Tom.'],
   ['mara', '"Stop right there!"'],
   ['narrator', 'said Mara.'],
@@ -65,7 +65,7 @@ const TAGGED_TEXTS: Array<[string, string]> = TEXTS.map(([who, text]) => [
   text
     .replace('"Never', '"[emphatic] Never')
     .replace('should go', 'should [sighs] go')
-    .replace('late "', 'late [hesitant]"')
+    .replace('late"', 'late [hesitant]"')
     .replace('"Stop', '"[shouting]Stop')
     .replace('"Then', '[laughs] "Then'),
 ]);
@@ -216,5 +216,65 @@ describe('#6708 voice tags and the structure engine', () => {
     const plain = structureText(wrapped.join('\n'), EN);
     expect(plain.body).toBe(wrapped.join(' '));
     expect(structureText(tagged.join('\n'), EN)).toEqual(plain);
+  });
+});
+
+describe('#6708 a tag with the source’s own space beside it', () => {
+  const NARRATION = [
+    'The tide was low that morning.',
+    'Gulls picked over the weed.',
+    'Nothing moved on the road.',
+    'The boats lay on their sides.',
+  ];
+
+  it('keeps the two words apart, so the tag still names the speaker', () => {
+    const body = [
+      '“We should leave before the tide turns,” said[emphatic]  Mara.',
+      ...NARRATION,
+    ].join('\n\n');
+    const list = sentences(
+      ['“We should leave before the tide turns,”', 'said Mara.', ...NARRATION].map((text) => [
+        'narrator',
+        text,
+      ]),
+    );
+    const engine = run(body, list);
+    expect(engine.alignment.alignedPct).toBe(100);
+    expect(engine.examined.sentences[0].characterId).toBe('mara');
+  });
+});
+
+describe('#6708 a sentence saved as `“ Run!”`, from before a tag was cut with its space', () => {
+  const body = Array(5).fill('“[excited] Run!” said Tom.').join('\n\n');
+  const saved = sentences(
+    Array.from({ length: 5 }).flatMap((): Array<[string, string]> => [
+      ['mara', '“ Run!”'],
+      ['narrator', 'said Tom.'],
+    ]),
+  );
+
+  it('still matches the chapter', () => {
+    expect(run(body, saved.map((s) => ({ ...s }))).alignment.alignedPct).toBe(100);
+    const health = computeAttributionMeasurement({
+      language: 'en',
+      languageSource: 'declared',
+      bodies: { 1: body },
+      sentences: saved,
+      roster: ROSTER,
+      cast: [{ id: 'narrator' }, { id: 'tom' }, { id: 'mara' }],
+      cacheHasOriginField: true,
+    });
+    expect(health.unattributedSpeech).toBe(0);
+    const roster = ROSTER.map(({ id, name, gender }) => ({ id, name, gender }));
+    expect(buildStructureEvidence(body, saved, roster, 'en').size).toBe(5);
+  });
+
+  it('leaves a chapter that prints the space itself alone', () => {
+    const french = '« Oui. » dit Tom.';
+    const list = sentences([
+      ['tom', '« Oui. »'],
+      ['narrator', 'dit Tom.'],
+    ]);
+    expect(run(french, list).alignment.alignedPct).toBe(100);
   });
 });

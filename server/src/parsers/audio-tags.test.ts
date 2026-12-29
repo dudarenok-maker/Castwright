@@ -28,8 +28,8 @@ const tagHtmlEmphasis = (t: string) => htmlEmphasisAt(t, V);
 describe('AUDIO_TAGS (cross-package drift guard)', () => {
   it('matches the frontend mirror literal (src/lib/audio-tags.ts)', () => {
     /* The staleness diff strips these tags on BOTH sides before hashing
-       (server: synthesise-chapter stamps textHashForStale(stripAudioTagsKeepingLines(group.text));
-       frontend: isChapterTextEditedSinceRender hashes stripAudioTagsKeepingLines(liveText)). If a
+       (server: synthesise-chapter stamps textHashForStale(stripAudioTags(group.text));
+       frontend: isChapterTextEditedSinceRender hashes stripAudioTags(liveText)). If a
        tag is added here but not mirrored to src/lib/audio-tags.ts, the frontend stops
        stripping it and the "Sentences reassigned" false positive resurfaces for the new
        tag — silently, since each side pins only its own list. Pinning BOTH lists to the
@@ -794,5 +794,18 @@ describe('stripAudioTagsKeepingLines (#6708)', () => {
     expect(stripAudioTagsKeepingLines('Read the [sic] [note] [whisper].')).toBe(
       'Read the [sic] [note] [whisper].',
     );
+  });
+});
+
+describe('stripAudioTagsKeepingLines — the space a tag takes with it (#6708)', () => {
+  it.each([
+    ['He was[emphatic]  very tired of it.', 'He was very tired of it.'],
+    ['said[emphatic]  Mara.', 'said Mara.'],
+    ['[emphatic]  very tired', ' very tired'],
+    ['so [sighs] [laughs] it goes', 'so it goes'],
+    ['“I know [sighs]” said Tom.', '“I know” said Tom.'],
+    ['said. [sighs]"Then we wait."', 'said. "Then we wait."'],
+  ])('reads %j as %j', (stored, read) => {
+    expect(stripAudioTagsKeepingLines(stored)).toBe(read);
   });
 });

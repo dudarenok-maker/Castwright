@@ -167,6 +167,24 @@ function normalize(s: string): string {
   return buildNormalizedMap(s).text;
 }
 
+/* #6708 — sentences saved before a tag was cut with its own space read `“ Run!”`, or
+   `know ”`, where the chapter reads `“Run!”`. */
+const SPACE_INSIDE_OPENER_RE = /(^|[\s([{—–-])(["“„「『])[^\S\r\n]+(?=\S)/g;
+const SPACE_INSIDE_CLOSER_RE = /(\S)[^\S\r\n]+(["”」』])(?=$|[\s.,;:!?)])/g;
+
+/** A sentence's normalized search text: without voice tags, which the body does not
+    hold, and without the saved spaces above only where the body has it so. */
+function sentenceSearchText(sentence: string, normBody: string): string {
+  const bare = stripAudioTagsKeepingLines(sentence);
+  const asSaved = normalize(bare);
+  const unspaced = bare
+    .replace(SPACE_INSIDE_OPENER_RE, '$1$2')
+    .replace(SPACE_INSIDE_CLOSER_RE, '$1$2');
+  if (unspaced === bare || normBody.includes(asSaved)) return asSaved;
+  const repaired = normalize(unspaced);
+  return normBody.includes(repaired) ? repaired : asSaved;
+}
+
 /** The search term for one cached sentence.
 
     `text` is the sentence's already-normalized text, searched verbatim —
@@ -582,9 +600,8 @@ export function alignSentences(
   // needle locates. `buildNeedle` decides, per sentence, whether the search may
   // prefer a dash-prefixed occurrence; when the gate is off every needle is the
   // plain normalized text, matching pristine pre-#2537 `main` behavior.
-  // #6708 — a model may keep a voice tag that `body` (tag-free) does not hold.
   const needles = sentences.map((s) =>
-    buildNeedle(normalize(stripAudioTagsKeepingLines(s.text)), dashIsDialogueMarker),
+    buildNeedle(sentenceSearchText(s.text, normBody), dashIsDialogueMarker),
   );
   const located = locateNeedles(needles, normBody, true, dashAdjacencyFor(body, rawStart));
 
@@ -670,7 +687,9 @@ export function locateSentenceRanges(
   // at a paragraph dash, the search that found it required one; see
   // `Needle`'s doc comment for when that happens vs. when a bare,
   // already-valid hit is kept instead.
-  const needles = sentences.map((s) => buildNeedle(normalize(s.text), dashIsDialogueMarker));
+  const needles = sentences.map((s) =>
+    buildNeedle(sentenceSearchText(s.text, normBody), dashIsDialogueMarker),
+  );
   const located = locateNeedles(needles, normBody, false, dashAdjacencyFor(body, rawStart));
 
   return located.map((m) =>

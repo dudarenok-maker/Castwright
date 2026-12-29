@@ -9,7 +9,7 @@ import { stage2CompactSchema, stage2Schema, type Stage2CompactOutput } from '../
 import { parseText } from '../parsers/text.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
 import { countSentencesHeuristic } from './sentence-progress.js';
-import { rehydrateCompactStage2, toCompact } from './stage2-compact.js';
+import { cutTags, cutTagsWithMap, rehydrateCompactStage2, toCompact } from './stage2-compact.js';
 import { words } from './stage2-coverage.js';
 
 const read = (relative: string) => readFileSync(new URL(relative, import.meta.url), 'utf8');
@@ -356,5 +356,16 @@ describe('stage2CompactSchema', () => {
     );
     expect(json).toContain('"start"');
     expect(json).not.toContain('minLength');
+  });
+});
+
+describe('#6708 — a tag beside the text’s own space', () => {
+  const BODY = 'He was[emphatic]  very tired of it.';
+
+  it('keeps the two words apart, with the offsets still on the right characters', () => {
+    const { text, kept } = cutTagsWithMap(BODY);
+    expect(text).toBe('He was very tired of it.');
+    expect(cutTags(BODY)).toBe(text);
+    expect(kept.map((at) => BODY[at]).join('')).toBe(text);
   });
 });

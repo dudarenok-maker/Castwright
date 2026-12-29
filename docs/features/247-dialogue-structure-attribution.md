@@ -238,10 +238,17 @@ full commit history):
    them, so tagged sentences did not align and a tag-heavy chapter fell below the floor.
    `stripAudioTagsKeepingLines` (`parsers/audio-tags.ts`) removes them on both sides:
    `structureText` (engine, script-review evidence, quoted-speech check), the health measure's
-   chapter body, and the sentence text in `alignSentences` and the dash-marker test. A line that
-   holds only tags goes with its line break; no other line break changes. **Every span offset,
+   chapter body, and the sentence text in `alignSentences`, `locateSentenceRanges` and the
+   dash-marker test. `AUDIO_TAG_CUT_RE` is the one definition of what goes with a tag: the one
+   space behind it (the importer adds exactly one, so the text's own spaces stay), the whole line
+   where a line holds only tags, and the space in front where a tag is typed before a closing
+   quote. No other line break changes. The short format's `cutTags` and the saving of sentences
+   (`extractInlineEmotion`, mirrored in `scripts/migrate-emotion-from-tags.mjs`) use the same
+   rule, so `was[emphatic]  very` is saved and spoken as `was very` and `“[excited] Run!”` as
+   `“Run!”`. Sentences saved before that read `“ Run!”`; the aligner takes the space out only
+   where the chapter does not hold the sentence as saved and does hold it without. **Every span offset,
    escalation snippet and `narratorSpoken` text belongs to that tag-free text, never to the stored
-   body.** The stored text, the model prompts for stage 2 and the text sent to the voice engine
+   body** (`scripts/paragraph-degradation-ab.mts` slices with them too). The stored text, the model prompts for stage 2 and the text sent to the voice engine
    keep their tags. Bracketed words that are not in `AUDIO_TAGS` stay. `annotateSceneBreaks`
    (`analyzer/scene-breaks.ts`, #1679) does the same for the scene-break flags; its offsets
    never leave it.

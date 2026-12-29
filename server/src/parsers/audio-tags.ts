@@ -20,15 +20,23 @@ export const AUDIO_TAGS = [
 export type AudioTag = (typeof AUDIO_TAGS)[number];
 
 const ANY_TAG = `\\[(?:${AUDIO_TAGS.join('|')})\\]`;
-const TAG_ONLY_LINE_RE = new RegExp(`^(?:[^\\S\\n]*${ANY_TAG})+[^\\S\\n]*(?:\\n|$)`, 'gim');
-const TAG_RE = new RegExp(`${ANY_TAG}[^\\S\\n]*`, 'gi');
+/* #6708 — the one definition of what goes when a tag is removed: the tag with the one
+   space the importer put behind it, so that the text's own spaces stay. Two more cases:
+   a line holding only tags goes with its line break, and a tag typed before a closing
+   quote (`know [sighs]”`) takes the space in front of it. No other line break goes. */
+export const AUDIO_TAG_CUT_RE = new RegExp(
+  [
+    `^(?:[^\\S\\n]*${ANY_TAG})+[^\\S\\n]*(?:\\n|$)`,
+    `(?<=\\S)[^\\S\\r\\n]+${ANY_TAG}(?=["”»“」』'’](?![\\p{L}\\p{N}]))`,
+    `${ANY_TAG}[^\\S\\r\\n]?`,
+  ].join('|'),
+  'gimu',
+);
 
-/* #6708 — `text` without the tags, for code that compares it with a model's reply.
-   A line holding only tags goes with its line break, so that removing them never
-   adds a paragraph break, and no other line break is touched. Not the TTS
-   `stripAudioTags` (tts/text-normalize.ts), which collapses all whitespace. */
+/* `text` without the tags. Not the TTS `stripAudioTags` (tts/text-normalize.ts), which
+   collapses all whitespace. */
 export function stripAudioTagsKeepingLines(text: string): string {
-  return text.replace(TAG_ONLY_LINE_RE, '').replace(TAG_RE, '');
+  return text.replace(AUDIO_TAG_CUT_RE, '');
 }
 
 /* Dialogue-wrapping quotes across English + Latin-script + Cyrillic + CJK
