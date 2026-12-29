@@ -154,23 +154,35 @@ function indexPreinstallArgs(torch, profile) {
   return specs.length > 0 ? ['install', ...specs, '--index-url', torch.url] : null;
 }
 
-/** How often the AMD torch step is tried: AMD's index can stall part-way (#6340). */
-const AMD_TORCH_ATTEMPTS = 3;
+/** The pauses between tries of the AMD torch step: AMD's index can stall part-way,
+ *  and a connection that drops for a moment must not use up every try (#6340). */
+const AMD_TORCH_RETRY_WAITS_MS = [15_000, 60_000];
 
-/** Run the AMD torch step, up to three times. The download cache lives in the
- *  runtime folder, so a retry does not fetch finished files again, and it is
- *  always deleted afterwards. Without a runtime folder there is no cache.
+/** Block for `ms`: this script is synchronous. Injectable for tests. */
+function defaultWait(ms) {
+  // #3712: same call-time rule as installForProfile's default runPip.
+  if (process.env.VITEST) {
+    throw new Error('installForProfile: real wait refused under vitest (#3712); inject wait');
+  }
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Run the AMD torch step, up to three times, with a pause before each retry. The
+ *  download cache lives in the runtime folder, so a retry does not fetch finished
+ *  files again, and it is always deleted afterwards. Without a runtime folder there
+ *  is no cache.
  *  `rest` is everything after the cache and retry options. */
-function installAmdTorch(runPip, venvDir, rest) {
+function installAmdTorch(runPip, venvDir, rest, wait) {
   const cacheDir = venvDir ? join(venvDir, '.pip-cache') : null;
   const cache = cacheDir ? ['--cache-dir', cacheDir] : ['--no-cache-dir'];
   const args = ['install', ...cache, '--retries', '2', ...rest];
   try {
-    for (let attempt = 1; attempt <= AMD_TORCH_ATTEMPTS; attempt += 1) {
+    for (const ms of AMD_TORCH_RETRY_WAITS_MS) {
       if (runPip(args)) return true;
-      if (attempt < AMD_TORCH_ATTEMPTS) log('the ROCm torch install failed; trying again');
+      log(`the ROCm torch install failed; trying again in ${ms / 1000} seconds`);
+      wait(ms);
     }
-    return false;
+    return runPip(args);
   } finally {
     if (cacheDir) removeDownloadCache(cacheDir);
   }
@@ -312,7 +324,8 @@ function fallBackFromAmd(runPip, platform, venvDir, reason, options) {
  * failed nvidia ORT swap leaves Kokoro on the CPU and is fatal only when no ONNX
  * Runtime loads (#6170). The torch/ort steps use the same pure planners as the
  * standalone install scripts. `runPip`, `ortLoads`, `longPathProbe` (see
- * windowsLongPathsOn) and `runPython` (the card check) are injectable for tests.
+ * windowsLongPathsOn), `runPython` (the card check) and `wait` (the pause before
+ * a torch retry) are injectable for tests.
  * @returns {string} the effective profile ('amd', or 'cpu' on an amd→cpu fallback)
  */
 export function installForProfile(
@@ -335,7 +348,12 @@ export function installForProfile(
     }
     return spawnSync(venvPy, ORT_LOAD_CHECK, { stdio: 'inherit', windowsHide: true }).status === 0;
   },
-  { longPathProbe, keepRuntimeOnFailure = false, runPython = defaultRunPython } = {},
+  {
+    longPathProbe,
+    keepRuntimeOnFailure = false,
+    runPython = defaultRunPython,
+    wait = defaultWait,
+  } = {},
 ) {
   const plan = planOrtSwap(profile, platform);
   // Delete FIRST: cpu.txt carries an explicit `onnxruntime` line, and the
@@ -363,12 +381,14 @@ export function installForProfile(
     let ok = true;
     if (torch.action === 'install') {
       log('pre-installing ROCm torch and torchaudio for the amd profile');
-      ok = installAmdTorch(runPip, venvDir, torch.wheels);
+      ok = installAmdTorch(runPip, venvDir, torch.wheels, wait);
     } else if (torch.action === 'install-index') {
       log(`pre-installing torch from the amd index (${torch.url})`);
       const args = indexPreinstallArgs(torch, 'amd');
       // The wheels list carries its own --timeout; the index call gets the same.
-      if (args) ok = installAmdTorch(runPip, venvDir, [...args.slice(1), '--timeout', '120']);
+      if (args) {
+        ok = installAmdTorch(runPip, venvDir, [...args.slice(1), '--timeout', '120'], wait);
+      }
     }
     // Only a torch this step brought is tested; where there is no step, none is.
     const torchChanged = !torchBefore || installedTorch(venvDir) !== torchBefore;
@@ -580,9 +600,18 @@ function updateCoquiPackages(venvPy, runPython = defaultRunPython) {
     advice or any change. `runPip` and `ortLoads` (see installForProfile),
     `runPython` (the Coqui update and the AMD card check), `driverProbe`
     (see nvidia-driver.mjs),
-    `macHost` (see mac-support.mjs) and `longPathProbe` (see
-    accelerator-profile.mjs) are injectable for tests. */
-export function main({ runPip, runPython, ortLoads, driverProbe, macHost, longPathProbe } = {}) {
+    `macHost` (see mac-support.mjs), `longPathProbe` (see
+    accelerator-profile.mjs) and `wait` (see installForProfile) are injectable for
+    tests. */
+export function main({
+  runPip,
+  runPython,
+  ortLoads,
+  driverProbe,
+  macHost,
+  longPathProbe,
+  wait,
+} = {}) {
   const venvDir =
     process.env.SIDECAR_VENV_DIR || join(REPO_ROOT, 'server', 'tts-sidecar', '.venv');
   const platform = process.platform;
@@ -656,6 +685,7 @@ export function main({ runPip, runPython, ortLoads, driverProbe, macHost, longPa
       longPathProbe,
       keepRuntimeOnFailure: stamp?.profile === 'amd',
       runPython,
+      wait,
     });
     const constraintList = process.env.PIP_CONSTRAINT;
     if (constraintList && existsSync(constraintList)) updateCoquiPackages(venvPy, runPython);
@@ -689,6 +719,7 @@ export function main({ runPip, runPython, ortLoads, driverProbe, macHost, longPa
   const effective = runInstall(venvPy, profile, venvDir, runPip, ortLoads, {
     longPathProbe,
     runPython,
+    wait,
   });
 
   // Stamp the tag of the REAL interpreter, not the required tag, so a

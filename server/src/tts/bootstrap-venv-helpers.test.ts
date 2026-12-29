@@ -40,6 +40,8 @@ const loads = () => true;
 const loadsNothing = () => false;
 /** The AMD card check (#6340) answering that the card can calculate. */
 const cardWorks = () => ({ status: 0 });
+/** The pause before a torch retry (#6340), without sleeping. */
+const noWait = () => {};
 const NVIDIA_PREINSTALL = [
   'install',
   'torch==2.14.1+cu132',
@@ -159,6 +161,7 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
       expect(
         installForProfile('/py', 'amd', pip.run, 'win32', d, undefined, undefined, {
           longPathProbe: () => '0x1',
+          wait: noWait,
         }),
       ).toBe('cpu');
       const joined = pip.calls.map((c) => c.join(' '));
@@ -195,7 +198,11 @@ describe('installForProfile — Auto + CPU fallback (AMD phase 2)', () => {
 
   it('throws when even the CPU fallback install fails (genuinely fatal)', () => {
     const pip = fakePip(['rocm7.14.1', 'cpu.txt']); // ROCm + cpu both fail
-    expect(() => installForProfile('/py', 'amd', pip.run, 'win32', null)).toThrow(/CPU fallback/);
+    expect(() =>
+      installForProfile('/py', 'amd', pip.run, 'win32', null, undefined, undefined, {
+        wait: noWait,
+      }),
+    ).toThrow(/CPU fallback/);
   });
 });
 
@@ -304,14 +311,22 @@ describe('installForProfile — AMD pip calls in order (#433)', () => {
 
   it('win32 fallback has no CPU pre-install: uninstall, then the CPU overlay', () => {
     const pip = fakePip(['rocm7.14.1']);
-    expect(installForProfile('/py', 'amd', pip.run, 'win32', null)).toBe('cpu');
+    expect(
+      installForProfile('/py', 'amd', pip.run, 'win32', null, undefined, undefined, {
+        wait: noWait,
+      }),
+    ).toBe('cpu');
     // The first three calls are the torch step and its two retries.
     expect(shown(pip.calls).slice(3)).toEqual([UNINSTALL, 'install -r cpu.txt']);
   });
 
   it('a failed uninstall is fatal: the ROCm torch would otherwise stay under a cpu stamp', () => {
     const pip = fakePip(['rocm7.14.1', 'uninstall']);
-    expect(() => installForProfile('/py', 'amd', pip.run, 'win32', null)).toThrow(/CPU fallback/);
+    expect(() =>
+      installForProfile('/py', 'amd', pip.run, 'win32', null, undefined, undefined, {
+        wait: noWait,
+      }),
+    ).toThrow(/CPU fallback/);
     expect(shown(pip.calls)).not.toContain('install -r cpu.txt');
   });
 
@@ -826,10 +841,16 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     return d;
   }
 
-  const install = (d: string, run: (a: string[]) => boolean, platform = 'win32') =>
+  const install = (
+    d: string,
+    run: (a: string[]) => boolean,
+    platform = 'win32',
+    wait: (ms: number) => void = () => {},
+  ) =>
     installForProfile('/py', 'amd', run, platform, d, undefined, loads, {
       longPathProbe: LONG_PATHS_OFF,
       runPython: cardWorks,
+      wait,
     });
   const fallbackMarker = (d: string) =>
     JSON.parse(readFileSync(join(d, '.accelerator-fallback.json'), 'utf8'));
@@ -915,7 +936,11 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
   it('retry: two failures, then success → amd, three identical calls, no cache left', () => {
     const d = folder(70);
     const pip = cachingPip(2);
-    expect(install(d, pip.run)).toBe('amd');
+    const wait = vi.fn();
+    expect(install(d, pip.run, 'win32', wait)).toBe('amd');
+    expect(wait.mock.calls).toEqual([[15000], [60000]]);
+    expect(stdout).toContain('the ROCm torch install failed; trying again in 15 seconds');
+    expect(stdout).toContain('the ROCm torch install failed; trying again in 60 seconds');
     expect(pip.calls.slice(0, 3)).toEqual([pip.calls[0], pip.calls[0], pip.calls[0]]);
     expect(pip.calls.filter((c) => c.includes('--cache-dir'))).toHaveLength(3);
     expect(existsSync(join(d, '.pip-cache'))).toBe(false);
@@ -926,10 +951,55 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
   it('retry: three failures → cpu, rocm-install-failed, no cache left', () => {
     const d = folder(70);
     const pip = cachingPip(3);
-    expect(install(d, pip.run)).toBe('cpu');
+    const wait = vi.fn();
+    expect(install(d, pip.run, 'win32', wait)).toBe('cpu');
+    expect(wait.mock.calls).toEqual([[15000], [60000]]); // none after the last failure
     expect(pip.calls.filter((c) => c.includes('--cache-dir'))).toHaveLength(3);
     expect(fallbackMarker(d).reason).toBe('rocm-install-failed');
     expect(existsSync(join(d, '.pip-cache'))).toBe(false);
+  });
+
+  it.each([
+    ['the first try succeeds', 0, []],
+    ['the second try succeeds', 1, [[15000]]],
+  ])('retry: %s → waits %j', (_name, failures, waits) => {
+    const wait = vi.fn();
+    expect(install(folder(70), cachingPip(failures).run, 'win32', wait)).toBe('amd');
+    expect(wait.mock.calls).toEqual(waits);
+  });
+
+  it('retry: the default wait is refused under vitest', () => {
+    const run = fakePip(['rocm7.14.1']).run;
+    expect(() => installForProfile('/py', 'amd', run, 'win32', null)).toThrow(
+      'installForProfile: real wait refused under vitest (#3712); inject wait',
+    );
+  });
+
+  it('retry: the default wait sleeps for the given time', () => {
+    vi.stubEnv('VITEST', '');
+    const sleep = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out'); // nothing sleeps
+    installForProfile('/py', 'amd', cachingPip(2).run, 'win32', folder(70), undefined, loads, {
+      longPathProbe: LONG_PATHS_OFF,
+      runPython: cardWorks,
+    });
+    expect(sleep.mock.calls.map((c) => c.slice(1))).toEqual([
+      [0, 0, 15000],
+      [0, 0, 60000],
+    ]);
+  });
+
+  it('retry: main() passes its wait on', () => {
+    amdRuntimeWithTorch();
+    const wait = vi.fn();
+    expect(() =>
+      main({
+        runPip: fakePip(['rocm7.14.1']).run,
+        ortLoads: loads,
+        longPathProbe: LONG_PATHS_OFF,
+        wait,
+      }),
+    ).toThrow('exit 1');
+    expect(wait.mock.calls).toEqual([[15000], [60000]]);
   });
 
   it('retry: the cache is deleted even when pip throws', () => {
@@ -1102,7 +1172,7 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
       const stamp = readStamp(d);
       const pip = fakePip([failOn]);
       expect(() =>
-        main({ runPip: pip.run, ortLoads: loads, longPathProbe: LONG_PATHS_OFF }),
+        main({ runPip: pip.run, ortLoads: loads, longPathProbe: LONG_PATHS_OFF, wait: noWait }),
       ).toThrow('exit 1');
       expect(stderr).toBe(NOT_CHANGED);
       expect(pip.calls).toHaveLength(pipCalls);
