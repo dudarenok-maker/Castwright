@@ -21,8 +21,6 @@ export interface RevoiceRow {
   voice?: string;
   /** The books whose row the server writes for that request, the row's own first. */
   writes?: Array<'one' | 'two'>;
-  /** The server refuses the approve and writes nothing: the voice is the row's own and has no uuid. */
-  refused?: boolean;
 }
 
 export interface RevoiceState {
@@ -135,7 +133,6 @@ export function revoiceStates(ids: { one: string; two: string }): RevoiceState[]
           ticked: !reachesOther,
           gated: gated(book),
           voice,
-          refused: old && (book === 'one' ? oneHas : twoHas),
           writes: same || reachesOther ? (book === 'one' ? ['one', 'two'] : ['two', 'one']) : [book],
         });
         const design = (book: 'one' | 'two'): RevoiceRow => ({

@@ -28,7 +28,8 @@
    Fold buckets (`unknown-male`/`unknown-female`/`narrator`) never match by name.
 
    A source with no Qwen voice may name one that a group row plays in any book (#6604); the rows
-   on disk prove it, and a cloned voice never counts.
+   on disk prove it, and a cloned voice never counts. A voice with no uuid, the source's own
+   included (#6792), reaches the group as a copy of its file, as others may play that file too.
 
    Body: { override: { engine, name } | null }  (null clears the engine map).
    Response: { canonicalVoiceId, updated: [{bookId,bookTitle,characterId,saved}],
@@ -341,10 +342,13 @@ voiceOverrideLinkedRouter.post(
         }
         holder = undefined;
       }
+      /* #6792 -- a file that is gone is no voice to take another row's for. */
+      if (holder && (await voiceFileGone(qwenStorageKey(holder.row, holder.row.id)))) holder = undefined;
 
       /* #6585 -- the rows this write leaves on one voice must not leave it on a uuid somebody
          else holds too, or the next design of one overwrites the other's. Then they take
-         another. A row with no uuid whose link id changes needs one too, to keep its voice. A
+         another. A row with no uuid whose link id changes needs one too, to keep its voice, and
+         so does one whose old voice the request names (#6792), unless its file is gone. A
          clone is refused below. A holder's voice (#6604) is judged in the source's place; one
          with no uuid, or with a My voices entry's, always needs another. A handed-on My voice
          stamps no uuid at all. */
@@ -353,9 +357,14 @@ voiceOverrideLinkedRouter.post(
       let name = override?.name;
       let left: LeftVoice | undefined;
       const slot = voice.row.overrideTtsVoices?.qwen;
+      const sourceKey = qwenStorageKey(source, source.id);
       const moves = holder
         ? !holder.row.voiceUuid || isLibraryVoiceUuid(holder.row.voiceUuid)
-        : hasSlot(source) && !source.voiceUuid && !slot?.libraryUuid && canonicalVoiceId !== (source.voiceId ?? source.id);
+        : hasSlot(source) &&
+          !source.voiceUuid &&
+          !slot?.libraryUuid &&
+          (canonicalVoiceId !== (source.voiceId ?? source.id) ||
+            (wanted === sourceKey.toLowerCase() && !(await voiceFileGone(sourceKey))));
       if (!handOn && (uuid || moves) && !characterHasClonedSlot(voice.row)) {
         try {
           const writes = new Map([...byBook].map(([id, b]) => [id, b.ids]));
@@ -500,8 +509,10 @@ async function voiceToLeaveWith(
   ownFile: boolean,
 ): Promise<VoiceCopy> {
   if (ownFile || !row.overrideTtsVoices?.qwen?.libraryUuid) {
-    if (isLibraryVoiceUuid(row.voiceUuid)) {
-      const entry = await readEntry(row.voiceUuid!);
+    /* #6792: by the file, as a row with no uuid can be on an entry's by its link id. */
+    const fileId = key.slice('qwen-'.length);
+    if (isLibraryVoiceUuid(fileId)) {
+      const entry = await readEntry(fileId);
       if (!entry || isCloneEntry(entry)) {
         throw new RetryableForkError('It is a My voices file that cannot be copied. Assign the character a voice again.');
       }

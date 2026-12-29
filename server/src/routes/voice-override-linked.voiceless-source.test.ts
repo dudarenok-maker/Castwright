@@ -127,6 +127,17 @@ const libraryEntry = (extra: Row = {}) =>
     ...extra,
   });
 
+const cloned = {
+  provenance: 'cloned',
+  consent: {
+    personName: 'Sam',
+    relationship: 'self',
+    permittedUse: 'personal',
+    attestedAt: '2026-01-01T00:00:00.000Z',
+    attestedBy: 'Sam',
+  },
+};
+
 const revoice = (name: string, from = ONE) =>
   request(app)
     .post(`/api/books/${bookId(from)}/cast/wren/voice-override-linked`)
@@ -352,16 +363,7 @@ describe('a series write from a book where the character has no voice (#6604)', 
   });
 
   it('6: never hands on a My voices clone behind a slot that says designed', async () => {
-    await libraryEntry({
-      provenance: 'cloned',
-      consent: {
-        personName: 'Sam',
-        relationship: 'self',
-        permittedUse: 'personal',
-        attestedAt: '2026-01-01T00:00:00.000Z',
-        attestedBy: 'Sam',
-      },
-    });
+    await libraryEntry(cloned);
     writePt('qwen-lib-1', 'CLONED-VOICE');
     writeBook(ONE, 1, [row('wren')]);
     writeBook(TWO, 2, [
@@ -527,17 +529,11 @@ describe('what the re-voice window offers, sent for real (#6604)', () => {
 
   it.each(offering)('writes the offered voice to every row the window counts, and to no other: %s', async (name) => {
     const { state, before } = setUp(name);
-    const { book, voice, writes, refused } = state.rows.find((r) => r.voice)!;
+    const { book, voice, writes } = state.rows.find((r) => r.voice)!;
     const bytes = readPt(voice!);
 
     const res = await send(book, state[book].id, voice!);
 
-    if (refused) {
-      expect(res.body.updated).toEqual([]);
-      unchanged('one', before);
-      unchanged('two', before);
-      return;
-    }
     expect(res.status).toBe(200);
     expect(res.body.failed).toEqual([]);
     expect(res.body.updated.map((u: Row) => [u.bookId, u.characterId])).toEqual(
@@ -561,16 +557,15 @@ describe('what the re-voice window offers, sent for real (#6604)', () => {
     const { state, before } = setUp(name);
     const voiceOf = (r: Row): string | undefined => r.overrideTtsVoices?.qwen?.name;
 
-    if (voiceOf(state.two)) {
+    /* One name for both is each one's own old voice (#6792). */
+    if (voiceOf(state.two) && voiceOf(state.two) !== voiceOf(state.one)) {
       const res = await send('one', state.one.id, voiceOf(state.two)!);
       expect(res.body.updated).toEqual([]);
       expect(res.body.failed.map((f: Row) => f.bookId)).toEqual([bookId(ONE)]);
       unchanged('one', before);
     }
     const res = await send('one', state.one.id, voiceOf(state.one) ?? 'A plain label');
-    /* Its own voice with no uuid is refused. */
-    const written = voiceOf(state.one) && !state.one.voiceUuid ? [] : [[bookId(ONE), state.one.id]];
-    expect(res.body.updated.map((u: Row) => [u.bookId, u.characterId])).toEqual(written);
+    expect(res.body.updated.map((u: Row) => [u.bookId, u.characterId])).toEqual([[bookId(ONE), state.one.id]]);
     unchanged('two', before);
   });
 
@@ -805,5 +800,209 @@ describe('Propose leaves everybody alone whom the window does not name (#6604)',
     expect(made.map((r) => r.status)).toEqual([200, 200]);
     expect(readRow(ONE).voiceUuid).not.toBe(readRow(TWO).voiceUuid);
     expect(new Set([heard(ONE), heard(TWO)])).toEqual(new Set(['DESIGN-1', 'DESIGN-2']));
+  });
+});
+
+/* #6792 -- a voice from before voice ids is the file `qwen-<link id>`, and that name is not one
+   character's: a namesake of another series plays the same file. */
+describe('a character\'s own old voice, approved for the series (#6792)', () => {
+  const old = (key = 'wren', extra: Row = {}): Row => ({
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name: `qwen-${key}` } },
+    ...extra,
+  });
+  const FOUR = 'Book Four';
+  const unconfirm = (t: string) => {
+    const path = join(bookDir(t), '.audiobook', 'state.json');
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), castConfirmed: false }));
+  };
+  const group = [ONE, TWO, THREE];
+  /** Book One has the old voice, Book Two has none, Book Three a designed one. */
+  const setUp = () => {
+    writePt('qwen-wren', 'OLD-VOICE');
+    writePt('qwen-wren__angry', 'OLD-ANGRY');
+    writePt('qwen-three-uuid', 'THREE-VOICE');
+    writeBook(ONE, 1, [
+      row('wren', {
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: { name: 'qwen-wren', variants: { angry: { name: 'qwen-wren__angry' } } } },
+      }),
+    ]);
+    writeBook(TWO, 2, [row('wren')]);
+    writeBook(THREE, 3, [designed('three-uuid')]);
+  };
+  beforeEach(() => {
+    designsDiffer();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  const outsiders: Array<[string, () => void, () => unknown]> = [
+    ['nobody else', () => {}, () => null],
+    [
+      'the Wren of another series',
+      () => writeBook(FOUR, 1, [row('wren', old())], 'Another Series'),
+      () => readRows(FOUR, 'Another Series'),
+    ],
+    [
+      'another character of the same book, on the file by an old Assign,',
+      () => writeBook(TWO, 2, [row('wren'), row('crow', { name: 'Crow', voiceId: 'wren', matchedFrom: { bookTitle: ONE }, ...old() })]),
+      () => lookUp(TWO, 'crow'),
+    ],
+    [
+      'a row marked different',
+      () =>
+        writeBook(FOUR, 4, [
+          row('wren', old('wren', { notLinkedTo: group.map((t) => ({ bookId: bookId(t), characterId: 'wren' })) })),
+        ]),
+      () => lookUp(FOUR, 'wren'),
+    ],
+    [
+      'a "Don\'t reuse" row',
+      () => writeBook(FOUR, 4, [row('wren', old('wren', { declinedVoiceFrom: group.map((t) => bookId(t)) }))]),
+      () => lookUp(FOUR, 'wren'),
+    ],
+    [
+      'a row on an "Only this book" voice',
+      () => {
+        writePt('qwen-four-uuid', 'FOUR-VOICE');
+        writeBook(FOUR, 4, [designed('four-uuid', { declinedVoiceFrom: group.map((t) => bookId(t)) })]);
+      },
+      () => lookUp(FOUR, 'wren'),
+    ],
+    [
+      'a book whose cast is not confirmed',
+      () => {
+        writeBook(FOUR, 4, [row('wren', old())]);
+        unconfirm(FOUR);
+      },
+      () => lookUp(FOUR, 'wren'),
+    ],
+  ];
+  const cases = outsiders.flatMap(([who, arrange, look]) => [ONE, TWO].map((from) => [who, from, arrange, look] as const));
+
+  it.each(cases)('every book of the group plays it, and %s keeps the voice it has; approved from %s', async (_who, from, arrange, look) => {
+    setUp();
+    arrange();
+    const before = look();
+
+    const res = await windowApprove(from, 'wren', 'qwen-wren');
+
+    expect(res.status).toBe(200);
+    expect(res.body.failed).toEqual([]);
+    expect(res.body.updated.map((u: Row) => u.bookId).sort()).toEqual(group.map((t) => bookId(t)).sort());
+    expect(group.map((t) => heard(t))).toEqual(['OLD-VOICE', 'OLD-VOICE', 'OLD-VOICE']);
+    const { voiceUuid } = readRow(ONE);
+    expect(readPt(`${readRow(ONE).overrideTtsVoices.qwen.variants.angry.name}`)).toBe('OLD-ANGRY');
+    expect(readRow(ONE).overrideTtsVoices.qwen.variants.angry.name).toBe(`qwen-${voiceUuid}__angry`);
+    expect(look()).toEqual(before);
+
+    for (const [i, t] of group.entries()) {
+      expect((await windowDesign(t, 'wren')).status).toBe(200);
+      expect(group.map((b) => heard(b))).toEqual(group.map(() => `DESIGN-${i + 1}`));
+      expect(look()).toEqual(before);
+      expect(readPt('qwen-wren')).toBe('OLD-VOICE');
+    }
+    expect(readPt('qwen-three-uuid')).toBe('THREE-VOICE');
+  });
+
+  it.each([ONE, TWO])('leaves a book it cannot read its voice, and names it; approved from %s', async (from) => {
+    setUp();
+    writeBook(FOUR, 4, [row('wren', old())]);
+    const good = readFileSync(castPath(FOUR), 'utf8');
+    writeFileSync(castPath(FOUR), '{ not json');
+
+    const res = await windowApprove(from, 'wren', 'qwen-wren');
+
+    expect(res.status).toBe(207);
+    expect(res.body.unreadableBooks).toEqual([FOUR]);
+    expect(res.body.failed).toEqual([]);
+    expect(group.map((t) => heard(t))).toEqual(['OLD-VOICE', 'OLD-VOICE', 'OLD-VOICE']);
+    writeFileSync(castPath(FOUR), good);
+    expect((await windowDesign(ONE, 'wren')).status).toBe(200);
+    expect(heard(FOUR)).toBe('OLD-VOICE');
+  });
+
+  it('takes the same approve twice', async () => {
+    setUp();
+    await windowApprove(ONE, 'wren', 'qwen-wren');
+    const files = voiceFiles();
+    const res = await windowApprove(ONE, 'wren', 'qwen-wren');
+    expect(res.body.failed).toEqual([]);
+    expect(group.map((t) => heard(t))).toEqual(['OLD-VOICE', 'OLD-VOICE', 'OLD-VOICE']);
+    expect(voiceFiles()).toEqual(files);
+  });
+
+  it('leaves a cloned voice of another book as it is', async () => {
+    setUp();
+    await libraryEntry(cloned);
+    writePt('qwen-lib-1', 'CLONED-VOICE');
+    writeBook(THREE, 3, [row('wren', { ttsEngine: 'qwen', overrideTtsVoices: { qwen: mySlot('cloned') } })]);
+    const res = await windowApprove(ONE, 'wren', 'qwen-wren');
+    expect(res.body.failed.map((f: Row) => [f.bookId, f.reason])).toEqual([[bookId(THREE), 'clone_protected']]);
+    expect(group.map((t) => heard(t))).toEqual(['OLD-VOICE', 'OLD-VOICE', 'CLONED-VOICE']);
+  });
+
+  it('copies nothing for a name that is not that of the old voice', async () => {
+    setUp();
+    const files = voiceFiles();
+    await windowApprove(ONE, 'wren', 'A plain label');
+    expect(readRow(ONE).voiceUuid).toBeUndefined();
+    expect(heard(ONE)).toBe('OLD-VOICE');
+    expect(voiceFiles()).toEqual(files);
+  });
+
+  /* Approve writes nothing, in any book, and makes no file. */
+  const refusedWhole = async (from: string, name: string) => {
+    const look = () => [...group.map((t) => readRows(t)), voiceFiles()];
+    const before = look();
+    const res = await windowApprove(from, 'wren', name);
+    expect(res.body.updated).toEqual([]);
+    expect(res.body.failed.map((f: Row) => f.bookId).sort()).toEqual(group.map((t) => bookId(t)).sort());
+    expect(look()).toEqual(before);
+    return res;
+  };
+
+  it.each([ONE, TWO])('is refused when its file is gone, so nobody loses a voice for it; approved from %s', async (from) => {
+    setUp();
+    rmSync(qwenVoicePtPath('qwen-wren'));
+    rmSync(qwenVoicePtPath('qwen-wren__angry'));
+    const res = await refusedWhole(from, 'qwen-wren');
+    expect(res.body.failed[0].error).toBe(refusal);
+    expect(heard(THREE)).toBe('THREE-VOICE');
+  });
+
+  it('is not taken for a voice with an id whose file is gone', async () => {
+    setUp();
+    rmSync(qwenVoicePtPath('qwen-three-uuid'));
+    await refusedWhole(TWO, 'qwen-three-uuid');
+    expect(heard(ONE)).toBe('OLD-VOICE');
+  });
+
+  it.each([ONE, TWO])('is refused when the name is that of a cloned My voice; approved from %s', async (from) => {
+    setUp();
+    await libraryEntry(cloned);
+    writePt('qwen-lib-1', 'CLONED-VOICE');
+    writeBook(ONE, 1, [row('wren', { voiceId: 'lib-1', ...old('lib-1') })]);
+    await refusedWhole(from, 'qwen-lib-1');
+  });
+
+  it.each([ONE, TWO])('is copied when the name is that of a designed My voice, which keeps its file; approved from %s', async (from) => {
+    setUp();
+    await libraryEntry();
+    writePt('qwen-lib-1', 'LIBRARY-VOICE');
+    writeBook(ONE, 1, [row('wren', { voiceId: 'lib-1', ...old('lib-1') })]);
+    expect((await windowApprove(from, 'wren', 'qwen-lib-1')).body.failed).toEqual([]);
+    expect(group.map((t) => heard(t))).toEqual(['LIBRARY-VOICE', 'LIBRARY-VOICE', 'LIBRARY-VOICE']);
+    expect((await windowDesign(TWO, 'wren')).status).toBe(200);
+    expect(readPt('qwen-lib-1')).toBe('LIBRARY-VOICE');
+  });
+
+  it.each([ONE, TWO])('is refused for a row that has a voice id since: it plays that voice, not the old one; approved from %s', async (from) => {
+    setUp();
+    writePt('qwen-one-uuid', 'ONE-VOICE');
+    writeBook(ONE, 1, [row('wren', { voiceUuid: 'one-uuid', ...old() })]);
+    await refusedWhole(from, 'qwen-wren');
+    expect(heard(ONE)).toBe('ONE-VOICE');
   });
 });

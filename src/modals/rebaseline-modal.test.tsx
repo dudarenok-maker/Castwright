@@ -2644,13 +2644,6 @@ describe('RebaselineModal — the window offers what the server writes (#6604)',
     ];
     setVoiceOverrideLinked.mockImplementation(async (bookId: string, characterId: string) => {
       const row = state.rows.find((r) => BOOKS[r.book] === bookId)!;
-      if (row.refused) {
-        return {
-          canonicalVoiceId: characterId,
-          updated: [],
-          failed: [{ bookId, bookTitle: row.book, error: 'cannot be used here' }],
-        };
-      }
       return {
         canonicalVoiceId: characterId,
         updated: (row.writes ?? [row.book]).map((b) => ({
@@ -2713,11 +2706,11 @@ describe('RebaselineModal — the window offers what the server writes (#6604)',
     expect(setVoiceOverrideLinked.mock.calls).toEqual(expect.arrayContaining(ticked.map(sent)));
     for (const r of state.rows) {
       const applied = card(r).queryByText('Applied');
-      if (r.ticked && !r.refused) expect(applied).toBeInTheDocument();
+      if (r.ticked) expect(applied).toBeInTheDocument();
       else expect(applied).toBeNull();
     }
     const now = store.getState().cast.characters[0];
-    if (!ticked.some((r) => !r.refused && (r.writes ?? [r.book]).includes('one'))) expect(now).toEqual(one);
+    if (!ticked.some((r) => (r.writes ?? [r.book]).includes('one'))) expect(now).toEqual(one);
   });
 });
 
@@ -2820,6 +2813,35 @@ describe('RebaselineModal — the texts of a proposal (#6604)', () => {
     expect(text('replaces')).toHaveTextContent(
       'Approve replaces bf_emma in "Book Two" and af_sky in "Book Three".',
     );
+  });
+
+  /* #6792 — a row can hold two characters of one book, linked to one and the same other. */
+  describe('a voice of a character with another name than the row', () => {
+    const link = { bookId: 'book-2', characterId: 'olga', bookTitle: 'Book Two', confidence: 1 };
+    const linked = (id: string, name: string, over: Partial<Character>) =>
+      wren({ id, name, voiceId: 'olga', matchedFrom: link, ...over });
+    const olga = (over: Partial<Character> = {}) => inBook('two', { id: 'olga', name: 'Olga Petrovna', ...over });
+    const KEY = 'olga-petrovna';
+
+    it('names whose voice the approve replaces', async () => {
+      await propose(
+        [linked(KEY, 'Olga Petrovna', designed('qwen-op')), linked('olya', 'Olya', kokoro('af_sky'))],
+        [olga(kokoro('bf_emma'))],
+      );
+      expect(screen.getAllByTestId(/^rebaseline-proposal-/)).toHaveLength(1);
+      expect(text('replaces', KEY)).toHaveTextContent(
+        'Approve replaces af_sky of Olya in this book and bf_emma in "Book Two".',
+      );
+    });
+
+    it('names whose voice is offered', async () => {
+      await propose(
+        [linked(KEY, 'Olga Petrovna', kokoro('af_sky')), linked('olya', 'Olya', designed('qwen-o'))],
+        [olga()],
+      );
+      expect(text('voice-from', KEY)).toHaveTextContent('This is the voice of Olya from this book.');
+      expect(text('replaces', KEY)).toHaveTextContent('Approve replaces af_sky in this book.');
+    });
   });
 
   it('says nothing is replaced, and that this book has no voice, when it has none', async () => {
