@@ -33,6 +33,7 @@ import {
   labelWithoutReadings,
   GENERIC_NCX_RE,
 } from './html-utils.js';
+import { isLikelyFrontMatterTitle } from './front-matter.js';
 import { UnusableMediaError } from './errors.js';
 import { ensureMobiLibraryTolerant } from './mobi-library-patch.js';
 
@@ -112,6 +113,55 @@ function buildFileposLabelMap(
   }
   walk(toc);
   return map;
+}
+
+/* Shapes of legacy MOBI TOC label that are not chapter titles (#6733). */
+const TOC_LABEL_MAX_CODE_POINTS = 100;
+/* A label that starts `Глава 4` or `Part XI` may be longer: real books have such
+   titles. The limit still drops a whole paragraph that starts that way. */
+const NUMBERED_LABEL_MAX_CODE_POINTS = 200;
+const CHAPTER_WORD_RE = /^(?:глава|chapter|часть|part)\s+/iu;
+/* Upper-case Roman only, so `Part did` is not numbered. A lookahead, not `\b`,
+   which does not see a Cyrillic letter. */
+const CHAPTER_NUMBER_RE = /^(?:\d+|[IVXLCDM]+)(?![\p{L}\p{N}])/u;
+const CONTENTS_LABEL_RE = /^(?:contents|table of contents|содержание|оглавление)[:.]?$/iu;
+const URL_PREFIX_RE = /^(?:https?:\/\/|www\.)/i;
+/* Lower-case ASCII only, so `1.2.Prologue` and `J.R.R.Tolkien` stay titles. */
+const BARE_DOMAIN_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.[a-z]{2,}\/?$/;
+const FOOTNOTE_MARK_RE = /^\[[1-9]\d{0,3}\]$/;
+/* Not `— 1 —`: a title set between dashes ends in a spaced dash. */
+const DIALOGUE_LINE_RE = /^[-–—]\s(?!.*\s[-–—]$)/;
+const BARE_GENERIC_WORD_RE = /^(?:chapter|глава)$/iu;
+
+/** Whether a legacy MOBI TOC label looks like a chapter title (#6733). The
+    trimmed label is rejected when it is:
+    - empty;
+    - too long: over 100 code points, or over 200 when it starts with a chapter
+      word (глава, chapter, часть, part, any case) and a number (digits or an
+      upper-case Roman numeral);
+    - a contents label (Contents, Table of Contents, Содержание, Оглавление),
+      with or without a trailing `:` or `.`;
+    - a URL: an http(s):// or www. prefix, or a lower-case bare domain of three
+      or more dot-separated parts ending in letters;
+    - a footnote mark, `[1]` to `[9999]` (a bare number stays a title);
+    - a line of dialogue: a leading dash followed by whitespace, unless the
+      label also ends in a spaced dash;
+    - a bare generic word: `chapter` or `глава` with no number. */
+export function isTitleLikeTocLabel(label: string): boolean {
+  const text = label.trim();
+  if (!text) return false;
+  const word = CHAPTER_WORD_RE.exec(text);
+  const numbered = word !== null && CHAPTER_NUMBER_RE.test(text.slice(word[0].length));
+  const limit = numbered ? NUMBERED_LABEL_MAX_CODE_POINTS : TOC_LABEL_MAX_CODE_POINTS;
+  if ([...text].length > limit) return false;
+  return ![
+    CONTENTS_LABEL_RE,
+    URL_PREFIX_RE,
+    BARE_DOMAIN_RE,
+    FOOTNOTE_MARK_RE,
+    DIALOGUE_LINE_RE,
+    BARE_GENERIC_WORD_RE,
+  ].some((re) => re.test(text));
 }
 
 /** Resolve a MOBI chapter title from its TOC label and the body's first
@@ -221,10 +271,21 @@ export async function parseMobi(
     const spine = guardLibrary(() => lib.getSpine());
     /* #5734, owner decision (a): legacy filepos TOC titles ship behind extractor
        version 4, so books stamped 1-3 keep re-reading with today's titles. An
-       entry that already matched by id keeps winning. */
+       entry that already matched by id keeps winning. From version 13 (#6733) a
+       filepos label that does not look like a title is dropped, after the
+       first-entry-wins choice: the chapter gets no label, so it reads as in v3,
+       and a dropped front-matter label marks it (`frontMatterLabel`). */
+    /* Chapters whose dropped label reads as front matter. As at version 12, a story
+       chapter sharing that part of the file with such a label is left out too. */
+    const frontMatterLabels = new Set<string>();
     if (opts.extractorVersion >= 4) {
       for (const [id, label] of buildFileposLabelMap(toc, spine)) {
-        if (!tocLabels.has(id)) tocLabels.set(id, label);
+        if (tocLabels.has(id)) continue;
+        if (opts.extractorVersion >= 13 && !isTitleLikeTocLabel(label)) {
+          if (isLikelyFrontMatterTitle(label)) frontMatterLabels.add(id);
+          continue;
+        }
+        tocLabels.set(id, label);
       }
     }
     const chapters: ChapterHint[] = [];
@@ -270,6 +331,7 @@ export async function parseMobi(
         title: chTitle,
         body,
         ...(synthesized ? { titleSynthesized: true } : {}),
+        ...(frontMatterLabels.has(entry.id) ? { frontMatterLabel: true } : {}),
       });
     }
 

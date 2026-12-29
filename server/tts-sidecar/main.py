@@ -5812,6 +5812,14 @@ class _DriverMemReader:
 _DRIVER_MEM = _DriverMemReader()
 
 
+def _admission_model_label(engine: str, model: Optional[str]) -> str:
+    """The ` model=...` part of an admission warning, or "" with no name to print."""
+    if model:
+        return f" model={model}"
+    # The 0.6B is requested with no model name (#6729).
+    return " model=0.6b" if engine == "qwen" else ""
+
+
 class PlacementController:
     """Capacity-aware admission: decides which device (or cpu, or no
     capacity) a model load / synth op may proceed on, and reserves the
@@ -6681,9 +6689,9 @@ class PlacementController:
                 soft = self.ledger.soft_capacity(total_mb)
                 if soft is not None:
                     log.warning(
-                        "admission (%s): loading model=%s over the soft recycle threshold on %s: "
+                        "admission (%s): loading%s over the soft recycle threshold on %s: "
                         "needs %d MiB, soft capacity %d MiB; admitted anyway",
-                        engine, model, held[0], max(peak - credit_mb, 0), soft,
+                        engine, _admission_model_label(engine, model), held[0], max(peak - credit_mb, 0), soft,
                     )
 
         # #6417 — warm op or load: the ladder above never frees the other Qwen
@@ -6714,13 +6722,33 @@ class PlacementController:
                 ):
                     held = self.ledger.hold(card, peak, engine)
                     _, free_mb, total_mb = rows[0]
+                    # #6729 — claim only what is known. NVML lists compute processes
+                    # only, their memory use is not read here, the list can come
+                    # back empty (WSL2) and there is no answer on a Mac.
+                    foreign = self._foreign_pid_holds_device(card)
+                    if foreign is False:
+                        remainder_owner = (
+                            "no other compute program is listed on the card, so probably this "
+                            "sidecar's own CUDA context, cache and other models; display programs "
+                            "and unlisted ones cannot be ruled out"
+                        )
+                    elif foreign is True:
+                        remainder_owner = (
+                            "this sidecar's own CUDA context, cache and other models, and possibly other "
+                            "programs: another process is listed on the card, but not how much it uses"
+                        )
+                    else:
+                        remainder_owner = "could be this sidecar itself or other programs"
+                    # The fit rule asks a loaded 0.6B for its full peak, so it can
+                    # refuse an op that has room: name the rule, not the room. The
+                    # need leaves out what this op already has loaded.
                     log.warning(
-                        "admission (%s): %s model=%s over the soft recycle threshold on %s: needs %d MiB "
+                        "admission (%s): %s%s is over the usual booking limit on %s: needs %d MiB "
                         "beside the loaded Qwen %s model (~%d MiB), which is never unloaded for it, and "
-                        "~%d MiB more in use on the card (other programs, the analyzer, other models); "
-                        "admitted anyway",
-                        engine, "loading" if load else "running", model, card, max(peak - credit_mb, 0),
-                        other, other_mb, max(total_mb - free_mb - own_mb - other_mb, 0),
+                        "~%d MiB more in use on the card (%s); admitted anyway",
+                        engine, "loading" if load else "running", _admission_model_label(engine, model), card,
+                        max(peak - credit_mb - own_warm_mb, 0),
+                        other, other_mb, max(total_mb - free_mb - own_mb - other_mb, 0), remainder_owner,
                     )
 
         mem_before_mb: Optional[int] = None
@@ -14452,20 +14480,55 @@ async def adopt_parent(req: Request) -> JSONResponse:
     return JSONResponse({"armed": armed})
 
 
+def _recycle_thresholds_label(soft_mb: float, hard_mb: float) -> str:
+    """The thresholds beside one reading in the `/recycle` log line. 0 or less is
+    off, in the start-up line's word. The soft figure is named only when a soft
+    threshold was crossed (`_recycle_pending`)."""
+    soft, hard = (f"{mb:.0f}MB" if mb > 0 else "DISABLED" for mb in (soft_mb, hard_mb))
+    return f"(soft threshold {soft}, hard ceiling {hard})" if _recycle_pending else f"(hard ceiling {hard})"
+
+
+def _planned_recycle_message(commit_mb: float) -> str:
+    """The log line for a server-requested recycle (#6729). Unlike
+    `_schedule_restart_exit`'s breach line, nothing here says a hard ceiling
+    tripped: it prints the thresholds beside the current reading. The VRAM part
+    is left out when there is no reading."""
+    vram_part = ""
+    try:
+        _alloc, reserved, total = _cuda_vram_mb()
+        if reserved is not None:
+            thresholds = _recycle_thresholds_label(
+                _vram_recycle_soft_threshold_mb(total), _vram_restart_threshold_mb(total)
+            )
+            vram_part = f"; reserved VRAM {reserved:.0f}MB {thresholds}"
+    except Exception:
+        vram_part = ""
+    crossed = " after a soft recycle threshold was crossed" if _recycle_pending else ""
+    committed = _recycle_thresholds_label(_mem_recycle_soft_threshold_mb(), _mem_restart_threshold_mb())
+    return (
+        f"sidecar planned recycle, asked for by the server{crossed}: "
+        f"committed {commit_mb:.0f}MB {committed}"
+        f"{vram_part} — draining {_inflight_synth} in-flight synth (grace {_drain_grace_ms()}ms) "
+        f"then self-exiting (code {_RESTART_EXIT_CODE}) so the server respawns a fresh process."
+    )
+
+
 @app.post("/recycle")
 async def recycle() -> JSONResponse:
     """Server-triggered CLEAN recycle (side-11 item 2). The generation worker
     POSTs this at a chapter boundary after seeing `recycle_pending` in /health,
     so the leak-forced recycle lands BETWEEN chapters rather than mid-chapter at
-    the hard ceiling. Reuses the hard watchdog's drain->exit path verbatim:
-    `_schedule_restart_exit` flips `_restart_pending` (new synth fast-fails 503),
+    the hard ceiling. The server's supervisor also POSTs it, on a timer, to an
+    adopted sidecar that reports `recycle_pending` or is over its committed-memory
+    adopt ceiling, so the route cannot assume either. Reuses the hard watchdog's drain->exit path:
+    `_schedule_recycle_exit` flips `_restart_pending` (new synth fast-fails 503),
     drains `_inflight_synth` bounded by SIDECAR_DRAIN_GRACE_MS, then os._exit(43)
     so srv-15 respawns a fresh process; the server's readiness gate rides out the
     respawn. Idempotent — a second call (or a concurrent hard tick) is a no-op via
     the `_restart_scheduled` guard. Returns 202 immediately; the drain runs on a
     daemon thread."""
     commit = _process_commit_mb() or 0.0
-    _schedule_restart_exit(commit, commit)
+    _schedule_recycle_exit(_RESTART_EXIT_CODE, _planned_recycle_message(commit), "committed memory", card=None)
     return JSONResponse({"status": "recycling", "committed_mb": commit}, status_code=202)
 
 
@@ -15714,10 +15777,11 @@ async def synthesize_batch(req: Request) -> Response:
                 retry=True,
             ) as adm:
                 if "noCapacity" in adm:
+                    card = adm["noCapacity"]["deviceKey"]  # None: the probe lists no card
                     log.warning(
-                        "admission (qwen): loading model=%s over the soft recycle threshold: "
-                        "needs %d MiB and does not fit %s; loading anyway",
-                        model, adm["noCapacity"]["neededMb"], adm["noCapacity"]["deviceKey"],
+                        "admission (qwen): loading%s: needs %d MiB and %s; loading anyway",
+                        _admission_model_label("qwen", model), adm["noCapacity"]["neededMb"],
+                        f"does not fit {card}" if card else "no graphics card is listed",
                     )
                 # A refusal carries no "device": the engine's own pref then applies.
                 result = await asyncio.to_thread(
