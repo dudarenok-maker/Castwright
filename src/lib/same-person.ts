@@ -1,5 +1,5 @@
 /* Plan 317 part 4: are two cast rows, in two books, the same person? The rule of the server's
-   series re-voice, so the re-voice window shows one row for what one request writes. An equal
+   series re-voice (server/src/workspace/same-person.ts: change both together), so the re-voice window shows one row for what one request writes. An equal
    link id alone is not enough: two characters can name one voice id and be nothing to each other.
 
    "Don't reuse" keeps the same person's voices apart, and `mergeSeriesCast` asks it separately.
@@ -44,18 +44,20 @@ export const declines = (row: Character, other: Character, otherBookId: string):
   (!!other.voiceUuid && (row.declinedVoiceUuids ?? []).includes(other.voiceUuid));
 
 /* Rule 2, second half (owner decision 2026-12-29): the links of both lead to one and the same third
-   character. A mark between any two rows this joins ends it, and so does a declined link. */
+   character. A mark between any two rows this joins ends it, and so do a declined link and a
+   narrator or "unknown" row. */
 function linkedToOne<T extends PersonSide>(a: T, b: T, chainOf: (row: T) => T[]): boolean {
   if (BUCKET_IDS.has(a.row.id) || BUCKET_IDS.has(b.row.id)) return false;
   const [fromA, fromB] = [a, b].map((start) => {
     const path = [start];
     for (const next of chainOf(start)) {
+      if (BUCKET_IDS.has(next.row.id)) break;
       if (path.some((p) => markedDifferent(p, next) || declines(p.row, next.row, next.bookId))) break;
       path.push(next);
     }
     return path;
   });
-  const meet = fromA.find((x) => fromB.includes(x) && !BUCKET_IDS.has(x.row.id));
+  const meet = fromA.find((x) => fromB.includes(x));
   if (!meet) return false;
   const joined = [fromA, fromB].map((path) => path.slice(0, path.indexOf(meet)));
   return !joined[0].some((x) => joined[1].some((y) => markedDifferent(x, y)));

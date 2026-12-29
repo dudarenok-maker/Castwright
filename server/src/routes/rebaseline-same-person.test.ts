@@ -360,6 +360,42 @@ describe('who is outside the group', () => {
 
 /* "All books in the series" of a My voice, as the page sends it: the question first, then the
    answer with its digest. */
+/* Bird and Sparrow share neither a name nor a link id. Each has a voice of its own, so a row the
+   write passes over still speaks with that. */
+const linkedToOneThird = (marks: { bird?: Row; sparrow?: Row } = {}) => {
+  writePt('sparrow-uuid', 'SPARROW-VOICE');
+  writeBook('Book One', 1, [bob()]);
+  writeBook('Book Two', 2, [designed('wren', 'Bird', 'wren-uuid', { ...linkTo('Book One', 'bob'), ...marks.bird })]);
+  writeBook('Book Three', 3, [
+    designed('sparrow', 'Sparrow', 'sparrow-uuid', { ...linkTo('Book One', 'bob'), ...marks.sparrow }),
+  ]);
+};
+const keptApart: Array<[string, () => { bird?: Row; sparrow?: Row }]> = [
+  ['marked "Not the same character"', () => ({ sparrow: { notLinkedTo: [{ bookId: bookId('Book Two'), characterId: 'wren' }] } })],
+  ['one declined that link with "Don\'t reuse"', () => ({ sparrow: { declinedVoiceFrom: [bookId('Book One')] } })],
+];
+
+describe('two characters linked to the same third one (owner decision, PR #6738)', () => {
+  it('a re-voice of one gives the other its voice, now and at the next design', async () => {
+    linkedToOneThird();
+    const res = await rebaseline({ wrenIn: 'Book Two' });
+    expect([res.status, res.body.failed]).toEqual([200, []]);
+    expect(sound(readRow('Book Three', 'sparrow'))).toBe('WREN-VOICE');
+    expect((await design('Book Two')).status).toBe(200);
+    expect(sound(readRow('Book Three', 'sparrow'))).toBe('STAGED-BY-SIDECAR');
+  });
+
+  it.each(keptApart)('a re-voice of one leaves the other alone: %s', async (_why, marks) => {
+    linkedToOneThird(marks());
+    const before = readRow('Book Three', 'sparrow');
+    const res = await rebaseline({ wrenIn: 'Book Two' });
+    expect([res.status, res.body.failed]).toEqual([200, []]);
+    expect((await design('Book Two')).status).toBe(200);
+    expect(readRow('Book Three', 'sparrow')).toEqual(before);
+    expect(sound(before)).toBe('SPARROW-VOICE');
+  });
+});
+
 describe('"All books" of a My voice and Bob', () => {
   beforeEach(async () => {
     await writeEntry({
@@ -422,6 +458,25 @@ describe('"All books" of a My voice and Bob', () => {
     expect(wrenSound).toBe('STAGED-BY-SIDECAR');
     if (s.bobChanges) expect(bobNow(s).sound).toBe(wrenSound);
     else expect(bobNow(s)).toEqual(before);
+  });
+
+  it('a character linked to the same third one gets the voice, and the next design', async () => {
+    linkedToOneThird();
+    expect((await assignAll('Book Two')).status).toBe(200);
+    expect(readRow('Book Three', 'sparrow').overrideTtsVoices.qwen.libraryUuid).toBe('lib-new');
+    expect((await design('Book Two')).status).toBe(200);
+    expect(sound(readRow('Book Three', 'sparrow'))).toBe('STAGED-BY-SIDECAR');
+  });
+
+  it.each(keptApart)('a character linked to the same third one is left alone: %s', async (_why, marks) => {
+    linkedToOneThird(marks());
+    const before = readRow('Book Three', 'sparrow');
+    const asked = await ask('Book Two');
+    expect(asked.body.seriesBooks.map((b: Row) => b.bookId)).not.toContain(bookId('Book Three'));
+    expect((await answer('Book Two', asked)).status).toBe(200);
+    expect((await design('Book Two')).status).toBe(200);
+    expect(readRow('Book Three', 'sparrow')).toEqual(before);
+    expect(sound(before)).toBe('SPARROW-VOICE');
   });
 
   it('a written row kept apart by the picked row still counts as inside: the key stays', async () => {

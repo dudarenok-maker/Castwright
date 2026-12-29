@@ -1,7 +1,7 @@
 /* Plan 317 part 4 (#6597) — the five rules for "is this the same person?", on plain rows. */
 
 import { describe, expect, it } from 'vitest';
-import { sameByNameOrRow, samePerson, type PersonRow, type PersonSide } from './same-person.js';
+import { sameByNameOrRow, samePerson, type ChainOf, type PersonRow, type PersonSide } from './same-person.js';
 
 /* A side that no rule matches by itself: its name and link id are its own unless given. */
 function side(
@@ -13,42 +13,42 @@ function side(
   return { bookId, linkId, row: { id, name: `${bookId} ${id}`, ...row } };
 }
 
-const noChain = (): boolean => false;
+const noChain: ChainOf = () => [];
 const chain =
-  (from: PersonSide<PersonRow>, to: PersonSide<PersonRow>) =>
-  (f: PersonRow, t: PersonRow): boolean =>
-    f === from.row && t === to.row;
+  (from: PersonSide<PersonRow>, to: PersonSide<PersonRow>): ChainOf =>
+  (f) =>
+    f.row === from.row ? [to] : [];
 
 type Pair = {
   a: PersonSide<PersonRow>;
   b: PersonSide<PersonRow>;
-  leadsTo: (from: PersonRow, to: PersonRow) => boolean;
+  chainOf: ChainOf;
 };
 
 const byName = (): Pair => ({
   a: side('one', 'wren', { name: 'Wren' }),
   b: side('two', 'bird', { name: 'The Bird', aliases: ['wren'] }),
-  leadsTo: noChain,
+  chainOf: noChain,
 });
 const byChain = (): Pair => {
   const a = side('one', 'wren');
   const b = side('two', 'bird');
-  return { a, b, leadsTo: chain(b, a) };
+  return { a, b, chainOf: chain(b, a) };
 };
 const byRow = (): Pair => ({
   a: side('one', 'wren', {}, 'wren'),
   b: side('two', 'wren', {}, 'wren'),
-  leadsTo: noChain,
+  chainOf: noChain,
 });
 const byShare = (): Pair => ({
   a: side('one', 'wren', { voiceId: 'bob', sharedVoiceId: 'bob' }, 'bob'),
   b: side('two', 'bob', { voiceId: 'bob' }, 'bob'),
-  leadsTo: noChain,
+  chainOf: noChain,
 });
 const byOwnMark = (): Pair => ({
   a: side('one', 'wren', { voiceId: 'wren' }, 'wren'),
   b: side('two', 'sparrow', { voiceId: 'wren', ownVoiceId: 'wren' }, 'wren'),
-  leadsTo: noChain,
+  chainOf: noChain,
 });
 
 const rules: Array<[string, () => Pair]> = [
@@ -59,7 +59,7 @@ const rules: Array<[string, () => Pair]> = [
   ['rule 5, a row that left a share', byOwnMark],
 ];
 
-const holds = ({ a, b, leadsTo }: Pair): boolean => samePerson(a, b, leadsTo);
+const holds = ({ a, b, chainOf }: Pair): boolean => samePerson(a, b, chainOf);
 
 describe('samePerson', () => {
   it.each(rules)('%s: true', (_, pair) => {
@@ -87,6 +87,45 @@ describe('samePerson', () => {
   it('rule 2: false for a chain that leads to a third row', () => {
     const { a, b } = byChain();
     expect(samePerson(a, b, chain(b, side('three', 'other')))).toBe(false);
+  });
+
+  describe('rule 2: two rows whose links lead to the same third one', () => {
+    const not = (bookId: string, characterId: string): Partial<PersonRow> => ({ notLinkedTo: [{ bookId, characterId }] });
+    /* `a` -> `via` -> `to`, and `b` -> `to`. The rows of a chain are read anew each time. */
+    const join = (
+      over: Partial<PersonRow> & { id?: string } = {},
+      { via = {}, to = {}, ends = 'top' }: { via?: Partial<PersonRow>; to?: Partial<PersonRow>; ends?: string } = {},
+    ): boolean[] => {
+      const a = side('one', over.id ?? 'a', over);
+      const b = side('two', 'b');
+      const between = side('three', 'between', via);
+      const top = (): PersonSide<PersonRow> => side('zero', to.id ?? 'top', to);
+      const other = side('four', 'other');
+      const chainOf: ChainOf = (from) =>
+        from.row === a.row ? [{ ...between }, top()] : from.row === b.row ? [ends === 'top' ? top() : other] : [];
+      return [samePerson(a, b, chainOf), samePerson(b, a, chainOf)];
+    };
+
+    it('are one person, also when the links meet further back', () => {
+      expect(join()).toEqual([true, true]);
+    });
+
+    it.each([
+      ['their links end at different ones', () => join({}, { ends: 'other' })],
+      ['they are marked different', () => join(not('two', 'b'))],
+      ['one is marked different from the third', () => join(not('zero', 'top'))],
+      ['one is marked different from a row between', () => join(not('three', 'between'))],
+      ['a row between is marked different from the other', () => join({}, { via: not('two', 'b') })],
+      ["one declined the voice of the third one's book", () => join({ declinedVoiceFrom: ['zero'] })],
+      ['one declined the link itself', () => join({ declinedVoiceFrom: ['three'] })],
+      ['one declined the voice the third one plays', () => join({ declinedVoiceUuids: ['u'] }, { to: { voiceUuid: 'u' } })],
+      ['a row between declined its link', () => join({}, { via: { declinedVoiceFrom: ['zero'] } })],
+      ['one is an "unknown" row', () => join({ id: 'unknown-male' })],
+      ['a row between is an "unknown" one', () => join({}, { via: { id: 'unknown-female' } })],
+      ['the third is the narrator', () => join({}, { to: { id: 'narrator' } })],
+    ])('are not when %s', (_what, answer) => {
+      expect(answer()).toEqual([false, false]);
+    });
   });
 
   it('rule 3: false for the same character id on another link id', () => {

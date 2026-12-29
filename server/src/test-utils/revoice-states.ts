@@ -252,6 +252,19 @@ export function linkedSeries(ids: string[]): LinkedSeries[] {
       ],
     },
     {
+      name: 'two characters who have only their links to Book One in common',
+      casts: [
+        [wren],
+        [{ id: 'bird', name: 'Bird', ...to(1, 'wren', 'bird') }],
+        [{ id: 'sparrow', name: 'Sparrow', ...to(1, 'wren', 'sparrow') }],
+      ],
+      opened: [
+        [{ members: ['1:wren', '2:bird', '3:sparrow'] }],
+        [{ members: ['2:bird', '1:wren', '3:sparrow'] }],
+        [{ members: ['3:sparrow', '1:wren', '2:bird'] }],
+      ],
+    },
+    {
       name: 'links that meet further back',
       casts: [
         [wren],

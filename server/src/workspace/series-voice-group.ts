@@ -13,7 +13,7 @@ import { asRejoining, hasSlot, voiceLinkId, type BorrowableRow } from './borrowe
 import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { BOOKS_ROOT, castJsonPath } from './paths.js';
 import { listDirsStrict } from './scan-blind.js';
-import { notLinkedToPair, samePerson } from './same-person.js';
+import { notLinkedToPair, samePerson, type ChainOf } from './same-person.js';
 import { isDeclineSeparatedVoiceSync, readSplitFromSync } from './separated-voices.js';
 import { readJson } from './state-io.js';
 import { readBookId, readBookState, readHeldCast } from './voice-uuid-fork.js';
@@ -87,7 +87,7 @@ export function inGroup<T extends GroupRow>(
   source: GroupSource<T> & {
     linkId: string;
     linkIdOf: (row: T, rows: T[]) => string;
-    leadsTo: (from: T, toBookId: string, toId: string) => boolean;
+    chainOf: ChainOf;
     splitChain?: SplitTest;
   },
   cand: T,
@@ -100,7 +100,7 @@ export function inGroup<T extends GroupRow>(
   return samePerson(
     { row: source.row, bookId: source.bookId, linkId: source.linkId },
     { row: cand, bookId: candBookId, linkId: source.linkIdOf(cand, rows) },
-    (from, to) => source.leadsTo(from, to === cand ? candBookId : source.bookId, to.id),
+    source.chainOf,
   );
 }
 
@@ -159,6 +159,27 @@ async function linkStepper(books: GroupBook[]): Promise<(row: ChainRow) => { row
     return row ? { row, book } : undefined;
   };
 }
+
+/* The rows up the `matchedFrom` chain of a row, nearest first; a loop ends it. */
+function chainUp(
+  step: Awaited<ReturnType<typeof linkStepper>>,
+  from: { row: ChainRow; bookId?: string },
+): Array<{ row: ChainRow; book: GroupBook }> {
+  const key = (bookId: string | undefined, id: string): string => `${bookId}|${id}`;
+  const seen = new Set([key(from.bookId, from.row.id)]);
+  const out: Array<{ row: ChainRow; book: GroupBook }> = [];
+  for (let next = step(from.row); next && !seen.has(key(next.book.bookId, next.row.id)); next = step(next.row)) {
+    seen.add(key(next.book.bookId, next.row.id));
+    out.push(next);
+  }
+  return out;
+}
+
+/* `samePerson`'s `chainOf` over one read of the books. */
+const chainWalker =
+  (step: Awaited<ReturnType<typeof linkStepper>>): ChainOf =>
+  (from) =>
+    chainUp(step, { row: from.row as ChainRow, bookId: from.bookId }).map((n) => ({ row: n.row, bookId: n.book.bookId ?? '' }));
 
 /** The key a series write gives its group (#6597): the source's own link id, or the own id of
     `top` (the topmost character of the source's link chain) when a row outside the group is on
@@ -229,23 +250,10 @@ export async function sourceChain(source: { row: ChainRow; bookId: string; bookD
   const home = { dir: homeDir, bookId: source.bookId, rows: source.rows, series: listed?.series };
   const books = [home, ...all.filter((b) => b.dir !== homeDir)];
   const step = await linkStepper(books);
-  const key = (bookId: string | undefined, id: string): string => `${bookId}|${id}`;
-
-  /* The rows up the chain of `from`, nearest first; a loop ends it. */
-  const chain = (from: ChainRow, fromBookId?: string) => {
-    const seen = new Set([key(fromBookId, from.id)]);
-    const out: Array<{ row: ChainRow; book: GroupBook }> = [];
-    for (let next = step(from); next && !seen.has(key(next.book.bookId, next.row.id)); next = step(next.row)) {
-      seen.add(key(next.book.bookId, next.row.id));
-      out.push(next);
-    }
-    return out;
-  };
 
   return {
-    leadsTo: (from: ChainRow, toBookId: string, toId: string): boolean =>
-      chain(from).some((n) => n.book.bookId === toBookId && n.row.id === toId),
-    top: chain(source.row, source.bookId).at(-1) ?? { row: source.row, book: home as GroupBook },
+    chainOf: chainWalker(step),
+    top: chainUp(step, source).at(-1) ?? { row: source.row, book: home as GroupBook },
     seriesBooks: books.filter(
       (b) =>
         b === home ||
@@ -406,14 +414,7 @@ export async function assignGroup(books: GroupBook[], pickedDir: string, pickedI
   const linkIdOf = (row: ChainRow, rows: ChainRow[]): string => voiceLinkId(asRejoining(row), rows);
   const pickedKey = linkIdOf(picked, home.rows);
   const step = await linkStepper(books);
-  const leadsTo = (from: ChainRow, to: ChainRow): boolean => {
-    const seen = new Set<ChainRow>([from]);
-    for (let next = step(from); next && !seen.has(next.row); next = step(next.row)) {
-      if (next.row === to) return true;
-      seen.add(next.row);
-    }
-    return false;
-  };
+  const chainOf = chainWalker(step);
 
   return {
     /** `no`: somebody else (`samePerson`, as for the rebaseline). `apart`: the same person, kept
@@ -423,7 +424,7 @@ export async function assignGroup(books: GroupBook[], pickedDir: string, pickedI
       const same = samePerson(
         { row: picked, bookId: source.bookId, linkId: pickedKey },
         { row: cand, bookId: candBookId, linkId: linkIdOf(cand, book.rows) },
-        leadsTo,
+        chainOf,
       );
       if (!same) return 'no';
       return declineApart(source, cand, candBookId) ? 'apart' : 'in';
@@ -473,7 +474,7 @@ export async function strangerToOrigin(origin: WriteOrigin): Promise<ApartTest> 
     return !samePerson(
       { row, bookId, linkId: linkIdOf(row, rows) },
       { row: c, bookId: candBookId, linkId: linkIdOf(c, book?.rows ?? [c]) },
-      (from, to) => chain.leadsTo(from, to === c ? candBookId : bookId, to.id),
+      chain.chainOf,
     );
   };
 }

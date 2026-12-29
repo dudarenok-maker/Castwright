@@ -267,14 +267,14 @@ A pick leaves the designed slot on the row, so the last-voice question of part 5
 
 **Deleting a My voice (decision 10).** The check before the delete (`scanLibraryVoiceUsage`, `voice-library-usage.ts:53-105`) skips books that are not confirmed, and looks only at `libraryUuid`. A row that plays the file through `voiceUuid` is not seen. Then the file is deleted without a question. Both the check and the clearing after it have to cover every book with a cast, and rows whose `voiceUuid` is the entry's and whose Qwen slot has no other `libraryUuid`. The list in the answer shows them all.
 
-**A link id is not a shared identity.** Before this plan the series rebaseline found Wren's group by the write key (`inGroup` in `series-voice-group.ts`: equal link ids were enough). When Wren's `voiceId` was `bob`, Bob was in her group. He got her voice, and a later design of Wren replaced what he played. "All books" had the same rule in `assignGroup.membership`. Both use one function now, `samePerson` in the new file `same-person.ts`. (A file of its own: `voice-uuid-fork.ts` needs it too, and `series-voice-group.ts` already imports that one.)
+**A link id is not a shared identity.** Before this plan the series rebaseline found Wren's group by the write key (`inGroup` in `series-voice-group.ts`: equal link ids were enough). When Wren's `voiceId` was `bob`, Bob was in her group. He got her voice, and a later design of Wren replaced what he played. "All books" had the same rule in `assignGroup.membership`. Both use one function now, `samePerson` in the new file `same-person.ts`. (A file of its own: `voice-uuid-fork.ts` needs it too, and `series-voice-group.ts` already imports that one.) The re-voice window has the same rule in `src/lib/same-person.ts`.
 
 Two rows are the **same person** when neither is marked "Not the same character" and one of these holds:
 
 | | |
 |---|---|
 | 1 | a common name or alias (never for the narrator and the two "unknown" rows), as today |
-| 2 | one is in the other's link chain (`matchedFrom` with a book and a character id), or their chains meet: both lead to the same third character (owner decision, 2026-12-29, PR #6738). For the second half, neither the two nor the third is the narrator or an "unknown" row, no two of the rows it joins are marked "Not the same character", and a link to a book or voice a row declined with "Don't reuse" does not count |
+| 2 | one is in the other's link chain (`matchedFrom` with a book and a character id), or their chains meet: both lead to the same third character (owner decision, 2026-12-29, PR #6738). For the second half, none of the rows it joins, the two, the third and those between, is the narrator or an "unknown" row, no two of them are marked "Not the same character", and a link to a book or voice a row declined with "Don't reuse" does not count. A chain ends at a book that cannot be read |
 | 3 | equal link ids **and** the same character id: the same row in another book |
 | 4 | equal link ids, and they share on purpose: each of the two has `sharedVoiceId` equal to `voiceId`, or is the character with that id |
 | 5 | equal link ids, and the other row has the own-voice mark and its link id is the re-voiced character's **own id**: Sparrow once left a share with Wren (#6283), and a rebaseline puts her back |

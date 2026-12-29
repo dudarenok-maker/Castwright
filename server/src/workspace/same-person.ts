@@ -6,9 +6,13 @@
    rule, and the first already imports the second: it imports neither, and reads no disk.
 
    "Don't reuse" is not part of the rule. It keeps the same person's voices apart, and
-   `declineApart` (series-voice-group.ts) asks it separately. */
+   `declineApart` (series-voice-group.ts) asks it separately. Here it only stops a link from tying
+   two rows to one third character.
+
+   The re-voice window has the same rule in src/lib/same-person.ts: change both together. */
 
 import type { CharacterOutput } from '../handoff/schemas.js';
+import { declinesVoice } from '../store/declined-voice.js';
 import { normaliseNameKey } from '../util/safe-id.js';
 
 /** The fields the rule reads. */
@@ -17,11 +21,21 @@ export type PersonRow = Pick<CharacterOutput, 'id' | 'name' | 'aliases'> & {
   sharedVoiceId?: string;
   ownVoiceId?: string;
   notLinkedTo?: Array<{ bookId: string; characterId: string }>;
+  voiceUuid?: string;
+  declinedVoiceFrom?: string[];
+  declinedVoiceUuids?: string[];
 };
 
-export interface PersonSide<T extends PersonRow> {
+/** A row and its book. The same place is the same character, also when it was read twice. */
+export interface PersonAt<T extends PersonRow = PersonRow> {
   row: T;
   bookId: string;
+}
+
+/** The rows up a row's `matchedFrom` chain, nearest first. */
+export type ChainOf = (from: PersonAt) => PersonAt[];
+
+export interface PersonSide<T extends PersonRow> extends PersonAt<T> {
   /** `voiceLinkId(asRejoining(row), rows)`, worked out by the caller against the row's book. */
   linkId: string;
 }
@@ -55,7 +69,7 @@ export function notLinkedToPair(
   return (c.notLinkedTo ?? []).some((p) => p.bookId === otherBookId && p.characterId === otherCharacterId);
 }
 
-function vetoed<T extends PersonRow>(a: PersonSide<T>, b: PersonSide<T>): boolean {
+function vetoed(a: PersonAt, b: PersonAt): boolean {
   return notLinkedToPair(a.row, b.bookId, b.row.id) || notLinkedToPair(b.row, a.bookId, a.row.id);
 }
 
@@ -63,6 +77,31 @@ function vetoed<T extends PersonRow>(a: PersonSide<T>, b: PersonSide<T>): boolea
 function sameName<T extends PersonRow>(a: PersonSide<T>, b: PersonSide<T>): boolean {
   if (BUCKET_IDS.has(a.row.id) || BUCKET_IDS.has(b.row.id)) return false;
   return intersects(tokensFor(a.row), tokensFor(b.row));
+}
+
+const samePlace = (a: PersonAt, b: PersonAt): boolean =>
+  a.bookId === b.bookId && a.row.id === b.row.id;
+
+/* Rule 2, second half (owner decision 2026-12-29): the links of both lead to one and the same third
+   character. A mark between any two rows this joins ends it, and so do a declined link and a
+   narrator or "unknown" row. */
+function linkedToOne(a: PersonAt, b: PersonAt, chainOf: ChainOf): boolean {
+  if (BUCKET_IDS.has(a.row.id) || BUCKET_IDS.has(b.row.id)) return false;
+  const [fromA, fromB] = [a, b].map((start) => {
+    const path = [start];
+    for (const next of chainOf(start)) {
+      if (BUCKET_IDS.has(next.row.id)) break;
+      const parts = (p: PersonAt): boolean =>
+        vetoed(p, next) || declinesVoice(p.row, { bookId: next.bookId, voiceUuid: next.row.voiceUuid });
+      if (path.some(parts)) break;
+      path.push(next);
+    }
+    return path;
+  });
+  const meetA = fromA.findIndex((x) => fromB.some((y) => samePlace(x, y)));
+  if (meetA < 0) return false;
+  const meetB = fromB.findIndex((y) => samePlace(fromA[meetA], y));
+  return !fromA.slice(0, meetA).some((x) => fromB.slice(0, meetB).some((y) => vetoed(x, y)));
 }
 
 /* Rule 3: the same row in another book. */
@@ -81,16 +120,17 @@ export function sameByNameOrRow<T extends PersonRow>(a: PersonSide<T>, b: Person
   return !vetoed(a, b) && (sameName(a, b) || sameRow(a, b));
 }
 
-/* `a` is the row a series write starts at, `b` the other row. `leadsTo(from, to)`: does the
-   `matchedFrom` chain of `from` reach `to`? Not symmetric, because of rule 5. */
+/* `a` is the row a series write starts at, `b` the other row. Not symmetric,
+   because of rule 5. */
 export function samePerson<T extends PersonRow>(
   a: PersonSide<T>,
   b: PersonSide<T>,
-  leadsTo: (from: T, to: T) => boolean,
+  chainOf: ChainOf,
 ): boolean {
   if (vetoed(a, b)) return false;
   if (sameByNameOrRow(a, b)) return true; // rules 1 and 3
-  if (leadsTo(a.row, b.row) || leadsTo(b.row, a.row)) return true; // rule 2
+  if (chainOf(a).some((x) => samePlace(x, b)) || chainOf(b).some((x) => samePlace(x, a))) return true; // rule 2
+  if (linkedToOne(a, b, chainOf)) return true; // rule 2, second half
   if (a.linkId !== b.linkId) return false;
   if (sharesOnPurpose(a) && sharesOnPurpose(b)) return true; // rule 4
   /* Rule 5: `b` once left a share with `a` (#6283), and a re-voice of `a` puts it back. */

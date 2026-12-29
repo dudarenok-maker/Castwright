@@ -291,8 +291,7 @@ voiceOverrideLinkedRouter.post(
         row: source,
         bookId,
         linkId: sourceLinkId,
-        leadsTo: (from: PersistedCharacter, toBookId: string, toId: string) =>
-          chain.leadsTo(from as ChainRow, toBookId, toId),
+        chainOf: chain.chainOf,
         linkIdOf: (row: PersistedCharacter, rows: PersistedCharacter[]) => voiceLinkId(asRejoining(row), rows),
         declinerUuids,
         splitChain: castConfirmed
