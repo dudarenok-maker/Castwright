@@ -1115,3 +1115,54 @@ describe('scoreBook — lines rendered before the voice was copied (#6707)', () 
     expect(report.voiceDrift.charactersNeedingRerender).toEqual(['thurid']);
   });
 });
+
+describe('scoreBook — a saved reference survives the voice being copied (#6707)', () => {
+  beforeEach(() => {
+    auditionSpy.mockClear();
+    audition.axis = 0;
+  });
+
+  it.each([
+    ['is reused', 1, undefined, undefined],
+    ['is rebuilt when the copy was redesigned', 2, 'r1', undefined],
+    ['is rebuilt when the source was redesigned', 2, undefined, 'r2'],
+  ])('the audition saved under the source name %s', async (_what, auditions, copyRev, sourceRev) => {
+    const src = `src-${auditions}-${copyRev ?? sourceRev ?? 'none'}`;
+    const copy = `copy-of-${src}`;
+    const dir = mkdtempSync(join(tmpdir(), 'spk-copied-ref-'));
+    writeCast(dir, src);
+    await writeChapter(dir, 'ch1', 1, 0, `qwen-${src}`);
+    await scoreBook(dir, CHAPTERS);
+
+    mkdirSync(qwenVoicesDir(), { recursive: true });
+    writeFileSync(
+      qwenVoiceSidecarPath(`qwen-${copy}`),
+      JSON.stringify({ copiedFrom: [`qwen-${src}`], copiedAt: { [`qwen-${src}`]: new Date().toISOString() }, rev: copyRev }),
+    );
+    writeFileSync(qwenVoiceSidecarPath(`qwen-${src}`), JSON.stringify({ rev: sourceRev }));
+    writeCast(dir, copy);
+    await scoreBook(dir, CHAPTERS);
+
+    expect(auditionSpy).toHaveBeenCalledTimes(auditions);
+  });
+});
+
+describe('scoreBook — only a Qwen voice has a copy record (#6707)', () => {
+  it('completes with a Coqui voice whose name holds a path separator', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spk-coqui-name-'));
+    mkdirSync(join(dir, '.audiobook'), { recursive: true });
+    writeFileSync(
+      join(dir, '.audiobook', 'cast.json'),
+      JSON.stringify({
+        characters: [{ id: 'thurid', name: 'Thurid', ttsEngine: 'coqui', overrideTtsVoices: { coqui: { name: 'studio/Ana' } } }],
+      }),
+    );
+    await writeBulkChapter(dir, 'ch1', 1, 0, 'studio/Ana', 'studio/Ana');
+    const path = join(dir, 'audio', 'ch1.segments.json');
+    writeFileSync(path, readFileSync(path, 'utf8').replace('"voiceEngine":"qwen"', '"voiceEngine":"coqui"'));
+
+    await scoreBook(dir, CHAPTERS);
+
+    expect((await readCentroids(dir))!['thurid'].inBookVoiceName).toBe('studio/Ana');
+  });
+});

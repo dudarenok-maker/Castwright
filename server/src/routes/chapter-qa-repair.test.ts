@@ -2033,6 +2033,46 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (acoustic-only rejec
     expect((dropped.repaired as number[]).includes(1)).toBe(false);
   });
 
+  /* #6707 — the cast's `qwen-b` is a copy of `qwen-src`: a reference saved under that name
+     describes the same voice, unless either was redesigned since its first design (`rev`). */
+  it.each([
+    ['in-book', 'keeps', undefined, undefined],
+    ['audition', 'keeps', undefined, undefined],
+    ['in-book', 'drops (copy redesigned)', 'r1', undefined],
+    ['audition', 'drops (source redesigned)', undefined, 'r2'],
+  ] as const)('#6707 — a %s reference saved under the source name: %s', async (kind, outcome, copyRev, sourceRev) => {
+    const { qwenVoicesDir, qwenVoiceSidecarPath } = await import('../workspace/paths.js');
+    mkdirSync(qwenVoicesDir(), { recursive: true });
+    writeFileSync(qwenVoiceSidecarPath('qwen-b'), JSON.stringify({ copiedFrom: ['qwen-src'], rev: copyRev }));
+    writeFileSync(qwenVoiceSidecarPath('qwen-src'), JSON.stringify({ rev: sourceRev }));
+    synthesiseChapterMock.mockReset();
+    synthesiseChapterMock.mockImplementation(async () => ({ pcm: tone(0.5, 12000), sampleRate: SR }));
+    const title = `Copied ${kind} ${outcome.replace(/\W+/g, ' ')}`;
+    const { bookId: id } = await scaffoldInBookCentroidBook(title, 'qwen-src', 'qwen');
+    if (kind === 'audition') {
+      writeFileSync(
+        join(audioDirFn(join(workspaceRoot, 'books', AUTHOR2, SERIES2, title)), 'render-integrity.centroids.json'),
+        JSON.stringify({
+          castor: {
+            characterId: 'castor', centroid: unitVec(1), cleanMean: 0.9, pSevere: 0.45, pBand: 0.6,
+            referenceKind: 'audition',
+            auditionVoice: { voiceName: 'qwen-src', modelKey: 'qwen3-tts-0.6b', language: 'en', cloned: false },
+            auditionAnchorModelKey: 'none',
+          },
+        }),
+      );
+    }
+
+    const res = await request(app)
+      .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
+      .send({ dryRun: false, modelKey: 'qwen3-tts-0.6b' });
+
+    const done = parseSse(res.text).find((e) => e.type === 'qa_repair_complete');
+    expect(done, `expected qa_repair_complete, got:\n${res.text}`).toBeTruthy();
+    expect(synthesiseChapterMock).toHaveBeenCalledTimes(outcome === 'keeps' ? 1 : 0);
+    expect((done!.repaired as number[]).includes(1)).toBe(outcome === 'keeps');
+  });
+
   it('#3524 — keeps a legacy in-book centroid with no inBookVoiceName (pre-#3524 row)', async () => {
     const done = await runInBookRepair('Legacy InBook Story', undefined);
     expect(synthesiseChapterMock).toHaveBeenCalled();
