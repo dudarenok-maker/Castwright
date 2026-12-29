@@ -410,7 +410,7 @@ export async function scanVoiceHolders(
   }
   endMoveGuard();
   const lostBook = lost.find((b) => sameSeries(b.series));
-  const lostCast = lostBook && bookLabel(lostBook.dir, undefined);
+  const lostCast = lostBook && bookLabel(lostBook.dir, (await readBookState(lostBook.dir).catch(() => null))?.title);
   return { books, followers, heldElsewhere, holderBookIds, unreadableDirs, chainUnreadable, unreadableMayHold, stranded, lostCast };
 }
 

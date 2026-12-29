@@ -956,7 +956,8 @@ interface VoiceWriter {
    write by `writer` to `key` would overwrite a voice. */
 async function unreadableBookOn(writer: VoiceWriter, key: string, lost?: string): Promise<string | null> {
   const self = (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
-  if (!self || !(await exists(writtenPt(writer, key)))) return null;
+  if (!self) throw new CharacterGoneError(); // #6665 -- not "no book is in the way"
+  if (!(await exists(writtenPt(writer, key)))) return null;
   if (!writer.moveOffUnreadable && (await ownsUnconfirmedUuid(writer.bookDir, self.voiceUuid))) return null;
   /* #6665 -- `lost`: what the caller's scan could not see, even if it can be seen now. */
   return lost ?? unreadableSeriesBook(writer.bookDir, (y) => qwenStorageKey(y, y.id) === key);
@@ -2051,7 +2052,10 @@ async function isolateForKeep(
       if (resolve(located.bookDir) === resolve(bookDir)) await write();
     });
   /* #6392 — a preview leaves a row on a voice another character holds; Keep moves it. */
-  await inBook(() => readRowForDesign(bookDir, characterId));
+  /* #6665 -- this is the move of a row that goes alone: a row not there was not moved. */
+  await inBook(async () => {
+    if (!(await readRowForDesign(bookDir, characterId))) throw new CharacterGoneError(`Character "${characterId}" not found.`);
+  });
   if (!confirmed) {
     /* #6429 -- the isolation moves rows by link id, so a holder in this book leaves first. */
     const own = await readRow();
@@ -2066,7 +2070,7 @@ async function isolateForKeep(
     await inBook(() => mintBookVoiceUuid(bookDir, characterId, true));
     after = await readRow();
   }
-  if (!after) return undefined;
+  if (!after) throw new CharacterGoneError(`Character "${characterId}" not found.`); // #6665
   const next = previewVoiceIdFor(qwenStorageKey(after, characterId), bookId, characterId);
   if (next === staged) return undefined;
   await renameWithRetry(qwenVoicePtPath(staged), qwenVoicePtPath(next));
@@ -2169,9 +2173,10 @@ async function needsDesignSeparation(bookDir: string, character: MarkedCharacter
    family is copied, so nothing is orphaned). The caller holds the design lock
    (designQwenVoiceForCharacter). */
 async function forkDeclinedVoiceUuidIfShared(bookDir: string, characterId: string): Promise<UuidStep> {
-  const cast = await readJson<CastFile>(castJsonPath(bookDir));
+  /* #6665 -- a row not there is not a row with no separation owed. */
+  const cast = await readCast(bookDir);
   const character = cast?.characters?.find((c) => c.id === characterId);
-  if (!character) return { uuid: undefined, separated: false };
+  if (!character) throw new CharacterGoneError();
   if (await needsDesignSeparation(bookDir, character)) return separateDeclinedVoiceForDesign(bookDir, characterId);
   return { uuid: character.voiceUuid ?? undefined, separated: false };
 }
@@ -3343,7 +3348,8 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       const onEntry = await isLibraryVoiceUuidOnRecheck(current.voiceUuid);
       if (!p.preview && (current.voiceId || onEntry)) {
         const moved = await readRowForDesign(p.bookDir, p.characterId, !!p.emotion, false, watcher.key);
-        if (moved && (onEntry ? moved.voiceUuid !== current.voiceUuid : !moved.voiceId)) {
+        if (!moved) throw new CharacterGoneError(); // #6665
+        if ((onEntry ? moved.voiceUuid !== current.voiceUuid : !moved.voiceId)) {
           const from = watcher.key;
           current = moved;
           watcher.key = qwenStorageKey(moved, p.characterId);
@@ -4080,7 +4086,9 @@ qwenVoiceRouter.post(
         if (refuseIfScanBlind(e, res)) return;
         if (e instanceof RetryableForkError || isLockAcquisitionTimeout(e))
           return res.status(500).json({ error: requestFailureMessageFs(e, (e as Error).message) });
-        if (e instanceof CharacterGoneError) return res.status(404).json({ error: e.message });
+        /* #6665 -- a row not there because the book folder was renamed: say that, not that she is gone. */
+        if (e instanceof CharacterGoneError)
+          return existsSync(peeked.bookDir) ? res.status(404).json({ error: e.message }) : moved500();
         throw e;
       };
       try {
