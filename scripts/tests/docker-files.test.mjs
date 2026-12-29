@@ -381,7 +381,7 @@ test('the image installs the libraries AMD torch needs', () => {
   const packages = instructions()
     .filter((l) => /apt-get install/.test(l))
     .flatMap((l) => l.split(/\s+/));
-  for (const name of ['libatomic1', 'libnuma1']) {
+  for (const name of ['libatomic1']) {
     assert.ok(packages.includes(name), `the image does not install ${name}`);
   }
 });

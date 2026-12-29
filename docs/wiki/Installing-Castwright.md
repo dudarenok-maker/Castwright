@@ -34,7 +34,7 @@ After install you'll have a single command (`npm run start:prod`) that brings up
   - Windows: `winget install Gyan.FFmpeg`
   - macOS: `brew install ffmpeg`
   - Linux: `sudo apt install ffmpeg` (or `sudo dnf install ffmpeg`)
-- **~6 GB free disk** (Kokoro TTS weights ~1.1 GB + PyTorch ~2.5 GB + Node modules + the Python venv)
+- **~6 GB free disk** (Kokoro TTS weights ~1.1 GB + PyTorch ~2.5 GB + Node modules + the Python venv). An AMD card needs much more: see "Disk space on Windows" under AMD GPU, or the table in the Docker section.
 - **A GPU is optional but strongly recommended** (Kokoro on CPU is ~10× slower than on a modest GPU):
   - Windows / Linux: an **NVIDIA GPU with driver 580 or newer** (CUDA 13), GTX 16 series, RTX 20 series or newer. The sidecar bootstrap pre-installs the CUDA 13.2 (`cu132`) PyTorch build automatically, so GPU works out of the box. Older cards are not supported: Kokoro runs on the CPU on them. Whisper on the graphics card is optional and needs one more library (about 600 MB), which the app downloads when you choose the card (not on Linux on ARM, where Whisper runs on the CPU). Updating an NVIDIA install to 1.19.0 downloads about 3.5 GB; keep at least 15 GB free.
   - macOS: a Mac needs **Apple Silicon (M1 or newer)** and **macOS 14 or newer**. The GPU is used automatically via Metal (`mps`) — no drivers, no CUDA, no config. The voice engine cannot be installed on an Intel Mac.
@@ -42,7 +42,21 @@ After install you'll have a single command (`npm run start:prod`) that brings up
 
 > **PyTorch / CUDA.** `torch==2.14.1+cu132` + `torchaudio==2.11.1+cu132` (a matched pair; macOS takes the same versions without `+cu132`) are explicit sidecar requirements (recent `coqui-tts` no longer pulls torch transitively) — used by the Coqui XTTS and Qwen engines (Kokoro uses ONNX Runtime, no torch). We **drop coqui-tts's `[codec]` extra** from the core install: the sidecar does its audio I/O with the stdlib `wave` module and NumPy — Kokoro is ONNX, Qwen and the XTTS clone path read and write PCM directly — and never calls torchaudio's loader, so torchaudio's 2.9 backend removal doesn't affect it. The opt-in Coqui add-on separately installs `torchcodec` (`--no-deps`, so it can't perturb the pinned torch) purely to satisfy `coqui-tts`'s import-time presence check — recent `coqui-tts` raises at *import* time unless `torchcodec` is merely **present** — and it is never invoked. On an NVIDIA box the bootstrap pre-installs that pair and six NVIDIA CUDA 13 libraries from `https://download.pytorch.org/whl/cu132`, in one pip call, before the overlay. The setup script in the install steps below does this for you: it finds your graphics card, picks the matching package list and, on NVIDIA, adds that index. Don't install the packages by hand: a runtime made that way runs Kokoro on the CPU ([why, and the fix](Troubleshooting#kokoro-runs-on-the-cpu-although-you-have-an-nvidia-card)).
 
-> **AMD GPU (experimental preview).** The installer detects an AMD GPU and selects the **`amd`** accelerator profile (or force it with `ACCELERATOR=amd` in `server/.env`, the first-run wizard, or the `#/advanced` **Accelerator profile** knob). The setup script in the install steps below doesn't read `server/.env`: for it, set `ACCELERATOR` in the terminal. On that profile **Qwen and Coqui run on ROCm** (alpha preview `torch` wheels from `repo.radeon.com`, pre-installed before the requirements) and **Kokoro runs on CPU** — DirectML was validated and **cannot run the Kokoro model** (its ConvTranspose op fails in `onnxruntime-directml`), so Kokoro stays on the CPU EP. Requirements: a **ROCm-supported AMD GPU** + a recent AMD driver (Windows: latest Adrenalin). Because the ROCm wheels are alpha previews, the install is **best-effort with an automatic CPU fallback** — if any AMD step fails, the bootstrap completes a working **CPU** install instead of erroring (it records `.accelerator-fallback.json` and the app reports it's running on CPU). The accelerator profile is stamped into the venv, so switching it later rebuilds the environment; your books and designed voices are untouched (they live in the workspace dir, not the venv). More detail: [`server/tts-sidecar/README.md`](https://github.com/dudarenok-maker/Castwright/blob/main/server/tts-sidecar/README.md#accelerator-profiles-nvidia--amd--cpu--apple).
+> **AMD GPU (experimental preview).** The installer detects an AMD GPU and selects the **`amd`** accelerator profile (or force it with `ACCELERATOR=amd` in `server/.env`, the first-run wizard, or the `#/advanced` **Accelerator profile** knob). The setup script in the install steps below doesn't read `server/.env`: for it, set `ACCELERATOR` in the terminal. On that profile **Qwen and Coqui run on ROCm** and **Kokoro runs on CPU** — DirectML was validated and **cannot run the Kokoro model** (its ConvTranspose op fails in `onnxruntime-directml`), so Kokoro stays on the CPU EP. It was tried on a built-in Radeon 780M, not on a separate AMD card, and only with the Qwen speech model run directly on an earlier AMD build of PyTorch: the app itself has not been run on an AMD chip with the versions below. The accelerator profile is stamped into the venv, so switching it later rebuilds the environment; your books and designed voices are untouched (they live in the workspace dir, not the venv). More detail: [`server/tts-sidecar/README.md`](https://github.com/dudarenok-maker/Castwright/blob/main/server/tts-sidecar/README.md#accelerator-profiles-nvidia--amd--cpu--apple).
+>
+> **What gets installed**, before the requirements:
+>
+> - **Windows:** `torch` 2.11.0+rocm7.14.1 and `torchaudio` 2.11.0+rocm7.14.1 from `https://repo.amd.com/rocm/whl-multi-arch`.
+> - **Docker (Linux):** `torch` 2.14.1+rocm7.14 and `torchaudio` 2.11.1+rocm7.14 from `https://download.pytorch.org/whl/rocm7.14`.
+> - **Linux outside a container:** no ROCm build is installed.
+>
+> **Cards and drivers.** AMD supports Radeon RX 7000 and 9000, some Radeon PRO cards and recent Ryzen AI chips; see [AMD's compatibility matrix](https://rocm.docs.amd.com/en/docs-7.14.1/compatibility/compatibility-matrix.html). RX 6000 cards are not on AMD's list, but their files are included, so they may work. RX Vega 56/64, Radeon VII and the graphics in older Ryzen chips run on the CPU. On Windows, AMD asks for **Windows 11 25H2 with Adrenalin 26.6.4**; it lists no other Windows version, so older ones may not work. An older driver may still work, as it did here with the earlier build. On Linux, AMD asks for `amdgpu` 30.10.0 to 31.40.1. With two Radeon devices (a card and a processor with built-in graphics, say) the app takes the first one, so you may have to choose the device yourself, for example `QWEN_DEVICE=cuda:1` in `server/.env`.
+>
+> **Windows path limit.** AMD's files have very long names. The voice engine runtime's folder may have at most 76 characters, which means the Castwright folder may have at most **51** characters for a git install or a plain folder, and **71** for a versioned install. With a longer path, a new install runs on the CPU, and an update of a working AMD runtime is refused without changing it (an update from inside v1.16 or older keeps the old PyTorch instead). Move Castwright to a shorter folder, or turn on Windows long paths, which should lift the limit (we have not tested an install with them on): in PowerShell run as administrator, `New-ItemProperty -Path HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force`, then restart the PC.
+>
+> **Disk space on Windows.** The AMD voice engine runtime takes about 11 GB. While it installs, a temporary cache holds a second copy of every download, so keep at least 20 GB free.
+>
+> **If the install fails.** A new install is **best-effort with an automatic CPU fallback** — if any AMD step fails, the bootstrap completes a working **CPU** install instead of erroring (it records `.accelerator-fallback.json` and the app reports it's running on CPU). When the setup script, a Pinokio update or the container's own update changes a working AMD runtime and fails before PyTorch changes, it stops and leaves the runtime as it was.
 
 > **Upgrading an existing install?** A venv is bound to its Python, so a pre-3.12 (e.g. 3.11) venv can't be upgraded in place — the app detects the mismatch and asks you to reinstall fresh. Delete the old venv (`server/tts-sidecar/.venv`) and re-bootstrap; **your books and designed voices are safe** (they live in your library folder, not in the venv). By default that folder is inside the Castwright folder, so don't delete the Castwright folder.
 
@@ -236,7 +250,7 @@ downloaded in the setup wizard, when you choose it, and stays on your disk.
   | Card | Runtime on disk | Free space to have while it installs |
   |---|---|---|
   | NVIDIA | about 8 GB | about 16 GB |
-  | AMD | about 16 GB | about 32 GB |
+  | AMD | about 19 GB (about 20 GB with Coqui) | about 38 GB |
   | None (CPU) | about 2 GB | about 4 GB |
 
 ### Install and start
@@ -316,7 +330,11 @@ Use the same `-f` options every time you run `docker compose`, updates included.
 ### AMD graphics card (experimental)
 
 This has not been tried on an AMD card yet. It passes `/dev/kfd` and `/dev/dri`
-to the containers, and uses Ollama's ROCm image.
+to the containers, and uses Ollama's ROCm image. The host needs AMD's `amdgpu`
+driver 30.10.0 to 31.40.1, and a card from
+[AMD's list](https://rocm.docs.amd.com/en/docs-7.14.1/compatibility/compatibility-matrix.html)
+(RX 6000 cards are not on it, but may work). RX Vega 56/64, Radeon VII and the
+graphics in older Ryzen chips run on the CPU.
 
 ```bash
 curl -fLO https://github.com/dudarenok-maker/Castwright/releases/latest/download/docker-compose.amd.yml
@@ -499,7 +517,7 @@ Short version — the full version lives on the [Troubleshooting](Troubleshootin
 - **A voice model download stalls** — set `HF_HUB_DISABLE_XET=1` in `server/.env`, restart, and download again. It turns off the newer Hugging Face download path.
 - **Qwen fails to load after someone ran `pip uninstall qwen-tts`** — that deletes files of `qwen-tts-hf`, and Repair cannot fix it. Run `-m pip install --force-reinstall --no-deps qwen-tts-hf==0.1.1.post1` with the voice engine's Python, then restart. In an installed release, from the install folder, that Python is `venv\Scripts\python.exe` (Windows) or `venv/bin/python` (macOS / Linux). In a source checkout (including Pinokio), from the Castwright folder, it is `server\tts-sidecar\.venv\Scripts\python.exe` or `server/tts-sidecar/.venv/bin/python`.
 - **Kokoro runs on the CPU although you have an NVIDIA card** — usually a voice engine that was set up by hand. See [the fix](Troubleshooting#kokoro-runs-on-the-cpu-although-you-have-an-nvidia-card).
-- **GPU not detected** — sidecar falls back to CPU and logs it; check driver/CUDA versions (NVIDIA), confirm `device=mps` in the log (Apple Silicon), or check for `.accelerator-fallback.json` (AMD preview).
+- **GPU not detected** — sidecar falls back to CPU and logs it; check driver/CUDA versions (NVIDIA), confirm `device=mps` in the log (Apple Silicon), or check for `.accelerator-fallback.json` (AMD preview: update the driver; a folder path that is too long or a card without ROCm files also causes it; if speech hangs on a built-in Radeon and stays hung, restart the PC).
 - **"Cannot find module '../../dist/index.html'"** — the release zip ships `dist/` pre-built; re-extract if it's missing.
 - **Analysis fails immediately — "Gemini … returned an empty response"** — Gemini's recitation filter blocked a copyrighted-book chapter; switch to `GEMINI_MODEL=gemma-4-31b-it` or go fully local in Admin → Model Manager.
 

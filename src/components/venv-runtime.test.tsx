@@ -60,7 +60,7 @@ const posts = () => fetchMock.mock.calls.filter((c) => c[1]?.method === 'POST');
 describe('VenvBootstrap — runtime size (#433)', () => {
   it.each([
     ['nvidia', 'NVIDIA', 'about 8 GB'],
-    ['amd', 'AMD', 'about 16 GB'],
+    ['amd', 'AMD', 'up to about 19 GB'],
     ['cpu', 'CPU', 'about 2 GB'],
   ] as const)('names the %s card and its size before the download', (wanted, name, size) => {
     render(
