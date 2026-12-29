@@ -1186,20 +1186,140 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     },
   );
 
-  it('in place, a step fails after torch changed: the CPU fallback runs', () => {
+  /** `run`, with the torch step replacing the installed torch. */
+  const replacingTorch = (site: string, run: (a: string[]) => boolean) => (args: string[]) => {
+    if (args.includes('--cache-dir') && existsSync(join(site, OLD_TORCH))) {
+      rmSync(join(site, OLD_TORCH), { recursive: true, maxRetries: 5, retryDelay: 100 });
+      mkdirSync(join(site, NEW_TORCH));
+    }
+    return run(args);
+  };
+
+  const PARTLY_UPDATED =
+    '[bootstrap-venv] FAIL: The voice engine update could not be finished. The new PyTorch for ' +
+    'your AMD card is installed, but the other packages are still the old ones. Check your ' +
+    'internet connection and free disk space, then try again.\n';
+
+  it('in place, the requirements step fails after torch changed: exit 1, nothing is removed', () => {
     const { d, site } = amdRuntimeWithTorch();
+    const stamp = readStamp(d);
     const pip = fakePip(['amd-rocm.txt']);
-    const run = (args: string[]) => {
-      if (args.includes('--cache-dir')) {
-        rmSync(join(site, OLD_TORCH), { recursive: true, maxRetries: 5, retryDelay: 100 });
-        mkdirSync(join(site, NEW_TORCH));
-      }
-      return pip.run(args);
-    };
-    main({ runPip: run, runPython: cardWorks, ortLoads: loads, longPathProbe: LONG_PATHS_OFF });
+    expect(() =>
+      main({
+        runPip: replacingTorch(site, pip.run),
+        runPython: cardWorks,
+        ortLoads: loads,
+        longPathProbe: LONG_PATHS_OFF,
+        wait: noWait,
+      }),
+    ).toThrow('exit 1');
+    expect(stderr).toBe(PARTLY_UPDATED);
+    expect(PARTLY_UPDATED).not.toMatch(/error:|errno /i);
+    expect(pip.calls).toHaveLength(2); // the torch step and amd-rocm.txt: no uninstall, no CPU
+    expect(pip.calls[1]!.join(' ')).toContain('amd-rocm.txt');
+    expect(readStamp(d)).toEqual(stamp);
+    expect(existsSync(join(d, '.accelerator-fallback.json'))).toBe(false);
+    expect(existsSync(join(site, NEW_TORCH))).toBe(true);
+    expect(stdout).not.toContain('falling back');
+  });
+
+  it('in place, the torch step fails and leaves torch changed: the CPU fallback runs', () => {
+    const { d, site } = amdRuntimeWithTorch();
+    const pip = fakePip(['rocm7.14.1']);
+    main({
+      runPip: replacingTorch(site, pip.run),
+      ortLoads: loads,
+      longPathProbe: LONG_PATHS_OFF,
+      wait: noWait,
+    });
     expect(pip.calls.filter((c) => c[0] === 'uninstall')).toHaveLength(1);
     expect(fallbackMarker(d).reason).toBe('rocm-install-failed');
     expect(readStamp(d)).toMatchObject({ profile: 'cpu' });
+    expect(existsSync(join(d, OWED))).toBe(false);
+  });
+
+  it("in place, an amd runtime with no torch and AMD's index down: the CPU, exit 0", () => {
+    const d = amdRuntime(70);
+    mkdirSync(join(d, 'Lib', 'site-packages'), { recursive: true });
+    const pip = fakePip(['rocm7.14.1']);
+    main({ runPip: pip.run, ortLoads: loads, longPathProbe: LONG_PATHS_OFF, wait: noWait });
+    expect(pip.calls.at(-1)!.join(' ')).toContain('cpu.txt');
+    expect(fallbackMarker(d).reason).toBe('rocm-install-failed');
+    expect(readStamp(d)).toMatchObject({ profile: 'cpu' });
+  });
+
+  /* #6340: a run that ends between the torch step and the card check's answer
+     must not leave a runtime that never gets one. */
+  const OWED = '.amd-card-check-owed';
+
+  /** main() with a fake card check; returns what it was called with. */
+  function update(runPip: (a: string[]) => boolean, runPython: () => CardResult) {
+    main({ runPip, runPython, ortLoads: loads, longPathProbe: LONG_PATHS_OFF, wait: noWait });
+  }
+
+  it('owed check: recorded before the torch step, kept until the check has passed', () => {
+    const { d, site } = amdRuntimeWithTorch();
+    const seen: [string, boolean][] = [];
+    const runPip = replacingTorch(site, (args) => {
+      seen.push([args.includes('--cache-dir') ? 'torch' : 'other', existsSync(join(d, OWED))]);
+      return true;
+    });
+    update(runPip, () => {
+      seen.push(['card check', existsSync(join(d, OWED))]);
+      return { status: 0 };
+    });
+    expect(seen).toEqual([
+      ['torch', true],
+      ['card check', true],
+      ['other', false],
+    ]);
+  });
+
+  it('owed check: a run that ended during the check gets one on the next run', () => {
+    const { d, site } = amdRuntimeWithTorch();
+    expect(() =>
+      update(
+        replacingTorch(site, () => true),
+        () => {
+          throw new Error('closed during the check');
+        },
+      ),
+    ).toThrow();
+    expect(existsSync(join(d, OWED))).toBe(true);
+    // Torch is already the new one, and this card cannot calculate with it.
+    const runPython = vi.fn(() => ({ status: 3 }));
+    update(fakePip().run, runPython);
+    expect(runPython).toHaveBeenCalledTimes(1);
+    expect(fallbackMarker(d).reason).toBe('card-unsupported');
+    expect(readStamp(d)).toMatchObject({ profile: 'cpu' });
+    expect(existsSync(join(d, OWED))).toBe(false);
+  });
+
+  it('owed check: a passing check removes the record, though torch did not change', () => {
+    const { d } = amdRuntimeWithTorch();
+    writeFileSync(join(d, OWED), '');
+    const runPython = vi.fn(() => ({ status: 0 }));
+    update(fakePip().run, runPython);
+    expect(runPython).toHaveBeenCalledTimes(1);
+    expect(existsSync(join(d, OWED))).toBe(false);
+    expect(readStamp(d)).toMatchObject({ profile: 'amd' });
+  });
+
+  it.each([
+    ['one this run made is removed', false],
+    ['an earlier one stays', true],
+  ])('owed check: the torch step fails with torch unchanged: %s', (_name, earlier) => {
+    const { d } = amdRuntimeWithTorch();
+    if (earlier) writeFileSync(join(d, OWED), '');
+    expect(() => update(fakePip(['rocm7.14.1']).run, cardWorks)).toThrow('exit 1');
+    expect(existsSync(join(d, OWED))).toBe(earlier);
+  });
+
+  it('owed check: a CPU fallback that fails too keeps the record', () => {
+    const { d } = amdRuntimeWithTorch();
+    writeFileSync(join(d, OWED), '');
+    expect(() => update(fakePip(['cpu.txt']).run, () => ({ status: 3 }))).toThrow('exit 1');
+    expect(existsSync(join(d, OWED))).toBe(true);
   });
 
   it('marker: an install that ends as amd deletes the old fallback marker', () => {
@@ -1254,8 +1374,14 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     ['exit code 3', { status: 3 }, 'card-unsupported'],
     ['a timeout', { status: null, error: { code: 'ETIMEDOUT' } }, 'card-unsupported'],
     ['exit code 4 (torch does not import)', { status: 4 }, 'rocm-install-failed'],
-    ['any other exit code', { status: 1 }, 'rocm-install-failed'],
-    ['a crash', { status: null, signal: 'SIGSEGV' }, 'rocm-install-failed'],
+    ['any other exit code', { status: 1 }, 'card-unsupported'],
+    ['a crash', { status: null, signal: 'SIGSEGV' }, 'card-unsupported'],
+    ['a Windows access violation', { status: 3221225477 }, 'card-unsupported'],
+    [
+      'a process that could not be started',
+      { status: null, error: { code: 'ENOENT' } },
+      'rocm-install-failed',
+    ],
     // Something Python started kept the pipe open past the limit: the exit code still counts.
     ['exit code 4 with the pipe held open', { status: 4, error: { code: 'ETIMEDOUT' } }, 'rocm-install-failed'],
   ])('card check: %s → the CPU, one try, no overlay', (_name, result, reason) => {
@@ -1329,6 +1455,14 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     expect(AMD_CARD_CHECK).toContain('out of memory');
   });
 
+  it('card check: the snippet says so when torch sees no card, and still exits 0', () => {
+    const line = /if not torch\.cuda\.is_available\(\):\n {4}print\(\u0027(\[amd-card-check\] [^\u0027]*)\u0027, flush=True\)\n {4}sys\.exit\(0\)/.exec(
+      AMD_CARD_CHECK,
+    )?.[1];
+    expect(line).toContain('the CPU is used');
+    expect(line).not.toMatch(/error:|errno /i);
+  });
+
   it('card check: the snippet prints the error of a failed import and of a failed card', () => {
     // The import's and a card's handler; out of memory stays silent.
     expect(AMD_CARD_CHECK.match(/^ +report\(err\)$/gm)).toHaveLength(2);
@@ -1360,6 +1494,7 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     expect(pip.calls.length).toBeGreaterThan(0); // control: the update ran
     expect(runPython).not.toHaveBeenCalled();
     expect(readStamp(d)).toMatchObject({ profile: 'amd' });
+    expect(existsSync(join(d, '.amd-card-check-owed'))).toBe(false);
   });
 
   it('card check: none where there is no torch step (Linux outside a container)', () => {

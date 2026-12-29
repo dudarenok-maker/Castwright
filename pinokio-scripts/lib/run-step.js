@@ -52,6 +52,7 @@ const RUNTIME_ENTRIES = new Set([
   '.pip-cache',
   '.venv-stamp.json',
   '.accelerator-fallback.json',
+  '.amd-card-check-owed',
   '.coqui-extras-check-failed.json',
   '.req-hash',
 ]);

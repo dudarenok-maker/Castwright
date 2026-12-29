@@ -67,6 +67,8 @@ const RUNTIME_ENTRIES = new Set([
   '.pip-cache',
   '.venv-stamp.json',
   '.accelerator-fallback.json',
+  // bootstrap-venv.mjs's record of an AMD card check still to be run.
+  '.amd-card-check-owed',
   COQUI_EXTRAS_MARKER,
   REQ_HASH_FILE,
 ]);

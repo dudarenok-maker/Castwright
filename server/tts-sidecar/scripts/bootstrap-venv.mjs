@@ -295,6 +295,16 @@ const AMD_RUNTIME_KEPT =
   'The new AMD files could not be installed. The voice engine runtime was not changed. ' +
   'Check your internet connection and free disk space, then try again.';
 
+const AMD_RUNTIME_PARTLY_UPDATED =
+  'The voice engine update could not be finished. The new PyTorch for your AMD card is ' +
+  'installed, but the other packages are still the old ones. Check your internet connection ' +
+  'and free disk space, then try again.';
+
+/** A file in the runtime folder that says a card check is owed (#6340): written
+ *  before the AMD torch step, so a run that ends before the check has answered gets
+ *  one next time, although torch no longer changes then. */
+const AMD_CARD_CHECK_OWED = '.amd-card-check-owed';
+
 /** A card test that hangs must end. There is no second try: a stopped test can
  *  leave a Radeon 780M hung on Windows until a reboot. */
 const AMD_CARD_CHECK_TIMEOUT_MS = 300_000;
@@ -302,8 +312,9 @@ const AMD_CARD_CHECK_TIMEOUT_MS = 300_000;
 /** A small calculation on each card (#6340): detection only sees "AMD" in a name,
  *  and the ROCm packages install on any machine. Exit 0: a card calculates (or is
  *  only out of memory), or torch sees no card, so the sidecar uses the CPU anyway.
- *  Exit 3: every card failed. Exit 4: torch does not import. Each error is printed
- *  on one `[amd-card-check]` line, ASCII only, for the server log. */
+ *  Exit 3: every card failed. Exit 4: torch does not import. Each error, and a
+ *  missing card, is printed on one `[amd-card-check]` line, ASCII only, for the
+ *  server log. */
 export const AMD_CARD_CHECK = [
   'import os, sys',
   // As main.py does (#6319): the Docker image has no C compiler.
@@ -317,6 +328,7 @@ export const AMD_CARD_CHECK = [
   '    report(err)',
   '    sys.exit(4)',
   'if not torch.cuda.is_available():',
+  "    print('[amd-card-check] PyTorch sees no AMD card, so the CPU is used', flush=True)",
   '    sys.exit(0)',
   'for card in range(torch.cuda.device_count()):',
   '    try:',
@@ -344,11 +356,11 @@ function amdCardProblem(venvPy, runPython) {
   if (r.stdout) process.stdout.write(harmless(r.stdout));
   if (r.stderr) process.stderr.write(harmless(r.stderr));
   if (r.status === 0) return null;
-  // A status of null: the process was ended, by the time limit or by a crash.
-  if (r.status === 3 || (r.status === null && r.error?.code === 'ETIMEDOUT')) {
-    return 'card-unsupported';
-  }
-  return 'rocm-install-failed';
+  // Only a torch that does not import (4), or a process that never started, says
+  // the files are at fault. Any other end, a crash or the time limit too, is the
+  // card's (a status of null: the process was ended or never started).
+  const notStarted = r.status === null && r.error && r.error.code !== 'ETIMEDOUT';
+  return r.status === 4 || notStarted ? 'rocm-install-failed' : 'card-unsupported';
 }
 
 /** Turn an AMD runtime that cannot be had into a working CPU install. After a
@@ -393,12 +405,30 @@ function deleteFallbackMarker(venvDir) {
   }
 }
 
+/** Best-effort, like the fallback marker. */
+function writeOwedCardCheck(venvDir) {
+  try {
+    writeFileSync(join(venvDir, AMD_CARD_CHECK_OWED), '');
+  } catch {
+    /* best-effort */
+  }
+}
+
+function deleteOwedCardCheck(venvDir) {
+  try {
+    rmSync(join(venvDir, AMD_CARD_CHECK_OWED), { force: true });
+  } catch {
+    /* best-effort */
+  }
+}
+
 /** Record why the AMD card is not used, then install for the CPU. */
 function fallBackFromAmd(runPip, platform, venvDir, reason, options) {
   if (venvDir) writeFallbackMarker(venvDir, 'amd', 'cpu', reason);
   if (!installCpuFallback(runPip, platform, options)) {
     throw new Error('CPU fallback install also failed (check network + the sidecar venv)');
   }
+  if (venvDir) deleteOwedCardCheck(venvDir);
   return 'cpu';
 }
 
@@ -407,12 +437,13 @@ function fallBackFromAmd(runPip, platform, venvDir, reason, options) {
  * The amd path (ROCm torch → amd overlay → ORT swap) is BEST-EFFORT: if AMD's
  * files do not fit in the runtime folder, or any amd step fails (the torch step
  * after three tries), or torch cannot calculate on the card (see AMD_CARD_CHECK,
- * run only when the torch step changed torch or there was none), it FALLS BACK
- * to a CPU
- * install — the app still works (degraded to CPU, surfaced via the fallback marker
- * + an honest 'cpu' stamp) instead of bricking a fresh AMD install. With
- * `keepRuntimeOnFailure` (an update of a working amd runtime) a failed step that
- * left torch as it was throws instead, and nothing else changes. nvidia/cpu/
+ * run when the torch step changed torch, there was none, or a check is still owed
+ * from an earlier run), it FALLS BACK to a CPU install — the app still works
+ * (degraded to CPU, surfaced via the fallback marker + an honest 'cpu' stamp)
+ * instead of bricking a fresh AMD install. With `keepRuntimeOnFailure` (an update
+ * of a working amd runtime) with a torch installed, two failures throw instead and
+ * nothing else changes: a torch step that left torch as it was, and any step after
+ * a torch step that succeeded and a card check that did not reject the card. nvidia/cpu/
  * apple install their overlay directly (a failure there is fatal → throws). A
  * failed nvidia ORT swap leaves Kokoro on the CPU and is fatal only when no ONNX
  * Runtime loads (#6170). The torch/ort steps use the same pure planners as the
@@ -474,6 +505,10 @@ export function installForProfile(
     }
     const torch = planTorchPreinstall('amd', platform, { venvDir, longPathProbe });
     const torchBefore = installedTorch(venvDir);
+    // Where there is no torch step, there is no check to owe.
+    const owedDir = torch.action === 'skip' ? null : venvDir;
+    const owedBefore = !!owedDir && existsSync(join(owedDir, AMD_CARD_CHECK_OWED));
+    if (owedDir && !owedBefore) writeOwedCardCheck(owedDir);
     let ok = true;
     if (torch.action === 'install') {
       log('pre-installing ROCm torch and torchaudio for the amd profile');
@@ -486,9 +521,11 @@ export function installForProfile(
         ok = installAmdTorch(attemptPip, venvDir, [...args.slice(1), '--timeout', '120'], wait);
       }
     }
-    // Only a torch this step brought is tested; where there is no step, none is.
+    const torchOk = ok;
+    // Only a torch this step brought is tested, or one whose check is still owed;
+    // where there is no step, none is.
     const torchChanged = !torchBefore || installedTorch(venvDir) !== torchBefore;
-    if (ok && torch.action !== 'skip' && torchChanged) {
+    if (ok && torch.action !== 'skip' && (torchChanged || owedBefore)) {
       const reason = amdCardProblem(venvPy, runPython);
       if (reason) {
         log(
@@ -498,6 +535,10 @@ export function installForProfile(
         );
         return fallBackFromAmd(runPip, platform, venvDir, reason);
       }
+      if (owedDir) deleteOwedCardCheck(owedDir);
+    } else if (owedDir && !owedBefore && !torchChanged) {
+      // Nothing was owed before, and there is no new torch to test.
+      deleteOwedCardCheck(owedDir);
     }
     if (ok) {
       log('installing requirements (amd-rocm overlay; this can take several minutes)');
@@ -518,10 +559,16 @@ export function installForProfile(
       if (venvDir) deleteFallbackMarker(venvDir);
       return 'amd';
     }
-    // With the old torch still there the runtime works as before. A changed torch
-    // cannot be put back, so only then is the CPU the way out.
-    if (keepRuntimeOnFailure && installedTorch(venvDir) === torchBefore) {
-      throw new Error(AMD_RUNTIME_KEPT);
+    // A working runtime is not removed: the CPU fallback uninstalls before it
+    // downloads, and could leave nothing. With the old torch still there it works
+    // as before. A new torch that passed the check stays, and the stale stamp
+    // makes the next update finish the job. Only a torch step that failed and
+    // still changed torch leaves the CPU as the way out.
+    if (keepRuntimeOnFailure && torchBefore) {
+      const unchanged = installedTorch(venvDir) === torchBefore;
+      if (torchOk || unchanged) {
+        throw new Error(unchanged ? AMD_RUNTIME_KEPT : AMD_RUNTIME_PARTLY_UPDATED);
+      }
     }
     // ROCm install failed → degrade to a working CPU install (Auto + CPU fallback).
     log('AMD ROCm install FAILED — falling back to a CPU install so the app still works.');
