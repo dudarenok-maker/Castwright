@@ -357,7 +357,7 @@ the table's risk column shows each correctly.
 | Coqui (XTTS) idle TTL (s) | Idle secs before a VRAM-starved op may reclaim resident XTTS (~3GB); no watchdog | 30 | integer, min 0 | restart · sidecar | high |
 | Disable torch MKLDNN | Curb variable-shape CPU host-RAM leak; no-op on CUDA | `false` | boolean | restart · sidecar | high |
 | Soft recycle threshold (MB committed RAM) | Clean recycle trigger (between batches or chapters); 0 disables | 0 | integer, min 0 | restart · sidecar | high |
-| Hard restart threshold (MB committed RAM) | Sidecar self-exits at this RAM; 0 = auto (70% of total, at least 24 GB), -1 = off ([how to change it](#changing-the-voice-engines-ram-limit)) | 0 | integer, min -1 | restart · sidecar | high |
+| Hard restart threshold (MB committed RAM) | Sidecar self-exits at this RAM; 0 = auto (70% of total, at least 32 GB), -1 = off ([how to change it](#changing-the-voice-engines-ram-limit)) | 0 | integer, min -1 | restart · sidecar | high |
 | Soft VRAM recycle threshold (MB reserved) | Recycle trigger; 0 = auto (90% of device VRAM), -1 = off | 0 | integer, min -1 | restart · sidecar | high |
 | Hard VRAM restart threshold (MB reserved) | Self-exits to reset CUDA context; 0 = auto (98% of VRAM), -1 = off (the per-card check stays on) | 0 | integer, min -1 | restart · sidecar | high |
 | Per-card VRAM free floor (MB) | Absolute free-VRAM floor before recycle | 1024 | integer, min 0 | restart · sidecar | **medium** |
@@ -419,8 +419,8 @@ won't place on a card it should fit, or the eGPU drops off the bus.
 ### Changing the voice engine's RAM limit
 
 The voice engine restarts itself when its memory use (committed RAM) reaches
-this limit. Automatic is 70% of your computer's RAM, and at least 24 GB. On a
-computer with 24 GB of RAM or less, that is not below the RAM it has: to restart
+this limit. Automatic is 70% of your computer's RAM, and at least 32 GB. On a
+computer with 32 GB of RAM or less, that is not below the RAM it has: to restart
 earlier, set a lower value. To go higher, or to remove the limit:
 
 1. Open **Admin**, then **Advanced configuration**, and open the group **GPU

@@ -593,7 +593,7 @@ $resp.Headers['X-Sample-Rate']
   regardless.
 - `SIDECAR_RESTART_MB`, `SIDECAR_VRAM_RECYCLE_SOFT_MB`, `SIDECAR_VRAM_RESTART_MB`
   — the memory guards (committed RAM; reserved VRAM soft and hard). Unset or `0` =
-  automatic (70% of total RAM, at least 24 GB; 90% and 98% of the card), `-1` = off, any other
+  automatic (70% of total RAM, at least 32 GB; 90% and 98% of the card), `-1` = off, any other
   value = MB. The per-card VRAM check (98% of each card) does not read these.
 - `SIDECAR_RECYCLE_SOFT_MB` (default `0`/off) — **side-11 item 2: soft recycle
   between batches or chapters.** Once committed-private crosses this threshold the

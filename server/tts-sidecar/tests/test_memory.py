@@ -296,7 +296,7 @@ def test_process_commit_mb_none_without_psutil(monkeypatch):
 
 def test_mem_restart_threshold_parsing(monkeypatch):
     """Explicit override honoured; -1 disables; garbage falls through to the
-    RAM-based default; unset → 70% of total physical RAM, at least 24000 MB."""
+    RAM-based default; unset → 70% of total physical RAM, at least 32000 MB."""
     import psutil
 
     monkeypatch.setenv("SIDECAR_RESTART_MB", "30000")
@@ -309,7 +309,7 @@ def test_mem_restart_threshold_parsing(monkeypatch):
     assert main._mem_restart_threshold_mb() > 0  # falls through to RAM default
 
     monkeypatch.delenv("SIDECAR_RESTART_MB", raising=False)
-    expected = max(0.70 * psutil.virtual_memory().total / 1_000_000.0, 24000.0)
+    expected = max(0.70 * psutil.virtual_memory().total / 1_000_000.0, 32000.0)
     assert abs(main._mem_restart_threshold_mb() - expected) < 1.0
 
 
@@ -1248,7 +1248,7 @@ def test_health_reports_vram_fields(monkeypatch):
     assert body["vram_total_mb"] == 8188.0
 
 
-# --- #6775: the automatic RAM limit is never below 24 GB ---
+# --- #6775: the automatic RAM limit is never below 32 GB ---
 
 
 def _fake_ram(monkeypatch, total_bytes):
@@ -1256,7 +1256,7 @@ def _fake_ram(monkeypatch, total_bytes):
 
 
 @pytest.mark.parametrize(
-    "total_bytes,expected", [(16e9, 24000.0), (32e9, 24000.0), (64e9, 44800.0)]
+    "total_bytes,expected", [(16e9, 32000.0), (32e9, 32000.0), (64e9, 44800.0)]
 )
 @pytest.mark.parametrize("value", [None, "0"])
 def test_automatic_ram_limit_has_a_floor(monkeypatch, total_bytes, expected, value):
@@ -1275,12 +1275,20 @@ def test_the_floor_does_not_apply_to_an_explicit_ram_limit(monkeypatch, value, e
     assert main._mem_restart_threshold_mb() == expected
 
 
-def test_a_normal_render_on_a_16_gb_pc_is_not_restarted_in_its_first_minutes(monkeypatch):
-    """Committed MB from docs/testing/onbox-batch-3-results/A8/sidecar-excerpt.txt, one a
-    minute from start-up to 12 minutes after the model loaded. 70% of 16 GB is 11200 MB,
-    which the fourth sample is over. The same run later reaches 24491 MB."""
-    samples = [2940, 3090, 7062, 15853, 19776, 20508, 20815, 21302, 21588, 22123,
-               22145, 22270, 22427, 23473, 23850]
+# Committed MB, one reading a minute, from two recorded renders on a 64 GB PC.
+# docs/testing/onbox-batch-3-results/A8/sidecar-excerpt.txt (0.6B model)
+_A8_RENDER = [2940, 3090, 7062, 15853, 19776, 20508, 20815, 21302, 21588, 22123, 22145,
+              22270, 22427, 23473, 23850, 24491, 24224, 24609, 24269, 23757, 23700,
+              23472, 23443]
+# docs/testing/onbox-2026-12-11/M4A-rerun-logs/sidecar-tts.err.log (1.7B model);
+# 31711 is the peak that log reports between two readings.
+_RENDER_1_7B = [12129, 17002, 23809, 24318, 23623, 23947, 25697, 25817, 26851, 26343,
+                26426, 27123, 26614, 26268, 31711, 29944, 29889, 29885, 29881, 29988,
+                29958, 29926, 29916, 29941, 29968, 30040, 30064, 30111, 30111, 30060]
+
+
+@pytest.mark.parametrize("samples", [_A8_RENDER, _RENDER_1_7B], ids=["a8", "1.7b"])
+def test_a_recorded_render_on_a_16_gb_pc_is_not_restarted(monkeypatch, samples):
     _fake_ram(monkeypatch, 16e9)
     for var in _GUARDS:
         monkeypatch.delenv(var, raising=False)
@@ -1298,7 +1306,7 @@ def test_a_normal_render_on_a_16_gb_pc_is_not_restarted_in_its_first_minutes(mon
     assert scheduled == []
 
 
-@pytest.mark.parametrize("commit,reserved,label", [(30000.0, 100.0, "host RAM"), (100.0, 7900.0, "reserved VRAM")])
+@pytest.mark.parametrize("commit,reserved,label", [(40000.0, 100.0, "host RAM"), (100.0, 7900.0, "reserved VRAM")])
 def test_the_watchdog_records_which_limit_it_hit(monkeypatch, commit, reserved, label):
     """The server reads this reason from the restart breadcrumb to name the RAM limit."""
     _fake_ram(monkeypatch, 16e9)

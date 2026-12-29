@@ -12576,16 +12576,17 @@ def _check_per_card_ceilings(ledger: "DeviceLedger", torch_module: Any = None) -
     return None
 
 
-# #6775 (owner, 2026-12-29): the automatic RAM limit is never below this. A normal
-# Qwen render commits about 20 GB within minutes
-# (docs/testing/onbox-batch-3-results/A8/sidecar-excerpt.txt); 70% of 16 GB is about 12 GB.
-_MEM_RESTART_AUTO_FLOOR_MB = 24000.0
+# #6775 (owner, 2026-12-29): the automatic RAM limit is never below this. With the
+# Qwen 1.7B model a render passes 24 GB about 3 minutes after the load and levels off
+# at about 30 GB (docs/testing/onbox-2026-12-11/M4A-rerun-logs/sidecar-tts.err.log);
+# 70% of 16 GB is about 12 GB.
+_MEM_RESTART_AUTO_FLOOR_MB = 32000.0
 
 
 def _mem_restart_threshold_mb() -> float:
     """Committed-private (MB) at which the sidecar self-exits for the supervisor
     to respawn it (process recycling). Default = 70% of total physical RAM, at
-    least 24 GB, so it scales with the box (~45 GB on 64 GB) — below the ~85% commit cliff that
+    least 32 GB, so it scales with the box (~45 GB on 64 GB) — below the ~85% commit cliff that
     crashed the run on 2026-05-30 (private ~54 GB), with margin for the watchdog's
     60 s sampling. Override SIDECAR_RESTART_MB (absolute MB; 0 = auto, -1 = off).
     Returns 0 (disabled) when psutil can't read total RAM and no override is
