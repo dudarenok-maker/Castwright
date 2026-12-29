@@ -114,6 +114,40 @@ function buildFileposLabelMap(
   return map;
 }
 
+/* Shapes of legacy MOBI TOC label that are not chapter titles (#6733). */
+const TOC_LABEL_MAX_CODE_POINTS = 100;
+const CONTENTS_LABEL_RE = /^(?:contents|table of contents|содержание|оглавление)[:.]?$/iu;
+const URL_PREFIX_RE = /^(?:https?:\/\/|www\.)/i;
+const BARE_DOMAIN_RE = /^[^\s.]+(?:\.[^\s.]+)+\.\p{L}{2,}\/?$/u;
+const FOOTNOTE_MARK_RE = /^\[[1-9]\d{0,3}\]$/;
+const DIALOGUE_LINE_RE = /^[-–—]\s/;
+const BARE_GENERIC_WORD_RE = /^(?:chapter|глава)$/iu;
+
+/** Whether a legacy MOBI TOC label looks like a chapter title (#6733). The
+    trimmed label is rejected when it is:
+    - empty;
+    - too long: over 100 code points;
+    - a contents label (Contents, Table of Contents, Содержание, Оглавление),
+      with or without a trailing `:` or `.`;
+    - a URL: an http(s):// or www. prefix, or a bare domain of three or more
+      dot-separated parts ending in letters;
+    - a footnote mark, `[1]` to `[9999]` (a bare number stays a title);
+    - a line of dialogue: a leading dash followed by whitespace;
+    - a bare generic word: `chapter` or `глава` with no number. */
+export function isTitleLikeTocLabel(label: string): boolean {
+  const text = label.trim();
+  if (!text) return false;
+  if ([...text].length > TOC_LABEL_MAX_CODE_POINTS) return false;
+  return ![
+    CONTENTS_LABEL_RE,
+    URL_PREFIX_RE,
+    BARE_DOMAIN_RE,
+    FOOTNOTE_MARK_RE,
+    DIALOGUE_LINE_RE,
+    BARE_GENERIC_WORD_RE,
+  ].some((re) => re.test(text));
+}
+
 /** Resolve a MOBI chapter title from its TOC label and the body's first
     heading (rules mirror the EPUB parser's mergeChapterTitle). `synthesized`
     is true only for the made-up "Chapter N" fallback. */
