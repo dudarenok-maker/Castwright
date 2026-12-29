@@ -153,6 +153,9 @@ describe('splitUnitSentences on Spanish and French titles (#6180)', () => {
     ['es', 'Se lo dije a Vds. ayer mismo.'],
     ['fr', 'MM. Durand et Petit entrèrent chez Mme. Roux.'],
     ['fr', 'La maison Roux et Cie. ferma ses portes.'],
+    ['es', 'Aquel día Mr. Brown, Mrs. Brown y Ms. Gray llegaron tarde.'],
+    ['es', 'Lo firmó el Exmo. Vidal ante la Exma. Diputación.'],
+    ['fr', 'Alors Mr. Brown, Mrs. Brown et Ms. Gray arrivèrent.'],
   ])('keeps a %s title with what follows: %s', (lang, line) => {
     expect(pieces(line, lang)).toEqual([line]);
   });
@@ -162,6 +165,16 @@ describe('splitUnitSentences on Spanish and French titles (#6180)', () => {
     ['fr', 'Il signa pour Roux et Cie. Puis il partit.', ['Il signa pour Roux et Cie.', 'Puis il partit.']],
     ['fr', 'Il aime l’art. Elle aussi.', ['Il aime l’art.', 'Elle aussi.']],
   ])('still ends a %s sentence: %s', (lang, line, parts) => {
+    expect(pieces(line, lang)).toEqual(parts);
+  });
+
+  it.each([
+    ['es', '—Buenos días, Dr. —Pase usted.', ['—Buenos días, Dr.', '—Pase usted.']],
+    ['es', '--Sí, Sr. -Pase usted.', ['--Sí, Sr.', '-Pase usted.']],
+    ['es', '—Sí, Sr. ―Pase.', ['—Sí, Sr.', '―Pase.']],
+    ['fr', '— Oui, Dr. — Entrez.', ['— Oui, Dr.', '— Entrez.']],
+    ['fr', '– Oui, Dr. – Entrez.', ['– Oui, Dr.', '– Entrez.']],
+  ])('does not join a %s title to a dash: %s', (lang, line, parts) => {
     expect(pieces(line, lang)).toEqual(parts);
   });
 
@@ -1830,6 +1843,10 @@ describe('rehydrateUnitsStage2 opening marks of other languages (#6180)', () => 
     ['Er rief »Komm zu mir', 'Komm', ['Er rief', '»Komm zu mir']],
     ['Er rief „Komm zu mir', 'Komm', ['Er rief', '„Komm zu mir']],
     ['Er rief ‚Komm zu mir', 'Komm', ['Er rief', '‚Komm zu mir']],
+    ['»Geh«, sagte er, »komm mit', 'komm mit', ['»Geh«, sagte er,', '»komm mit']],
+    ['»Aber ich –«, sagte er, »komm mit', 'komm mit', ['»Aber ich –«, sagte er,', '»komm mit']],
+    ['»Er rief ›Komm zu mir‹ und lief«', 'Komm', ['»Er rief', '›Komm zu mir‹ und lief«']],
+    ['Il dit ‹ Venez avec moi', 'Venez', ['Il dit', '‹ Venez avec moi']],
   ])('moves the opening mark with the second part: %s', (line, start, parts) => {
     expect(split(line, start)).toEqual(parts);
   });
@@ -1837,6 +1854,9 @@ describe('rehydrateUnitsStage2 opening marks of other languages (#6180)', () => 
   it.each([
     ['Er rief: »Geh«sagte er', 'sagte', ['Er rief: »Geh«', 'sagte er']],
     ['Il cria « Va »puis sortit', 'puis', ['Il cria « Va »', 'puis sortit']],
+    ['»Geh« sagte er', 'sagte', ['»Geh«', 'sagte er']],
+    ['»Aber ich –« sagte er leise', 'sagte er', ['»Aber ich –«', 'sagte er leise']],
+    ['›Aber ich –‹ sagte er leise', 'sagte er', ['›Aber ich –‹', 'sagte er leise']],
   ])('keeps a closing guillemet with the first part: %s', (line, start, parts) => {
     expect(split(line, start)).toEqual(parts);
   });

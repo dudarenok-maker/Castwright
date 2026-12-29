@@ -25,8 +25,8 @@ import { cutTags, cutTagsWithMap, WORD_TOKEN_RE } from './stage2-compact.js';
 /** Languages the units shape is switched on for, per analyzer engine, set from
     the #6180 test (2026-12-29). `gemini`: ja and zh stay on full text (ja:
     no time saved, too many replies were rejected and redone; zh: lost
-    more text, and scored -5.19). `openai` (any OpenAI-compatible endpoint) is not measured: it keeps
-    `en` by the owner's decision. */
+    more text, and scored -5.19). `openai` (any OpenAI-compatible endpoint) is
+    not measured: it keeps `en` by the owner's decision. */
 export const UNIT_LANGUAGES: Record<AnalysisEngine, readonly string[]> = {
   local: ['en', 'de', 'es', 'fr', 'ja', 'zh'],
   gemini: ['en', 'de', 'es', 'fr'],
@@ -39,8 +39,8 @@ const LAST_WORD_RE = /(?<![\p{L}\p{M}\p{N}])([\p{L}\p{M}]+)\.$/u;
 
 /* es/fr titles for this splitter alone: name matching reads a table's `abbreviations`. */
 const SPLITTER_ABBREVIATIONS: Record<string, string> = {
-  es: 'Sr Sra Srta Sres Sras Srtas Dr Dra Dª Dña Da Sto Sta Excmo Excma Ilmo Ilma Gral Cap cap Prof Lic Mons Fr pág págs pp núm núms',
-  fr: 'MM Mme Mmes Mlle Mlles Dr Pr Me Mgr St Ste chap p cf',
+  es: 'Sr Sra Srta Sres Sras Srtas Dr Dra Dª Dña Da Sto Sta Excmo Excma Ilmo Ilma Gral Cap cap Prof Lic Mons Fr pág págs pp núm núms Mr Mrs Ms Exmo Exma',
+  fr: 'MM Mme Mmes Mlle Mlles Dr Pr Me Mgr St Ste chap p cf Mr Mrs Ms',
 };
 /* These often end a sentence too, so they join only a lowercase continuation. */
 const BEFORE_LOWERCASE: Record<string, string> = { es: 'Ud Uds Vd Vds Vm', fr: 'Cie' };
@@ -70,6 +70,7 @@ export function splitUnitSentences(
     ...listed(SPLITTER_ABBREVIATIONS, conventions?.language),
   ]);
   const beforeLowercase = new Set(listed(BEFORE_LOWERCASE, conventions?.language));
+  const dashOpensSpeech = listed(SPLITTER_ABBREVIATIONS, conventions?.language).length > 0;
   const ranges: Array<{ start: number; end: number }> = [];
   const push = (from: number, to: number): void => {
     const piece = text.slice(from, to);
@@ -90,8 +91,9 @@ export function splitUnitSentences(
     const before = text.slice(from, match.index);
     if (INITIAL_RE.test(before)) continue;
     const word = LAST_WORD_RE.exec(before)?.[1];
-    if (word && abbreviations.has(word)) continue;
     const next = text.slice(match.index + match[0].length);
+    /* es/fr: a dash there is the next speaker's line, so a title does not join it. */
+    if (word && abbreviations.has(word) && !(dashOpensSpeech && /^[-–—―]/.test(next))) continue;
     if (word && beforeLowercase.has(word) && /^\p{Ll}/u.test(next)) continue;
     push(from, match.index);
     from = match.index + match[0].length;
@@ -555,19 +557,25 @@ export type UnitsRehydrateResult =
 const DEFAULT_CONFIDENCE = 0.9;
 const TRAILING_TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*$`, 'i');
 
+/* Each guillemet and the one that can open the quotation it closes. */
+const GUILLEMET_PAIRS: Record<string, string> = { '«': '»', '»': '«', '‹': '›', '›': '‹' };
+
 /** Whether the character at `at` opens what follows it. A straight quote, a
     guillemet (French and German point it opposite ways) or a dash does so only when it does not hang off the text before it: `"Go,"then`
     keeps its closing quote. */
 function opensText(body: string, at: number): boolean {
   /* German closes with `“`: while a `„` waits for it, it opens nothing. */
   if (body[at] === '“' && body.lastIndexOf('„', at) > body.lastIndexOf('“', at - 1)) return false;
-  /* French closes with `»`: while a `«` that opened waits for it, it opens nothing. */
-  if (body[at] === '»') {
-    const open = body.lastIndexOf('«', at);
-    if (open > body.lastIndexOf('»', at - 1) && opensText(body, open)) return false;
+  /* French closes with `»` and German with `«`: while the other one, having opened,
+     waits for it, it opens nothing. Looks no further back than its own line. */
+  const pair = GUILLEMET_PAIRS[body[at]];
+  if (pair) {
+    const open = body.lastIndexOf(pair, at);
+    const waits = open > body.lastIndexOf(body[at], at - 1) && open > body.lastIndexOf('\n', at);
+    if (waits && opensText(body, open)) return false;
   }
   if ('“‘([{「『（《【〈〔¿¡„‚'.includes(body[at])) return true;
-  if (!`"'-–—«»`.includes(body[at])) return false;
+  if (!pair && !`"'-–—`.includes(body[at])) return false;
   return at === 0 || /\s/u.test(body[at - 1]) || opensText(body, at - 1);
 }
 
@@ -577,8 +585,8 @@ function splitCut(body: string, wordAt: number, floor: number): number {
   let at = wordAt;
   for (;;) {
     const tag = TRAILING_TAG_RE.exec(body.slice(floor, at));
-    /* French sets a space inside `« `. */
-    const spaced = /«\s+$/u.exec(body.slice(floor, at));
+    /* French sets a space inside `« ` and `‹ `. */
+    const spaced = /[«‹]\s+$/u.exec(body.slice(floor, at));
     if (tag) at = floor + tag.index;
     else if (spaced && opensText(body, floor + spaced.index)) at = floor + spaced.index;
     else if (at > floor && opensText(body, at - 1)) at -= 1;
