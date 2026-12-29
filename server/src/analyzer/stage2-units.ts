@@ -37,6 +37,16 @@ export const UNIT_LANGUAGES: Record<AnalysisEngine, readonly string[]> = {
 const INITIAL_RE = /(?<![\p{L}\p{M}\p{N}])\p{Lu}\.$/u;
 const LAST_WORD_RE = /(?<![\p{L}\p{M}\p{N}])([\p{L}\p{M}]+)\.$/u;
 
+/* es/fr titles for this splitter alone: name matching reads a table's `abbreviations`. */
+const SPLITTER_ABBREVIATIONS: Record<string, string> = {
+  es: 'Sr Sra Srta Sres Sras Srtas Dr Dra Dª Dña Da Sto Sta Excmo Excma Ilmo Ilma Gral Cap cap Prof Lic Mons Fr pág págs pp núm núms',
+  fr: 'MM Mme Mmes Mlle Mlles Dr Pr Me Mgr St Ste chap p cf',
+};
+/* These often end a sentence too, so they join only a lowercase continuation. */
+const BEFORE_LOWERCASE: Record<string, string> = { es: 'Ud Uds Vd Vds Vm', fr: 'Cie' };
+const listed = (lists: Record<string, string>, language = ''): string[] =>
+  lists[language]?.split(' ') ?? [];
+
 /* The zh/ja boundary: full-width sentence-ending marks, plus any closing quotes
    and brackets after them; no space follows. A straight `"` closes only when an
    odd number of them precede it, else it opens the next sentence. */
@@ -55,7 +65,11 @@ export function splitUnitSentences(
   lang: string,
 ): Array<{ start: number; end: number }> {
   const conventions = conventionsFor(lang);
-  const abbreviations = new Set(conventions?.abbreviations);
+  const abbreviations = new Set([
+    ...(conventions?.abbreviations ?? []),
+    ...listed(SPLITTER_ABBREVIATIONS, conventions?.language),
+  ]);
+  const beforeLowercase = new Set(listed(BEFORE_LOWERCASE, conventions?.language));
   const ranges: Array<{ start: number; end: number }> = [];
   const push = (from: number, to: number): void => {
     const piece = text.slice(from, to);
@@ -77,6 +91,8 @@ export function splitUnitSentences(
     if (INITIAL_RE.test(before)) continue;
     const word = LAST_WORD_RE.exec(before)?.[1];
     if (word && abbreviations.has(word)) continue;
+    const next = text.slice(match.index + match[0].length);
+    if (word && beforeLowercase.has(word) && /^\p{Ll}/u.test(next)) continue;
     push(from, match.index);
     from = match.index + match[0].length;
   }
@@ -165,9 +181,12 @@ function paragraphUnits(body: string, paragraph: ParagraphEvidence, lang: string
   };
   for (let at = paragraph.start; at < paragraph.end; at++) {
     if (!isGlyph(at)) continue;
+    const after = speech.find((s) => s.start === at + 1);
+    /* zh/ja set no space, so an inner `「` touches both sides: it opens the right one. */
     const touched =
+      (isUnspaced(lang) && opensText(body, at) ? after : undefined) ??
       speech.find((s) => s.end === at) ??
-      speech.find((s) => s.start === at + 1) ??
+      after ??
       speech.filter((s) => s.end <= at && bridges(s.end, at)).at(-1) ??
       speech.find((s) => s.start > at && bridges(at + 1, s.start));
     const unit = touched && (touched.end <= at ? touched.last : touched.first);
@@ -536,14 +555,19 @@ export type UnitsRehydrateResult =
 const DEFAULT_CONFIDENCE = 0.9;
 const TRAILING_TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*$`, 'i');
 
-/** Whether the character at `at` opens what follows it. A straight quote or a
-    dash does so only when it does not hang off the text before it: `"Go,"then`
+/** Whether the character at `at` opens what follows it. A straight quote, a
+    guillemet (French and German point it opposite ways) or a dash does so only when it does not hang off the text before it: `"Go,"then`
     keeps its closing quote. */
 function opensText(body: string, at: number): boolean {
   /* German closes with `“`: while a `„` waits for it, it opens nothing. */
   if (body[at] === '“' && body.lastIndexOf('„', at) > body.lastIndexOf('“', at - 1)) return false;
-  if ('“‘([{「『（《【〈〔'.includes(body[at])) return true;
-  if (!`"'-–—`.includes(body[at])) return false;
+  /* French closes with `»`: while a `«` that opened waits for it, it opens nothing. */
+  if (body[at] === '»') {
+    const open = body.lastIndexOf('«', at);
+    if (open > body.lastIndexOf('»', at - 1) && opensText(body, open)) return false;
+  }
+  if ('“‘([{「『（《【〈〔¿¡„‚'.includes(body[at])) return true;
+  if (!`"'-–—«»`.includes(body[at])) return false;
   return at === 0 || /\s/u.test(body[at - 1]) || opensText(body, at - 1);
 }
 
@@ -553,7 +577,10 @@ function splitCut(body: string, wordAt: number, floor: number): number {
   let at = wordAt;
   for (;;) {
     const tag = TRAILING_TAG_RE.exec(body.slice(floor, at));
+    /* French sets a space inside `« `. */
+    const spaced = /«\s+$/u.exec(body.slice(floor, at));
     if (tag) at = floor + tag.index;
+    else if (spaced && opensText(body, floor + spaced.index)) at = floor + spaced.index;
     else if (at > floor && opensText(body, at - 1)) at -= 1;
     else return at;
   }

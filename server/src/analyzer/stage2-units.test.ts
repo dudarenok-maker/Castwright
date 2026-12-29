@@ -146,6 +146,31 @@ describe('splitUnitSentences', () => {
   });
 });
 
+describe('splitUnitSentences on Spanish and French titles (#6180)', () => {
+  it.each([
+    ['es', 'El Dr. Ruiz abrió la puerta.'],
+    ['es', '¿Cómo está la Sra. Pérez con el Excmo. Sr. Vidal?'],
+    ['es', 'Se lo dije a Vds. ayer mismo.'],
+    ['fr', 'MM. Durand et Petit entrèrent chez Mme. Roux.'],
+    ['fr', 'La maison Roux et Cie. ferma ses portes.'],
+  ])('keeps a %s title with what follows: %s', (lang, line) => {
+    expect(pieces(line, lang)).toEqual([line]);
+  });
+
+  it.each([
+    ['es', 'Gracias a Vds. Ahora me marcho.', ['Gracias a Vds.', 'Ahora me marcho.']],
+    ['fr', 'Il signa pour Roux et Cie. Puis il partit.', ['Il signa pour Roux et Cie.', 'Puis il partit.']],
+    ['fr', 'Il aime l’art. Elle aussi.', ['Il aime l’art.', 'Elle aussi.']],
+  ])('still ends a %s sentence: %s', (lang, line, parts) => {
+    expect(pieces(line, lang)).toEqual(parts);
+  });
+
+  it('leaves the tables name matching reads without a list', () => {
+    expect(conventionsFor('es')?.abbreviations).toBeUndefined();
+    expect(conventionsFor('fr')?.abbreviations).toBeUndefined();
+  });
+});
+
 describe('UNIT_LANGUAGES', () => {
   it('holds the languages the #6180 test switched on, per engine', () => {
     expect(UNIT_LANGUAGES).toEqual({
@@ -1780,6 +1805,52 @@ describe('renderUnitLines', () => {
     expect(renderUnitLines(body, units)).toBe(
       '1: “Leave it,”\n2: said Wren.\n\n3: The kettle had already boiled [emphatic] twice.',
     );
+  });
+});
+
+describe('rehydrateUnitsStage2 opening marks of other languages (#6180)', () => {
+  const split = (line: string, start: string) => {
+    const { body, units } = lineUnits([line]);
+    const w = normaliseEcho(line)!;
+    const result = rehydrateUnitsStage2(
+      body,
+      1,
+      units,
+      { u: [[1, w, 'narrator', { split: { start, who: 'narrator' } }]] },
+      [],
+    );
+    return result.ok ? result.sentences.map((s) => s.text) : result.reason;
+  };
+
+  it.each([
+    ['Ana dudó, y Luis: ¿vienes o no?', 'vienes', ['Ana dudó, y Luis:', '¿vienes o no?']],
+    ['Ana dudó, y Luis: ¡ven ya!', 'ven', ['Ana dudó, y Luis:', '¡ven ya!']],
+    ['Paul dit «Venez avec moi', 'Venez', ['Paul dit', '«Venez avec moi']],
+    ['Paul dit « Venez avec moi', 'Venez', ['Paul dit', '« Venez avec moi']],
+    ['Er rief »Komm zu mir', 'Komm', ['Er rief', '»Komm zu mir']],
+    ['Er rief „Komm zu mir', 'Komm', ['Er rief', '„Komm zu mir']],
+    ['Er rief ‚Komm zu mir', 'Komm', ['Er rief', '‚Komm zu mir']],
+  ])('moves the opening mark with the second part: %s', (line, start, parts) => {
+    expect(split(line, start)).toEqual(parts);
+  });
+
+  it.each([
+    ['Er rief: »Geh«sagte er', 'sagte', ['Er rief: »Geh«', 'sagte er']],
+    ['Il cria « Va »puis sortit', 'puis', ['Il cria « Va »', 'puis sortit']],
+  ])('keeps a closing guillemet with the first part: %s', (line, start, parts) => {
+    expect(split(line, start)).toEqual(parts);
+  });
+});
+
+describe('buildStage2Units, a quote opening inside a quotation (#6180)', () => {
+  it.each([
+    ['zh', '「他说：「快走！」我就走了。」'],
+    ['ja', '「彼は言った：「早く行け！」私は去った。」'],
+  ])('gives the inner opening mark to the %s sentence it opens', (lang, line) => {
+    const units = texts(line, lang);
+    expect(units.filter((u) => u.endsWith('「'))).toEqual([]);
+    expect(units.some((u) => u.startsWith('「') && u !== units[0])).toBe(true);
+    expect(units.join('')).toBe(line);
   });
 });
 
