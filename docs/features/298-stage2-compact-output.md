@@ -28,7 +28,7 @@ What is known at this point:
 
 - The previous shape, without the unit number, failed its first on-box run.
 - The numbered shape had then only been measured by an offline replay harness on the local model, and never sent to Gemini.
-- B112 (local) and E125 (Gemini) are still owed. B112 now checks a live default instead of gating a flip; since 2026-12-25 E125 does not (see the next section).
+- Rows B112 (local) and E125 (Gemini) were still owed then; both were discharged 2026-12-29 and removed from the register (run sheet, section 7). B112 checked a live default instead of gating a flip; since 2026-12-25 E125 did not (see the next section).
 
 ## Decision 2026-12-25: Gemini keeps full text
 
@@ -499,7 +499,7 @@ The limit, the two-consecutive-neighbours rule and EV-RUN are unchanged. `length
 3. **Local `shadow` sample** to 100 calls and 200,000 characters, about 10 hours. It is not stopped early on rejects, because it is the only source for bars 2, 3 and 5. It stops early only when bar 3 or bar 5 has failed.
 4. Endpoint and `compact` legs. The three gate legs passed on 2026-12-23/24 and are rerun only if the gate code changes.
 5. **Read the speech units that differ** between units and fullA after the run: up to 50, picked by script, with the two answers shown in random order. This is the only check of which format is right. It does not decide the row; the result goes to the owner.
-6. Gemini (E125) only after every local bar holds. Since 2026-12-25 the app does not use the shape on Gemini, so E125 is settled by the #6180 test, which forces it. Numbering does not explain its bar 2 miss (1.7 and 4.4 points over the control), so it may well fail again.
+6. Gemini (row E125, discharged 2026-12-29 by owner decision, removed from the register) only after every local bar holds. Since 2026-12-25 the app does not use the shape on Gemini, so E125 is settled by the #6180 test, which forces it. Numbering does not explain its bar 2 miss (1.7 and 4.4 points over the control), so it may well fail again.
 7. Superseded on 2026-12-24: the default is `compact` already (see "Decision 2026-12-24: on by default"), and since 2026-12-25 it has no effect on Gemini.
 
 ## History
@@ -1238,7 +1238,7 @@ One task, one commit: the schema, the prompt and the rebuild are only correct to
 
 *Benefit (technical):* the next on-box run starts from what was measured, and nobody re-runs the old shape.
 
-- **Files:** `docs/testing/2366-stage2-units-onbox-acceptance.md` (the 2026-12-23/24 results, then the re-measurement steps above, the new reject reasons and bar 5); `docs/testing/onbox-acceptance-register.md` and its live view (rows B112 and E125 stay owed, their text updated); `docs/superpowers/specs/2026-12-11-stage2-numbered-units-design.md` (a note at the top that the shape changed, pointing here); `docs/release-notes-next.md`, `RELEASE_NOTES.md`; `docs/features/INDEX.md`.
+- **Files:** `docs/testing/2366-stage2-units-onbox-acceptance.md` (the 2026-12-23/24 results, then the re-measurement steps above, the new reject reasons and bar 5); `docs/testing/onbox-acceptance-register.md` and its live view (rows B112 (since removed from the register) and E125 (since removed from the register) stay owed, their text updated); `docs/superpowers/specs/2026-12-11-stage2-numbered-units-design.md` (a note at the top that the shape changed, pointing here); `docs/release-notes-next.md`, `RELEASE_NOTES.md`; `docs/features/INDEX.md`.
 - **Verify:** `npm run register:build`, `npm run check:onbox-register`, `npm run check:plan-numbers`.
 - **Not in scope:** running the rows; publishing the live view.
 

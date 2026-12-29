@@ -4,10 +4,10 @@
 > the box, with the owner's library and a live local Ollama analyzer. Do not
 > pre-fill them.
 >
-> Register row: [`onbox-acceptance-register.md` **B110**](onbox-acceptance-register.md) (Group B, local Ollama analyzer, no TTS).
+> Register row: B110, discharged 2026-12-29 by owner decision and removed from the register (outcome in section 3 and in [`onbox-acceptance-register-history.md`](onbox-acceptance-register-history.md)).
 > Design of record: [`docs/superpowers/specs/2026-11-13-paragraph-degradation-signal-design.md`](../superpowers/specs/2026-11-13-paragraph-degradation-signal-design.md) (§4.4 is this procedure, §4.3 the tools, §4.6 the row).
 > Regression plan: [`docs/features/292-paragraph-degradation-signal.md`](../features/292-paragraph-degradation-signal.md)
-> Issue: [#2254](https://github.com/dudarenok-maker/Castwright/issues/2254). #2254 closes only when the owner discharges row B110.
+> Issue: [#2254](https://github.com/dudarenok-maker/Castwright/issues/2254). The owner closed #2254 on 2026-12-16.
 
 ---
 
@@ -93,7 +93,7 @@ The #2254 corpus comment ([issuecomment-5276379461](https://github.com/dudarenok
 | 25 | en EPUB | | |
 | 26 | en EPUB | | |
 
-`Result (step 1):` _______________________________________________________________
+`Result (step 1):` run 2026-11-22, build `1211c1f6` ([#2254](https://github.com/dudarenok-maker/Castwright/issues/2254) comment): 1,026 files parsed, 58 unparsed, 1,607 unsupported; 103 chapters in 19 book files at 10 or more openers, provisionally 100 merged and 3 clean (3 breaches). The label stays provisional because of the breaches. The record has no owner confirmation of the provisional calls, and the 26-book table above was not filled in.
 
 ---
 
@@ -237,7 +237,7 @@ Estimated on the **2026-09-05** model (`qwen38-cw-iq3-80k` on the 5070 Ti). They
 | 2 · a capture-defect re-capture | only the chapters a re-walk reaches whose capture the defect affected | at most one more round, ≤ ≈ 5.3 h |
 | 2 · hand-check | up to 30 owner judgements | owner time, no GPU |
 
-`Result (step 2):` _______________________________________________________________
+`Result (step 2):` the capture, replay control and measurement above were not run as written. Instead, two whole-book runs of the same build and model (2026-12-15 and 2026-12-16, #2254 comments) gave narrator-read spoken lines of 5.3% with recovery on and 6.8% with it off. **The blind hand-check was never done.**
 
 ---
 
@@ -247,4 +247,4 @@ Estimated on the **2026-09-05** model (`qwen38-cw-iq3-80k` on the 5070 Ti). They
 - [ ] The 1A outcome (step 2) is recorded and is **not** void and **not** not-computed.
 - [ ] The tables, the verdict, the class report, the scan, who and when are posted on #2254.
 
-`Done by / date:` _______________________________________________________________
+`Done by / date:` closed by the repo owner's decision; recorded by Claude, 2026-12-29. The row's own closing conditions above were not all met.

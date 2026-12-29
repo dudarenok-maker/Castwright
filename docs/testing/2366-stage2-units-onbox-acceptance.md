@@ -3,14 +3,14 @@
 > **This is a working document.** Fill in the `Result:` lines as you run it on the box, with a real model. Do not pre-fill them. An agent task cannot run it: every measured step needs a real analyzer.
 >
 > Plan of record: [`docs/features/298-stage2-compact-output.md`](../features/298-stage2-compact-output.md) ("Revision 2026-12-24", "Shadow mode" and "Rollout"; where they disagree, the revision wins)
-> Register rows: [`onbox-acceptance-register.md`](onbox-acceptance-register.md) B112 (local analyzer) and E125 (Gemini)
+> Register rows: B112 (local analyzer) and E125 (Gemini), both discharged 2026-12-29 and removed from the register; outcomes in section 7 and in [`onbox-acceptance-register-history.md`](onbox-acceptance-register-history.md)
 > Issue: [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366)
 
 ---
 
 ## 1. Purpose and scope
 
-Plan 298 adds a second stage-2 output shape, `analyzer.stage2.outputShape` (`full` / `shadow` / `compact`, default `compact`). In `compact` the server numbers each call's units and the model returns one minified `[number, firstWord, speaker]` tuple per unit (an optional fourth element holds extras). In `shadow` each call that passes the gate makes three calls: the units call, **fullA** (today's full-text call, whose result is the one used) and **fullB** (a second full-text call on the same span, the **control**). Unit tests pin every rule against mocks. Only a real model can show whether the reject rate, the speaker agreement, the shift runs, the token saving and the lost-speaker check clear the go bars. The first run, on the old shape without the number, failed: see "Run 1" below. No step in sections 4 to 7 has been run with the numbered shape.
+Plan 298 adds a second stage-2 output shape, `analyzer.stage2.outputShape` (`full` / `shadow` / `compact`, default `compact`). In `compact` the server numbers each call's units and the model returns one minified `[number, firstWord, speaker]` tuple per unit (an optional fourth element holds extras). In `shadow` each call that passes the gate makes three calls: the units call, **fullA** (today's full-text call, whose result is the one used) and **fullB** (a second full-text call on the same span, the **control**). Unit tests pin every rule against mocks. Only a real model can show whether the reject rate, the speaker agreement, the shift runs, the token saving and the lost-speaker check clear the go bars. The first run, on the old shape without the number, failed: see "Run 1" below. The `shadow` steps in sections 4 and 5 were never run to the sample the bars need; see section 7 for what settled the rows.
 
 **The default is `compact` since 2026-12-24** (owner decision, ahead of this re-run). B112 now checks a live default instead of gating a flip. **Since 2026-12-25 the app does not use the shape on Gemini** (owner decision after the #6180 pilot): `compact` and `shadow` both run full text there, so E125 is to be settled by the #6180 test, which forces the shape (section 5). On the local model the numbered shape has only been measured by an offline replay harness. An unset knob means `compact`, so set `full` explicitly wherever a step needs a `full` run.
 
@@ -79,7 +79,7 @@ Run the legs in this order: 4.1, 4.2, 4.3, 4.4, 4.6. Gemini (section 5) comes on
 3. For each, read that chapter's `stagec2` inbox file, its outbox file and its `.shadow.json`, from that engine's `probe-<engine>/` copy. It passes when the request was accepted with `stage2UnitsGrammarSchema`, the reply parsed under `stage2UnitsSchema` with entry numbers exactly 1..N (each once), each entry carrying an echo, and the reply was minified (one line). Use the server's own grammar and prompt.
 4. An engine that fails is recorded and left out of the later runs.
 
-Result: ______
+Result: 2026-12-29: the llama-swap schema leg ran in the app with 0 fallbacks. A probe as written here (inbox, outbox and shadow record per engine, Ollama included) is not recorded.
 
 ### 4.2 Reject screen (`compact`)
 
@@ -92,7 +92,7 @@ Result: ______
 |---|---|---|
 | | | |
 
-Result: ______
+Result: not run as written (no 100-call reject screen, no `aligned=` table). Owner decision, 2026-12-29.
 
 ### 4.3 `shadow` to the minimum sample
 
@@ -101,20 +101,20 @@ Result: ______
 3. Aggregate every run together by repeating `--shadow` once per run directory (the outbox copy from 3.6): `npx tsx server/scripts/stage2-units-aggregate.ts --shadow run-1/outbox --shadow run-2/outbox ...`. Pass every run of this row and no run of another row or mode. The report's `invalid` list and its per-record names carry the directory, so a record is traceable to its run. A `duplicate records dropped: N` line means a record reached the pool twice; N above 0 means a directory was passed twice or a delete was missed, so check the run directories before trusting the figures.
 4. Record the report and the figures named in section 6, then read the bar 5 cases (section 6).
 
-Result: ______
+Result: not run. The shadow go bars were not re-run; quality rests on the #6180 blind test (section 7). Owner decision, 2026-12-29.
 
 ### 4.4 Endpoint and `compact` legs
 
 **Endpoint:** `shadow`, then `compact`, on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.
 
-Result: ______
+Result: 2026-12-29: the llama-swap schema leg passed with 0 fallbacks. `shadow` on the endpoint was not run, and a structured-output-off run is not recorded.
 
 **`compact`:** on the local analyzer, set the knob back to `compact` (the default) and rerun the chapters of 4.3:
 
 1. Record wall clock per chapter, the count of `fallback` lines in the log, and the narrator share against a run with the knob at `full`.
 2. Run the plan's walkthrough steps 2 to 4: the "Attributed ~N" counter moves; no sentence shows a `[tag]`; setting the knob back to `full` and re-analysing one chapter logs no `stage2-units` line.
 
-Result: ______
+Result: 2026-12-29, run in the app on the RTX 5070 Ti, `qwen38-cw-iq3-80k:latest`, build `b86e9cb49`: the on-screen counter climbed through 246 distinct counts with 0 page errors; one real fallback (unknown speaker) was handled. Wall clock, short against full: *The Coalfall Commission* 205 s against 493 s; a 7-chapter book 776 s against 2207 s. The narrator-share comparison is not recorded.
 
 ### 4.5 Gate legs (clear the handoff directory before each; section 3.7)
 
@@ -126,13 +126,13 @@ Legs 1 to 3 passed in Run 1. The gate code has changed since build `0fc681f8` (l
 4. Knob at `compact`, one prose chapter of an English PDF: `joined wrapped lines ch=<id>` is logged once for it, a `stagec2-ch*` file is written, and the sentences shown for it are whole. This leg is new since Run 1.
 5. Knob at `compact`, one prose chapter of an English hard-wrapped `.txt` with blank lines between its paragraphs (a Project Gutenberg file): `joined wrapped lines ch=<id>` is logged once and a `stagec2-ch*` file is written. Read the chapter in the manuscript view: every sentence is whole, none is cut at a line end of the file, and none has a stray hyphen. This leg is new since Run 1 (#6301).
 
-Result: ______
+Result: 2026-12-29: the gate legs passed, as part of the run's 18 of 18 checks (build `b86e9cb49`). This record does not break them down leg by leg.
 
 ### 4.6 Read the speech units that differ
 
 After the `shadow` run, the aggregation report picks up to 50 speech units where the units reply and fullA give different speakers (`differing unit N: ...`) and shows the two answers unlabelled. Do not open `differing-units-key.json` until every unit is judged. Read each against the text and count: units right, full text right, unclear. This is the only check of which format is right. It does not decide the row; take the result to the owner.
 
-Result: ______
+Result: not run (it needs a `shadow` run).
 
 ## 5. Group E row (E125): Gemini, no GPU
 
@@ -147,7 +147,7 @@ Start this only after every local bar holds. Numbering the units does not explai
 
 Pass: the same go bars; no new block reason. Gemini runs full text until the owner decides otherwise, so take the result to the owner either way.
 
-Result: ______
+Result: steps 1 to 3 not run; closed 2026-12-29 by owner decision on the #6180 blind test. `gemini-3.5-flash-lite`: English +0.77 (interval −1.19 to +2.93), 60 passages, 298 s against 1348 s, 64,385 against 407,390 output tokens, 0 of 76 short calls fell back. Gemini `schema` mode was not measured. From the #6180 PR on, the app uses the short format on Gemini for English and German.
 
 ## 6. The go bars, and where each figure comes from
 
@@ -172,5 +172,7 @@ Also record from the shadow records, reported and not gated: runner retries, emo
 A row that passes also needs: no stored sentence carries a `[tag]`.
 
 ## 7. Closing the rows
+
+**Closed 2026-12-29, without the report this section asks for.** B112 passed 18 of 18 checks in the app (sections 4.4 and 4.5); the owner accepted the #6180 blind test for quality (local English +2.27 points for the short format, 95% interval +0.66 to +4.19, 120 passages) in place of the shadow go bars. E125 was closed by owner decision on the same test (section 5). No `verdict`, bar figure or `--check-calls` output was produced. The text below is the rule as it stood.
 
 Close B112 and E125 in the register only when each carries the script's printed report (`verdict`, every bar's figure including bar 5 and the reader's decisions, the `--check-calls` output per run) and the model, context size and build used. Rows are removed by the thread that publishes the live view, with `--discharging`.

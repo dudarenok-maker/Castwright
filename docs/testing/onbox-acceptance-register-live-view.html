@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="313" data-publish-id="a2f77fb1c0fd"></div>
+  <div hidden data-published-as="314" data-publish-id="a2df0a55fca1"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,7 +201,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">62</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">57</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">12</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -214,11 +214,11 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->39<!-- END GENERATED:glance:A --></td></tr>
-      <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->8<!-- END GENERATED:glance:B --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->38<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->5<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->13<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->12<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -230,7 +230,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">39 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">38 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -504,24 +504,6 @@
         <p>Getting a book into that state: a <code>fixable: true</code> row needs a severe voice-mismatch on a stochastic engine, and an audition-referenced (thin) character with severe misfires in two chapters is rare. Either inspect each <code>&lt;slug&gt;.render-integrity.json</code> of a rendered book, or deliberately build a thin character and vary its voice or engine settings between renders. If none turns up, record the row as not yet runnable, not passed.</p>
         <p>How to trigger: <code>POST /api/books/&lt;bookId&gt;/chapters/&lt;chapterId&gt;/audio-qa-repair</code> (an SSE stream). The Listen view button &quot;Re-record the flagged lines in this chapter&quot; is the trigger, not Fix audio (which posts to <code>&#8230;/splice</code>); it appears only when the chapter&#39;s <code>audioQa.status</code> is <code>suspect</code> (signal QA), so for an acoustic-only chapter send it directly: <code>curl.exe -N -X POST -H "Content-Type: application/json" -d '{"dryRun":false}' http://localhost:8080/api/books/&lt;bookId&gt;/chapters/&lt;chapterId&gt;/audio-qa-repair</code> (use <code>curl.exe</code>; in Windows PowerShell 5.1 the JSON body may need <code>'{\"dryRun\":false}'</code>; omitting <code>dryRun</code> runs a read-only scan). Loopback requests bypass the LAN token; only in LAN HTTPS mode with <code>LAN_AUTH_TOKEN</code> set, from another device, use <code>https://&lt;host&gt;:&lt;port&gt;</code> and present the token.</p>
         <p class="src">a real GPU box with the speech sidecar and a real ECAPA speaker-embedding model &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/3414">Castwright#3414</a>, <a href="https://github.com/dudarenok-maker/Castwright/issues/3524">#3524</a> (an in-book centroid row that recorded a voice the character no longer has is dropped too; a legacy in-book row with no recorded voice is kept until a line is re-rendered in the new voice and scored) &#183; no separate run sheet &#183; the observations above</p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">A113</span><span class="iname">Live structured output — Test action records match real model behaviour</span><span class="risk">GPU box, Ollama + llama-swap endpoint on one card, Gemini key, small-context vLLM or OpenRouter</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>The Test action (Advanced Settings &#8594; Analyzer rate limits &#8594; <strong>Test</strong>) runs a control request with no structured output, then one request per mode (<code>schema</code> with a marker key, <code>json</code>). Unit tests use fake transports; only real servers show whether real models finish the probes and whether the recorded outcome matches what the model does. This row gates Gemini&#39;s <code>schema</code> default.</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li>Run Test (configured) and Test every mode on <code>qwen3.5:4b</code> (Ollama), one <code>gemma-*</code> model, one <code>gemini-*</code> model, and a llama-swap endpoint model with thinking on and off. Compare each record with a hand request in the same mode: <code>ignored</code> must match output without <code>cw_probe_marker</code>, <code>enforced</code> output with it.</li>
-          <li>Thinking models produce a record: <code>gemini-3.6-flash</code> in its default <code>json</code> mode and the llama-swap Qwen3 model with thinking on each end with a saved record, not a 502 saying <code>finish=length</code>. Note the output cap the requests carried (server log or request dump).</li>
-          <li>Small context never records <code>rejected</code> by size: on a vLLM endpoint with a small served context (for example <code>--max-model-len 8192</code>) or an OpenRouter model whose <code>max_completion_tokens</code> exceeds its remaining context, run Test every mode. No mode the model accepts shows <code>rejected</code>; a size-limit 400 answers 502 &#8220;inconclusive&#8221; and saves nothing.</li>
-          <li>A failed test keeps the earlier record: stop the llama-swap server, run Test, and confirm the Settings row still shows the previous outcome and date.</li>
-          <li>Record each Gemini entry&#39;s <code>structuredOutput.dropped</code> from <code>GET /api/analyzer/models</code>.</li>
-          <li>Change the endpoint&#39;s base URL: the record disappears from the catalog entry.</li>
-          <li>Re-pulled Ollama model: with a saved record for <code>qwen3.5:4b</code> (note its <code>digest</code>), pull a different build of that tag so <code>ollama list</code> shows a new digest. The catalog entry loses the record, and an analysis on that model starts instead of refusing on the old verdict.</li>
-          <li>Real chapters (added by PR #3710): run one chapter in <code>schema</code> mode on the llama-swap endpoint (thinking on, then off), on a <code>gemma-*</code> and on a <code>gemini-*</code> model. Record that <code>enforced</code> runs never need the validation retry for missing required keys, Gemini <code>schema</code> attribution quality against <code>json</code> on the same chapter, and for the thinking-on llama-swap model and <code>gemini-3.6-flash</code> that no <code>analyzer-reasoning-overflow</code> occurs where the Test recorded <code>enforced</code> or <code>accepted</code>.</li>
-        </ul>
-        <p class="src">GPU box with Ollama and a llama-swap endpoint on one card, a Gemini key, and either a small-context vLLM endpoint or an OpenRouter key (<code>gemini-3.6-flash</code> allows 20 requests a day). The Gemini 503s seen in the 2026-11-26 batch run may recur &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/3084">#3084</a>, PR #3595, PR #3710 &#183; run sheet <code>docs/testing/3084-openai-analyzer-onbox-acceptance.md</code> &#167;6 (Result lines still blank)</p>
       </div>
     </details>
     <details class="item">
@@ -920,7 +902,7 @@
   <!-- B -->
   <section class="group" id="gb">
     <header>
-      <h3 class="gtitle"><span class="gtag">B</span> Local Ollama analyzer only <span class="gcount">8 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">B</span> Local Ollama analyzer only <span class="gcount">5 rows</span></h3>
       <p class="setup">
         A real Ollama daemon and a long (about 110,000 characters) chapter. No TTS engine resident. B1 has a
         <strong>CPU-only sub-case</strong>, the only check here that wants the analyzer off the GPU.
@@ -993,22 +975,6 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">B110</span><span class="iname">Does recovery fix merged paragraphing on a real book?</span><span class="risk">local Ollama analyzer (model recorded), the owner&#39;s library on the box; no TTS</span><span class="chev">&#8250;</span></summary>
-      <div class="body">
-        <p>Recovery (the mid-paragraph turn recovery in the structure engine) is on by default, and the <code>MERGED_TURNS_DEGRADED</code> threshold of 10 is provisional until step 1 runs; blocker 1 closes only on step 2&#39;s 1A verdict. Neither check can run in a PR: they need the owner&#39;s library (Calibre and the workspace) and a local Ollama model on the box (the owner&#39;s default analysis model, passed as <code>--model</code> and recorded; <code>analyzer.structure.enabled = true</code>, <code>allowCloudFallback: false</code>, no TTS). Record the build the run used. No re-imports: the tools write only their reports, captures and text dumps, to a scratch directory outside the workspace, and read the workspace without the scan&#39;s self-heal (the runner turns VRAM telemetry off; the stage runner&#39;s git-ignored <code>server/handoff/{inbox,outbox}/ab-*</code> files are the one other write). Every re-capture uses the same model and saved analyzer settings as the first; the runner refuses another <code>--model</code> or a change to the effective value of any <code>analyzer.*</code> registry key, the reasoning level, the request payload (recorded as a digest) or the effective stage-2 chunk budget, naming the differing keys.</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-        <li>Step 1, the library legibility scan over every format, on the imported text. Record: each book's maximum legibility; the worst imported paragraph of each flagged chapter (count and first 400 characters) judged merged or clean; every chapter judged clean at 10 or more (a breach of the provisional threshold), with its chapter, count and format; chapters labelled extractor-merged (<a href="https://github.com/dudarenok-maker/Castwright/issues/4217">#4217</a>), listed as true positives; line-wrapped books of any format, with the arm that flagged them (share or count), and their breaches counted; the stray-break check of every book with continuation lines, line-wrapped or not; files that could not be parsed, with their error messages, and unsupported files listed apart by extension, on the build recorded; each book's dash-turn density (total and per 1,000 words); the clean dialogue-dense ru dash books by title (the provisional label needs at least one), and non-ru Cyrillic books listed separately; the 26 books of the #2254 corpus comment, each marked scanned or not; and the label outcome (which condition failed if it stays provisional).</li>
-        <li>Step 2, <em lang="ru">Ночной дозор</em>, the 3 chapters with the most hidden turns that clear the 80% alignment floor, one live capture each, one at a time; a chapter below the floor is swapped for the next by hidden-turn count (at most two swaps). Record each chapter's alignment, <code>flagOnly</code> and status (picked, swapped out, captured but not used, or superseded), and the replay control (pass or void).</li>
-        <li>Step 2, 1A: the sentences whose post-crossExamine speaker recovery changed, on vs off, per model sentence: the counts over all sentences and over turn sentences, the narrator share on vs off, and each changed sentence's class; swapped-out and captured-but-not-used chapters' 1A counts, apart and outside the verdict.</li>
-        <li>The confident decisions on turn sentences by class and reason, including the engine&#39;s <code>narration-demote</code> overrides (a report, no verdict), and one blind hand-check of up to 30 sentences with <code>n</code>, <code>I</code>, <code>R</code> and <code>U</code> (and the seed and p-values for a sample).</li>
-        <li>The outcome (not a pass bar): 1A <em>improves the speakers</em>, <em>makes them worse</em>, <em>no clear direction</em> or <em>changes no speaker</em>, decided by the counts when 30 or fewer sentences changed (<em>improves</em> at <code>I − R ≥ 3</code>, <em>worse</em> at <code>R − I ≥ 1</code>), otherwise by an exact finite-population test of the same claims (one-sided 0.025 for <em>improves</em>, 0.10 for <em>worse</em>). A void 1A (any captured chapter's control failed), or one not computed (no chapter cleared the floor), does not discharge; every other outcome does. A not-computed 1A is recorded and the captures are checked for a defect: if one is found, it is fixed and the chapters it affects are captured again; if none is, one re-roll is made. Either way the pick re-walks the candidates from the head, reusing every non-defective capture, with the swap cap reset. A not-computed 1A with no defect found once the re-roll is spent is recorded with its reason, and the run stops for the owner; the row stays open. Post the scan tables, the verdict, the class report, who and when on #2254.</li>
-        </ul>
-        <p>Wall-clock: none for step 1; step 2 about 1.1&#8211;2.8 h per capture round with no swap, about 1.6&#8211;3.9 h with the likely first swap (ch7), about 5.3 h at worst (ch7 and ch1), about 10.6 h at worst with the one re-roll (estimated on the 2026-09-05 model). The hand-check needs a person.</p>
-        <p class="src">the owner&#39;s library (Calibre and the workspace) on the box and a local Ollama model, no TTS sidecar &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/2254">#2254</a> &#183; run sheet <code>docs/testing/paragraph-degradation-onbox-acceptance.md</code> &#167;1, &#167;2, &#167;3</p>
-      </div>
-    </details>
-    <details class="item">
       <summary><span class="num">B113</span><span class="iname">A real analyzer run on the sitting book stops attributing quoted fragments in narration, and loses no spoken line</span><span class="risk">a real local Ollama analyzer; the sitting book (manuscript id <code>mns_oyK7Po6BiT</code>) on a scratch copy of the workspace; no TTS</span><span class="chev">&#8250;</span></summary>
       <div class="body">
         <p>The dialogue parser no longer emits a quoted fragment inside a narration sentence as a <code>speech</code> span (<code>docs/testing/6028-embedded-quote-calibration.md</code>). A parser replay over the corpus and over the sitting book&#39;s chapters 7 and 8 shows the structure change (speech spans added: 0), but only a real analyzer run shows what the analyzer then does with that structure: whether the narrator-read spoken spans fall and whether any character-attributed spoken line is lost.</p>
@@ -1018,38 +984,6 @@
         </ul>
         <p>Setup: a local Ollama analyzer (model recorded), structure engine on, <code>allowCloudFallback</code> off, no TTS. Work on a scratch copy of the workspace; never write to the owner&#39;s library, and never name the book, its author or its path in a comment, a commit or a doc.</p>
         <p class="src">a local Ollama analyzer and the sitting book on a scratch copy of the workspace, no TTS sidecar &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/6028">#6028</a> &#183; replay <a href="https://github.com/dudarenok-maker/Castwright/issues/6031">#6031</a> &#183; <code>docs/testing/6028-embedded-quote-calibration.md</code> &quot;Replay&quot;, <code>docs/testing/5982-ch7-ch8-narrator-spoken.md</code></p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">B112</span><span class="iname">Stage-2 numbered units on a real local model</span><span class="risk">the eGPU box, local analyzer at its usual context size, no TTS sidecar</span><span class="chev">&#8250;</span></summary>
-      <div class="body">
-        <p>The numbered-units shape for stage 2 (<code>analyzer.stage2.outputShape</code>, default <code>compact</code> since 2026-12-24, by owner decision ahead of this re-run) is pinned by unit tests against mocks. Only a real model can show whether its reject rate, speaker agreement, shift runs, token saving and lost speakers clear the go bars. <strong>Run 1 (2026-12-23/24, build <code>0fc681f8</code>) failed</strong> on the old shape; the reply now carries the unit number (<code>[number, firstWord, speaker]</code>), and no line below has been run on it. <code>shadow</code> makes a units call, today&#39;s full-text call (fullA) and a second full-text call (fullB, the control) for every call that passes the gate. English only; neither this row nor the Group E row can be run by an agent task. Both are still owed. This row checks a live default instead of gating a flip; the Gemini engine does not use the shape since 2026-12-25 (see E125). On the local model the numbered shape has only been measured by an offline replay harness.</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-        <li>Schema probe: one <code>shadow</code> call on Ollama and on the OpenAI-compatible endpoint (structured output on, then off); each request accepted with <code>stage2UnitsGrammarSchema</code>, each reply parsed under <code>stage2UnitsSchema</code> with numbers exactly 1..N, and whether it came back minified recorded.</li>
-        <li>Reject screen: a <code>compact</code> run over 100 units calls; more than 5 rejects in the first 100 stops the row. Tabulate <code>aligned=</code> per chapter (below 80% the structure engine corrects nothing).</li>
-        <li><code>shadow</code> on chapters of two English books (copies) and on <em>The Coalfall Commission</em>, until the minimum sample is reached (100 units-attempted calls and 200,000 compared characters), without stopping early because of rejects (stop early only when bar 3 or bar 5 has failed). Record from the shadow records: reject rate and reasons, runner retries, units-vs-fullA and fullB-vs-fullA speaker and emotion disagreement, <code>unlocatedChars</code> and excluded records, <code>serverStampedEmotions</code>, SH-RUN flags by class (<code>shift</code> / <code>speech-only</code>) with run position, the <code>controlShRun</code> rate, <code>evRun</code>, echo counts, splits used, mixed units, unknown speakers, lost-speaker cases, the token ratio (reasoning off), and wall clock.</li>
-        <li><code>compact</code> on the same chapters. Record wall clock per chapter, the count of <code>fallback</code> lines, and the narrator share against a run with the knob at <code>full</code>. Run the walkthrough&#39;s steps 2 to 4.</li>
-        <li>Endpoint leg: <code>shadow</code> then <code>compact</code> on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.</li>
-        <li>Read the speech units that differ between units and fullA, up to 50, picked by script, the two answers in random order (reported to the owner, not a bar).</li>
-        <li>Gate legs, each after clearing the handoff directory (the first three passed in run 1; the gate code has changed since, so run all five; the fourth and fifth, for the wrapped-lines gate, are new and have not been run): with the knob at <code>compact</code>, a Russian chapter logs <code>skipped: language=ru engine=local</code> once and writes no <code>stagec2-ch*</code> file; with <code>prompt.sentenceAttribution</code> forked, the fork skip line appears once and no <code>stagec2-ch*</code> file is written; with <code>analyzer.structure.enabled</code> off, <code>skipped: analyzer.structure.enabled is off</code> appears once and no <code>stagec2-ch*</code> file is written; with the knob at <code>compact</code>, one prose chapter of an English PDF logs <code>joined wrapped lines ch=&lt;id&gt;</code> once, writes a <code>stagec2-ch*</code> file, and the sentences shown for it are whole; with the knob at <code>compact</code>, one prose chapter of an English hard-wrapped <code>.txt</code> with blank lines between its paragraphs logs <code>joined wrapped lines ch=&lt;id&gt;</code> once, writes a <code>stagec2-ch*</code> file, and the sentences shown for it are whole: none is cut at a line end of the file, and none has a stray hyphen.</li>
-        <li>Pass (the go bars, as defined in the plan&#39;s "Rollout"; the script&#39;s verdict is not <code>insufficient</code>): reject rate ≤ 5%; pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA + 0.5 points; zero <code>shift</code> runs in accepted replies (every run, not only the longest); no lost speaker (bar 5, each case read by a person); no stored sentence carries a <code>[tag]</code>; pooled output-token ratio ≤ 0.40 with reasoning off, fallbacks and rejects included. Wall clock and with-reasoning figures are reported, not bars.</li>
-        </ul>
-        <p>Setup: The eGPU box, local analyzer at its usual context size (model recorded), structure engine on, <code>allowCloudFallback</code> off, two English books the operator owns. Reasoning off. Every measured run on a copy of the book.</p>
-        <p class="src">a real local model on the eGPU box, no TTS sidecar &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/2366">#2366</a>, plan 298 &#183; run sheet <code>docs/testing/2366-stage2-units-onbox-acceptance.md</code> (section 4); every figure from <code>npx tsx server/scripts/stage2-units-aggregate.ts</code></p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">B114</span><span class="iname">Script review keeps a speaker the engine kept against the structure</span><span class="risk">a real local Ollama review model; a scratch copy of an analysed book; no TTS</span><span class="chev">&#8250;</span></summary>
-      <div class="body">
-        <p>The analysis now keeps a cast member the model named when a tag, a pronoun or turn-taking points to somebody else, and script review gets <code>[structure: speech, structure names &lt;Name&gt;]</code> with an instruction to keep the current speaker unless the text clearly shows otherwise. Unit tests pin the hint; how a real review model acts on that wording is not measured.</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-        <li>Analyse an English book, then run script review on a chapter short enough to be reviewed in one call. In <code>server/handoff/inbox/&lt;manuscript&gt;-stagereview-ch&lt;N&gt;.md</code>, count the lines that hold <code>structure names</code> (<code>grep -c "structure names"</code> on that file). A chapter reviewed in several parts leaves only the last part in that file, so there the count covers that part only. Find each counted line among the reassigns the review proposes, and read each proposal against the text: how many of them are right. Record the review model, the build, the number of counted lines, the number reassigned and the number right.</li>
-        <li>The hint is on a line where the current speaker is a cast member and the structure names somebody else from a speech tag, an action-beat tag, a pronoun tag or turn-taking, provided that the named person has a clear speech tag somewhere in the chapter. The count takes all of these together; the app does not show which kind a line is.</li>
-        </ul>
-        <p>Setup: a local Ollama analyzer (model recorded) with the structure engine on, <code>allowCloudFallback</code> off, no TTS. Work on a scratch copy of the workspace; never write to the owner&#39;s library.</p>
-        <p class="src">a real local Ollama review model, no TTS sidecar &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/6492">#6492</a> &#183; PR <a href="https://github.com/dudarenok-maker/Castwright/pull/6536">#6536</a> &#183; pass: right reassignments outnumber wrong ones, or there are none</p>
       </div>
     </details>
   </section>
@@ -1092,7 +1026,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">13 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">12 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -1226,18 +1160,6 @@
         <p><strong>Proven so far:</strong> Nothing. On 2026-12-11 the Desktop Head Unit was installed and the <code>PixelFold</code> emulator, server and release companion APK were ready, but both foldable emulators ship only the Android Auto stub (<code>1.2.565520-stub</code>), whose settings activity just opens a Google Play sign-in, so no bullet ran. A signed-in emulator (Google account and a Play update of Android Auto), or a real foldable with a car or the DHU, is required. Evidence: <code>onbox-2026-12-11/E124.md</code> and <code>onbox-2026-12-11/companion-shots/E124-androidauto-stub.png</code>.</p>
         <p><strong>Setup:</strong> A foldable Android phone or tablet, or the Android Studio foldable emulator, running the companion build from this branch (<code>npm run apk:companion</code>), paired with the LAN server (HTTPS); Android Auto through a car or the Desktop Head Unit; no GPU.</p>
         <p><strong>Criteria:</strong> The bullets above; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/5393">#5393</a>.</p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">E125</span><span class="iname">Stage-2 numbered units on Gemini</span><span class="risk">any machine with a Gemini API key; no GPU</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>The Gemini leg of the same go-bar measurement as B112: the units shape on a real Gemini model, in JSON mode with no schema (the default) and in <code>schema</code> mode. English only; it cannot be run by an agent task. Since 2026-12-25 (owner decision after the #6180 pilot) the app does not use the shape on Gemini: <code>compact</code> and <code>shadow</code> both run full text there, so the <code>shadow</code> and <code>compact</code> steps below cannot be run through the app. This row is to be settled by the #6180 test, which forces the shape. <strong>Run 1 (2026-12-23/24) failed</strong> on the old shape in both modes; run this leg on the numbered shape only after every B112 bar holds. (<a href="https://github.com/dudarenok-maker/Castwright/issues/2366">#2366</a>, plan 298)</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-        <li>Schema probe (<code>json</code> and <code>schema</code>; numbers exactly 1..N), then <code>shadow</code> to the minimum sample in <code>json</code> mode and again to the same minimum in <code>schema</code> mode (each mode needs its own sample; the bars are read per mode), then <code>compact</code> on <em>The Coalfall Commission</em> and one chapter of an English book, with <code>analyzer.gemini.structuredOutput</code> at its default <code>json</code> and again at <code>schema</code>. Record the same figures as the Group B row, plus any <code>RECITATION</code> block in either shape and the runner-retry count in <code>json</code> mode.</li>
-        <li>Pass: the same go bars; no new block reason.</li>
-        </ul>
-        <p><em>Needs:</em> any machine, a Gemini key, the #6180 test with the shape forced on Gemini. Reasoning off. Every measured run on a copy of the book. Run sheet <code>docs/testing/2366-stage2-units-onbox-acceptance.md</code> (section 5). Clears when the script&#8217;s report is recorded.</p>
       </div>
     </details>
     <details class="item">
