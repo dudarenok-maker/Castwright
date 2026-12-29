@@ -959,11 +959,12 @@ interface VoiceWriter {
 
 /* #6429 -- the title of a book of the series that cannot be read and may be on `key`, when the
    write by `writer` to `key` would overwrite a voice that is not recorded as the row's own. */
-async function unreadableBookOn(writer: VoiceWriter, key: string): Promise<string | null> {
+async function unreadableBookOn(writer: VoiceWriter, key: string, lost?: string): Promise<string | null> {
   const self = (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
   if (!self || !(await exists(writtenPt(writer, key)))) return null;
   if (!writer.moveOffUnreadable && (await ownsUuid(writer.bookDir, self.voiceUuid))) return null;
-  return unreadableSeriesBook(writer.bookDir, (y) => qwenStorageKey(y, y.id) === key);
+  /* #6665 -- `lost`: what the caller's scan could not see, even if it can be seen now. */
+  return lost ?? unreadableSeriesBook(writer.bookDir, (y) => qwenStorageKey(y, y.id) === key);
 }
 
 /* The file a write by `writer` to `key` puts its bytes in. */
@@ -993,8 +994,8 @@ async function groupRootRow(root: VoiceGroup['members'][number]): Promise<CastCh
 }
 
 /* #6429 -- a book of the series that cannot be read may hold `key`, which already has a voice. */
-async function refuseIfSeriesUnreadable(writer: VoiceWriter, key: string): Promise<void> {
-  const book = await unreadableBookOn(writer, key);
+async function refuseIfSeriesUnreadable(writer: VoiceWriter, key: string, lost?: string): Promise<void> {
+  const book = await unreadableBookOn(writer, key, lost);
   if (!book) return;
   throw new RetryableForkError(
     `The new voice was not saved: the book "${book}" in this series could not be read, and it may use this voice. ` +
@@ -1003,9 +1004,13 @@ async function refuseIfSeriesUnreadable(writer: VoiceWriter, key: string): Promi
 }
 
 /* #6429 -- a row with a voice of its own on `key` sits in a book that cannot be written. */
-async function refuseIfHolderUnmovable(writer: VoiceWriter, key: string): Promise<void> {
+async function refuseIfHolderUnmovable(
+  writer: VoiceWriter,
+  key: string,
+  seen?: Awaited<ReturnType<typeof scanVoiceHolders>>['books'],
+): Promise<void> {
   if (!(await exists(writtenPt(writer, key)))) return;
-  const book = await unmovableHolderBook(writer.bookDir, (y) => qwenStorageKey(y, y.id) === key);
+  const book = await unmovableHolderBook(writer.bookDir, (y) => qwenStorageKey(y, y.id) === key, seen);
   if (!book) return;
   throw new RetryableForkError(
     `The new voice was not saved: the book "${book}" has no book id, so the character in it that uses this voice cannot be kept apart. ` +
@@ -1019,7 +1024,7 @@ async function planGroups(writer: VoiceWriter, leaving = false) {
   const none: VoiceGroups = { holders: [] };
   if (!self) return { scan: undefined, plan: none };
   const scan = await scanVoiceHolders(writer.bookDir, self, (y) => hasOwnMark(y));
-  const plan = await planVoiceGroups(writer.bookDir, writer.characterId, scan.books, readCopyRecord, leaving);
+  const plan = await planVoiceGroups(writer.bookDir, writer.characterId, scan.books, readCopyRecord, leaving, writer.bookId);
   return { scan, plan };
 }
 
@@ -1101,7 +1106,9 @@ async function writeMembers(
       withCastLock(bookDir, async () => {
         const cast = await readCast(bookDir);
         const row = cast?.characters?.find((c) => c.id === m.characterId);
-        if (!cast || !row || !moves(row, isRoot)) return;
+        /* #6665 -- no cast is a book that went missing, not a row to pass over. */
+        if (!cast) throw new HolderBookGoneError();
+        if (!row || !moves(row, isRoot)) return;
         const next = to(row, isRoot);
         cast.characters[cast.characters.indexOf(row)] = next;
         await writeJsonAtomic(castJsonPath(bookDir), cast);
@@ -1204,12 +1211,12 @@ async function moveOwnGroup(
       const { scan, plan } = await planGroups(writer);
       const own = plan.own;
       if (!own) return undefined;
-      await refuseIfHolderUnmovable(writer, key);
+      await refuseIfHolderUnmovable(writer, key, scan!.books);
       const rootRow = await groupRootRow(own.members[0]);
       if (!rootRow) return undefined;
       /* A voice with no uuid is under a borrowed name: the row leaves it in any case. */
       if (!(own.heldOutside || own.movedTo || !rootRow.voiceUuid || scan!.unreadableMayHold)) return undefined;
-      await refuseIfSeriesUnreadable(writer, key);
+      await refuseIfSeriesUnreadable(writer, key, scan!.lostCast);
       if (refuse && (await refuse(own.members.map((m) => m.bookId)))) return 'refused' as const;
       await moveVoiceGroup(own, true);
       return undefined;
@@ -1232,15 +1239,15 @@ async function moveOwnVoiceHolders(
   opts: { leaving?: boolean; refuse?: (bookIds: string[]) => Promise<boolean> } = {},
 ): Promise<'refused' | undefined> {
   const move = async (): Promise<'refused' | undefined> => {
-    const { plan } = await planGroups(writer, opts.leaving);
+    const { scan, plan } = await planGroups(writer, opts.leaving);
     let groups: VoiceGroup[] = plan.holders;
     if (opts.leaving) {
       groups = groups.filter((g) => g.members.some((m) => resolve(m.dir) === resolve(writer.bookDir)));
     } else {
       /* One of a group itself: moveOwnGroup has done what it needs. */
       if (plan.own) return undefined;
-      await refuseIfHolderUnmovable(writer, key);
-      await refuseIfSeriesUnreadable(writer, key);
+      await refuseIfHolderUnmovable(writer, key, scan?.books);
+      await refuseIfSeriesUnreadable(writer, key, scan?.lostCast);
     }
     const bookIds = groups.flatMap((g) => g.members.map((m) => m.bookId));
     if (opts.refuse && (await opts.refuse(bookIds))) return 'refused';

@@ -102,6 +102,29 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...actual, default: { ...actual, stat }, stat };
 });
 
+/* #6665 -- `file` (a path suffix) is missing for `looks` looks: the first made under `from`
+   (a function name; any caller with none). */
+const hide = vi.hoisted(() => {
+  const h = {
+    file: '',
+    from: '',
+    looks: 0,
+    now(path: string): boolean {
+      if (!h.file || h.looks <= 0 || !path.endsWith(h.file)) return false;
+      if (h.from) {
+        const limit = Error.stackTraceLimit;
+        Error.stackTraceLimit = 40;
+        const stack = new Error().stack!;
+        Error.stackTraceLimit = limit;
+        if (!stack.includes(h.from)) return false;
+      }
+      h.looks--;
+      return true;
+    },
+  };
+  return h;
+});
+
 /* #6665 -- the Nth look at `book`'s cast.json made directly by `from` finds nothing. */
 const castFault = vi.hoisted(() => ({ from: '', book: '', skip: 0, inScans: false }));
 /* #6665 -- the Nth look that would find a My voices entry's folder finds nothing. */
@@ -110,6 +133,7 @@ vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
   const existsSync = (path: Parameters<typeof actual.existsSync>[0]) => {
     const found = actual.existsSync(path);
+    if (hide.now(String(path))) return false;
     if (castFault.from && String(path).endsWith('cast.json') && String(path).includes(castFault.book)) {
       const limit = Error.stackTraceLimit;
       Error.stackTraceLimit = 40;
@@ -139,6 +163,7 @@ vi.mock('../workspace/state-migrate.js', async (importOriginal) => {
   return {
     ...actual,
     readStateJsonWithRecovery: (path: string) => {
+      if (hide.now(path)) return Promise.resolve(null);
       if (stateHook.book && path.includes(stateHook.book) && stateHook.skip-- <= 0) {
         stateHook.book = '';
         if (!stateHook.run) return Promise.resolve(null);
@@ -338,6 +363,7 @@ const okAudio = () => ({
 beforeEach(() => {
   Object.assign(castFault, { from: '', inScans: false });
   stateHook.book = '';
+  Object.assign(hide, { file: '', from: '' });
   rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   fetchMock.mockReset();
@@ -2146,7 +2172,7 @@ describe('a design in an unconfirmed book while its cast.json is hidden for one 
    the two nor a state.json hidden for one look may drop a holder of the voice. */
 describe('a design while a holder’s state.json or folder goes missing mid-scan (#6665)', () => {
   const MOVED = 'Book Two moved';
-  async function run(route: 'design' | 'Keep', skip: number, how: 'hidden' | 'renamed') {
+  async function run(route: 'design' | 'Keep', skip: number, how: 'hidden' | 'renamed', mustFire = true) {
     world({ linked: false, mark: 'ownVoiceId', slot: true, here: false });
     unanalysed();
     const wrenPost = (path: string, body: Row) =>
@@ -2159,7 +2185,8 @@ describe('a design while a holder’s state.json or folder goes missing mid-scan
       route === 'Keep'
         ? await wrenPost('promote-voice', { previewVoiceId })
         : await wrenPost('design-voice', {});
-    expect(stateHook.book).toBe(''); // the hook fired
+    if (mustFire) expect(stateHook.book).toBe(''); // the hook fired
+    else if (stateHook.book) return res;
     const sparrow = readRow(how === 'renamed' ? MOVED : 'Book Two', 'wren-sparrow');
     expect(readPt(sparrow.overrideTtsVoices.qwen.name)).toBe('WREN-VOICE');
     return res;
@@ -2174,17 +2201,60 @@ describe('a design while a holder’s state.json or folder goes missing mid-scan
     expect(res.body.code).toBe('scan_blind');
   });
 
-  it.each([
-    ['design', 4],
-    ['Keep', 2],
-  ] as const)(
-    '%s: renamed as the unnamed-holder check reads it, the answer says to try again',
-    async (route, skip) => {
-      const res = await run(route, skip, 'renamed');
-      expect(res.status, JSON.stringify(res.body)).toBe(409);
-      expect(res.body.code).toBe('scan_blind');
+  /* Every point the folder can go at, the unnamed-holder check's among them. */
+  it.each(['design', 'Keep'] as const)(
+    '%s: renamed at any read of its state.json, nobody loses a voice or is told to move the book',
+    async (route) => {
+      for (let skip = 0; ; skip++) {
+        for (const d of ['books', 'voices'])
+          rmSync(join(workspaceRoot, d), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        const res = await run(route, skip, 'renamed', false);
+        if (stateHook.book) break;
+        expect([200, 409], `${skip}: ${JSON.stringify(res.body)}`).toContain(res.status);
+        expect(res.body.error ?? '', `${skip}`).not.toContain('move that book');
+        expect(res.body.error ?? '', `${skip}`).not.toContain("Move that book");
+      }
     },
   );
+
+  /* The confirmed, the absent and the never-analysed are not books that went missing. */
+  const stateOf = (t: string, patch: Row) => {
+    const state = join(bookDir(t), '.audiobook', 'state.json');
+    writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), ...patch }));
+  };
+  const noCast = (t: string) => rmSync(join(bookDir(t), '.audiobook', 'cast.json'));
+  const LEGITIMATE: Record<string, () => void> = {
+    'a book never analysed': () => {
+      writeBook('Book Nine', 9, []);
+      noCast('Book Nine');
+      stateOf('Book Nine', { castConfirmed: false });
+    },
+    'an unconfirmed book': () => {
+      writeBook('Book Nine', 9, [row('stranger')]);
+      stateOf('Book Nine', { castConfirmed: false });
+    },
+    'a deleted book': () => {
+      writeBook('Book Nine', 9, [row('stranger')]);
+      rmSync(bookDir('Book Nine'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    },
+    'a confirmed book of another series with no cast': unanalysed,
+  };
+  it.each(
+    (['design', 'Keep'] as const).flatMap((route) => Object.keys(LEGITIMATE).map((what) => [route, what] as const)),
+  )('%s still succeeds beside %s', async (route, what) => {
+    world({ linked: false, mark: 'ownVoiceId', slot: true, here: false });
+    LEGITIMATE[what]();
+    const wrenPost = (path: string, body: Row) =>
+      post('Book One', `wren/${path}`, { modelKey: QWEN_KEY, sampleVoiceId: 'wren', ...body });
+    const previewVoiceId =
+      route === 'Keep' ? (await wrenPost('design-voice', { preview: true })).body.voiceId : undefined;
+    const res =
+      route === 'Keep'
+        ? await wrenPost('promote-voice', { previewVoiceId })
+        : await wrenPost('design-voice', {});
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readPt(readRow('Book Two', 'wren-sparrow').overrideTtsVoices.qwen.name)).toBe('WREN-VOICE');
+  });
 
   it.each([
     ['design', 2],
@@ -3704,6 +3774,40 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       }
     },
   );
+
+  /* Missing at both looks of the scan and back afterwards: what the scan read decides, so the
+     write is refused rather than a later read finding nothing wrong. */
+  async function besideHidden(route: 'the JSON design' | 'Keep', file: string, from: string) {
+    await start({ here: false, confirmed: true, marks: [], by: 'Two' });
+    const wrenPost = (path: string, body: Row) =>
+      post('Book One', `wren/${path}`, { modelKey: QWEN_KEY, sampleVoiceId: 'wren', ...body });
+    const previewVoiceId =
+      route === 'Keep' ? (await wrenPost('design-voice', { preview: true })).body.voiceId : undefined;
+    Object.assign(hide, { file: join('Book Two', '.audiobook', file), from, looks: 2 });
+    const res =
+      route === 'Keep'
+        ? await wrenPost('promote-voice', { previewVoiceId })
+        : await wrenPost('design-voice', {});
+    expect(hide.looks).toBe(0); // hidden at both looks
+    hide.file = '';
+    for (const t of ['Book Two', 'Book Three', 'Book Four'])
+      expect(ptOf(readRow(t, SPARROW)), t).toBe('WREN-VOICE');
+    return res;
+  }
+
+  it.each(
+    (['the JSON design', 'Keep'] as const).flatMap((route) =>
+      (['state.json', 'cast.json'] as const).map((file) => [route, file] as const),
+    ),
+  )('%s: %s hidden through both looks of the scan is refused (#6665)', async (route, file) => {
+    const res = await besideHidden(route, file, 'planGroups');
+    expect(res.status, JSON.stringify(res.body)).toBeGreaterThanOrEqual(400);
+  });
+
+  it('writeMembers: a cast.json missing at both looks is not passed over (#6665)', async () => {
+    const res = await besideHidden('the JSON design', 'cast.json', 'writeMembers');
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  });
 
   it('a follower on the group copy of another marked row is not taken for a half-finished move', async () => {
     await start({ here: false, confirmed: true, marks: [], by: 'Two' });
