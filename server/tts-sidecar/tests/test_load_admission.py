@@ -582,6 +582,68 @@ def test_load_keeps_the_other_qwen_tier(monkeypatch, tier_client, caplog, first,
     assert _live_reservations() == []
 
 
+def _load_beside_the_other_tier(monkeypatch, client, caplog, resident: str, second: dict, total_mb: int) -> str:
+    """Load `second` beside the resident tier (refused, then admitted on the
+    retry) and return the one "beside the loaded Qwen" warning."""
+    fake = client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=total_mb)
+    fake._ensure_base17_loaded() if resident == "1.7b" else fake._ensure_base_loaded()
+
+    assert client.post("/load", json={"engine": "qwen", **second}).status_code == 503
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = client.post("/load", json={"engine": "qwen", **second}, headers=_RETRY)
+
+    assert r.status_code == 200
+    [line] = [m for m in caplog.messages if "beside the loaded Qwen" in m]
+    return line
+
+
+def test_a_06b_load_beside_the_17b_names_its_model(monkeypatch, tier_client, caplog):
+    line = _load_beside_the_other_tier(monkeypatch, tier_client, caplog, "1.7b", {}, 6144)
+
+    assert "model=0.6b" in line
+    assert "model=None" not in line
+
+
+def test_a_17b_load_beside_the_06b_still_names_17b(monkeypatch, tier_client, caplog):
+    line = _load_beside_the_other_tier(monkeypatch, tier_client, caplog, "0.6b", {"model": "1.7b"}, 8188)
+
+    assert "model=1.7b" in line
+
+
+@pytest.mark.parametrize(
+    "engine,model,label",
+    [("qwen", None, "0.6b"), ("qwen", "", "0.6b"), ("qwen", "1.7b", "1.7b"), ("kokoro", None, str(None))],
+    ids=["qwen-none", "qwen-empty", "qwen-17b", "kokoro"],
+)
+def test_admission_model_label(engine, model, label):
+    assert main._admission_model_label(engine, model) == label
+
+
+def test_a_06b_load_over_the_soft_threshold_names_its_model(monkeypatch, tier_client, caplog):
+    _tier_card(monkeypatch, tier_client.fake_qwen, total_mb=8188)
+    monkeypatch.setattr(main._placement.ledger, "_soft_capacity_mib", lambda total: 100)
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = tier_client.post("/load", json={"engine": "qwen"})
+
+    assert r.status_code == 200
+    [line] = [m for m in caplog.messages if "soft recycle threshold" in m]
+    assert "loading model=0.6b over" in line
+
+
+def test_a_06b_batch_that_does_not_fit_names_its_model(monkeypatch, batch_client, caplog):
+    # The route requires a model name, so a 0.6B batch arrives as "0.6b".
+    _fake_card(monkeypatch, free_mb=_NO_ROOM_MB, total_mb=8000)
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = _post_batch(batch_client)
+
+    assert r.status_code == 200
+    [line] = [m for m in caplog.messages if "loading anyway" in m]
+    assert "loading model=0.6b over" in line
+
+
 @pytest.mark.parametrize("model,total_mb", [("0.6b", 6144), ("1.7b", 8188)])
 def test_warm_synth_keeps_the_other_qwen_tier(monkeypatch, tier_client, caplog, model, total_mb):
     fake = tier_client.fake_qwen

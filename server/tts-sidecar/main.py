@@ -5743,6 +5743,14 @@ class _DriverMemReader:
 _DRIVER_MEM = _DriverMemReader()
 
 
+def _admission_model_label(engine: str, model: Optional[str]) -> str:
+    """The model name an admission warning prints."""
+    # The 0.6B is requested with no model name (#6729).
+    if engine == "qwen" and not model:
+        return "0.6b"
+    return str(model)
+
+
 class PlacementController:
     """Capacity-aware admission: decides which device (or cpu, or no
     capacity) a model load / synth op may proceed on, and reserves the
@@ -6614,7 +6622,7 @@ class PlacementController:
                     log.warning(
                         "admission (%s): loading model=%s over the soft recycle threshold on %s: "
                         "needs %d MiB, soft capacity %d MiB; admitted anyway",
-                        engine, model, held[0], max(peak - credit_mb, 0), soft,
+                        engine, _admission_model_label(engine, model), held[0], max(peak - credit_mb, 0), soft,
                     )
 
         # #6417 — warm op or load: the ladder above never frees the other Qwen
@@ -6650,7 +6658,8 @@ class PlacementController:
                         "beside the loaded Qwen %s model (~%d MiB), which is never unloaded for it, and "
                         "~%d MiB more in use on the card (other programs, the analyzer, other models); "
                         "admitted anyway",
-                        engine, "loading" if load else "running", model, card, max(peak - credit_mb, 0),
+                        engine, "loading" if load else "running", _admission_model_label(engine, model), card,
+                        max(peak - credit_mb, 0),
                         other, other_mb, max(total_mb - free_mb - own_mb - other_mb, 0),
                     )
 
@@ -15661,7 +15670,8 @@ async def synthesize_batch(req: Request) -> Response:
                     log.warning(
                         "admission (qwen): loading model=%s over the soft recycle threshold: "
                         "needs %d MiB and does not fit %s; loading anyway",
-                        model, adm["noCapacity"]["neededMb"], adm["noCapacity"]["deviceKey"],
+                        _admission_model_label("qwen", model), adm["noCapacity"]["neededMb"],
+                        adm["noCapacity"]["deviceKey"],
                     )
                 # A refusal carries no "device": the engine's own pref then applies.
                 result = await asyncio.to_thread(
