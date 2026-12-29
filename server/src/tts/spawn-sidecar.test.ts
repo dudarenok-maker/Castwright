@@ -22,6 +22,8 @@ import {
   sidecarCeilingMismatch,
   findListenerPid,
   rearmSidecarParent,
+  expectedSidecarCeilings,
+  type SidecarHealthProbe,
 } from './spawn-sidecar.js';
 
 interface FakeChild extends EventEmitter {
@@ -1591,6 +1593,25 @@ describe('sidecarCeilingMismatch — per-card free floor', () => {
   it('is null when every reported card free-floor matches (or no expectation is configured)', () => {
     const health = { memRestartMb: null, vramRestartMb: null, gpus: [{ idx: 0, freeFloorMb: null }] } as any;
     expect(sidecarCeilingMismatch(health)).toBeNull();
+  });
+});
+
+describe('expectedSidecarCeilings — automatic (0) and off (-1) set no expectation (#6775)', () => {
+  const names = ['SIDECAR_RESTART_MB', 'SIDECAR_VRAM_RESTART_MB'];
+
+  it.each(['0', '-1'])('%s never mismatches a sidecar that reports its own ceilings', (value) => {
+    const prev = names.map((n) => process.env[n]);
+    for (const n of names) process.env[n] = value;
+    try {
+      expect(expectedSidecarCeilings()).toEqual({ memRestartMb: null, vramRestartMb: null });
+      const health = { memRestartMb: 47583, vramRestartMb: 8414 } as SidecarHealthProbe;
+      expect(sidecarCeilingMismatch(health)).toBeNull();
+    } finally {
+      names.forEach((n, i) => {
+        if (prev[i] === undefined) delete process.env[n];
+        else process.env[n] = prev[i];
+      });
+    }
   });
 });
 

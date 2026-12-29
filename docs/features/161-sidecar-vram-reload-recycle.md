@@ -64,7 +64,8 @@ unload that fails to free is visible.
 **Lever B — VRAM-keyed recycle.** `_cuda_vram_mb()` returns
 (allocated, reserved, total). New thresholds `_vram_recycle_soft_threshold_mb` /
 `_vram_restart_threshold_mb` default to 90% / 98% of device total (auto-scale),
-overridable via `SIDECAR_VRAM_RECYCLE_SOFT_MB` / `SIDECAR_VRAM_RESTART_MB`. The
+overridable via `SIDECAR_VRAM_RECYCLE_SOFT_MB` / `SIDECAR_VRAM_RESTART_MB`
+(`0` = automatic, `-1` = off, #6775). The
 watchdog gains two branches (evaluated after both host branches, keyed on
 **reserved**, reusing the generic `_should_restart` / `_should_soft_recycle`):
 soft → `recycle_pending` (clean boundary recycle), hard → `_schedule_restart_exit`

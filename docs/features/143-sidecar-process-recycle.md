@@ -50,7 +50,7 @@ The original ceiling above was keyed on **RSS**, which is wrong: the OOM-relevan
 
 - **New seams:** `SIDECAR_RSS_RESTART_MB` env; `_mem_restart_threshold_mb()`, `_should_restart_for_rss()`, `_schedule_rss_restart_exit()` / `_rss_restart_now()` (the last is the test seam); exit code 43.
 - **Invariants preserved:** the soft-reclaim + per-tick logging behaviour; `/debug/memory` shape; the watchdog never dies on a transient error. Relies on srv-15 (any-exit respawn) + srv-16 (audio-exists skip) — both already merged.
-- **Reversibility:** set `SIDECAR_RSS_RESTART_MB=0` to disable recycling entirely (back to plan-141 behaviour).
+- **Reversibility:** set `SIDECAR_RESTART_MB=-1` to turn the host restart limit off (back to plan-141 behaviour). `0` means automatic (#6775).
 
 ## Invariants to preserve
 
@@ -63,7 +63,7 @@ The original ceiling above was keyed on **RSS**, which is wrong: the OOM-relevan
 
 Automated (`npm run test:sidecar`, `server/tts-sidecar/tests/test_memory.py`):
 
-- `_mem_restart_threshold_mb()` parsing: override, `0`=disabled, garbage→RAM default, unset→55% of total RAM, and disabled-without-psutil.
+- `_mem_restart_threshold_mb()` parsing: override, `0`=automatic, `-1`=off (#6775), garbage→RAM default, unset→70% of total RAM, and disabled-without-psutil.
 - `_should_restart_for_rss()` decision (inclusive at threshold; disabled ceiling never fires).
 - `_schedule_rss_restart_exit()` idempotency (two over-ceiling ticks → one exit), with `_rss_restart_now` patched so the timer can't kill the suite.
 

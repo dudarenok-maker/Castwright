@@ -295,14 +295,14 @@ def test_process_commit_mb_none_without_psutil(monkeypatch):
 
 
 def test_mem_restart_threshold_parsing(monkeypatch):
-    """Explicit override honoured; 0 disables; garbage falls through to the
+    """Explicit override honoured; -1 disables; garbage falls through to the
     RAM-based default; unset → 70% of total physical RAM."""
     import psutil
 
     monkeypatch.setenv("SIDECAR_RESTART_MB", "30000")
     assert main._mem_restart_threshold_mb() == 30000.0
 
-    monkeypatch.setenv("SIDECAR_RESTART_MB", "0")
+    monkeypatch.setenv("SIDECAR_RESTART_MB", "-1")
     assert main._mem_restart_threshold_mb() == 0.0  # disabled
 
     monkeypatch.setenv("SIDECAR_RESTART_MB", "garbage")
@@ -1067,10 +1067,9 @@ def test_recycle_log_with_no_threshold_variables_set(monkeypatch, caplog, drain)
     assert f"reserved VRAM 7827MB (soft threshold {soft}, hard ceiling {ceiling})" in line
 
 
-@pytest.mark.parametrize("off", ["0", "-1"])
-def test_recycle_log_prints_every_off_threshold_as_disabled(monkeypatch, caplog, drain, off):
+def test_recycle_log_prints_every_off_threshold_as_disabled(monkeypatch, caplog, drain):
     for var in _THRESHOLD_VARS:
-        monkeypatch.setenv(var, off)
+        monkeypatch.setenv(var, "-1")
     line = _post_recycle(monkeypatch, caplog, (3000.0, 7827.0, 8188.0), True)
     assert "committed 28598MB (soft threshold DISABLED, hard ceiling DISABLED)" in line
     assert "reserved VRAM 7827MB (soft threshold DISABLED, hard ceiling DISABLED)" in line
@@ -1168,7 +1167,7 @@ def test_watchdog_vram_soft_sets_recycle_pending(monkeypatch):
     """Reserved VRAM in [soft, hard) flags `recycle_pending` (the SAME flag the
     host soft-recycle uses) and does NOT exit. Host ceilings disabled so only the
     VRAM branch can fire."""
-    monkeypatch.setenv("SIDECAR_RESTART_MB", "0")  # host hard disabled
+    monkeypatch.setenv("SIDECAR_RESTART_MB", "-1")  # host hard disabled
     monkeypatch.setenv("SIDECAR_RECYCLE_SOFT_MB", "0")  # host soft disabled
     monkeypatch.setenv("SIDECAR_RSS_WARN_MB", "0")  # skip the reclaim branch
     monkeypatch.setenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", "7000")
@@ -1195,7 +1194,7 @@ def test_watchdog_vram_soft_sets_recycle_pending(monkeypatch):
 def test_watchdog_vram_hard_exits(monkeypatch):
     """Reserved VRAM at/above the hard ceiling schedules the self-exit, labelled
     'reserved VRAM' so the log names which pressure tripped."""
-    monkeypatch.setenv("SIDECAR_RESTART_MB", "0")  # host hard disabled
+    monkeypatch.setenv("SIDECAR_RESTART_MB", "-1")  # host hard disabled
     monkeypatch.setenv("SIDECAR_RECYCLE_SOFT_MB", "0")
     monkeypatch.setenv("SIDECAR_RSS_WARN_MB", "0")
     monkeypatch.setenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", "7000")
@@ -1219,7 +1218,7 @@ def test_watchdog_vram_hard_exits(monkeypatch):
 def test_watchdog_no_vram_branch_when_cuda_unavailable(monkeypatch):
     """When CUDA is unavailable (_cuda_vram_mb → all None) the VRAM branches are
     skipped entirely — no crash, no spurious recycle."""
-    monkeypatch.setenv("SIDECAR_RESTART_MB", "0")
+    monkeypatch.setenv("SIDECAR_RESTART_MB", "-1")
     monkeypatch.setenv("SIDECAR_RECYCLE_SOFT_MB", "0")
     monkeypatch.setenv("SIDECAR_RSS_WARN_MB", "0")
     monkeypatch.setattr(main, "_recycle_pending", False)
@@ -1247,6 +1246,89 @@ def test_health_reports_vram_fields(monkeypatch):
         body = client.get("/health").json()
     assert body["vram_reserved_mb"] == 7500.0
     assert body["vram_total_mb"] == 8188.0
+
+
+# --- #6775: 0 is automatic, below 0 is off, for the three memory guards ---
+
+_GUARDS = {
+    "SIDECAR_RESTART_MB": lambda: main._mem_restart_threshold_mb(),
+    "SIDECAR_VRAM_RECYCLE_SOFT_MB": lambda: main._vram_recycle_soft_threshold_mb(8000.0),
+    "SIDECAR_VRAM_RESTART_MB": lambda: main._vram_restart_threshold_mb(8000.0),
+}
+
+
+@pytest.mark.parametrize("var", _GUARDS)
+@pytest.mark.parametrize("value", ["0", "0.0", "-0", "garbage", ""])
+def test_memory_guard_zero_or_unreadable_is_the_automatic_value(monkeypatch, var, value):
+    monkeypatch.delenv(var, raising=False)
+    auto = _GUARDS[var]()
+    assert auto > 0
+    monkeypatch.setenv(var, value)
+    assert _GUARDS[var]() == pytest.approx(auto, rel=1e-3)
+
+
+@pytest.mark.parametrize("var", _GUARDS)
+@pytest.mark.parametrize("value", ["-1", "-500", "-inf", "inf", "nan"])
+def test_memory_guard_negative_or_non_finite_is_off(monkeypatch, var, value):
+    monkeypatch.setenv(var, value)
+    assert _GUARDS[var]() == 0.0
+
+
+@pytest.mark.parametrize("var", _GUARDS)
+def test_memory_guard_real_value_is_used(monkeypatch, var):
+    monkeypatch.setenv(var, "1234")
+    assert _GUARDS[var]() == 1234.0
+
+
+def _watchdog_tick(monkeypatch, value, commit, reserved):
+    """One watchdog sample with all three guards at `value`, on an 8000 MB card."""
+    for var in _GUARDS:
+        monkeypatch.setenv(var, value)
+    monkeypatch.setenv("SIDECAR_RECYCLE_SOFT_MB", "0")
+    monkeypatch.setenv("SIDECAR_RSS_WARN_MB", "0")
+    monkeypatch.setattr(main, "_recycle_pending", False)
+    monkeypatch.setattr(main, "_process_mem", lambda: {"rss_mb": 5000.0})
+    monkeypatch.setattr(main, "_process_commit_mb", lambda: commit)
+    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: (reserved, reserved, 8000.0))
+    monkeypatch.setattr(main, "_check_per_card_ceilings", lambda *a, **k: None)
+    scheduled: list = []
+    monkeypatch.setattr(main, "_schedule_restart_exit", lambda *a: scheduled.append(a))
+    monkeypatch.setattr(main.asyncio, "sleep", _fake_sleep_breaking_after(2))
+    with pytest.raises(_StopLoop):
+        asyncio.run(main._memory_watchdog())
+    return scheduled
+
+
+def test_watchdog_never_trips_with_the_guards_off(monkeypatch):
+    assert _watchdog_tick(monkeypatch, "-1", 10.0**9, 10.0**9) == []
+    assert main._recycle_pending is False
+
+
+def test_watchdog_host_guard_trips_at_the_automatic_value_with_0(monkeypatch):
+    scheduled = _watchdog_tick(monkeypatch, "0", 10.0**9, 100.0)
+    assert [a[1] for a in scheduled] == [main._mem_restart_threshold_mb()]
+    assert scheduled[0][1] > 0
+
+
+def test_watchdog_vram_guards_trip_at_the_automatic_values_with_0(monkeypatch):
+    scheduled = _watchdog_tick(monkeypatch, "0", 100.0, 7900.0)
+    assert [(a[1], a[2]) for a in scheduled] == [(pytest.approx(7840.0), "reserved VRAM")]
+
+    assert _watchdog_tick(monkeypatch, "0", 100.0, 7300.0) == []
+    assert main._recycle_pending is True
+
+
+@pytest.mark.parametrize("value", ["-1", "nan", "inf"])
+def test_health_reports_no_ceiling_when_the_guard_is_off(monkeypatch, value):
+    monkeypatch.setenv("SIDECAR_RESTART_MB", value)
+    monkeypatch.setenv("SIDECAR_VRAM_RESTART_MB", value)
+    monkeypatch.delitem(main.ENGINES, "kokoro", raising=False)
+    monkeypatch.setitem(main.ENGINES, "qwen", main.QwenEngine())
+    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: (5000.0, 7500.0, 8000.0))
+    with TestClient(main.app) as client:
+        body = client.get("/health").json()
+    assert body["mem_restart_mb"] is None
+    assert body["vram_restart_mb"] is None
 
 
 def test_health_reports_vram_by_device(monkeypatch):

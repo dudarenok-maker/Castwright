@@ -1175,7 +1175,7 @@ def test_unknown_attribution_says_so(monkeypatch, tier_client, caplog, route):
 
 
 def test_the_kept_tier_warning_names_no_soft_threshold_that_is_off(monkeypatch, tier_client, caplog):
-    monkeypatch.setenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", "0")
+    monkeypatch.setenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", "-1")
     _stub_foreign_pid(monkeypatch, None)
     line = _retry_beside_the_17b(monkeypatch, tier_client, caplog, "load")
     assert "loading model=0.6b is over the usual booking limit on cuda:0: needs 3072 MiB beside the loaded" in line
@@ -1231,7 +1231,7 @@ def test_the_batch_warning_with_no_graphics_card_names_none(monkeypatch, batch_c
 
 
 def test_the_batch_warning_names_no_soft_threshold_that_is_off(monkeypatch, batch_client, caplog):
-    monkeypatch.setenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", "0")
+    monkeypatch.setenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", "-1")
     _fake_card(monkeypatch, free_mb=_NO_ROOM_MB, total_mb=8000)
 
     with caplog.at_level(logging.WARNING, logger="sidecar"):

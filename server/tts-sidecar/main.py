@@ -12445,18 +12445,28 @@ _VRAM_SOFT_FRACTION = 0.90
 _VRAM_HARD_FRACTION = 0.98
 
 
+def _memory_guard_override_mb(name: str) -> Optional[float]:
+    """The override (MB) of one of the three memory guards, or None for the
+    automatic value: unset, unreadable and 0 are automatic (#6775). Below 0 is
+    off, returned as 0; so are nan and inf, which /health cannot serialise."""
+    try:
+        mb = float(os.environ.get(name, ""))
+    except ValueError:
+        return None
+    if mb == 0:
+        return None
+    return mb if math.isfinite(mb) and mb > 0 else 0.0
+
+
 def _vram_recycle_soft_threshold_mb(total_mb: Optional[float]) -> float:
     """Reserved-VRAM (MB) at which the watchdog sets `recycle_pending` (the SAME
     flag the host soft-recycle uses, so the server's chapter-boundary recycle
     fires unchanged). Default = `_VRAM_SOFT_FRACTION` × device total (auto-scales
-    to the card). Override SIDECAR_VRAM_RECYCLE_SOFT_MB (absolute MB);
-    <=0 / garbage with no readable total → 0 (disabled)."""
-    env = os.environ.get("SIDECAR_VRAM_RECYCLE_SOFT_MB")
-    if env is not None:
-        try:
-            return float(env)
-        except (TypeError, ValueError):
-            pass
+    to the card). Override SIDECAR_VRAM_RECYCLE_SOFT_MB (absolute MB; 0 = auto,
+    -1 = off). Automatic with no readable total → 0 (disabled)."""
+    override = _memory_guard_override_mb("SIDECAR_VRAM_RECYCLE_SOFT_MB")
+    if override is not None:
+        return override
     if total_mb and total_mb > 0:
         return _VRAM_SOFT_FRACTION * total_mb
     return 0.0
@@ -12466,14 +12476,12 @@ def _vram_restart_threshold_mb(total_mb: Optional[float]) -> float:
     """Reserved-VRAM (MB) HARD ceiling → self-exit (code 43) so the supervisor
     respawns a fresh CUDA context (the only thing that resets a spilled pool).
     Default = `_VRAM_HARD_FRACTION` × device total. Override
-    SIDECAR_VRAM_RESTART_MB (absolute MB); <=0 / garbage with no readable
-    total → 0 (disabled)."""
-    env = os.environ.get("SIDECAR_VRAM_RESTART_MB")
-    if env is not None:
-        try:
-            return float(env)
-        except (TypeError, ValueError):
-            pass
+    SIDECAR_VRAM_RESTART_MB (absolute MB; 0 = auto, -1 = off; the per-card
+    check in `_check_per_card_ceilings` does not read it). Automatic with no
+    readable total → 0 (disabled)."""
+    override = _memory_guard_override_mb("SIDECAR_VRAM_RESTART_MB")
+    if override is not None:
+        return override
     if total_mb and total_mb > 0:
         return _VRAM_HARD_FRACTION * total_mb
     return 0.0
@@ -12561,15 +12569,12 @@ def _mem_restart_threshold_mb() -> float:
     to respawn it (process recycling). Default = 70% of total physical RAM so it
     scales with the box (~45 GB on 64 GB) — below the ~85% commit cliff that
     crashed the run on 2026-05-30 (private ~54 GB), with margin for the watchdog's
-    60 s sampling. Override SIDECAR_RESTART_MB (absolute MB); <=0 disables
-    recycling. Returns 0 (disabled) when psutil can't read total RAM and no
-    override is set — never guess a ceiling that might fire on a healthy box."""
-    env = os.environ.get("SIDECAR_RESTART_MB")
-    if env is not None:
-        try:
-            return float(env)
-        except (TypeError, ValueError):
-            pass
+    60 s sampling. Override SIDECAR_RESTART_MB (absolute MB; 0 = auto, -1 = off).
+    Returns 0 (disabled) when psutil can't read total RAM and no override is
+    set — never guess a ceiling that might fire on a healthy box."""
+    override = _memory_guard_override_mb("SIDECAR_RESTART_MB")
+    if override is not None:
+        return override
     if psutil is not None:
         try:
             return 0.70 * psutil.virtual_memory().total / 1_000_000.0
