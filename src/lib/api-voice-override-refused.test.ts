@@ -88,3 +88,17 @@ describe('api.setVoiceOverride — 409 refusal', () => {
     expect(err.body.code).toBe('scan_blind');
   });
 });
+
+/* PR #6738 review pass 3 -- two characters of a book can be on one voice id. */
+describe('api.setVoiceOverride — the character it starts at (#6604)', () => {
+  it('sends the character id', async () => {
+    const fetchMock = vi.fn((_url: string, _init: RequestInit) => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal('fetch', fetchMock);
+    await api.setVoiceOverride('olga', null, { bookId: 'b2', characterId: 'olya' });
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).toEqual({
+      override: null,
+      bookId: 'b2',
+      characterId: 'olya',
+    });
+  });
+});

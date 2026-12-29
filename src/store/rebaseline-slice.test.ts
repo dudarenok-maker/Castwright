@@ -168,6 +168,56 @@ describe('rebaselineSlice — propose', () => {
     },
   );
 
+  it('startProposing leaves the named rows unticked, also when their design is ready (#6604)', () => {
+    let s = freshOpen();
+    s = reducer(s, rebaselineActions.startProposing({ unticked: ['maerin'] }));
+    expect(s.proposals.maerin.include).toBe(false);
+    expect(s.proposals.marlow.include).toBe(true);
+    s = reducer(
+      s,
+      rebaselineActions.proposalReady({ characterId: 'maerin', persona: 'p', proposedVoiceId: 'v' }),
+    );
+    expect(s.proposals.maerin.include).toBe(false);
+  });
+
+  /* #6604 — a design the user asked for on an unticked row. */
+  describe('a queued design on an unticked row', () => {
+    const queued = () => {
+      let s = freshOpen();
+      s = reducer(s, rebaselineActions.startProposing({}));
+      s = reducer(
+        s,
+        rebaselineActions.proposalReady({ characterId: 'maerin', persona: 'p', proposedVoiceId: 'v', include: false }),
+      );
+      return reducer(s, rebaselineActions.proposalQueued({ characterId: 'maerin' }));
+    };
+
+    it('ticks it', () => {
+      const s = reducer(
+        queued(),
+        rebaselineActions.proposalReady({ characterId: 'maerin', persona: 'p', proposedVoiceId: 'new' }),
+      );
+      expect(s.proposals.maerin).toMatchObject({ status: 'ready', proposedVoiceId: 'new', include: true });
+    });
+
+    it.each([1, 2])('unticks it again when the design fails, asked for %i time(s)', (times) => {
+      let s = queued();
+      if (times === 2) s = reducer(s, rebaselineActions.proposalQueued({ characterId: 'maerin' }));
+      s = reducer(s, rebaselineActions.proposalFailed({ characterId: 'maerin', error: 'x' }));
+      expect(s.proposals.maerin).toMatchObject({ status: 'ready', proposedVoiceId: 'v', include: false });
+    });
+
+    it("keeps the user's own untick while it was queued", () => {
+      let s = queued();
+      s = reducer(s, rebaselineActions.toggleProposalInclude({ characterId: 'maerin' }));
+      s = reducer(
+        s,
+        rebaselineActions.proposalReady({ characterId: 'maerin', persona: 'p', proposedVoiceId: 'new' }),
+      );
+      expect(s.proposals.maerin.include).toBe(false);
+    });
+  });
+
   it('proposalUnchanged marks a row as kept with its existing voiceId (excluded from the write)', () => {
     let s = freshOpen();
     s = reducer(s, rebaselineActions.startProposing({}));
@@ -192,6 +242,50 @@ describe('rebaselineSlice — propose', () => {
       rebaselineActions.setProposalPersona({ characterId: 'maerin', persona: 'edited' }),
     );
     expect(s.proposals.maerin.persona).toBe('edited');
+  });
+
+  /* #6604: a row that waits for the user's tick before anything is designed. */
+  it('holds a row, unticked, and brings it back there from the queue and from a failed design', () => {
+    const id = { characterId: 'maerin' };
+    let s = reducer(
+      undefined,
+      rebaselineActions.begin({ bookId: 'b1', selectedCharacterIds: ['maerin'] }),
+    );
+    s = reducer(s, rebaselineActions.startProposing({ unticked: ['maerin'] }));
+    s = reducer(s, rebaselineActions.proposalHeld(id));
+    expect(s.proposals.maerin).toMatchObject({ status: 'held', include: false });
+
+    s = reducer(s, rebaselineActions.toggleProposalInclude(id));
+    s = reducer(s, rebaselineActions.proposalQueued(id));
+    s = reducer(s, rebaselineActions.proposalFailed({ ...id, error: 'x' }));
+    expect(s.proposals.maerin).toMatchObject({ status: 'held', include: false, error: 'x' });
+
+    s = reducer(s, rebaselineActions.toggleProposalInclude(id));
+    s = reducer(s, rebaselineActions.proposalQueued(id));
+    s = reducer(s, rebaselineActions.toggleProposalInclude(id));
+    s = reducer(s, rebaselineActions.proposalHeld(id));
+    expect(s.proposals.maerin).toMatchObject({ status: 'held', include: false });
+    expect(s.proposals.maerin).not.toHaveProperty('fallback');
+    expect(s.proposals.maerin).not.toHaveProperty('includeBefore');
+
+    /* Held while ticked: the tick goes. */
+    s = reducer(s, rebaselineActions.toggleProposalInclude(id));
+    s = reducer(s, rebaselineActions.proposalHeld(id));
+    expect(s.proposals.maerin.include).toBe(false);
+  });
+
+  it('gives a ready row unticked in the queue its voice back, unticked', () => {
+    const id = { characterId: 'maerin' };
+    let s = reducer(
+      undefined,
+      rebaselineActions.begin({ bookId: 'b1', selectedCharacterIds: ['maerin'] }),
+    );
+    s = reducer(s, rebaselineActions.startProposing({}));
+    s = reducer(s, rebaselineActions.proposalReady({ ...id, persona: 'p', proposedVoiceId: 'v' }));
+    s = reducer(s, rebaselineActions.proposalQueued(id));
+    s = reducer(s, rebaselineActions.toggleProposalInclude(id));
+    s = reducer(s, rebaselineActions.proposalHeld(id));
+    expect(s.proposals.maerin).toMatchObject({ status: 'ready', proposedVoiceId: 'v', include: false });
   });
 
   it('toggleProposalInclude flips include for non-failed rows only', () => {

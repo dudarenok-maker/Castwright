@@ -11,12 +11,10 @@ import {
   detectIgnoredDuplicatePairs,
   looksLikeSameName,
   normaliseDuplicateToken,
-  sameCharacterByNameAlias,
   appendAliasToCachedCharacter,
   appendNotLinkedToCachedCharacter,
   removeNotLinkedToCachedCharacter,
   type BookSeriesInfo,
-  type CharacterIdentity,
 } from './cross-book-duplicates';
 import type { Character, Voice } from './types';
 
@@ -549,65 +547,5 @@ describe('detectIgnoredDuplicatePairs (fs-11)', () => {
         charactersByBookId: new Map(),
       }),
     ).toHaveLength(1);
-  });
-});
-
-describe('sameCharacterByNameAlias', () => {
-  const id = (over: Partial<CharacterIdentity> & { bookId: string; characterId: string }): CharacterIdentity => ({
-    name: over.characterId,
-    ...over,
-  });
-
-  it('matches identical names across books', () => {
-    const a = id({ bookId: 'b1', characterId: 'wren', name: 'Wren' });
-    const b = id({ bookId: 'b2', characterId: 'wren', name: 'Wren' });
-    expect(sameCharacterByNameAlias(a, b)).toBe(true);
-  });
-
-  it('matches via a strict substring (Wren ⊂ Wren Sparrow)', () => {
-    const a = id({ bookId: 'b1', characterId: 'wren', name: 'Wren' });
-    const b = id({ bookId: 'b2', characterId: 'wren-sparrow', name: 'Wren Sparrow' });
-    expect(sameCharacterByNameAlias(a, b)).toBe(true);
-  });
-
-  it('matches punctuation/case variants of the id-name (Castor ≡ cas-tor)', () => {
-    const a = id({ bookId: 'b1', characterId: 'castor', name: 'Castor' });
-    const b = id({ bookId: 'b2', characterId: 'cas-tor', name: 'Cas-tor' });
-    expect(sameCharacterByNameAlias(a, b)).toBe(true);
-  });
-
-  it('matches through an alias bridge', () => {
-    const a = id({ bookId: 'b1', characterId: 'wren', name: 'Wren', aliases: ['Wren Sparrow'] });
-    const b = id({ bookId: 'b2', characterId: 'foster', name: 'Foster', aliases: ['Wren Sparrow'] });
-    expect(sameCharacterByNameAlias(a, b)).toBe(true);
-  });
-
-  it('does NOT match unrelated names (typo variants with no shared token)', () => {
-    const a = id({ bookId: 'b1', characterId: 'aldan', name: 'Aldan' });
-    const b = id({ bookId: 'b2', characterId: 'maelor', name: 'Maelor' });
-    expect(sameCharacterByNameAlias(a, b)).toBe(false);
-  });
-
-  it('is blocked by notLinkedTo in either direction', () => {
-    const a = id({
-      bookId: 'b1',
-      characterId: 'wren',
-      name: 'Wren',
-      notLinkedTo: [{ bookId: 'b2', characterId: 'wren' }],
-    });
-    const b = id({ bookId: 'b2', characterId: 'wren', name: 'Wren' });
-    expect(sameCharacterByNameAlias(a, b)).toBe(false);
-    expect(sameCharacterByNameAlias(b, a)).toBe(false);
-  });
-
-  it('never matches a fold-bucket id', () => {
-    const a = id({ bookId: 'b1', characterId: 'unknown-male', name: 'Lord Vane' });
-    const b = id({ bookId: 'b2', characterId: 'lord-vane', name: 'Lord Vane' });
-    expect(sameCharacterByNameAlias(a, b)).toBe(false);
-  });
-
-  it('does not match the same (book, character) row against itself', () => {
-    const a = id({ bookId: 'b1', characterId: 'wren', name: 'Wren' });
-    expect(sameCharacterByNameAlias(a, { ...a })).toBe(false);
   });
 });

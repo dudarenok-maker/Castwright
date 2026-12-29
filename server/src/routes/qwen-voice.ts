@@ -93,7 +93,7 @@ import {
 import { PREVIEW_SUFFIX, previewTag, previewVoiceIdFor } from '../tts/preview-voice-id.js';
 import { buildHintFromCast, toVoiceLike, type CastCharacter } from '../tts/synthesise-chapter.js';
 import { forEachMatchingCastCharacter, hasClonedSlotAmongMatches, normaliseCastCharacter } from './voices.js';
-import { apartFromOrigin, declinerUuidsOf, notLinkedToPair, type ApartTest } from '../workspace/series-voice-group.js';
+import { apartFromOrigin, declinerUuidsOf, notLinkedToPair, type ApartTest, type WriteOrigin } from '../workspace/series-voice-group.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
 import {
@@ -1755,6 +1755,7 @@ export async function separateVoiceLocked(
     throw new RetryableForkError('A book in this series changed while the voice was being separated; try again.');
   }
 
+  const apart = await apartFromOrigin({ bookDir, characterId }, true); // #6604
   const linkId = x.voiceId ?? x.id;
   const oldUuid = x.voiceUuid ?? undefined;
   const newUuid = nanoid();
@@ -1828,7 +1829,7 @@ export async function separateVoiceLocked(
     const ownBookId = await readBookId(bookDir);
     for (let i = 0; i < fresh.characters.length; i++) {
       const c = fresh.characters[i];
-      if ((c.voiceId ?? c.id) !== linkId || !holds(c)) continue;
+      if ((c.voiceId ?? c.id) !== linkId || !holds(c) || apart(c, bookDir)) continue;
       fresh.characters[i] = withForkedUuid(c, newUuid);
       if (ownBookId) moved.push({ bookId: ownBookId, characterId: c.id });
       if (c.id !== characterId) movedSameBook.push(c.id);
@@ -2153,6 +2154,7 @@ async function stampOwnRow(
   sameBookLinkId?: string,
   rekey?: { from: string; to: string; prints: Map<string, string | null>; copied: string[] },
 ): Promise<string | undefined> {
+  const apart = await apartFromOrigin({ bookDir, characterId }, true); // #6604
   return withCastLock(bookDir, async () => {
     const fresh = await readJson<CastFile>(castJsonPath(bookDir));
     const idx = fresh?.characters?.findIndex((c) => c.id === characterId) ?? -1;
@@ -2162,7 +2164,7 @@ async function stampOwnRow(
     const before = [...fresh.characters];
     for (let i = 0; i < fresh.characters.length; i++) {
       const c = fresh.characters[i];
-      if (c.voiceUuid || (i !== idx && borrowsVoiceLink(c, before))) continue; // #6243
+      if (c.voiceUuid || (i !== idx && (borrowsVoiceLink(c, before) || apart(c, bookDir)))) continue; // #6243
       if (i === idx || (sameBookLinkId !== undefined && (c.voiceId ?? c.id) === sameBookLinkId)) {
         const stamped = { ...c, voiceUuid: uuid };
         if (rekey) refreshVariantCopies(c, rekey.from, rekey.to, rekey.prints, rekey.copied);
@@ -2223,8 +2225,9 @@ async function ensureCharacterVoiceUuidStep(
    mints in flight, by series and link id, each to the uuid it stamps on its row.
    The design lock is per book, so two books of one series can mint the same
    uuid-less link at once ("Design full cast" on two books); each minting its own
-   uuid let their walks race and split the link across two voices. */
-const seriesMints = new Map<string, Promise<string | undefined>>();
+   uuid let their walks race and split the link across two voices. #6604: not for a
+   row marked "Not the same character" as the minting one: that is another voice. */
+const seriesMints = new Map<string, { origin: WriteOrigin; minting: Promise<string | undefined> }>();
 const seriesMintKey = (series: { author: string; series: string }, linkId: string): string =>
   JSON.stringify([series.author, series.series, linkId]);
 
@@ -2248,15 +2251,17 @@ async function readOrMintVoiceUuid(
     for (let inFlight = seriesMints.get(key); inFlight; inFlight = seriesMints.get(key)) {
       /* #4072 (review pass 1) — a mint that stamped some books and then failed
          still names its uuid (withStampedUuid): adopt that one, never a new one. */
-      const adopted = await inFlight.catch((e: unknown) => (e as { stampedVoiceUuid?: string } | undefined)?.stampedVoiceUuid);
-      if (adopted) return stampOwnRow(bookDir, characterId, adopted, linkId);
+      const adopted = await inFlight.minting.catch((e: unknown) => (e as { stampedVoiceUuid?: string } | undefined)?.stampedVoiceUuid);
+      if (adopted && !(await apartFromOrigin(inFlight.origin))(character, bookDir)) {
+        return stampOwnRow(bookDir, characterId, adopted, linkId);
+      }
     }
     const minting = mintSeriesVoiceUuid(bookDir, characterId, linkId, seriesFilter);
-    seriesMints.set(key, minting);
+    seriesMints.set(key, { origin: { bookDir, characterId }, minting });
     try {
       return await minting;
     } finally {
-      if (seriesMints.get(key) === minting) seriesMints.delete(key);
+      if (seriesMints.get(key)?.minting === minting) seriesMints.delete(key);
     }
   }
   return mintBookVoiceUuid(bookDir, characterId, unconfirmed);
@@ -2373,6 +2378,7 @@ async function mintBookVoiceUuid(bookDir: string, characterId: string, recordSep
      lock: re-check `voiceUuid` (another concurrent mint may have landed)
      and re-derive the linked-sibling set from a FRESH cast, not the one
      captured above. */
+  const apart = await apartFromOrigin({ bookDir, characterId }, true); // #6604
   return withCastLock(bookDir, async () => {
     const freshCast = await readJson<CastFile>(castJsonPath(bookDir));
     const freshChar = freshCast?.characters?.find((c) => c.id === characterId);
@@ -2412,7 +2418,7 @@ async function mintBookVoiceUuid(bookDir: string, characterId: string, recordSep
       const before = [...freshCast.characters];
       for (let i = 0; i < freshCast.characters.length; i++) {
         if (freshCast.characters[i].voiceUuid) continue;
-        if (before[i].id !== characterId && borrowsVoiceLink(before[i], before)) continue; // #6243
+        if (before[i].id !== characterId && (borrowsVoiceLink(before[i], before) || apart(before[i], bookDir))) continue; // #6243
         if ((freshCast.characters[i].voiceId ?? freshCast.characters[i].id) === linkId) {
           const stamped = { ...freshCast.characters[i], voiceUuid: uuid };
           freshCast.characters[i] = hasBase ? withRekeyedVariants(stamped, legacyKey, `qwen-${uuid}`) : stamped;
@@ -3082,9 +3088,10 @@ async function landStagedDesign(
     });
     if (p.persistSlot && !p.emotion && !p.preview && cast) {
       let slotted = false;
+      const apart = await apartFromOrigin({ bookDir: p.bookDir, characterId: p.characterId }, true); // #6604
       const characters = cast.characters.map((c) => {
         if (c.overrideTtsVoices?.qwen || characterHasClonedSlot(c) || qwenStorageKey(c, c.id) !== base) return c;
-        if (c.id !== p.characterId && borrowsVoiceLink(c, cast.characters)) return c; // #6243
+        if (c.id !== p.characterId && (borrowsVoiceLink(c, cast.characters) || apart(c, p.bookDir))) return c; // #6243
         slotted = true;
         return { ...c, overrideTtsVoices: { ...c.overrideTtsVoices, qwen: { name: voiceId } } };
       });
