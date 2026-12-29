@@ -190,7 +190,7 @@ describe('fetchPdnc', () => {
       const saved = readFileSync(join(dir, 'Emma', 'quotation_info.csv'), 'utf8');
       expect(saved).toMatch(/\/data\/Emma\/quotation_info\.csv$/);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -202,7 +202,7 @@ describe('fetchPdnc', () => {
       ).rejects.toThrow(/404/);
       expect(() => loadPdncNovel(dir, PDNC_NOVELS[0])).toThrow(/ENOENT/);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

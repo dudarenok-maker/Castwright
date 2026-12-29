@@ -54,7 +54,7 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'format-matrix-index-'));
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 /* The app's own analyzer, answered by an invented engine in place of its transport. */
 function analyzer(sent: string[], brokenUnits = false) {

@@ -80,7 +80,7 @@ describe('dialogueMark', () => {
 
 describe('otherPassages', () => {
   const dir = mkdtempSync(join(tmpdir(), 'other-sample-'));
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   const list: OtherBook[] = Array.from({ length: 10 }, (_, i) => ({
     id: i + 1,

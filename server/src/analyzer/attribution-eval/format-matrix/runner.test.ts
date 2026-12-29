@@ -115,7 +115,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'format-matrix-'));
   log = [];
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 const lists = (...manifest: Passage[]): Lists => ({ manifest, pilot: [] });
 

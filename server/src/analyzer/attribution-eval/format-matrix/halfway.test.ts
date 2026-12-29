@@ -143,7 +143,7 @@ const english = (first: ResultLine[]) =>
   input({ gemini: [...first, ...both(FIRST_DE, DE_LOSS)] });
 
 const dirs: string[] = [];
-afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })));
 const halfwayPath = () => {
   dirs.push(mkdtempSync(join(tmpdir(), 'halfway-')));
   return join(dirs.at(-1)!, 'halfway.json');

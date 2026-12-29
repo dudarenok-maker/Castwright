@@ -39,7 +39,7 @@ const books = (n: number): LibraryBook[] =>
 const chaptersOf = async () => [1, 2, 3, 4, 5, 6, 7, 8].map((n) => chapter(n));
 
 const temp = mkdtempSync(join(tmpdir(), 'library-'));
-afterAll(() => rmSync(temp, { recursive: true, force: true }));
+afterAll(() => rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 describe('buildLibrary', () => {
   it('takes 60 passages, at most 3 a book, about a quarter long, the same each time', async () => {

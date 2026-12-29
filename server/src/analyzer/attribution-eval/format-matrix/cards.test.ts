@@ -93,7 +93,7 @@ const scratch = () => {
   dirs.push(dir);
   return dir;
 };
-afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
+afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })));
 
 describe('collectDisagreements', () => {
   it('makes one card from each run of speech words the formats give to different speakers', () => {

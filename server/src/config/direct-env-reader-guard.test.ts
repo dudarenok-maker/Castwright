@@ -352,6 +352,12 @@ function stripOpaque(src: string): string {
     confirmed to agree with (or be provably equivalent to) their knob's
     registry default. */
 const ALLOWLISTED_SITES: Record<string, number> = {
+  // Offline measuring command (#6180), never loaded by the app. Its writes and
+  // deletes fix the settings of its own process, so a run cannot pick up the
+  // user's. OLLAMA_URL ||= 'http://127.0.0.1:11435' differs from the registry
+  // default on purpose: the runs use their own Ollama, not the app's.
+  // GEMINI_API_KEY has no fallback value.
+  'server/scripts/stage2-format-matrix.ts': 7,
   // OLLAMA_URL ?? 'http://localhost:11434' — matches the registry default.
   'server/src/analyzer/attribution-eval/run-eval-cli.ts': 1,
   // GPU_RESERVE_MB: non-finite/absent falls back to 500, the registry default.

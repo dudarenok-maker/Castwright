@@ -43,7 +43,7 @@ describe('makeRosters', () => {
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'rosters-'));
   });
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   const passage = (id: string, roster: string) => ({ id, roster }) as Passage;
   const passages = [passage('1', 'x'), passage('2', 'x'), passage('3', 'y')];

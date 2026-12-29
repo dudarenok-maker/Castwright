@@ -17,7 +17,7 @@ let corpus: string;
 beforeEach(() => {
   corpus = mkdtempSync(join(tmpdir(), 'format-matrix-builds-'));
 });
-afterEach(() => rmSync(corpus, { recursive: true, force: true }));
+afterEach(() => rmSync(corpus, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 /* Sorts after the other, so only being the own build puts it first. */
 const OWN = 'cccccccccccccccc';

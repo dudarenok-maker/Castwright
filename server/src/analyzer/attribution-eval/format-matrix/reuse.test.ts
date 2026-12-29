@@ -65,7 +65,7 @@ describe('requestKey', () => {
 });
 
 const dir = mkdtempSync(join(tmpdir(), 'format-matrix-reuse-'));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 describe('transportHash', () => {
   const put = (root: string, path: string, text: string) => {
