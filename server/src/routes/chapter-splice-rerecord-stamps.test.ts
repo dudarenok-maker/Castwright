@@ -82,11 +82,13 @@ const hashes = (segments: Segment[]) =>
   Object.fromEntries(
     segments.flatMap((s) => (s.textHash ? s.sentenceIds.map((id) => [id, s.textHash!]) : [])),
   );
-const edit = (texts: string[]) =>
+type Sentence = ReturnType<typeof sentences>[number] & { excludeFromSynthesis?: boolean };
+const editSentences = (list: Sentence[]) =>
   writeFileSync(
     join(bookDir, '.audiobook', 'manuscript-edits.json'),
-    JSON.stringify({ sentences: sentences(texts) }),
+    JSON.stringify({ sentences: list }),
   );
+const edit = (texts: string[]) => editSentences(sentences(texts));
 const splice = (body: object) =>
   request(app)
     .post(`/api/books/${encodeURIComponent(bookId)}/chapters/1/splice`)
@@ -95,11 +97,13 @@ const rerecord = async (segmentIndices?: number[]) => {
   const res = await splice({ mode: 'rerecord', modelKey: 'kokoro-v1', segmentIndices });
   expect(res.text).toContain('splice_complete');
 };
-const captions = async (segments: Segment[], texts: string[]) => {
+const captions = async (segments: Segment[], texts: string[] | Sentence[]) => {
   const { buildSentenceCues } = await import('../export/caption-cues.js');
   return buildSentenceCues(
     segments as never,
-    Object.fromEntries(texts.map((t, i) => [i + 1, t])),
+    Object.fromEntries(
+      texts.map((t, i) => (typeof t === 'string' ? [i + 1, t] : [t.id, t.text])),
+    ),
     {},
     'Chapter 1',
   ).map((c) => c.text);
@@ -242,6 +246,44 @@ describe('splice re-record render stamps (#6724)', () => {
     });
     expect(stale.isChapterTextEditedSinceRender(hashes(after), sentences(NEW))).toBe(true);
     await expect(captions(after, NEW)).rejects.toThrow(/no longer matches/);
+  });
+
+  it('a split line stays marked and captions stay refused: the new half has no audio', async () => {
+    /* As splitSentence leaves it: the first piece keeps id 2, the rest is a new id. */
+    const [amy, castor, last] = sentences(OLD);
+    const split = [
+      amy,
+      { ...castor, text: 'Castor says ' },
+      { ...castor, id: 4, text: 'the old line.' },
+      last,
+    ];
+    editSentences(split);
+
+    await rerecord();
+
+    const before = (JSON.parse(originalSegments) as { segments: Segment[] }).segments;
+    const after = readSegments();
+    expect(after[1].textHash).toBe(before[1].textHash);
+    /* Every other stamp is still the new take's. */
+    expect(after[1].quarantined).toBeUndefined();
+    expect(stale.isChapterTextEditedSinceRender(hashes(after), split)).toBe(true);
+    await expect(captions(after, split)).rejects.toThrow(/no longer matches/);
+  });
+
+  it('a sentence the renderer does not speak, with no segment, does not keep the mark', async () => {
+    const [amy, castor, last] = sentences(OLD);
+    const list = [
+      amy,
+      { ...castor, text: NEW[1] },
+      last,
+      { ...castor, id: 4, text: '   ' },
+      { ...castor, id: 5, text: 'Page 12', excludeFromSynthesis: true },
+    ];
+    editSentences(list);
+
+    await rerecord();
+
+    expect(readSegments()[1].textHash).toBe(stale.textHashForStale(NEW[1]));
   });
 
   it('keeps every stamp on a volume change', async () => {

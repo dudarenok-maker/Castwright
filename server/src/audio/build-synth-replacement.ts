@@ -8,7 +8,7 @@
    so the engine retimes it without needing an inner byte-split. The synth call
    is injected so this stays unit-testable without a live sidecar. */
 
-import type { ChapterSegment } from '../tts/synthesise-chapter.js';
+import { buildSentenceGroups, type ChapterSegment } from '../tts/synthesise-chapter.js';
 import type { SegmentReplacement } from './splice-chapter.js';
 import { resamplePcm16 } from '../tts/resample-pcm16.js';
 import type { SentenceOutput } from '../handoff/schemas.js';
@@ -122,12 +122,24 @@ export interface BuildSynthReplacementsOpts {
   chapterSampleRate: number;
   /** Re-synthesise one segment from its sentence ids → raw PCM + its rate. */
   synth: (segment: ChapterSegment) => Promise<SynthOutput>;
+  /** #6724 — the chapter's sentences as they read now. */
+  currentSentences: SentenceOutput[];
+}
+
+/** #6724 — true when a sentence the renderer would speak is in no segment, as
+    after a line is split: its audio is missing until the chapter is generated. */
+function hasSentenceWithoutAudio(segments: ChapterSegment[], sentences: SentenceOutput[]): boolean {
+  const rendered = new Set(segments.flatMap((s) => s.sentenceIds));
+  return buildSentenceGroups(sentences).some((g) => g.sentenceIds.some((id) => !rendered.has(id)));
 }
 
 export async function buildSynthReplacements(
   opts: BuildSynthReplacementsOpts,
 ): Promise<SegmentReplacement[]> {
   const replacements: SegmentReplacement[] = [];
+  /* The old `textHash` is the only thing left that marks such a chapter as
+     edited, so a re-recorded line keeps it. */
+  const keepTextHash = hasSentenceWithoutAudio(opts.segments, opts.currentSentences);
   for (const i of [...opts.targetIndices].sort((a, b) => a - b)) {
     const seg = opts.segments[i];
     const out = await opts.synth(seg);
@@ -175,6 +187,7 @@ export async function buildSynthReplacements(
       // #6724 — UNCONDITIONAL too: the old hashes describe the old words.
       ...out.stamps,
     };
+    if (keepTextHash) delete freshVerdict.textHash;
     replacements.push({
       startSegmentIndex: i,
       endSegmentIndex: i,

@@ -649,6 +649,7 @@ chapterQaRepairRouter.post(
          when the gate is off or an embed failed (that line is unembedded). */
       const reembeddedRows: EmbeddingRow[] = [];
       const replacements: SegmentReplacement[] = await buildSynthReplacements({
+        currentSentences: sentences,
         segments: segFile.segments,
         targetIndices: safeTargetIndices,
         chapterSampleRate: sampleRate,

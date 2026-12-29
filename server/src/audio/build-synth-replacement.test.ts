@@ -42,6 +42,7 @@ describe('buildSynthReplacements', () => {
   it('emits one single-segment replacement per target index, in order', async () => {
     const calls: ChapterSegment[] = [];
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [3, 1], // unsorted input
       chapterSampleRate: 24_000,
@@ -63,6 +64,7 @@ describe('buildSynthReplacements', () => {
   it('passes the segment so the caller can synth from its sentenceIds', async () => {
     const seen: number[][] = [];
     await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [3],
       chapterSampleRate: 24_000,
@@ -79,6 +81,7 @@ describe('buildSynthReplacements', () => {
      a fresh voiceName is always meaningful when the caller reports one). */
   it('carries voiceName from the synth output onto the replacement', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -99,6 +102,7 @@ describe('buildSynthReplacements', () => {
 
   it('omits voiceName when the caller does not report one', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -109,6 +113,7 @@ describe('buildSynthReplacements', () => {
 
   it('resamples replacement PCM onto the chapter grid when the synth rate differs', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -123,6 +128,7 @@ describe('buildSynthReplacements', () => {
   it('leaves PCM untouched when the synth rate already matches', async () => {
     const pcm = pcmOfSamples(333);
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -133,6 +139,7 @@ describe('buildSynthReplacements', () => {
 
   it('carries the fresh verdict from the synth output onto the replacement when the gate ran', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -164,6 +171,7 @@ describe('buildSynthReplacements', () => {
 
   it('carries the fresh ASR verdict too when asrRan is true', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -191,6 +199,7 @@ describe('buildSynthReplacements', () => {
      leaves the segment's prior fields alone. */
   it('omits the qa/suspect/qaRetries group entirely when signalQaRan is false — the gate never ran, not "ran clean"', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -211,6 +220,7 @@ describe('buildSynthReplacements', () => {
 
   it('omits the asr/asrSuspect/asrRetries group entirely when asrRan is false', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -239,6 +249,7 @@ describe('buildSynthReplacements', () => {
      (often clean) in place while the actual audio was quarantined silence. */
   it('includes suspect when ONLY asrRan is true (signal-QA gate off) — the ASR-driven quarantine must not be dropped', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -261,6 +272,7 @@ describe('buildSynthReplacements', () => {
 
   it('includes suspect when ONLY signalQaRan is true (ASR off) — the signal-QA-driven suspect must still propagate', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -281,6 +293,7 @@ describe('buildSynthReplacements', () => {
 
   it('omits suspect entirely when NEITHER gate ran, preserving the segment prior value even if out.suspect happens to be set', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -301,6 +314,7 @@ describe('buildSynthReplacements', () => {
      rule as voiceName. */
   it('carries baseVoiceName from the synth output onto the replacement', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -321,6 +335,7 @@ describe('buildSynthReplacements', () => {
 
   it('omits baseVoiceName when the caller does not report one', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -339,6 +354,7 @@ describe('buildSynthReplacements', () => {
      stale prior substitution flag in place on a now-clean take. */
   it('carries voiceSubstitutedFrom from the synth output onto the replacement when the take substituted', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -357,6 +373,7 @@ describe('buildSynthReplacements', () => {
   it('carries the take\'s renderedFallbackEngine/CharacterId onto freshVerdict, and always sets both keys even when absent (#3362)', async () => {
     const run = (extra: { renderedFallbackEngine?: ChapterSegment['renderedFallbackEngine']; renderedFallbackCharacterId?: string }) =>
       buildSynthReplacements({
+        currentSentences: [],
         segments,
         targetIndices: [0],
         chapterSampleRate: 24_000,
@@ -380,6 +397,7 @@ describe('buildSynthReplacements', () => {
 
   it('includes voiceSubstitutedFrom as an explicit undefined key (not omitted) when the take reports no substitution — must not let the merge preserve a stale prior value (#1888)', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,

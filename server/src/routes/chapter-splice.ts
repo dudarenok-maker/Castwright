@@ -485,6 +485,7 @@ chapterSpliceRouter.post(
         // synthesiseChapter calls resolve orphaned ids through the same
         // history map.
         replacements = await buildSynthReplacements({
+          currentSentences: rerecordSentences,
           segments: segFile.segments,
           targetIndices,
           chapterSampleRate: sampleRate,

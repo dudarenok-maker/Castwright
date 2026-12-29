@@ -252,6 +252,27 @@ export const chaptersSlice = createSlice({
       ch.audioRenderedAt = a.payload.renderedAt;
     },
 
+    /** #6724 — replaces some chapters' render maps with a fresh book-state read;
+        a chapter the read has no map for loses its old one. */
+    setChapterRenderedStamps: (
+      s,
+      a: PayloadAction<{
+        chapterIds: number[];
+        renderedTextByChapter?: Record<number, Record<number, string>>;
+        renderedInstructByChapter?: Record<number, Record<number, string>>;
+      }>,
+    ) => {
+      s.renderedInstructByChapter ??= {};
+      for (const id of a.payload.chapterIds) {
+        const text = a.payload.renderedTextByChapter?.[id];
+        if (text) s.renderedTextByChapter[id] = text;
+        else delete s.renderedTextByChapter[id];
+        const instruct = a.payload.renderedInstructByChapter?.[id];
+        if (instruct) s.renderedInstructByChapter[id] = instruct;
+        else delete s.renderedInstructByChapter[id];
+      }
+    },
+
     /** Records which book's rows `chapters` currently reflects, for a caller
         that names a book without replacing the rows: Layout's empty read of a
         book while nothing is held. The hydrates set it themselves, and
