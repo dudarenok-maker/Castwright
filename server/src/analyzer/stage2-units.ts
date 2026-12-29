@@ -572,7 +572,9 @@ function opensText(body: string, at: number): boolean {
   if (pair) {
     const open = body.lastIndexOf(pair, at);
     const waits = open > body.lastIndexOf(body[at], at - 1) && open > body.lastIndexOf('\n', at);
-    if (waits && opensText(body, open)) return false;
+    /* `«` and `‹` close only with no space before them: a repeated `»` opens nothing. */
+    const hangs = '»›'.includes(body[at]) || !/\s/u.test(body[at - 1] ?? ' ');
+    if (hangs && waits && opensText(body, open)) return false;
   }
   if ('“‘([{「『（《【〈〔¿¡„‚'.includes(body[at])) return true;
   if (!pair && !`"'-–—`.includes(body[at])) return false;

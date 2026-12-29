@@ -178,6 +178,13 @@ describe('splitUnitSentences on Spanish and French titles (#6180)', () => {
     expect(pieces(line, lang)).toEqual(parts);
   });
 
+  it.each([
+    ['en', 'Good day, Dr. —Come in.'],
+    ['de', 'Guten Tag, Dr. – Kommen Sie herein.'],
+  ])('keeps the %s title joined to a dash: %s', (lang, line) => {
+    expect(pieces(line, lang)).toEqual([line]);
+  });
+
   it('leaves the tables name matching reads without a list', () => {
     expect(conventionsFor('es')?.abbreviations).toBeUndefined();
     expect(conventionsFor('fr')?.abbreviations).toBeUndefined();
@@ -1847,6 +1854,13 @@ describe('rehydrateUnitsStage2 opening marks of other languages (#6180)', () => 
     ['»Aber ich –«, sagte er, »komm mit', 'komm mit', ['»Aber ich –«, sagte er,', '»komm mit']],
     ['»Er rief ›Komm zu mir‹ und lief«', 'Komm', ['»Er rief', '›Komm zu mir‹ und lief«']],
     ['Il dit ‹ Venez avec moi', 'Venez', ['Il dit', '‹ Venez avec moi']],
+    /* A repeated `»` carries a quotation on: the `«` behind a space still opens. */
+    ['»Dijo la diosa: «Oh infeliz', 'Oh', ['»Dijo la diosa:', '«Oh infeliz']],
+    [
+      'Fin du discours. » Il ajouta : « Venez',
+      'Venez',
+      ['Fin du discours. » Il ajouta :', '« Venez'],
+    ],
   ])('moves the opening mark with the second part: %s', (line, start, parts) => {
     expect(split(line, start)).toEqual(parts);
   });
@@ -1859,6 +1873,29 @@ describe('rehydrateUnitsStage2 opening marks of other languages (#6180)', () => 
     ['›Aber ich –‹ sagte er leise', 'sagte er', ['›Aber ich –‹', 'sagte er leise']],
   ])('keeps a closing guillemet with the first part: %s', (line, start, parts) => {
     expect(split(line, start)).toEqual(parts);
+  });
+});
+
+describe('rehydrateUnitsStage2 a guillemet left open on an earlier line (#6180)', () => {
+  it('does not make a later line’s opening mark a closing one', () => {
+    const { body, units } = lineUnits(['« Un long discours', 'Puis il dit »Venez avec moi']);
+    const result = rehydrateUnitsStage2(
+      body,
+      1,
+      units,
+      {
+        u: [
+          [1, 'Un', 'narrator'],
+          [2, 'Puis', 'narrator', { split: { start: 'Venez', who: 'narrator' } }],
+        ],
+      },
+      [],
+    );
+    expect(result.ok && result.sentences.map((s) => s.text)).toEqual([
+      '« Un long discours',
+      'Puis il dit',
+      '»Venez avec moi',
+    ]);
   });
 });
 
