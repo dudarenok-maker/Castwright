@@ -18,6 +18,17 @@ const BREADCRUMB_PATH = join(
   '..', '..', 'tts-sidecar', '.run', 'last-restart-trip.json',
 );
 
+/** The breadcrumb `reason` for an exit on the hard RAM limit (main.py's watchdog). A
+    planned `/recycle` and older sidecars record other reasons. The sidecar removes the
+    old file before it writes, so a failed write does not leave an earlier reason. */
+export const RAM_LIMIT_REASON = 'host RAM';
+
+/** What to do about a hold-down the RAM limit caused (#6775). */
+export const RAM_LIMIT_ADVICE =
+  'Raise the RAM limit ("Hard restart threshold" in Advanced Configuration, or ' +
+  'SIDECAR_RESTART_MB in server/.env, which wins) or set it to -1 for no limit, then ' +
+  'restart Castwright.';
+
 /** One card's discovery row, matching main.py's `_sample_card()` shape. */
 export interface RestartBreadcrumbDevice {
   uuid: string;

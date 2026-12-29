@@ -4,6 +4,7 @@
    knows the LOCAL_TTS_URL env var; the frontend doesn't, so the indirection
    lives here. */
 
+import { RAM_LIMIT_ADVICE } from '../tts/restart-breadcrumb.js';
 import { Router } from 'express';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -631,6 +632,7 @@ sidecarHealthRouter.get('/health', async (_req: Request, res: Response) => {
   const supervisor = getActiveSupervisor();
   const ttsDown = health.status === 'unreachable' && isTtsGivenUp(supervisor);
   const ttsTripped = ttsDown && !!supervisor?.tripEvent();
+  const ttsRamLimit = ttsTripped && !!supervisor?.tripEvent()?.ramLimit;
   /* #6319 — where Whisper's graphics card library stands. Not part of the probe
      either: it is this server's own state, known without the voice engine. */
   const whisperGpu = await getWhisperGpuNotice(health);
@@ -640,6 +642,7 @@ sidecarHealthRouter.get('/health', async (_req: Request, res: Response) => {
     ...(whisperGpu ? { whisperGpu } : {}),
     ...(ttsDown ? { ttsDown } : {}),
     ...(ttsTripped ? { ttsTripped } : {}),
+    ...(ttsRamLimit ? { ttsRamLimit } : {}),
   });
 });
 
@@ -844,13 +847,16 @@ sidecarHealthRouter.post('/restart', async (_req: Request, res: Response) => {
        can't recover a trip by killing-and-waiting (a tripped supervisor has
        nothing to kill and nothing will respawn) unless it explicitly calls
        resetAndRespawn(), which the branch below does. */
-    if (supervisor.tripEvent()) {
+    const trip = supervisor.tripEvent();
+    if (trip) {
       return res.status(409).json({
         ok: false,
         error:
           'The sidecar is held down after repeated crash-loop exits (code-43 streak) — ' +
           'no automatic respawn is coming. Restarting via this route cannot recover it; ' +
-          'the current device assignment needs fixing and the server restarted.',
+          (trip.ramLimit
+            ? `the last exit was the RAM limit. ${RAM_LIMIT_ADVICE}`
+            : 'the current device assignment needs fixing and the server restarted.'),
       });
     }
     /* Plain (non-code-43) exhaustion: consecutiveFailures exceeded the cap and

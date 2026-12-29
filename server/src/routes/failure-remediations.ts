@@ -37,7 +37,9 @@ export const FAILURE_REMEDIATIONS = {
     userMessage: 'The voice engine kept restarting while rendering this chapter.',
     remediation:
       'The voice engine is likely thrashing — the host-memory leak (side-11) or too little ' +
-      'VRAM/RAM headroom. Restart the voice engine and/or lower generation concurrency, then Retry.',
+      'VRAM/RAM headroom. Restart the voice engine and/or lower generation concurrency, then Retry. ' +
+      'The RAM limit can be the cause too: raise "Hard restart threshold" in Advanced Configuration ' +
+      '(the wiki page Advanced Settings explains how).',
   },
   'vram-spill': {
     userMessage:

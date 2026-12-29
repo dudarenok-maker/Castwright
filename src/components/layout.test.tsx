@@ -7755,6 +7755,30 @@ describe('Layout — the voice-engine-down banner needs no TTS controls (#6426)'
       screen.queryByRole('button', { name: 'Restart voice engine' }),
     ).not.toBeInTheDocument();
   });
+
+  it('passes ttsRamLimit through, so the banner names the RAM limit (#6775)', async () => {
+    vi.mocked(api.getSidecarHealth).mockImplementation(async () => ({
+      status: 'unreachable',
+      url: '(test)',
+      ttsDown: true,
+      ttsTripped: true,
+      ttsRamLimit: true,
+    }));
+    const store = makeStore();
+    store.dispatch(accountSlice.actions.setDefaultTtsModelKey('gemini-3.1-flash'));
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<Layout />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    expect(await screen.findByText(/reached its RAM limit/)).toBeInTheDocument();
+  });
 });
 
 describe('Layout mounts the Whisper graphics card notice (#6319)', () => {

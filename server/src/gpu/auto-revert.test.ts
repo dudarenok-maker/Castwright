@@ -16,6 +16,17 @@ describe('runAutoRevert', () => {
     vi.restoreAllMocks();
   });
 
+  it('a trip caused by the RAM limit names it and does not respawn (#6775)', async () => {
+    const resetAndRespawn = vi.fn();
+    const status = await runAutoRevert(
+      { card: null, residentEngines: [], ramLimit: true },
+      { resetAndRespawn },
+    );
+    expect(status.status).toBe('unrevertable');
+    expect((status as { toast: string }).toast).toMatch(/RAM limit.*SIDECAR_RESTART_MB.*-1/);
+    expect(resetAndRespawn).not.toHaveBeenCalled();
+  });
+
   it('card-specific streak, an OLDER breadcrumb with devices undefined: falls back to getDevices(), which itself falls back to cpu', async () => {
     const writeOverride = vi.fn().mockResolvedValue(undefined);
     const resetAndRespawn = vi.fn().mockResolvedValue(undefined);

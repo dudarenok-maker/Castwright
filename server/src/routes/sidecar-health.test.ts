@@ -1215,6 +1215,18 @@ describe('POST /api/sidecar/restart', () => {
     expect(res.body.error).not.toMatch(/will spawn shortly/);
   });
 
+  it('names the RAM limit, not the device assignment, when that limit caused the trip (#6775)', async () => {
+    (supervisorMod.getActiveSupervisor as ReturnType<typeof vi.fn>).mockReturnValue({
+      current: () => null,
+      tripEvent: () => ({ card: null, residentEngines: [], ramLimit: true }),
+    });
+    const res = await request(makeApp()).post('/api/sidecar/restart');
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/held down/i);
+    expect(res.body.error).toMatch(/RAM limit.*SIDECAR_RESTART_MB.*-1/);
+    expect(res.body.error).not.toMatch(/device assignment/);
+  });
+
   it('kills the current child and returns ok:true once /health responds', async () => {
     /* Fake handle whose kill() resolves immediately */
     const kill = vi.fn(async () => {});
@@ -2133,6 +2145,16 @@ describe('GET /api/sidecar/health — ttsDown once the supervisor has given up (
     unreachable();
     const res = await request(makeApp()).get('/api/sidecar/health');
     expect(res.body).toMatchObject({ ttsDown: true, ttsTripped: true });
+  });
+
+  it('sets ttsRamLimit only for a trip the RAM limit caused (#6775)', async () => {
+    unreachable();
+    stubSupervisor(false, { ramLimit: true });
+    let res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body).toMatchObject({ ttsDown: true, ttsTripped: true, ttsRamLimit: true });
+    stubSupervisor(false, { kind: 'trip' });
+    res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body).not.toHaveProperty('ttsRamLimit');
   });
 
   it('omits ttsDown when given up but the sidecar answers', async () => {

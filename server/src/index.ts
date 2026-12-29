@@ -656,6 +656,7 @@ async function main(): Promise<void> {
             // _sample_card) to runAutoRevert's own RevertDevice — undefined
             // stays undefined (an older breadcrumb), never coerced to [].
             devices: trip.devices?.map((d) => ({ idx: d.idx, uuid: d.uuid, freeMb: d.free_mb })),
+            ramLimit: trip.ramLimit,
           },
           { resetAndRespawn: () => sidecarSupervisor!.resetAndRespawn() },
         );
