@@ -33,6 +33,8 @@ import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 export type ProposalStatus = 'pending' | 'designing' | 'ready' | 'unchanged' | 'failed' | 'applied';
 
 export interface Proposal {
+  /* #6604 — holds the row key (`Character.rowKey`), here and in every `characterId` of this slice:
+     two rows of the window can share a character id. */
   characterId: string;
   /** The editable voice-design persona. Seeds from the character's
       existing voiceStyle when present, else filled by the propose step. */

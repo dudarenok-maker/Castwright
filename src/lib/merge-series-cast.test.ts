@@ -413,3 +413,30 @@ describe('mergeSeriesCast — a book of the series has no voice for the person',
     expect(rep.voicesDifferNoneHere).toBeUndefined();
   });
 });
+
+describe('mergeSeriesCast — row keys (#6604)', () => {
+  const wren = (over: Partial<Character> = {}) =>
+    char({ id: 'wren', name: 'Wren', voiceId: 'v_wren', ...over });
+  const apart = (sourceBookId: string, declinedVoiceFrom: string[]) =>
+    wren({ sourceBookId, declinedVoiceFrom });
+
+  it('uses the plain id when no two rows share one', () => {
+    const out = mergeSeriesCast(
+      [char({ id: 'a' })],
+      [char({ id: 'b', sourceBookId: 'b2' })],
+      'b1',
+    );
+    expect(out.map((c) => c.rowKey)).toEqual(['a', 'b']);
+  });
+
+  it('keys a "Don\'t reuse" pair apart, the opened book keeping the plain id', () => {
+    const out = mergeSeriesCast([wren()], [apart('b2', ['b1'])], 'b1');
+    expect(out.map((c) => c.rowKey)).toEqual(['wren', 'b2::wren']);
+    expect(out.map((c) => c.id)).toEqual(['wren', 'wren']);
+  });
+
+  it('keys two clashing rows that are both from other books apart', () => {
+    const out = mergeSeriesCast([], [wren({ sourceBookId: 'b2' }), apart('b3', ['b2'])], 'b1');
+    expect(out.map((c) => c.rowKey)).toEqual(['b2::wren', 'b3::wren']);
+  });
+});

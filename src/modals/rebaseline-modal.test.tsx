@@ -2321,3 +2321,132 @@ describe('RebaselineModal — a book of the series has no voice for the characte
     expect(row.voiceUuid).toBeUndefined();
   });
 });
+
+/* #6604 — two characters with one id, kept apart by "Don't reuse", are two rows. */
+describe('RebaselineModal — same-id characters kept apart', () => {
+  const NARRATOR = char('narrator', 'Narrator', 500);
+  const wrenOne: Character = { ...char('wren', 'Wren', 90), voiceStyle: 'persona one' };
+  const wrenTwo: Character = {
+    ...char('wren', 'Wren', 30),
+    voiceStyle: 'persona two',
+    sourceBookId: 'book-2',
+    sourceBookTitle: 'Book Two',
+    declinedVoiceFrom: ['book-1'],
+  };
+  const KEY_TWO = 'book-2::wren';
+
+  beforeEach(() => {
+    getSeriesCast.mockResolvedValue({ characters: [wrenTwo] });
+    designQwenVoice.mockImplementation(async (bookId: string, characterId: string) => ({
+      voiceId: `qwen-${bookId}-${characterId}`,
+      previewUrl: `blob:${bookId}-${characterId}`,
+    }));
+  });
+
+  const open = async (store = makeStore([NARRATOR, wrenOne], VOICES)) => {
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    return store;
+  };
+  const propose = async (store: ReturnType<typeof makeStore>) => {
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await waitFor(() => expect(store.getState().rebaseline.status).toBe('proposed'));
+  };
+  const approve = async (store: ReturnType<typeof makeStore>) => {
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-approve'));
+    });
+    await waitFor(() => expect(store.getState().rebaseline.status).toBe('done'));
+  };
+  const row = (key: string) => within(screen.getByTestId(`rebaseline-row-${key}`));
+  const proposal = (key: string) => within(screen.getByTestId(`rebaseline-proposal-${key}`));
+
+  it('1: lists two rows with their own lines and book, and ticks one at a time', async () => {
+    await open();
+    expect(row('wren').getByText('90 lines')).toBeInTheDocument();
+    expect(row('wren').getByText('role · This book')).toBeInTheDocument();
+    expect(row(KEY_TWO).getByText('30 lines')).toBeInTheDocument();
+    expect(row(KEY_TWO).getByText('role · Book Two')).toBeInTheDocument();
+    /* A name nobody else has shows the role alone. */
+    expect(row('narrator').getByText('role')).toBeInTheDocument();
+    expect(row('wren').getByRole('checkbox')).toBeChecked();
+    expect(row(KEY_TWO).getByRole('checkbox')).toBeChecked();
+    fireEvent.click(row('wren').getByRole('checkbox'));
+    expect(row('wren').getByRole('checkbox')).not.toBeChecked();
+    expect(row(KEY_TWO).getByRole('checkbox')).toBeChecked();
+  });
+
+  it('2: designs each in her own book under her id, and shows her own result', async () => {
+    await propose(await open());
+    expect(designQwenVoice).toHaveBeenCalledTimes(2);
+    expect(designQwenVoice).toHaveBeenCalledWith(
+      'book-1',
+      'wren',
+      expect.objectContaining({ persona: 'persona one' }),
+    );
+    expect(designQwenVoice).toHaveBeenCalledWith(
+      'book-2',
+      'wren',
+      expect.objectContaining({ persona: 'persona two' }),
+    );
+    expect(refreshEmotionVariants).toHaveBeenCalledWith('book-2', 'wren');
+    expect(proposal('wren').getByRole('textbox')).toHaveValue('persona one');
+    expect(proposal('wren').getByText('qwen-book-1-wren')).toBeInTheDocument();
+    expect(proposal(KEY_TWO).getByRole('textbox')).toHaveValue('persona two');
+    expect(proposal(KEY_TWO).getByText('qwen-book-2-wren')).toBeInTheDocument();
+  });
+
+  it("3: approves each in her own book and mirrors only the loaded book's row", async () => {
+    /* Book Two is loaded, so the loaded row is the one with the longer key. */
+    getBookState.mockResolvedValue({ cast: { characters: [NARRATOR, wrenOne] } });
+    const loaded: Character = { ...wrenTwo, sourceBookId: undefined, sourceBookTitle: undefined };
+    const store = await open(makeStore([loaded], VOICES, { openBookId: 'book-2' }));
+    await propose(store);
+    await approve(store);
+    expect(setVoiceOverrideLinked).toHaveBeenCalledTimes(2);
+    expect(setVoiceOverrideLinked).toHaveBeenCalledWith('book-1', 'wren', {
+      engine: 'qwen',
+      name: 'qwen-book-1-wren',
+    });
+    expect(setVoiceOverrideLinked).toHaveBeenCalledWith('book-2', 'wren', {
+      engine: 'qwen',
+      name: 'qwen-book-2-wren',
+    });
+    const cast = store.getState().cast.characters;
+    expect(cast).toHaveLength(1);
+    expect(cast[0].overrideTtsVoices?.qwen?.name).toBe('qwen-book-2-wren');
+    expect(cast[0].voiceStyle).toBe('persona two');
+  });
+
+  it('4: marks only the row whose request fails', async () => {
+    setVoiceOverrideLinked.mockImplementation(async (bookId: string) => {
+      if (bookId === 'book-2') throw new Error('disk full');
+      return { canonicalVoiceId: 'v_wren', updated: [], failed: [] };
+    });
+    const store = await open();
+    await propose(store);
+    await approve(store);
+    expect(proposal('wren').getByText('Applied')).toBeInTheDocument();
+    expect(proposal(KEY_TWO).getByText('Failed')).toBeInTheDocument();
+    expect(proposal(KEY_TWO).getByRole('alert')).toHaveTextContent('disk full');
+    expect(proposal('wren').queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('5: ticks neither of two narrators at the start', async () => {
+    const teller = char('narrator', 'Storyteller', 500);
+    getSeriesCast.mockResolvedValue({
+      characters: [{ ...teller, sourceBookId: 'book-2', declinedVoiceFrom: ['book-1'] }],
+    });
+    const store = await open(makeStore([teller, wrenOne], VOICES));
+    const boxes = screen.getAllByLabelText('Rebaseline Storyteller');
+    expect(boxes).toHaveLength(2);
+    for (const box of boxes) expect(box).not.toBeChecked();
+    expect(store.getState().rebaseline.selectedCharacterIds).toEqual(['wren']);
+  });
+});

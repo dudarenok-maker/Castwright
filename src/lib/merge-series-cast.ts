@@ -37,7 +37,10 @@
        is not a clone, and some book has none (no Qwen slot of its own and no
        `matchedFrom`). Approving it can only fill in, never replace.
      - `voicesDifferNoneHere`: the books have different voices and the anchor
-       book has none, so the carried one is offered but not ticked. */
+       book has none, so the carried one is offered but not ticked.
+
+   #6604 — every row gets a `rowKey`. Two rows kept apart can share an `id`, so
+   the window tells rows apart by the key; requests still use the `id`. */
 
 import type { Character } from './types';
 import { sameCharacterByNameAlias, type CharacterIdentity } from './cross-book-duplicates';
@@ -197,6 +200,12 @@ export function mergeSeriesCast(
     if (!rep.voiceStyle && node.c.voiceStyle) rep.voiceStyle = node.c.voiceStyle;
   }
 
+  const idCount = new Map<string, number>();
+  for (const root of order) {
+    const { id } = repByRoot.get(root)!;
+    idCount.set(id, (idCount.get(id) ?? 0) + 1);
+  }
+
   return order.map((root) => {
     const rep = repByRoot.get(root)!;
     const indices = members[root];
@@ -206,6 +215,9 @@ export function mergeSeriesCast(
       anchorBookId,
       indices.filter((i) => i < anchor.length).length,
     );
+    /* A root below `anchor.length` is the opened book's row, which keeps the plain id. */
+    rep.rowKey =
+      root >= anchor.length && idCount.get(rep.id)! > 1 ? `${rep.sourceBookId}::${rep.id}` : rep.id;
     return rep;
   });
 }

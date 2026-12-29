@@ -8,6 +8,8 @@ export type Character = components['schemas']['Character'] & {
      mergeSeriesCast for the notLinkedTo guard + the approve home-book. */
   sourceBookId?: string;
   sourceBookTitle?: string;
+  /* #6604 — what tells merged rows apart: two can share `id`. Set by mergeSeriesCast, never saved. */
+  rowKey?: string;
   /* #6604 — set by mergeSeriesCast on a merged row, never saved. */
   someWithoutVoice?: true;
   voicesDifferNoneHere?: true;

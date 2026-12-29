@@ -68,6 +68,9 @@ function isNarrator(c: Character): boolean {
   return (c.name ?? '').toLowerCase() === 'narrator';
 }
 
+/* #6604 — what tells the window's rows apart. Requests and the loaded cast use `id`. */
+const keyOf = (c: Character): string => c.rowKey ?? c.id;
+
 /* A `voice-override-linked` 207 entry that refused a book because a row there carries a
    consented clone. The server types the entry (reason: 'clone_protected',
    server/src/routes/voice-override-linked.ts, applyToBookLocked); the sentence match is only a
@@ -251,10 +254,10 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
   const drainingRef = useRef(false);
   const settleAfterDrainRef = useRef(false);
 
-  /* Per-character line counts → the principal-cast default selection. */
+  /* Per-row line counts → the principal-cast default selection. Keyed by row key. */
   const lineCountById = useMemo(() => {
     const map: Record<string, number> = {};
-    for (const c of characters) map[c.id] = c.lines ?? 0;
+    for (const c of characters) map[keyOf(c)] = c.lines ?? 0;
     return map;
   }, [characters]);
 
@@ -267,8 +270,9 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     if (seededRef.current) return;
     if (loadingCast) return;
     seededRef.current = true;
+    /* The narrator is left out here by its own id: the selector sees only the row key. */
     const principal = selectPrincipalCast(
-      characters.map((c) => ({ id: c.id, name: c.name })),
+      characters.filter((c) => !isNarrator(c)).map((c) => ({ id: keyOf(c), name: c.name })),
       lineCountById,
     );
     dispatch(rebaselineActions.begin({ bookId, selectedCharacterIds: Array.from(principal) }));
@@ -294,7 +298,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
 
   const charById = useMemo(() => {
     const map = new Map<string, Character>();
-    for (const c of characters) map.set(c.id, c);
+    for (const c of characters) map.set(keyOf(c), c);
     return map;
   }, [characters]);
 
@@ -312,10 +316,11 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
 
   /* Design one character's bespoke voice: generate a persona if we don't
      have one, then design + cache the Qwen voice. Tolerates failure. */
-  async function designOne(characterId: string, seedPersona: string): Promise<void> {
-    dispatchToRun(rebaselineActions.proposalDesigning({ characterId }));
+  async function designOne(rowKey: string, seedPersona: string): Promise<void> {
+    dispatchToRun(rebaselineActions.proposalDesigning({ characterId: rowKey }));
     /* #6604 — the row's own book: one that is only in a later book is unknown to the anchor. */
-    const character = charById.get(characterId);
+    const character = charById.get(rowKey);
+    const characterId = character?.id ?? rowKey;
     const homeBookId = character?.sourceBookId ?? bookId;
     try {
       let persona = seedPersona.trim();
@@ -352,7 +357,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
       if (homeBookId === loadedBookNow()) dispatch(takeCastVoices(before, castVoices));
       dispatchToRun(
         rebaselineActions.proposalReady({
-          characterId,
+          characterId: rowKey,
           persona,
           proposedVoiceId: voiceId,
           previewUrl,
@@ -364,7 +369,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     } catch (e) {
       dispatchToRun(
         rebaselineActions.proposalFailed({
-          characterId,
+          characterId: rowKey,
           error: (e as Error).message || 'Voice design failed.',
         }),
       );
@@ -419,7 +424,8 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     /* Asks only when a persona will be written: designOne generates one just for a row it designs
        (no existing Qwen voice) whose seed is empty — see runProposeNow's branches. */
     const designed = selectedCharacterIds.filter((id) => !charById.get(id)?.overrideTtsVoices?.qwen?.name);
-    if (designWillGeneratePersona(characters, designed)) designGuard(runProposeNow);
+    const rows = characters.map((c) => ({ id: keyOf(c), voiceStyle: c.voiceStyle }));
+    if (designWillGeneratePersona(rows, designed)) designGuard(runProposeNow);
     else runProposeNow();
   }
   function runProposeNow() {
@@ -694,7 +700,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
   const orderedSelected = useMemo(
     () =>
       characters
-        .filter((c) => selectedCharacterIds.includes(c.id))
+        .filter((c) => selectedCharacterIds.includes(keyOf(c)))
         .sort((a, b) => (b.lines ?? 0) - (a.lines ?? 0)),
     [characters, selectedCharacterIds],
   );
@@ -778,7 +784,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
                     : unreadableBooksNotice(unreadableBooks)
                 }
                 candidates={characters.filter((c) => !isNarrator(c))}
-                narrator={characters.find(isNarrator) ?? null}
+                narrators={characters.filter(isNarrator)}
                 selectedIds={selectedCharacterIds}
                 lineCountById={lineCountById}
                 onToggle={(id) => dispatch(rebaselineActions.toggleSelected(id))}
@@ -896,21 +902,28 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
 function SetupStep({
   notice,
   candidates,
-  narrator,
+  narrators,
   selectedIds,
   lineCountById,
   onToggle,
 }: {
   notice: string | null;
   candidates: Character[];
-  narrator: Character | null;
+  narrators: Character[];
   selectedIds: string[];
   lineCountById: Record<string, number>;
   onToggle: (id: string) => void;
 }): JSX.Element {
   const sorted = [...candidates].sort(
-    (a, b) => (lineCountById[b.id] ?? 0) - (lineCountById[a.id] ?? 0),
+    (a, b) => (lineCountById[keyOf(b)] ?? 0) - (lineCountById[keyOf(a)] ?? 0),
   );
+  /* #6604 — two rows of one name say which book each is from. */
+  const nameCount = new Map<string, number>();
+  for (const c of [...candidates, ...narrators]) {
+    nameCount.set(c.name, (nameCount.get(c.name) ?? 0) + 1);
+  }
+  const bookOf = (c: Character) =>
+    nameCount.get(c.name)! > 1 ? (c.sourceBookTitle ?? 'This book') : undefined;
   return (
     <div className="space-y-4">
       <p className="text-sm text-ink/70 leading-relaxed">
@@ -931,23 +944,25 @@ function SetupStep({
       <ul className="space-y-2">
         {sorted.map((c) => (
           <CharacterToggleRow
-            key={c.id}
+            key={keyOf(c)}
             character={c}
-            lines={lineCountById[c.id] ?? 0}
-            checked={selectedIds.includes(c.id)}
-            onToggle={() => onToggle(c.id)}
+            bookTitle={bookOf(c)}
+            lines={lineCountById[keyOf(c)] ?? 0}
+            checked={selectedIds.includes(keyOf(c))}
+            onToggle={() => onToggle(keyOf(c))}
           />
         ))}
-        {narrator && (
+        {narrators.map((c) => (
           <CharacterToggleRow
-            key={narrator.id}
-            character={narrator}
-            lines={lineCountById[narrator.id] ?? 0}
-            checked={selectedIds.includes(narrator.id)}
-            onToggle={() => onToggle(narrator.id)}
+            key={keyOf(c)}
+            character={c}
+            bookTitle={bookOf(c)}
+            lines={lineCountById[keyOf(c)] ?? 0}
+            checked={selectedIds.includes(keyOf(c))}
+            onToggle={() => onToggle(keyOf(c))}
             isNarrator
           />
-        )}
+        ))}
       </ul>
     </div>
   );
@@ -955,12 +970,14 @@ function SetupStep({
 
 function CharacterToggleRow({
   character,
+  bookTitle,
   lines,
   checked,
   onToggle,
   isNarrator: narratorRow,
 }: {
   character: Character;
+  bookTitle?: string;
   lines: number;
   checked: boolean;
   onToggle: () => void;
@@ -970,7 +987,7 @@ function CharacterToggleRow({
     <li>
       <label
         className="flex items-center gap-3 p-3 rounded-2xl border border-ink/10 bg-white hover:bg-ink/2 cursor-pointer min-h-[44px]"
-        data-testid={`rebaseline-row-${character.id}`}
+        data-testid={`rebaseline-row-${keyOf(character)}`}
       >
         <Checkbox
           checked={checked}
@@ -987,7 +1004,9 @@ function CharacterToggleRow({
               </span>
             )}
           </p>
-          <p className="text-xs text-ink/60 truncate">{character.role}</p>
+          <p className={`text-xs text-ink/60 ${bookTitle ? 'break-words' : 'truncate'}`}>
+            {bookTitle ? [character.role, bookTitle].filter(Boolean).join(' · ') : character.role}
+          </p>
         </div>
         <span className="text-xs text-ink/60 tabular-nums shrink-0">
           {lines} line{lines === 1 ? '' : 's'}
