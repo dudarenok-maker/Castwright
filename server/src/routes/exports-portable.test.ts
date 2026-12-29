@@ -32,11 +32,27 @@ const fsMock = vi.hoisted(() => ({
   writeFile: vi.fn(),
   /* #6396: runs before each read, so a test can act while the export is reading. */
   beforeRead: null as null | ((path: string) => Promise<void>),
+  /* #6714: the next `times` reads of a path ending in `name` miss it (OneDrive). */
+  hidden: { name: '', times: 0, skip: 0 },
+  hide(path: unknown): boolean {
+    const h = this.hidden;
+    if (!h.times || !String(path).endsWith(h.name)) return false;
+    if (h.skip) return !h.skip--;
+    h.times--;
+    return true;
+  },
 }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const existsSync = (path: Parameters<typeof actual.existsSync>[0]) =>
+    actual.existsSync(path) && !fsMock.hide(path);
+  return { ...actual, existsSync };
+});
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   fsMock.writeFile.mockImplementation(actual.writeFile as never);
   const readFile = async (...args: Parameters<typeof actual.readFile>) => {
+    if (fsMock.hide(args[0])) throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
     const bytes = await actual.readFile(...args);
     await fsMock.beforeRead?.(String(args[0]));
     return bytes;
@@ -326,6 +342,8 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
   afterEach(() => {
     fsMock.beforeRead = null;
     jobMock.afterRegistration = null;
+    fsMock.hidden = { name: '', times: 0, skip: 0 };
+    rmSync(file('state.json.bak.1'), { force: true });
     for (const name of NAMES) rmSync(file(name), { force: true });
     writeFileSync(file('state.json'), stateBefore);
     vi.restoreAllMocks();
@@ -415,6 +433,31 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
     const edits = JSON.parse((await zipEntries(res.body)).get('manuscript-edits.json') ?? '{}');
     expect(edits.sentences?.[0]?.chapterId).toBe(2);
     expect(existsSync(file('restructure-edits-journal.json'))).toBe(false);
+  });
+
+  /* Look 0 is the export's own; look 1 is the replay's, which then does nothing. */
+  it.each([
+    [0, 200],
+    [1, 409],
+  ])('never packs stale edits when look %i misses the journal (#6714)', async (skip, status) => {
+    plantUnfinishedChapterChange();
+    fsMock.hidden = { name: 'restructure-edits-journal.json', times: 1, skip };
+    const res = await exportZip();
+    expect(fsMock.hidden.times).toBe(0); // the fault fired
+    expect(res.status).toBe(status);
+    if (status !== 200) return;
+    const edits = JSON.parse((await zipEntries(res.body)).get('manuscript-edits.json') ?? '{}');
+    expect(edits.sentences?.[0]?.chapterId).toBe(2);
+  });
+
+  it('packs the current state when it is missed, not the older backup of it (#6714)', async () => {
+    writeFileSync(file('state.json.bak.1'), stateBefore.replace(TITLE, 'Older Title'));
+    jobMock.afterRegistration = () => {
+      fsMock.hidden = { name: 'state.json', times: 2, skip: 0 };
+    };
+    const res = await exportZip();
+    expect(fsMock.hidden.times).toBe(0);
+    expect(JSON.parse((await zipEntries(res.body)).get('state.json') ?? '{}').title).toBe(TITLE);
   });
 
   it('answers 409 when a chapter change is unfinished and another job holds the book', async () => {

@@ -35,10 +35,31 @@ import { buildPortableBundle, PORTABLE_SCHEMA_VERSION } from './build-portable-b
    (every other test in this file goes through the real `real.
    createReadStream(...)` below unchanged). */
 let deleteOnRead: string | null = null;
+/* #6714 -- `hidden` is missed by the next look at a path ending in it (OneDrive). */
+const { fsFault } = vi.hoisted(() => ({
+  fsFault: {
+    hidden: '',
+    hide(path: unknown): boolean {
+      if (!this.hidden || !String(path).replaceAll('\\', '/').endsWith(this.hidden)) return false;
+      this.hidden = '';
+      return true;
+    },
+  },
+}));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs/promises')>();
+  const readFile = (async (...args: Parameters<typeof real.readFile>) => {
+    if (fsFault.hide(args[0])) throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    return real.readFile(...args);
+  }) as typeof real.readFile;
+  return { ...real, readFile };
+});
 vi.mock('node:fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs')>();
   return {
     ...real,
+    existsSync: (path: Parameters<typeof real.existsSync>[0]) =>
+      real.existsSync(path) && !fsFault.hide(path),
     createReadStream: (...args: Parameters<typeof real.createReadStream>) => {
       const path = args[0];
       if (deleteOnRead && path === deleteOnRead) {
@@ -701,6 +722,32 @@ describe('buildPortableBundle: cast and text corrections (#6396)', () => {
     expect(result.manifest.contents.totalSizeBytes).toBe(
       entries.filter((e) => e.name !== 'MANIFEST.json').reduce((n, e) => n + e.data.length, 0),
     );
+  });
+
+  it.each([
+    ...PACKED,
+    'change-log.json',
+    'manuscript-hints.json',
+    'cover.jpg',
+    '/audio',
+    '01-one.mp3',
+    '01-one.segments.json',
+    '01-one.peaks.json',
+  ])('still packs everything when one look misses %s (#6714)', async (hidden) => {
+    const { dir, state } = book([...PACKED, 'change-log.json', 'manuscript-hints.json', 'cover.jpg']);
+    writeFileSync(join(audioDir(dir), '01-one.segments.json'), '{}');
+    writeFileSync(join(audioDir(dir), '01-one.peaks.json'), '{}');
+    fsFault.hidden = hidden;
+    const result = await buildPortableBundle(dir, state);
+    expect(fsFault.hidden).toBe(''); // the fault fired
+    expect(result.entries).toHaveLength(15);
+  });
+
+  it('backs up a book with none of the optional files (#6714)', async () => {
+    const { dir, state } = book([]);
+    rmSync(audioDir(dir), { recursive: true, force: true });
+    const result = await buildPortableBundle(dir, state);
+    expect(result.entries).toEqual(['MANIFEST.json', 'state.json', 'manuscript.txt']);
   });
 
   it('leaves out a file that does not exist', async () => {

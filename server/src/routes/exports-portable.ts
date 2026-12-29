@@ -25,7 +25,6 @@
 import { Router } from 'express';
 import type { NextFunction, Request, Response } from '../http.js';
 import multer from 'multer';
-import { existsSync } from 'node:fs';
 import { mkdir, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -53,9 +52,10 @@ import { requestFailureMessage } from '../workspace/file-lock.js';
 import { BookTakesError, TakeRepairPendingError } from '../workspace/chapter-take.js';
 import {
   bookExportsDir,
-  restructureEditsJournalPath,
   slug as slugify,
+  stateJsonPath,
 } from '../workspace/paths.js';
+import { readStateJsonOnRecheck } from '../workspace/state-migrate.js';
 import { renameWithRetry } from '../workspace/atomic-rename.js';
 import { makeStagingDir } from '../workspace/portable-staging.js';
 import { pathForClient } from '../lan-paths.js';
@@ -72,27 +72,28 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
      runs. The book is resolved by the registration (under book-op), so `located` is
      its CURRENT folder.
      #6396 (plan 316 §2) -- the job then opens one short book-op span and reads
-     everything that can be edited in it; audio, cover, manuscript and zip work
-     stay outside. */
+     everything that can be edited in it, plus the cover and the list of audio
+     files (#6714); audio bytes, manuscript and zip work stay outside. */
   let registered;
   try {
     registered = await runBookJob(req.params.bookId, 'export', async (located) => {
       try {
         const moment = await withBookOpRetry(located.bookId, async (book) => {
+          /* #6714 -- not `book.state` alone: the resolve answers a main it
+             misses from the older `.bak.1`. */
+          const state =
+            (await readStateJsonOnRecheck(stateJsonPath(book.bookDir))) ?? book.state;
+          let files = await readPortableSnapshot(book.bookDir, state.chapters);
           /* Replaying under another job would rewrite the files that job uses.
              This export's own registration is one of the kinds. */
-          if (
-            existsSync(restructureEditsJournalPath(book.bookDir)) &&
-            bookJobKinds(book.bookId).length > 1
-          ) {
-            throw new PendingRestructureJournalError();
+          if (files.pendingJournal) {
+            if (bookJobKinds(book.bookId).length > 1) throw new PendingRestructureJournalError();
+            await consumeRestructureEditsJournal(book);
+            files = await readPortableSnapshot(book.bookDir, state.chapters);
+            /* The replay missed the journal too: the edits are still the old ones. */
+            if (files.pendingJournal) throw new PendingRestructureJournalError();
           }
-          await consumeRestructureEditsJournal(book);
-          return {
-            bookDir: book.bookDir,
-            state: book.state,
-            files: await readPortableSnapshot(book.bookDir),
-          };
+          return { bookDir: book.bookDir, state, files };
         });
         if (moment === BOOK_GONE) {
           res.status(404).json({ error: 'book_not_found' });

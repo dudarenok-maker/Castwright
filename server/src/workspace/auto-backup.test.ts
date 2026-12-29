@@ -9,6 +9,20 @@ import { mkdtemp, rm, mkdir, writeFile, readFile, rename } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+/* #6714 -- the next `times` reads of this path miss it (OneDrive). */
+const { fsFault } = vi.hoisted(() => ({ fsFault: { path: '', times: 0 } }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const readFileSeam = (async (...args: Parameters<typeof actual.readFile>) => {
+    if (fsFault.times && String(args[0]) === fsFault.path) {
+      fsFault.times--;
+      throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    }
+    return actual.readFile(...args);
+  }) as typeof actual.readFile;
+  return { ...actual, readFile: readFileSeam };
+});
+
 let workspaceRoot: string;
 let mod: typeof import('./auto-backup.js');
 let paths: typeof import('./paths.js');
@@ -96,6 +110,20 @@ describe('backupBook + retention', () => {
     expect(file).toBeNull();
   });
 
+  /* Three misses: the first look, then both of the recovering read's if no wait
+     and second look came between. */
+  it('snapshots the current state.json when it is missed, not the older backup (#6714)', async () => {
+    const { bookId, bookDir } = bookDirFor('hidden');
+    await seedBook(bookId, bookDir, { v: 2 });
+    const sp = paths.stateJsonPath(bookDir);
+    await writeFile(`${sp}.bak.1`, JSON.stringify(makeState(bookId, { v: 1 })), 'utf8');
+    Object.assign(fsFault, { path: sp, times: 3 });
+    const file = await mod.backupBook({ bookId, bookDir }, { keep: 5, now: new Date() });
+    const snap = await readFile(join(paths.bookBackupsDir(bookId), file!), 'utf8');
+    expect(JSON.parse(snap).v).toBe(2);
+    expect(fsFault.times).toBe(0);
+  });
+
   it('skips a snapshot that is not yet due (minIntervalMs)', async () => {
     const { bookId, bookDir } = bookDirFor('due');
     await seedBook(bookId, bookDir, { v: 1 });
@@ -114,6 +142,17 @@ describe('backupBook + retention', () => {
 });
 
 describe('runBackupSweep', () => {
+  /* The recovering read asks for a missing main twice at once, so it takes two
+     misses to drop a never-rewritten book from the sweep. */
+  it('looks again for a state.json it missed, so the book is still snapshotted (#6714)', async () => {
+    const a = bookDirFor('alpha');
+    await seedBook(a.bookId, a.bookDir, { v: 1 });
+    Object.assign(fsFault, { path: paths.stateJsonPath(a.bookDir), times: 2 });
+    const res = await mod.runBackupSweep({ keep: 5, now: new Date(2026, 0, 1, 12, 0, 0) });
+    expect(fsFault.times).toBe(0);
+    expect(res.booksBackedUp).toBe(1);
+  });
+
   it('snapshots every book in the workspace with a state.json', async () => {
     const a = bookDirFor('alpha');
     const b = bookDirFor('beta');
