@@ -1214,6 +1214,15 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     expect(AMD_CARD_CHECK).toContain('out of memory');
   });
 
+  it('card check: the snippet prints the error of a failed import and of a failed card', () => {
+    // The import's and a card's handler; out of memory stays silent.
+    expect(AMD_CARD_CHECK.match(/^ +report\(err\)$/gm)).toHaveLength(2);
+    expect(AMD_CARD_CHECK).toContain(
+      "print(f'[amd-card-check] {type(err).__name__}: {line}', flush=True)",
+    );
+    expect(AMD_CARD_CHECK).toContain('str(err).splitlines()[:1]');
+  });
+
   it('card check: main() runs it when the update changes torch', () => {
     const { site } = amdRuntimeWithTorch();
     const runPython = vi.fn(() => ({ status: 0 }));

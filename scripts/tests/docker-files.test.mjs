@@ -377,6 +377,15 @@ test('the image installs no ffmpeg', () => {
   for (const line of installs) assert.doesNotMatch(line, /\bffmpeg\b/);
 });
 
+test('the image installs the libraries AMD torch needs', () => {
+  const packages = instructions()
+    .filter((l) => /apt-get install/.test(l))
+    .flatMap((l) => l.split(/\s+/));
+  for (const name of ['libatomic1', 'libnuma1']) {
+    assert.ok(packages.includes(name), `the image does not install ${name}`);
+  }
+});
+
 test('the image bakes no voice engine runtime', () => {
   assert.doesNotMatch(instructions().join('\n'), /bootstrap-venv|install-coqui|\bpip\s+install\b/);
 });

@@ -215,7 +215,7 @@ The fallback reasons are the strings `path-too-long`, `card-unsupported` and the
   - **Torch unchanged, no check:** an in-place update that leaves the `torch-*.dist-info` folder as it was never calls `runPython` (control).
   - **No torch step, no check:** `amd` on Linux outside a container never calls `runPython` (control).
 - [ ] Run `npm --prefix server run test -- src/tts/bootstrap-venv-helpers.test.ts`: the new tests fail. Implement, run again: pass.
-  - `AMD_CARD_CHECK` is a Python snippet. Before it imports torch it sets `TORCH_DISABLE_NATIVE_JIT` to `1` unless it is set, as `main.py` does since #6319: torch 2.14 on Linux can compile kernels at run time, and the image has no C compiler. It exits 4 when `import torch` fails, and 0 when `torch.cuda.is_available()` is false. Then it multiplies two 64×64 tensors on each card and moves the sum to the CPU. It exits 0 as soon as one card gives a result, raises `torch.cuda.OutOfMemoryError`, or raises any error whose text contains `out of memory`; and 3 when every card failed.
+  - `AMD_CARD_CHECK` is a Python snippet. Before it imports torch it sets `TORCH_DISABLE_NATIVE_JIT` to `1` unless it is set, as `main.py` does since #6319: torch 2.14 on Linux can compile kernels at run time, and the image has no C compiler. It exits 4 when `import torch` fails, and 0 when `torch.cuda.is_available()` is false. Then it multiplies two 64×64 tensors on each card and moves the sum to the CPU. It exits 0 as soon as one card gives a result, raises `torch.cuda.OutOfMemoryError`, or raises any error whose text contains `out of memory`; and 3 when every card failed. For a failed import, and for each card that fails for another reason than memory, it prints `[amd-card-check] <type>: <first line of the message>`. The server writes that line to its log only, never to the job, because it can hold a path.
   - `defaultRunPython` passes on only `capture` today. It must pass `timeout` too, or a hung card blocks setup for ever.
 - [ ] Commit: `fix(sidecar): use the CPU when an AMD card cannot run torch (#6340)`.
 
@@ -266,7 +266,7 @@ The fallback reasons are the strings `path-too-long`, `card-unsupported` and the
 
 No AMD card is needed. Record commands, versions, times, sizes and the largest disk use in the Measured table. Use folders outside the repo, and remove them afterwards.
 
-- [ ] **New install.** Build the image from the branch. Run it with `ACCELERATOR=amd` on an empty volume, and install the runtime. It must end with the stamp `amd`, torch `2.14.1+rocm7.14`, torchaudio `2.11.1+rocm7.14` and a clean `pip check`. `import torch, torchaudio, torchaudio.compliance.kaldi, qwen_tts` works. A `cpu` stamp is a failure.
+- [ ] **New install.** Build the image from the branch. Run it with `ACCELERATOR=amd` on an empty volume, and install the runtime. It must end with the stamp `amd`, torch `2.14.1+rocm7.14`, torchaudio `2.11.1+rocm7.14` and a clean `pip check`. `import torch, torchaudio, torchaudio.compliance.kaldi, qwen_tts` works. A `cpu` stamp is a failure. The first real Linux install (2026-12-29) fell back to the CPU because the image lacked `libatomic1`; fixed on this branch.
 - [ ] **The fallback cleans up.** Make the overlay step fail after a real ROCm install. `pip list` then shows no `rocm` package, and the runtime works on the CPU.
 - [ ] **BLK102.** Run its recipe: `ACCELERATOR=amd` with an unreachable package index. Record the result.
 - [ ] **Coqui.** Install it through the app in the container. It must not change torch.

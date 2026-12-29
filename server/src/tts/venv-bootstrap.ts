@@ -608,6 +608,12 @@ export class VenvBootstrap {
       let stderrTail = '';
       const onStdout = (b: Buffer): void => {
         for (const line of b.toString('utf8').split('\n')) {
+          /* For the log only (#6340): the error can hold an absolute path, and
+             the job is served over the LAN. */
+          if (line.includes('[amd-card-check]')) {
+            console.warn(`[venv-bootstrap] ${line.trim()}`);
+            continue;
+          }
           const m = line.match(/\[bootstrap-venv\]\s*(.+)/);
           if (m) this.update(job, { step: m[1].trim() });
         }

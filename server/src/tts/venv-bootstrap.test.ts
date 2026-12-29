@@ -310,6 +310,28 @@ describe('VenvBootstrap', () => {
 });
 
 /* Plan 307 task 3 (#433) — every change to `installed` starts a parked engine. */
+describe('VenvBootstrap and the AMD card check line (#6340)', () => {
+  it('goes to the server log, never to the job', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const line = '[amd-card-check] ImportError: /data/venv/torch: [bootstrap-venv] not a step';
+    const b = new VenvBootstrap({
+      repoRoot: '/repo',
+      detectVenvFn: () => 'absent',
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: () =>
+        makeFakeChild(1, {
+          stdout: `[bootstrap-venv] checking the card\r\n${line}\r\n`,
+        }) as never,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'error');
+    expect(warn).toHaveBeenCalledWith(`[venv-bootstrap] ${line}`);
+    expect(b.getJob(job.id)?.step).toBe('checking the card');
+    expect(JSON.stringify(b.getJob(job.id))).not.toContain('amd-card-check');
+    warn.mockRestore();
+  });
+});
+
 describe('VenvBootstrap and a parked voice engine', () => {
   const REASON = 'The voice engine runtime is not installed yet.';
 

@@ -207,14 +207,19 @@ const AMD_CARD_CHECK_TIMEOUT_MS = 300_000;
 /** A small calculation on each card (#6340): detection only sees "AMD" in a name,
  *  and the ROCm packages install on any machine. Exit 0: a card calculates (or is
  *  only out of memory), or torch sees no card, so the sidecar uses the CPU anyway.
- *  Exit 3: every card failed. Exit 4: torch does not import. */
+ *  Exit 3: every card failed. Exit 4: torch does not import. Each error is printed
+ *  on one `[amd-card-check]` line, ASCII only, for the server log. */
 export const AMD_CARD_CHECK = [
   'import os, sys',
   // As main.py does (#6319): the Docker image has no C compiler.
   "os.environ.setdefault('TORCH_DISABLE_NATIVE_JIT', '1')",
+  'def report(err):',
+  "    line = ''.join(str(err).splitlines()[:1]).encode('ascii', 'backslashreplace').decode()",
+  "    print(f'[amd-card-check] {type(err).__name__}: {line}', flush=True)",
   'try:',
   '    import torch',
-  'except Exception:',
+  'except Exception as err:',
+  '    report(err)',
   '    sys.exit(4)',
   'if not torch.cuda.is_available():',
   '    sys.exit(0)',
@@ -229,6 +234,7 @@ export const AMD_CARD_CHECK = [
   '    except Exception as err:',
   "        if 'out of memory' in str(err):",
   '            sys.exit(0)',
+  '        report(err)',
   'sys.exit(3)',
 ].join('\n');
 
