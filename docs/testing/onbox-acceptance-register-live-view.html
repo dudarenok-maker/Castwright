@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="302" data-publish-id="eb905e70c48d"></div>
+  <div hidden data-published-as="302" data-publish-id="74cac6f7c4a7"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -203,7 +203,7 @@
     <!-- BEGIN GENERATED:strip -->
     <div class="stat"><div class="n owed">65</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
-    <div class="stat"><div class="n blk">15</div><div class="l">Blocked</div></div>
+    <div class="stat"><div class="n blk">13</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
     <div class="stat"><div class="n">6</div><div class="l">Still owed in A1 (of 60)</div></div>
     <div class="stat"><div class="n">06-01</div><div class="l">Oldest debt</div></div>
@@ -1389,7 +1389,7 @@
 
   <section class="group is-blocked" id="blocked">
     <header>
-      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">15 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">13 rows</span></h3>
     </header>
     <details class="item">
       <summary><span class="num">BLK101</span><span class="iname">AMD GPU support Phase 2</span><span class="risk">Dormant, not broken</span><span class="chev">›</span></summary>
@@ -1504,35 +1504,6 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">BLK112</span><span class="iname">The voice engine on Transformers 5 runs on a Mac</span><span class="risk">Needs a Mac</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>A Mac install gets Transformers 5 and <code>huggingface_hub</code> 1.x through <code>base.txt</code>, and nothing has run on macOS. (<a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>)</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li><strong>Install.</strong> The voice engine installs on the new packages.</li>
-          <li><strong>Speech.</strong> Kokoro and Coqui each speak a line.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> Nothing on macOS (plan 315, &quot;Trial&quot;).</p>
-        <p><strong>Setup:</strong> Blocked: no Mac available.</p>
-        <p><strong>Criteria:</strong> The bullets above; plan 315; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>.</p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">BLK113</span><span class="iname">Kokoro speaks from a long install path on a Mac</span><span class="risk">Needs a Mac</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>eSpeak on macOS ends the voice engine on a data path over 160 characters. Kokoro now gives it a copy in the home folder, and that has never run with real eSpeak on macOS. The reporter of <a href="https://github.com/dudarenok-maker/Castwright/issues/6394">#6394</a> was asked to try it in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>.</p>
-        <p><strong>Owed:</strong> Run real Kokoro from an install whose eSpeak data path (<code>espeakng_loader.get_data_path()</code>) is over 160 characters, on a Mac.</p>
-        <ul>
-          <li><strong>Speech.</strong> A sentence is spoken.</li>
-          <li><strong>Copy.</strong> A copy appears in <code>~/.castwright/espeak/&lt;version&gt;</code>.</li>
-          <li><strong>Second start.</strong> A second start speaks again and makes no new copy.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> Nothing on macOS.</p>
-        <p><strong>Setup:</strong> Blocked: no Mac available.</p>
-        <p><strong>Criteria:</strong> The bullets above; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6394">#6394</a>.</p>
-      </div>
-    </details>
-    <details class="item">
       <summary><span class="num">BLK114</span><span class="iname">A driver from the 580 branch runs CUDA 13</span><span class="risk">a machine with an NVIDIA driver 580.x</span><span class="chev">›</span></summary>
       <div class="body">
         <p>580 is the oldest driver the check accepts, and nothing has run on one. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6319">#6319</a>)</p>
@@ -1561,16 +1532,16 @@
     <details class="item">
       <summary><span class="num">BLK116</span><span class="iname">PyTorch 2.14.1 runs on a Mac</span><span class="risk">a Mac</span><span class="chev">›</span></summary>
       <div class="body">
-        <p>A Mac moves to torch 2.14.1 and torchaudio 2.11.1, and nobody has run that pair with Castwright on macOS. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a>)</p>
+        <p>A Mac moves to torch 2.14.1 and torchaudio 2.11.1. One tester has run part of this on an M5 Pro. This row also covers Coqui on Transformers 5. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a>)</p>
         <p><strong>Owed:</strong> On an Apple Silicon Mac with macOS 14 or newer:</p>
         <ul>
-          <li><strong>Install and update.</strong> A fresh install and an in-app update from v1.18.0 both end with torch 2.14.1 and torchaudio 2.11.1 and a clean <code>pip check</code>.</li>
-          <li><strong>Qwen.</strong> Qwen designs a voice and renders a chapter with <code>device=mps</code> in the log.</li>
-          <li><strong>Coqui and Kokoro.</strong> Each renders a chapter.</li>
+          <li><strong>Update.</strong> An in-app update from v1.18.0 ends with torch 2.14.1 and torchaudio 2.11.1 and a clean <code>pip check</code>.</li>
+          <li><strong>Qwen by ear.</strong> Somebody listens to a Qwen chapter made on the Mac.</li>
+          <li><strong>Coqui.</strong> Coqui renders a chapter.</li>
           <li><strong>Comparison.</strong> Time and sound are compared with v1.18.0 or an earlier <code>main</code> on the same Mac.</li>
         </ul>
         <p>Nothing is owed for <code>TORCH_DISABLE_NATIVE_JIT=1</code> (plan 313, decision 8): in the Windows build of torch 2.14.1 these kernels exist for CUDA and XPU only, so on a Mac the flag should have nothing to switch off.</p>
-        <p><strong>Proven so far:</strong> Unit tests, and pip resolving the pair for macOS 14. The refusals have unit tests only.</p>
+        <p><strong>Proven so far:</strong> On 2026-12-28 at <code>c3333604e</code> (tester in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>, M5 Pro, macOS 27): a new environment installed the pair with a clean <code>pip check</code>, Qwen designed a voice and rendered a short chapter on <code>mps:0</code> with the right words, and Kokoro rendered the same chapter (<a href="https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-28/6399-mac-tester.md">results</a>). Qwen was about 25 times slower than real time. The refusals have unit tests only.</p>
         <p><strong>Setup:</strong> Blocked: no Mac here; ask the tester in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>.</p>
         <p><strong>Criteria:</strong> Issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a>.</p>
       </div>
