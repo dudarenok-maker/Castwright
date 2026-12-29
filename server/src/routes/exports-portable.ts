@@ -3,6 +3,8 @@
    GET  /api/books/:bookId/export/portable
         → 200 application/zip with the bundle bytes.
         → Content-Disposition: attachment; filename="<book-title>.portable.zip"
+        → X-Backup-Missing-Cast (#6714): only when the cast was confirmed but
+          the bundle has no cast.json: `older-copy-kept` | `no-older-copy`.
 
    POST /api/import/portable
         → multipart/form-data with `file` carrying the bundle.
@@ -56,6 +58,7 @@ import {
   stateJsonPath,
 } from '../workspace/paths.js';
 import { readStateJsonOnRecheck } from '../workspace/state-migrate.js';
+import { existsOnRecheck } from '../workspace/rename-optional.js';
 import { renameWithRetry } from '../workspace/atomic-rename.js';
 import { makeStagingDir } from '../workspace/portable-staging.js';
 import { pathForClient } from '../lan-paths.js';
@@ -108,9 +111,20 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
            but never blocks the HTTP response (the user still gets the
            streamed download). Atomic via tmp+rename so a partially-written
            portable.zip can't be picked up mid-write. */
-        await stagePortableLocally(moment.bookDir, downloadName, result.buffer).catch((err) => {
-          console.warn('[portable-export] local copy failed (non-fatal)', err);
-        });
+        /* #6714 -- a confirmed cast with no cast file: the download still goes
+           out, but writes no local copy, so an earlier complete one stays and
+           this one never passes for it. */
+        const missingCast =
+          moment.state.castConfirmed === true &&
+          !moment.files.portableFiles.some((f) => f.name === 'cast.json');
+        if (missingCast) {
+          const kept = await existsOnRecheck(join(bookExportsDir(moment.bookDir), downloadName));
+          res.setHeader('X-Backup-Missing-Cast', kept ? 'older-copy-kept' : 'no-older-copy');
+        } else {
+          await stagePortableLocally(moment.bookDir, downloadName, result.buffer).catch((err) => {
+            console.warn('[portable-export] local copy failed (non-fatal)', err);
+          });
+        }
 
         res.setHeader('Content-Type', 'application/zip');
         res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);

@@ -52,6 +52,8 @@ Audio, cover, manuscript and zip work stay outside the span. `BOOK_GONE` answers
 
 `cast.json` or `manuscript-edits.json` that fails its check fails the export: a backup never drops them silently and never contains what the import would refuse. The other files ship as they are, with a warning in the log when they are not JSON.
 
+**Files briefly hidden, and a missing cast (#6714, owner decision 2026-12-29).** Every optional file that one look misses is looked for once more, all of them after one wait, and `state.json` is asked for again. When `state.castConfirmed` is true and there is still no `cast.json`, the export still serves the download, writes no copy into `exports/` (an earlier one stays byte for byte) and sets `X-Backup-Missing-Cast: older-copy-kept | no-older-copy`.
+
 `buildPortableBundle(bookDir, state)` keeps working for its tests: without a snapshot it reads the files itself.
 
 ### 3. Import into a free folder, or as a renamed copy
@@ -106,6 +108,7 @@ Holding the two locks one after the other keeps the documented lock order. A fai
 
 - Tile: "Everything in this book: text and your corrections, cast, audio and cover. Designed and cloned voices are not included."
 - After an import: `complete` "Imported: {title}" as today. `no-cast` "Imported: {title}. This backup has no cast, so voice choices and text corrections may be missing." `not-confirmed` "Imported: {title}. Its cast wasn't confirmed yet, so the book needs to be analysed again."
+- After an export flagged `X-Backup-Missing-Cast` (#6714), a warning toast: "This backup has no cast, so voice choices are missing." followed by " Your earlier backup was kept." for `older-copy-kept`.
 - A refused import **or export** shows the server's sentence, not raw JSON. The sentence is in `message`, or in `error` when there is no `message` (`book_busy`).
 - `docs/wiki/Exporting.md` and `docs/wiki/Library-Management.md` say what is and is not in a backup, that voices must be made again on another computer, that a book is best backed up after its cast is confirmed, and the disk space note. Plan 75's layout, excluded files, conflict table and size note are brought up to date.
 

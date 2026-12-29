@@ -9305,11 +9305,20 @@ async function portableRefusal(res: Response, fallback: string): Promise<Error> 
   return new Error(fallback);
 }
 
-async function realExportPortable(bookId: string): Promise<Blob> {
+export interface PortableExport {
+  blob: Blob;
+  /** Set when the backup lacks the book's confirmed cast (#6714). */
+  missingCast?: NonNullable<
+    ApiPaths['/api/books/{bookId}/export/portable']['get']['responses'][200]['headers']['X-Backup-Missing-Cast']
+  >;
+}
+
+async function realExportPortable(bookId: string): Promise<PortableExport> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/export/portable`);
   if (!res.ok)
     throw await portableRefusal(res, `The server couldn't export this book (${res.status}).`);
-  return res.blob();
+  const flag = res.headers.get('X-Backup-Missing-Cast') as PortableExport['missingCast'] | null;
+  return { blob: await res.blob(), missingCast: flag ?? undefined };
 }
 
 async function realImportPortable(file: File): Promise<PortableImportResult> {
@@ -9321,13 +9330,15 @@ async function realImportPortable(file: File): Promise<PortableImportResult> {
   return res.json();
 }
 
-async function mockExportPortable(_bookId: string): Promise<Blob> {
+async function mockExportPortable(_bookId: string): Promise<PortableExport> {
   await wait(120);
   /* Tiny valid empty-zip (EOCD only) so a real save-as click does
      trigger a browser download under VITE_USE_MOCKS=true. */
-  return new Blob([new Uint8Array([0x50, 0x4b, 0x05, 0x06].concat(Array(18).fill(0)))], {
-    type: 'application/zip',
-  });
+  return {
+    blob: new Blob([new Uint8Array([0x50, 0x4b, 0x05, 0x06].concat(Array(18).fill(0)))], {
+      type: 'application/zip',
+    }),
+  };
 }
 
 async function mockImportPortable(file: File): Promise<PortableImportResult> {

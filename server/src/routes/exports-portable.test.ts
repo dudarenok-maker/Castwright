@@ -142,6 +142,11 @@ afterAll(() => {
 });
 
 describe('GET /api/books/:bookId/export/portable', () => {
+  /* The book's cast is confirmed: without its file no local copy is written (#6714). */
+  const cast = (): string => join(bookDir, '.audiobook', 'cast.json');
+  beforeAll(() => writeFileSync(cast(), '{"characters":[{"id":"narrator"}]}'));
+  afterAll(() => rmSync(cast()));
+
   it('returns 200 with a zip body + attachment Content-Disposition', async () => {
     const res = await request(app)
       .get(`/api/books/${encodeURIComponent(bookId)}/export/portable`)
@@ -255,6 +260,7 @@ describe('GET /export/portable: sending a large bundle (#6396)', () => {
   let url: string;
 
   beforeAll(async () => {
+    writeFileSync(join(bookDir, '.audiobook', 'cast.json'), '{"characters":[{"id":"narrator"}]}');
     audioBefore = readFileSync(audio());
     writeFileSync(audio(), Buffer.alloc(3 * PIECE, 7));
     const watched = express();
@@ -275,6 +281,7 @@ describe('GET /export/portable: sending a large bundle (#6396)', () => {
   });
 
   afterAll(async () => {
+    rmSync(join(bookDir, '.audiobook', 'cast.json'));
     writeFileSync(audio(), audioBefore);
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
@@ -458,6 +465,49 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
     const res = await exportZip();
     expect(fsMock.hidden.times).toBe(0);
     expect(JSON.parse((await zipEntries(res.body)).get('state.json') ?? '{}').title).toBe(TITLE);
+  });
+
+  describe('a confirmed cast that is not there (#6714)', () => {
+    const localDir = (): string => join(bookDir, 'exports');
+    const local = (): string => join(localDir(), 'portable-test-book.portable.zip');
+    const olderCopy = (): void => {
+      mkdirSync(localDir(), { recursive: true });
+      writeFileSync(local(), 'older copy');
+    };
+    beforeEach(() => rmSync(localDir(), { recursive: true, force: true }));
+
+    it('still downloads, keeps the older copy and says so', async () => {
+      olderCopy();
+      const res = await exportZip();
+      expect(res.status).toBe(200);
+      expect(res.headers['x-backup-missing-cast']).toBe('older-copy-kept');
+      expect([...(await zipEntries(res.body)).keys()]).toEqual(
+        expect.arrayContaining(['state.json', 'manuscript.txt', 'audio/01-chapter-one.mp3']),
+      );
+      expect(readdirSync(localDir())).toEqual(['portable-test-book.portable.zip']);
+      expect(readFileSync(local(), 'utf8')).toBe('older copy');
+    });
+
+    it('writes no local copy when there was none', async () => {
+      const res = await exportZip();
+      expect(res.headers['x-backup-missing-cast']).toBe('no-older-copy');
+      expect(existsSync(local())).toBe(false);
+    });
+
+    it.each([
+      ['its cast file is there', true, true],
+      ['the cast is not confirmed', false, false],
+    ])('replaces the copy and sets no flag when %s', async (_why, hasCast, confirmed) => {
+      olderCopy();
+      if (hasCast) writeFileSync(file('cast.json'), castBytes('narrator'));
+      writeFileSync(
+        file('state.json'),
+        JSON.stringify({ ...JSON.parse(stateBefore), castConfirmed: confirmed }),
+      );
+      const res = await exportZip();
+      expect(res.headers['x-backup-missing-cast']).toBeUndefined();
+      expect(readFileSync(local())).toEqual(res.body);
+    });
   });
 
   it('answers 409 when a chapter change is unfinished and another job holds the book', async () => {
