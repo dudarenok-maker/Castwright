@@ -242,7 +242,9 @@ full commit history):
    holds only tags goes with its line break; no other line break changes. **Every span offset,
    escalation snippet and `narratorSpoken` text belongs to that tag-free text, never to the stored
    body.** The stored text, the model prompts for stage 2 and the text sent to the voice engine
-   keep their tags. Bracketed words that are not in `AUDIO_TAGS` stay.
+   keep their tags. Bracketed words that are not in `AUDIO_TAGS` stay. `annotateSceneBreaks`
+   (`analyzer/scene-breaks.ts`, #1679) does the same for the scene-break flags; its offsets
+   never leave it.
 
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
