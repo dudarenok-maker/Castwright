@@ -2552,3 +2552,344 @@ describe('parser — a German verb added for the start of a word takes the first
     expect(speech.speaker).toMatchObject({ characterId: 'ana', strength: 'weak' });
   });
 });
+
+describe('parser — traditional Chinese speech and beat verbs (#6700)', () => {
+  const idx = buildNameIndex([{ id: 'wang', name: '王明' }], conventionsFor('zh')!);
+  const speakers = (body: string) =>
+    spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId);
+  const VERBS = ['說', '問', '回答說', '說道', '問道', '低語', '點頭', '皺眉', '嘆', '歎'];
+
+  it.each(VERBS.flatMap((v) => [
+    `王明${v}：「進來。」`,
+    `王明${v}：“進來。”`,
+    `王明${v}："進來。"`,
+    `「進來。」王明${v}。`,
+  ]))('names the speaker: %s', (body) => {
+    expect(speakers(body)).toEqual(['wang']);
+  });
+
+  it.each(['小說', '难道', '難道', '小说'])('%s is no speech verb', (word) => {
+    expect(speakers(`「進來。」王明的${word}。`)).toEqual([undefined]);
+  });
+});
+
+describe('parser — Chinese words that are no speech tag (#6720)', () => {
+  const idx = buildNameIndex(
+    [{ id: 'wang', name: '王明' }, { id: 'li', name: '李华' }, { id: 'gong', name: '宫人' }],
+    conventionsFor('zh')!,
+  );
+  const speech = (body: string) =>
+    spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId);
+
+  it.each(['却说', '卻說', '话说', '話說', '且说', '且說'])(
+    'a storyteller opener is no speech verb: %s',
+    (opener) => {
+      expect(speech(`「進來。」${opener}王明回家。`)).toEqual([undefined]);
+      expect(speech(`　　${opener}王明回家。「進來。」`)).toEqual([undefined]);
+      expect(speech(`「進來。」王明走了。${opener}李华回家。`)).toEqual([undefined]);
+    },
+  );
+  it.each(['王明把话说完。', '王明而且说。'])('still reads the verb inside a sentence: %s', (tag) => {
+    expect(speech(`「進來。」${tag}`)).toEqual(['wang']);
+  });
+
+  it.each(['问左右宫人', '問左右宮人', '问了身边宫人', '对旁边的宫人'])(
+    'does not name the person asked: %s',
+    (tag) => {
+      expect(speech(`${tag.replace('宮', '宫')}：「進來。」`)).toEqual([undefined]);
+    },
+  );
+  it('names the asker in front of the person asked', () => {
+    expect(speech('王明问左右宫人：「進來。」')).toEqual(['wang']);
+  });
+
+  it.each([
+    '王明看着「报仇」两个大字。',
+    '王明上了公司船“芦洲”号。',
+  ])('a quoted term in narration is not speech: %s', (body) => {
+    expect(speech(body)).toEqual([]);
+  });
+  it.each(['王明口稱「娘娘」。', '王明贊唱「謝恩」。', '王明喊「救命」就跑。', '王明道：「好」', '「好。」王明点头。', '王明听见「救命！」两字。', '王明讲起『兀』字来。'])(
+    'keeps a spoken line: %s',
+    (body) => {
+      expect(speech(body)).toHaveLength(1);
+    },
+  );
+});
+
+describe('parser — a tag ending in a colon keeps its speaker beside a storyteller opener (#6720)', () => {
+  const idx = buildNameIndex([{ id: 'xun', name: '荀攸' }], conventionsFor('zh')!);
+  it('names the one in front of the colon', () => {
+    const [s] = spansOf(parseChapterStructure('却说箭已收齐。荀攸进计曰：「可也。」', idx)).filter(
+      (x) => x.kind === 'speech',
+    );
+    expect(s.speaker?.characterId).toBe('xun');
+  });
+});
+
+describe('parser — review pass 1 of #6720', () => {
+  const read = (lang: string, cast: string[], body: string) =>
+    spansOf(
+      parseChapterStructure(
+        body,
+        buildNameIndex(cast.map((c) => ({ id: c, name: c })), conventionsFor(lang)!),
+      ),
+    ).filter((s) => s.kind === 'speech');
+
+  it.each([
+    ['en', ['Tom', 'Duke of Marlow'], 'Tom looked up, and the Duke of Marlow said, “Go.”', 'Duke of Marlow'],
+    ['en', ['Tom', 'Joan of Arden'], 'Tom sat down and Joan of Arden said, “Go.”', 'Joan of Arden'],
+    ['de', ['Anna', 'Herr von Stein', 'Botho von Rheden'], 'Anna setzte sich, und Herr von Stein sagte: „Komm.“', 'Herr von Stein'],
+    ['zh', ['王明'], '“我……”王明张了张嘴，却说不出话来。', '王明'],
+    ['zh', ['王明'], '“你先走。”话说完，王明转过身去。', '王明'],
+    ['zh', ['王明'], '“走吧。”王明声音很低，话说得很慢。', '王明'],
+    ['zh', ['王明'], '王明低头，却说“不必”。', '王明'],
+    ['fr', ['L’abbé Faro'], '« Non », dit l’abbé Pierre.', 'nobody'],
+    ['fr', ['L\'oncle Jean'], '« Non », dit l’oncle Pierre.', 'nobody'],
+    ['fr', ['L\'homme au chapeau', 'Homme'], '« Non », dit l’homme.', 'Homme'],
+    ['fr', ['L’abbé Faro'], '« Non », dit l’abbé.', 'L’abbé Faro'],
+    ['en', ['Alice', 'Tom'], 'Alice looked at Tom who said, “Go.”', 'Tom'],
+    ['en', ['Alice', 'Tom'], 'Alice looked at Tom, whose voice said, “Go.”', 'Tom'],
+    ['en', ['Alice', 'Tom'], 'Alice listened to Tom saying, “Go.”', 'Tom'],
+    ['en', ['Alice', 'Tom'], 'As Alice watched, the voice of Tom said, “Go.”', 'Tom'],
+    ['de', ['Anna', 'Tom'], 'Als Anna zu Tom kam, sagte er: „Komm.“', 'Tom'],
+    ['de', ['Anna', 'Tom'], 'Als Tom an Anna vorbeiging, sagte sie: „Komm.“', 'Anna'],
+    ['fr', ['Madame Roche'], '« Non », dit Mme Pierre.', 'nobody'],
+    ['fr', ['Madame Roche'], '« Non », dit Mlle Pierre.', 'nobody'],
+    ['de', ['Frau Stein'], '„Nein“, sagte Frau von Holz.', 'Frau Stein'],
+    ['en', ['Duke of Marlow'], '“No,” said the Duke of Dale.', 'nobody'],
+    ['en', ['Duke of Marlow'], '“No,” said the Duke of Marlow.', 'Duke of Marlow'],
+    ['de', ['Frau Stein'], 'Frau Steins Stimme sagte: „Komm.“', 'Frau Stein'],
+    ['zh', ['王明'], '刚才提问的王明说：「好。」', '王明'],
+    ['zh', ['王明'], '站在那个方向的王明道：「好。」', '王明'],
+  ])('%s %j %s', (lang, cast, body, want) => {
+    const got = read(lang, cast, body).map((s) => s.speaker?.characterId ?? 'nobody');
+    expect(got).toEqual([want]);
+  });
+
+  it.each([
+    '王明应了声“是”。',
+    '王明骂了句“混蛋”。',
+    '王明回了句“不用了”。',
+    '王明大吼“快跑”就冲了出去。',
+    '王明“嗯”了一声，转身走了。',
+    '王明應了聲“是”。',
+    '王明罵了一句“混蛋”。',
+    '王明喝了声“站住”。',
+    '王明嚷着“我不去”跑开了。',
+    '他嘀咕了一句“麻烦”。',
+    '王明嘟囔着“又来了”。',
+    '李华惊呼一声“小心”。',
+    '王明哼了声“无聊”。',
+    '王明啐了一口“呸”。',
+    '李华脱口而出“不行”。',
+    '王明憋出一句“对不起”。',
+    '他丢下一句“走了”。',
+    '王明甩下一个“滚”字。',
+    '王明只回了个“哦”字。',
+    '王明从牙缝里挤出一个“好”字。',
+    '他吐出两个字“没门”。',
+    '王明蹦出个“不”字。',
+    '大家齐声叫好“再来”。',
+    '王明轻轻唤了声“妈”。',
+    '李华冷笑一声“随你”。',
+    '王明插嘴“我也去”。',
+    '他小声嘀咕“真的吗”。',
+    '王明扯着嗓子喊“救命”。',
+    '王明点了点头“行”。',
+    '李华摆摆手“算了”。',
+    '他只是“呵呵”两声。',
+    '王明连连称“是”。',
+    '王明直呼“过瘾”。',
+    '电话那头传来一声“喂”。',
+    '王明张口就是“没钱”。',
+    '李华低声道了句“谢谢”。',
+    '王明抢着说“我来”。',
+    '他头也不回地扔出一句“随便”。',
+    '王明拍着胸脯保证“没事”。',
+    '妈妈催他“快点”。',
+    '王明打招呼“早啊”。',
+    '王明恭恭敬敬地叫了一声“师父”。',
+    '王明忍不住“啊”了一声。',
+    '他摇着头连说“不不不”。',
+    '王明朝她使劲喊了几声“回来”。',
+    '王明脱口一个“不”字。',
+    '王明半天憋出个“行”字。',
+    '王明撂下个“滚”字就走。',
+  ])('a short quoted piece stays speech: %s', (body) => {
+    expect(read('zh', ['王明', '李华'], body)).toHaveLength(1);
+  });
+
+  it.each([
+    '王明看着「报仇」两个大字。',
+    '他盯着那个“忍”字看了很久。',
+    '墙上贴着一个“福”字。',
+    '王明上了公司船“芦洲”号。',
+    '门口挂着一块匾“积善堂”。',
+    '手机屏幕上写着“没电”。',
+    '大家管他名曰“老狐狸”。',
+  ])('a term stays narration: %s', (body) => {
+    expect(read('zh', ['王明'], body)).toHaveLength(0);
+  });
+});
+
+describe('parser — review pass 2 of #6720', () => {
+  const read = (lang: string, cast: string[], body: string) => {
+    const idx = buildNameIndex(cast.map((c) => ({ id: c, name: c })), conventionsFor(lang)!);
+    return spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId ?? 'nobody');
+  };
+
+  it.each([
+    'When Alice curtsied to the Queen, Tom said, “Go.”',
+    'After Alice had left with the doctor, Tom said, “Go.”',
+    'When she sat with the doctor, Tom said, “Go.”',
+    'That was what Alice had dreamed of, Tom said. “It was sad.”',
+    'When Alice looked at Tom, Tom said, “Go.”',
+    'Alice turned to the Doctor. Tom said, “Go.”',
+  ])('punctuation ends a phrase: %s', (body) => {
+    expect(read('en', ['Alice', 'Tom'], body)).toEqual(['Tom']);
+  });
+
+  it.each([
+    'Anna stand auf, Tom fragte: „Wohin?“',
+    'Anna machte die Tür zu, Tom sagte: „Komm.“',
+    'Anna hörte zu; Tom sagte: „Komm.“',
+    'Als Anna ging, stand Tom auf und sagte: „Komm.“',
+    'Als Anna kam, erhob sich Tom und sagte: „Komm.“',
+  ])('punctuation ends a phrase: %s', (body) => {
+    expect(read('de', ['Anna', 'Tom'], body)).toEqual(['Tom']);
+  });
+
+  it('keeps the subject past a word with a preposition', () => {
+    const body = 'After a word with the doctor, Alice turned to Tom and said, “Go.”';
+    expect(read('en', ['Alice', 'Tom'], body)).toEqual(['Alice']);
+  });
+
+  it.each(
+    [
+      '话说出口，王明就后悔了。',
+      '话说了一半，王明停住了。',
+      '话说出来，王明自己也愣住了。',
+      '话说一半，王明又咽了回去。',
+      '话说罢，王明拂袖而去。',
+      '话说清楚了，王明松了口气。',
+      '话说重了，王明有些不安。',
+      '话说着，王明站了起来。',
+      '話說出口，王明就後悔了。',
+      '王明低下头。话说出口，他就后悔了。',
+    ].map((tag) => `“我去。”${tag}`),
+  )('`话说` before anything but a name keeps its verb: %s', (body) => {
+    expect(read('zh', ['王明'], body)).toEqual(['王明']);
+  });
+
+  it.each([
+    '王明艰难地发出“救命”两个字。',
+    '王明清清楚楚地讲了“不去”两个字。',
+    '王明低声重复“不要”两个字。',
+    '王明从喉咙里溢出一个“嗯”字。',
+    '王明送了他一个“滚”字，转身就走。',
+    '王明瞧也不瞧，赏了他一个“滚”字。',
+    '王明写完信，长叹一个“滚”字。',
+    '王明的回答是“好”一个字。',
+    '纸上只有“速归”二字。',
+    '王明嘴上只有“好好好”三个字。',
+    '王明在台上只有“谢谢”二字。',
+    '王明有“岂敢”之语。',
+  ])('a counted word stays speech: %s', (body) => {
+    expect(read('zh', ['王明'], body)).toHaveLength(1);
+  });
+
+  it.each([
+    '石碑上刻着“禁地”两个字。',
+    '王明在墙上写了一个“拆”字。',
+    '王明提笔写下“宁静”二字。',
+    '他认得那个“王”字。',
+    '楼上悬着金字一匾“习礼楼”三个大字。',
+    '王明又看了批文，有“遵例保举”字样。',
+  ])('a written word stays narration: %s', (body) => {
+    expect(read('zh', ['王明'], body)).toHaveLength(0);
+  });
+
+  it.each([
+    ['en', 'King Philip', '“Go,” said the King of Spain.'],
+    ['en', 'Bishop Grantly', '“Go,” said the Bishop of Durham.'],
+    ['de', 'König Friedrich', '„Nein“, sagte der König von Preußen.'],
+    ['fr', 'Reine Margot', '« Non », dit la reine de France.'],
+    ['de', 'Graf von Holm', '„Nein“, sagte Graf von Holm.'],
+  ])('%s: a place behind a title is no surname, %s', (lang, holder, body) => {
+    expect(read(lang, [holder, 'Tom'], body)).toEqual([holder]);
+  });
+});
+
+describe('parser — review pass 3 of #6720', () => {
+  const read = (lang: string, cast: Array<string | string[]>, body: string) => {
+    const idx = buildNameIndex(
+      cast.map((c) => {
+        const [name, ...aliases] = [c].flat();
+        return { id: name, name, aliases };
+      }),
+      conventionsFor(lang)!,
+    );
+    return spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId ?? 'nobody');
+  };
+
+  /* German takes a name other than the nearest only in `X sah Y an und …`. */
+  it.each([
+    ['Tom', 'Anna sah zu Tom. Er sagte: „Komm.“'],
+    ['Tom', 'Anna wandte sich an Tom, doch er sagte nur: „Komm.“'],
+    ['Tom', 'Anna sprach mit Tom, bis er sagte: „Komm.“'],
+    ['Tom', 'Anna ging zu Tom. Der nickte und sagte: „Komm.“'],
+    ['Tom', 'Anna sah zu Tom. Der Junge sagte: „Komm.“'],
+    ['Anna', 'Tom sah zu Anna. Das Mädchen sagte: „Komm.“'],
+    ['Tom', 'Ich wandte mich an Tom. Er sagte: „Komm.“'],
+    ['Anna', 'Er ging mit Anna. Sie sagte: „Komm.“'],
+    ['Tom', 'Anna setzte sich und dann stand Tom auf und sagte: „Komm.“'],
+    ['Tom', 'Anna schwieg und da kam Tom und sagte: „Komm.“'],
+    ['Anna', 'Anna sah Tom an und sagte: „Komm.“'],
+    ['Anna', 'Anna blickte Tom an und fragte: „Wohin?“'],
+  ])('de: %s for %s', (want, body) => {
+    expect(read('de', ['Anna', 'Tom'], body)).toEqual([want]);
+  });
+
+  it.each([
+    ['Kommissar Holm', ['Kommissar Holm', 'Anna'], '„Komm“, rief der Kommissar Anna zu.'],
+    ['Hans Holm', [['Hans Holm', 'Vater'], 'Anna'], '„Komm“, flüsterte Vater Anna ins Ohr.'],
+    ['Holz', ['Frau Stein', 'Holz'], '„Komm“, sagte Frau Holz.'],
+  ] as const)('de: %s behind a title', (want, cast, body) => {
+    expect(read('de', cast as never, body)).toEqual([want]);
+  });
+
+  it.each([
+    'Alice had just sat down when in walked Tom and said, “Go.”',
+    'Alice sat down and then in walked Tom and said, “Go.”',
+  ])('en: a new clause has its own subject: %s', (body) => {
+    expect(read('en', ['Alice', 'Tom'], body)).toEqual(['Tom']);
+  });
+
+  /* A cast name goes into a pattern (`storyOpeners`): none may throw. */
+  const ODD = [
+    ['王明', 'Wang Ming (the elder)'],
+    ['李华', 'Lao Li (his father)', '[甲'],
+    '???',
+    '警察 (甲 组)',
+    '警察 (乙 组)',
+    '王五（父亲） ？？？',
+    'A+B* {x',
+    'Back\\ slash^$|',
+  ];
+  it.each(['zh', 'ja', 'en', 'de', 'es', 'fr', 'ru'])('%s: an odd cast name never throws', (lang) => {
+    const bodies = ['“走吧。”王明说。', '“走。”话说王明回家。', '「行こう」と王明は言った。', '“Go,” said Wang (the elder).', '— Иди, — сказал Ван.'];
+    for (const body of bodies) expect(() => read(lang, ODD, body)).not.toThrow();
+  });
+  it('still names the member beside odd names', () => {
+    expect(read('zh', ODD, '“走吧。”王明说。')).toEqual(['王明']);
+  });
+});
