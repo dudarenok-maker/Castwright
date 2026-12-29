@@ -97,7 +97,7 @@ describe('isTitleLikeTocLabel with a numbered chapter label', () => {
     ['a Cyrillic letter right after a numeral', long('Глава XЯ')],
     ['a number run into a word', long('Глава 4я')],
     ['no space before the number', long('Глава4')],
-    ['the number not at the start', long('Сказано: глава 4')],
+    ['the chapter word not at the start', long('Июль, 1941 год, глава вторая')],
     ['ordinary prose', long('The lighthouse keeper climbed')],
   ])('drops %s', (_case, label) => {
     expect([...label].length).toBeGreaterThan(100);
