@@ -6,7 +6,7 @@ owner: null
 
 # AMD installs move to newer ROCm builds of torch (#6340)
 
-> Status: active (implemented, not yet shipped; the runs on the Radeon 780M are still owed, see the on-box register)
+> Status: active (merged in PR #6789 for v1.19.0; the app ran on the Radeon 780M on 2026-12-30; Windows long paths and a separate card are still owed, see the on-box register)
 > Key files: `server/tts-sidecar/scripts/accelerator-profile.mjs`, `install-torch.mjs`, `bootstrap-venv.mjs`, `server/tts-sidecar/requirements/amd-rocm.txt`, `server/src/tts/venv-bootstrap.ts`, `server/src/tts/runtime-rebuild.ts`, `src/components/venv-bootstrap.tsx`
 > URL surface: first-run setup (Voice) and Admin → Model Manager, a few sentences
 > OpenAPI ops: none new; one more value for `needsRebuild`
@@ -56,6 +56,7 @@ Read from the package indexes and the wheels' own file lists, unless a row says 
 | Download reliability | A first trial install stopped after 10 minutes with a read timeout from `repo.amd.com`. pip (25.0.1, the one a new environment gets) kept nothing. With a cache folder, pip keeps every finished file. |
 | Real Windows install in a throwaway environment | Works: 11.0 GB, 22 minutes, Python 3.12. The longest path is 164. `amd-rocm.txt` installs on top without moving torch, and `pip check` is clean. Importing torch and torchaudio takes 9 seconds. pip's cache was 5.2 GB. Measured before #1228, with `qwen-tts` 0.1.1 and Transformers 4.57.3. The 2026-12-29 rows below repeat it with today's requirements. |
 | Speech on a real AMD chip | The development laptop has a built-in Radeon 780M (gfx1103). Qwen VoiceDesign and Base speak the right words on it, about 5 times slower than real time ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335)). Its driver, 32.0.13058.2 from May 2025, is older than AMD asks for. This ran Qwen directly, not the app. |
+| The app on the Radeon 780M (2026-12-30, commit `e12f29113`) | New install in 14.5 minutes, card check passed on the chip, stamp `amd`. Three VoiceDesign voices in 90, 42 and 71 s. A 12-line chapter: 44.7 s of audio in 61.2 s, every word right by transcript. No hang. [Results](../testing/onbox-2026-12-30/6340-radeon-780m.md). |
 | Built-in Radeon chips | Today's Windows build already supports the 780M (gfx1103) and Ryzen AI chips (gfx1150, gfx1151), so this plan does not switch them on for the first time. It adds the RX 5000 series, more of the RX 6000 series and the small graphics in Ryzen 6000 and 7000 processors. It drops gfx906 (Radeon VII). On the same three sentences the 780M took 5 to 7 times real time, and this PC's processor 13 to 18 times. |
 | Real install at and just past the path limit | `rocm-sdk-device-gfx1200` installs with the environment at 76 characters. At 77, pip stops with `[Errno 2] No such file or directory` and leaves a half-written folder behind. Long paths were off. The error names the full folder path. |
 | Real Linux install in Docker (2026-12-29, commit `1e7c1084d`) | `docker build -t castwright-6340-amd:branch .` (583 MB image), then `docker run` with `ACCELERATOR=amd`, empty volumes and no GPU, then `POST /api/setup/venv/bootstrap`. Ends with stamp `{"pythonTag":"cp312","profile":"amd","reqHash":"5dc72a0c2a77d1add2ad6666db17473ec762ccdbb0a938d2fe8d8e2a6a272773","builtVersion":"1.18.0"}` and no fallback marker. |
@@ -296,7 +297,7 @@ No AMD card is needed. Record commands, versions, times, sizes and the largest d
 - [ ] **The fallback cleans up.** Make the overlay step fail. `pip list` then shows no `rocm` and no `amd-torch` package.
 - [ ] **Too long.** The same at 77 characters: a working CPU install, the marker's reason is `path-too-long`, and no ROCm package was downloaded.
 - [ ] **Long paths.** Only if the owner agrees to turn on Windows long paths: install at 100 characters and import torch. If this is not run, the documents say that long paths "should" work, and it becomes an acceptance row.
-- [ ] **The app on the Radeon 780M**, without `HIP_VISIBLE_DEVICES`. Never stop a run on it early: closing the app force-kills the voice engine, so wait until the chapter is finished and the engine is idle. The card check exits 0, the app starts with `ACCELERATOR=amd` and reports the AMD card, a VoiceDesign voice can be made, and one short chapter renders on the card.
+- [x] **The app on the Radeon 780M**, without `HIP_VISIBLE_DEVICES`. Never stop a run on it early: closing the app force-kills the voice engine, so wait until the chapter is finished and the engine is idle. The card check exits 0, the app starts with `ACCELERATOR=amd` and reports the AMD card, a VoiceDesign voice can be made, and one short chapter renders on the card.
 - [ ] Any step that was not run before the merge becomes an acceptance row in task 9.
 - [ ] Commit the table: `docs(docs): plan 314, measured AMD installs on Windows (#6340)`.
 

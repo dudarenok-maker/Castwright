@@ -23,6 +23,7 @@ import {
   findListenerPid,
   rearmSidecarParent,
   expectedSidecarCeilings,
+  probeSidecarHealth,
   type SidecarHealthProbe,
 } from './spawn-sidecar.js';
 
@@ -1940,5 +1941,143 @@ describe('rearmSidecarParent (#4054)', () => {
       armed: false,
       reason: 'no-watcher',
     });
+  });
+});
+
+/* #6793 — a running engine is judged by the RAM limit it reports in /health. */
+const ADOPT_LIMIT_CASES: Array<{
+  name: string;
+  body: Record<string, unknown>;
+  env?: string;
+  replaced: boolean;
+}> = [
+  { name: '25000 under a reported 32000', body: { committed_mb: 25000, mem_restart_mb: 32000 }, replaced: false },
+  { name: '32000 at a reported 32000', body: { committed_mb: 32000, mem_restart_mb: 32000 }, replaced: true },
+  { name: 'recycle_pending under the limit', body: { committed_mb: 9000, mem_restart_mb: 32000, recycle_pending: true }, replaced: true },
+  { name: 'recycle_pending with the limit off', body: { committed_mb: 9000, mem_restart_mb: null, recycle_pending: true }, replaced: true },
+  { name: '40000 with the limit reported off (null)', body: { committed_mb: 40000, mem_restart_mb: null }, replaced: false },
+  { name: '25000 with no limit field (older sidecar)', body: { committed_mb: 25000 }, replaced: true },
+  { name: 'env 10000 beats a reported 32000', body: { committed_mb: 15000, mem_restart_mb: 32000 }, env: '10000', replaced: true },
+  { name: 'env 0 turns the check off', body: { committed_mb: 40000, mem_restart_mb: 32000 }, env: '0', replaced: false },
+  { name: 'an empty env is unset', body: { committed_mb: 40000, mem_restart_mb: 32000 }, env: '', replaced: true },
+  { name: 'a blank env is unset', body: { committed_mb: 40000, mem_restart_mb: 32000 }, env: '  ', replaced: true },
+];
+
+/* The real /health parser over a canned body, so null vs missing is exercised. */
+const probeOfBody = (body: Record<string, unknown>) => (host: string, port: number) =>
+  probeSidecarHealth(host, port, (async () =>
+    new Response(
+      JSON.stringify({ ok: true, engines: [], protocol_version: 1, ...body }),
+    )) as typeof fetch);
+
+describe('adopting at startup uses the engine\'s own RAM limit (#6793)', () => {
+  const originalPlatform = process.platform;
+  let repoRoot: string;
+
+  beforeEach(() => {
+    repoRoot = mkdtempSync(join(tmpdir(), 'wt-sidecar-'));
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    vi.stubEnv('SIDECAR_ADOPT_MAX_COMMITTED_MB', undefined);
+    vi.stubEnv('SIDECAR_RESTART_MB', undefined);
+    vi.stubEnv('SIDECAR_VRAM_RESTART_MB', undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true });
+    rmSync(repoRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  /* Start a server over a running engine whose /health is `body`. */
+  async function startOver(body: Record<string, unknown>) {
+    const onAdoptExisting = vi.fn();
+    const warn = vi.fn();
+    const trackingSpawn = vi.fn((cmd: string) => {
+      const child = makeFakeChild();
+      if (cmd === 'taskkill') setImmediate(() => child.emit('exit', 0, null));
+      return child;
+    });
+
+    const handle = await spawnSidecar({
+      autoStart: true,
+      modelKey: 'qwen3-tts-0.6b',
+      repoRoot,
+      spawnFn: trackingSpawn as unknown as typeof import('node:child_process').spawn,
+      probeFn: vi.fn(async () => false).mockResolvedValueOnce(true),
+      healthProbeFn: probeOfBody(body),
+      findPidFn: vi.fn(async () => 4242),
+      log: vi.fn(),
+      warn,
+      onAdoptExisting,
+    });
+    return { handle, onAdoptExisting, warn };
+  }
+
+  it.each(ADOPT_LIMIT_CASES)('$name', async ({ body, env, replaced }) => {
+    vi.stubEnv('SIDECAR_ADOPT_MAX_COMMITTED_MB', env);
+    const { handle, onAdoptExisting } = await startOver(body);
+
+    expect(onAdoptExisting).toHaveBeenCalledTimes(replaced ? 0 : 1);
+    expect(handle === null).toBe(!replaced);
+  });
+
+  it('replaces an engine with its limit off when this server configures one', async () => {
+    vi.stubEnv('SIDECAR_RESTART_MB', '46000');
+    const { handle, onAdoptExisting, warn } = await startOver({
+      committed_mb: 60000,
+      mem_restart_mb: null,
+    });
+
+    expect(onAdoptExisting).not.toHaveBeenCalled();
+    expect(handle).not.toBeNull();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('committed-RAM recycle ceiling off != configured 46000MB'),
+    );
+  });
+
+  it.each([
+    { name: 'a small engine', body: { committed_mb: 9000, vram_restart_mb: null } },
+    { name: 'under its RAM limit', body: { committed_mb: 25000, mem_restart_mb: 32000, vram_restart_mb: null } },
+  ])('replaces one with its VRAM limit off when 7000 is configured: $name', async ({ body }) => {
+    vi.stubEnv('SIDECAR_VRAM_RESTART_MB', '7000');
+    const { handle, onAdoptExisting, warn } = await startOver(body);
+
+    expect(onAdoptExisting).not.toHaveBeenCalled();
+    expect(handle).not.toBeNull();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('reserved-VRAM recycle ceiling off != configured 7000MB'),
+    );
+  });
+
+  it.each([
+    { name: 'an older engine with no field, 7000 configured', configured: '7000', body: { committed_mb: 9000 } },
+    { name: 'limit off, -1 configured', configured: '-1', body: { committed_mb: 9000, vram_restart_mb: null } },
+    { name: 'limit off, nothing configured', configured: undefined, body: { committed_mb: 9000, vram_restart_mb: null } },
+  ])('reuses, VRAM: $name', async ({ configured, body }) => {
+    vi.stubEnv('SIDECAR_VRAM_RESTART_MB', configured);
+    const { handle, onAdoptExisting } = await startOver(body);
+
+    expect(onAdoptExisting).toHaveBeenCalledTimes(1);
+    expect(handle).toBeNull();
+  });
+
+  it('reuses one whose card reports no free-memory floor when this server configures one', async () => {
+    vi.stubEnv('SIDECAR_VRAM_FREE_FLOOR_MB', '1024');
+    const { handle, onAdoptExisting } = await startOver({ committed_mb: 9000, gpus: [{ idx: 0 }] });
+
+    expect(onAdoptExisting).toHaveBeenCalledTimes(1);
+    expect(handle).toBeNull();
+  });
+
+  it.each([
+    { name: 'an older engine with no field, 46000 configured', configured: '46000', body: { committed_mb: 9000 } },
+    { name: 'limit off, -1 configured', configured: '-1', body: { committed_mb: 60000, mem_restart_mb: null } },
+    { name: 'limit off, nothing configured', configured: undefined, body: { committed_mb: 60000, mem_restart_mb: null } },
+  ])('reuses: $name', async ({ configured, body }) => {
+    vi.stubEnv('SIDECAR_RESTART_MB', configured);
+    const { handle, onAdoptExisting } = await startOver(body);
+
+    expect(onAdoptExisting).toHaveBeenCalledTimes(1);
+    expect(handle).toBeNull();
   });
 });

@@ -58,17 +58,17 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 40 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 39 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 12 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 12 |
+| — | **Blocked** (hardware absent) | 11 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -273,23 +273,6 @@ Record each verdict on #3374, plus the line of `onbox-batch-results/a31.md` it s
 **Setup:** No GPU run is needed. All 23 files in `onbox-batch-results/a31-audio/` are tracked and were checked as openable on 2026-09-23. Issue [#3374](https://github.com/dudarenok-maker/Castwright/issues/3374) (open) tracks both listens; [#2056](https://github.com/dudarenok-maker/Castwright/issues/2056) (open, upstream-blocked) is the `-ее` defect.
 
 **Criteria:** [`fs38-wave3-onbox-acceptance.md`](fs38-wave3-onbox-acceptance.md), section `#2026 — additional acceptance criteria: Russian XTTS quality`. Issue [#2026](https://github.com/dudarenok-maker/Castwright/issues/2026) (closed), PR [#2050](https://github.com/dudarenok-maker/Castwright/pull/2050).
-
-### A161 · The app runs AMD from setup to a chapter on the Radeon 780M ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340), [#1335](https://github.com/dudarenok-maker/Castwright/issues/1335)) · **this PC's built-in Radeon 780M, at a time agreed with the owner**
-
-AMD installs moved to newer ROCm builds of torch. The Windows installs were run with the chip hidden, so the app itself has not run on an AMD chip with these versions.
-
-**Owed:**
-
-- **Card check.** With `ACCELERATOR=amd` and without `HIP_VISIBLE_DEVICES`, setup runs the card check on the 780M, it exits 0 and the stamp is `amd`.
-- **App.** The app starts with `ACCELERATOR=amd` and reports the AMD card.
-- **Voice design.** A VoiceDesign voice can be made.
-- **Chapter.** One short chapter renders on the card.
-
-**Proven so far:** On 2026-12-29, with the chip hidden (`HIP_VISIBLE_DEVICES=-1`): `torch.cuda.device_count()` was 0; a new install at a 76-character path and an update over `main`'s torch 2.8 runtime ended with the stamp `amd` and torch `2.11.0+rocm7.14.1`; a forced failure of the AMD package list and a 77-character path each ended as a clean CPU runtime ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340) comments). Qwen on its own spoke on this chip on 2026-12-26, with `qwen-tts` 0.1.1 and Transformers 4.57.3 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335)).
-
-**Setup:** This PC, with `ACCELERATOR=amd` set because it also has NVIDIA cards. Agree a time with the owner first. Never stop a run on the chip early, because it can stay hung until a reboot (ROCm/TheRock#10822); close the app only when the chapter is finished and the engine is idle.
-
-**Criteria:** The bullets above; plan [314, "Task 8"](../features/314-amd-rocm-torch.md); issue [#6340](https://github.com/dudarenok-maker/Castwright/issues/6340).
 
 ### A162 · AMD's Windows files install in a long folder when Windows long paths are on ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340)) · **this PC, with Windows long paths turned on with the owner's agreement; no GPU work**
 
@@ -1169,7 +1152,7 @@ Not a hardware prerequisite: the blocker is a real-book fixture this repo's corp
 
 ### BLK101 · AMD GPU support Phase 2 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335))
 
-Waves A–G were built and merged **dormant**, and the app has not run on an AMD chip. This PC has a built-in Radeon 780M beside its NVIDIA cards, and the app picks an NVIDIA card first. What stays in this row is the app detecting an AMD card by itself, with `ACCELERATOR` unset, which needs a machine with an AMD card and no NVIDIA one. The app from setup to a chapter on the 780M is row A161, a separate card on Windows is BLK118, and Linux in the container is BLK109.
+Waves A–G were built and merged **dormant**. On 2026-12-30 the app ran on an AMD chip with `ACCELERATOR=amd` set ([results](onbox-2026-12-30/6340-radeon-780m.md)). This PC has a built-in Radeon 780M beside its NVIDIA cards, and the app picks an NVIDIA card first. What stays in this row is the app detecting an AMD card by itself, with `ACCELERATOR` unset, which needs a machine with an AMD card and no NVIDIA one. A separate card on Windows is BLK118, and Linux in the container is BLK109.
 
 ### BLK103 · CPU-only `RAM_HEAVY_MODELS` clamp (plan 263, B2 step 7)
 
@@ -1200,11 +1183,13 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 
 **Owed:** With `SEG_CAPACITY_ADMISSION` on (the default), on ROCm/AMD hardware:
 
-- Trigger a GPU engine load on each of the five engines the admission layer places on a ROCm card (Qwen Base, Coqui/XTTS, Whisper `/transcribe`, the SPK `/embed` speaker embed, and Kokoro if it ever gains a GPU placement). Each succeeds (model resident, synth, transcribe or embed completes) rather than crashing on an unconverted `"rocm:N"`.
+- Trigger a GPU engine load on each of the other three engines the admission layer places on a ROCm card (Whisper `/transcribe`, the SPK `/embed` speaker embed, and Kokoro if it ever gains a GPU placement; Qwen Base and Coqui are proven). Each succeeds (model resident, synth, transcribe or embed completes) rather than crashing on an unconverted `"rocm:N"`.
 - Repeat with an explicit `*_DEVICE=cuda:N` pin on at least one engine (for example `COQUI_DEVICE=cuda:0`). It admits onto that card rather than reporting permanent `noCapacity`.
 - Fill the card with an idle-but-resident engine, then admit a different, heavier engine that needs the freed VRAM. The eviction ladder runs and frees it, rather than reporting `noCapacity` with an idle model sitting unused on the same card.
 
-**Setup:** Blocked on a ROCm card that can show these checks. This PC's only AMD chip is a built-in Radeon 780M, which uses system memory; whether it can show them is not known, and the app has not run on it (row A161).
+**Proven so far:** On 2026-12-30 Qwen Base and VoiceDesign loaded, designed and spoke on the built-in Radeon 780M through the app, and Coqui loaded and spoke on it through the voice engine ([results](onbox-2026-12-30/6340-radeon-780m.md)).
+
+**Setup:** Blocked on a ROCm card that can show these checks. This PC's only AMD chip is a built-in Radeon 780M, which uses system memory; whether it can show the pin and eviction checks is not known.
 
 **Criteria:** Issue [#2813](https://github.com/dudarenok-maker/Castwright/issues/2813) (closed) and this row.
 
@@ -1256,20 +1241,6 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 **Setup:** Blocked on a Linux ARM machine with an NVIDIA GPU, which this box is not.
 
 **Criteria:** The bullets above; plan 313, "Blocked here"; issue [#6170](https://github.com/dudarenok-maker/Castwright/issues/6170).
-
-### BLK111 · The voice engine on Transformers 5 runs on an AMD card ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **an AMD card**
-
-The AMD requirements moved to Transformers 5 and `qwen-tts-hf` with the others, and nothing has spoken on an AMD chip with them.
-
-**Owed:**
-
-- **Speech.** Qwen and Coqui each speak a line on the card.
-
-**Proven so far:** On 2026-12-29 the Windows install with the `amd` profile ended with `qwen-tts-hf` and Transformers 5.15.1, with the Radeon 780M hidden ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340)). No speech on an AMD chip on Transformers 5.
-
-**Setup:** This PC has a built-in Radeon 780M and no separate AMD card. Speech on the 780M needs a time agreed with the owner (see row A161).
-
-**Criteria:** The bullets above; plan 315; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
 
 ### BLK114 · A driver from the 580 branch runs CUDA 13 ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a machine with an NVIDIA driver 580.x**
 
