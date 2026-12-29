@@ -22,8 +22,9 @@
        (preserves the old voiceId-keyed propagation). The key is `voiceId ?? id`,
        except for a row that only borrowed its link (#6243), whose key is its id;
        such a row loses the link when this route writes it, and
-     - every character that name/alias-matches the source — UNLESS the pair is
-       marked `notLinkedTo` (the user's "intentionally different" escape hatch).
+     - every character that name/alias-matches the source,
+   UNLESS the pair is marked `notLinkedTo` (the user's "intentionally different"
+   escape hatch), whichever of the two it would match by (#6604).
    Fold buckets (`unknown-male`/`unknown-female`/`narrator`) never match by name.
 
    A source with no Qwen voice may name one that a group row plays in any book (#6604); the rows
@@ -313,10 +314,11 @@ voiceOverrideLinkedRouter.post(
       if (await refuseUnreadRepairedBooks([...byBook.keys()], req, res)) return res;
 
       /* #6604 -- a source with no Qwen voice may name one the same person has in the group. The
-         rows on disk prove the name, never the request: the source's book first, then the others. */
+         rows on disk prove the name, never the request: the source's book first, then the others.
+         The source's own key is looked for too: with no uuid it can be the other row's key. */
       let holder: Holder | undefined;
       const wanted = override?.engine === 'qwen' ? override.name.toLowerCase() : undefined;
-      if (wanted && !hasSlot(source) && wanted !== qwenStorageKey(source, source.id).toLowerCase()) {
+      if (wanted && !hasSlot(source)) {
         holder = findHolder(wanted, [
           ...sourceCast.characters
             .filter((c) => sourceIds.includes(c.id))

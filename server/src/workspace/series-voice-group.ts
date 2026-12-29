@@ -79,12 +79,12 @@ export function inGroup<T extends GroupRow>(
   rows: T[],
 ): boolean {
   if (declineApart(source, cand, candBookId)) return false;
-  if (source.linkIdOf(cand, rows) === source.canonicalVoiceId) return true; // shared write key
-  if (BUCKET_IDS.has(cand.id)) return false;
-  if (!intersects(tokensFor(cand), tokensFor(source.row))) return false;
+  /* #6604: "Not the same character" also counts for two rows on one write key. */
   if (notLinkedToPair(source.row, candBookId, cand.id)) return false;
   if (notLinkedToPair(cand, source.bookId, source.row.id)) return false;
-  return true;
+  if (source.linkIdOf(cand, rows) === source.canonicalVoiceId) return true; // shared write key
+  if (BUCKET_IDS.has(cand.id)) return false;
+  return intersects(tokensFor(cand), tokensFor(source.row));
 }
 
 /* Cross-book match key, shared with plan-94 series-prior dedup +

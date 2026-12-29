@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+import { revoiceStates } from '../test-utils/revoice-states.js';
 
 vi.mock('undici', async (importOriginal) => {
   const actual = await importOriginal<typeof import('undici')>();
@@ -402,5 +403,122 @@ describe('a series write from a book where the character has no voice (#6604)', 
     expect(uuid).not.toBe('two-uuid');
     expect(readRow(TWO).voiceUuid).toBe(uuid);
     expect(readPt(`qwen-${uuid}`)).toBe('TWO-VOICE');
+  });
+});
+
+describe('a holder without a uuid, on the source\'s own key (#6604)', () => {
+  const old = (key: string, extra: Row = {}) =>
+    row('wren', { ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: key } }, ...extra });
+
+  it.each([
+    ['the same id', 'qwen-wren', {}],
+    ['a shared voiceId', 'qwen-v_wren', { voiceId: 'v_wren' }],
+  ])('gives both books one copy with a uuid: %s', async (_what, key, link) => {
+    writePt(key, 'OLD-VOICE');
+    writeBook(ONE, 1, [row('wren', link)]);
+    writeBook(TWO, 2, [old(key, link)]);
+
+    const res = await revoice(key);
+
+    expect(res.status).toBe(200);
+    expect(res.body.failed).toEqual([]);
+    const uuid = readRow(ONE).voiceUuid;
+    expect(uuid).toBeTruthy();
+    for (const t of [ONE, TWO]) {
+      expect(readRow(t).voiceUuid).toBe(uuid);
+      expect(readRow(t).overrideTtsVoices.qwen.name).toBe(`qwen-${uuid}`);
+    }
+    expect(readPt(`qwen-${uuid}`)).toBe('OLD-VOICE');
+  });
+
+  it.each([
+    ['only its slot', {}],
+    ['its uuid too', { voiceUuid: 'one-uuid' }],
+  ])('keeps the uuid of a source whose own new design it names; the other row has %s', async (_what, uuid) => {
+    writePt('qwen-one-uuid', 'ONE-VOICE');
+    writeBook(ONE, 1, [row('wren', { voiceUuid: 'one-uuid' })]);
+    writeBook(TWO, 2, [old('qwen-one-uuid', uuid)]);
+
+    const res = await revoice('qwen-one-uuid');
+
+    expect(res.status).toBe(200);
+    for (const t of [ONE, TWO]) {
+      expect(readRow(t).voiceUuid).toBe('one-uuid');
+      expect(readRow(t).overrideTtsVoices.qwen.name).toBe('qwen-one-uuid');
+    }
+  });
+
+  it('still refuses it when only a character marked different plays it', async () => {
+    writePt('qwen-wren', 'OLD-VOICE');
+    writeBook(ONE, 1, [row('wren')]);
+    writeBook(TWO, 2, [old('qwen-wren', { notLinkedTo: [{ bookId: bookId(ONE), characterId: 'wren' }] })]);
+    const two = readRows(TWO);
+
+    await expectRefused('qwen-wren');
+
+    expect(readRows(TWO)).toEqual(two);
+  });
+});
+
+/* The window's own table is in src/modals/rebaseline-modal.test.tsx, over the same states. */
+describe('what the re-voice window offers, sent for real (#6604)', () => {
+  const states = () => revoiceStates({ one: bookId(ONE), two: bookId(TWO) });
+  const titles = { one: ONE, two: TWO };
+  /* The states are made again in each test: a book id is only known once the server modules are. */
+  const all = revoiceStates({ one: '1', two: '2' });
+  const offering = all.filter((s) => s.rows.some((r) => r.voice)).map((s) => s.name);
+  const twoPeople = all.filter((s) => !s.same && !s.reachesOther).map((s) => s.name);
+  const send = (book: 'one' | 'two', id: string, name: string) =>
+    request(app)
+      .post(`/api/books/${bookId(titles[book])}/cast/${encodeURIComponent(id)}/voice-override-linked`)
+      .send({ override: { engine: 'qwen', name } });
+  const setUp = (name: string) => {
+    const state = states().find((s) => s.name === name)!;
+    writePt('qwen-one-uuid', 'ONE-VOICE');
+    writePt('qwen-lib-1', 'CLONED-VOICE');
+    const marlow = designed('marlow-uuid', { name: 'Marlow' }, 'marlow');
+    writeBook(ONE, 1, [row('wren', state.one), marlow]);
+    writeBook(TWO, 2, [row('wren', state.two), marlow]);
+    return { state, before: { one: readRows(ONE), two: readRows(TWO) } };
+  };
+  const unchanged = (book: 'one' | 'two', before: { one: Row[]; two: Row[] }) =>
+    expect(readRows(titles[book])).toEqual(before[book]);
+
+  it.each(offering)('writes the offered voice to every row the window counts, and to no other: %s', async (name) => {
+    const { state, before } = setUp(name);
+    const { book, voice, writes } = state.rows.find((r) => r.voice)!;
+
+    const res = await send(book, state[book].id, voice!);
+
+    expect(res.status).toBe(200);
+    expect(res.body.failed).toEqual([]);
+    expect(res.body.updated.map((u: Row) => [u.bookId, u.characterId])).toEqual(
+      writes!.map((b) => [bookId(titles[b]), state[b].id]),
+    );
+    for (const b of ['one', 'two'] as const) {
+      if (!writes!.includes(b)) {
+        unchanged(b, before);
+        continue;
+      }
+      const now = readRow(titles[b], state[b].id);
+      expect(now.overrideTtsVoices.qwen.name).toBe(voice);
+      expect(now.ttsEngine).toBe('qwen');
+      expect(readRow(titles[b], 'marlow')).toEqual(before[b].find((c) => c.id === 'marlow'));
+    }
+  });
+
+  it.each(twoPeople)('leaves the other person alone: %s', async (name) => {
+    const { state, before } = setUp(name);
+    const voiceOf = (r: Row): string | undefined => r.overrideTtsVoices?.qwen?.name;
+
+    if (voiceOf(state.two)) {
+      const res = await send('one', state.one.id, voiceOf(state.two)!);
+      expect(res.body.updated).toEqual([]);
+      expect(res.body.failed.map((f: Row) => f.bookId)).toEqual([bookId(ONE)]);
+      unchanged('one', before);
+    }
+    const res = await send('one', state.one.id, voiceOf(state.one) ?? 'A plain label');
+    expect(res.body.updated.map((u: Row) => [u.bookId, u.characterId])).toEqual([[bookId(ONE), state.one.id]]);
+    unchanged('two', before);
   });
 });
