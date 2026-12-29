@@ -329,11 +329,21 @@ export const AMD_CARD_CHECK = [
   'sys.exit(3)',
 ].join('\n');
 
-/** The fallback reason when the new torch cannot use the AMD card, else null. */
+/** The fallback reason when the new torch cannot use the AMD card, else null.
+ *  The CPU fallback follows a failure, so everything the check's process wrote,
+ *  torch's own warnings and tracebacks too, is made harmless for Pinokio. */
 function amdCardProblem(venvPy, runPython) {
-  const r = runPython(venvPy, ['-c', AMD_CARD_CHECK], { timeout: AMD_CARD_CHECK_TIMEOUT_MS });
+  const r = runPython(venvPy, ['-c', AMD_CARD_CHECK], {
+    timeout: AMD_CARD_CHECK_TIMEOUT_MS,
+    collect: true,
+  });
+  if (r.stdout) process.stdout.write(harmless(r.stdout));
+  if (r.stderr) process.stderr.write(harmless(r.stderr));
   if (r.status === 0) return null;
-  if (r.status === 3 || r.error?.code === 'ETIMEDOUT') return 'card-unsupported';
+  // A status of null: the process was ended, by the time limit or by a crash.
+  if (r.status === 3 || (r.status === null && r.error?.code === 'ETIMEDOUT')) {
+    return 'card-unsupported';
+  }
   return 'rocm-install-failed';
 }
 
@@ -644,17 +654,25 @@ function checkMac(macHost) {
 }
 
 /** Run the venv's python for the Coqui update and the AMD card check: `capture`
-    returns stdout, else the output goes to the console. `timeout` (ms) ends a run
-    that hangs. Injectable for tests. */
-function defaultRunPython(venvPy, args, { capture = false, timeout } = {}) {
+    returns stdout, `collect` returns stdout and stderr whatever their size, else
+    the output goes to the console. `timeout` (ms) ends a run that hangs.
+    Injectable for tests. */
+function defaultRunPython(venvPy, args, { capture = false, collect = false, timeout } = {}) {
   // #3712: same call-time rule as installForProfile's default runPip.
   if (process.env.VITEST) {
     throw new Error(
       'updateCoquiPackages: real Python run refused under vitest (#3712); inject runPython',
     );
   }
+  // Not through a second script as pip's relay is: the time limit must end Python itself.
+  const collected = {
+    encoding: 'utf8',
+    maxBuffer: Infinity, // the 1 MB default would end the process
+    // A piped Python buffers its output, and a stopped one would lose it.
+    env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' },
+  };
   return spawnSync(venvPy, args, {
-    ...(capture ? { encoding: 'utf8' } : { stdio: 'inherit' }),
+    ...(collect ? collected : capture ? { encoding: 'utf8' } : { stdio: 'inherit' }),
     ...(timeout ? { timeout } : {}),
     windowsHide: true,
   });

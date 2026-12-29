@@ -464,6 +464,16 @@ describe('the AMD folder path check on Windows', () => {
     );
   });
 
+  /* execSync passes the child's stderr to the terminal unless stdio says otherwise, and
+     `reg` prints "ERROR: ..." for a value that is not there: Pinokio stops on it. */
+  it('the default probe does not pass the stderr of reg through', () => {
+    ask(77, undefined as unknown as (cmd: string) => string);
+    expect(execSync).toHaveBeenCalledWith(
+      expect.stringContaining('reg query'),
+      expect.objectContaining({ stdio: ['ignore', 'pipe', 'pipe'] }),
+    );
+  });
+
   it('ROCM_PACKAGES names every package the AMD installs can leave behind', () => {
     const ids = (
       'gfx908 gfx90a gfx942 gfx950 gfx1010 gfx1011 gfx1012 gfx1030 gfx1031 gfx1032 gfx1033 gfx1034 ' +

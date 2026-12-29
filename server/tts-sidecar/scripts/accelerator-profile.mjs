@@ -204,8 +204,15 @@ const AMD_PATH_TOO_LONG = (length) =>
 const LONG_PATHS_QUERY =
   'reg query HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem /v LongPathsEnabled';
 
+// stderr is piped: execSync would pass it on, and `reg` prints "ERROR: ..." for a
+// value that is not there, which Pinokio stops on before the CPU fallback (#6340).
 const defaultLongPathProbe = (cmd) =>
-  execSync(cmd, { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+  execSync(cmd, {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 5000,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 
 /**
  * True when Windows long paths are on. `longPathProbe(cmd)` returns stdout or

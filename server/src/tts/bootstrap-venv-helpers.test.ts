@@ -1240,7 +1240,10 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     const { d, log, runPython, effective } = checkCard({ status: 0 });
     expect(effective).toBe('amd');
     expect(runPython).toHaveBeenCalledTimes(1);
-    expect(runPython).toHaveBeenCalledWith('/py', ['-c', AMD_CARD_CHECK], { timeout: 300000 });
+    expect(runPython).toHaveBeenCalledWith('/py', ['-c', AMD_CARD_CHECK], {
+      timeout: 300000,
+      collect: true,
+    });
     expect(log[0]).toContain('rocm7.14.1');
     expect(log[1]).toBe('card check');
     expect(log[2]).toContain('amd-rocm.txt');
@@ -1253,6 +1256,8 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     ['exit code 4 (torch does not import)', { status: 4 }, 'rocm-install-failed'],
     ['any other exit code', { status: 1 }, 'rocm-install-failed'],
     ['a crash', { status: null, signal: 'SIGSEGV' }, 'rocm-install-failed'],
+    // Something Python started kept the pipe open past the limit: the exit code still counts.
+    ['exit code 4 with the pipe held open', { status: 4, error: { code: 'ETIMEDOUT' } }, 'rocm-install-failed'],
   ])('card check: %s → the CPU, one try, no overlay', (_name, result, reason) => {
     const { d, pip, runPython, effective } = checkCard(result);
     expect(effective).toBe('cpu');
@@ -1269,11 +1274,49 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     vi.mocked(spawnSync).mockClear();
     installForProfile('/py', 'amd', fakePip().run, 'win32', null, undefined, loads);
     expect(spawnSync).toHaveBeenCalledTimes(1);
+    // The process is Python itself, so the limit ends it; its output is collected,
+    // with no size limit that could end it first.
     expect(spawnSync).toHaveBeenCalledWith('/py', ['-c', AMD_CARD_CHECK], {
-      stdio: 'inherit',
+      encoding: 'utf8',
+      maxBuffer: Infinity,
+      env: expect.objectContaining({ PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' }),
       timeout: 300000,
       windowsHide: true,
     });
+  });
+
+  /* #6340: Pinokio stops a script on `error:` or `errno `, and the CPU fallback follows. */
+  it.each([
+    ['exit code 3', { status: 3 }],
+    ['exit code 4', { status: 4 }],
+    ['a timeout', { status: null, error: { code: 'ETIMEDOUT' } }],
+  ])('card check: %s prints no line that Pinokio stops on', (_name, result) => {
+    vi.stubEnv('VITEST', ''); // child_process is mocked in this file: nothing real runs
+    vi.mocked(spawnSync).mockClear();
+    vi.mocked(spawnSync).mockReturnValueOnce({
+      ...result,
+      stdout: '[amd-card-check] RuntimeError: HIP error: invalid device function\n',
+      stderr: 'UserWarning: hipGetDeviceCount failed\nOSError: [Errno 5] Errno 5\nerrno 12, ERROR: last',
+    } as unknown as ReturnType<typeof spawnSync>);
+    const out: string[] = [];
+    const err: string[] = [];
+    const into = (sink: string[]) => (text: unknown) => {
+      sink.push(String(text));
+      return true;
+    };
+    const outSpy = vi.spyOn(process.stdout, 'write').mockImplementation(into(out));
+    const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation(into(err));
+    try {
+      installForProfile('/py', 'amd', fakePip().run, 'win32', null, undefined, loads);
+    } finally {
+      outSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+    expect(out.join('')).toContain('[amd-card-check] RuntimeError - HIP error');
+    expect(err.join('')).toBe(
+      'UserWarning: hipGetDeviceCount failed\nOSError - [Errno=5] Errno=5\nerrno=12, ERROR - last',
+    );
+    expect(out.join('') + err.join('')).not.toMatch(/error:|errno /i);
   });
 
   it('card check: the snippet turns the native JIT off before torch, and names its exit codes', () => {
