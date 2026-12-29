@@ -652,6 +652,8 @@ export interface PromoteQwenVoiceResponse {
 export interface VoiceOverrideScope {
   scope?: 'series' | 'workspace' | 'book';
   bookId?: string;
+  /** The character of `bookId` the write starts at: more than one can be on the voice id (#6604). */
+  characterId?: string;
 }
 export interface StreamArgs {
   bookId: string;
@@ -866,7 +868,7 @@ export interface SetVoiceOverrideResponse {
   castVoices?: CastVoice[];
 }
 
-async function mockSetVoiceOverride(
+export async function mockSetVoiceOverride(
   voiceId: string,
   override: BaseVoice | null,
   opts?: VoiceOverrideScope,
@@ -874,8 +876,14 @@ async function mockSetVoiceOverride(
   await wait(20);
   const prev = opts?.bookId ? MOCK_BOOK_STATES.get(opts.bookId) : undefined;
   if (!prev?.cast) return {};
+  const { bookId } = prev.state;
+  const start = prev.cast.characters.find((c) => c.id === opts?.characterId);
+  /* #6604 — "Not the same character" as the one the write starts at, on either row. */
+  const apart = (a: Character, b: Character) =>
+    !!a.notLinkedTo?.some((p) => p.bookId === bookId && p.characterId === b.id);
   const characters = prev.cast.characters.map((c) => {
     if ((opts?.scope === 'book' ? c.id : (c.voiceId ?? c.id)) !== voiceId) return c;
+    if (start && (apart(start, c) || apart(c, start))) return c;
     if (!override) return { ...c, overrideTtsVoices: undefined };
     const { engine, name } = override;
     return { ...c, ttsEngine: engine, overrideTtsVoices: { ...c.overrideTtsVoices, [engine]: { name } } };
@@ -2439,9 +2447,10 @@ async function realSetVoiceOverride(
   override: BaseVoice | null,
   opts?: VoiceOverrideScope,
 ): Promise<SetVoiceOverrideResponse> {
-  const body: { override: BaseVoice | null; scope?: string; bookId?: string } = { override };
+  const body: { override: BaseVoice | null } & VoiceOverrideScope = { override };
   if (opts?.scope) body.scope = opts.scope;
   if (opts?.bookId) body.bookId = opts.bookId;
+  if (opts?.characterId) body.characterId = opts.characterId;
   const res = await fetch(`/api/voices/${encodeURIComponent(voiceId)}/override`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
