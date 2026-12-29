@@ -1625,6 +1625,27 @@ describe('a follower the window moved along with a character on a My voice (#659
     expect(readRow(TWO).matchedFrom).toEqual(follows(ONE).matchedFrom);
   });
 
+  it('a left-behind row whose design failed after the move is designed once the broken book is repaired', async () => {
+    writeVoice('qwen-u1', 'WREN-VOICE');
+    writeVoice('qwen-u0', 'ZERO-VOICE');
+    writeBook(ZERO, [wren(on('u0'))]);
+    writeBook(ONE, [wren(on('u1', follows(ZERO)))]);
+    writeBook(TWO, [bob(on('u1'))]);
+    writeBook(THREE, [wren()]);
+    const whole = readFileSync(file(THREE, 'cast.json'));
+    ways['a broken cast.json'](THREE);
+    renameFault.staged = true;
+    expect((await design()).status).not.toBe(200);
+    renameFault.staged = false;
+    expect(readRow(ONE).voiceUuid).not.toBe('u1');
+    writeFileSync(file(THREE, 'cast.json'), whole);
+
+    const res = await drawer();
+
+    expect([res.status, res.body.error]).toEqual([200, undefined]);
+    expect([heard(ONE), heard(TWO, 'bob')]).toEqual([`DESIGN-${renders}`, 'WREN-VOICE']);
+  });
+
   it('a follower waiting to be analysed again is moved in the carryover with her group', async () => {
     series(on('u1', { voiceId: 'wren', ownVoiceId: 'wren' }), on('u1', { voiceId: 'wren' }));
     renameSync(file(TWO, 'cast.json'), file(TWO, 'cast-reuse-carryover.json'));

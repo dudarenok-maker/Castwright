@@ -1611,7 +1611,7 @@ describe('a design of the other character and a row that left her voice (#6429)'
     },
   );
 
-  it('holders in two other books each get a copy, from one scan and one under the lock', async () => {
+  it('holders in two other books each get a copy, from two scans and one under the lock', async () => {
     const before = start();
     writeBook('Book Three', 3, [
       row('wren-sparrow', {
@@ -1624,7 +1624,8 @@ describe('a design of the other character and a row that left her voice (#6429)'
     ]);
     forkHook.scans = 0;
     expect((await wrenDesign(before.holder)).status).toBe(200);
-    expect(forkHook.scans).toBe(2);
+    /* Is she one of a group, who else is, and both again under the lock. */
+    expect(forkHook.scans).toBe(3);
     expectOwnCopy();
     expectOwnCopy(readRow('Book Three', 'wren-sparrow'));
   });
@@ -1844,7 +1845,9 @@ describe('a design of the other character and a row that left her voice (#6429)'
       } else {
         expect((await wrenDesign(before.holder)).status).toBe(200);
       }
-      expectOwnCopy();
+      /* Wren leaves the file, so the holder needs no copy. */
+      expect(sparrowRow()).toEqual(before.row);
+      expect(readPt(`${KEY}__angry`)).toBe('WREN-ANGRY');
       expect(readRow('Book Two', 'wren').voiceUuid).not.toBe(sparrowRow().voiceUuid);
       expect(readRow('Book Three', 'wren-later').voiceUuid).toBe('wren-uuid');
       expect(readPt(KEY)).toBe('WREN-VOICE');

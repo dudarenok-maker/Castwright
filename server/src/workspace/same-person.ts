@@ -120,6 +120,11 @@ export function sameByNameOrRow<T extends PersonRow>(a: PersonSide<T>, b: Person
   return !vetoed(a, b) && (sameName(a, b) || sameRow(a, b));
 }
 
+/* The veto and rule 1 only: two rows with one id in an old library can be two people. */
+export function sameByName<T extends PersonRow>(a: PersonSide<T>, b: PersonSide<T>): boolean {
+  return !vetoed(a, b) && sameName(a, b);
+}
+
 /* `a` is the row a series write starts at, `b` the other row. Not symmetric,
    because of rule 5. */
 export function samePerson<T extends PersonRow>(
