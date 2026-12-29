@@ -1915,6 +1915,18 @@ describe('POST /api/voice-library/:voiceUuid/sample (Task 10)', () => {
     expect(res.body.error).toMatch(/model loading/);
   });
 
+  it('POST /:uuid/sample answers 409 voice_load_failed for a voice that cannot load (#6423)', async () => {
+    await vl.writeEntry(makeEntry({ voiceUuid: 'sample-rate', name: 'Nova', provenance: 'designed' }));
+    const { VoiceLoadFailedError } = await import('../tts/tts-errors.js');
+    synthesize.mockRejectedValueOnce(new VoiceLoadFailedError('qwen-sample-rate'));
+    const res = await request(app).post('/api/voice-library/sample-rate/sample').send({});
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({
+      code: 'voice_load_failed',
+      message: "Voice 'qwen-sample-rate' could not be loaded.",
+    });
+  });
+
   it('POST /:uuid/sample maps a NoCapacityError (no .status) to 503, not 502', async () => {
     await vl.writeEntry(makeEntry({ voiceUuid: 'sample-cap', name: 'Nova', provenance: 'designed' }));
     const { NoCapacityError } = await import('../tts/tts-errors.js');

@@ -14,7 +14,8 @@
  *      the character no longer has is `inconclusive`, not scored against the
  *      current-voice reference, and a character with no line in its current
  *      voice yet gets no reference at all — a marked `noCurrentVoiceReference`
- *      row, every line inconclusive (#3524).
+ *      row, every line inconclusive (#3524). A character with no measured line
+ *      at all gets neither a reference nor a marker (#6716).
  *
  * Idempotent: safe to re-run; verdict + centroid files are overwritten each call.
  * Skips Kokoro-configured characters entirely (deterministic engine, no drift risk).
@@ -30,6 +31,7 @@ import { audioDir, castJsonPath, stateJsonPath } from '../../workspace/paths.js'
 import { livePartPath } from '../../workspace/take-fields.js';
 import { readJson } from '../../workspace/state-io.js';
 import { bookStateLanguage } from '../../workspace/scan.js';
+import { readEarlierNames } from '../../workspace/variant-base-rev.js';
 import { readStateJsonWithRecovery } from '../../workspace/state-migrate.js';
 import { isAdmittedSegmentsFile, listSegmentsFileNames } from '../segments-io.js';
 import type { EmbeddingRow } from './embeddings-io.js';
@@ -602,7 +604,7 @@ export const lineVoiceOf = (
  *  actually rendered on (see the comment below), resolved through the live cast row.
  *  Shared by `scoreBook` and the QA report's stale-marker check (#3680), so the two can
  *  never disagree about which voice is "current". */
-export function createCurrentVoiceFacts(args: {
+export async function createCurrentVoiceFacts(args: {
   chapterData: CurrentVoiceChapter[];
   configuredEngineByChar: Map<string, string>;
   castResolver: CastResolver;
@@ -670,16 +672,43 @@ export function createCurrentVoiceFacts(args: {
     if (!currentVoiceByChar.has(charId)) currentVoiceByChar.set(charId, currentVoiceNameFor(charId));
     return currentVoiceByChar.get(charId);
   };
-  return { stampedByChar, runRenderedChars, defaultEngineFor, currentVoiceFor };
+  /* #6707 — the copy records of the current voices, read once for the book. */
+  const earlierNamesByVoice = new Map<string, Awaited<ReturnType<typeof readEarlierNames>>>();
+  for (const cd of chapterData) {
+    for (const row of cd.embRows) {
+      const id = resolveRowCharId(cd.segsByKey.get(segKey(row.characterId, row.sentenceIds)), row.characterId, cd.snapshots);
+      const voice = id === undefined ? undefined : currentVoiceFor(id);
+      if (id === undefined || voice === undefined) continue;
+      // Only a Qwen voice has a copy record (another engine's name may not even be a file name).
+      const engine = currentCharacterEngine(castResolver.resolve(id)!.character, defaultEngineFor(id), bookLanguage);
+      if (engine === 'qwen' && !earlierNamesByVoice.has(voice)) {
+        earlierNamesByVoice.set(voice, await readEarlierNames(voice));
+      }
+    }
+  }
+  /* #3524, #6707 — whether a line is in the character's current voice: rendered under that
+     voice's name, or, before the voice was copied, under a name it was copied from. False when
+     no current voice is known or the line's voice is unknown. */
+  const isCurrentVoiceLine = (
+    seg: Parameters<typeof lineVoiceOf>[0],
+    snapshots: CurrentVoiceChapter['snapshots'],
+    charId: string,
+  ): boolean => {
+    const current = currentVoiceFor(charId);
+    const line = lineVoiceOf(seg, snapshots, charId);
+    if (current === undefined || line === undefined) return false;
+    return line === current || !!earlierNamesByVoice.get(current)?.(snapshots[charId]?.renderedAt).includes(line);
+  };
+  return { stampedByChar, runRenderedChars, defaultEngineFor, currentVoiceFor, isCurrentVoiceLine };
 }
 
 /** #3524 — characters with a current voice that have at least one rendered line in it
  *  (`stochasticChars` only). The no-current-voice marker is exactly: current voice
- *  known AND not in this set. */
+ *  known AND not in this set AND in `charsWithMeasuredLine` (#6716). */
 export function charsWithCurrentVoiceLine(
   chapterData: CurrentVoiceChapter[],
   stochasticChars: Set<string>,
-  currentVoiceFor: (charId: string) => string | undefined,
+  isCurrentVoiceLine: Awaited<ReturnType<typeof createCurrentVoiceFacts>>['isCurrentVoiceLine'],
 ): Set<string> {
   const out = new Set<string>();
   for (const cd of chapterData) {
@@ -687,10 +716,24 @@ export function charsWithCurrentVoiceLine(
       const seg = cd.segsByKey.get(segKey(row.characterId, row.sentenceIds));
       const rowCharId = resolveRowCharId(seg, row.characterId, cd.snapshots);
       if (rowCharId === undefined || !stochasticChars.has(rowCharId)) continue;
-      const rowCurrentVoice = currentVoiceFor(rowCharId);
-      if (rowCurrentVoice !== undefined && lineVoiceOf(seg, cd.snapshots, rowCharId) === rowCurrentVoice) {
+      if (isCurrentVoiceLine(seg, cd.snapshots, rowCharId)) {
         out.add(rowCharId);
       }
+    }
+  }
+  return out;
+}
+
+/** #6716 — characters with at least one measured line: an embedding row in any chapter.
+ *  A backup carries no embeddings, so a restored chapter's lines are unmeasured until it
+ *  is rendered again. Shared by `scoreBook` and the QA report. */
+export function charsWithMeasuredLine(chapterData: CurrentVoiceChapter[]): Set<string> {
+  const out = new Set<string>();
+  for (const cd of chapterData) {
+    for (const row of cd.embRows) {
+      const seg = cd.segsByKey.get(segKey(row.characterId, row.sentenceIds));
+      const rowCharId = resolveRowCharId(seg, row.characterId, cd.snapshots);
+      if (rowCharId !== undefined) out.add(rowCharId);
     }
   }
   return out;
@@ -748,9 +791,9 @@ export async function scoreBook(
   chapters: { id: number; slug: string }[],
   justFinalizedSlugs?: Iterable<string>,
   opts?: {
-    /** Fires exactly once, before the per-character loop starts, with the
-        final roster size — independent of whether any character actually
-        resolves this run (round-2 plan-review fix: firing "started" lazily
+    /** Fires at most once (not at all when there is nobody to score), before
+        the per-character loop starts, with the final roster size — independent
+        of whether any character actually resolves this run (round-2 plan-review fix: firing "started" lazily
         inside the first onCharacterScored callback meant a run where every
         character hit a transient failure — the exact "book is stuck, please
         resume" scenario this feature targets — never announced itself as
@@ -967,14 +1010,15 @@ export async function scoreBook(
      ownSnapshots)` directly against `cd.segsByKey`. */
   // Voice info for Option-B audition centroid (Task 10): voiceName + modelKey per char.
   const voiceInfoByChar = new Map<string, AuditionCharacter>();
-  const { stampedByChar, runRenderedChars, defaultEngineFor, currentVoiceFor } = createCurrentVoiceFacts({
-    chapterData,
-    configuredEngineByChar,
-    castResolver,
-    bookLanguage,
-    justFinalized,
-    runModelKey: opts?.runModelKey,
-  });
+  const { stampedByChar, runRenderedChars, defaultEngineFor, currentVoiceFor, isCurrentVoiceLine } =
+    await createCurrentVoiceFacts({
+      chapterData,
+      configuredEngineByChar,
+      castResolver,
+      bookLanguage,
+      justFinalized,
+      runModelKey: opts?.runModelKey,
+    });
   const matchedCurrentVoice = new Set<string>();
   for (const cd of chapterData) {
     for (const [charId, snap] of Object.entries(cd.snapshots)) {
@@ -1055,7 +1099,7 @@ export async function scoreBook(
   // anchor. A character with no current voice keeps today's unfiltered pool.
   const anchorVecsByChar = new Map<string, Float32Array[]>();
   // #3524 — characters with a current voice that have at least one rendered line in it.
-  const hasCurrentVoiceLine = charsWithCurrentVoiceLine(chapterData, stochasticChars, currentVoiceFor);
+  const hasCurrentVoiceLine = charsWithCurrentVoiceLine(chapterData, stochasticChars, isCurrentVoiceLine);
   // #3518 — the distinct render tiers of the anchors pooled above (`undefined` = an anchor of unknown tier).
   const anchorTiersByChar = new Map<string, Set<string | undefined>>();
   for (const charId of stochasticChars) {
@@ -1078,10 +1122,7 @@ export async function scoreBook(
       // NOT characterSnapshots.renderedFallbackEngine which over-excludes)
       const hasFallback = seg?.renderedFallbackEngine != null && seg.renderedFallbackEngine !== '';
       if (!hasFallback) {
-        const currentVoice = currentVoiceFor(rowCharId);
-        if (currentVoice !== undefined) {
-          if (lineVoiceOf(seg, cd.snapshots, rowCharId) !== currentVoice) continue;
-        }
+        if (currentVoiceFor(rowCharId) !== undefined && !isCurrentVoiceLine(seg, cd.snapshots, rowCharId)) continue;
         anchorVecsByChar.get(rowCharId)!.push(row.vec);
         /* #3518, #4225 — an anchor's tier is its own segment's stamp: the tier that very line was
            synthesised at. An unstamped (legacy) segment is unknown and fails closed (no in-book
@@ -1139,11 +1180,23 @@ export async function scoreBook(
   const pendingMap: Record<string, number> = (await readPendingAttempts(bookDir)) ?? {};
   const MAX_PENDING_ATTEMPTS = 3;
 
-  const orderedChars = Array.from(stochasticChars).sort((a, b) => {
+  /* #6716 — with no measured line there is nothing to compare: no reference, no audition
+     and no marker. A marker an earlier pass saved for such a character is removed. */
+  const measured = charsWithMeasuredLine(chapterData);
+  const unfoundedMarkers = Object.values(centroidsMap).filter(
+    (row) => row.noCurrentVoiceReference && !measured.has(row.characterId),
+  );
+  if (unfoundedMarkers.length > 0) {
+    for (const row of unfoundedMarkers) delete centroidsMap[row.characterId];
+    await writeCentroids(bookDir, Object.values(centroidsMap));
+  }
+
+  const orderedChars = Array.from(stochasticChars).filter((id) => measured.has(id)).sort((a, b) => {
     const aReady = (anchorVecsByChar.get(a)?.length ?? 0) >= CENTROID_MIN_N ? 0 : 1;
     const bReady = (anchorVecsByChar.get(b)?.length ?? 0) >= CENTROID_MIN_N ? 0 : 1;
     return aReady - bReady;
   });
+  if (orderedChars.length === 0) return { ...NO_TIERS, ...mismatchedSlugs() };
   opts?.onRosterKnown?.(orderedChars.length);
 
   /** #3524 — for a character with a current cast voice, a row whose line voice is
@@ -1196,7 +1249,7 @@ export async function scoreBook(
         if (
           currentVoice !== undefined &&
           (renderedFallback == null || renderedFallback === '') &&
-          lineVoiceOf(seg, cd.snapshots, charId) !== currentVoice
+          !isCurrentVoiceLine(seg, cd.snapshots, charId)
         ) {
           rowsForChar.push({
             characterId: charId, sentenceIds: row.sentenceIds, verdict: 'inconclusive',

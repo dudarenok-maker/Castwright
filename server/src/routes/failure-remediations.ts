@@ -226,6 +226,11 @@ export const FAILURE_REMEDIATIONS = {
       'Kokoro fallback cannot stand in.',
     remediation: 'Design the missing voice(s) in the cast view, then retry the chapter.',
   },
+  'voice-load-failed': {
+    userMessage: 'A voice file could not be loaded.',
+    remediation:
+      'Re-design it (designed voice) or re-clone it (cloned voice) in the cast view. Then retry the chapter.',
+  },
   'cloned-voice-broken': {
     /* fs-38 Wave 3b2 (T7) — a cloned voice must never be silently substituted
        with another, so the resolver fails the chapter instead. This copy is

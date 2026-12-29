@@ -978,6 +978,21 @@ describe('POST /api/sidecar/load', () => {
     );
   });
 
+  it('#6417: tells withCapacityRetry which Qwen tier the /load is for, and no tier for another engine', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ status: 'ready' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    for (const body of [{ engine: 'qwen', model: '1.7b' }, { engine: 'qwen' }, { engine: 'coqui' }]) {
+      await request(makeApp()).post('/api/sidecar/load').send(body);
+    }
+
+    expect(mockWithCapacityRetry.mock.calls.map((c) => c[1].qwenTier)).toEqual(['1.7b', '0.6b', undefined]);
+  });
+
   it('a doPost that returns a noCapacity 503 once then ok succeeds after the (simulated) evict/retry', async () => {
     let calls = 0;
     fetchMock.mockImplementation(async () => {
@@ -2083,6 +2098,56 @@ describe('GET /api/sidecar/health — coquiExtras notice (#4961)', () => {
     );
     const res = await request(makeApp()).get('/api/sidecar/health');
     expect(res.body).not.toHaveProperty('coquiExtras');
+  });
+});
+
+describe('GET /api/sidecar/health — ttsDown once the supervisor has given up (#6426)', () => {
+  const stubSupervisor = (exhausted: boolean, trip: unknown = null) =>
+    vi.mocked(supervisorMod.getActiveSupervisor).mockReturnValue({
+      exhaustedEvent: () => exhausted,
+      tripEvent: () => trip,
+    } as unknown as ReturnType<typeof supervisorMod.getActiveSupervisor>);
+  const unreachable = () => fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
+  const reachable = () =>
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+  afterEach(() => {
+    vi.mocked(supervisorMod.getActiveSupervisor).mockReturnValue(null);
+  });
+
+  it('sets ttsDown when the respawn budget is spent and the sidecar is unreachable', async () => {
+    stubSupervisor(true);
+    unreachable();
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body).toMatchObject({ status: 'unreachable', ttsDown: true });
+    expect(res.body).not.toHaveProperty('ttsTripped');
+  });
+
+  it('sets ttsDown when a code-43 trip holds the unreachable sidecar down', async () => {
+    stubSupervisor(false, { kind: 'trip' });
+    unreachable();
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body).toMatchObject({ ttsDown: true, ttsTripped: true });
+  });
+
+  it('omits ttsDown when given up but the sidecar answers', async () => {
+    stubSupervisor(true);
+    reachable();
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body.status).toBe('reachable');
+    expect(res.body).not.toHaveProperty('ttsDown');
+  });
+
+  it('omits ttsDown when unreachable but the supervisor is still trying', async () => {
+    stubSupervisor(false);
+    unreachable();
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body).not.toHaveProperty('ttsDown');
   });
 });
 

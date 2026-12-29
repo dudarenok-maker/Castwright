@@ -14,12 +14,15 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { ZipFile } from 'yazl';
 import { isLockAcquisitionTimeout } from '../workspace/file-lock.js';
 import { audioDir, BOOKS_ROOT, dotAudiobook, stateJsonPath } from '../workspace/paths.js';
 import { makeStagingDir } from '../workspace/portable-staging.js';
-import { importPortableBundle } from './scan-import-folder.js';
+import { importPortableBundle as importFromSource } from './scan-import-folder.js';
+import { describeForms, inCurrentForm } from '../test-utils/portable-import-forms.js';
+
+const importPortableBundle = inCurrentForm(importFromSource);
 
 vi.mock('../workspace/file-lock.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/file-lock.js')>();
@@ -77,7 +80,7 @@ function bundle(title: string): Promise<Buffer> {
 const tmpFilesUnder = (dir: string): string[] =>
   readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.includes('.tmp-'));
 
-describe('importPortableBundle — lock-acquisition timeout (#3625)', () => {
+describeForms('importPortableBundle — lock-acquisition timeout (#3625)', () => {
   it("'overwrite' removes every staged tmp file when the state lock times out", async () => {
     const { withStateJsonLock } = await import('../workspace/file-lock.js');
     const title = 'Overwrite Lock Timeout';

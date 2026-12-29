@@ -47,6 +47,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeSanitizedConstraintsFile } from './pip-constraints.mjs';
+import { venvMissingHint } from './venv-hint.mjs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -114,7 +115,7 @@ function runCapture(python, pyArgs, env) {
  * Why torchcodec: coqui-tts 0.27.5's TTS/__init__.py raises ImportError at
  * package import when torch>=2.9 and torchcodec is absent — it presence-checks it
  * via transformers' is_torchcodec_available() (a bare `find_spec("torchcodec")`,
- * NOT a functional import). The sidecar venv pins torch 2.11 (CVE bump), so
+ * NOT a functional import). Every torch the sidecar venv pins is 2.9 or newer, so
  * without this `import TTS` (and the prefetch below) fails and Coqui can't load.
  * torchcodec only needs to be PRESENT, never functional: stock XTTS inference uses
  * precomputed manifest-speaker latents, and the one call path that WOULD have
@@ -340,14 +341,7 @@ function main() {
   const python = findVenvPython();
   if (!python) {
     step(`FAIL: sidecar venv not bootstrapped at ${venvDir()}.`);
-    step('      Create it first, then re-run:');
-    step('        python -m venv .venv');
-    step(
-      process.platform === 'win32'
-        ? '        .venv\\Scripts\\pip install -r requirements\\manual.txt'
-        : '        .venv/bin/pip install -r requirements/manual.txt',
-    );
-    step('      Without an NVIDIA card, use requirements/cpu.txt instead.');
+    for (const line of venvMissingHint()) step(`      ${line}`);
     process.exit(1);
   }
   step(`Using venv python: ${python}`);

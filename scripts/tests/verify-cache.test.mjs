@@ -4,6 +4,7 @@
 // sibling verify-cache.*.test.mjs files (split by topic, #3701, so node:test
 // runs them in parallel).
 
+import { MANUAL_SETUP_FILES } from './manual-setup-files.mjs';
 import { SCAN_GLOBS } from '../lib/rm-retries-scan.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -450,6 +451,12 @@ test('stepTouchedByDiff: docs/testing/6028-embedded-quote-calibration.md diff ma
   assert.equal(stepTouchedByDiff(stepByName['test:server'], diff), true);
 });
 
+test('stepTouchedByDiff: a stale-chapters.ts / audio-tags.ts diff matches test:server via extraFiles (analysis-cache-rebuild.test.ts loads them at runtime, #6708)', () => {
+  for (const f of ['src/lib/stale-chapters.ts', 'src/lib/audio-tags.ts']) {
+    assert.equal(stepTouchedByDiff(stepByName['test:server'], [f]), true, f);
+  }
+});
+
 test('stepTouchedByDiff: a frontend diff is in scope for test, not test:server', () => {
   const diff = ['src/views/listen.tsx'];
   assert.equal(stepTouchedByDiff(stepByName['test'], diff), true);
@@ -475,6 +482,11 @@ test('stepTouchedByDiff: a start-app.ps1 / stop-app.ps1 diff matches test:script
 
 test('stepTouchedByDiff: a run-golden-tests.ps1 diff matches test:scripts via extraFiles (Pester pins and runs the runner at runtime, #5007)', () => {
   const f = 'server/tts-sidecar/run-golden-tests.ps1';
+  assert.equal(stepTouchedByDiff(stepByName['test:scripts'], [f]), true, f);
+});
+
+test('stepTouchedByDiff: a start.ps1 diff matches test:scripts via extraFiles (sidecar-start.Tests.ps1 runs it)', () => {
+  const f = 'server/tts-sidecar/start.ps1';
   assert.equal(stepTouchedByDiff(stepByName['test:scripts'], [f]), true, f);
 });
 
@@ -634,6 +646,14 @@ test('stepTouchedByDiff: a .gitignore diff matches test:hooks via extraFiles (gi
   assert.equal(stepTouchedByDiff(stepByName['test:hooks'], diff), true);
 });
 
+// #6602 — manual-setup-text.test.mjs reads these as TEXT: a change to any one of
+// them alone must run it.
+for (const file of MANUAL_SETUP_FILES) {
+  test(`stepTouchedByDiff: a ${file} diff matches test:hooks (manual-setup-text reads it)`, () => {
+    assert.equal(stepTouchedByDiff(stepByName['test:hooks'], [file]), true);
+  });
+}
+
 // #2216 review round 3 — git-scrub.test.mjs is the first hooks test whose
 // scan surface reaches outside scripts/** (it walks pinokio-scripts/** too),
 // but test:hooks' globs didn't cover that directory: a pinokio-scripts-only
@@ -657,6 +677,24 @@ test('stepTouchedByDiff: a scripts/*.mts diff matches test:hooks via globs (#221
   const diff = ['scripts/audit-stage2-coverage.mts'];
   assert.equal(stepTouchedByDiff(stepByName['test:hooks'], diff), true);
 });
+
+// #6562 — Pinokio tests import or read these outside pinokio-scripts/**. Above all,
+// reset-guard.test.js holds reset-guard.js's copy of the refusal sentences to the two
+// .mjs files that write them: without them here, rewording a sentence runs no such test.
+for (const file of [
+  'server/tts-sidecar/scripts/mac-support.mjs',
+  'server/tts-sidecar/scripts/nvidia-driver.mjs',
+  // #6548 — run-step.js imports the first; its test reads the second's RUNTIME_ENTRIES.
+  'server/tts-sidecar/scripts/venv-migration.mjs',
+  'server/src/diagnostics/venv.ts',
+  'scripts/git-env.mjs',
+  'server/.env.example',
+  'public/icon-512.png',
+]) {
+  test(`stepTouchedByDiff: a ${file} diff matches test:pinokio (#6562)`, () => {
+    assert.equal(stepTouchedByDiff(stepByName['test:pinokio'], [file]), true);
+  });
+}
 
 // Defect D (#2119 review): verify.yml matched NO scope, so a workflow-only
 // PR ran zero legs — in cloud AND locally. This suite's own stepTouchedByDiff

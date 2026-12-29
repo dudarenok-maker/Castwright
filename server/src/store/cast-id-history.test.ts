@@ -21,6 +21,7 @@ import {
   recordNotSamePerson,
   toMatchHistory,
   followableHistory,
+  withCastIdHistoryLock,
 } from './cast-id-history.js';
 
 let dir: string;
@@ -1766,5 +1767,19 @@ describe('R53 (PR #4103 pass 4): a catch-all bucket key is never followed', () =
     expect(h.supersededBy.boris).toBe('unknown-male');
     /* The legacy entry itself is left for the persist's reclaim to displace. */
     expect(h.supersededBy['unknown-male']).toBe('lord-vane');
+  });
+});
+
+describe('withCastIdHistoryLock (#6396)', () => {
+  it('holds back the other writers of the same book until it is released', async () => {
+    let release!: () => void;
+    const holder = withCastIdHistoryLock(dir, () => new Promise<void>((r) => (release = r)));
+    let written = false;
+    const write = retireCharacterId(dir, 'mayrin', 'mairin').then(() => (written = true));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(written).toBe(false);
+    release();
+    await Promise.all([holder, write]);
+    expect((await loadCastIdHistory(dir)).supersededBy).toEqual({ mayrin: 'mairin' });
   });
 });

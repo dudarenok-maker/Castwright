@@ -12,8 +12,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import express from 'express';
 import request from 'supertest';
 import type { Analyzer, AnalyzerSelection } from '../analyzer/index.js';
@@ -52,8 +51,7 @@ let workspaceRoot: string;
 const settingsTmpDir = mkdtempSync(join(tmpdir(), 'restore-record-settings-'));
 process.env.USER_SETTINGS_FILE = join(settingsTmpDir, 'user-settings.json');
 writeFileSync(process.env.USER_SETTINGS_FILE, JSON.stringify({ minorCastMinLines: 1 }));
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const CACHE_DIR = join(resolve(__dirname, '..', '..'), 'handoff', 'cache');
+let CACHE_DIR: string;
 const MID = `m_restore_record_${Date.now()}`;
 
 beforeAll(async () => {
@@ -61,6 +59,7 @@ beforeAll(async () => {
   process.env.WORKSPACE_DIR = workspaceRoot;
   process.env.STRUCTURE_ENGINE = '0';
   await import('./analysis.js');
+  CACHE_DIR = (await import('../workspace/paths.js')).analysisCacheDir();
 }, 120_000);
 afterAll(() => {
   if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

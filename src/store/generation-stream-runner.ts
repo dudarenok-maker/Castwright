@@ -116,6 +116,8 @@ interface OpenHandle {
   /** #6420 -- ids the latest `resume_from` named: already on disk and not rendered by this stream,
       so their replayed chapter_complete stays out of the rollup. */
   resumedChapterIds: Set<number>;
+  /** #6724 -- the resumed ids whose replayed chapter_complete has not arrived yet. */
+  replayPending: Set<number>;
   /** #3436 -- the "generation started" log line is held until the server accepts the stream (its first
       tick), so a 409 `book_busy` refusal, which ran nothing, leaves no line. */
   startedPending: boolean;
@@ -351,6 +353,7 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
       chapterIds: ids,
       completedChapterIds: [],
       resumedChapterIds: new Set(),
+      replayPending: new Set(),
       startedPending: true,
       review: opts.review != null,
       queueEntryId: opts.queueEntryId ?? null,
@@ -374,7 +377,14 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
       }
     }
     if (selectHoldsChapterRows(store.getState(), handle.bookId)) {
-      dispatch(chaptersActions.applyGenerationTick(ev));
+      /* #6724 -- the first chapter_complete for a resumed id is its replay. A row
+         not yet done finished unheard, so it is not marked and is read again. */
+      const replayed =
+        ev.type === 'chapter_complete' &&
+        ev.chapterId != null &&
+        handle.replayPending.delete(ev.chapterId) &&
+        store.getState().chapters.chapters.find((c) => c.id === ev.chapterId)?.state === 'done';
+      dispatch(chaptersActions.applyGenerationTick(replayed ? { ...ev, replayed } : ev));
     }
     handleTickFor(key, ev);
   };
@@ -416,6 +426,7 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
     }
     if (ev.type === 'resume_from') {
       handle.resumedChapterIds = new Set(ev.resumeFromCompletedChapterIds);
+      handle.replayPending = new Set(ev.resumeFromCompletedChapterIds);
     } else if (ev.type === 'chapter_complete' && ev.chapterId != null) {
       if (sliceMatchesHandle && !handle.resumedChapterIds.has(ev.chapterId)) {
         /* Accumulate — do NOT dispatch a per-chapter event. The rollup goes

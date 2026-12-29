@@ -264,6 +264,16 @@ describe('normaliseEcho', () => {
     expect(normaliseEcho('well-known')).toBe('well');
   });
 
+  it('reads a ‘ between two letters or digits as an apostrophe (#6648)', () => {
+    expect(normaliseEcho('It‘s late.')).toBe("it's");
+    expect(normaliseEcho('"We‘re')).toBe("we're");
+  });
+
+  it('keeps a ‘ that opens a quotation a quote mark', () => {
+    expect(normaliseEcho('‘Stay,’ she said.')).toBe('stay');
+    expect(normaliseEcho('No ‘buts’ today.')).toBe('no');
+  });
+
   it('is null when there is no word', () => {
     expect(normaliseEcho('')).toBeNull();
     expect(normaliseEcho('... [laughs]')).toBeNull();
@@ -297,6 +307,34 @@ describe('classifyEchoes', () => {
     expect(classes(['Don’t go.', "Can't stay."], ["Don't", 'Can’t'])).toEqual(['own', 'own']);
   });
 
+  it('counts the unit said‘Yes, its space missing, as own for the echo said', () => {
+    expect(classes(['said‘Yes, at noon.’'], ['said'])).toEqual(['own']);
+  });
+
+  it.each([
+    ['That’s‘enough’ for me.', "That's"],
+    ['O‘Brien‘s boat left.', 'O‘Brien'],
+  ])('counts %s, its ‘ glued to the word before, as own for %s (#6648)', (unit, echo) => {
+    expect(classes([unit], [echo])).toEqual(['own']);
+  });
+
+  it.each(['It‘s', 'It’s', "It's"])(
+    "counts an %s line's first word cut at its apostrophe as neighbour (#6648)",
+    (word) => {
+      expect(classes([`${word} late.`, 'Bravo two.'], ['Bravo', 'It'])).toEqual([
+        'neighbour',
+        'neighbour',
+      ]);
+    },
+  );
+
+  it("counts a neighbour's first word printed with ‘ as neighbour (#6648)", () => {
+    expect(classes(['It‘s late.', 'Bravo two.'], ['Bravo', "It's"])).toEqual([
+      'neighbour',
+      'neighbour',
+    ]);
+  });
+
   it("counts the previous or the next unit's first word as neighbour", () => {
     const lines = ['Alpha one.', 'Bravo two.', 'Charlie three.'];
     expect(classes(lines, ['Bravo', 'Alpha', 'Bravo'])).toEqual([
@@ -326,6 +364,13 @@ describe('classifyEchoes', () => {
 
   it.each(['[excited]', '“[excited]'])("counts the unit's own leading tag %s as own", (echo) => {
     expect(classes(['“[excited] Oh no!”'], [echo])).toEqual(['own']);
+  });
+
+  it('counts the leading tag of the line before or after as neighbour (#6648)', () => {
+    expect(classes(['“[excited] Run!”', 'Bravo hid.'], ['Bravo', '[excited]'])).toEqual([
+      'neighbour',
+      'neighbour',
+    ]);
   });
 
   it('counts a tag the unit does not open with as stray', () => {
@@ -499,6 +544,43 @@ const coalfall = (() => {
   return { units, speakers, reply };
 })();
 
+describe('rehydrateUnitsStage2 on a book that prints It‘s (#6648)', () => {
+  const lines = [
+    'It‘s raining on the pier.',
+    'We‘re late for the ferry.',
+    'It‘s the green boat.',
+    'We‘re nearly there.',
+  ];
+  const { body, units } = lineUnits(lines);
+
+  it.each(["'", '’', '‘'])('accepts echoes that write the apostrophe as %s', (mark) => {
+    const u = ['It', 'We', 'It', 'We'].map((word, i): Entry => {
+      const rest = word === 'It' ? 's' : 're';
+      return [i + 1, `${word}${mark}${rest}`, 'narrator'];
+    });
+    const result = accepted(rebuild(body, units, u));
+    expect(result.echo).toEqual({ own: 4, neighbour: 0, stray: 0 });
+    expect(result.sentences.map((s) => s.text)).toEqual(lines);
+  });
+});
+
+describe('rehydrateUnitsStage2 two swapped answers beside an It‘s line (#6648)', () => {
+  const lines = Array.from({ length: 40 }, (_, i) => `Word${i} stands here.`);
+
+  it.each(['‘', '’', "'"])('rejects them as shifted when It%ss is echoed It', (mark) => {
+    lines[20] = `“It${mark}s late.”`;
+    lines[21] = '“Bravo, I hear.”';
+    const { body, units } = lineUnits(lines);
+    const u = lines.map((_, i): Entry => [i + 1, `Word${i}`, 'narrator']);
+    u[20] = [21, 'Bravo', 'b'];
+    u[21] = [22, 'It', 'a'];
+    expect(rejected(rebuild(body, units, u))).toMatchObject({
+      reason: 'shifted',
+      detail: 'echo: units 21 and 22',
+    });
+  });
+});
+
 describe('rehydrateUnitsStage2 round trip on Coalfall', () => {
   const { units, speakers, reply } = coalfall;
   const result = accepted(rebuild(coalfallBody, units, reply));
@@ -643,6 +725,59 @@ describe('rehydrateUnitsStage2 splits', () => {
     ]);
   });
 
+  it.each(['It‘s time', "It's time", 'It’s time'])(
+    'finds the start %j in a line that prints It‘s (#6648)',
+    (start) => {
+      const { body, units } = lineUnits(['He waited. It‘s time, she thought.']);
+      const result = accepted(
+        rebuild(body, units, [[1, 'He', 'a', { split: { start, who: 'b' } }]]),
+      );
+      expect(result.sentences.map((s) => s.text)).toEqual([
+        'He waited.',
+        'It‘s time, she thought.',
+      ]);
+    },
+  );
+
+  it.each([
+    ['Tom said‘Yes, at noon.', '‘Yes, at noon', ['Tom said', '‘Yes, at noon.']],
+    [
+      '“He told me‘never again’ and left,”',
+      'never again',
+      ['“He told me', '‘never again’ and left,”'],
+    ],
+  ])('splits %s at a ‘ glued to the word before it (#6648)', (line, start, parts) => {
+    const { body, units } = lineUnits([line]);
+    const result = accepted(
+      rebuild(body, units, [[1, echoOf(body, units[0]), 'a', { split: { start, who: 'b' } }]]),
+    );
+    expect(result.sentences.map((s) => s.text)).toEqual(parts);
+  });
+
+  it('splits two such lines of one short call (#6648)', () => {
+    const { body, units } = lineUnits(['Tom said‘Yes, at noon.', 'Ann said‘No, at one.']);
+    const result = accepted(
+      rebuild(body, units, [
+        [1, 'Tom', 'a', { split: { start: '‘Yes, at noon', who: 'b' } }],
+        [2, 'Ann', 'a', { split: { start: '‘No, at one', who: 'b' } }],
+      ]),
+    );
+    expect(result.sentences.map((s) => s.text)).toEqual([
+      'Tom said',
+      '‘Yes, at noon.',
+      'Ann said',
+      '‘No, at one.',
+    ]);
+  });
+
+  it('does not look again for a start that is twice in the line (#6648)', () => {
+    const { body, units } = lineUnits(['He knew it‘s late, it’s true.']);
+    const result = rebuild(body, units, [
+      [1, 'He', 'a', { split: { start: "it's", who: 'b' } }],
+    ]);
+    expect(rejected(result).reason).toBe('split-ambiguous');
+  });
+
   /* Unit 2 holds the words unit 1's split asks for. */
   const two = lineUnits(['Alpha ran and ran home.', 'Bravo hid in the barn.']);
   const withStart = (start: string) =>
@@ -686,6 +821,30 @@ describe('rehydrateUnitsStage2 a split that splits nothing (#6490)', () => {
       ['a', 'Bravo hid in the barn.'],
     ]);
     /* Ignored, not dropped as found nowhere. */
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
+  });
+
+  it('knows the next line starts there when that line prints It‘s (#6648)', () => {
+    const { body: two, units: lines } = lineUnits(['Alpha ran home.', 'It‘s late.']);
+    const result = accepted(
+      rebuild(two, lines, [
+        [1, 'Alpha', 'a', { split: { start: "It's late", who: 'b' } }],
+        [2, "It's", 'a'],
+      ]),
+    );
+    expect(result.splits).toBe(0);
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
+  });
+
+  it('knows the next line starts there across a glued ‘ (#6648)', () => {
+    const { body: two, units: lines } = lineUnits(['Alpha ran home.', 'Come‘now, he said.']);
+    const result = accepted(
+      rebuild(two, lines, [
+        [1, 'Alpha', 'a', { split: { start: 'Come now', who: 'b' } }],
+        [2, 'Come', 'a'],
+      ]),
+    );
+    expect(result.splits).toBe(0);
     expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
   });
 
@@ -993,6 +1152,8 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
     ['walter', 'quill', 'The Walter Cousin'],
     ['walter', 'quill', 'Walter Cousin'], // ends in a relation
     ['cheshire', 'quill', 'The Cheshire Cat'],
+    ['tom', 'toms-ferryman', 'Tom‘s Ferryman'], // #6648
+    ['james', 'quill', 'James‘ Boat'],
   ])('does not take %j for the %s, known as %j', (who, id, alias) => {
     expect(speakerOf(who, [person(id, alias)])).toEqual([who, 1]);
   });
@@ -1340,5 +1501,14 @@ describe('buildStage2Units, a tag inside a line (#6493)', () => {
   ])('%s gives the tag a unit of its own', (lang, body, expected) => {
     expect(texts(body, lang)).toEqual(expected);
     expect(unitsOf(body, lang).map((u) => u.kind)).toEqual(['speech', 'tag', 'speech']);
+  });
+});
+
+describe('#6708 — a unit rebuilt from text with a tag beside its own space', () => {
+  it('saves the two words apart', () => {
+    const body = 'He was[emphatic]  very tired of it.';
+    const units = buildStage2Units(body, roster, conventionsFor('en')!);
+    const result = accepted(rebuild(body, units, [[1, 'He', 'narrator']]));
+    expect(result.sentences.map((s) => s.text)).toEqual(['He was very tired of it.']);
   });
 });

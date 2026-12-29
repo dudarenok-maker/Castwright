@@ -19,8 +19,8 @@ describe('config resolver wiring — Qwen batching knobs', () => {
     (us.readConfigOverrides as ReturnType<typeof vi.fn>).mockReturnValue({});
   });
 
-  it('tts.batch.size returns 32 by default', () => {
-    expect(configValue<number>('tts.batch.size')).toBe(32);
+  it('tts.batch.size returns this platform\'s default', () => {
+    expect(configValue<number>('tts.batch.size')).toBe(process.platform === 'darwin' ? 4 : 32);
   });
 
   it('app override of tts.batch.size changes the resolved batch width', () => {

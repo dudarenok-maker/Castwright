@@ -23,6 +23,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 from unittest import mock
 
@@ -46,7 +47,7 @@ class _StoppedAfterGuard(Exception):
     `torch` and needs a real cached voice prompt — neither available here)."""
 
 
-def test_unload_design_waits_for_in_flight_design_then_unloads() -> None:
+def test_unload_design_waits_for_in_flight_design_then_unloads(monkeypatch) -> None:
     """A design still in flight when unload_design() is called must NOT be
     killed — unload_design() waits for it to clear, then unloads.
 
@@ -64,6 +65,11 @@ def test_unload_design_waits_for_in_flight_design_then_unloads() -> None:
     nothing; removed rather than wired up, since the main-thread assertion
     below already covers the same property more directly).
     """
+    # The reclaim after the unload cold-imports torch (4-5 s), which raced the
+    # unloader's 5 s join. It is not what this test is about.
+    fake_torch = types.ModuleType("torch")
+    fake_torch.cuda = types.SimpleNamespace(is_available=lambda: False)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
     engine = main.QwenEngine()
     engine._design = _FakeDesignModel()
 

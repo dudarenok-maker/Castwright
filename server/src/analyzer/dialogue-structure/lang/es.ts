@@ -23,8 +23,25 @@ export const es: LanguageConventions = {
   speechVerbStems: [
     'dijo', 'pregunt', 'respond', 'susurr', 'grit', 'murmur', 'exclam', 'contest', 'añad', 'insist',
     'coment', 'cont', 'interrump', 'observ', 'manifest', 'asegur', 'afirm', 'ment', 'advier', 'advert',
+    /* #6681 — these hold a stem above later in the word, where it does not count. Past
+       forms of `lamentar` and `argumentar`: the bare stems open `lamentable` and
+       `argumento`. */
+    'maldijo', 'predijo', 'bendijo', 'contradijo', 'repregunt', 'reafirm', 'lamentó', 'lamentaba',
+    'lamentaron', 'argumentó', 'argumentaba', 'argumentaron',
+    'complementó', 'desmentir', 'desmentí', 'lamenta$', 'lamentan$', 'lamentar$', 'lamentes',
+    'lamentando', 'lamentándo', 'lamentase', 'lamentaría', 'argumenta$', 'argumentan$',
+    'argumentar$', 'argumentando', 'lamentado$',
   ],
-  beatVerbStems: ['asint', 'sonri', 'suspi', 'frunc', 'rí', 'encogi'],
+  beatVerbStems: [
+    'asint', 'sonri', 'suspi', 'frunc', 'rí', 'encogi', 'sonrí', 'reirí', 'sonreirí',
+    /* #6681 — these hold `rí` above later in the word, and are as weak a sign as it. */
+    'diría', 'juraría', 'rogaría', 'negaría', 'explicaría', 'confesaría', 'aconsejaría',
+    'protestaría', 'prometería', 'llamaría', 'hablaría', 'refería', 'profería', 'sugerí', 'inquirí',
+  ],
+  determiners: [
+    'su', 'sus', 'mi', 'mis', 'tu', 'tus', 'nuestro', 'nuestra', 'nuestros', 'nuestras', 'vuestro',
+    'vuestra', 'este', 'esta', 'ese', 'esa', 'aquel', 'aquella',
+  ],
   nameStemmer: (t) => t,
   minStemLength: 3,
   pronouns: {
@@ -34,4 +51,5 @@ export const es: LanguageConventions = {
   },
   addresseePrepositions: ['a'],
   tagClauseConjunctions: ['y', 'pero'],
+  articles: ['el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas'],
 };

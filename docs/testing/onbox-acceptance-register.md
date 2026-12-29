@@ -62,18 +62,18 @@ A row another lane published to the live view has to be carried by every later p
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 13 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 14 |
+| — | **Blocked** (hardware absent) | 12 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**63 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**62 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A158 -->
+<!-- next-id: A161 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -91,7 +91,7 @@ Voice cloning (ingest, consent, Qwen and Coqui clones, the resolver that refuses
 - **B-03, the audition sounds like the person (by ear).** Play the source clip F-1, then the wizard audition, then the library card's sample (`POST /:uuid/sample`, a fresh synth off the `.pt`). Ask a second listener, blind, if one is available. The audition must be clearly the same speaker (timbre, pitch range, accent), not a stock Qwen or Kokoro voice, with no fragments of the reference transcript spoken. Record the verdict: same speaker, arguably same, or clearly different. The ear kit is staged and complete at `C:\Claude\Projects\castwright-listening-checks\register-A1-B03-and-E06__fs-38-voice-cloning__clone-sounds-like-person\LISTEN-fs38-wave12.md` and awaits the owner's verdict.
 - **B-05, fidelity-unavailable is advisory.** Make `/embed` fail transiently while `/qwen/clone-voice` still works (fill the GPU with a large render on the same card so `/embed` admission returns 503, then clone), then run the wizard to Save with F-1. The clone must still succeed with 200, the entry and `.pt` must exist, `sampleMeta.qualityChecks` must be `{ cloneFidelityUnavailable: true }` with no `cloneCosine`, and there must be no orphaned `.pt` and no leaked `_candidates\` directory. There is no config knob to fail `/embed` on its own, because the embed client shares `getResolvedSidecarUrl()` with the clone path, so this may be impossible to set up; if so, mark it blocked and rely on `voice-library.test.ts`. Marked blocked on 2026-12-27: there is still no way to fail `/embed` alone without also breaking the clone.
 - **B-11 (iii), listen to the clone on Coqui (by ear).** The API and UI halves of B-11 passed on 2026-12-27. Still owed: play `C:\Claude\Projects\castwright-listening-checks\register-A1-B11iii__issue-1933__wren-clone-on-coqui\A1-B11-wren-coqui-clone-ch3.mp3` (chapter 3, Wren rendered on Coqui from the clone after the case (iii) assignment) and say whether her lines are audibly the cloned voice ([#1933](https://github.com/dudarenok-maker/Castwright/issues/1933)).
-- **C-13, engine-unavailable contrast.** With Qwen healthy and the book routed to Qwen, stop the sidecar and generate: the failure reason must read `(engine-unavailable)` with the `Re-enable Qwen or restore the missing voice(s)` remedy, visibly different from the `(wrong-engine)` message. Not reproduced on 2026-12-27 (old sidecar packages (Transformers 4), rig commit `ff23cbe59`): with the sidecar port blocked the supervisor gave up (`TTS is DOWN`), but generation still waited out recoveries and failed as `recycle-storm` after about 11 minutes. Blocked on [#6426](https://github.com/dudarenok-maker/Castwright/issues/6426); re-run once it is fixed.
+- **C-13, engine-unavailable contrast.** With Qwen healthy and the book routed to Qwen, start generating a chapter first. While it is running, kill the sidecar and occupy its port with another process that drops connections, then wait for `TTS is DOWN` in the server log (merely stopping the sidecar is not enough: the supervisor respawns it). The **running** chapter must fail with `sidecar-unreachable` (not `cloned-voice-broken`, not `recycle-storm`), visibly different from the `(wrong-engine)` message. The "voice engine is down" banner must show, a chapter queued afterwards must **stay queued** (not fail), the queue must not be paused by a recycle storm, and after the port is freed the banner's restart button must recover. Not reproduced on 2026-12-27 (old sidecar packages (Transformers 4), rig commit `ff23cbe59`): with the sidecar port blocked the supervisor gave up (`TTS is DOWN`), but generation still waited out recoveries and failed as `recycle-storm` after about 11 minutes. Fixed by [#6426](https://github.com/dudarenok-maker/Castwright/issues/6426)'s PR; re-run.
 - **D-02, spot-listen (by ear).** The full-book render passed its other criteria on 2026-12-27. Still owed: play `C:\Claude\Projects\castwright-listening-checks\register-A1-D02__fs-38-voice-cloning__wren-same-voice-whole-book\A1-D02-wren-clone-ch3-ch4.mp3` (all 13 Wren lines of chapters 3 and 4, the whole book apart from two excluded title pages) and confirm the character sounds identical throughout. The export step was not run.
 - **E-06, designed voice on a Coqui book (by ear).** Generate a chapter for a character with a designed Qwen voice and no Coqui artifact, on a Coqui-routed book. This triggers the lazy derive from the retained calibration clip. Listen to the result against the stock Coqui catalogue voice it replaces and record better, worse or about the same, plus any artifacting. It is a recorded verdict, not a pass or fail. The ear kit is staged at `C:\Claude\Projects\castwright-listening-checks\register-A1-B03-and-E06__fs-38-voice-cloning__clone-sounds-like-person\LISTEN-fs38-wave12.md`, but its Coqui-derive half could not be produced on 2026-09-06 for lack of GPU memory.
 
@@ -490,21 +490,21 @@ The automated tests prove the decline-time separation against fixture workspaces
 
 **Criteria:** this row. Issues [#3992](https://github.com/dudarenok-maker/Castwright/issues/3992), [#4028](https://github.com/dudarenok-maker/Castwright/issues/4028), [#4037](https://github.com/dudarenok-maker/Castwright/issues/4037), [#4040](https://github.com/dudarenok-maker/Castwright/issues/4040), [#4094](https://github.com/dudarenok-maker/Castwright/issues/4094), [#4095](https://github.com/dudarenok-maker/Castwright/issues/4095), [#4096](https://github.com/dudarenok-maker/Castwright/issues/4096), [#4072](https://github.com/dudarenok-maker/Castwright/issues/4072); PRs #4007, #4061, #4084, #4089, #4097. The separation is `separateVoiceLocked` in `server/src/routes/qwen-voice.ts` (rule `mustSeparateOnDecline` in `server/src/workspace/voice-uuid-fork.ts`), a design lands in `landStagedDesign`, the series mint is `ensureCharacterVoiceUuid`, and the separated-voice record is `server/src/workspace/separated-voices.ts`. Clears when each bullet is recorded with the cast.json uuids and the file listing that show it.
 
-### A122 · A voice design or a Quality render on an 8 GB card frees the resident standard Qwen and Kokoro first ([#4066](https://github.com/dudarenok-maker/Castwright/issues/4066)) · **one GPU box: a single 8 GB card, real Qwen sidecar, Kokoro installed, Preload Kokoro off**
+### A122 · A voice design on an 8 GB card frees the resident standard Qwen and Kokoro first; a Quality render keeps both Qwen tiers ([#4066](https://github.com/dudarenok-maker/Castwright/issues/4066)) · **one GPU box: a single 8 GB card, real Qwen sidecar, Kokoro installed, Preload Kokoro off**
 
-The automated tests prove the lever's decisions against a mocked sidecar: what it unloads for a design or a Quality op, that it does nothing during a render, and the wording of the capacity error. Only a real 8 GB card shows that freeing the standard Qwen base and Kokoro is enough for the 6144 MB admission to fit, and that the design or Quality render then completes.
+The automated tests prove the lever's decisions against a mocked sidecar: what it unloads for a design or a Quality op, that it does nothing during a render, and the wording of the capacity error. Only a real 8 GB card shows that freeing the standard Qwen base and Kokoro is enough for the design's 6144 MB admission to fit, and that a Quality render completes beside the standard base, which is never unloaded for it (#6417).
 
 **Owed:**
 
-- **A Quality chapter render whose single-line 1.7B synth is refused (the failing variant, never exercised since the fix).** Start a real chapter render at the Quality tier (1.7B) with Kokoro resident on the GPU (`devices.kokoro` is `cuda`), the 0.6B base resident, and at least one undesigned speaking character whose lines fall back to Kokoro. The run must contain a single-line 1.7B `/synthesize` call on a card tight enough that the credited fit refuses; any of these produces one: a Quality speaker with exactly one line, the anchor group when there is no title beat, a designed-Qwen narrator's title beat, or an ASR re-record of one line. The run completes with no `noCapacity` (the 2026-11-10 run failed here after about 60 s with `NoCapacityError ... qwen (6144MB). Kokoro is loaded`), `logs/server.log` shows the render's own refused line freeing Kokoro, and the 1.7B base is not unloaded by the idle watchdog mid-render. A 53-line chapter whose 1.7B lines all went through `/synthesize-batch` (which runs no admission) completed on 2026-11-12 but proves nothing here, so check the sidecar log that a single-line `/synthesize` actually ran.
+- **A Quality chapter render with a single-line 1.7B synth (the 2026-11-10 failing variant, never exercised since the fix).** Start a real chapter render at the Quality tier (1.7B) with Kokoro resident on the GPU (`devices.kokoro` is `cuda`), the 0.6B base resident, and at least one undesigned speaking character whose lines fall back to Kokoro. The run must contain a single-line 1.7B `/synthesize` call; any of these produces one: a Quality speaker with exactly one line, the anchor group when there is no title beat, a designed-Qwen narrator's title beat, or an ASR re-record of one line. The run completes with no `noCapacity` (the 2026-11-10 run failed here after about 60 s with `NoCapacityError ... qwen (6144MB). Kokoro is loaded`), neither Qwen tier is unloaded for the other, and the 1.7B base is not unloaded by the idle watchdog mid-render. Record any `beside the loaded Qwen 0.6B model` warning, and whether the line was first refused and `logs/server.log` shows the render's own refused line freeing Kokoro. A 53-line chapter whose 1.7B lines all went through `/synthesize-batch` (which takes a reservation only to load a model, and never refuses one) completed on 2026-11-12 but proves nothing here, so check the sidecar log that a single-line `/synthesize` actually ran.
 - **A clean Quality chapter render again, on the fixed build.** With every speaking character designed, Kokoro resident on the GPU and nothing else running, start a Quality render. `logs/server.log` shows `VRAM reconcile: evicting unused Qwen tier(s) [… Kokoro]` at the run's start, before the first chapter's first line (that log line is the observation; do not read `GET /api/sidecar/health` instead, because a Kokoro fallback line may load Kokoro again, which is accepted). The run completes with no `noCapacity` and no `[generation] failed to unload Kokoro` line. Kokoro is dropped only when no other chapter is rendering, so a later `[… Kokoro]` line mid-run is a chapter that started alone, not a failure. Repeat once at the Standard tier with no character set to Quality: no `VRAM reconcile` line names Kokoro, and it stays loaded.
-- **The top-bar notice and the refusal message in a browser.** Press Design after a render with the 0.6B base and Kokoro (on the GPU) resident. The notice under the top bar reads "Qwen 0.6B and Kokoro unloaded to free VRAM for the voice design." (observed in the API within about 0.4 s, though the row says within 30 s); a Quality sample's notice ends "… for the Quality render." Also read a refused design's message as rendered. Earlier runs checked only the API fields behind these (`lastTtsAutoFree` on `GET /api/gpu/queue`, the 503 body).
+- **The top-bar notice and the refusal message in a browser.** Press Design after a render with the 0.6B base and Kokoro (on the GPU) resident. The notice under the top bar reads "Qwen 0.6B and Kokoro unloaded to free VRAM for the voice design." (observed in the API within about 0.4 s, though the row says within 30 s). Also read a refused design's message as rendered. Earlier runs checked only the API fields behind these (`lastTtsAutoFree` on `GET /api/gpu/queue`, the 503 body).
 - **The six design and preview checks, on a build with the 1.7B fix (PR #4093).** They passed through the API on 2026-11-10 on `main` at 126e10a4, before that fix, and the 2026-11-12 run did not re-run them against it. Repeat each:
   - Design after a render: render a chapter at the standard tier (and let a line fall back to Kokoro, or press Load on Kokoro). `GET /api/sidecar/health` shows `qwenLoaded: true`, `kokoroLoaded: true` and `devices.kokoro` of `cuda` (a CPU Kokoro is deliberately left alone, so a CPU reading does not exercise this). Press Design on a character. It completes with no `noCapacity` and no manual `POST /api/sidecar/unload`, and `logs/server.log` shows `VRAM reconcile: evicting unused Qwen tier(s) [0.6B Kokoro]` with no `[generation] failed to unload Kokoro` line after it.
-  - Quality preview after a render: with the 0.6B base resident again and Kokoro on the GPU, play a character's sample at the Quality tier (1.7B) for a voice that has a `voiceUuid`. It plays, and the notice ends "… for the Quality render."
+  - Quality preview after a render: with the 0.6B base resident again and Kokoro on the GPU, play a character's sample at the Quality tier (1.7B) for a voice that has a `voiceUuid`. It plays with the 0.6B base still loaded (`qwenLoaded` stays `true`): no `VRAM reconcile` line and no notice names Qwen 0.6B. If the sample is first refused, only Kokoro may be unloaded ("Kokoro unloaded to free VRAM for the Quality render."). Record any `beside the loaded Qwen 0.6B model` warning.
   - During a render, nothing is unloaded: start a single-chapter render at the Standard tier (a multi-chapter or Quality run can print its own `VRAM reconcile` line mid-run), note the time, then press Design while it runs. `logs/server.log` has no new `VRAM reconcile` line after that time until the render ends (the render's own run-start line is earlier and does not count) and no "unloaded to free VRAM" notice appears. If the design is refused, the message names the standard Qwen model as in use by the render, or tells you to wait for the render or pause it; it never says to press "Stop Kokoro".
   - The message with Preload Kokoro off: with Preload Kokoro off, Kokoro resident on the GPU and no render running, start an analysis (so the analyzer's own free-up stays blocked), then play a character's sample at the Standard tier. The sample is refused after about a minute (code `no_capacity`); the text never says "Turn off Preload Kokoro"; it names Kokoro and says to press "Stop Kokoro" in the "Voice engines loaded" row. Another running design does not set this up: it evicts Kokoro itself.
-  - A design that starts during a repair: start a design (or a Quality preview) while a QA repair or a splice is running and ends within the design's wait (about a minute). Once the repair ends, the design completes with no `noCapacity` and no manual unload, and `logs/server.log` shows one `VRAM reconcile: evicting unused Qwen tier(s)` line dated after the repair finished (none during it). If the repair outlasts the wait and the design is refused, the message says "A chapter repair is in progress and may be using it — wait for it to finish, then try again." or names the Qwen model as in use by "the chapter repair", and never says to pause. A design pressed while a chapter render is running is refused and does not retry the unload, so the design's own "unloaded to free VRAM for the voice design" notice (`lastTtsAutoFree`) never appears for it. A render prints its own run-start and post-score `VRAM reconcile` lines, so a bare line is not evidence either way. A Listen-row QA repair running during a render can read as repair-only in the render's chapter gap, no wider than the pre-existing #1839 residual window; that is not covered.
+  - A design that starts during a repair: start a design while a QA repair or a splice is running and ends within the design's wait (about a minute). Once the repair ends, the design completes with no `noCapacity` and no manual unload, and `logs/server.log` shows one `VRAM reconcile: evicting unused Qwen tier(s)` line dated after the repair finished (none during it). If the repair outlasts the wait and the design is refused, the message says "A chapter repair is in progress and may be using it — wait for it to finish, then try again." or names the Qwen model as in use by "the chapter repair", and never says to pause. A design pressed while a chapter render is running is refused and does not retry the unload, so the design's own "unloaded to free VRAM for the voice design" notice (`lastTtsAutoFree`) never appears for it. A render prints its own run-start and post-score `VRAM reconcile` lines, so a bare line is not evidence either way. A Listen-row QA repair running during a render can read as repair-only in the render's chapter gap, no wider than the pre-existing #1839 residual window; that is not covered.
   - A design pressed during a multi-chapter Fix-audio batch waits for the batch: run Fix audio for one character across at least 4 chapters (one splice request per chapter, so the server briefly reads idle between chapters), include several short-audio chapters in a row, and press Design on another character a few seconds in (not in the first second). The design frees room only after the whole batch has ended and the server has been idle on two consecutive polls about 2 s apart (expect up to a few seconds' delay); no "unloaded to free VRAM" notice and no `VRAM reconcile` line for the design appears before then, and then the design completes. A design whose first capacity check lands before it has seen any splice (pressed in the first second of a batch of very short splices) can still free the card in a gap between chapters; that is the accepted residual (#4075, PR #4076), not a failure. If the design is refused before the batch ends, the message names the chapter repair and says to wait. The between-polls case is proven by the unit test "a short chapter that splices wholly BETWEEN two polls" (`capacity-retry.test.ts`), not by this run.
 - **A card that fits is untouched.** On the 2-card boot or a 16 GB card with room for the 6144 MB design next to the 0.6B base, press Design with the base resident. Afterwards `qwenLoaded` is still `true`, `logs/server.log` has no `VRAM reconcile` line for that design, and no notice appears. If the base was unloaded, this bullet fails. Not run: the box had no second or larger card on 2026-11-10.
 
@@ -748,21 +748,6 @@ The trial ran on one RTX 4070 only.
 
 **Criteria:** Plan 313, "Manual acceptance walkthrough", steps 5 and 9; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
-### A154 · CPU installs and the manual commands work on the new versions ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **the GPU box**
-
-CI builds the runtime but renders nothing with it.
-
-**Owed:**
-
-- **A CPU install.** With `ACCELERATOR=cpu`, a fresh install renders with Kokoro, and with Coqui after its opt-in install.
-- **The manual commands.** Run the commands from `INSTALL.md` in an empty folder.
-
-**Proven so far:** On 2026-12-28 the NVIDIA container ran Kokoro, Qwen and Whisper on the card, and the manual Linux run with ACCELERATOR=nvidia was green ([evidence](onbox-2026-12-28/6319-cuda13.md)).
-
-**Setup:** The GPU box with throwaway runtimes and workspaces, never the real ones.
-
-**Criteria:** Plan 313, "Manual acceptance walkthrough", steps 8 and 10; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
-
 ### A155 · A voice assigned from a My voices card renders on the real engine, and "Only this book" stays different ([#4948](https://github.com/dudarenok-maker/Castwright/issues/4948), plan [312](../features/312-assign-my-voices-card.md)) · **the GPU box, a real Qwen sidecar, a real two-book series with a Kokoro character**
 
 Assign on a My voices card can switch a character to Qwen, and can keep it different in one book of a series. The automated tests prove the writes with fixtures and the dialog against the mock. No engine has loaded or rendered a voice assigned this way.
@@ -778,20 +763,35 @@ Assign on a My voices card can switch a character to Qwen, and can keep it diffe
 
 **Criteria:** Plan [312](../features/312-assign-my-voices-card.md), "Manual acceptance walkthrough". Clears when the two bullets are recorded with the voice names and what was heard. Issue [#4948](https://github.com/dudarenok-maker/Castwright/issues/4948).
 
-### A156 · Coqui installs in the NVIDIA container and speaks ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **the GPU box with Docker Desktop**
+### A159 · Idle voice models are freed before a load would cross the soft recycle threshold ([#6417](https://github.com/dudarenok-maker/Castwright/issues/6417)) · **single 8 GB card**
 
-Coqui is an optional install, and nobody has installed it in the NVIDIA container on Transformers 5. This row does not hold the v1.19.0 tag.
+The capacity rule, the two new eviction steps and the Qwen tier rule are unit-tested with fake cards; only a real card shows whether the sidecar stays under its limits. Related rows: A13 (idle Coqui reclaim, whose mixed render failed on this issue) and A132 (0.6B and 1.7B-Base do not fit together).
 
 **Owed:**
 
-- **Install Coqui in the container.** In the NVIDIA container, after the voice engine is installed, install Coqui from the Model Manager. The install finishes, and `pip check` in the runtime is clean.
-- **Both engines speak.** One Coqui line, then one Qwen line. The log has no import error.
+- **Standard and Quality characters in one Qwen chapter, with one Kokoro fallback line.** The two Qwen tiers never evict each other: the log shows no `Qwen 0.6B Base unloaded (evicted for admission)` and no `Qwen 1.7B-Base unloaded (evicted for admission)` line during the chapter, and each tier loads once. An idle Kokoro may be freed (`evicted step kokoro`) before a Qwen load. Record reserved memory with both tiers resident and whether a soft or hard restart follows. **Failed on 2026-12-29:** the sidecar crossed the hard limit mid-chapter (8856 MB reserved), drained for 3 minutes and restarted; the chapter still finished. [#6728](https://github.com/dudarenok-maker/Castwright/issues/6728) must be fixed before this is re-run.
+- **The smallest card at hand.** If a 4 GB or 6 GB card is available, load Coqui on it, then render a Quality (1.7B) line: both must still load, with the warning if over the threshold, and no `noCapacity` from the batch route.
+- **Two cards.** On the 2-card boot (not pinned to one card), render a chapter that opens on a Quality voice and then uses a Standard one. Both tiers load on the same card (`beside` warnings and `GET /api/sidecar/health` name one Qwen device), and neither moves during the chapter.
 
-**Proven so far:** On 2026-12-28 the manual `verify.yml` run with ACCELERATOR=nvidia was green, and Kokoro, Qwen and Whisper ran in the NVIDIA container ([evidence](onbox-2026-12-28/6319-cuda13.md)). Coqui was not installed there.
+**Proven so far:** On 2026-12-29 the 8 GB card passed six checks: Coqui then Qwen (a load inside the 30 seconds was not exercisable, because the QA check spaces chapters further apart), two Coqui chapters in a row, the over-threshold warning, no new `noCapacity` failure, a single Quality line beside both tiers (it booked a learned 2466 MiB, not the cold 6144 MiB seed) and the analyzer freed first. The run used torch 2.11.0+cu128, older than the 2.14.1 that `main` pins ([evidence](onbox-2026-12-29/A158-A159.md)). Not run: the smallest card and two cards.
 
-**Setup:** The GPU box with Docker Desktop, the NVIDIA container with `--gpus all`, throwaway volumes.
+**Setup:** The 8 GB card pinned with `CUDA_VISIBLE_DEVICES=0`, no other program using it. A book with Coqui chapters and Qwen chapters, with at least one character set to Quality and one line that falls back to Kokoro. Run the server from an isolated worktree, not under `tsx watch` in a checkout other sessions use. A private Ollama for this row needs `OLLAMA_VULKAN=0` as well as `CUDA_VISIBLE_DEVICES=0`: Ollama's Vulkan backend otherwise sees and uses the other card. One log problem to expect: some VRAM log lines mislead ([#6729](https://github.com/dudarenok-maker/Castwright/issues/6729)).
 
-**Criteria:** Plan 315, "Manual acceptance" 5; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
+**Criteria:** The bullets above; the owner's decision comment on [#6417](https://github.com/dudarenok-maker/Castwright/issues/6417).
+
+### A160 · A complete book backup restores a large real book, and a copy beside its original has its own voices ([#6396](https://github.com/dudarenok-maker/Castwright/issues/6396), [#6462](https://github.com/dudarenok-maker/Castwright/issues/6462), plan [316](../features/316-complete-book-backup.md)) · **the GPU box, a real Qwen sidecar, a real book with designed voices**
+
+The automated tests use small synthetic books and a mocked sidecar, and nobody has heard a voice designed in a copy.
+
+**Owed:**
+
+- **A new voice in the copy.** Import a backup of a book rendered in Castwright beside its original, and check that no voice-change warning shows. Then design a new voice for one character in the copy. The original's character sounds as before, by ear.
+
+**Proven so far:** On 2026-12-29 (tester in [#6399](https://github.com/dudarenok-maker/Castwright/issues/6399), a Mac) a 533 MB backup of 7 h 23 min came back in an empty library with the cast, edits and audio matching byte for byte, and a copy beside its original opened with no voice-change warning ([results](onbox-2026-12-28/6399-mac-tester.md)).
+
+**Setup:** The GPU box with a real Qwen sidecar, a rendered book with designed voices.
+
+**Criteria:** The bullets above; plan 316, "Manual acceptance walkthrough".
 
 ## Group B — local Ollama analyzer only
 
@@ -1134,14 +1134,11 @@ The automated tests use a synthetic ASCII MOBI with one TOC. They cannot show th
 
 **Owed:**
 
-- **Titles at v3 against v4 over the real MOBIs.** Run a scratch script outside the repo (read in place, never copying books) over every legacy `.mobi` in the Calibre library corpus the 2026-12-11 and 2026-12-12 parity runs used (`.azw3` files are a separate bullet). For each book, run `parseManuscript` at `extractorVersion: 3` and at `4`. Record how many books' title lists differ and how many are identical (a book with no usable TOC is identical). For ten books that differ, chosen to include at least one Russian or other non-ASCII book and one with more than 60 chapters, open the chapter list at v4 and say for each whether every TOC-titled chapter holds the text that title names, with no title shifted by one chapter, none that is the book's "Contents" page, and none repeated on two chapters. Record the number wrong. It must be 0, and any wrong one is a defect to file, not a pass.
-- **Only titles and leading headings move.** For the same books, `chapters.map(c => c.body)` and `sourceText` at v3 and v4 must be identical, except where a chapter's body began with a heading that its new TOC title does not contain. v3 titled that chapter with the heading and stripped it from the body; v4 titles it from the TOC, so the body keeps the heading (`Chapter One`, a blank line, then `Chapter A body.` where v3 had only `Chapter A body.`). A body whose leading heading is contained in its new title (for example a heading equal to its label) must be byte-identical at v3 and v4; a difference there is a defect. Record the count of books where a body differs and open two, checking each difference is a kept heading that the new title does not contain.
-- **AZW3 is unchanged.** Over the `.azw3` books, v3 and v4 must be byte-identical (`JSON.stringify` of the whole result). Record `differ 0`.
-- **An existing book keeps its titles; a re-parse takes the TOC ones.** Pick one real MOBI book already in the live library (no `manuscriptExtractorVersion` in its `state.json`, or `3`). After the server runs this change, its chapter titles in the app must be unchanged and its `state.json` stamp must not have moved. Then import the same file again under a new title: its `state.json` must say `"manuscriptExtractorVersion": 4` and its chapter list must show the TOC titles. Delete the test book. Do not re-parse a live book (that clears its cast and audio).
+- **Titles at v3 against v4 over the real MOBIs.** Run a scratch script outside the repo (read in place, never copying books) over every legacy `.mobi` in the Calibre library corpus the 2026-12-11 and 2026-12-12 parity runs used (`.azw3` files are a separate bullet). For each book, run `parseManuscript` at `extractorVersion: 3` and at `4`. Record how many books' title lists differ and how many are identical (a book with no usable TOC is identical). For ten books that differ, chosen to include at least one Russian or other non-ASCII book and one with more than 60 chapters, open the chapter list at v4 and say for each whether every TOC-titled chapter holds the text that title names, with no title shifted by one chapter, none that is the book's "Contents" page, and none repeated on two chapters. Record the number wrong. It must be 0, and any wrong one is a defect to file, not a pass. **Failed on 2026-12-29:** one of the ten books was wrong. [#6733](https://github.com/dudarenok-maker/Castwright/issues/6733) must ship before this is re-run, and the re-run is against the new extractor version it adds: use that version wherever this bullet says 4 or v4.
 
-**Proven so far:** Nothing yet on real books. The mechanism and the version pin are covered by `server/src/parsers/mobi-toc-titles.test.ts` and `server/src/store/manuscripts.extractor-pin.test.ts` against a synthetic legacy MOBI.
+**Proven so far:** On 2026-12-29, over the Calibre library (297 `.mobi`, 2 `.azw3`, `main` at `b86e9cb49`): bodies, `sourceText` and chapter counts were identical at v3 and v4 in all 283 parsed `.mobi`, and both `.azw3` books were unchanged (differ 0). A new MOBI import showed its contents titles, stamped `"manuscriptExtractorVersion": 12`, the current version. The existing-book check could not run, because no book in the live library is MOBI-sourced; the owner decided on 2026-12-29 to accept it on the automated tests (`server/src/store/manuscripts.extractor-pin.test.ts`). Titles failed: 172 books differ, 111 are identical and 14 did not parse (zero-byte files); "Метро 2033: К свету" takes paragraph-length contents labels as titles (114 wrong), and other books take "Contents", URL and footnote labels ([evidence](onbox-2026-12-29/A156-E126.md)).
 
-**Setup:** The operator's real MOBI library (the Calibre library the parity runs used); no GPU or sidecar.
+**Setup:** The operator's real MOBI library (the Calibre library the parity runs used); no GPU or sidecar. The 2026-12-29 sweep script, `C:\Claude\Projects\castwright-onbox-e126\sweep.mts`, can be reused. 14 `.mobi` files in the library are zero bytes and will not parse (listed in the evidence).
 
 **Criteria:** This row; issue [#5734](https://github.com/dudarenok-maker/Castwright/issues/5734). Clears when each bullet's result is recorded.
 
@@ -1161,26 +1158,6 @@ The companion's pairing (the token, and the pinned CA PEM saved under a second k
 
 **Criteria:** The bullets above; evidence doc [`android-secure-storage-10-to-11.md`](android-secure-storage-10-to-11.md); issue [#4726](https://github.com/dudarenok-maker/Castwright/issues/4726).
 
-### E129 · The published Docker image runs on a native Linux host with an NVIDIA GPU ([#433](https://github.com/dudarenok-maker/Castwright/issues/433)) · **a native Linux host with an NVIDIA GPU, Docker Engine 28+, Docker Compose 2.24.4+ and the NVIDIA Container Toolkit; a phone**
-
-The plan's checks ran on Docker Desktop on Windows, which reaches the GPU another way. They do not show what a native Linux host gives the app's user, the published image, or a phone on the LAN file. The image holds no voice engine runtime, ffmpeg, voice or analysis model: the setup wizard downloads them.
-
-**Owed:**
-
-- **Start.** With the compose files downloaded from the release, and `PUID`, `PGID` (`PUID` other than 0) and `COMPOSE_PROFILES=ollama` in `.env` before the first start, `docker compose up -d` pulls the published image, both services come up and the setup wizard is served.
-- **First load.** From empty volumes, the wizard alone installs the NVIDIA runtime, ffmpeg, a voice and an analysis model, with no restart, and every required check passes.
-- **GPU devices.** Record the output of `ls -l /dev/nvidia*`. Where a device belongs to a group other than 0 and is closed to others, the app's user still opens it, because the entrypoint keeps that group.
-- **Qwen.** Qwen installed through the app reports the GPU, and a chapter of the sample book renders.
-- **Ownership.** The files in the workspace folder belong to `PUID`.
-- **Persistence.** After `docker compose down`, then `up -d`, the runtime, ffmpeg and models are still there and nothing is downloaded again.
-- **Phone.** With `docker-compose.lan.yml`, a phone pairs and plays.
-
-**Proven so far:** Not yet run on a native Linux host.
-
-**Setup:** A native Linux host with an NVIDIA GPU, the NVIDIA Container Toolkit and about 16 GB free for the runtime install, the image published by the first release that carries it, and a phone on the same network.
-
-**Criteria:** The bullets above; plan [307, section "Task 14 - Acceptance register"](../features/307-docker-lean-image.md); plan [306, section "Task 9 - Acceptance register"](../features/306-docker-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
-
 ### E131 · Pinokio Update guard: no Start while Install, Update or Reset runs, and npm ci rides out a brief file lock ([#6460](https://github.com/dudarenok-maker/Castwright/issues/6460)) · **a Windows box with Pinokio; no GPU needed**
 
 The menu guard and the retry are unit-tested with fake Pinokio accessors and a fake `npm`; neither test sees a real Pinokio menu or a real Windows lock.
@@ -1196,12 +1173,17 @@ The menu guard and the retry are unit-tested with fake Pinokio accessors and a f
 - **The marker after a fresh Install.** When Install finishes, `<app>\.castwright-installed` and `<app>\.castwright-install-started` exist, `git -C <app> status --short` lists neither once a release carrying #6538 is checked out, and the menu shows Start, Update and Reset.
 - **A failed Reset-Install.** On a release carrying #6538, press Reset. Reset deletes `node_modules`, so make the hold after its deletes, while Install is still on the conda or resolve-release step: create the folder if it is missing (`New-Item -ItemType Directory -Force '<app>\node_modules'`), then create `<app>\node_modules\hold.txt` and hold it open in PowerShell with `$h = [IO.File]::Open('<app>\node_modules\hold.txt','OpenOrCreate','ReadWrite','None')`, so that `npm ci` fails on every attempt. While it runs and after it stops, `.castwright-installed` is absent, and the menu afterwards shows Install, not Start. Release the file with `$h.Close()`, run Install: the marker is back and Start is offered.
 - **An upgraded pre-change install.** Update an install made before #6538 (neither file present) to a release carrying it: the menu still shows Start, Update and Reset, `.castwright-installed` now exists and `.castwright-install-started` does not.
+- **A forced build failure stops Install.** On a release carrying #6548, add the file `<app>\server\src\zz-forced-failure.ts` containing `const forced: number = 'no';` before an Install (or before a Reset, which ends in Install; the file is untracked, so the release checkout keeps it), then run it. The server build fails with `error TS2322:`, which Pinokio's `/error:/i` does not match. The terminal shows the TypeScript error, then `Error: The app build failed (exit N). Check the messages above, then run Install again.`; no later step runs; `<app>\.castwright-installed` does not exist; the menu shows Install. Delete the file, run Install again: it completes.
+- **A cut-off Install is finished by pressing Install again (#6548).** On a release carrying #6548, during a fresh Install stop it while the voice engine packages are downloading (close Pinokio, or turn the network off), leaving `<app>\server\tts-sidecar\.venv` without `.venv-stamp.json`. Press Install again: the terminal shows "Removing the unfinished voice engine runtime", setup runs from the start and Install completes.
+- **A failed certificate does not stop Install (#6548).** On a release carrying #6548, set `CAROOT` in the app's `ENVIRONMENT` file to a path under an ordinary file, then Install: the terminal shows mkcert's failure as "ERROR - ", Install completes and the menu shows Start.
+- **A forced build failure stops Update.** Same file, on an install already on a release carrying #6548, press Update: it stops with `Error: The app build failed (exit N). Check the messages above, then run Update again.`, and the voice engine setup step does not run.
+- **Reset stops on a refused computer (#6562).** On a box whose NVIDIA driver is older than 580, or in a scratch install with the minimum driver version raised above the box's own, press Reset. The terminal shows "Error: Reset stopped, nothing was removed." with the driver sentence, the script stops, and `server\tts-sidecar\.venv` and `node_modules` are still there. Add `ACCELERATOR=cpu` to the app's `ENVIRONMENT` file (Settings, then Edit file) and press Reset again: it goes through and the voice engine runs on the CPU.
 
 **Proven so far:** Not yet run.
 
 **Setup:** A Windows box with Pinokio and Castwright installed; no GPU. The retry lives in `update.js`, and Pinokio runs the `update.js` of the release being updated FROM, so the retry bullets need an install already on a release carrying #6460 (update once to get there, then test on the next Update).
 
-**Criteria:** The bullets above; issues [#6460](https://github.com/dudarenok-maker/Castwright/issues/6460) and [#6538](https://github.com/dudarenok-maker/Castwright/issues/6538).
+**Criteria:** The bullets above; issues [#6460](https://github.com/dudarenok-maker/Castwright/issues/6460), [#6538](https://github.com/dudarenok-maker/Castwright/issues/6538) and [#6548](https://github.com/dudarenok-maker/Castwright/issues/6548), and [#6562](https://github.com/dudarenok-maker/Castwright/issues/6562) for the Reset check.
 
 ## Group G — GitHub Actions itself
 
@@ -1238,7 +1220,7 @@ Not a hardware prerequisite: the blocker is a real-book fixture this repo's corp
 
 ## Blocked — hardware not available
 
-<!-- next-id: BLK117 -->
+<!-- next-id: BLK118 -->
 
 ### BLK101 · AMD GPU support Phase 2 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335))
 
@@ -1359,37 +1341,6 @@ The AMD requirements moved to Transformers 5 and `qwen-tts-hf` with the others, 
 
 **Criteria:** The bullets above; plan 315; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
 
-### BLK112 · The voice engine on Transformers 5 runs on a Mac ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **a Mac**
-
-A Mac install gets Transformers 5 and `huggingface_hub` 1.x through `base.txt`, and nothing has run on macOS.
-
-**Owed:**
-
-- **Install.** The voice engine installs on the new packages.
-- **Speech.** Kokoro and Coqui each speak a line.
-
-**Proven so far:** Nothing on macOS (plan 315, "Trial").
-
-**Setup:** Blocked: no Mac available.
-
-**Criteria:** The bullets above; plan 315; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
-
-### BLK113 · Kokoro speaks from a long install path on a Mac ([#6394](https://github.com/dudarenok-maker/Castwright/issues/6394)) · **a Mac**
-
-eSpeak on macOS ends the voice engine on a data path over 160 characters. Kokoro now gives it a copy in the home folder, and that has never run with real eSpeak on macOS. The reporter of [#6394](https://github.com/dudarenok-maker/Castwright/issues/6394) was asked to try it in [#6399](https://github.com/dudarenok-maker/Castwright/issues/6399).
-
-**Owed:** Run real Kokoro from an install whose eSpeak data path (`espeakng_loader.get_data_path()`) is over 160 characters, on a Mac.
-
-- **Speech.** A sentence is spoken.
-- **Copy.** A copy appears in `~/.castwright/espeak/<version>`.
-- **Second start.** A second start speaks again and makes no new copy.
-
-**Proven so far:** Nothing on macOS.
-
-**Setup:** Blocked: no Mac available.
-
-**Criteria:** The bullets above; issue [#6394](https://github.com/dudarenok-maker/Castwright/issues/6394).
-
 ### BLK114 · A driver from the 580 branch runs CUDA 13 ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a machine with an NVIDIA driver 580.x**
 
 580 is the oldest driver the check accepts, and nothing has run on one.
@@ -1418,19 +1369,22 @@ These cards are dropped, and none has been tried.
 
 **Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
-### BLK116 · CUDA 13 changes nothing on a Mac ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a Mac**
+### BLK117 · Coqui on the processor, and loaded voice models, on an Apple Silicon Mac ([#6605](https://github.com/dudarenok-maker/Castwright/issues/6605)) · **an Apple Silicon Mac**
 
-A Mac stays on PyTorch 2.11.0, and nothing has run on macOS.
+Coqui is now allowed on the processor, and a model already loaded on Apple's graphics is no longer asked for again. The automated tests use a fake device probe. It does not hold the release, and the owner is not asking the tester for the rest (2026-12-29).
 
 **Owed:**
 
-- **One start and one line.** The updated app starts the voice engine and Kokoro speaks a line.
+- **The finished Qwen fix.** On a build with the Mac default of 4 ([#6703](https://github.com/dudarenok-maker/Castwright/issues/6703)) and no batch size set, the log says NNPACK is turned off and shows batches of at most 4 sentences. The 51-line chapter takes about as long as the tester's 104 s.
+- **`COQUI_DEVICE=cpu`.** Set it in `server/.env`, restart and generate a few lines. The log shows `cpu`, the audio is right, and the Model Manager's Coqui card says it is slow. Record the time per line.
+- **Low free memory.** With other programs open until little memory is free, but a first Coqui line still renders: the next three lines render, and after Stop the model loads again without a sidecar restart. Note the free memory Activity Monitor shows before the load, after each line and after Stop, any pause before a line starts, and any swapping. Do the same with Qwen: [#6703](https://github.com/dudarenok-maker/Castwright/issues/6703)'s change makes its sound stage take about 340 MB more, and the memory check does not count it.
+- **Both Qwen sizes.** With the 0.6B loaded, render a chapter that needs the 1.7B. It renders.
 
-**Proven so far:** Nothing on macOS.
+**Proven so far:** On 2026-12-29 (tester in [#6399](https://github.com/dudarenok-maker/Castwright/issues/6399), M5 Pro, 64 GB) Coqui chose `mps` by default, and Coqui and Qwen each rendered a 51-line chapter with no line refused ([results](onbox-2026-12-28/6399-mac-tester.md)). `server/tts-sidecar/tests/test_coqui_cpu_admission.py` and `test_mps_resident_credit.py` prove the admission rules with a fake probe.
 
 **Setup:** Blocked: no Mac available.
 
-**Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
+**Criteria:** The bullets above; issue [#6605](https://github.com/dudarenok-maker/Castwright/issues/6605).
 
 ---
 

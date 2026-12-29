@@ -116,7 +116,7 @@ import { readCandidate, candidateMasterPath, removeCandidate } from '../workspac
 import { deriveEngineArtifact } from '../tts/derive-engine-artifact.js';
 import { assessCloneFidelity } from '../tts/clone-fidelity.js';
 import { isTransient } from '../tts/retry.js';
-import { NoCapacityError } from '../tts/tts-errors.js';
+import { VoiceLoadFailedError, NoCapacityError } from '../tts/tts-errors.js';
 import { purgeCloneArtifacts, toClientPurgePaths } from '../workspace/purge-clone-artifacts.js';
 import { masterOwnerUuid, withOriginalMaster } from '../workspace/clone-master.js';
 import { awaitAutolinkBootPass } from '../workspace/clone-copy-autolink.js';
@@ -1006,6 +1006,11 @@ voiceLibraryRouter.post('/:voiceUuid/sample', async (req: Request, res: Response
        the way a stale/never-designed qwen slot always could — translate it
        to a clean, engine-aware 409 instead, mirroring the sibling
        POST /api/voices/:voiceId/sample (routes/voice-sample.ts). */
+    /* #6423 — the cached voice file cannot load: a 409 naming only the voice id,
+       as the sibling voice-sample.ts arm answers it. */
+    if (e instanceof VoiceLoadFailedError) {
+      return res.status(409).json({ code: 'voice_load_failed', message: e.message });
+    }
     const msg = (e as Error).message ?? '';
     /* GATE 1 — same gap as the sibling voice-sample.ts arm: the sidecar's
        `voice_language_unsupported` 409 says the voice IS cloned and loaded

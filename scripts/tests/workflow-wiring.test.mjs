@@ -19,6 +19,7 @@ import { readdirSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import yaml from 'js-yaml';
 import { computeScopes } from '../ci-scope.mjs';
 import { readNormalized } from '../lib/read-normalized.mjs';
 
@@ -268,7 +269,7 @@ const parseLegs = (src) =>
 // The two Windows legs are their OWN entries rather than aliases of the
 // Ubuntu ones, because the jobs genuinely differ: Ubuntu's `test:server` runs
 // the fast AND slow suites (hence step_test_server_slow), while the Windows
-// job runs `npm run test:server`, which excludes the slow files -- so a PR
+// job runs the server `test` script, which excludes the slow files -- so a PR
 // touching only a slow test file must not start a Windows leg that cannot
 // execute it. Ubuntu's `test` additionally carries step_test_e2e; Windows
 // runs no e2e.
@@ -410,7 +411,7 @@ test('every derived step carries a parseable # leg:/# supports: marker', () => {
 // pass 3, P4).
 const SYNTHETIC_JOB = [
   'jobs:',
-  '  windows-tests:',
+  '  windows-frontend:',
   '    steps:',
   '      # leg: test:windows',
   '      - name: Marked leg',
@@ -1996,8 +1997,8 @@ test('ffmpeg floor leg (#4461): the two suites are bare commands (no `|| true` t
   const { steps } = ffmpegFloorJob();
   const step = steps.find((s) => /npx vitest run/.test(s));
   assert.ok(step, 'ffmpeg-floor has no `npx vitest run` step');
-  assert.match(step, /^\s*npx vitest run\s*$/m, 'plain `npx vitest run` has trailing text (e.g. `|| true`); a failing suite would stay green');
-  assert.match(step, /^\s*npx vitest run --config vitest\.config\.slow\.ts\s*$/m, 'slow-suite `npx vitest run --config ...` has trailing text (e.g. `|| true`); a failing suite would stay green');
+  assert.match(step, /^\s*npx vitest run --shard=\$\{\{ matrix\.shard \}\}\/\d+\s*$/m, 'plain `npx vitest run` has trailing text (e.g. `|| true`); a failing suite would stay green');
+  assert.match(step, /^\s*npx vitest run --config vitest\.config\.slow\.ts --shard=\$\{\{ matrix\.shard \}\}\/\d+\s*$/m, 'slow-suite `npx vitest run --config ...` has trailing text (e.g. `|| true`); a failing suite would stay green');
 });
 
 test('ffmpeg floor leg (#4461): test step runs the full fast and slow suites, never --changed', () => {
@@ -2039,13 +2040,16 @@ test('ffmpeg floor leg (#4461): install, then version assert, then tests', () =>
 // ffmpeg-floor apt-stall contract (#4461, operator decision on PR #4490). The
 // leg stays REQUIRED, but an apt infrastructure stall (mirror down) must not
 // turn `npm run verify` red on a PR that changed nothing about ffmpeg: the
-// install step warns, records the gap, and gates the version assert and both
+// install step warns (naming its shard), records the gap, and gates the version assert and both
 // suites on a step OUTPUT. A version-assert or test failure when ffmpeg DID
 // install stays red. Never `continue-on-error`: that would also swallow those.
 // ---------------------------------------------------------------------------
 
 const FFMPEG_FLOOR_WARNING =
-  '::warning::ffmpeg-floor: apt install of ffmpeg failed (mirror stall?); floor NOT tested on this run';
+  '::warning::ffmpeg-floor: apt install of ffmpeg failed (mirror stall?) on shard ${{ matrix.shard }}/4; that slice of the floor was NOT tested on this run';
+
+// Outside Actions nothing expands ${{ matrix.shard }}, and bash rejects it.
+const onShard2 = (text) => text.replaceAll('${{ matrix.shard }}', '2');
 
 function ffmpegFloorInstallStep() {
   const { steps } = ffmpegFloorJob();
@@ -2060,7 +2064,10 @@ test('ffmpeg floor leg (#4461): apt failure warns and skips the suites instead o
   const id = (install.match(/^ {8}id:\s*(\S+)\s*$/m) ?? [])[1];
   assert.ok(id, 'install step has no `id:`; later steps cannot gate on its output');
   assert.ok(install.includes(FFMPEG_FLOOR_WARNING), 'install step lost the exact ::warning:: line for an apt stall');
-  assert.match(install, /GITHUB_STEP_SUMMARY/, 'install step does not write the warning to $GITHUB_STEP_SUMMARY');
+  assert.ok(
+    install.includes(`echo "${FFMPEG_FLOOR_WARNING.replace('::warning::', '')}" >> "$GITHUB_STEP_SUMMARY"`),
+    'install step does not write the same text to $GITHUB_STEP_SUMMARY',
+  );
   assert.match(install, /installed=true[^\n]*GITHUB_OUTPUT/, 'install step never sets installed=true');
   assert.match(install, /installed=false[^\n]*GITHUB_OUTPUT/, 'install step never sets installed=false on failure');
   assert.doesNotMatch(install, /::error::|^\s*exit 1\b/m, 'install step fails the job on an apt stall; it must warn and exit 0');
@@ -2101,7 +2108,7 @@ test('ffmpeg floor leg (#4461): the install step really exits 0 with the warning
   const install = ffmpegFloorInstallStep();
   const run = install.split(/^ {8}run: \|\n/m)[1];
   assert.ok(run, 'install step has no `run: |` block');
-  const script = run.replace(/^ {10}/gm, '');
+  const script = onShard2(run.replace(/^ {10}/gm, ''));
   const dir = mkdtempSync(join(tmpdir(), 'ffmpeg-floor-'));
   try {
     const bin = join(dir, 'bin');
@@ -2117,8 +2124,8 @@ test('ffmpeg floor leg (#4461): the install step really exits 0 with the warning
       env: { ...process.env, STUB_BIN: bin, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary },
     });
     assert.equal(r.status, 0, `install step failed on an apt stall (exit ${r.status}): ${r.stdout}${r.stderr}`);
-    assert.ok(r.stdout.includes(FFMPEG_FLOOR_WARNING), `no ::warning:: on stdout: ${r.stdout}`);
-    assert.ok(readFileSync(summary, 'utf8').includes(FFMPEG_FLOOR_WARNING.replace('::warning::', '')), 'step summary lacks the warning line');
+    assert.ok(r.stdout.includes(onShard2(FFMPEG_FLOOR_WARNING)), `no ::warning:: naming the shard on stdout: ${r.stdout}`);
+    assert.ok(readFileSync(summary, 'utf8').includes(onShard2(FFMPEG_FLOOR_WARNING).replace('::warning::', '')), 'step summary lacks the warning line');
     assert.match(readFileSync(out, 'utf8'), /^installed=false$/m, 'GITHUB_OUTPUT lacks installed=false');
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -2131,7 +2138,7 @@ test('ffmpeg floor leg (#4461): the install step succeeds (installed=true, no wa
   assert.doesNotMatch(install, /\\n/, 'install step contains a literal backslash-n; bash passes it to apt-get as a stray argument');
   const run = install.split(/^ {8}run: \|\n/m)[1];
   assert.ok(run, 'install step has no `run: |` block');
-  const script = run.replace(/^ {10}/gm, '');
+  const script = onShard2(run.replace(/^ {10}/gm, ''));
   const dir = mkdtempSync(join(tmpdir(), 'ffmpeg-floor-'));
   try {
     const bin = join(dir, 'bin');
@@ -2194,10 +2201,250 @@ test('ffmpeg floor leg (#4461): retry budget fits inside the install step timeou
 // src/mocks/no-real-home-path.test.ts on an e2e-, data- or mocks-only diff
 // (Ubuntu's `vitest --changed` cannot select it). Narrowing it would silently
 // stop that guard running on exactly those diffs.
-test('the Windows frontend leg stays an unscoped `npm test` (#4875)', () => {
+test('the Windows frontend leg stays an unscoped `npm test` across its shards (#4875)', () => {
   const m = /# leg: test:windows\n\s+- name: Frontend tests\n(?:\s+if: .*\n)?\s+shell: bash\n\s+run: (.*)\n/.exec(source);
   assert.ok(m, 'could not find the test:windows leg');
-  assert.equal(m[1].trim(), 'npm test');
+  assert.equal(m[1].trim(), 'npm test -- --shard=${{ matrix.shard }}/2');
+});
+
+// ---------------------------------------------------------------------------
+// Sharded jobs (#6657). A shard missing from a matrix is a slice of the suite
+// that silently never runs while the required check stays green, so the matrix
+// must be exactly 1..N for the N in every --shard=<i>/N the job runs.
+// ---------------------------------------------------------------------------
+
+// Job id -> shard count. Named, so dropping --shard from a job (every matrix
+// entry then runs the whole suite) or a job losing its matrix is seen too.
+const SHARDED_JOBS = {
+  'server-tests': 3,
+  'ffmpeg-floor': 4,
+  'windows-server': 6,
+  'windows-frontend': 2,
+  e2e: 8,
+};
+// The jobs whose every vitest invocation (for the server, fast AND slow config)
+// must be sharded.
+const SHARDED_VITEST_JOBS = ['server-tests', 'ffmpeg-floor', 'windows-server', 'windows-frontend'];
+
+const SHARD_ARG = /--shard=(\$\{\{[^}]*\}\}|\d+)\/(\d+)/g;
+const VITEST_COMMAND = /(?:\bvitest run\b|\bnpm test\b|\brun test(?::server)?\b)[^\n;&|]*/g;
+
+const jobsOf = (src) => yaml.load(src).jobs;
+const runsOf = (job) => (job.steps ?? []).map((s) => s.run ?? '').join('\n');
+
+function shardProblems(src) {
+  const problems = [];
+  const jobs = jobsOf(src);
+  const sharded = new Set(Object.keys(SHARDED_JOBS));
+  for (const [id, job] of Object.entries(jobs)) {
+    if (/--shard\b/.test(runsOf(job)) || job.strategy?.matrix?.shard) sharded.add(id);
+  }
+  for (const id of sharded) {
+    const job = jobs[id];
+    if (!job) {
+      problems.push(`${id}: job not found`);
+      continue;
+    }
+    const args = [...runsOf(job).matchAll(SHARD_ARG)];
+    const counts = [...new Set(args.map(([, , n]) => Number(n)))];
+    if (args.length === 0 || counts.length !== 1) {
+      problems.push(`${id}: expected --shard=<i>/N with one N, found N = [${counts.join(', ')}]`);
+      continue;
+    }
+    const n = counts[0];
+    if (SHARDED_JOBS[id] !== undefined && n !== SHARDED_JOBS[id]) {
+      problems.push(`${id}: runs ${n} shards, expected ${SHARDED_JOBS[id]}`);
+    }
+    if (args.some(([, index]) => index.replace(/\s+/g, '') !== '${{matrix.shard}}')) {
+      problems.push(`${id}: a --shard index is not \${{ matrix.shard }}`);
+    }
+    const want = Array.from({ length: n }, (_, i) => i + 1);
+    const got = job.strategy?.matrix?.shard;
+    if (JSON.stringify(got) !== JSON.stringify(want)) {
+      problems.push(`${id}: matrix.shard is ${JSON.stringify(got)}, must be ${JSON.stringify(want)}`);
+    }
+    if (Object.keys(job.strategy?.matrix ?? {}).join() !== 'shard') {
+      problems.push(`${id}: the matrix may only carry 'shard' (include/exclude can drop one)`);
+    }
+    if (job.strategy?.['fail-fast'] !== false) problems.push(`${id}: fail-fast must be false`);
+    if (!String(job.name).includes(`/${n}`)) problems.push(`${id}: name does not show shard i/${n}`);
+    if (SHARDED_VITEST_JOBS.includes(id)) {
+      for (const [command] of runsOf(job).matchAll(VITEST_COMMAND)) {
+        if (!/--shard=/.test(command)) problems.push(`${id}: unsharded command: ${command.trim()}`);
+      }
+    }
+  }
+  return problems;
+}
+
+test('sharded jobs (#6657): each matrix is exactly 1..N for the N in its --shard=i/N', () => {
+  assert.deepEqual(shardProblems(source), []);
+});
+
+test('sharded jobs (#6657): the guard sees a dropped shard, a changed N and an unsharded command', () => {
+  const synthetic = (matrix, runs) =>
+    [
+      'jobs:',
+      '  server-tests:',
+      '    name: s ${{ matrix.shard }}/3',
+      '    strategy:',
+      '      fail-fast: false',
+      '      matrix:',
+      `        shard: ${matrix}`,
+      '    steps:',
+      '      - run: |',
+      ...runs.map((r) => `          ${r}`),
+    ].join('\n');
+  const sharded = 'npx vitest run --shard=${{ matrix.shard }}/3';
+  const found = (matrix, runs) =>
+    shardProblems(synthetic(matrix, runs))
+      .filter((p) => p.startsWith('server-tests:'))
+      .join('\n');
+  assert.equal(found('[1, 2, 3]', [sharded]), '');
+  assert.match(found('[1, 3]', [sharded]), /matrix\.shard is \[1,3\]/);
+  assert.match(found('[1, 2, 3]', [sharded.replace('/3', '/4')]), /runs 4 shards/);
+  assert.match(
+    found('[1, 2, 3]', [sharded, 'npx vitest run --config vitest.config.slow.ts']),
+    /unsharded command/,
+  );
+});
+
+test('sharded jobs (#6694): the guard sees the same faults on the Windows frontend job', () => {
+  const synthetic = (matrix, run) =>
+    [
+      'jobs:',
+      '  windows-frontend:',
+      '    name: w ${{ matrix.shard }}/2',
+      '    strategy:',
+      '      fail-fast: false',
+      '      matrix:',
+      `        shard: ${matrix}`,
+      '    steps:',
+      `      - run: ${run}`,
+    ].join('\n');
+  const sharded = 'npm test -- --shard=${{ matrix.shard }}/2';
+  const found = (matrix, run) =>
+    shardProblems(synthetic(matrix, run))
+      .filter((p) => p.startsWith('windows-frontend:'))
+      .join('\n');
+  assert.equal(found('[1, 2]', sharded), '');
+  assert.match(found('[1]', sharded), /matrix\.shard is \[1\]/);
+  assert.match(found('[1, 2]', sharded.replace('/2', '/3')), /runs 3 shards/);
+  assert.match(found('[1, 2]', 'npm test'), /expected --shard/);
+  assert.match(found('[1, 2]', `${sharded} && npm test`), /unsharded command|one --shard/);
+});
+
+// npm does not forward a flag appended to the root "test:server" script (it
+// calls "npm --prefix server run test" itself), so every shard would run the
+// whole suite. The exact command also keeps Windows on the fast suite only.
+test('sharded jobs (#6657): the Windows server leg shards the fast suite only, past npm', () => {
+  const runs = jobsOf(source)['windows-server']?.steps.map((s) => s.run).filter(Boolean);
+  assert.deepEqual(runs, ['npm --prefix server run test -- --shard=${{ matrix.shard }}/6']);
+});
+
+test('sharded jobs (#6657): the import-cycle check runs once, not once per shard', () => {
+  const steps = Object.entries(jobsOf(source)).flatMap(([id, job]) =>
+    (job.steps ?? []).filter((s) => /check:cycles/.test(s.run ?? '')).map((s) => ({ id, job, step: s })),
+  );
+  assert.equal(steps.length, 1, 'check:cycles must be exactly one step');
+  const [{ id, job, step }] = steps;
+  if (job.strategy?.matrix) {
+    assert.match(String(step.if), /^matrix\.shard == 1 && \(/, `check:cycles in matrix job ${id} must be pinned to shard 1`);
+  }
+});
+
+test('sharded jobs (#6657): every server, floor and Windows job is in the aggregator needs:', () => {
+  const needs = jobsOf(source).verify.needs;
+  for (const id of ['server-tests', 'ffmpeg-floor', 'windows-server', 'windows-frontend', 'windows-hooks']) {
+    assert.ok(needs.includes(id), `${id} is not in the aggregator needs: (${needs.join(', ')})`);
+  }
+});
+
+// A matrix that covers 1..N proves the shards exist, not that each one runs its
+// tests and reports the result. So the test steps of the server, floor and
+// Windows jobs are pinned: the `if:` as an exact string (scope key names alone
+// cannot tell `||` from `&&`), and the script line for line (comments and
+// indentation aside). A narrowed gate, `|| true`, `; true` or
+// --passWithNoTests would leave tests unrun or unreported with the check green.
+const SCOPE = 'fromJSON(needs.detect.outputs.scopes)';
+const SERVER_IF = `${SCOPE}.step_test_server || ${SCOPE}.step_test_server_slow || ${SCOPE}.shared`;
+const TEST_STEPS = {
+  'server-tests': {
+    if: SERVER_IF,
+    run: [
+      'cd server',
+      'BASE="${{ github.event.pull_request.base.sha }}"',
+      'LOCKFILE_TOUCHED="${{ fromJSON(needs.detect.outputs.scopes).lockfile_touched }}"',
+      'if [ -n "$BASE" ] && [ "$LOCKFILE_TOUCHED" != "true" ]; then',
+      'npx vitest run --changed "$BASE" --shard=${{ matrix.shard }}/3',
+      'npx vitest run --config vitest.config.slow.ts --changed "$BASE" --shard=${{ matrix.shard }}/3',
+      'else',
+      'npx vitest run --shard=${{ matrix.shard }}/3',
+      'npx vitest run --config vitest.config.slow.ts --shard=${{ matrix.shard }}/3',
+      'fi',
+    ],
+  },
+  'ffmpeg-floor': {
+    if: `(${SERVER_IF}) && steps.install_ffmpeg.outputs.installed == 'true'`,
+    run: [
+      'cd server',
+      'npx vitest run --shard=${{ matrix.shard }}/4',
+      'npx vitest run --config vitest.config.slow.ts --shard=${{ matrix.shard }}/4',
+    ],
+  },
+  'windows-server': {
+    if: `${SCOPE}.step_test_server || ${SCOPE}.shared`,
+    shell: 'bash',
+    run: ['npm --prefix server run test -- --shard=${{ matrix.shard }}/6'],
+  },
+  'windows-frontend': {
+    if: `${SCOPE}.step_test || ${SCOPE}.shared`,
+    shell: 'bash',
+    run: ['npm test -- --shard=${{ matrix.shard }}/2'],
+  },
+  'windows-hooks': {
+    if: `${SCOPE}.step_test_hooks || ${SCOPE}.shared`,
+    shell: 'bash',
+    run: ['npm run test:hooks'],
+  },
+};
+
+const commandLines = (run) =>
+  run
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'));
+
+test('test jobs (#6657): every job and shard runs its tests and reports the result', () => {
+  const workflow = yaml.load(source);
+  // `defaults.run.shell` can drop bash's -e, so a red command no longer fails the step.
+  assert.equal(workflow.defaults, undefined, 'workflow-level defaults are not allowed');
+  for (const [id, expected] of Object.entries(TEST_STEPS)) {
+    const job = workflow.jobs[id];
+    assert.equal(job.defaults, undefined, `${id}: defaults are not allowed`);
+    assert.equal(job['continue-on-error'], undefined, `${id}: job-level continue-on-error hides a red run`);
+    for (const step of job.steps) {
+      const label = `${id}, step '${step.name}'`;
+      assert.equal(step['continue-on-error'], undefined, `${label}: continue-on-error hides a red run`);
+      assert.doesNotMatch(step.run ?? '', /--passWithNoTests/, `${label}: an empty run would pass`);
+      // Only the import-cycle check may run on a single shard.
+      if (step.run !== 'npm run check:cycles') {
+        assert.doesNotMatch(String(step.if ?? ''), /\bmatrix\b/, `${label}: gated on the matrix`);
+      }
+    }
+    const testSteps = job.steps.filter((s) => /\bvitest\b|\brun test\b|\bnpm test\b/.test(s.run ?? ''));
+    assert.deepEqual(
+      testSteps.map((s) => commandLines(s.run)),
+      [expected.run],
+      `${id}: the test commands changed`,
+    );
+    const [step] = testSteps;
+    assert.equal(step.if, expected.if, `${id}: the test step's if: changed`);
+    assert.equal(step.shell, expected.shell, `${id}: the test step's shell changed`);
+    // No other key: an `env:` or `working-directory:` can change what runs.
+    const extra = Object.keys(step).filter((k) => !['name', 'if', 'run', 'shell'].includes(k));
+    assert.deepEqual(extra, [], `${id}: unexpected key(s) on the test step`);
+  }
 });
 
 test('docker leg (#433): the smoke step cannot swallow a failed smoke test', () => {

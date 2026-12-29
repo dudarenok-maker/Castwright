@@ -667,9 +667,11 @@ export const KNOBS: ConfigKnob[] = [
     env: 'QWEN_BATCH_SIZE',
     group: 'tts-batching',
     label: 'Qwen batch size',
-    help: 'Hard width cap: max sentences packed into one batched Qwen forward. Set to 1 to disable batching entirely (every Qwen sentence becomes its own call). Only affects Qwen — Coqui/Kokoro/Gemini always synth one-per-call.',
+    help: 'Hard width cap: max sentences packed into one batched Qwen forward. Set to 1 to disable batching entirely (every Qwen sentence becomes its own call). Only affects Qwen — Coqui/Kokoro/Gemini always synth one-per-call. The default is 4 on a Mac: about as fast there as 32, with less memory.',
     type: 'integer', min: 1,
     default: 32, // shipped default; read per render by tts/synthesise-chapter.ts
+    platformDefaults: { darwin: 4 }, // #6703 — the codec runs on the CPU on a Mac
+    formerDefaults: [32], // older .env.example files shipped an active 32, so Clean up offers it on a Mac
     apply: 'live', risk: 'medium', // read per render (each chapter start), not at import
   },
   {
@@ -687,9 +689,11 @@ export const KNOBS: ConfigKnob[] = [
     env: 'QWEN_BATCH_SIZE_17B',
     group: 'tts-batching',
     label: 'Qwen 1.7B batch size',
-    help: 'Hard width cap for the 1.7B Quality-tier specifically. Defaults to the same 32 as the 0.6B tier: once the 0.6B base is no longer co-resident (#1162 readiness-gate fix evicts the unused tier), a 1.7B render fits 32/3600 on an 8 GB card (measured peak ~5.7 GB, ~1.7 GB margin under the recycle line) at ~2× real-time. Lower this (and the budget below) on a smaller card if you hit a recycle storm. Only affects 1.7B groups.',
+    help: 'Hard width cap for the 1.7B Quality-tier specifically. Defaults to the same 32 as the 0.6B tier: once the 0.6B base is no longer co-resident (#1162 readiness-gate fix evicts the unused tier), a 1.7B render fits 32/3600 on an 8 GB card (measured peak ~5.7 GB, ~1.7 GB margin under the recycle line) at ~2× real-time. Lower this (and the budget below) on a smaller card if you hit a recycle storm. Only affects 1.7B groups. The default is 4 on a Mac, where this size has not been timed.',
     type: 'integer', min: 1,
     default: 32, // shipped default (matches the 0.6B tier post-#1162); read per render by tts/synthesise-chapter.ts
+    platformDefaults: { darwin: 4 }, // #6703 — same codec as the 0.6B tier
+    formerDefaults: [32], // older .env.example files shipped an active 32, so Clean up offers it on a Mac
     apply: 'live', risk: 'medium', // read per render (each chapter start), not at import
   },
   {
@@ -739,7 +743,7 @@ export const KNOBS: ConfigKnob[] = [
     env: 'COQUI_DEVICE',
     group: 'tts-engine',
     label: 'Coqui device',
-    help: 'Device for Coqui XTTS v2. "auto" lets the sidecar pick based on CUDA availability. Changing this requires a sidecar restart.',
+    help: 'Device for Coqui XTTS v2. "auto" (default) picks a graphics card, then Mac graphics (Apple Silicon), then the processor. "cpu" forces the processor. Changing this requires a sidecar restart.',
     type: 'device',
     default: 'auto',
     apply: 'restart-sidecar', risk: 'high',
@@ -1365,6 +1369,15 @@ export const KNOBS: ConfigKnob[] = [
     apply: 'live', risk: 'low',
   },
 ];
+
+/** The default that applies on `platform`. The frontend mock catalogue loads this module in
+    the browser, which has no `process`, so it gets the static `default`. */
+export function knobDefault(
+  knob: ConfigKnob,
+  platform = typeof process === 'undefined' ? undefined : process.platform,
+): number | boolean | string {
+  return (platform && knob.platformDefaults?.[platform]) ?? knob.default;
+}
 
 export function allKnobs(): ConfigKnob[] {
   return KNOBS;

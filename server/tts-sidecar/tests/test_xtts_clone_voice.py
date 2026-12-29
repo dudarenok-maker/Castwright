@@ -1351,6 +1351,8 @@ def test_clone_voice_route_admission_branch_threads_device_into_clone_voice(
     admission wrapping around /xtts/clone-voice would never actually run."""
     eng, _voices_dir, _tts = _install_engine(monkeypatch, tmp_path)
     monkeypatch.setenv("SEG_CAPACITY_ADMISSION", "1")
+    # The fake runtime sets `cpu`, which skips admission (#6417).
+    monkeypatch.delenv("COQUI_DEVICE")
     monkeypatch.setattr(
         main._placement,
         "probe",
@@ -2807,3 +2809,31 @@ def test_derive_runs_with_the_patched_loader_installed(monkeypatch, tmp_path) ->
     assert tts_model.loader_during_derive is xtts_audio_io.wave_load_audio
     assert xtts_mod.load_audio is original_load_audio  # restored afterwards
     assert tts_model.lock_was_held
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"not a torch file", pickle.dumps({"gpt_cond_latent": "only one key"})],
+    ids=["corrupt-file", "missing-key"],
+)
+def test_synthesize_route_unloadable_latents_name_the_voice(
+    monkeypatch, tmp_path, content
+) -> None:
+    """#6423 — latents that exist but cannot be loaded are not "not designed":
+    the body names the voice under its own code."""
+    eng, _voices_dir, _tts = _install_engine(monkeypatch, tmp_path)
+    pt_path, _json_path = eng._voice_paths("xtts-broken1")
+    Path(pt_path).parent.mkdir(parents=True, exist_ok=True)
+    Path(pt_path).write_bytes(content)
+
+    resp = TestClient(main.app).post(
+        "/synthesize",
+        json={"engine": "coqui", "model": "xtts_v2", "voice": "xtts-broken1", "text": "hello"},
+    )
+
+    assert resp.status_code == 409
+    assert resp.json() == {
+        "detail": "Voice 'xtts-broken1' could not be loaded.",
+        "code": "voice_load_failed",
+        "voice": "xtts-broken1",
+    }
