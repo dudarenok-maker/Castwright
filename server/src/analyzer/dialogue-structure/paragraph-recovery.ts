@@ -56,6 +56,8 @@ const CANDIDATE = new RegExp(String.raw`([.!?…]|\.{3})\s*${AUDIO_TAG_RUN}${DAS
 
 /** Interior tag opener: punctuation + dash + lowercase, same as parser.TAG_OPEN. */
 const TAG_OPEN = new RegExp(String.raw`([,!?…]|\.{3})\s*${DASH}\s*(?=\p{Ll})`, 'gu');
+/** #6593 — the same behind the Russian `?..` and `!..`. */
+const RU_TAG_OPEN = new RegExp(String.raw`([,!?…]|\.{3}|[!?]\.\.)\s*${DASH}\s*(?=\p{Ll})`, 'gu');
 
 /** Terminal punctuation that ends a clause/segment (a tag runs to the next one). */
 const CLAUSE_END = /[.!?…]\s*/u;
@@ -72,7 +74,7 @@ function hasSpeechOrBeatVerb(text: string, index: NameIndex): boolean {
     never fabricated as speech. */
 function hasTurnEvidence(segment: string, index: NameIndex): boolean {
   const conv = index.conventions;
-  for (const m of segment.matchAll(TAG_OPEN)) {
+  for (const m of segment.matchAll(conv.language === 'ru' ? RU_TAG_OPEN : TAG_OPEN)) {
     // tag text runs from just past the dash to the next clause end (or end).
     const tagStart = (m.index ?? 0) + m[0].length;
     const tail = segment.slice(tagStart);
@@ -103,17 +105,30 @@ export function splitEvidencedInteriorTurns(body: string, index: NameIndex): str
     // evidenced only against ITS OWN turn (up to the next candidate or end),
     // never the whole remainder (a later turn's verb tag must not promote an
     // earlier narration segment).
-    const candidates: { dash: number; start: number }[] = [];
+    const candidates: { dash: number; start: number; mayBeTag: boolean }[] = [];
     for (const m of line.matchAll(CANDIDATE)) {
       const punctLen = m[1].length;
       const dashRel = m[0].slice(punctLen).search(/\S/);
-      candidates.push({ dash: (m.index ?? 0) + punctLen + dashRel, start: (m.index ?? 0) + m[0].length });
+      const start = (m.index ?? 0) + m[0].length;
+      candidates.push({
+        dash: (m.index ?? 0) + punctLen + dashRel,
+        start,
+        mayBeTag:
+          conv.language === 'ru' &&
+          /(?:[!?…]|\.\.)$/u.test(line.slice(0, (m.index ?? 0) + punctLen)) &&
+          /^\p{Ll}/u.test(line.slice(start)),
+      });
     }
     const cuts: number[] = [];
     for (let i = 0; i < candidates.length; i++) {
-      const segEnd = i + 1 < candidates.length ? candidates[i + 1].start : line.length;
+      /* #6593 — in «— Снег! — сказал Антон» the second dash opens the tag, not a turn. */
+      let next = i + 1;
+      while (next < candidates.length && candidates[next].mayBeTag) next++;
+      const segEnd = next < candidates.length ? candidates[next].start : line.length;
       const seg = line.slice(candidates[i].start, segEnd);
-      if (hasTurnEvidence(seg, index)) cuts.push(candidates[i].dash);
+      if (!hasTurnEvidence(seg, index)) continue;
+      cuts.push(candidates[i].dash);
+      i = next - 1;
     }
     if (cuts.length === 0) { out.push(line); continue; }
     changed = true;
