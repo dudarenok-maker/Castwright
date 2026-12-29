@@ -9,6 +9,7 @@ import {
   LINE_MAX_CHARS,
   type SegmentInput,
 } from './caption-cues.js';
+import { synthesiseChapter } from '../tts/synthesise-chapter.js';
 import { transcribeSegment } from '../tts/transcribe-client.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -258,6 +259,58 @@ describe('buildWordCues', () => {
 
     await expect(buildWordCues('/fake/01.mp3', segments, 'Chapter One')).rejects.toThrow(
       /word-level timestamps/i,
+    );
+  });
+});
+
+/* #6722 — the render hashes a sentence with its voice tags stripped, so the
+   segments here come from the real `synthesiseChapter`, not a hand-made hash. */
+describe('captions for sentences with voice tags', () => {
+  const TAGGED = 'He ran. [sighs] Then he stopped.';
+  const BRACKETED = 'The note read [sic] in the margin.';
+  const sentences = [
+    { id: 1, chapterId: 1, characterId: 'narrator', text: TAGGED },
+    { id: 2, chapterId: 1, characterId: 'narrator', text: BRACKETED },
+  ];
+
+  async function renderSegments(): Promise<SegmentInput[]> {
+    const { segments } = await synthesiseChapter({
+      sentences,
+      cast: [{ id: 'narrator', name: 'Narrator' }],
+      provider: {
+        synthesize: async () => ({
+          pcm: Buffer.alloc(2),
+          sampleRate: 24000,
+          mimeType: 'audio/pcm',
+        }),
+      },
+      modelKey: 'gemini-2.5-flash',
+      engine: 'gemini',
+    });
+    return segments;
+  }
+
+  const text = { 1: TAGGED, 2: BRACKETED };
+
+  it.each([
+    ['sentence', buildSentenceCues, ['He ran. Then he stopped.', BRACKETED]],
+    ['line', buildLineCues, [`He ran. Then he stopped. ${BRACKETED}`]],
+  ])(
+    '%s mode exports without the voice tag and keeps other bracketed text',
+    async (_mode, build, expected) => {
+      const cues = build(await renderSegments(), text, SPEAKERS, 'Chapter One');
+      expect(cues.map((c) => c.text)).toEqual(expected);
+    },
+  );
+
+  it.each([
+    ['sentence', buildSentenceCues],
+    ['line', buildLineCues],
+  ])('%s mode still refuses a tagged sentence edited after its render', async (_mode, build) => {
+    const segments = await renderSegments();
+    const edited = { ...text, 1: 'He ran. [sighs] Then he fell.' };
+    expect(() => build(segments, edited, SPEAKERS, 'Chapter One')).toThrow(
+      /Sentence 1's manuscript text no longer matches/,
     );
   });
 });

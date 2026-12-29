@@ -7,6 +7,7 @@
 import { readFile } from 'node:fs/promises';
 import type { CaptionCue } from './caption-format.js';
 import { textHashForStale } from '../audio/segments-io.js';
+import { stripAudioTags } from '../tts/text-normalize.js';
 import { decodeAudioToPcm } from '../tts/mp3.js';
 import { transcribeSegment } from '../tts/transcribe-client.js';
 
@@ -57,8 +58,11 @@ function sentenceText(
     .map((id) => {
       const t = text[id];
       if (t === undefined) throw new Error(`No manuscript text found for sentence ${id}.`);
-      assertNotStale(id, t, segment);
-      return t;
+      /* #6722 — the render hashes the text without its voice tags, and the
+         tags are never spoken, so neither the check nor the caption keeps them. */
+      const spoken = stripAudioTags(t);
+      assertNotStale(id, spoken, segment);
+      return spoken;
     })
     .join(' ');
 }
