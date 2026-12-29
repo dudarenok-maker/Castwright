@@ -840,6 +840,22 @@ def test_the_stamp_is_written_before_the_model_is_published(monkeypatch):
     assert seen[0] >= before
 
 
+def test_the_ttl_counts_from_the_end_of_a_slow_load(monkeypatch):
+    q = _fake_qwen(resident=False)
+    loaded = _wire_cold_load(monkeypatch, q)
+    clock = [1000.0]
+    monkeypatch.setattr(main.time, "monotonic", lambda: clock[0])
+
+    def slow_load(_name):
+        clock[0] += 300.0  # a first load can outlast the 120 s TTL
+        return loaded
+
+    monkeypatch.setattr(q, "_load_qwen_model", slow_load, raising=False)
+    q._ensure_base17_loaded()
+    assert q.maybe_free_idle_base17(120.0) is False
+    assert q._base17 is loaded
+
+
 def test_unreadable_model_measures_zero_and_falls_back_to_the_constant(monkeypatch):
     assert main._module_weights_mb(object()) == 0
     monkeypatch.setitem(main.ENGINES, "qwen", _fake_qwen(True, weights_mb=0))
