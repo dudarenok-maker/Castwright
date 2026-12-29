@@ -1420,6 +1420,7 @@ A Mac moves to torch 2.14.1 and torchaudio 2.11.1. One tester has run part of th
 - **Qwen by ear.** Somebody listens to a Qwen chapter made on the Mac.
 - **Coqui.** Coqui renders a chapter.
 - **Comparison.** Time and sound are compared with v1.18.0 or an earlier `main` on the same Mac.
+- **Qwen's speed.** On a build with [#6703](https://github.com/dudarenok-maker/Castwright/issues/6703)'s fix and no `QWEN_CODEC_DEVICE` set, the log says the codec runs in float32; record the time for a chapter and its length, and whether it sounds right.
 
 Nothing is owed for `TORCH_DISABLE_NATIVE_JIT=1` (plan 313, decision 8): in the Windows build of torch 2.14.1 these kernels exist for CUDA and XPU only, so on a Mac the flag should have nothing to switch off.
 

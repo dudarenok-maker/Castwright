@@ -949,6 +949,53 @@ def _move_codec_to_device(model: Any, device: str, torch_module: Any) -> None:
         speech_tokenizer.device = torch_module.device("cpu")
 
 
+def _cpu_has_fast_bf16(torch_module: Any) -> bool:
+    """True when a bfloat16 convolution on this CPU goes to oneDNN. Mirrors the
+    test PyTorch's own convolution dispatch makes (ATen `use_mkldnn`): oneDNN
+    built in, not switched off (SIDECAR_DISABLE_MKLDNN), and a CPU with bf16
+    support. Anything else falls to the generic loop, ~190x slower than float32.
+    A missing or raising probe counts as no: float32 is always correct."""
+    try:
+        mkldnn = torch_module.backends.mkldnn
+        return bool(
+            mkldnn.is_available()
+            and mkldnn.enabled
+            and torch_module.ops.mkldnn._is_mkldnn_bf16_supported()
+        )
+    except Exception:
+        return False
+
+
+def _float32_codec_on_slow_bf16_cpu(model: Any, torch_module: Any) -> None:
+    """Convert the codec (speech_tokenizer.model) to float32 when its weights
+    are on a CPU without fast bfloat16 (#6703). Call it after the codec's
+    device is settled. The language model stays bfloat16: only token ids and
+    float32 audio pass between the two.
+
+    As in `_move_codec_to_device`, nn.Module.to() is not transactional, so a
+    failed conversion is rolled back to bfloat16 (exact: every value came from
+    bfloat16), and a failed rollback propagates and fails the load."""
+    codec = getattr(_resolve_speech_tokenizer(model), "model", None)
+    if not hasattr(codec, "parameters"):
+        return
+    weight = next(codec.parameters(), None)
+    if weight is None or weight.device.type != "cpu" or _cpu_has_fast_bf16(torch_module):
+        return
+    try:
+        codec.to(dtype=torch_module.float32)
+    except Exception as e:
+        log.warning(
+            "Could not convert Qwen codec to float32 (%s) -- rolling back to bfloat16.",
+            e,
+        )
+        codec.to(dtype=torch_module.bfloat16)
+        return
+    log.info(
+        "Qwen codec runs in float32: it is on the CPU, and this CPU has no fast "
+        "bfloat16 path."
+    )
+
+
 def _read_int_env(var_name: str) -> Optional[int]:
     """Parse an integer env knob, returning None when unset or unparsable
     -- a malformed value falls back to the library default rather than
@@ -8387,6 +8434,7 @@ class QwenEngine(Engine):
                     pass
                 if codec_device is not None:
                     _move_codec_to_device(model, codec_device, torch)
+                _float32_codec_on_slow_bf16_cpu(model, torch)
                 _apply_codec_chunk_size(
                     model,
                     _read_int_env("QWEN_CODEC_CHUNK_SIZE"),

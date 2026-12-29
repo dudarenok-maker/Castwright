@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="302" data-publish-id="74cac6f7c4a7"></div>
+  <div hidden data-published-as="303" data-publish-id="9ee082fe372c"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -1524,6 +1524,7 @@
           <li><strong>Qwen by ear.</strong> Somebody listens to a Qwen chapter made on the Mac.</li>
           <li><strong>Coqui.</strong> Coqui renders a chapter.</li>
           <li><strong>Comparison.</strong> Time and sound are compared with v1.18.0 or an earlier <code>main</code> on the same Mac.</li>
+          <li><strong>Qwen&#39;s speed.</strong> On a build with <a href="https://github.com/dudarenok-maker/Castwright/issues/6703">#6703</a>&#39;s fix and no <code>QWEN_CODEC_DEVICE</code> set, the log says the codec runs in float32; record the time for a chapter and its length, and whether it sounds right.</li>
         </ul>
         <p>Nothing is owed for <code>TORCH_DISABLE_NATIVE_JIT=1</code> (plan 313, decision 8): in the Windows build of torch 2.14.1 these kernels exist for CUDA and XPU only, so on a Mac the flag should have nothing to switch off.</p>
         <p><strong>Proven so far:</strong> On 2026-12-28 at <code>c3333604e</code> (tester in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>, M5 Pro, macOS 27): a new environment installed the pair with a clean <code>pip check</code>, Qwen designed a voice and rendered a short chapter on <code>mps:0</code> with the right words, and Kokoro rendered the same chapter (<a href="https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-28/6399-mac-tester.md">results</a>). Qwen was about 25 times slower than real time. The refusals have unit tests only.</p>
