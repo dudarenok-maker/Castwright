@@ -252,6 +252,43 @@ export const chaptersSlice = createSlice({
       ch.audioRenderedAt = a.payload.renderedAt;
     },
 
+    /** #6724 — replaces some chapters' render maps with a fresh book-state read;
+        a chapter the read has no map for loses its old one. The read's render
+        stamp goes with them (the "reassigned" mark compares it with the change
+        log), but replaces a later one only for `mayGoBack` chapters. */
+    setChapterRenderedStamps: (
+      s,
+      a: PayloadAction<{
+        chapterIds: number[];
+        renderedSpeakersByChapter?: Record<number, Record<number, string>>;
+        renderedTextByChapter?: Record<number, Record<number, string>>;
+        renderedInstructByChapter?: Record<number, Record<number, string>>;
+        renderedAtByChapter?: Record<number, string | undefined>;
+        mayGoBack?: number[];
+      }>,
+    ) => {
+      s.renderedInstructByChapter ??= {};
+      for (const id of a.payload.chapterIds) {
+        const renderedAt = a.payload.renderedAtByChapter?.[id];
+        const ch = s.chapters.find((c) => c.id === id);
+        if (
+          ch &&
+          renderedAt &&
+          (a.payload.mayGoBack?.includes(id) || renderedAt > (ch.audioRenderedAt ?? ''))
+        )
+          ch.audioRenderedAt = renderedAt;
+        const speakers = a.payload.renderedSpeakersByChapter?.[id];
+        if (speakers) s.renderedSpeakersByChapter[id] = speakers;
+        else delete s.renderedSpeakersByChapter[id];
+        const text = a.payload.renderedTextByChapter?.[id];
+        if (text) s.renderedTextByChapter[id] = text;
+        else delete s.renderedTextByChapter[id];
+        const instruct = a.payload.renderedInstructByChapter?.[id];
+        if (instruct) s.renderedInstructByChapter[id] = instruct;
+        else delete s.renderedInstructByChapter[id];
+      }
+    },
+
     /** Records which book's rows `chapters` currently reflects, for a caller
         that names a book without replacing the rows: Layout's empty read of a
         book while nothing is held. The hydrates set it themselves, and

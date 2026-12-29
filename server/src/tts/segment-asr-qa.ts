@@ -27,7 +27,7 @@
 
 import { transcribeSegment, type TranscribeResult } from './transcribe-client.js';
 import { configValue, resolveKnob } from '../config/resolver.js';
-import { allKnobs } from '../config/registry.js';
+import { allKnobs, knobDefault } from '../config/registry.js';
 import { WER_INTEGERS, WER_CONTRACTIONS } from './asr-language-normalization.js';
 
 export type AsrVerdict = 'ok' | 'drift' | 'inconclusive';
@@ -179,7 +179,7 @@ function perLanguageMaxWer(language?: string | null): number | undefined {
   const globalKnob = allKnobs().find((k) => k.key === 'qa.asr.maxWer');
   if (!globalKnob) return undefined;
   if (resolveKnob(globalKnob).source !== 'default') return undefined;
-  return knob.default as number;
+  return knobDefault(knob) as number;
 }
 
 export function resolveAsrThresholds(

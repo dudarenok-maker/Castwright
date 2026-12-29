@@ -105,7 +105,8 @@ const DEFAULT_SENTENCE_CONCURRENCY = 1;
    user-settings cache is still cold and only the shipped default resolves); `=1` is an
    instant per-call kill-switch (every Qwen sentence becomes a single synth,
    byte-identical to pre-112). When `QWEN_BATCH_TOKEN_BUDGET` is on (the default
-   now), this is the HARD width cap the token budget clamps to. Default 32 —
+   now), this is the HARD width cap the token budget clamps to. Default 4 on a
+   Mac (#6703, `platformDefaults` in the registry), else 32 —
    adopted 2026-05-30 after the plan-136 live A/B on the 8 GB box (cap 32 /
    budget 3600); lower it (or the budget) if a smaller card OOMs. Only Qwen
    batches; Coqui/Kokoro/Gemini sentences always synth one-per-call. */
@@ -779,7 +780,7 @@ export interface SynthesiseChapterOpts {
   callTimeoutMs?: number;
   /** How many Qwen sentences to pack per batched synth call (plan 112).
       Defaults to the `tts.batch.size` knob, read per render (env `QWEN_BATCH_SIZE`,
-      default 32). `=1` disables batching (every Qwen sentence is its own
+      default 32, 4 on a Mac). `=1` disables batching (every Qwen sentence is its own
       call). Mainly an explicit value for tests, which exercise packing /
       splitting without touching process env. Clamped to >= 1. Only Qwen
       sentences are ever batched — see the dispatch partition below. */
@@ -790,7 +791,7 @@ export interface SynthesiseChapterOpts {
       a card smaller than that mid-forward → recycle storm, so lower it there. The
       packer applies this to the 1.7B bucket only; 0.6B groups keep `qwenBatchSize`.
       Defaults to the `tts.batch.size17b` knob, read per render (env
-      `QWEN_BATCH_SIZE_17B`, default 32). Clamped to >= 1. */
+      `QWEN_BATCH_SIZE_17B`, default 32, 4 on a Mac). Clamped to >= 1. */
   qwenBatchSize17b?: number;
   /** Token-budget for the 1.7B tier only. Defaults to the
       `tts.batch.tokenBudget17b` knob, read per render (env
