@@ -2083,9 +2083,16 @@ def _local_xtts_dir(tts_class: Any, model_id: str) -> Optional[str]:
         return None
 
 
+# The marks XTTS's tokenizer reads as words (`_symbols_multilingual`).
+_XTTS_SPOKEN_SYMBOLS = frozenset("&@%#$£°")
+
+
 def _drop_unspeakable_chunks(chunks: list[str]) -> list[str]:
-    """Drop the chunks with no letter or digit, unless that would leave none."""
-    return [c for c in chunks if any(ch.isalnum() for ch in c)] or chunks
+    """Drop the chunks with no letter, digit or spoken symbol, unless that would
+    leave none."""
+    return [
+        c for c in chunks if any(ch.isalnum() or ch in _XTTS_SPOKEN_SYMBOLS for ch in c)
+    ] or chunks
 
 
 def _speakable_only(split: Any) -> Any:
@@ -2111,6 +2118,10 @@ def _skip_unspeakable_sentences(tts: Any) -> Any:
         split = getattr(owner, name, None)
         if split is not None:
             setattr(owner, name, _speakable_only(split))
+        elif owner is not None:
+            log.warning(
+                "coqui-tts has no `%s`; Coqui may speak stray punctuation (#6758).", name
+            )
     return tts
 
 

@@ -2,6 +2,9 @@
 quote is in an earlier line as a sentence of its own, and XTTS speaks it."""
 from __future__ import annotations
 
+import ast
+import importlib.util
+import logging
 import sys
 import types
 from pathlib import Path
@@ -40,6 +43,13 @@ class _Synthesizer:
         (["नमस्ते।", "क्", '"'], ["नमस्ते।", "क्"]),
         (["你好。", "」", "好"], ["你好。", "好"]),
         (["Room", "7."], ["Room", "7."]),
+        # XTTS's tokenizer reads these marks as words ("£." is "livre" in French).
+        (["Il lui devait encore 50", "£."], ["Il lui devait encore 50", "£."]),
+        (["Tom", "&", "@", "%", "#", "$", "°"], ["Tom", "&", "@", "%", "#", "$", "°"]),
+        # "€" has no entry there, and is only expanded when it touches a digit.
+        (["50", "€."], ["50"]),
+        # The server opens a dash-led line with "... " (#2026); XTTS made sound for it.
+        (["...", "Vamos a la casa."], ["Vamos a la casa."]),
     ],
 )
 def test_chunks_with_nothing_speakable_are_dropped(chunks, expected) -> None:
@@ -108,3 +118,63 @@ def test_xtts_own_splitter_skips_the_stray_quote(monkeypatch) -> None:
 
     assert xtts.split_sentence("Éteignez le feu. »", "fr", 273) == ["Éteignez le feu."]
     assert xtts.split_sentence is wrapped, "a reload must not wrap the wrapper"
+
+
+def test_real_pysbd_opening_ellipsis_is_dropped() -> None:
+    pysbd = pytest.importorskip("pysbd")
+
+    chunks = pysbd.Segmenter(language="es", clean=True).segment("... Vamos a la casa.")
+
+    assert chunks == ["...", "Vamos a la casa."]
+    assert main._drop_unspeakable_chunks(chunks) == ["Vamos a la casa."]
+
+
+@pytest.mark.parametrize(
+    "synthesizer, xtts, missing",
+    [
+        (types.SimpleNamespace(), None, ["split_into_sentences"]),
+        (_Synthesizer(), types.ModuleType("TTS.tts.models.xtts"), ["split_sentence"]),
+        (_Synthesizer(), None, []),
+    ],
+    ids=["synthesizer", "xtts", "xtts-not-loaded"],
+)
+def test_a_missing_splitter_is_logged(monkeypatch, caplog, synthesizer, xtts, missing) -> None:
+    if xtts is None:
+        monkeypatch.delitem(sys.modules, "TTS.tts.models.xtts", raising=False)
+    else:
+        monkeypatch.setitem(sys.modules, "TTS.tts.models.xtts", xtts)
+    tts = types.SimpleNamespace(synthesizer=synthesizer)
+
+    with caplog.at_level(logging.WARNING):
+        assert main._skip_unspeakable_sentences(tts) is tts
+
+    warnings = [r.getMessage() for r in caplog.records if "#6758" in r.getMessage()]
+    assert len(warnings) == len(missing)
+    assert all(name in message for name, message in zip(missing, warnings))
+
+
+def test_the_real_coqui_tts_has_both_splitters() -> None:
+    """Read from the source: importing coqui-tts here would leak into other tests."""
+    spec = importlib.util.find_spec("TTS")
+    if spec is None or not spec.submodule_search_locations:
+        pytest.skip("coqui-tts is not installed")
+    root = Path(next(iter(spec.submodule_search_locations)))
+
+    def parse(relative: str) -> list[ast.stmt]:
+        return ast.parse((root / relative).read_text(encoding="utf-8")).body
+
+    methods = [
+        item.name
+        for node in parse("utils/synthesizer.py")
+        if isinstance(node, ast.ClassDef) and node.name == "Synthesizer"
+        for item in node.body
+        if isinstance(item, ast.FunctionDef)
+    ]
+    imports = [
+        alias.asname or alias.name
+        for node in parse("tts/models/xtts.py")
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    ]
+    assert "split_into_sentences" in methods
+    assert "split_sentence" in imports
