@@ -1,5 +1,5 @@
 import type { ConfigKnob, KnobValueState } from './types.js';
-import { allKnobs } from './registry.js';
+import { allKnobs, knobDefault } from './registry.js';
 import { readConfigOverrides } from '../workspace/user-settings.js';
 import { getLastKnownGpuDevices } from '../gpu/gpu-device-list-state.js';
 import { parseEnvFileLines } from './env-cleanup.js';
@@ -55,7 +55,7 @@ function resolveKnobInner(knob: ConfigKnob, reconcileDeviceUuid: boolean): KnobV
     }
     return { key: knob.key, effective: raw, source: 'override', locked: false, overridden: true };
   }
-  return { key: knob.key, effective: knob.default, source: 'default', locked: false, overridden: false };
+  return { key: knob.key, effective: knobDefault(knob), source: 'default', locked: false, overridden: false };
 }
 
 /** True when `knob.env` is set in the ambient environment to a value
@@ -131,7 +131,7 @@ export function resolveKnobIgnoringOverride(knob: ConfigKnob): number | boolean 
       if (v != null) return v;
     }
   }
-  return knob.default;
+  return knobDefault(knob);
 }
 
 export function resolveAll(): Record<string, KnobValueState> {
@@ -166,7 +166,7 @@ export function envCleanupCandidateKeysFromFileContent(fileContent: string): str
 
     // Parse and validate the file value
     const r = coerceAndValidate(k, fileValue);
-    if (r.ok && (r.value === k.default || k.formerDefaults?.includes(r.value!))) {
+    if (r.ok && (r.value === knobDefault(k) || k.formerDefaults?.includes(r.value!))) {
       out.push(k.key);
     }
   }
