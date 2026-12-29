@@ -34,7 +34,7 @@ A true root-cause *elimination* (force fixed shapes via padding/bucketing, disab
 `server/tts-sidecar/main.py` memory watchdog now has two thresholds:
 
 - **Soft** (`SIDECAR_RSS_WARN_MB`, default 8192): the existing `gc+empty_cache` reclaim. Kept — it helps the design-cycle leak (plan 141) — but logs that it's largely futile against the variable-shape leak.
-- **Hard** (`SIDECAR_RSS_RESTART_MB`, default **55% of total physical RAM** via psutil — ~35 GB on a 64 GB box, ~9 GB on 16 GB; `<=0` disables; `0` if psutil can't read RAM and no override is set): the sidecar self-exits with code 43, and the srv-15 supervisor respawns a fresh process. Checked **before** the soft reclaim (don't waste a tick once at the ceiling). Idempotent via `_rss_restart_scheduled`; a `threading.Timer` flush delay lets the warning land in `tts.err.log` first.
+- **Hard** (`SIDECAR_RSS_RESTART_MB`, default **55% of total physical RAM** via psutil — ~35 GB on a 64 GB box, ~9 GB on 16 GB; `-1` disables, `0` is automatic (#6775); disabled if psutil can't read RAM and no override is set): the sidecar self-exits with code 43, and the srv-15 supervisor respawns a fresh process. Checked **before** the soft reclaim (don't waste a tick once at the ceiling). Idempotent via `_rss_restart_scheduled`; a `threading.Timer` flush delay lets the warning land in `tts.err.log` first.
 
 srv-16's skip-completed-on-resume means a recycle only re-renders the single in-flight chapter; the queue carries on. The crash-loop cap in the supervisor doesn't trip because recycles are minutes/hours apart (well past its 30 s "lived long enough" reset).
 
