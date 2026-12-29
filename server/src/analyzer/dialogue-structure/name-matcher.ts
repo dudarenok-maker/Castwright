@@ -128,6 +128,11 @@ function tokenizeWithOffsets(text: string): Array<{ tok: string; start: number }
   return out;
 }
 
+/** A stem ending in `$` is the whole word (`rassura$` is not "rassurant"). */
+export function tokenHasStem(tok: string, stem: string): boolean {
+  return stem.endsWith('$') ? tok === stem.slice(0, -1) : tok.startsWith(stem);
+}
+
 /** A token is a speech/beat verb when a convention stem is its PREFIX (stems are
     word-initial). Prefix, not substring — `essay`.startsWith('say') is false.
     Known limitation: a roster NAME sharing a verb-stem prefix (`Addison`⊃`add`,
@@ -135,13 +140,25 @@ function tokenizeWithOffsets(text: string): Array<{ tok: string; start: number }
     tag clause is rare, and the eval no-regression gate backstops it. */
 function isVerbToken(tok: string, index: NameIndex): boolean {
   const { speechVerbStems, beatVerbStems } = index.conventions;
-  return [...speechVerbStems, ...beatVerbStems].some((s) => tok.startsWith(s));
+  return [...speechVerbStems, ...beatVerbStems].some((s) => tokenHasStem(tok, s));
 }
 
 function rosterIdOf(tok: string, index: NameIndex): string | null {
   const stem = index.conventions.nameStemmer(tok);
   if (stem.length < index.conventions.minStemLength) return null;
   return index.stems.get(stem) ?? null;
+}
+
+/* The word a name owns: behind `'s`, or behind a bare apostrophe after a final s. */
+const OWNED_WORD_RE = /(?:['’]s|(?<=s)['’])\s+(\p{L}+)/uy;
+
+/** #6680 — `said Alice's sister` with `Alice's Sister` in the cast: the word behind the
+    possessive is another character's, so the owner is not the one meant. */
+function ownsAnothersName(lower: string, end: number, id: string, index: NameIndex): boolean {
+  OWNED_WORD_RE.lastIndex = end;
+  const owned = OWNED_WORD_RE.exec(lower)?.[1];
+  const other = owned ? rosterIdOf(owned, index) : null;
+  return other !== null && other !== id;
 }
 
 /** A subject pronoun (per the language's `pronouns` regexes) — used to detect
@@ -155,18 +172,6 @@ function isPronounToken(tok: string, index: NameIndex): boolean {
   return [p.firstPerson, p.male, p.female].some((re) => re != null && re.test(w));
 }
 
-/* The owner in `said Alice's sister` or `said James' wife`: a possessive mark and
-   another word behind a name, a bare apostrophe after a final s only. Sticky, for
-   `lastIndex` at the end of the name. */
-const OWNS_NEXT_WORD_RE = /(?:['’]s|(?<=s)['’])\s+\p{L}/iuy;
-
-function ownsNextWord(lower: string, start: number, end: number): boolean {
-  OWNS_NEXT_WORD_RE.lastIndex = end;
-  if (!OWNS_NEXT_WORD_RE.test(lower)) return false;
-  /* The mark behind `‘James’` closes the quotation of a name. */
-  return lower[end + 1] === 's' || !/[‘'’]/u.test(lower[start - 1] ?? '');
-}
-
 /** A subject name, or the subject pronoun that stands where a name would be taken. */
 export type SubjectHit = { id: string; tokenStart: number } | { id: null; pronoun: string };
 
@@ -175,16 +180,17 @@ export type SubjectHit = { id: string; tokenStart: number } | { id: null; pronou
     pronoun), a bystander (after a clause conjunction), or, with
     `pronounBeforeVerbIsSubject` (English only), a name before the verb with a
     subject pronoun between the two (the pronoun is the subject, and it is what
-    comes back). A name that owns the next word (`Alice's sister`) is passed over.
+    comes back). A name that owns another character's name (`Alice's sister`) is
+    passed over.
     Language-general: keyed on per-language markers + the shared pronouns.
     Non-CJK opt-in path. */
 export function findSubjectName(text: string, index: NameIndex): SubjectHit | null {
   const toks = tokenizeWithOffsets(text);
   const lower = text.toLowerCase();
   const nameHits = toks
-    .filter((t) => !ownsNextWord(lower, t.start, t.start + t.tok.length))
-    .map((t) => ({ start: t.start, id: rosterIdOf(t.tok, index) }))
-    .filter((t): t is { start: number; id: string } => t.id !== null);
+    .map((t) => ({ start: t.start, end: t.start + t.tok.length, id: rosterIdOf(t.tok, index) }))
+    .filter((t): t is { start: number; end: number; id: string } => t.id !== null)
+    .filter((t) => !ownsAnothersName(lower, t.end, t.id, index));
   if (nameHits.length === 0) return null;
 
   const verbIdx = toks.findIndex((t) => isVerbToken(t.tok, index));
@@ -213,7 +219,7 @@ export function findSubjectName(text: string, index: NameIndex): SubjectHit | nu
     pronounBeforeVerbIsSubject &&
     verbIdx > 0 &&
     isPronounToken(toks[verbIdx - 1].tok, index) &&
-    speechVerbStems.some((s) => toks[verbIdx].tok.startsWith(s))
+    speechVerbStems.some((s) => tokenHasStem(toks[verbIdx].tok, s))
   ) {
     return { id: null, pronoun: toks[verbIdx - 1].tok };
   }

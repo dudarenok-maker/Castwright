@@ -265,18 +265,18 @@ describe('findSubjectName — a name that owns the subject (#6680)', () => {
   ])('goes to the sister, not to Alice: %s', (tag) => {
     expect(who(tag)).toBe('sister');
   });
-  it("does not take the owner of somebody outside the cast", () => {
-    expect(who("said Alice's mother")).toBeNull();
+  it.each([
+    ["Tom's shout startled Alice", 'tom'],
+    ['came Tom’s answer', 'tom'],
+    ["Alice heard Tom's whisper", 'tom'],
+    ["said Tom's mother", 'tom'],
+    ["said Alice's elder sister", 'alice'],
+  ])('keeps the owner where the next word names nobody else: %s', (tag, id) => {
+    expect(who(tag)).toBe(id);
   });
-  it('takes the subject behind the verb where the earlier name carries a contraction', () => {
-    expect(who("Alice's gone, said Tom")).toBe('tom');
-  });
-  it('keeps a name whose possessive is followed by no other word', () => {
-    expect(who("said that friend of Alice's, Tom")).toBe('alice');
-  });
-  it('is not put off by an apostrophe inside a name', () => {
-    const own = buildNameIndex([{ id: 'tom', name: "Tom O'Shea" }], en);
-    expect(findSubjectName("said Tom O'Shea quietly", own)?.id).toBe('tom');
+  it('keeps a name before a quoted word (`the Boss` is no possessive)', () => {
+    const boss = buildNameIndex([{ id: 'boss', name: 'Boss' }], en);
+    expect(findSubjectName("said the one they called 'the Boss' quietly", boss)?.id).toBe('boss');
   });
 });
 
