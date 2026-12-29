@@ -1,6 +1,6 @@
 /* Who shares one series voice (#4948). Taken out of the series rebaseline
    (voice-override-linked.ts), and used by every other series voice write for the
-   "Don't reuse" separation: `inGroup` for the rebaseline's group, `declineApart`
+   "Don't reuse" separation and "Not the same character": `inGroup` for the rebaseline's group, `declineApart`
    for two rows that must not share a voice, and `apartFromOrigin` for a write
    that starts at one row (a design, the drawer's Save, a pick). */
 
@@ -70,6 +70,11 @@ function keepsApart<T extends GroupRow>(source: GroupSource<T>, cand: T): boolea
   return source.row.voiceUuid !== cand.voiceUuid && (keptApart(source.row.voiceUuid) || keptApart(cand.voiceUuid));
 }
 
+/* Is either row marked "Not the same character" as the other? */
+function markedDifferent<T extends GroupRow>(source: GroupSource<T>, cand: T, candBookId: string): boolean {
+  return notLinkedToPair(source.row, candBookId, cand.id) || notLinkedToPair(cand, source.bookId, source.row.id);
+}
+
 /* Is a candidate (in `candBookId`, among that book's `rows`) in the source's rebaseline
    group? `canonicalVoiceId` is the source's write key. */
 export function inGroup<T extends GroupRow>(
@@ -80,10 +85,9 @@ export function inGroup<T extends GroupRow>(
 ): boolean {
   if (declineApart(source, cand, candBookId)) return false;
   /* #6604: "Not the same character" also counts for two rows on one write key. */
-  if (notLinkedToPair(source.row, candBookId, cand.id)) return false;
-  if (notLinkedToPair(cand, source.bookId, source.row.id)) return false;
+  if (markedDifferent(source, cand, candBookId)) return false;
   if (source.linkIdOf(cand, rows) === source.canonicalVoiceId) return true; // shared write key
-  if (BUCKET_IDS.has(cand.id)) return false;
+  if (BUCKET_IDS.has(cand.id) || BUCKET_IDS.has(source.row.id)) return false;
   return intersects(tokensFor(cand), tokensFor(source.row));
 }
 
@@ -165,7 +169,8 @@ async function linkStepper(books: GroupBook[]): Promise<(row: ChainRow) => { row
 }
 
 /* The test a series voice write applies to each row before it reads or writes it: the
-   row is kept apart from the origin (`keepsApart`), or it has no Qwen slot of its own
+   row is marked "Not the same character" as the origin in either row (#6604), or kept
+   apart from it (`keepsApart`), or it has no Qwen slot of its own
    and its `matchedFrom` chain leads to a row that is. The origin row itself never is,
    and a chain that reaches it stops there: that row follows the origin.
    The origin's OWN decline mark is not read here: a separation records its uuid
@@ -200,7 +205,7 @@ export async function apartFromOrigin(
   const isOrigin = (c: ChainRow, dir: string): boolean => dir === originDir && c.id === origin.characterId;
   const direct = (c: ChainRow, dir: string): boolean => {
     const candBookId = byDir.get(dir)?.bookId;
-    return !!candBookId && !isOrigin(c, dir) && keepsApart(source, c);
+    return !!candBookId && !isOrigin(c, dir) && (markedDifferent(source, c, candBookId) || keepsApart(source, c));
   };
 
   return (candidate, bookDir) => {

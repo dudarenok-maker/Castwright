@@ -31,7 +31,9 @@
        row that is not here, so the server would refuse it.
      - `keepsClone`: the opened book has a clone for the character, which no
        approve replaces.
-     - `alsoReaches`: characters on other rows that the approve would write too.
+     - `alsoReaches`: characters on other rows whose voice the approve would change too.
+     - `designReaches`: those whose voice a new design for the row changes, at once: it writes
+       the file they play. The window designs nothing for either kind of row on its own.
      - `members`: the characters the row stands for, its first one first.
 
    #6604 — every row gets a `rowKey`. Two rows kept apart can share an `id`, so
@@ -68,7 +70,14 @@ interface Node extends PersonSide {
       `sourceBookId` (stamped by GET /series-cast). Empty when unknown (tests /
       a book outside any series); the notLinkedTo guard simply can't fire then. */
   bookId: string;
+  /** The row only borrows its link, so a design first moves it off that voice. */
+  borrows: boolean;
 }
+
+/* The row plays the file of its uuid or link id: a design's, not a My voice or a clone. With no
+   voice of its own it can still do so, through its link. */
+const playsDesign = ({ c }: Node): boolean =>
+  hasSlot(c) && !c.overrideTtsVoices?.qwen?.libraryUuid && !hasClone(c);
 
 /* #6604 — the voice and the marks of one row. `nodes` are its members, the first one its own. */
 function carryVoice(
@@ -140,7 +149,14 @@ export function mergeSeriesCast(
   }
   const nodeOf = (c: Character, bookId: string, bookCast: Character[]): Node => {
     const row = withoutBorrowedVoice(c);
-    return { c, row, bookId, linkId: writeKey(row, bookCast), nameKeys: nameKeysOf(row) };
+    return {
+      c,
+      row,
+      bookId,
+      linkId: writeKey(row, bookCast),
+      nameKeys: nameKeysOf(row),
+      borrows: borrowsVoiceLink(row, bookCast),
+    };
   };
   const nodes: Node[] = [
     ...anchor.map((c) => nodeOf(c, anchorBookId, own)),
@@ -154,20 +170,22 @@ export function mergeSeriesCast(
      since only the decliner carries the marker and its followers sit on its uuid. The server
      also reads a separation record the client cannot see, so a "Don't reuse" voice whose
      decliner is not in this series cast (an unconfirmed book) still collapses here. */
-  const declinerUuids = new Set(
-    nodes
-      .filter((x) => !!x.c.voiceUuid && (x.c.declinedVoiceFrom ?? []).length > 0)
-      .map((x) => x.c.voiceUuid as string),
-  );
+  /* `as`: the rows as shown, or as the server reads them. */
+  const declinerUuidsOf = (as: 'c' | 'row') =>
+    new Set(
+      nodes
+        .filter((x) => !!x[as].voiceUuid && (x[as].declinedVoiceFrom ?? []).length > 0)
+        .map((x) => x[as].voiceUuid as string),
+    );
+  const declinerUuids = { c: declinerUuidsOf('c'), row: declinerUuidsOf('row') };
   const declines = (row: Character, other: Character, otherBookId: string) =>
     (!!otherBookId && (row.declinedVoiceFrom ?? []).includes(otherBookId)) ||
     (!!other.voiceUuid && (row.declinedVoiceUuids ?? []).includes(other.voiceUuid));
-  /* `as`: the rows as shown, or as the server reads them. */
   const declineApart = (a: Node, b: Node, as: 'c' | 'row') =>
     declines(a[as], b[as], b.bookId) ||
     declines(b[as], a[as], a.bookId) ||
     (a[as].voiceUuid !== b[as].voiceUuid &&
-      [a[as].voiceUuid, b[as].voiceUuid].some((u) => !!u && declinerUuids.has(u)));
+      [a[as].voiceUuid, b[as].voiceUuid].some((u) => !!u && declinerUuids[as].has(u)));
   const keptApart = (a: Node, b: Node) =>
     markedDifferent(a, b) || declineApart(a, b, 'c') || declineApart(a, b, 'row');
 
@@ -199,12 +217,63 @@ export function mergeSeriesCast(
     else rows.push([node]);
   }
 
-  /* Would an approve that starts at `from` write `to`? As the server decides it, for which an
-     equal link id is still enough (#6597 ends that; then this is `same` alone). */
-  const reaches = (from: Node, to: Node) =>
-    !markedDifferent(from, to) &&
-    !declineApart(from, to, 'row') &&
-    (from.linkId === to.linkId || same(from, to));
+  /* A row that only borrows its link leaves it, and the voice it had there, when it is designed. */
+  const asDesigned = (n: Node): Node =>
+    n.borrows ? { ...n, linkId: n.row.id, row: { ...n.row, voiceUuid: undefined } } : n;
+  const apart = (from: Node, to: Node) => markedDifferent(from, to) || declineApart(from, to, 'row');
+
+  /* Would an approve that starts at `from`, with a new design or without, write `to`? As the
+     server decides it, for which an equal link id is still enough (#6597 ends that; then this is
+     `same` alone). */
+  const reaches = (from: Node, to: Node) => {
+    /* The design of `from` moves such a row off their one voice, and off its link too. */
+    const moved = !!to.row.voiceUuid && to.row.voiceUuid === from.row.voiceUuid;
+    return [from, asDesigned(from)].some(
+      (f) =>
+        !apart(f, to) &&
+        (f.linkId === to.linkId || (moved && f.linkId === asDesigned(to).linkId) || same(from, to)),
+    );
+  };
+
+  /* The first design of a row with an old "Don't reuse" mark separates it, and takes along the rows
+     on its link id: in its own book, and in a book where one of them is linked to it. */
+  const rawLinkId = ({ row }: Node) => row.voiceId ?? row.id;
+  const goesAlong = (n: Node, to: Node): boolean => {
+    if (!n.row.declinedVoiceFrom?.length || rawLinkId(to) !== rawLinkId(n)) return false;
+    if (to.bookId === n.bookId) return !apart(n, to);
+    return nodes.some(
+      (x) => x.bookId === to.bookId && rawLinkId(x) === rawLinkId(n) && chainOf(x).includes(n),
+    );
+  };
+
+  /* Would a new design for `n` change what `to` plays? With a uuid it writes that uuid's file,
+     for everybody on it: no mark counts there, but a row that left the share is moved off first.
+     Without one the row gets a uuid together with the rows on its link id. A row that left the
+     share and that `n` follows is one group with it, and gets the new voice too. */
+  const designChanges = (n: Node, to: Node): boolean => {
+    if (!playsDesign(to)) return false;
+    const from = asDesigned(n);
+    const { voiceUuid, voiceId, ownVoiceId } = to.row;
+    const left = !!ownVoiceId && ownVoiceId === voiceId;
+    const oneGroup = left && chainOf(n).includes(to);
+    const onUuid = from.row.voiceUuid;
+    if (onUuid) {
+      return to.c.voiceUuid === onUuid && (oneGroup || !left || !hasSlot(to.row));
+    }
+    if (voiceUuid) return false;
+    if (goesAlong(n, to)) return true;
+    if (to.linkId !== from.linkId) return false;
+    return oneGroup || (!to.borrows && !apart(from, to));
+  };
+  /* `changed`, with the rows that have no voice of their own and speak through a changed one. */
+  const withFollowers = (changed: Set<Node>): Set<Node> => {
+    const follows = (n: Node) => {
+      if (changed.has(n) || hasSlot(n.row) || hasClone(n.c)) return false;
+      const at = chainOf(n).find((x) => changed.has(x) || hasSlot(x.row));
+      return !!at && changed.has(at);
+    };
+    return new Set([...changed, ...nodes.filter(follows)]);
+  };
 
   const idCount = new Map<string, number>();
   for (const [{ c }] of rows) idCount.set(c.id, (idCount.get(c.id) ?? 0) + 1);
@@ -220,8 +289,13 @@ export function mergeSeriesCast(
       if (!rep.voiceStyle && c.voiceStyle) rep.voiceStyle = c.voiceStyle;
     }
     carryVoice(rep, row, hasVoice, anchorBookId);
-    const also = nodes.filter((n) => !row.includes(n) && !hasClone(n.c) && reaches(first, n));
-    if (also.length > 0) rep.alsoReaches = also.map((n) => n.c);
+    const others = (changed: (n: Node) => boolean): Character[] | undefined => {
+      const all = withFollowers(new Set(nodes.filter(changed)));
+      const out = nodes.filter((n) => all.has(n) && !row.includes(n));
+      return out.length > 0 ? out.map((n) => n.c) : undefined;
+    };
+    rep.alsoReaches = others((n) => !hasClone(n.c) && (n === first || reaches(first, n)));
+    rep.designReaches = others((n) => (n === first ? playsDesign(n) : designChanges(first, n)));
     /* An anchor row keeps the plain id. */
     rep.rowKey =
       nodes.indexOf(first) >= anchor.length && idCount.get(rep.id)! > 1

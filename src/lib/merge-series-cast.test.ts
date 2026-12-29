@@ -580,6 +580,137 @@ describe('mergeSeriesCast — one row is what one approve writes (#6604)', () =>
     expect(ids(out[0].alsoReaches)).toEqual(['b3:w3']);
   });
 
+  /* PR #6738 review pass 2: a design changes somebody else before anything is approved. */
+  const uuid = (id: string, over: Partial<Character> = {}) =>
+    qwen(`qwen-${id}`, { voiceUuid: id, ...over });
+  const designReach = (one: Partial<Character>, two: Partial<Character>, ...rest: Character[]) =>
+    ids(
+      mergeSeriesCast(
+        [char({ id: 'wren', name: 'Wren', ...one })],
+        [char({ id: 'bob', name: 'Bob', sourceBookId: 'b2', ...two }), ...rest],
+        'b1',
+      )[0].designReaches,
+    );
+  const onBob = { voiceId: 'bob' };
+  it.each<[string, Partial<Character>, Partial<Character>, boolean]>([
+    ['on one old voice', { ...onBob, ...qwen('qwen-bob') }, qwen('qwen-bob'), true],
+    ['without a voice here, on the link id of an old one', onBob, qwen('qwen-bob'), true],
+    ['when the other has no voice', onBob, {}, false],
+    ['when the other has a uuid of its own', onBob, uuid('u2'), false],
+    ['on one uuid', uuid('u1'), uuid('u1'), true],
+    ['on one uuid, whatever the marks say', uuid('u1', { notLinkedTo: [{ bookId: 'b2', characterId: 'bob' }] }), uuid('u1'), true],
+    ['on one uuid the other left, which moves off first', uuid('u1'), uuid('u1', { voiceId: 'wren', ownVoiceId: 'wren' }), false],
+    ['on one uuid it only borrowed, which it leaves', uuid('u1', { voiceId: 'x', ownVoiceId: 'x' }), uuid('u1'), false],
+    ['on two uuids', uuid('u1'), uuid('u2'), false],
+    ['beside a My voice', uuid('u1'), { voiceUuid: 'u1', ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'x', libraryUuid: 'l' } } }, false],
+    ['beside a clone', uuid('u1'), uuid('u1', { overrideTtsVoices: { qwen: { name: 'x', provenance: 'cloned' } } }), false],
+    ['marked different on one old voice', { ...onBob, ...qwen('qwen-bob'), notLinkedTo: [{ bookId: 'b2', characterId: 'bob' }] }, qwen('qwen-bob'), false],
+    ['kept apart by "Don\'t reuse" on one old voice', { ...onBob, ...qwen('qwen-bob') }, qwen('qwen-bob', { declinedVoiceFrom: ['b1'] }), false],
+    ['on one voice the other left but this one follows', uuid('u1', link('b2', 'bob')), uuid('u1', { voiceId: 'x', ownVoiceId: 'x', declinedVoiceFrom: ['b1'] }), true],
+    ['on one old voice the other left but this one follows', qwen('qwen-wren', link('b2', 'bob')), qwen('qwen-wren', { voiceId: 'wren', ownVoiceId: 'wren', declinedVoiceFrom: ['b1'] }), true],
+    ['on one uuid the other has left over, with no voice of its own', uuid('u1'), { voiceUuid: 'u1', borrowedVoice: {}, voiceId: 'x', ownVoiceId: 'x', overrideTtsVoices: undefined }, false],
+    ['on one old voice the other left', { voiceId: 'x', ...qwen('qwen-x') }, qwen('qwen-x', { voiceId: 'x', ownVoiceId: 'x' }), false],
+  ])('says whether a design changes the other character: %s', (_name, one, two, changes) => {
+    expect(designReach(one, two)).toEqual(changes ? ['b2:bob'] : undefined);
+  });
+
+  it('counts a row that shows a voice from its link, and plays the file of the uuid it still has', () => {
+    const shown = { ...uuid('u1', { voiceId: 'x', ownVoiceId: 'x' }), borrowedVoice: { ...qwen('qwen-u1') } };
+    expect(designReach(uuid('u1'), shown as Partial<Character>)).toEqual(['b2:bob']);
+    expect(
+      designReach(uuid('u1'), { ...qwen('q'), voiceUuid: 'u1', borrowedVoice: { ...uuid('u1') } } as Partial<Character>),
+    ).toEqual(['b2:bob']);
+  });
+
+  /* The first design of a row with an old "Don't reuse" mark separates it, and takes these along. */
+  it('names who a "Don\'t reuse" row takes along when its first design separates it', () => {
+    const reach = (...rest: Character[]) =>
+      ids(mergeSeriesCast([char({ id: 'wren', name: 'Wren', declinedVoiceFrom: ['b9'] }), ...rest], [], 'b1')[0].designReaches);
+    const borrower = { voiceId: 'wren', ownVoiceId: 'wren', ...qwen('qwen-wren') };
+    const notWren = { notLinkedTo: [{ bookId: 'b1', characterId: 'wren' }] };
+    expect(reach(char({ id: 'bob', name: 'Bob', ...borrower }))).toEqual(['b1:bob']);
+    expect(reach(char({ id: 'bob', name: 'Bob', ...borrower, voiceId: 'x' }))).toBeUndefined();
+    expect(reach(char({ id: 'bob', name: 'Bob', ...borrower, voiceUuid: 'u2' }))).toBeUndefined();
+    expect(reach(char({ id: 'bob', name: 'Bob', ...borrower, ...notWren }))).toBeUndefined();
+
+    const across = (one: Partial<Character>, two: Partial<Character>, ...rest: Character[]) =>
+      ids(
+        mergeSeriesCast(
+          [char({ id: 'wren', name: 'Wren', ...one })],
+          [char({ id: 'bob', name: 'Bob', sourceBookId: 'b2', ...borrower, ...two }), ...rest],
+          'b1',
+        )[0].designReaches,
+      );
+    const marked = { declinedVoiceFrom: ['b9'] };
+    /* A linked row goes along, also one marked "Not the same character", with the rows on its voice. */
+    expect(across(marked, { ...link('b1', 'wren'), ...notWren })).toEqual(['b2:bob']);
+    expect(across({}, { ...link('b1', 'wren'), ...notWren })).toBeUndefined();
+    expect(across(marked, notWren)).toBeUndefined();
+    const linked = char({ id: 'cid', name: 'Cid', sourceBookId: 'b2', voiceId: 'wren', ...link('b1', 'wren') });
+    expect(across(marked, notWren, linked)).toEqual(['b2:bob']);
+    expect(across(marked, notWren, { ...linked, voiceId: 'cid' })).toBeUndefined();
+    expect(across(marked, notWren, { ...linked, sourceBookId: 'b3' })).toBeUndefined();
+  });
+
+  /* A design of a row that only borrows its link puts it on its own id, with a voice of its own. */
+  it('names who an approve reaches from the link id a design leaves the row on', () => {
+    const left = { voiceId: 'x', ownVoiceId: 'x' };
+    const reach = (one: Partial<Character>, two: Partial<Character>, ...rest: Character[]) =>
+      ids(
+        mergeSeriesCast(
+          [char({ id: 'wren', name: 'Wren', ...one })],
+          [char({ id: 'bob', name: 'Bob', sourceBookId: 'b2', ...two }), ...rest],
+          'b1',
+        )[0].alsoReaches,
+      );
+    expect(reach(uuid('u1', left), { voiceId: 'wren' })).toEqual(['b2:bob']);
+    /* It leaves the voice of a "Don't reuse" row with it. */
+    const cid = char({ id: 'cid', name: 'Cid', sourceBookId: 'b3', voiceUuid: 'u1', declinedVoiceFrom: ['b9'] });
+    expect(reach(uuid('u1', left), { voiceId: 'wren' }, cid)).toEqual(['b2:bob']);
+    /* The other row leaves its link when the design moves it off the shared voice. */
+    expect(reach(uuid('u1'), { id: 'wren', ...uuid('u1', left) })).toEqual(['b2:wren']);
+    expect(reach(uuid('u1'), { id: 'wren', ...uuid('u2', left) })).toBeUndefined();
+  });
+
+  it('reads who keeps a voice apart from the rows as they are, not from a voice shown through a link', () => {
+    const shown = {
+      ...char({ id: 'cid', name: 'Cid', sourceBookId: 'b3', declinedVoiceFrom: ['b9'], ...link('b1', 'wren') }),
+      ...uuid('u1'),
+      borrowedVoice: { ...uuid('u1') },
+    } as Character;
+    const out = mergeSeriesCast(
+      [char({ id: 'wren', name: 'Wren', ...uuid('u1') })],
+      [char({ id: 'bob', name: 'Bob', voiceId: 'wren', sourceBookId: 'b2' }), shown],
+      'b1',
+    );
+    expect(ids(out[0].alsoReaches)).toEqual(['b2:bob']);
+  });
+
+  it('counts a character that speaks through a link to one a design or an approve changes', () => {
+    const cid = char({ id: 'cid', name: 'Cid', sourceBookId: 'b3', ...link('b2', 'bob') });
+    expect(designReach(uuid('u1'), uuid('u1'), cid)).toEqual(['b2:bob', 'b3:cid']);
+    /* Not once it has a voice of its own, nor one that follows somebody else. */
+    expect(designReach(uuid('u1'), uuid('u1'), { ...cid, ...uuid('u3') })).toEqual(['b2:bob']);
+    expect(designReach(uuid('u1'), uuid('u2'), cid)).toBeUndefined();
+    const dee = char({ id: 'dee', name: 'Dee', sourceBookId: 'b4', ...uuid('u4'), ...link('b2', 'bob') });
+    expect(designReach(uuid('u1'), uuid('u1'), { ...cid, ...link('b4', 'dee') }, dee)).toEqual(['b2:bob']);
+    /* Nor one that speaks with a clone. */
+    const clone = { overrideTtsVoices: { coqui: { name: 'c', provenance: 'cloned' } } } as Partial<Character>;
+    expect(designReach(uuid('u1'), uuid('u1'), { ...cid, ...clone })).toEqual(['b2:bob']);
+    /* One marked as somebody else than the designed row, which it is linked to. */
+    const own = uuid('u1', { voiceId: 'x', ownVoiceId: 'x' });
+    const eve = { ...cid, ...link('b1', 'wren'), notLinkedTo: [{ bookId: 'b1', characterId: 'wren' }] };
+    expect(designReach(own, {}, eve)).toEqual(['b3:cid']);
+
+    const out = mergeSeriesCast(
+      [char({ id: 'wren', name: 'Wren' })],
+      [char({ id: 'w2', name: 'Wren', sourceBookId: 'b2', ...uuid('u2') }), { ...cid, ...link('b2', 'w2') }],
+      'b1',
+    );
+    expect(out.map((c) => ids(c.members))).toEqual([['b1:wren', 'b2:w2'], ['b3:cid']]);
+    expect(ids(out[0].alsoReaches)).toEqual(['b3:cid']);
+  });
+
   it('follows a link through a book in between, and stops at a loop', () => {
     const out = mergeSeriesCast(
       [char({ id: 'a' })],

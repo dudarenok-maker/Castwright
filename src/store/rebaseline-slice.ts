@@ -23,6 +23,8 @@
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 
 /* Per-character proposal lifecycle:
+   - held:       would need a design that also changes a character of another row, so nothing
+                 is designed until the user ticks it (#6604)
    - pending:    queued, not yet designed
    - designing:  the persona/design calls are in flight
    - ready:      a persona + designed voiceId are in hand
@@ -30,7 +32,14 @@ import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
                  (engine + designed voice) — nothing to design OR write
    - failed:     the persona or design call threw; carries the error
    - applied:    the series-scoped override write landed on approve */
-export type ProposalStatus = 'pending' | 'designing' | 'ready' | 'unchanged' | 'failed' | 'applied';
+export type ProposalStatus =
+  | 'held'
+  | 'pending'
+  | 'designing'
+  | 'ready'
+  | 'unchanged'
+  | 'failed'
+  | 'applied';
 
 export interface Proposal {
   /* #6604 — holds the row key (`Character.rowKey`), here and in every `characterId` of this slice:
@@ -48,8 +57,9 @@ export interface Proposal {
   /** Per-row failure message: a failed row's, or why a Regenerate did not replace the proposal
       the row still holds. */
   error?: string;
-  /** #6601 — the state a re-queued row had a voice in; a failed design goes back to it. */
-  fallback?: 'ready' | 'unchanged';
+  /** #6601 — the state a queued row had before, with a voice or held; a failed design goes back
+      to it. */
+  fallback?: 'ready' | 'unchanged' | 'held';
   /** Whether this row is included in the approve write. Defaults true on a
       ready row; the user can untick it. */
   include: boolean;
@@ -130,16 +140,29 @@ export const rebaselineSlice = createSlice({
     /* Re-queue a proposal (Re-design / Regenerate) — back to pending so it
        shows "Queued…" until the serial design worker reaches it. Keeps the
        existing persona + preview until the new design lands. #6604 — asking for
-       a design ticks the row, as a designed row is. */
+       a design ticks the row, as a designed row is. The window never asks for an
+       unticked row whose design or approve changes somebody else. */
     proposalQueued: (s, a: PayloadAction<{ characterId: string }>) => {
       const p = s.proposals[a.payload.characterId];
       if (p) {
-        if (p.status === 'ready' || p.status === 'unchanged') p.fallback = p.status;
+        if (p.status === 'ready' || p.status === 'unchanged' || p.status === 'held') {
+          p.fallback = p.status;
+        }
         p.status = 'pending';
         p.error = undefined;
         p.includeBefore ??= p.include;
         p.include = true;
       }
+    },
+    /* #6604 — nothing is designed for the row until the user ticks it. One that was unticked
+       in the queue goes back to what it was. */
+    proposalHeld: (s, a: PayloadAction<{ characterId: string }>) => {
+      const p = s.proposals[a.payload.characterId];
+      if (!p) return;
+      p.status = p.fallback ?? 'held';
+      p.include = false;
+      delete p.fallback;
+      delete p.includeBefore;
     },
     /* Mark a single proposal as in-flight. */
     proposalDesigning: (s, a: PayloadAction<{ characterId: string }>) => {
@@ -194,7 +217,7 @@ export const rebaselineSlice = createSlice({
       delete p.includeBefore;
       if (p.fallback) {
         p.status = p.fallback;
-        p.include = p.include && tickedBefore;
+        p.include = p.include && tickedBefore && p.status !== 'held';
         delete p.fallback;
         return;
       }

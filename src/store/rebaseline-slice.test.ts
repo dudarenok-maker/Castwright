@@ -244,6 +244,50 @@ describe('rebaselineSlice — propose', () => {
     expect(s.proposals.maerin.persona).toBe('edited');
   });
 
+  /* #6604: a row that waits for the user's tick before anything is designed. */
+  it('holds a row, unticked, and brings it back there from the queue and from a failed design', () => {
+    const id = { characterId: 'maerin' };
+    let s = reducer(
+      undefined,
+      rebaselineActions.begin({ bookId: 'b1', selectedCharacterIds: ['maerin'] }),
+    );
+    s = reducer(s, rebaselineActions.startProposing({ unticked: ['maerin'] }));
+    s = reducer(s, rebaselineActions.proposalHeld(id));
+    expect(s.proposals.maerin).toMatchObject({ status: 'held', include: false });
+
+    s = reducer(s, rebaselineActions.toggleProposalInclude(id));
+    s = reducer(s, rebaselineActions.proposalQueued(id));
+    s = reducer(s, rebaselineActions.proposalFailed({ ...id, error: 'x' }));
+    expect(s.proposals.maerin).toMatchObject({ status: 'held', include: false, error: 'x' });
+
+    s = reducer(s, rebaselineActions.toggleProposalInclude(id));
+    s = reducer(s, rebaselineActions.proposalQueued(id));
+    s = reducer(s, rebaselineActions.toggleProposalInclude(id));
+    s = reducer(s, rebaselineActions.proposalHeld(id));
+    expect(s.proposals.maerin).toMatchObject({ status: 'held', include: false });
+    expect(s.proposals.maerin).not.toHaveProperty('fallback');
+    expect(s.proposals.maerin).not.toHaveProperty('includeBefore');
+
+    /* Held while ticked: the tick goes. */
+    s = reducer(s, rebaselineActions.toggleProposalInclude(id));
+    s = reducer(s, rebaselineActions.proposalHeld(id));
+    expect(s.proposals.maerin.include).toBe(false);
+  });
+
+  it('gives a ready row unticked in the queue its voice back, unticked', () => {
+    const id = { characterId: 'maerin' };
+    let s = reducer(
+      undefined,
+      rebaselineActions.begin({ bookId: 'b1', selectedCharacterIds: ['maerin'] }),
+    );
+    s = reducer(s, rebaselineActions.startProposing({}));
+    s = reducer(s, rebaselineActions.proposalReady({ ...id, persona: 'p', proposedVoiceId: 'v' }));
+    s = reducer(s, rebaselineActions.proposalQueued(id));
+    s = reducer(s, rebaselineActions.toggleProposalInclude(id));
+    s = reducer(s, rebaselineActions.proposalHeld(id));
+    expect(s.proposals.maerin).toMatchObject({ status: 'ready', proposedVoiceId: 'v', include: false });
+  });
+
   it('toggleProposalInclude flips include for non-failed rows only', () => {
     let s = freshOpen();
     s = reducer(s, rebaselineActions.startProposing({}));

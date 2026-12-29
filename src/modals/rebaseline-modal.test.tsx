@@ -522,6 +522,11 @@ describe('RebaselineModal — stale emotion variants (#4040)', () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId('rebaseline-propose'));
     });
+    /* #6604: the design changes bystander and twin, so it waits for the tick. */
+    expect(designQwenVoice).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText(/^Include Maerin/i));
+    });
     await waitFor(() => {
       for (const id of ['bystander', 'twin']) {
         const c = store.getState().cast.characters.find((x) => x.id === id);
@@ -2620,6 +2625,7 @@ describe('RebaselineModal — the window offers what the server writes (#6604)',
   const LABEL = {
     offered: 'Ready',
     designed: 'Ready',
+    held: 'Not designed yet',
     kept: 'Already on Qwen — kept',
     cloned: 'No voice to offer',
   };
@@ -2638,6 +2644,13 @@ describe('RebaselineModal — the window offers what the server writes (#6604)',
     ];
     setVoiceOverrideLinked.mockImplementation(async (bookId: string, characterId: string) => {
       const row = state.rows.find((r) => BOOKS[r.book] === bookId)!;
+      if (row.refused) {
+        return {
+          canonicalVoiceId: characterId,
+          updated: [],
+          failed: [{ bookId, bookTitle: row.book, error: 'cannot be used here' }],
+        };
+      }
       return {
         canonicalVoiceId: characterId,
         updated: (row.writes ?? [row.book]).map((b) => ({
@@ -2654,10 +2667,13 @@ describe('RebaselineModal — the window offers what the server writes (#6604)',
         <RebaselineModalContainer bookId="book-1" />
       </Provider>,
     );
-    await waitForReady();
-    expect(screen.getAllByTestId(/^rebaseline-row-/).map((el) => el.dataset.testid)).toEqual(
-      state.rows.map((r) => `rebaseline-row-${keyOf(r)}`),
-    );
+    await waitFor(() => expect(store.getState().rebaseline.bookId).toBe('book-1'));
+    /* The narrators come last, and are not selected at first. */
+    const listed = screen.getAllByTestId(/^rebaseline-row-/).map((el) => el.dataset.testid);
+    expect(listed.sort()).toEqual(state.rows.map((r) => `rebaseline-row-${keyOf(r)}`).sort());
+    for (const box of screen.getAllByRole<HTMLInputElement>('checkbox')) {
+      if (!box.checked) fireEvent.click(box);
+    }
     await act(async () => {
       fireEvent.click(screen.getByTestId('rebaseline-propose'));
     });
@@ -2667,7 +2683,7 @@ describe('RebaselineModal — the window offers what the server writes (#6604)',
     for (const r of state.rows) {
       expect(card(r).getByText(LABEL[r.shown])).toBeInTheDocument();
       const box = card(r).queryByRole('checkbox');
-      if (r.shown === 'kept' || r.shown === 'cloned') expect(box).toBeNull();
+      if (!r.gated && (r.shown === 'kept' || r.shown === 'cloned')) expect(box).toBeNull();
       else if (r.ticked) expect(box).toBeChecked();
       else {
         /* Unticked, and it says who else the approve would change. */
@@ -2675,7 +2691,9 @@ describe('RebaselineModal — the window offers what the server writes (#6604)',
         const other = r.book === 'one' ? two : one;
         expect(card(r).getByTestId(/^rebaseline-also-/)).toHaveTextContent(other.name);
       }
-      if (r.ticked) expect(card(r).queryByTestId(/^rebaseline-also-/)).toBeNull();
+      if (!r.gated) expect(card(r).queryByTestId(/^rebaseline-(also|design-changes|tick-first)-/)).toBeNull();
+      expect(card(r).getByRole<HTMLButtonElement>('button', { name: /Re-design/ }).disabled).toBe(r.gated);
+      expect(card(r).getByRole<HTMLButtonElement>('button', { name: /Regenerate/ }).disabled).toBe(r.gated);
     }
     expect(designQwenVoice.mock.calls.map((c) => c.slice(0, 2))).toEqual(
       state.rows.filter((r) => r.shown === 'designed').map((r) => [BOOKS[r.book], state[r.book].id]),
@@ -2690,14 +2708,16 @@ describe('RebaselineModal — the window offers what the server writes (#6604)',
       fireEvent.click(screen.getByTestId('rebaseline-approve'));
     });
     await waitFor(() => expect(store.getState().rebaseline.status).toBe('done'));
-    expect(setVoiceOverrideLinked.mock.calls).toEqual(ticked.map(sent));
+    /* In the order of selection, a narrator last. */
+    expect(setVoiceOverrideLinked.mock.calls).toHaveLength(ticked.length);
+    expect(setVoiceOverrideLinked.mock.calls).toEqual(expect.arrayContaining(ticked.map(sent)));
     for (const r of state.rows) {
       const applied = card(r).queryByText('Applied');
-      if (r.ticked) expect(applied).toBeInTheDocument();
+      if (r.ticked && !r.refused) expect(applied).toBeInTheDocument();
       else expect(applied).toBeNull();
     }
     const now = store.getState().cast.characters[0];
-    if (!ticked.some((r) => (r.writes ?? [r.book]).includes('one'))) expect(now).toEqual(one);
+    if (!ticked.some((r) => !r.refused && (r.writes ?? [r.book]).includes('one'))) expect(now).toEqual(one);
   });
 });
 
@@ -2872,6 +2892,220 @@ describe('RebaselineModal — the texts of a proposal (#6604)', () => {
     expect(text('replaces')).toHaveTextContent(
       'Approve replaces qwen-two in "Book Two" and qwen-three in "Book Three".',
     );
+  });
+
+  /* PR #6738 review pass 2 (B): two characters on one link id. The design itself can change the
+     other one, so nothing is sent for the row before the user ticks it. */
+  describe('a row whose design changes somebody else', () => {
+    const onBob = (over: Partial<Character> = {}) => wren({ voiceId: 'bob', ...over });
+    const bob = (over: Partial<Character> = {}) => inBook('two', { id: 'bob', name: 'Bob', ...over });
+    const both = [[onBob(designed('qwen-bob'))], [bob(designed('qwen-bob'))]] as const;
+    const open = (one: Partial<Character> = {}, two: Partial<Character> = {}) =>
+      propose([onBob(one)], [bob(two)]);
+    const box = () => row().getByRole<HTMLInputElement>('checkbox');
+    const button = (name: RegExp) => row().getByRole<HTMLButtonElement>('button', { name });
+    const click = (el: HTMLElement) =>
+      act(async () => {
+        fireEvent.click(el);
+      });
+    const status = (store: Awaited<ReturnType<typeof propose>>) =>
+      store.getState().rebaseline.proposals.wren.status;
+    /** A design that lands when the test says so. */
+    const slowDesign = () => {
+      let land = () => {};
+      designQwenVoice.mockImplementationOnce(
+        (_book: string, id: string) =>
+          new Promise((resolve) => {
+            land = () => resolve({ voiceId: `qwen-${id}`, previewUrl: 'blob:x' });
+          }),
+      );
+      return () => act(async () => land());
+    };
+
+    it('designs nothing for it at Propose, nor by Re-design, nor after an edit of the persona', async () => {
+      const store = await open();
+      expect(designQwenVoice).not.toHaveBeenCalled();
+      expect(row().getByText('Not designed yet')).toBeInTheDocument();
+      expect(box()).not.toBeChecked();
+      expect(text('also')).toHaveTextContent('Approve also changes the voice of Bob in "Book Two".');
+      expect(text('tick-first')).toHaveTextContent('Tick the row to design a new voice.');
+      fireEvent.change(row().getByLabelText('Voice persona for Wren'), { target: { value: 'gruff' } });
+      expect(button(/Re-design/)).toBeDisabled();
+      expect(button(/Regenerate/)).toBeDisabled();
+      expect(screen.getByTestId('rebaseline-approve')).toBeDisabled();
+      expect(status(store)).toBe('held');
+      expect(designQwenVoice).not.toHaveBeenCalled();
+    });
+
+    it('designs it once the user ticks it, from the persona as it is then', async () => {
+      const store = await open();
+      fireEvent.change(row().getByLabelText('Voice persona for Wren'), { target: { value: 'gruff' } });
+      await click(box());
+      await waitFor(() => expect(status(store)).toBe('ready'));
+      expect(designQwenVoice.mock.calls).toEqual([['book-1', 'wren', expect.objectContaining({ persona: 'gruff' })]]);
+      expect(box()).toBeChecked();
+      expect(text('tick-first')).toBeNull();
+      expect(button(/Re-design/)).toBeEnabled();
+      /* Unticked again, it is not approved and not designed again; ticked again, neither designed. */
+      await click(box());
+      expect(button(/Re-design/)).toBeDisabled();
+      expect(screen.getByTestId('rebaseline-approve')).toBeDisabled();
+      await click(box());
+      expect(designQwenVoice).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('rebaseline-approve')).toBeEnabled();
+    });
+
+    it('asks before it pauses a render to write a missing persona, at the tick and not at Propose', async () => {
+      const store = makeStore([onBob({ voiceStyle: undefined })], []);
+      seedSameCardPersona(store);
+      getSeriesCast.mockResolvedValue({ characters: [bob()] });
+      render(
+        <Provider store={store}>
+          <RebaselineModalContainer bookId="book-1" />
+        </Provider>,
+      );
+      await waitForReady();
+      for (const b of screen.getAllByRole<HTMLInputElement>('checkbox')) if (!b.checked) fireEvent.click(b);
+      const title = 'Pause audio generation to design voices?';
+      await click(screen.getByTestId('rebaseline-propose'));
+      expect(screen.queryByText(title)).toBeNull();
+      expect(status(store)).toBe('held');
+      await click(box());
+      expect(screen.getByText(title)).toBeInTheDocument();
+      expect(status(store)).toBe('held');
+      expect(designQwenVoice).not.toHaveBeenCalled();
+      await click(screen.getByRole('button', { name: 'Pause and design' }));
+      await waitFor(() => expect(status(store)).toBe('ready'));
+      expect(box()).toBeChecked();
+    });
+
+    it('says that the design already changes the other one, when they play one file', async () => {
+      await propose([...both[0]], [...both[1]]);
+      expect(text('design-changes')).toHaveTextContent(
+        'A new design already changes the voice of Bob in "Book Two", before you approve.',
+      );
+      expect(designQwenVoice).not.toHaveBeenCalled();
+    });
+
+    it('does not say so when only the approve changes it', async () => {
+      await open({}, { voiceUuid: 'u-bob', ...designed('qwen-u-bob') });
+      expect(text('also')).toBeInTheDocument();
+      expect(text('design-changes')).toBeNull();
+    });
+
+    it('goes on saying so after the design, which is on the open book only', async () => {
+      designQwenVoice.mockResolvedValueOnce({
+        voiceId: 'qwen-new',
+        previewUrl: 'blob:x',
+        castVoices: [{ id: 'wren', voiceId: 'bob', voiceUuid: 'new', ...designed('qwen-new') }],
+      } as never);
+      const store = await propose([...both[0]], [...both[1]]);
+      await click(box());
+      await click(button(/Re-design/));
+      await waitFor(() => expect(store.getState().cast.characters[0].voiceUuid).toBe('new'));
+      expect(text('design-changes')).toBeInTheDocument();
+    });
+
+    it('lets a kept row be ticked, and only then re-designed', async () => {
+      const store = await propose([...both[0]], [...both[1]]);
+      expect(row().getByText('Already on Qwen — kept')).toBeInTheDocument();
+      expect(button(/Re-design/)).toBeDisabled();
+      expect(text('tick-first')).toHaveTextContent('Tick the row to design a new voice.');
+      await click(box());
+      expect(designQwenVoice).not.toHaveBeenCalled();
+      expect(screen.getByTestId('rebaseline-approve')).toBeDisabled();
+      await click(button(/Re-design/));
+      await waitFor(() => expect(status(store)).toBe('ready'));
+      expect(designQwenVoice).toHaveBeenCalledTimes(1);
+    });
+
+    it('designs nothing for a row unticked again, or a window closed, while it waits', async () => {
+      const zed = wren({ id: 'zed', name: 'Zed', lines: 999 });
+      for (const end of ['untick', 'close'] as const) {
+        designQwenVoice.mockClear();
+        const land = slowDesign();
+        getSeriesCast.mockResolvedValue({ characters: [bob()] });
+        const store = makeStore([zed, onBob()], []);
+        const { unmount } = render(
+          <Provider store={store}>
+            <RebaselineModalContainer bookId="book-1" />
+          </Provider>,
+        );
+        await waitForReady();
+        for (const b of screen.getAllByRole<HTMLInputElement>('checkbox')) if (!b.checked) fireEvent.click(b);
+        await click(screen.getByTestId('rebaseline-propose'));
+        await click(box());
+        expect(status(store)).toBe('pending');
+        await click(end === 'untick' ? box() : screen.getByLabelText('Close'));
+        await land();
+        expect(designQwenVoice.mock.calls.map((c) => c[1])).toEqual(['zed']);
+        if (end === 'untick') {
+          await waitFor(() => expect(store.getState().rebaseline.status).toBe('proposed'));
+          expect(status(store)).toBe('held');
+          expect(box()).not.toBeChecked();
+        }
+        unmount();
+      }
+    });
+
+    it('does not take a tick in the next window for one in the window it was closed in', async () => {
+      const store = makeStore([wren({ id: 'zed', name: 'Zed', lines: 999 }), onBob()], []);
+      getSeriesCast.mockResolvedValue({ characters: [bob()] });
+      const land = [slowDesign(), slowDesign()];
+      render(
+        <Provider store={store}>
+          <RebaselineModalContainer bookId="book-1" />
+        </Provider>,
+      );
+      const proposeAndTick = async () => {
+        await waitForReady();
+        for (const b of screen.getAllByRole<HTMLInputElement>('checkbox')) if (!b.checked) fireEvent.click(b);
+        await click(screen.getByTestId('rebaseline-propose'));
+        await click(box());
+      };
+      await proposeAndTick();
+      act(() => {
+        store.dispatch(uiSlice.actions.closeRebaselineModal());
+        store.dispatch(rebaselineSlice.actions.reset());
+      });
+      act(() => {
+        store.dispatch(uiSlice.actions.openRebaselineModal({ bookId: 'book-1' }));
+      });
+      await proposeAndTick();
+      await land[0]();
+      expect(designQwenVoice.mock.calls.map((c) => c[1])).toEqual(['zed', 'zed']);
+    });
+
+    it('stops asking for the tick once the others are approved', async () => {
+      const store = makeStore([wren({ id: 'zed', name: 'Zed', lines: 999 }), onBob()], []);
+      getSeriesCast.mockResolvedValue({ characters: [bob()] });
+      render(
+        <Provider store={store}>
+          <RebaselineModalContainer bookId="book-1" />
+        </Provider>,
+      );
+      await waitForReady();
+      for (const b of screen.getAllByRole<HTMLInputElement>('checkbox')) if (!b.checked) fireEvent.click(b);
+      await click(screen.getByTestId('rebaseline-propose'));
+      await waitFor(() => expect(screen.getByTestId('rebaseline-approve')).toBeEnabled());
+      expect(text('tick-first')).toBeInTheDocument();
+      await click(screen.getByTestId('rebaseline-approve'));
+      await waitFor(() => expect(store.getState().rebaseline.status).toBe('done'));
+      expect(status(store)).toBe('held');
+      expect(text('tick-first')).toBeNull();
+    });
+
+    it('goes back to waiting when the design fails, and can be ticked again', async () => {
+      const store = await open();
+      designQwenVoice.mockRejectedValueOnce(new Error('sidecar down'));
+      await click(box());
+      await waitFor(() => expect(status(store)).toBe('held'));
+      expect(row().getByRole('alert')).toHaveTextContent('sidecar down');
+      expect(box()).not.toBeChecked();
+      await click(box());
+      await waitFor(() => expect(status(store)).toBe('ready'));
+      expect(row().queryByRole('alert')).toBeNull();
+    });
   });
 
   it('plays the current voice of each of two rows with one id from its own book', async () => {

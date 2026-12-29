@@ -98,6 +98,11 @@ function cardOf(c: Character, voices: Voice[], openedBookId: string): Voice | un
   return voices.find((v) => v.id === c.id && v.bookId === (c.sourceBookId ?? openedBookId));
 }
 
+/* #6604 — a new design or an approve of this row also changes the voice of a character on another
+   row, so neither happens before the user ticks it. */
+const changesOthers = (c: Character | undefined): boolean =>
+  !!c?.alsoReaches || !!c?.designReaches;
+
 /* The voice a row was given for the engine it plays on; none for an automatic one. */
 function chosenVoice(c: Character, projectEngine: TtsEngine): string | undefined {
   const engine = c.ttsEngine ?? projectEngine;
@@ -264,7 +269,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
   );
 
   /* The cast the modal works from: the anchor merged with every series-mate,
-     deduped by the override write key (see mergeSeriesCast) with line counts summed
+     one row per person (see mergeSeriesCast) with line counts summed
      series-wide. Falls back to the anchor alone while siblings load. */
   const characters = useMemo(
     () => mergeSeriesCast(anchorCharacters, siblingCharacters ?? [], bookId),
@@ -299,7 +304,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
      call hits the sidecar at a time. Re-design/Regenerate therefore JOIN the
      queue (the row shows "Queued…") instead of firing a competing request that
      contends for the GPU and times out. */
-  const designQueueRef = useRef<Array<{ characterId: string; persona: string }>>([]);
+  const designQueueRef = useRef<Array<{ characterId: string; persona: string; tied: boolean }>>([]);
   const drainingRef = useRef(false);
   const settleAfterDrainRef = useRef(false);
 
@@ -350,6 +355,11 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     for (const c of characters) map.set(keyOf(c), c);
     return map;
   }, [characters]);
+
+  /* #6604 — the rows as they were at Propose: a design is mirrored into the open book only, and
+     who shares a voice with whom must not be worked out from half of the change. */
+  const [proposedRows, setProposedRows] = useState(charById);
+  const isTied = (rowKey: string) => changesOthers(proposedRows.get(rowKey));
 
   /* Stable top-to-bottom order: most-spoken first (matches the setup step),
      name as the tie-break. Used for BOTH the rendered row order and the design
@@ -434,6 +444,14 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     drainingRef.current = true;
     while (designQueueRef.current.length > 0) {
       const job = designQueueRef.current.shift()!;
+      /* #6604 — asked again here: the user may have unticked the row, or closed the window. */
+      const ticked =
+        shownBookRef.current === bookId &&
+        store.getState().rebaseline.proposals[job.characterId]?.include;
+      if (job.tied && !ticked) {
+        dispatchToRun(rebaselineActions.proposalHeld({ characterId: job.characterId }));
+        continue;
+      }
       await designOne(job.characterId, job.persona);
     }
     drainingRef.current = false;
@@ -449,8 +467,20 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
      "Queued…" until the worker reaches it — it never jumps the queue. */
   function enqueueDesign(characterId: string, persona: string) {
     dispatch(rebaselineActions.proposalQueued({ characterId }));
-    designQueueRef.current.push({ characterId, persona });
+    designQueueRef.current.push({ characterId, persona, tied: isTied(characterId) });
     void drainDesignQueue();
+  }
+
+  /* #6604 — the tick a held row waited for also starts its design. */
+  function toggleInclude(characterId: string) {
+    const persona = proposals[characterId]?.persona.trim();
+    const toggle = () => {
+      const held = store.getState().rebaseline.proposals[characterId]?.status === 'held';
+      dispatch(rebaselineActions.toggleProposalInclude({ characterId }));
+      if (held) enqueueDesign(characterId, persona ?? '');
+    };
+    if (proposals[characterId]?.status === 'held' && !persona) designGuard(toggle);
+    else toggle();
   }
 
   /* Propose step — flip to the proposing phase immediately (so the queued rows
@@ -468,8 +498,9 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
          that voice with NO re-design, marked ready so approve re-applies it
          (the series write also fixes the engine — see server applyOverride);
        - otherwise → enqueue a fresh design.
-     A row whose approve would also write a character of another row
-     (`alsoReaches`) starts unticked (#6604).
+     A row whose approve or new design would also change the voice of a character of
+     another row (`changesOthers`) starts unticked, and its design is held until
+     the user ticks it (#6604).
      designOne reuses an existing persona and generates one only when missing,
      so we never rebuild a persona OR a voice that already exists. Per-character
      failures don't abort the run. */
@@ -477,7 +508,9 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     if (status !== 'setup' || drainingRef.current) return;
     /* Asks only when a persona will be written: designOne generates one just for a row it designs
        (no existing Qwen voice) whose seed is empty — see runProposeNow's branches. */
-    const designed = selectedCharacterIds.filter((id) => planFor(charById.get(id)).kind === 'design');
+    const designed = selectedCharacterIds.filter(
+      (id) => planFor(charById.get(id)).kind === 'design' && !changesOthers(charById.get(id)),
+    );
     const rows = characters.map((c) => ({ id: keyOf(c), voiceStyle: c.voiceStyle }));
     if (designWillGeneratePersona(rows, designed)) designGuard(runProposeNow);
     else runProposeNow();
@@ -488,7 +521,8 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
       const c = charById.get(id);
       if (c?.voiceStyle) seeds[id] = c.voiceStyle;
     }
-    const unticked = selectedCharacterIds.filter((id) => charById.get(id)?.alsoReaches);
+    setProposedRows(charById);
+    const unticked = selectedCharacterIds.filter((id) => changesOthers(charById.get(id)));
     dispatch(rebaselineActions.startProposing({ personaSeeds: seeds, unticked }));
     settleAfterDrainRef.current = true;
     const ordered = [...selectedCharacterIds].sort(orderByLineDesc);
@@ -507,8 +541,10 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         dispatch(
           rebaselineActions.proposalUnchanged({ characterId: id, proposedVoiceId: plan.voice }),
         );
+      } else if (changesOthers(charById.get(id))) {
+        dispatch(rebaselineActions.proposalHeld({ characterId: id }));
       } else {
-        designQueueRef.current.push({ characterId: id, persona: seeds[id] ?? '' });
+        designQueueRef.current.push({ characterId: id, persona: seeds[id] ?? '', tied: false });
       }
     }
     void drainDesignQueue();
@@ -834,6 +870,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
                 proposals={proposalList}
                 ttsModelKey={ttsModelKey}
                 charById={charById}
+                proposedRows={proposedRows}
                 bookTitleOf={namesakeBooks(characters)}
                 cardOf={(c) => cardOf(c, voices, bookId)}
                 playbackUrl={playback.currentUrl}
@@ -847,9 +884,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
                 onRedesign={(characterId, persona) => {
                   if (persona.trim()) enqueueDesign(characterId, persona.trim());
                 }}
-                onToggleInclude={(characterId) =>
-                  dispatch(rebaselineActions.toggleProposalInclude({ characterId }))
-                }
+                onToggleInclude={toggleInclude}
                 done={status === 'done'}
               />
             )}
@@ -1054,6 +1089,7 @@ function CharacterToggleRow({
 function ProposeStep({
   proposals,
   charById,
+  proposedRows,
   bookTitleOf,
   cardOf,
   ttsModelKey,
@@ -1069,6 +1105,8 @@ function ProposeStep({
 }: {
   proposals: Proposal[];
   charById: Map<string, Character>;
+  /** The rows as they were at Propose: who else a row changes is read from them. */
+  proposedRows: Map<string, Character>;
   bookTitleOf: (c: Character) => string | undefined;
   cardOf: (c: Character) => Voice | undefined;
   ttsModelKey: TtsModelKey;
@@ -1119,7 +1157,11 @@ function ProposeStep({
         const cloneRow = members.find(hasClone);
         const noOffer = !!character.clonedNoneHere || !!character.linkedVoiceOnly;
         const proposedName = (!(noOffer && p.status === 'unchanged') && p.proposedVoiceId) || '';
-        const canBeTicked = !done && p.status !== 'failed' && p.status !== 'unchanged';
+        const proposedRow = proposedRows.get(p.characterId);
+        const tied = !done && changesOthers(proposedRow);
+        /* A kept row that changes others is ticked to allow its Re-design. */
+        const canBeTicked = !done && p.status !== 'failed' && (p.status !== 'unchanged' || tied);
+        const others = (cs: Character[]) => listed(cs.map((c) => `${c.name} in ${inBookOf(c)}`));
         return (
           <article
             key={p.characterId}
@@ -1144,6 +1186,9 @@ function ProposeStep({
                   <h4 className="text-sm font-bold text-ink">{character.name}</h4>
                   {bookTitle && (
                     <span className="text-xs text-ink/60 break-words min-w-0">{bookTitle}</span>
+                  )}
+                  {p.status === 'held' && (
+                    <span className="text-[11px] text-ink/60">Not designed yet</span>
                   )}
                   {p.status === 'pending' && (
                     <span className="inline-flex items-center gap-1 text-[11px] text-ink/60">
@@ -1266,13 +1311,29 @@ function ProposeStep({
                         The cloned voice in {inBookOf(cloneRow)} stays as it is.
                       </p>
                     )}
-                    {canBeTicked && p.status !== 'applied' && character.alsoReaches && (
+                    {tied && p.status !== 'applied' && proposedRow?.designReaches && (
+                      <p
+                        data-testid={`rebaseline-design-changes-${p.characterId}`}
+                        className="mt-1 text-[11px] text-ink/70 leading-relaxed break-words"
+                      >
+                        A new design already changes the voice of {others(proposedRow.designReaches)},
+                        before you approve.
+                      </p>
+                    )}
+                    {tied && p.status !== 'applied' && proposedRow?.alsoReaches && (
                       <p
                         data-testid={`rebaseline-also-${p.characterId}`}
                         className="mt-1 text-[11px] text-ink/70 leading-relaxed break-words"
                       >
-                        Approve also changes the voice of{' '}
-                        {listed(character.alsoReaches.map((c) => `${c.name} in ${inBookOf(c)}`))}.
+                        Approve also changes the voice of {others(proposedRow.alsoReaches)}.
+                      </p>
+                    )}
+                    {tied && p.status !== 'applied' && !p.include && (
+                      <p
+                        data-testid={`rebaseline-tick-first-${p.characterId}`}
+                        className="mt-1 text-[11px] text-ink/70 leading-relaxed break-words"
+                      >
+                        Tick the row to design a new voice.
                       </p>
                     )}
                     <button
@@ -1309,6 +1370,7 @@ function ProposeStep({
                           disabled={
                             p.status === 'designing' ||
                             p.status === 'pending' ||
+                            (tied && !p.include) ||
                             p.persona.trim().length === 0
                           }
                           data-testid={`rebaseline-redesign-${p.characterId}`}
@@ -1319,7 +1381,11 @@ function ProposeStep({
                         <button
                           type="button"
                           onClick={() => onRegenerate(p.characterId)}
-                          disabled={p.status === 'designing' || p.status === 'pending'}
+                          disabled={
+                            p.status === 'designing' ||
+                            p.status === 'pending' ||
+                            (tied && !p.include)
+                          }
                           data-testid={`rebaseline-regenerate-${p.characterId}`}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold bg-peach/15 text-magenta hover:bg-peach/25 disabled:opacity-40 disabled:cursor-wait min-h-[32px]"
                         >

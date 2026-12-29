@@ -17,9 +17,11 @@ export type Character = components['schemas']['Character'] & {
   linkedVoiceOnly?: true;
   keepsClone?: true;
   /* #6604 — also from mergeSeriesCast: the characters a merged row stands for, its first one
-     first, and the ones on other rows that an approve of it would write too. */
+     first, and the ones on other rows whose voice an approve of it changes too, or already a
+     new design for it, before any approve. */
   members?: Character[];
   alsoReaches?: Character[];
+  designReaches?: Character[];
 };
 /* `phase` is a UI-only sub-state set from the `chapter_assembling`,
    `chapter_verifying`, `chapter_recovering`, and `chapter_preparing_voice` SSE
