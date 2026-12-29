@@ -448,7 +448,7 @@ async function voiceToLeaveWith(row: PersistedCharacter, key: string, played: bo
 
 /* #6585 -- `qwen`, with each name under the key left behind on the copy's. A variant the copy
    does not carry goes. */
-function onCopy(qwen: NonNullable<SavedRow['qwen']>, { fromKey, copy }: LeftVoice): NonNullable<SavedRow['qwen']> {
+export function onCopy(qwen: NonNullable<SavedRow['qwen']>, { fromKey, copy }: Pick<LeftVoice, 'fromKey' | 'copy'>): NonNullable<SavedRow['qwen']> {
   const slot = { ...qwen } as NonNullable<SavedRow['qwen']> & { variants?: Record<string, { name: string }> };
   if (slot.name === fromKey) slot.name = copy!.key;
   const variants = Object.entries(slot.variants ?? {}).flatMap(([emotion, v]) => {

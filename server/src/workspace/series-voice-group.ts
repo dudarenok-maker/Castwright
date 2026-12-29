@@ -12,7 +12,7 @@ import { asRejoining, hasSlot, voiceLinkId, type BorrowableRow } from './borrowe
 import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { BOOKS_ROOT, castJsonPath, stateJsonPath } from './paths.js';
 import { listDirsStrict } from './scan-blind.js';
-import { BUCKET_IDS, intersects, notLinkedToPair, samePerson, tokensFor } from './same-person.js';
+import { samePerson } from './same-person.js';
 import { isDeclineSeparatedVoiceSync } from './separated-voices.js';
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
@@ -313,7 +313,8 @@ export async function assignGroup(books: GroupBook[], pickedDir: string, pickedI
     declinerUuids: declinerUuidsOf(books.flatMap((b) => b.rows)),
   };
   /* #6283 — as the rebaseline reads it: a row with a voice of its own can rejoin. */
-  const pickedKey = voiceLinkId(asRejoining(picked), home.rows);
+  const linkIdOf = (row: ChainRow, rows: ChainRow[]): string => voiceLinkId(asRejoining(row), rows);
+  const pickedKey = linkIdOf(picked, home.rows);
   const step = await linkStepper(books);
   const leadsTo = (from: ChainRow, to: ChainRow): boolean => {
     const seen = new Set<ChainRow>([from]);
@@ -325,15 +326,15 @@ export async function assignGroup(books: GroupBook[], pickedDir: string, pickedI
   };
 
   return {
-    /** `no`: somebody else. `apart`: the same person, kept apart by "Don't reuse". */
+    /** `no`: somebody else (`samePerson`, as for the rebaseline). `apart`: the same person, kept
+        apart by "Don't reuse". */
     membership(cand: ChainRow, book: GroupBook): 'in' | 'apart' | 'no' {
       const candBookId = book.bookId as string;
-      if (notLinkedToPair(picked, candBookId, cand.id) || notLinkedToPair(cand, source.bookId, picked.id)) return 'no';
-      const same =
-        voiceLinkId(asRejoining(cand), book.rows) === pickedKey ||
-        (!BUCKET_IDS.has(cand.id) && intersects(tokensFor(cand), tokensFor(picked))) ||
-        leadsTo(cand, picked) ||
-        leadsTo(picked, cand);
+      const same = samePerson(
+        { row: picked, bookId: source.bookId, linkId: pickedKey },
+        { row: cand, bookId: candBookId, linkId: linkIdOf(cand, book.rows) },
+        leadsTo,
+      );
       if (!same) return 'no';
       return declineApart(source, cand, candBookId) ? 'apart' : 'in';
     },

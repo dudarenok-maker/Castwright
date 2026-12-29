@@ -1,7 +1,7 @@
 /* Plan 317 part 4 (#6597), rows 51 to 57: Wren carries `voiceId: bob`. A series-wide re-voice of
    her must not take Bob along unless the two are one person. "Bob is unchanged" is read from his
    row and from the bytes of the file it would render, after the write and after a design of Wren.
-   STATES is one table for every series write. */
+   STATES is one table for every series write: the rebaseline and "All books" of a My voice. */
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,6 +44,8 @@ let audioDir: string;
 let app: Express;
 let makeBookId: (a: string, s: string, t: string) => string;
 let qwenVoicePtPath: (name: string) => string;
+let qwenVoiceWavPath: (name: string) => string;
+let writeEntry: typeof import('../workspace/voice-library.js').writeEntry;
 let qwenStorageKey: typeof import('../tts/voice-mapping.js').qwenStorageKey;
 const fetchMock = vi.fn();
 
@@ -243,12 +245,15 @@ beforeAll(async () => {
   vi.stubGlobal('fetch', fetchMock);
   const { qwenVoiceRouter } = await import('./qwen-voice.js');
   const { voiceOverrideLinkedRouter } = await import('./voice-override-linked.js');
-  ({ makeBookId, qwenVoicePtPath } = await import('../workspace/paths.js'));
+  const { voiceLibraryRouter } = await import('./voice-library.js');
+  ({ writeEntry } = await import('../workspace/voice-library.js'));
+  ({ makeBookId, qwenVoicePtPath, qwenVoiceWavPath } = await import('../workspace/paths.js'));
   ({ qwenStorageKey } = await import('../tts/voice-mapping.js'));
   app = express();
   app.use(express.json());
   app.use('/api/books', qwenVoiceRouter);
   app.use('/api/books', voiceOverrideLinkedRouter);
+  app.use('/api/voice-library', voiceLibraryRouter);
 });
 
 beforeEach(() => {
@@ -350,5 +355,161 @@ describe('who is outside the group', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.canonicalVoiceId).toBe('bob');
+  });
+});
+
+/* "All books in the series" of a My voice, as the page sends it: the question first, then the
+   answer with its digest. */
+describe('"All books" of a My voice and Bob', () => {
+  beforeEach(async () => {
+    await writeEntry({
+      voiceUuid: 'lib-new',
+      name: 'Library Voice',
+      provenance: 'designed',
+      tags: [],
+      pinned: false,
+      engines: {},
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    writePt('lib-new', 'LIBRARY-VOICE');
+  });
+
+  const assign = (wrenIn: string, confirm: Row) =>
+    request(app)
+      .post('/api/voice-library/lib-new/assign')
+      .send({ bookId: bookId(wrenIn), characterId: 'wren', modelKey: QWEN_KEY, confirm });
+  const ask = (wrenIn: string) => assign(wrenIn, { series: 'all' });
+  const answer = (wrenIn: string, asked: { body: Row }) =>
+    assign(wrenIn, {
+      replace: true,
+      switchEngine: true,
+      series: 'all',
+      seriesDigest: asked.body.seriesDigest,
+    });
+  const assignAll = async (wrenIn: string) => answer(wrenIn, await ask(wrenIn));
+
+  it.each(STATES)('row $row: $title', async (s) => {
+    s.world();
+    const before = bobNow(s);
+
+    const asked = await ask(s.wrenIn);
+    expect(asked.status).toBe(409);
+    if (!s.bobChanges && s.bobIn !== s.wrenIn) {
+      expect(asked.body.seriesBooks.map((b: Row) => b.bookId)).not.toContain(bookId(s.bobIn));
+    }
+    const res = await answer(s.wrenIn, asked);
+
+    expect(res.status).toBe(200);
+    const written = readRow(s.wrenIn, 'wren');
+    expect(written.voiceId).toBe(s.key);
+    expect(written.overrideTtsVoices.qwen.libraryUuid).toBe('lib-new');
+    if (s.also) {
+      const other = readRow(s.also.book, s.also.id);
+      expect(other.voiceId).toBe(s.key);
+      expect(other.voiceUuid).toBe(written.voiceUuid);
+      expect(other.ownVoiceId).toBeUndefined();
+      expect(other.overrideTtsVoices.qwen.libraryUuid).toBe('lib-new');
+    }
+    if (s.bobChanges) {
+      expect(readRow(s.bobIn, 'bob').overrideTtsVoices.qwen.libraryUuid).toBe('lib-new');
+      expect(readRow(s.bobIn, 'bob').voiceUuid).toBe(written.voiceUuid);
+    } else expect(bobNow(s)).toEqual(before);
+
+    expect((await design(s.wrenIn)).status).toBe(200);
+
+    const wrenSound = sound(readRow(s.wrenIn, 'wren'));
+    expect(wrenSound).toBe('STAGED-BY-SIDECAR');
+    if (s.bobChanges) expect(bobNow(s).sound).toBe(wrenSound);
+    else expect(bobNow(s)).toEqual(before);
+  });
+
+  it('a written row kept apart by the picked row still counts as inside: the key stays', async () => {
+    writeBook('Book One', 1, [
+      wren({ sharedVoiceId: 'bob', declinedVoiceFrom: [bookId('Book Two')] }, 'bob-uuid'),
+    ]);
+    writeBook('Book Two', 2, [bob({ voiceId: 'bob', sharedVoiceId: 'bob' })]);
+
+    expect((await assignAll('Book One')).status).toBe(200);
+
+    expect(readRow('Book One', 'wren').voiceId).toBe('bob');
+    expect(readRow('Book Two', 'bob').voiceId).toBe('bob');
+    expect(readRow('Book Two', 'bob').overrideTtsVoices.qwen.libraryUuid).toBe('lib-new');
+  });
+
+  it('a row that plays the library voice and keeps a designed Qwen voice takes its sound along', async () => {
+    writeFileSync(qwenVoiceWavPath('qwen-lib-new__master'), 'REF-CLIP');
+    writePt('three-uuid', 'THREE-VOICE');
+    const coqui = { name: 'xtts-lib-new', libraryUuid: 'lib-new', provenance: 'designed' };
+    writeBook('Book One', 1, [wren({}, 'bob-uuid')]);
+    writeBook('Book Two', 2, [bob()]);
+    for (const [title, position, uuid] of [
+      ['Book Three', 3, 'bob-uuid'],
+      ['Book Four', 4, 'bob-uuid'],
+      ['Book Five', 5, 'three-uuid'],
+    ] as const) {
+      writeBook(title, position, [
+        wren(
+          { ttsEngine: 'coqui', overrideTtsVoices: { coqui, qwen: { name: `qwen-${uuid}` } } },
+          uuid,
+        ),
+      ]);
+    }
+    const before = bobNow({ bobIn: 'Book Two' });
+
+    expect((await assignAll('Book One')).status).toBe(200);
+
+    const shared = readRow('Book One', 'wren').voiceUuid;
+    expect(shared).not.toBe('bob-uuid');
+    for (const title of ['Book Three', 'Book Four']) {
+      const row = readRow(title, 'wren');
+      expect(row.voiceUuid).toBe(shared);
+      expect(row.overrideTtsVoices).toEqual({ coqui, qwen: { name: `qwen-${shared}` } });
+      expect(sound(row)).toBe('BOB-VOICE');
+    }
+    /* Another file cannot sit under the shared uuid: it gets a copy of its own. */
+    const five = readRow('Book Five', 'wren');
+    expect(five.voiceUuid).not.toBe(shared);
+    expect(five.voiceUuid).not.toBe('three-uuid');
+    expect(five.overrideTtsVoices.qwen.name).toBe(`qwen-${five.voiceUuid}`);
+    expect(sound(five)).toBe('THREE-VOICE');
+    expect(bobNow({ bobIn: 'Book Two' })).toEqual(before);
+  });
+
+  it('a row that keeps a designed Qwen voice is not copied when the uuid stays', async () => {
+    writeFileSync(qwenVoiceWavPath('qwen-lib-new__master'), 'REF-CLIP');
+    const coqui = { name: 'xtts-lib-new', libraryUuid: 'lib-new', provenance: 'designed' };
+    const overrideTtsVoices = { coqui, qwen: { name: 'qwen-wren-uuid' } };
+    writeBook('Book One', 1, [wren()]);
+    writeBook('Book Two', 2, [wren({ ttsEngine: 'coqui', overrideTtsVoices })]);
+
+    expect((await assignAll('Book One')).status).toBe(200);
+
+    expect(readRow('Book Two', 'wren').voiceUuid).toBe('wren-uuid');
+    expect(readRow('Book Two', 'wren').overrideTtsVoices).toEqual(overrideTtsVoices);
+  });
+
+  /* Neither change below touches the picked row or a listed book. */
+  it.each<[string, () => void]>([
+    ['the key', () => writeBook('Book One', 1, [wren(), bob({ voiceUuid: undefined, overrideTtsVoices: {} })])],
+    ['the uuid', () => writeBook('Book Two', 2, [designed('zed', 'Zed', 'wren-uuid')])],
+  ])('asks to try again when %s changes between the plan and the lock', async (_what, change) => {
+    writeBook('Book One', 1, [wren()]);
+    const asked = await ask('Book One');
+    const before = readRow('Book One', 'wren');
+    const jobs = await import('../workspace/book-op-lock.js');
+    const real = jobs.withBookOps;
+    const spy = vi.spyOn(jobs, 'withBookOps').mockImplementation((ids, fn, opts) => {
+      change();
+      return real(ids, fn, opts);
+    });
+    try {
+      const res = await answer('Book One', asked);
+      expect(res.status).toBe(409);
+      expect(res.body.error).toContain('try again');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(readRow('Book One', 'wren')).toEqual(before);
   });
 });
