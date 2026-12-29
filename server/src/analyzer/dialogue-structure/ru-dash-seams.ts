@@ -155,7 +155,13 @@ export function ruDialoguePieces(
       return verb ? 'describes' : null;
     }
 
-    if (toks.some((w) => w.start < sentence.length && TO_THE_LISTENER.has(w.lower))) return null;
+    /* `— спросил Егор, но … не до тебя, мол`: a verb of saying with its subject is the tag,
+       whoever is meant behind it. */
+    const saidBy =
+      isCapital(toks[1]) &&
+      /^\s+$/u.test(piece.slice(toks[0].end, toks[1].start)) &&
+      hasStem(toks[0].lower, speechVerbStems, index);
+    if (!saidBy && toks.some((w) => w.start < sentence.length && TO_THE_LISTENER.has(w.lower))) return null;
     /* The opening that has always named a speaker, wherever the piece holds its verb. */
     const listed = CLASSIC_MARK_RE.test(text.slice(0, seam.at)) && hasStem(piece, listedStems, index);
     const first = toks[0].lower;

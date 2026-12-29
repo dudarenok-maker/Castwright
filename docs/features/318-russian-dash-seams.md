@@ -25,7 +25,7 @@ A Russian line of dialogue puts speech and narration in one paragraph, with only
 `ruDialoguePieces` walks through a dash line and decides at each dash whether the text switches.
 
 1. Only a dash behind `, ; : . ! ? …` can switch (closing quotes may stand between). A dash behind a bare word never does.
-2. In speech, a lower-case piece is narration when a finite verb stands within 9 words. It stays speech when a clause opener (`а`, `но`, `что`, `если` and others) comes before the verb, or its first sentence has a second-person word. Behind `!` and `?`, only a clause opener as the first word counts.
+2. In speech, a lower-case piece is narration when a finite verb stands within 9 words. It stays speech when a clause opener (`а`, `но`, `что`, `если` and others) comes before the verb, or its first sentence has a second-person word. A second-person word does not count when the piece opens with a listed verb of saying and a capitalised word right behind it, its subject: `— Течёт? — спросил Егор, но лесник отмахнулся: не до тебя, мол.` Behind `!` and `?`, only a clause opener as the first word counts.
 3. Behind a comma there is more doubt. A relative clause that still awaits its predicate stays speech. So does a piece with a neuter verb, or with a pronoun subject before the verb, unless a comma and dash close it.
 4. A capitalised piece is narration when it has a past-tense verb and no second-person word, and does not end in `?` or `!`.
 5. A piece that ends in a colon and dash, with a past-tense verb or a verb of saying, is narration that introduces speech.
@@ -63,7 +63,9 @@ The rules were written on 10 books. The other books were set aside before that a
 | Wrong cuts | 0 | 0 | 0 | 8 |
 | Words on the wrong side | 17.6% | 1.9% | 16.8% | 1.9% |
 
-**Rules 7 and 8**, and rule 12 inside a line, were added after the review of the pull request, so the figures for the set-aside books do not include them. The tuning score did not change. Of the 15,971 dash lines in the 10 tuning books, 2 are cut differently: one better, one neither better nor worse (it is wrong both ways).
+**Rules 7 and 8**, and rule 12 inside a line, were added after the review of the pull request. Both sets of books were scored again after that, with no change. Of the 15,971 dash lines in the 10 tuning books, 2 are cut differently: one better, one neither better nor worse (it is wrong both ways).
+
+**Tags read as speech.** The whole text of the set-aside books has 1,414 places where a common verb of saying follows a dash. The old parser read 18 of them as speech. After the review fixes it is 4. The exception in rule 2 for a verb of saying with its subject was added after looking at one of those 4, so this count is not an independent check of it. It changes none of the 15,971 dash lines in the tuning books, nor the tuning score.
 
 Seven of the 8 wrong cuts are in one paragraph, where a character retells a dialogue.
 
@@ -95,6 +97,7 @@ A second check on the set-aside books: 336 cuts that the old rule did not make, 
 
 ## Known limits
 
+- `— Куда? — спросили вы.`, narration to the reader, stays speech. The tuning books have no such line to test a rule on.
 - **Narration that the model gave to a character stays with the character when its sentence keeps the dash.** In `— Снег. — Вера распахнула окно. — Бегом!`, with the middle sentence given to Вера as `— Вера распахнула окно.`, `cross-examine.ts` still takes it for a line of dialogue and marks it for review (`dash-line-keep-flag`). The prompt asks for the text word for word, dashes included, so this is a normal answer. The old parser did no better. How often it happens is what on-box row B115 measures.
 - Rule 8 needs a verb of saying in the tag. In `— Я… — забыла, — просияла Элли.` the tag is still read as speech. So is a tag whose speaker is not in the cast, when the pause before it has more than one word (`— Я… — забыла весло, — сказала соседка.`).
 - A narration piece without a finite verb is read as speech, and the pieces after it can then go wrong too.

@@ -74,6 +74,8 @@ describe('ru dash lines — the author starts (#6593)', () => {
     ['speech that broke off', '— Там… — прогудел лесник. — Течёт.', 'SAS'],
     ['a verb without a subject', '— Лодка течёт, — вырвалось у лесника.', 'SA'],
     ['a second person in a later sentence', '— Лодка течёт, — просиял лесник. Ты бы видел!', 'SA'],
+    ['a second person behind the tag itself', '— Течёт? — спросил Егор, но лесник отмахнулся: не до тебя, мол.', 'SA'],
+    ['the same behind a comma', '— Течёт, — сказала Вера, и ты бы ей поверил.', 'SA'],
     ['nothing behind it', '— Лодка течёт. — Лесник вычерпал воду.', 'SA'],
     ['two in one line', '— Снег! — просиял лесник. — Бегом! — Он схватил санки. — Кто первый?', 'SASAS'],
   ])('%s', (_, line, want) => expect(kinds(line)).toBe(want));
@@ -111,6 +113,7 @@ describe('ru dash lines — what stays speech (#6593)', () => {
     ['a clause that opens with a conjunction', '— Я звала его, — а он ушёл в лес.'],
     ['a trailing thought', '— Я думала… — но это уже неважно.'],
     ['a noun that ends like a verb', '— Там, за рекой, — стол и две лавки.'],
+    ['somebody who spoke to the listener', '— Вчера, — говорил тебе отец, — всё было иначе.'],
     ['an address to somebody', '— Садись. — Ты опоздала на час.'],
     ['a pronoun and its verb', '— Это наш лесник, — он приехал вчера.'],
     ['a phrase as somebody put it', '— Лодка, — как сказал лесник, — дырявая.'],
