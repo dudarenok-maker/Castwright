@@ -1016,12 +1016,12 @@ def _recycle_and_get_warning(monkeypatch, caplog, vram=(5900.0, 6100.0, 8188.0),
     return _post_recycle(monkeypatch, caplog, vram, pending)
 
 
-def _post_recycle(monkeypatch, caplog, vram, pending) -> str:
+def _post_recycle(monkeypatch, caplog, vram, pending, inflight=0) -> str:
     """The same, leaving the four thresholds as the caller set them."""
     monkeypatch.setattr(main, "_restart_scheduled", False)
     monkeypatch.setattr(main, "_restart_pending", False)
     monkeypatch.setattr(main, "_recycle_pending", pending)
-    monkeypatch.setattr(main, "_inflight_synth", 0)
+    monkeypatch.setattr(main, "_inflight_synth", inflight)
     monkeypatch.setattr(main, "_process_commit_mb", lambda: 28598.0)
     monkeypatch.setattr(main, "_cuda_vram_mb", lambda: vram)
 
@@ -1067,12 +1067,19 @@ def test_recycle_log_with_no_threshold_variables_set(monkeypatch, caplog, drain)
     assert f"reserved VRAM 7827MB (soft threshold {soft}, hard ceiling {ceiling})" in line
 
 
-def test_recycle_log_prints_every_zero_threshold_as_disabled(monkeypatch, caplog, drain):
+@pytest.mark.parametrize("off", ["0", "-1"])
+def test_recycle_log_prints_every_off_threshold_as_disabled(monkeypatch, caplog, drain, off):
     for var in _THRESHOLD_VARS:
-        monkeypatch.setenv(var, "0")
+        monkeypatch.setenv(var, off)
     line = _post_recycle(monkeypatch, caplog, (3000.0, 7827.0, 8188.0), True)
     assert "committed 28598MB (soft threshold DISABLED, hard ceiling DISABLED)" in line
     assert "reserved VRAM 7827MB (soft threshold DISABLED, hard ceiling DISABLED)" in line
+
+
+def test_recycle_log_counts_the_synth_still_in_flight(monkeypatch, caplog, drain):
+    line = _post_recycle(monkeypatch, caplog, (None, None, None), True, inflight=3)
+    assert "draining 3 in-flight synth" in line
+    assert drain.finish() == [main._RESTART_EXIT_CODE]
 
 
 def test_recycle_log_names_reserved_vram_when_there_is_a_reading(monkeypatch, caplog, drain):

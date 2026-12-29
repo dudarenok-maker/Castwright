@@ -6695,8 +6695,9 @@ class PlacementController:
                 ):
                     held = self.ledger.hold(card, peak, engine)
                     _, free_mb, total_mb = rows[0]
-                    # #6729 — say only what NVML showed. It lists compute processes
-                    # only, can come back empty (WSL2) and has no answer on a Mac.
+                    # #6729 — claim only what is known. NVML lists compute processes
+                    # only, their memory use is not read here, the list can come
+                    # back empty (WSL2) and there is no answer on a Mac.
                     foreign = self._foreign_pid_holds_device(card)
                     if foreign is False:
                         remainder_owner = (
@@ -6705,11 +6706,14 @@ class PlacementController:
                             "and unlisted ones cannot be ruled out"
                         )
                     elif foreign is True:
-                        remainder_owner = "this sidecar's CUDA context and cache, and other programs such as the analyzer"
+                        remainder_owner = (
+                            "this sidecar's own CUDA context, cache and other models, and possibly other "
+                            "programs: another process is listed on the card, but not how much it uses"
+                        )
                     else:
                         remainder_owner = "could be this sidecar itself or other programs"
                     log.warning(
-                        "admission (%s): %s%s over the soft recycle threshold on %s: needs %d MiB "
+                        "admission (%s): %s%s does not fit on %s: needs %d MiB "
                         "beside the loaded Qwen %s model (~%d MiB), which is never unloaded for it, and "
                         "~%d MiB more in use on the card (%s); admitted anyway",
                         engine, "loading" if load else "running", _admission_model_label(engine, model), card,
@@ -15743,7 +15747,7 @@ async def synthesize_batch(req: Request) -> Response:
             ) as adm:
                 if "noCapacity" in adm:
                     log.warning(
-                        "admission (qwen): loading%s over the soft recycle threshold: "
+                        "admission (qwen): loading%s: "
                         "needs %d MiB and does not fit %s; loading anyway",
                         _admission_model_label("qwen", model), adm["noCapacity"]["neededMb"],
                         adm["noCapacity"]["deviceKey"],

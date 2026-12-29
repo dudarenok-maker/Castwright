@@ -363,7 +363,7 @@ def test_batch_load_that_does_not_fit_runs_with_a_warning(monkeypatch, batch_cli
 
     assert r.status_code == 200
     assert batch_client.fake_qwen.batch_calls == 1
-    assert [m for m in caplog.messages if "soft recycle threshold" in m]
+    assert [m for m in caplog.messages if "loading anyway" in m]
     assert main._inflight_synth == inflight_before
 
 
@@ -582,7 +582,7 @@ def test_load_keeps_the_other_qwen_tier(monkeypatch, tier_client, caplog, first,
 
     assert r.status_code == 200
     assert fake._base is not None and fake._base17 is not None
-    assert [m for m in caplog.messages if "soft recycle threshold" in m]
+    assert [m for m in caplog.messages if "beside the loaded Qwen" in m]
     assert _live_reservations() == []
 
 
@@ -651,7 +651,7 @@ def test_a_06b_batch_that_does_not_fit_names_its_model(monkeypatch, batch_client
 
     assert r.status_code == 200
     [line] = [m for m in caplog.messages if "loading anyway" in m]
-    assert "loading model=0.6b over" in line
+    assert "loading model=0.6b:" in line
 
 
 @pytest.mark.parametrize("model,total_mb", [("0.6b", 6144), ("1.7b", 8188)])
@@ -668,7 +668,7 @@ def test_warm_synth_keeps_the_other_qwen_tier(monkeypatch, tier_client, caplog, 
 
     assert r.status_code == 200
     assert fake._base is not None and fake._base17 is not None
-    assert [m for m in caplog.messages if "soft recycle threshold" in m]
+    assert [m for m in caplog.messages if "beside the loaded Qwen" in m]
     assert _live_reservations() == []
 
 
@@ -1162,7 +1162,8 @@ def test_own_overhead_is_not_blamed_on_other_programs(monkeypatch, tier_client, 
 def test_a_foreign_process_is_still_named(monkeypatch, tier_client, caplog, route):
     _stub_foreign_pid(monkeypatch, True)
     line = _retry_beside_the_17b(monkeypatch, tier_client, caplog, route)
-    assert "this sidecar's CUDA context and cache, and other programs such as the analyzer" in line
+    assert "this sidecar's own CUDA context, cache and other models, and possibly other programs" in line
+    assert "another process is listed on the card, but not how much it uses" in line
 
 
 @pytest.mark.parametrize("route", ["load", "synthesize"])
@@ -1171,6 +1172,27 @@ def test_unknown_attribution_says_so(monkeypatch, tier_client, caplog, route):
     line = _retry_beside_the_17b(monkeypatch, tier_client, caplog, route)
     assert "(could be this sidecar itself or other programs)" in line
     assert "CUDA" not in line
+
+
+def test_the_kept_tier_warning_names_no_soft_threshold_that_is_off(monkeypatch, tier_client, caplog):
+    monkeypatch.setenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", "0")
+    _stub_foreign_pid(monkeypatch, None)
+    line = _retry_beside_the_17b(monkeypatch, tier_client, caplog, "load")
+    assert "loading model=0.6b does not fit on cuda:0: needs 3072 MiB beside the loaded Qwen 1.7B model" in line
+    assert "soft" not in line
+
+
+def test_the_batch_warning_names_no_soft_threshold_that_is_off(monkeypatch, batch_client, caplog):
+    monkeypatch.setenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", "0")
+    _fake_card(monkeypatch, free_mb=_NO_ROOM_MB, total_mb=8000)
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = _post_batch(batch_client)
+
+    assert r.status_code == 200
+    [line] = [m for m in caplog.messages if "loading anyway" in m]
+    assert "admission (qwen): loading model=0.6b: needs " in line
+    assert "soft" not in line
 
 
 def test_a_mac_makes_no_cuda_claim(monkeypatch, tier_client, caplog):
