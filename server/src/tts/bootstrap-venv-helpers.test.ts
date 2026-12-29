@@ -1336,6 +1336,9 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
   /* Task 4: after the torch step, a small calculation on the card. */
   type CardResult = { status: number | null; signal?: string; error?: { code: string } };
 
+  const TESTING_LOG =
+    '[bootstrap-venv] testing the AMD card. This can take up to 5 minutes; do not close the window.';
+
   /** Run the amd install with a card check that answers `result`. */
   function checkCard(result: CardResult) {
     const d = folder(70);
@@ -1345,7 +1348,9 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
       log.push(args.join(' '));
       return pip.run(args);
     };
+    let announced = false;
     const runPython = vi.fn(() => {
+      announced = stdout.includes(TESTING_LOG);
       log.push('card check');
       return result;
     });
@@ -1353,12 +1358,14 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
       longPathProbe: LONG_PATHS_OFF,
       runPython,
     });
-    return { d, log, pip, runPython, effective };
+    return { d, log, pip, runPython, effective, announced };
   }
 
   it('card check: once, after torch and before the overlay, with a limit of 300 seconds', () => {
-    const { d, log, runPython, effective } = checkCard({ status: 0 });
+    const { d, log, runPython, effective, announced } = checkCard({ status: 0 });
     expect(effective).toBe('amd');
+    expect(announced).toBe(true); // said before the check, not after it
+    expect(TESTING_LOG).not.toMatch(/error:|errno /i);
     expect(runPython).toHaveBeenCalledTimes(1);
     expect(runPython).toHaveBeenCalledWith('/py', ['-c', AMD_CARD_CHECK], {
       timeout: 300000,
@@ -1493,6 +1500,7 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     main({ runPip: pip.run, runPython, ortLoads: loads, longPathProbe: LONG_PATHS_OFF });
     expect(pip.calls.length).toBeGreaterThan(0); // control: the update ran
     expect(runPython).not.toHaveBeenCalled();
+    expect(stdout).not.toContain('testing the AMD card');
     expect(readStamp(d)).toMatchObject({ profile: 'amd' });
     expect(existsSync(join(d, '.amd-card-check-owed'))).toBe(false);
   });

@@ -526,6 +526,8 @@ export function installForProfile(
     // where there is no step, none is.
     const torchChanged = !torchBefore || installedTorch(venvDir) !== torchBefore;
     if (ok && torch.action !== 'skip' && (torchChanged || owedBefore)) {
+      // The check prints nothing while it runs, and closing then leaves it owed.
+      log('testing the AMD card. This can take up to 5 minutes; do not close the window.');
       const reason = amdCardProblem(venvPy, runPython);
       if (reason) {
         log(
