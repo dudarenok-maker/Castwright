@@ -1750,11 +1750,14 @@ export async function separateVoiceLocked(
      failure below that leaves no row on U' takes the record back. An unconfirmed
      isolation names its book and generation (review pass 4, 🟠1); a decline's record
      names nobody. PR #4109 review pass 4 (🟠1): an isolation of a decline-marked row
-     is a "Don't reuse" voice too, so its stamp carries the decline flag. */
+     is a "Don't reuse" voice too, so its stamp carries the decline flag. #6712: so is one of a
+     row that only follows the marked one, or a re-voice from it reaches the declined book. */
+  const decliners = declinerUuidsOf([...fresh.characters, ...scan.books.flatMap((b) => b.rows)] as MarkedCharacter[]);
+  const wasDeclined = !!oldUuid && isDeclineSeparatedVoiceSync(oldUuid, decliners.has(oldUuid));
   await recordSeparatedVoice(
     newUuid,
     unconfirmed
-      ? declinedIf(hasDeclineMarker(x), (await readBookOwnStamp(bookDir)) ?? UNNAMED_OWN_STAMP)
+      ? declinedIf(hasDeclineMarker(x) || wasDeclined, (await readBookOwnStamp(bookDir)) ?? UNNAMED_OWN_STAMP)
       : decline
         ? undefined
         : await splitRecord(bookDir, fresh, scan, oldKey, holds),

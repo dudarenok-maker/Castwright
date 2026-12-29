@@ -905,17 +905,41 @@ describe('a repaired book and the next re-voice (#6712)', () => {
       await reuse();
       confirmed(THREE, false);
       const repair = breaks(TWO, way);
+      const zero = readRow(ZERO);
       const hers = await revoiced(THREE);
       expect(hers.updated).toEqual([THREE]);
       expect([heard(ONE), heard(THREE)]).toEqual(['SEPARATE-VOICE', hers.words]);
-      /* The book she was separated from: reached when every book is readable or a cast.json does
-         not parse, and no other way must add to that. */
-      if (![control, eight[0]].includes(way)) expect(heard(ZERO)).toBe('WREN-VOICE');
+      /* The book she was separated from. */
+      expect([readRow(ZERO), heard(ZERO)]).toEqual([zero, 'WREN-VOICE']);
       repair();
       confirmed(THREE, true);
       const { updated, words } = await revoiced(ONE);
       expect(updated).toEqual([ONE, TWO]);
       expect(sounds()).toEqual([words, words, hers.words]);
+      expect([readRow(ZERO), heard(ZERO)]).toEqual([zero, 'WREN-VOICE']);
+    });
+
+    it('a "Don\'t reuse" voice recorded before the flag: re-voiced from it, the declined book keeps its own', async () => {
+      withBob();
+      writeBook(ZERO, [wren(BOB)]);
+      await separated.recordSeparatedVoice('u1', { bookId: bookId(ONE), editEpoch: '' });
+      series(on('u1', { declinedVoiceFrom: [bookId(ZERO)] }), on('u1'));
+      confirmed(THREE, false);
+      expect((await revoiced(THREE)).updated).toEqual([THREE]);
+      expect(heard(ZERO)).toBe('BOB-VOICE');
+    });
+
+    it('an ordinary voice designed there is no "Don\'t reuse" one: a re-voice of the series still reaches it', async () => {
+      series(on('u1'));
+      confirmed(THREE, false);
+      await panel(THREE);
+      const { voiceUuid } = readRow(THREE);
+      expect(voiceUuid).not.toBe('u1');
+      expect(separated.isDeclineSeparatedVoiceSync(voiceUuid, false)).toBe(false);
+      confirmed(THREE, true);
+      const { updated, words } = await revoiced(ONE);
+      expect(updated).toEqual([ONE, THREE, TWO].sort());
+      expect(sounds()).toEqual([words, words, words]);
     });
 
     it.each([control, ...eight])('designed from its window only, with Book Two: %s', async (way) => {
