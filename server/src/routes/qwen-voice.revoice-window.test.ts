@@ -563,9 +563,7 @@ describe('a repaired book and the next re-voice (#6712)', () => {
   it.each(Object.keys(kinds).flatMap((kind) => [TWO, THREE].map((t) => [kind, t] as const)))(
     '%s, re-voiced again from %s',
     async (kind, from) => {
-      const { make, clone, apartFromThree } = kinds[kind];
-      /* Bob is left out from Book Three: it is still on his file there, and a design of it writes that. */
-      const apart = (kinds[kind].apart ?? []).filter(([, id]) => from !== THREE || id !== 'bob');
+      const { make, clone, apartFromThree, apart = [] } = kinds[kind];
       await make();
       const repair = repairable(THREE);
       const first = await design();
@@ -585,6 +583,82 @@ describe('a repaired book and the next re-voice (#6712)', () => {
       for (const [t, id, words] of apart) expect([t, id, heard(t, id)]).toEqual([t, id, words]);
     },
   );
+
+  /* #6597 -- Wren plays Bob's file and is marked "Not the same character" as him. The re-voice that
+     passed the broken book moved her off; once repaired, it is still on his file. */
+  const onBobs: Record<string, { wren: () => Row; rest: () => Row; bobIn: string }> = {
+    'with followers, a voice of her own': {
+      wren: () => on('u-bob', { voiceId: 'wren', ownVoiceId: 'wren' }),
+      rest: () => on('u-bob', { voiceId: 'wren' }),
+      bobIn: ZERO,
+    },
+    'with followers, a voice of her own beside her link to an earlier book': {
+      wren: () => on('u-bob', { voiceId: 'wren', ownVoiceId: 'wren', ...follows(ZERO) }),
+      rest: () => on('u-bob', { voiceId: 'wren' }),
+      bobIn: ZERO,
+    },
+    "with followers, a voice of her own under Bob's link id": {
+      wren: () => on('u-bob', { voiceId: 'bob', ownVoiceId: 'bob' }),
+      rest: () => on('u-bob', { voiceId: 'bob' }),
+      bobIn: ONE,
+    },
+    'with a borrowed link': {
+      wren: () => on('u-bob', { voiceId: 'bob' }),
+      rest: () => on('u-bob', { voiceId: 'bob' }),
+      bobIn: ONE,
+    },
+    'with followers, no mark of her own': {
+      wren: () => on('u-bob'),
+      rest: () => on('u-bob'),
+      bobIn: ZERO,
+    },
+  };
+  /* The books on disk, Book Three broken; answers its repair. */
+  const onBobsFile = (kind: string): (() => void) => {
+    const { wren: hers, rest, bobIn } = onBobs[kind];
+    const marked = { notLinkedTo: [{ bookId: bookId(bobIn), characterId: 'bob' }] };
+    withBob();
+    writeVoice('qwen-u-zero', 'ZERO-VOICE');
+    writeBook(ONE, [wren({ ...hers(), ...marked }), ...(bobIn === ONE ? [bob(BOB)] : [])]);
+    for (const t of [TWO, THREE]) writeBook(t, [wren({ ...rest(), ...follows(ONE), ...marked })]);
+    writeBook(ZERO, [wren(on('u-zero')), ...(bobIn === ZERO ? [bob(BOB)] : [])]);
+    return repairable(THREE);
+  };
+  const uses: Record<string, () => Promise<unknown>> = {
+    'the window': async () => {
+      const { words } = await revoice(THREE);
+      expect(sounds()).toEqual([words, words, words]);
+    },
+    'the drawer': async () => {
+      expect((await design({ moveOffUnreadable: false }, THREE)).status).toBe(200);
+      expect(heard(THREE)).toBe(`DESIGN-${renders}`);
+    },
+  };
+  it.each(Object.keys(onBobs).flatMap((kind) => Object.keys(uses).map((way) => [kind, way] as const)))("marked different from Bob, on his file, %s: a design from %s in the repaired book leaves his voice alone", async (kind, way) => {
+    const { bobIn } = onBobs[kind];
+    const repair = onBobsFile(kind);
+    await revoice(ONE);
+    expect(heard(bobIn, 'bob')).toBe('BOB-VOICE');
+    repair();
+    expect(heard(THREE)).toBe('BOB-VOICE');
+
+    await uses[way]();
+
+    expect(heard(bobIn, 'bob')).toBe('BOB-VOICE');
+  });
+
+  it.each(Object.keys(onBobs))('marked different from Bob, on his file, %s: a design of Bob leaves her as she sounds', async (kind) => {
+    const { bobIn } = onBobs[kind];
+    const repair = onBobsFile(kind);
+    const { words } = await revoice(ONE);
+    repair();
+
+    const made = await post(bobIn, 'bob/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'bob' });
+    expect([made.status, made.body.error]).toEqual([200, undefined]);
+
+    expect(heard(bobIn, 'bob')).toBe(`DESIGN-${renders}`);
+    expect(sounds()).toEqual([words, words, 'BOB-VOICE']);
+  });
 
   const dontReuse = Object.keys(kinds).filter((kind) => kinds[kind].declined);
   it.each(dontReuse.flatMap((kind) => ['still broken', 'repaired first'].map((when) => [kind, when] as const)))(
