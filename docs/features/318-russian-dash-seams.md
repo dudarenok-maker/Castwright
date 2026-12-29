@@ -51,10 +51,12 @@ The rules were written on 10 books. The other books were set aside before that a
 | | Tuning books, before | Tuning books, now | Set-aside books, before | Set-aside books, now |
 |---|---|---|---|---|
 | Seams found | 186 of 380 (48.9%) | 364 of 380 (95.8%) | 181 of 446 (40.6%) | 431 of 446 (96.6%) |
-| Wrong cuts | 0 | 0 | not recorded here | 8 |
+| Wrong cuts | 0 | 0 | 0 | 8 |
 | Words on the wrong side | 17.6% | 1.9% | 16.8% | 1.9% |
 
 Seven of the 8 wrong cuts are in one paragraph, where a character retells a dialogue.
+
+A second check on the set-aside books: 336 cuts that the old rule did not make, drawn at random (24 per book) from paragraphs outside the scored sample, were read by readers who were not told what the parser had decided. 3 were wrong. In two, narration that went on behind a comma and dash was taken for speech; in one, a quoted thought was given to the narrator.
 
 | Tuning book | Seams before | Seams now | Words on the wrong side, before | Now |
 |---|---|---|---|---|
@@ -69,7 +71,7 @@ Seven of the 8 wrong cuts are in one paragraph, where a character retells a dial
 | 440 | 19 of 39 | 39 of 39 | 29% | 0% |
 | 555 | 16 of 27 | 25 of 27 | 8% | 1% |
 
-**Rule 11** was added after the set-aside books were scored. The tuning score did not change. Over the whole text of the 10 tuning books, with a stand-in cast taken from their tags, it recovers 153 more turns. All 153 are in book 22, which has many turns run together. About 45 of them were read, and all were real turns.
+**Rule 11** was added after the set-aside books were first scored. Both scores were run again on the final code and did not change; they use no cast, so they do not test this rule. Over the whole text of the 10 tuning books, with a stand-in cast taken from their tags, it recovers 153 more turns. All 153 are in book 22, which has many turns run together. About 45 of them were read, and all were real turns.
 
 ## Invariants to preserve
 
@@ -87,6 +89,7 @@ Seven of the 8 wrong cuts are in one paragraph, where a character retells a dial
 - Narration that introduces speech with a colon and dash is not read when the paragraph does not open with a dash.
 - A character who retells a dialogue inside a line can be cut wrongly.
 - A female name that does not decline and ends in a consonant (`Элис`), as the object of a masculine verb, can be taken for the speaker, but only weakly.
+- Narration that goes on behind a comma and dash after other narration can be read as speech, and a quoted thought around a tag as narration.
 - Where a book has many turns run together in one paragraph, the parser holds back.
 - Rule 11's gap also exists in Spanish and French. It was left alone there, because this work was not to change those languages.
 
