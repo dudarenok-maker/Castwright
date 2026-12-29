@@ -238,8 +238,10 @@ full commit history):
    `"Come in," he said. Alice opened the window.` neither is the name behind the verb (the pronoun
    must stand directly before a speech verb, with no name in front). `findSubjectName` returns the
    pronoun that stopped the name, and the line's pending pronoun is that one, not the first one in
-   the tag (`He turned to Alice, and she said` is female). The window then settles it. A name with a
-   speech verb directly behind it keeps the line (`When he asked, Alice said`). Opt-in
+   the tag (`He turned to Alice, and she said` is female). The window then settles it. Where the
+   pronoun closes a clause opened by a subordinator, the name behind that clause's comma keeps the
+   line if a speech verb follows it in the sentence (`When he asked, Alice quietly said`, #6718;
+   `subordinators`). A second sentence does not (`he asked. Alice said`). Opt-in
    (`pronounBeforeVerbIsSubject`, set in `lang/en.ts` alone). German, tried with the first half of
    the rule, lost more right names than it removed wrong ones, mostly because the pronoun refers to
    the dropped name; French also matched a pronoun behind a preposition (`vers elle`). German,
@@ -249,9 +251,10 @@ full commit history):
    `'s` or `’s` (any case), or in `s'` or `s’`, that is not the last word is left out of
    `buildNameIndex` (`Alice's Sister`, `James' Wife`). Indexed, `alice` belonged to two characters
    and was dropped for both. A one-word name such as `Fagin's` is its own last word and stays. In
-   a tag, `findSubjectName` passes over an owner only where the very next word belongs to another
+   a tag, `findSubjectName` passes over an owner only where the next word belongs to another
    character's name or alias (`said Alice's sister` goes to the sister). `buildNameIndex` stores
-   every owner and owned word of a name or alias as a pair (`owned`), looked up first, so this
+   every owner and owned phrase of a name or alias (`owned`), looked up first, and the start of a
+   longer phrase names nobody (`Alice's old friend` beside `Alice's old nurse`, #6718), so this
    holds where the owned word is shared (`Tom's Sister` beside `Alice's Sister`), lowercase in an
    alias, or under three letters (`Alice's Pa`), and where the owner is not in the cast (`The
    Neighbours' Servant`). Two characters called by the same pair leave the owner unnamed. Every
@@ -282,6 +285,28 @@ full commit history):
 **Figures for 7 to 9**, on the labelled English passages (strong and weak names together, final
 rules): right names 910 → 999, wrong names 121 → 83. Of the lines that lost a name and now carry
 a pronoun, its gender matches the labelled speaker in 27, differs in 6 and cannot be told in 1.
+
+10. **Names in a tag (#6700, #6701, #6705, #6717, #6718, #6713).**
+    - Chinese lists traditional verb forms beside the simplified ones.
+    - A cast name holding an apostrophe (`O'Shea`, `d'Artagnan`), straight or curly, is one word;
+      any other apostrophe still ends a word.
+    - An article (`articles`; en, de, es, fr) is no name stem when the name has other words.
+    - A title (`titles`) standing before a capitalised word that is none of its holder's names
+      names nobody (`said Captain Hall` beside `Captain Dale`). A holder with no other name word
+      may be the person meant, and a title alone names as before.
+    - A German sentence does not end at the dot of an abbreviation, initial or number, or before
+      a lowercase word. Where the verb's sentence names nobody, the first name of the last
+      sentence that does is taken. The German `abbreviations` list is also read by the stage-2
+      unit builder and the wrapped-line test.
+    - In English and German (`phrasePrepositions`), where the nearest name before the verb stands
+      in a phrase, between the commas behind the subject, or is the object in `… X and said`, the
+      first name or subject pronoun of the sentence is taken. Not after a relative pronoun
+      (`at Ben, who said`), nor where a name stands directly behind the verb. Spanish and French
+      are unchanged: no labelled text to measure them on.
+
+    On 18 labelled English novels (31,734 spoken lines), tag only: right 8639 → 8667, wrong
+    915 → 861; after turn-taking: right 9257 → 9324, wrong 1532 → 1477. On the labelled English
+    passages: right 999 → 1002, wrong 83 → 74.
 
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
