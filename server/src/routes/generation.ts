@@ -823,6 +823,7 @@ function resolveSegmentQaRerecords(): number {
    synth. Best-effort throughout: a flaky/timed-out health read or recycle POST
    must NEVER block or fail generation — the hard watchdog remains the backstop. */
 const BOUNDARY_RECYCLE_PROBE_TIMEOUT_MS = 2_000;
+const RECYCLE_POST_TIMEOUT_MS = 3_000;
 
 async function getSidecarRecyclePending(): Promise<boolean> {
   const controller = new AbortController();
@@ -842,10 +843,15 @@ async function getSidecarRecyclePending(): Promise<boolean> {
   }
 }
 
-/* True only when the sidecar accepted the request. */
+/* True only when the sidecar accepted the request in time. It answers before it
+   drains, so a slow answer means a hung sidecar, which must not hold the chapter. */
 async function triggerSidecarRecycle(): Promise<boolean> {
   try {
-    return (await fetch(`${getResolvedSidecarUrl()}/recycle`, { method: 'POST' })).ok;
+    const res = await fetch(`${getResolvedSidecarUrl()}/recycle`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(RECYCLE_POST_TIMEOUT_MS),
+    });
+    return res.ok;
   } catch {
     return false; // best-effort — the hard watchdog still recycles if this never lands
   }

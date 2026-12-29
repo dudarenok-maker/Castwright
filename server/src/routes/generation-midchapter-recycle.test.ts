@@ -87,6 +87,7 @@ let healthOk = true;
 let healthHits = 0;
 let recycleHits = 0;
 let recycleStatus = 202;
+let recycleHangs = false;
 let registerActiveSupervisor: typeof import('../tts/sidecar-supervisor.js').registerActiveSupervisor;
 
 function okResult() {
@@ -123,6 +124,7 @@ beforeAll(async () => {
   sidecarApp.post('/recycle', (_req, res) => {
     recycleHits += 1;
     h.events.push('recycle');
+    if (recycleHangs) return; // connection accepted, never answered.
     return res.status(recycleStatus).json({ status: 'recycling', committed_mb: 30000 });
   });
   await new Promise<void>((resolve) => {
@@ -226,6 +228,7 @@ beforeEach(async () => {
   healthHits = 0;
   recycleHits = 0;
   recycleStatus = 202;
+  recycleHangs = false;
   h.events = [];
   h.script = async () => undefined;
   h.ready = undefined;
@@ -383,6 +386,24 @@ describe('#6728 mid-chapter soft recycle', () => {
 
     expect(during).toEqual(['planned:true', 'recycle', 'planned:false', 'batch:2']);
     expect(body).not.toContain('"type":"chapter_recovering"');
+    expect(body).toContain('"type":"chapter_complete"');
+  }, 10_000);
+
+  it('carries on when the restart request is never answered', async () => {
+    healthRecyclePending = true;
+    recycleHangs = true;
+    let during: string[] = [];
+    chapterScript(async (opts) => {
+      h.events = [];
+      await between(opts);
+      h.events.push('batch:2');
+      during = [...h.events];
+      healthRecyclePending = false; // no second request at the boundary.
+    });
+
+    const body = await runChapter('qwen3-tts-0.6b');
+
+    expect(during).toEqual(['planned:true', 'recycle', 'planned:false', 'batch:2']);
     expect(body).toContain('"type":"chapter_complete"');
   }, 10_000);
 
