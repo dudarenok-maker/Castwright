@@ -745,26 +745,27 @@ describe('a repaired book and the next re-voice (#6712)', () => {
      given the third one, and only one kind is listed. */
   const ALL = [ONE, TWO, THREE];
   const kind = 'a "Don\'t reuse" voice';
-  it.each([[kind, false, Object.keys(gives)[0]], ...Object.keys(gives).map((way) => [kind, true, way])] as Array<[string, boolean, string]>)(
-    '%s (a chain: %s): %s given to one row is never taken away by a re-voice of another',
-    async (kind, chain, way) => {
+  const givenTo = [[false, Object.keys(gives)[0]], ...Object.keys(gives).map((way) => [true, way])] as Array<[boolean, string]>;
+  /* One test per row and moment: all of them in one went over the time limit on Windows CI. */
+  const moments = ALL.flatMap((row) => (['before', 'while', 'after'] as const).map((when) => [row, when] as const));
+  it.each(givenTo.flatMap(([chain, way]) => moments.map(([row, when]) => [chain, way, row, when] as const)))(
+    'a "Don\'t reuse" voice (a chain: %s): %s given to %s (%s the break) is never taken away by a re-voice of another',
+    async (chain, way, row, when) => {
       const taken: string[] = [];
-      for (const row of ALL)
-        for (const from of ALL.filter((t) => t !== row))
-          for (const when of ['before', 'while', 'after'] as const) {
-            const broken = when === 'while' ? ALL.find((t) => t !== row && t !== from) : row;
-            const got = await played(kinds[kind].make, chain, way, row, from, when, broken);
-            const label = `${row} ${when} from ${from}`;
-            /* Beside a broken book of hers some of these answer an error and write nothing. */
-            if (when === 'while' && got.given !== 200) continue;
-            expect([label, got.given]).toEqual([label, 200]);
-            if (!got.updated.includes(row)) {
-              if (JSON.stringify(got.before) !== JSON.stringify(got.after)) taken.push(`${label}: changed`);
-              continue;
-            }
-            const control = await played(kinds[kind].make, chain, way, row, from, when);
-            if (!control.updated.includes(row)) taken.push(`${label}: joined`);
-          }
+      for (const from of ALL.filter((t) => t !== row)) {
+        const broken = when === 'while' ? ALL.find((t) => t !== row && t !== from) : row;
+        const got = await played(kinds[kind].make, chain, way, row, from, when, broken);
+        const label = `${row} ${when} from ${from}`;
+        /* Beside a broken book of hers some of these answer an error and write nothing. */
+        if (when === 'while' && got.given !== 200) continue;
+        expect([label, got.given]).toEqual([label, 200]);
+        if (!got.updated.includes(row)) {
+          if (JSON.stringify(got.before) !== JSON.stringify(got.after)) taken.push(`${label}: changed`);
+          continue;
+        }
+        const control = await played(kinds[kind].make, chain, way, row, from, when);
+        if (!control.updated.includes(row)) taken.push(`${label}: joined`);
+      }
       expect(taken).toEqual([]);
     },
   );
