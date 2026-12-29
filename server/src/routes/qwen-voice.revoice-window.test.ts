@@ -750,3 +750,15 @@ describe("a design's mint and a row tied only by the link id (#6776)", () => {
     expect(heard(TWO)).toBe('DESIGN-1');
   });
 });
+
+/* #6621 -- an unconfirmed book, a character with her own voice mark on a file that an unlinked
+   character of the same book also uses. */
+it('an unconfirmed book: a character with her own mark is designed, the other keeps her voice', async () => {
+  writeVoice('qwen-u1', 'WREN-VOICE');
+  writeBook(ONE, [wren(on('u1', { voiceId: 'wren', ownVoiceId: 'wren' })), bob(on('u1'))], {
+    castConfirmed: false,
+  });
+  const res = await design({ moveOffUnreadable: false });
+  expect([res.status, res.body.error]).toEqual([200, undefined]);
+  expect([heard(ONE), heard(ONE, 'bob')]).toEqual(['DESIGN-1', 'WREN-VOICE']);
+});

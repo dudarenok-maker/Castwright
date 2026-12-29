@@ -1587,6 +1587,15 @@ async function ownBookPlan(
   return { bookIds: [bookId], followers: [], stranded: [] };
 }
 
+/* Is a row of this book, on another link id than `row`, on the file `row` renders? */
+async function sharedInBook(row: MarkedCharacter, bookDir: string): Promise<boolean> {
+  const key = qwenStorageKey(row, row.id);
+  const linkId = row.voiceId ?? row.id;
+  return (await readRows(bookDir)).some(
+    (c) => c.id !== row.id && (c.voiceId ?? c.id) !== linkId && qwenStorageKey(c, c.id) === key,
+  );
+}
+
 /* Review pass 3 (C) — does an unconfirmed design isolate this row? Whenever another
    book's row holds its key (a follower included), and also when a book that could
    not be read may hold it (an unreadable holder is not an absent one) unless the row's
@@ -1598,6 +1607,9 @@ async function ownBookPlan(
    Never a refusal: the isolation writes only this book. */
 async function mustIsolateUnconfirmed(row: MarkedCharacter, scan: VoiceScan, bookDir: string): Promise<boolean> {
   if (scan.heldElsewhere || scan.followers.length > 0) return true;
+  /* #6621 -- a row with a voice of its own, on a file another character of this book renders:
+     no group move runs before Confirm, so she takes her copy here or is refused every time. */
+  if (hasOwnMark(row) && (await sharedInBook(row, bookDir))) return true;
   if (!scan.unreadableMayHold) return false;
   if (!row.voiceUuid) return true;
   const stamp = await readBookOwnStamp(bookDir);
