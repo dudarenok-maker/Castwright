@@ -48,8 +48,11 @@ const RUNTIME_ENTRIES = new Set([
   'Lib',
   'lib64',
   'share',
+  // bootstrap-venv.mjs's download cache, left behind when an AMD install is killed.
+  '.pip-cache',
   '.venv-stamp.json',
   '.accelerator-fallback.json',
+  '.amd-card-check-owed',
   '.coqui-extras-check-failed.json',
   '.req-hash',
 ]);

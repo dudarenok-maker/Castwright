@@ -201,7 +201,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">57</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">59</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">12</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -214,7 +214,7 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->38<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->40<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->5<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
@@ -230,7 +230,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">38 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">40 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -414,6 +414,35 @@
         <p>Record each verdict on <a href="https://github.com/dudarenok-maker/Castwright/issues/3374">#3374</a>, plus the line of <code>onbox-batch-results/a31.md</code> it settles (the staged collapse listen for the first, the staged <code>-ее</code> verdict for the second).</p>
         <p><b>Proven so far:</b> On 2026-09-06 and 2026-09-07, real GPU Coqui XTTS v2 (<code>Damien Black</code>, <code>ru</code>) confirmed by measurement the leading em-dash pause (leading-dash clips sit in the same micro-pause band as a no-dash baseline, the interior-dash clause break is 6 to 7 times larger), that <code>tts.coqui.degenGuard</code> does not false-positive (five ordinary short lines at 157 to 238 ms per speakable character against the 20 ms floor), and that the guard did not fire on either collapse-prone line (12 of 12 plausible-duration renders, 0 of 12 guard activations). Evidence: <code>onbox-batch-results/a31.md</code>. The guard cannot catch a fluent, plausible-duration collapse by design, so a negative there is correct behaviour.</p>
         <p class="src">No GPU run needed; the 23 files in <code>onbox-batch-results/a31-audio/</code> are tracked and were checked as openable on 2026-09-23 · <a href="https://github.com/dudarenok-maker/Castwright/issues/2026">#2026</a>, <a href="https://github.com/dudarenok-maker/Castwright/pull/2050">PR #2050</a>, <a href="https://github.com/dudarenok-maker/Castwright/issues/3374">#3374</a> · criteria: <code>docs/testing/fs38-wave3-onbox-acceptance.md</code>, section <code>#2026 — additional acceptance criteria: Russian XTTS quality</code> · two short listens</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A161</span><span class="iname">The app runs AMD from setup to a chapter on the Radeon 780M</span><span class="risk">built-in Radeon 780M</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>AMD installs moved to newer ROCm builds of torch. The Windows installs were run with the chip hidden, so the app itself has not run on an AMD chip with these versions. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6340">#6340</a>, <a href="https://github.com/dudarenok-maker/Castwright/issues/1335">#1335</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>Card check.</strong> With <code>ACCELERATOR=amd</code> and without <code>HIP_VISIBLE_DEVICES</code>, setup runs the card check on the 780M, it exits 0 and the stamp is <code>amd</code>.</li>
+          <li><strong>App.</strong> The app starts with <code>ACCELERATOR=amd</code> and reports the AMD card.</li>
+          <li><strong>Voice design.</strong> A VoiceDesign voice can be made.</li>
+          <li><strong>Chapter.</strong> One short chapter renders on the card.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> On 2026-12-29, with the chip hidden (<code>HIP_VISIBLE_DEVICES=-1</code>): <code>torch.cuda.device_count()</code> was 0; a new install at a 76-character path and an update over <code>main</code>&#39;s torch 2.8 runtime ended with the stamp <code>amd</code> and torch <code>2.11.0+rocm7.14.1</code>; a forced failure of the AMD package list and a 77-character path each ended as a clean CPU runtime (<a href="https://github.com/dudarenok-maker/Castwright/issues/6340">#6340</a> comments). Qwen on its own spoke on this chip on 2026-12-26, with <code>qwen-tts</code> 0.1.1 and Transformers 4.57.3 (<a href="https://github.com/dudarenok-maker/Castwright/issues/1335">#1335</a>).</p>
+        <p><strong>Setup:</strong> This PC, with <code>ACCELERATOR=amd</code> set because it also has NVIDIA cards. Agree a time with the owner first. Never stop a run on the chip early, because it can stay hung until a reboot (ROCm/TheRock#10822); close the app only when the chapter is finished and the engine is idle.</p>
+        <p><strong>Criteria:</strong> The bullets above; plan 314, "Task 8"; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6340">#6340</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A162</span><span class="iname">AMD&#39;s Windows files install in a long folder when Windows long paths are on</span><span class="risk">Windows long paths</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>The path check lets the AMD install go ahead in a folder longer than 76 characters when <code>LongPathsEnabled</code> is 1. The documents say that long paths should lift the limit, because no install has tried it. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6340">#6340</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>Install at 100 characters.</strong> With long paths on, <code>ACCELERATOR=amd</code> and <code>HIP_VISIBLE_DEVICES=-1</code>, run <code>bootstrap-venv.mjs</code> with <code>SIDECAR_VENV_DIR</code> at 100 characters. It ends with the stamp <code>amd</code>, and <code>import torch</code> works.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Not yet run. The two installs at the path limit on 2026-12-29 ran with long paths off (<a href="https://github.com/dudarenok-maker/Castwright/issues/6340">#6340</a>).</p>
+        <p><strong>Setup:</strong> This PC, about 20 GB free, and the owner&#39;s agreement to turn on long paths. The Radeon stays hidden.</p>
+        <p><strong>Criteria:</strong> The bullets above; plan 314, "Task 8"; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6340">#6340</a>.</p>
       </div>
     </details>
     <details class="item">
@@ -1263,19 +1292,8 @@
     <details class="item">
       <summary><span class="num">BLK101</span><span class="iname">AMD GPU support Phase 2</span><span class="risk">Dormant, not broken</span><span class="chev">›</span></summary>
       <div class="body">
-        <p>Waves A–G were built and merged <b>dormant</b> — the code path exists but has never run against real ROCm hardware. A dormant capability, not an active bug. This box is dual-NVIDIA; this will not move until AMD/ROCm hardware exists.</p>
+        <p>Waves A–G were built and merged <strong>dormant</strong>, and the app has not run on an AMD chip. This PC has a built-in Radeon 780M beside its NVIDIA cards, and the app picks an NVIDIA card first. What stays in this row is the app detecting an AMD card by itself, with <code>ACCELERATOR</code> unset, which needs a machine with an AMD card and no NVIDIA one. The app from setup to a chapter on the 780M is row A161, a separate card on Windows is BLK118, and Linux in the container is BLK109.</p>
         <p class="src"><a href="https://github.com/dudarenok-maker/Castwright/issues/1335">#1335</a></p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">BLK102</span><span class="iname">ORT pip-consistency marker — AMD box</span><span class="risk">Dormant, not broken</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>Design doc criterion 5: &ldquo;no marker is written&rdquo; on AMD. The AMD profile takes the same marker-delete branch as cpu and apple, which this box can exercise. What is unverified is the ordering that branch protects: the AMD→ROCm-failure→CPU fallback inside <code>installForProfile</code>. <code>cpu.txt</code> carries an <b>explicit</b> <code>onnxruntime</code> line the fallback needs to actually install, and a stale marker at that moment would make pip silently skip it. The ordering is unit-tested but has never run against a real ROCm-to-CPU fallback.</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li>On AMD/ROCm hardware, force the fallback (for example by pointing the ROCm wheel index at an unreachable URL), confirm the marker is deleted before the fallback's <code>pip install -r &lt;cpu overlay&gt;</code> runs, and confirm the fallback's explicit <code>onnxruntime</code> line from <code>cpu.txt</code> actually installs and is not skipped. Confirm no marker is ever written on this profile.</li>
-        </ul>
-        <p class="src">Blocked on AMD/ROCm hardware · run sheet <code>docs/testing/ort-marker-onbox-acceptance.md</code> §7 · <a href="https://github.com/dudarenok-maker/Castwright/issues/2192">#2192</a> · plan 282, design doc item 5</p>
       </div>
     </details>
     <details class="item">
@@ -1307,7 +1325,7 @@
           <li>Repeat with an explicit <code>*_DEVICE=cuda:N</code> pin on at least one engine (for example <code>COQUI_DEVICE=cuda:0</code>). It admits onto that card rather than reporting permanent <code>noCapacity</code>.</li>
           <li>Fill the card with an idle-but-resident engine, then admit a different, heavier engine that needs the freed VRAM. The eviction ladder runs and frees it, rather than reporting <code>noCapacity</code> with an idle model sitting unused on the same card.</li>
         </ul>
-        <p><b>Why this box cannot reach it.</b> This box is dual-NVIDIA; this will not move until AMD/ROCm hardware exists — same constraint as the AMD GPU support Phase 2 and ORT pip-consistency marker rows.</p>
+        <p><strong>Setup:</strong> Blocked on a ROCm card that can show these checks. This PC&#39;s only AMD chip is a built-in Radeon 780M, which uses system memory; whether it can show them is not known, and the app has not run on it (row A161).</p>
         <p class="src"><a href="https://github.com/dudarenok-maker/Castwright/issues/2813">#2813</a> · branch <code>fix/sidecar-rocm-device-normalisation</code> · PR review passes 1–2</p>
       </div>
     </details>
@@ -1335,13 +1353,13 @@
         <p><strong>Owed:</strong></p>
         <ul>
         <li><strong>Detection.</strong> With <code>docker-compose.amd.yml</code> and <code>ACCELERATOR</code> unset, the setup wizard detects the AMD card.</li>
-        <li><strong>ROCm install.</strong> The runtime install ends with the stamp <code>amd</code> and torch <code>2.11.0+rocm7.2</code>. A <code>cpu</code> stamp is a failure, not a pass.</li>
+        <li><strong>ROCm install.</strong> The runtime install ends with the stamp <code>amd</code> and torch <code>2.14.1+rocm7.14</code> with torchaudio <code>2.11.1+rocm7.14</code>. A <code>cpu</code> stamp is a failure, not a pass.</li>
         <li><strong>Device access.</strong> Record the output of <code>ls -l /dev/kfd /dev/dri</code>. The app&#39;s user opens the card&#39;s devices.</li>
         <li><strong>Qwen.</strong> Qwen installed through the app speaks on the GPU, seen in <code>rocm-smi</code>.</li>
         <li><strong>Ollama.</strong> With <code>COMPOSE_PROFILES=ollama</code>, an analysis run on the <code>ollama/ollama:rocm</code> service uses the card.</li>
         </ul>
-        <p><strong>Proven so far:</strong> On an NVIDIA box with no AMD card, the ROCm runtime installs and imports (plan 307, &quot;Measured&quot;); it has not run on an AMD card.</p>
-        <p><strong>Setup:</strong> Blocked on AMD hardware, which this dual-NVIDIA box does not have. Needs Docker Engine 28+, Docker Compose 2.24.4+, about 32 GB free for the runtime install and the published image.</p>
+        <p><strong>Proven so far:</strong> With no AMD card, the ROCm runtime installs and imports in a Linux container (plan 314, &quot;Measured&quot;); it has not run on an AMD card.</p>
+        <p><strong>Setup:</strong> Blocked on a native Linux host with a ROCm-supported AMD card. This PC&#39;s only AMD chip is a built-in Radeon 780M, under Windows. Needs Docker Engine 28+, Docker Compose 2.24.4+, about 38 GB free for the runtime install and the published image.</p>
         <p><strong>Criteria:</strong> The bullets above; plan 307, sections &quot;Task 14 - Acceptance register&quot; and &quot;Verify&quot;; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>.</p>
       </div>
     </details>
@@ -1361,14 +1379,13 @@
     <details class="item">
       <summary><span class="num">BLK111</span><span class="iname">The voice engine on Transformers 5 runs on an AMD card</span><span class="risk">Needs an AMD card</span><span class="chev">›</span></summary>
       <div class="body">
-        <p>The AMD requirements moved to Transformers 5 and <code>qwen-tts-hf</code> with the others, and nothing has run on an AMD card. (<a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>)</p>
+        <p>The AMD requirements moved to Transformers 5 and <code>qwen-tts-hf</code> with the others, and nothing has spoken on an AMD chip with them. (<a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>)</p>
         <p><strong>Owed:</strong></p>
         <ul>
-          <li><strong>Install.</strong> The voice engine installs with the <code>amd</code> profile and ends with <code>qwen-tts-hf</code> and Transformers 5.</li>
           <li><strong>Speech.</strong> Qwen and Coqui each speak a line on the card.</li>
         </ul>
-        <p><strong>Proven so far:</strong> Nothing on AMD. The trial covered one NVIDIA card (plan 315, &quot;Trial&quot;).</p>
-        <p><strong>Setup:</strong> Blocked: no machine with an AMD card.</p>
+        <p><strong>Proven so far:</strong> On 2026-12-29 the Windows install with the <code>amd</code> profile ended with <code>qwen-tts-hf</code> and Transformers 5.15.1, with the Radeon 780M hidden (<a href="https://github.com/dudarenok-maker/Castwright/issues/6340">#6340</a>). No speech on an AMD chip on Transformers 5.</p>
+        <p><strong>Setup:</strong> This PC has a built-in Radeon 780M and no separate AMD card. Speech on the 780M needs a time agreed with the owner (see row A161).</p>
         <p><strong>Criteria:</strong> The bullets above; plan 315; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>.</p>
       </div>
     </details>
@@ -1412,6 +1429,21 @@
         <p><strong>Proven so far:</strong> On 2026-12-29 (tester in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>, M5 Pro, 64 GB) Coqui chose <code>mps</code> by default, and Coqui and Qwen each rendered a 51-line chapter with no line refused (<a href="https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-28/6399-mac-tester.md">results</a>). <code>server/tts-sidecar/tests/test_coqui_cpu_admission.py</code> and <code>test_mps_resident_credit.py</code> prove the admission rules with a fake probe.</p>
         <p><strong>Setup:</strong> Blocked: no Mac available.</p>
         <p><strong>Criteria:</strong> The bullets above; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6605">#6605</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">BLK118</span><span class="iname">A separate Radeon card on Windows installs the new AMD runtime and speaks</span><span class="risk">Needs a separate AMD card</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>This PC&#39;s only AMD chip is the Radeon 780M built into its processor. Nothing has run on a separate AMD card. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6340">#6340</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>Install.</strong> On Windows 11 with a Radeon RX 7000 or 9000, setup ends with the stamp <code>amd</code>.</li>
+          <li><strong>Speech.</strong> Qwen speaks on the card.</li>
+          <li><strong>Voice design.</strong> A VoiceDesign voice can be made.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Not yet run on a separate card.</p>
+        <p><strong>Setup:</strong> Blocked: no separate AMD card.</p>
+        <p><strong>Criteria:</strong> The bullets above; plan 314; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6340">#6340</a>.</p>
       </div>
     </details>
   </section>
