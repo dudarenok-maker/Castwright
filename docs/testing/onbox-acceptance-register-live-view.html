@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="305" data-publish-id="6f7212a367c2"></div>
+  <div hidden data-published-as="307" data-publish-id="dfcad027d491"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,7 +201,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">65</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">62</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">13</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -214,11 +214,11 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->41<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->39<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->8<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->14<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->13<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -230,7 +230,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">41 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">39 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -887,51 +887,17 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A156</span><span class="iname">Coqui installs in the NVIDIA container and speaks</span><span class="risk">the GPU box with Docker Desktop</span><span class="chev">&#8250;</span></summary>
-      <div class="body">
-        <p>Coqui is an optional install, and nobody has installed it in the NVIDIA container on Transformers 5. This row does not hold the v1.19.0 tag. (<a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>)</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li><strong>Install Coqui in the container.</strong> In the NVIDIA container, after the voice engine is installed, install Coqui from the Model Manager. The install finishes, and <code>pip check</code> in the runtime is clean.</li>
-          <li><strong>Both engines speak.</strong> One Coqui line, then one Qwen line. The log has no import error.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> On 2026-12-28 the manual <code>verify.yml</code> run with ACCELERATOR=nvidia was green, and Kokoro, Qwen and Whisper ran in the NVIDIA container (<code>docs/testing/onbox-2026-12-28/6319-cuda13.md</code>). Coqui was not installed there.</p>
-        <p><strong>Setup:</strong> The GPU box with Docker Desktop, the NVIDIA container with <code>--gpus all</code>, throwaway volumes.</p>
-        <p><strong>Criteria:</strong> Plan 315, &quot;Manual acceptance&quot; 5; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>.</p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">A158</span><span class="iname">A voice file that cannot load fails its chapter at once</span><span class="risk">the GPU box with Qwen</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>A voice file that cannot load now fails its chapter at once and names the voice. The automated tests raise the load error themselves, so no real sidecar and no real voice file has run this path. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6423">#6423</a>)</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li><strong>A truncated designed voice fails at once.</strong> On a real sidecar, truncate a designed Qwen voice&#39;s <code>.pt</code> (keep a copy) and generate a chapter that uses it. It fails within one synth attempt with <code>voice-load-failed</code>, the reason names the character, the sidecar does not restart and the queue is not paused.</li>
-          <li><strong>A cloned voice does the same, and the restored file renders.</strong> Repeat once with a cloned voice, then restore the file: the chapter renders.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> Not yet run.</p>
-        <p><strong>Setup:</strong> The GPU box with Qwen.</p>
-        <p><strong>Criteria:</strong> This row; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6423">#6423</a>.</p>
-      </div>
-    </details>
-    <details class="item">
       <summary><span class="num">A159</span><span class="iname">Idle voice models are freed before a load would cross the soft recycle threshold</span><span class="risk">single 8 GB card</span><span class="chev">›</span></summary>
       <div class="body">
         <p>The capacity rule, the two new eviction steps and the Qwen tier rule are unit-tested with fake cards; only a real card shows whether the sidecar stays under its limits. Related rows: A13 (idle Coqui reclaim, whose mixed render failed on this issue) and A132 (0.6B and 1.7B-Base do not fit together). (<a href="https://github.com/dudarenok-maker/Castwright/issues/6417">#6417</a>)</p>
         <p><strong>Owed:</strong></p>
         <ul>
-          <li><strong>Coqui chapter, then Qwen chapter.</strong> Render a chapter whose whole cast is on Coqui, then at once a Qwen chapter. Coqui counts as idle only 30 seconds after its last use (<code>COQUI_IDLE_TTL</code>), and admission does not wait for that. Record the time from Coqui&#39;s last use to the Qwen load, whether <code>evicted step coqui</code> appears, whether reserved memory stays under the soft threshold (7727 MB on an 8 GB card), and whether a restart follows. A load inside the 30 seconds leaves Coqui resident.</li>
-          <li><strong>Standard and Quality characters in one Qwen chapter, with one Kokoro fallback line.</strong> The two Qwen tiers never evict each other: the log shows no <code>Qwen 0.6B Base unloaded (evicted for admission)</code> and no <code>Qwen 1.7B-Base unloaded (evicted for admission)</code> line during the chapter, and each tier loads once. An idle Kokoro may be freed (<code>evicted step kokoro</code>) before a Qwen load. Record reserved memory with both tiers resident and whether a soft or hard restart follows.</li>
-          <li><strong>Two Coqui chapters in a row.</strong> XTTS loads once, not once per chapter.</li>
-          <li><strong>The over-threshold warning.</strong> Record every <code>over the soft recycle threshold</code> line: the engine, model, needed MiB and soft capacity, what was resident at that moment, and whether a soft or hard recycle followed. It should appear only when no model idle by its own idle time was left to free, the other Qwen tier excepted.</li>
-          <li><strong>No new failure.</strong> No chapter fails with a no-capacity error that rendered before. Record any <code>noCapacity</code> line, and the sidecar&#39;s peak committed memory.</li>
+          <li><strong>Standard and Quality characters in one Qwen chapter, with one Kokoro fallback line.</strong> The two Qwen tiers never evict each other: the log shows no <code>Qwen 0.6B Base unloaded (evicted for admission)</code> and no <code>Qwen 1.7B-Base unloaded (evicted for admission)</code> line during the chapter, and each tier loads once. An idle Kokoro may be freed (<code>evicted step kokoro</code>) before a Qwen load. Record reserved memory with both tiers resident and whether a soft or hard restart follows. <strong>Failed on 2026-12-29:</strong> the sidecar crossed the hard limit mid-chapter (8856 MB reserved), drained for 3 minutes and restarted; the chapter still finished. <a href="https://github.com/dudarenok-maker/Castwright/issues/6728">#6728</a> must be fixed before this is re-run.</li>
           <li><strong>The smallest card at hand.</strong> If a 4 GB or 6 GB card is available, load Coqui on it, then render a Quality (1.7B) line: both must still load, with the warning if over the threshold, and no <code>noCapacity</code> from the batch route.</li>
           <li><strong>Two cards.</strong> On the 2-card boot (not pinned to one card), render a chapter that opens on a Quality voice and then uses a Standard one. Both tiers load on the same card (<code>beside</code> warnings and <code>GET /api/sidecar/health</code> name one Qwen device), and neither moves during the chapter.</li>
-          <li><strong>A single Quality line with both Qwen tiers resident.</strong> On the 8 GB card, a single-line 1.7B synth (a render&#39;s title beat) books the cold 6144 MiB seed. With both tiers loaded and the allocator cache high (late in a long chapter), the sidecar refuses it first and admits Node&#39;s retry (<code>X-Capacity-Retry</code>), so the line renders about 2 s later and the render does not fail with <code>noCapacity</code>. Record reserved memory at that moment and each <code>noCapacity</code> or <code>beside the loaded Qwen</code> line.</li>
-          <li><strong>The analyzer frees first.</strong> With the analyzer model loaded on the 8 GB card and the 1.7B resident, press Load on the Standard (0.6B) Qwen model. Node must unload the analyzer before the 0.6B is admitted beside the 1.7B. Record whether the analyzer was unloaded, whether a <code>beside the loaded Qwen</code> warning appeared, and the MiB it names as in use besides the other tier.</li>
         </ul>
-        <p><strong>Proven so far:</strong> Not yet run.</p>
-        <p><strong>Setup:</strong> The 8 GB card pinned with <code>CUDA_VISIBLE_DEVICES=0</code>, no other program using it. A book with Coqui chapters and Qwen chapters, with at least one character set to Quality and one line that falls back to Kokoro. Run the server from an isolated worktree, not under <code>tsx watch</code> in a checkout other sessions use.</p>
+        <p><strong>Proven so far:</strong> On 2026-12-29 the 8 GB card passed six checks: Coqui then Qwen (a load inside the 30 seconds was not exercisable, because the QA check spaces chapters further apart), two Coqui chapters in a row, the over-threshold warning, no new <code>noCapacity</code> failure, a single Quality line beside both tiers (it booked a learned 2466 MiB, not the cold 6144 MiB seed) and the analyzer freed first. The run used torch 2.11.0+cu128, older than the 2.14.1 that <code>main</code> pins (<code>docs/testing/onbox-2026-12-29/A158-A159.md</code>). Not run: the smallest card and two cards.</p>
+        <p><strong>Setup:</strong> The 8 GB card pinned with <code>CUDA_VISIBLE_DEVICES=0</code>, no other program using it. A book with Coqui chapters and Qwen chapters, with at least one character set to Quality and one line that falls back to Kokoro. Run the server from an isolated worktree, not under <code>tsx watch</code> in a checkout other sessions use. A private Ollama for this row needs <code>OLLAMA_VULKAN=0</code> as well as <code>CUDA_VISIBLE_DEVICES=0</code>: Ollama&#39;s Vulkan backend otherwise sees and uses the other card. Two log problems to expect: the idle watchdog can free a 1.7B seconds after Load (<a href="https://github.com/dudarenok-maker/Castwright/issues/6727">#6727</a>), and some VRAM log lines mislead (<a href="https://github.com/dudarenok-maker/Castwright/issues/6729">#6729</a>).</p>
         <p><strong>Criteria:</strong> The bullets above; the owner&#39;s decision comment on <a href="https://github.com/dudarenok-maker/Castwright/issues/6417">#6417</a>.</p>
       </div>
     </details>
@@ -1128,7 +1094,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">14 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">13 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -1282,13 +1248,10 @@
         <p>The automated tests use a synthetic ASCII MOBI with one TOC. They cannot show that the <code>filepos</code> offsets in real Kindle-era books land on the right chapter. Real books carry non-ASCII text, many chapters, nested TOCs and TOC pages of their own. The observable surface is <code>parseManuscript({ buffer, fileName, extractorVersion })</code> and a book&#39;s chapter list.</p>
         <p><strong>Owed:</strong></p>
         <ul>
-        <li><strong>Titles at v3 against v4 over the real MOBIs.</strong> Run a scratch script outside the repo (read in place, never copying books) over every legacy <code>.mobi</code> in the Calibre library corpus the 2026-12-11 and 2026-12-12 parity runs used (<code>.azw3</code> files are a separate bullet). For each book, run <code>parseManuscript</code> at <code>extractorVersion: 3</code> and at <code>4</code>. Record how many books&#39; title lists differ and how many are identical (a book with no usable TOC is identical). For ten books that differ, chosen to include at least one Russian or other non-ASCII book and one with more than 60 chapters, open the chapter list at v4 and say for each whether every TOC-titled chapter holds the text that title names, with no title shifted by one chapter, none that is the book&#39;s &quot;Contents&quot; page, and none repeated on two chapters. Record the number wrong. It must be 0, and any wrong one is a defect to file, not a pass.</li>
-        <li><strong>Only titles and leading headings move.</strong> For the same books, <code>chapters.map(c =&gt; c.body)</code> and <code>sourceText</code> at v3 and v4 must be identical, except where a chapter&#39;s body began with a heading that its new TOC title does not contain. v3 titled that chapter with the heading and stripped it from the body; v4 titles it from the TOC, so the body keeps the heading (<code>Chapter One</code>, a blank line, then <code>Chapter A body.</code> where v3 had only <code>Chapter A body.</code>). A body whose leading heading is contained in its new title (for example a heading equal to its label) must be byte-identical at v3 and v4; a difference there is a defect. Record the count of books where a body differs and open two, checking each difference is a kept heading that the new title does not contain.</li>
-        <li><strong>AZW3 is unchanged.</strong> Over the <code>.azw3</code> books, v3 and v4 must be byte-identical (<code>JSON.stringify</code> of the whole result). Record <code>differ 0</code>.</li>
-        <li><strong>An existing book keeps its titles; a re-parse takes the TOC ones.</strong> Pick one real MOBI book already in the live library (no <code>manuscriptExtractorVersion</code> in its <code>state.json</code>, or <code>3</code>). After the server runs this change, its chapter titles in the app must be unchanged and its <code>state.json</code> stamp must not have moved. Then import the same file again under a new title: its <code>state.json</code> must say <code>&quot;manuscriptExtractorVersion&quot;: 4</code> and its chapter list must show the TOC titles. Delete the test book. Do not re-parse a live book (that clears its cast and audio).</li>
+        <li><strong>Titles at v3 against v4 over the real MOBIs.</strong> Run a scratch script outside the repo (read in place, never copying books) over every legacy <code>.mobi</code> in the Calibre library corpus the 2026-12-11 and 2026-12-12 parity runs used (<code>.azw3</code> files are a separate bullet). For each book, run <code>parseManuscript</code> at <code>extractorVersion: 3</code> and at <code>4</code>. Record how many books&#39; title lists differ and how many are identical (a book with no usable TOC is identical). For ten books that differ, chosen to include at least one Russian or other non-ASCII book and one with more than 60 chapters, open the chapter list at v4 and say for each whether every TOC-titled chapter holds the text that title names, with no title shifted by one chapter, none that is the book&#39;s &quot;Contents&quot; page, and none repeated on two chapters. Record the number wrong. It must be 0, and any wrong one is a defect to file, not a pass. <strong>Failed on 2026-12-29:</strong> one of the ten books was wrong. <a href="https://github.com/dudarenok-maker/Castwright/issues/6733">#6733</a> must ship before this is re-run, and the re-run is against the new extractor version it adds: use that version wherever this bullet says 4 or v4.</li>
         </ul>
-        <p><strong>Proven so far:</strong> Nothing yet on real books. The mechanism and the version pin are covered by <code>server/src/parsers/mobi-toc-titles.test.ts</code> and <code>server/src/store/manuscripts.extractor-pin.test.ts</code> against a synthetic legacy MOBI.</p>
-        <p><strong>Setup:</strong> The operator&#39;s real MOBI library (the Calibre library the parity runs used); no GPU or sidecar.</p>
+        <p><strong>Proven so far:</strong> On 2026-12-29, over the Calibre library (297 <code>.mobi</code>, 2 <code>.azw3</code>, <code>main</code> at <code>b86e9cb49</code>): bodies, <code>sourceText</code> and chapter counts were identical at v3 and v4 in all 283 parsed <code>.mobi</code>, and both <code>.azw3</code> books were unchanged (differ 0). A new MOBI import showed its contents titles, stamped <code>&quot;manuscriptExtractorVersion&quot;: 12</code>, the current version. The existing-book check could not run, because no book in the live library is MOBI-sourced; the owner decided on 2026-12-29 to accept it on the automated tests (<code>server/src/store/manuscripts.extractor-pin.test.ts</code>). Titles failed: 172 books differ, 111 are identical and 14 did not parse (zero-byte files); &quot;<span lang="ru">Метро 2033: К свету</span>&quot; takes paragraph-length contents labels as titles (114 wrong), and other books take &quot;Contents&quot;, URL and footnote labels (<code>docs/testing/onbox-2026-12-29/A156-E126.md</code>).</p>
+        <p><strong>Setup:</strong> The operator&#39;s real MOBI library (the Calibre library the parity runs used); no GPU or sidecar. The 2026-12-29 sweep script, <code>C:\Claude\Projects\castwright-onbox-e126\sweep.mts</code>, can be reused. 14 <code>.mobi</code> files in the library are zero bytes and will not parse (listed in the evidence).</p>
         <p><strong>Criteria:</strong> This row; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/5734">#5734</a>. Clears when each bullet&#39;s result is recorded.</p>
       </div>
     </details>
@@ -1305,25 +1268,6 @@
         <p><strong>Proven so far:</strong> Not yet run. The 10 to 11 Android storage compatibility is argued from both packages&#39; source in <code>docs/testing/android-secure-storage-10-to-11.md</code>, and a unit test pins the pairing store&#39;s keys and JSON shape (chain <a href="https://github.com/dudarenok-maker/Castwright/issues/5919">#5919</a>); neither exercises a real install-over.</p>
         <p><strong>Setup:</strong> The companion keystore files (<code>apps/android/android/key.properties</code> and the upload keystore, present only on the operator&#39;s box), <code>adb</code>, a paired LAN HTTPS server, a phone or the Android emulator, and the APK versions before and after; no GPU.</p>
         <p><strong>Criteria:</strong> The bullets above; evidence doc <code>docs/testing/android-secure-storage-10-to-11.md</code>; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/4726">#4726</a>.</p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">E129</span><span class="iname">The published Docker image runs on a native Linux host with an NVIDIA GPU</span><span class="risk">a native Linux host with an NVIDIA GPU, Docker Engine 28+, Docker Compose 2.24.4+ and the NVIDIA Container Toolkit; a phone</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>The plan&#39;s checks ran on Docker Desktop on Windows, which reaches the GPU another way. They do not show what a native Linux host gives the app&#39;s user, the published image, or a phone on the LAN file. The image holds no voice engine runtime, ffmpeg, voice or analysis model: the setup wizard downloads them. (<a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>)</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-        <li><strong>Start.</strong> With the compose files downloaded from the release, and <code>PUID</code>, <code>PGID</code> (<code>PUID</code> other than 0) and <code>COMPOSE_PROFILES=ollama</code> in <code>.env</code> before the first start, <code>docker compose up -d</code> pulls the published image, both services come up and the setup wizard is served.</li>
-        <li><strong>First load.</strong> From empty volumes, the wizard alone installs the NVIDIA runtime, ffmpeg, a voice and an analysis model, with no restart, and every required check passes.</li>
-        <li><strong>GPU devices.</strong> Record the output of <code>ls -l /dev/nvidia*</code>. Where a device belongs to a group other than 0 and is closed to others, the app&#39;s user still opens it, because the entrypoint keeps that group.</li>
-        <li><strong>Qwen.</strong> Qwen installed through the app reports the GPU, and a chapter of the sample book renders.</li>
-        <li><strong>Ownership.</strong> The files in the workspace folder belong to <code>PUID</code>.</li>
-        <li><strong>Persistence.</strong> After <code>docker compose down</code>, then <code>up -d</code>, the runtime, ffmpeg and models are still there and nothing is downloaded again.</li>
-        <li><strong>Phone.</strong> With <code>docker-compose.lan.yml</code>, a phone pairs and plays.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> Not yet run on a native Linux host.</p>
-        <p><strong>Setup:</strong> A native Linux host with an NVIDIA GPU, the NVIDIA Container Toolkit and about 16 GB free for the runtime install, the image published by the first release that carries it, and a phone on the same network.</p>
-        <p><strong>Criteria:</strong> The bullets above; plan 307, section &quot;Task 14 - Acceptance register&quot;; plan 306, section &quot;Task 9 - Acceptance register&quot;; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>.</p>
       </div>
     </details>
     <details class="item">
