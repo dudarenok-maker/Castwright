@@ -2219,6 +2219,16 @@ describe('a Save of a My voices name and the entry it names (#6456)', () => {
     },
   );
 
+  it('a Save of the name gives no row the entry’s uuid, its folder hidden once (#6665)', async () => {
+    await entry();
+    writeBook('Book One', 1, [row('wren')]);
+    Object.assign(entryFault, { uuid: 'lib-1', skip: 0 });
+    expect((await save('Book One')).status).toBe(204);
+    expect(entryFault.uuid).toBe(''); // the fault fired
+    expect(wrenIn('Book One').overrideTtsVoices.qwen).toEqual(libSlotOf('designed'));
+    expect(wrenIn('Book One')).not.toHaveProperty('voiceUuid');
+  });
+
   it('the series’ shared uuid is never a separated one, its record hidden once (#6665)', async () => {
     const { sharedIdentity } = await import('./assign-series-all.js');
     const { recordSeparatedVoice, UNNAMED_OWN_STAMP } = await import('../workspace/separated-voices.js');

@@ -40,7 +40,7 @@ import {
   voicesMetaPath,
 } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
-import { isCloneEntry, isLibraryVoiceUuid, readEntry } from '../workspace/voice-library.js';
+import { isCloneEntry, isLibraryVoiceUuidOnRecheck, readEntry } from '../workspace/voice-library.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
@@ -1407,7 +1407,7 @@ export async function applyOverrideToCastFiles(
   const designedFile = !!designedUuid && existsSync(qwenVoicePtPath(override!.name));
   /* #6456 -- `qwen-<uuid>` may name a My voices entry. Its uuid is never a row's `voiceUuid`: a row
      takes the entry's whole slot instead, or nothing when the entry is a clone or cannot be read. */
-  const libraryName = isLibraryVoiceUuid(designedUuid);
+  const libraryName = await isLibraryVoiceUuidOnRecheck(designedUuid); // #6665
   const entry = libraryName ? await readEntry(designedUuid!) : null;
   const handedOn = entry && !isCloneEntry(entry) ? entry : undefined;
   if (await hasClonedSlotAmongMatches(voiceId, seriesFilter, otherThanEngine, onlyBook, separatedUuid, origin)) {
