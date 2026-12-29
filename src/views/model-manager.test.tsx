@@ -13,7 +13,7 @@ import { upgradeSlice } from '../store/upgrade-slice';
 import { notificationsSlice } from '../store/notifications-slice';
 import { ModelManagerView } from './model-manager';
 import { api, type ModelControlResult, type ModelInventoryResponse, type ModelInventoryItem } from '../lib/api';
-import type { UserSettings } from '../lib/types';
+import type { AppInfo, UserSettings } from '../lib/types';
 
 /* #2533 D — `ModelInventoryItem.installState` is a hand-mirrored copy of the
    server's `EngineHealthState` (the inventory endpoint is deliberately kept
@@ -78,6 +78,7 @@ vi.mock('../lib/api', () => ({
     putUserSettings: vi.fn(),
     putGeminiKey: vi.fn(),
     restartSidecar: vi.fn(),
+    getAppInfo: vi.fn().mockResolvedValue({}),
     /* AnalyzerEndpointsSection (mounted by ModelSettingsForm) lists GPUs for its
        per-endpoint device picker. */
     getGpuDevices: vi.fn().mockResolvedValue({ devices: [], cpu: true }),
@@ -1602,4 +1603,41 @@ describe('ModelManagerView — a refused Kokoro repair after a GPU retry', () =>
     expect(await within(row).findByText(refusal)).toBeInTheDocument();
     expect(api.restartSidecar).not.toHaveBeenCalled();
   });
+});
+
+/* #6605 — the Coqui card's "slow" note, from the sidecar's device prediction. */
+describe('ModelManagerView — Coqui on the processor', () => {
+  const openCoquiCard = async (info: Partial<AppInfo>) => {
+    vi.mocked(api.getAppInfo).mockResolvedValue(info as AppInfo);
+    renderManager();
+    const row = await screen.findByTestId('model-row-coqui');
+    fireEvent.click(within(row).getByTestId('model-install-toggle-coqui'));
+    await within(row).findByTestId(/^coqui-install-/);
+    await waitFor(() => expect(api.getAppInfo).toHaveBeenCalled());
+    await act(async () => {});
+    return row;
+  };
+  const devices = (coqui: 'cpu' | 'mps' | 'cuda' | 'rocm' | null) => ({
+    kokoro: 'cpu' as const,
+    qwen: 'cpu' as const,
+    coqui,
+  });
+
+  it('says Coqui is slow when it will run on the processor', async () => {
+    const row = await openCoquiCard({ devicesState: 'ready', devices: devices('cpu') });
+    expect(within(row).getByTestId('coqui-cpu-slow')).toHaveTextContent(/processor.*slow/i);
+  });
+
+  it.each(['mps', 'cuda', 'rocm', null] as const)('says nothing on %s', async (family) => {
+    const row = await openCoquiCard({ devicesState: 'ready', devices: devices(family) });
+    expect(within(row).queryByTestId('coqui-cpu-slow')).not.toBeInTheDocument();
+  });
+
+  it.each(['pending', 'error', null] as const)(
+    'says nothing while the device probe is %s',
+    async (devicesState) => {
+      const row = await openCoquiCard({ devicesState, devices: devices('cpu') });
+      expect(within(row).queryByTestId('coqui-cpu-slow')).not.toBeInTheDocument();
+    },
+  );
 });

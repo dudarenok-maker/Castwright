@@ -6,7 +6,7 @@ owner: null
 
 # Transformers 5 for the voice engine (#1228)
 
-> Status: active (implemented on the branch; on-box checks owed)
+> Status: active (implemented on the branch; manual acceptance 1 to 4 run on 2026-12-28; step 5 passed on 2026-12-29 (register row A156, discharged 2026-12-29, removed from the register); other on-box checks owed)
 > Key files: `server/tts-sidecar/requirements/{base,speaker-qa,nvidia-cuda,amd-rocm}.txt`, `docker/constraints.txt`, `server/tts-sidecar/scripts/install-qwen3.mjs`, `server/tts-sidecar/scripts/qwen-dist-cleanup.mjs` (new), `server/tts-sidecar/coqui_compat.py` (new), `server/tts-sidecar/scripts/install-coqui.mjs`, `server/src/index.ts`, `server/tts-sidecar/main.py`
 > URL surface: none
 > OpenAPI ops: none
@@ -160,7 +160,7 @@ export function removeStaleQwenDist(venvDir, log = () => {}, { rm = rmSync, rena
 
 **Files:** `docs/release-notes-next.md`, `RELEASE_NOTES.md`, `docs/testing/onbox-acceptance-register.md` and its live view, `docs/features/INDEX.md`, `INSTALL.md`, `docs/wiki/Installing-Castwright.md`.
 
-- [ ] Both release notes: the security fix, that the update downloads new voice engine packages, and that if the update is held back, users should update again and not use Repair on v1.18. For v1.16 users: if the update fails, stop the voice engine and try again; on NVIDIA machines, since #6319, "update to v1.18.0 first" instead. For source installs: run the bootstrap again to get the new packages.
+- [ ] Both release notes: the security fix, that the update downloads new voice engine packages, and that if the update is held back, users should update again and not use Repair on v1.18. For v1.16 users: if the update fails, stop the voice engine and try again; on NVIDIA machines, since #6319, "update to v1.18.0 first" instead. For source installs: run the bootstrap again to get the new packages. Superseded for v1.16 on Windows with an NVIDIA card: see the `.req-hash` command in `INSTALL.md` (#6590, [evidence](../testing/onbox-2026-12-28/6590-updates-from-v116-and-v118.md)).
 - [ ] Register rows: manual acceptance 1 to 4, worded as **must pass before the v1.19.0 tag**; an AMD card and a Mac (Blocked: no machine).
 - [ ] Troubleshooting text in `INSTALL.md` and the wiki page: if a model download stalls, set `HF_HUB_DISABLE_XET=1`, which turns off the new download path. And for the one state Repair cannot fix, someone having run `pip uninstall qwen-tts` by hand: `pip install --force-reinstall --no-deps qwen-tts-hf==0.1.1.post1`.
 - [ ] Found in passing, in its own commit, before the stand-in (#6343): `test_design_voice_evicts_base17_outside_kokoro_design_block` (`tests/test_qwen_design_base17_exclusion.py`) fails after any test that starts the app, when Qwen and Kokoro do not share a graphics card. Starting the app sets `_VD_KOKORO._shares_device` from the real machine. Set it to `True` with `monkeypatch` in that test. Two files reproduce it: `tests/test_smoke.py`, then this one.
@@ -168,7 +168,7 @@ export function removeStaleQwenDist(venvDir, log = () => {}, { rm = rmSync, rena
 
 ## Review focus
 
-1. Updating from v1.16, v1.17 or v1.18 through the app: the old updater runs, and Qwen loads after the restart. On NVIDIA machines since #6319, the update from v1.16 stops at pip and goes through v1.18.0.
+1. Updating from v1.16, v1.17 or v1.18 through the app: the old updater runs, and Qwen loads after the restart. On NVIDIA machines since #6319, the update from v1.16 stops at pip and goes through v1.18.0. On Windows that second step needs the `.req-hash` command first (#6590, [evidence](../testing/onbox-2026-12-28/6590-updates-from-v116-and-v118.md)).
 2. **Repair** on the Qwen card must not bring `qwen-tts` 0.1.1 back.
 3. Installing Coqui from the Model Manager after the change: `base.txt` is its constraint file.
 4. A CPU-only install: it has no Qwen, but it does get Transformers 5 and `huggingface_hub` 1.x through `base.txt`.
@@ -195,13 +195,13 @@ Run on 2026-12-26 on the RTX 4070 Laptop (8 GB), torch 2.11.0+cu128 in both runt
 
 ## Manual acceptance
 
-**1 to 4 run before the v1.19.0 tag, and a failure holds the tag.** Users update with their old release's updater, so nothing can be fixed for them afterwards. Build a release-candidate zip from `main` and stage it into a real installed release. Keep the pip output, and `pip list` before and after the first start, in the register row.
+**1 to 4 run before the v1.19.0 tag, and a failure holds the tag.** Users update with their old release's updater, so nothing can be fixed for them afterwards. Build a release-candidate zip from `main` and stage it into a real installed release. Keep the pip output, and `pip list` before and after the first start, in the register row. They were run on 2026-12-28 on the NVIDIA card and are recorded in the [evidence](../testing/onbox-2026-12-28/6590-updates-from-v116-and-v118.md). Step 3 without an NVIDIA card was run with a CPU runtime on the same box as a stand-in. Nothing in 1 to 4 holds the tag any more.
 
 1. From v1.18.0 with Coqui installed: the update finishes, the log has no import error, and `pip list` shows `qwen-tts-hf` but not `qwen-tts` after the first start.
 2. In that install, in one session: a chapter on Qwen with voices designed on v1.18, a line on Coqui, then a new Qwen voice. Restart and do Coqui first, then Qwen.
-3. The same update from v1.16.0. On an NVIDIA machine (#6319) it stops at pip, `pip list` is unchanged except for our `onnxruntime` marker, v1.16 stays current and Qwen still loads there; then the update through v1.18.0 works. On other machines: its updater runs pip while the voice engine is running, which can fail on Windows whatever this change does (#5770, fixed in v1.17). If it fails that way, the old release must stay current, and the update must work with the voice engine stopped. Record what the failed attempt left behind (`pip list`) and whether Qwen still loads on v1.16 at that point.
+3. The same update from v1.16.0. On an NVIDIA machine (#6319) it stops at pip, `pip list` is unchanged except for our `onnxruntime` marker, v1.16 stays current and Qwen still loads there; then the update through v1.18.0 works. On other machines: its updater runs pip while the voice engine is running, which can fail on Windows whatever this change does (#5770, fixed in v1.17). If it fails that way, the old release must stay current, and the update must work with the voice engine stopped. Record what the failed attempt left behind (`pip list`) and whether Qwen still loads on v1.16 at that point. Run on 2026-12-28: on Windows the update through v1.18.0 failed (#5770, #5771) and passes with the `.req-hash` command in `INSTALL.md` (#6590, [evidence](../testing/onbox-2026-12-28/6590-updates-from-v116-and-v118.md)). On a CPU runtime (`ACCELERATOR=cpu`, a stand-in for a computer with no NVIDIA card) the update straight to 1.19.0 passed with the voice engine on; Kokoro spoke after a restart.
 4. Hold the update back after pip has run, look at what v1.18 shows, then update again. Qwen and Coqui both work.
-5. In the container: a manual `verify.yml` run for the NVIDIA image, then a Coqui install.
+5. In the container: a manual `verify.yml` run for the NVIDIA image, then a Coqui install. The run passed on 2026-12-28; the Coqui install passed on 2026-12-29, register row A156 (discharged 2026-12-29, removed from the register; [evidence](../testing/onbox-2026-12-29/A156-E126.md)).
 6. During 1 to 4, count the `meta tensor` and `recovered on in-process retry` lines in the log.
 7. After the merge, update the primary checkout's runtime. Branches that have not merged `main` then fail the Qwen pin test until they do.
 

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import importlib.machinery
 import sys
 import threading
 import types
@@ -1211,6 +1212,10 @@ def gpu_host(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(main, "ctypes", fake_ctypes, raising=False)
     monkeypatch.setattr(main, "_site_packages_dir", lambda: str(tmp_path), raising=False)
+    # App startup preloads ONNX Runtime's CUDA DLLs through `main.ctypes`. With
+    # GPU onnxruntime and no torch imported yet, that lands in `host.loads`
+    # (#6691), which is here to record only what Whisper loads.
+    monkeypatch.setattr(main, "_preload_ort_cuda_dlls", lambda: "stubbed")
     monkeypatch.setenv("ASR_DEVICE", "cuda")
     monkeypatch.delenv("ASR_MODEL", raising=False)
     monkeypatch.delenv("ASR_COMPUTE_TYPE", raising=False)
@@ -1230,6 +1235,25 @@ def gpu_client(monkeypatch, gpu_host, fake_whisper_module):
 
 def _asr_gpu_ready(client: TestClient):
     return client.get("/health").json()["asr_gpu_ready"]
+
+
+@pytest.fixture
+def fake_gpu_onnxruntime(monkeypatch, tmp_path):
+    """A GPU onnxruntime whose startup preload would load a library, whichever
+    build this box has and whether or not torch is imported."""
+    ort = types.ModuleType("onnxruntime")
+    ort.__spec__ = importlib.machinery.ModuleSpec("onnxruntime", loader=None)
+    ort.__file__ = str(tmp_path / "ort" / "onnxruntime" / "__init__.py")
+    ort.cuda_version = "12.8"
+    ort.preload_dlls = lambda directory=None: None  # silent, so no "Skip loading"
+    ort._get_nvidia_dll_paths = lambda is_windows: [("nvidia", "cufft", "bin", "cufft64_11.dll")]
+    monkeypatch.setitem(sys.modules, "onnxruntime", ort)
+
+
+def test_startup_loads_no_library_on_a_gpu_host(fake_gpu_onnxruntime, gpu_client, gpu_host) -> None:
+    client, _engine = gpu_client  # startup has run, after the fake was in place
+    assert _asr_gpu_ready(client) is None
+    assert (gpu_host.loads, gpu_host.count_calls) == ([], 0)
 
 
 def test_missing_library_runs_on_the_cpu_with_int8(gpu_client, fake_whisper_module, monkeypatch) -> None:
@@ -1508,3 +1532,36 @@ def test_a_model_dropped_for_the_failed_library_asks_for_a_new_decision(
     monkeypatch.setattr(engine, "_ensure_loaded", lambda device=None: None)
     with pytest.raises(main.AsrDeviceChanged):
         engine.transcribe(_pcm(), 24000, device="cuda")
+
+
+# ── idle stamp on load (#6759) ───────────────────────────────────────────
+
+
+def test_a_load_counts_as_a_use_for_the_idle_check(fake_whisper_module, monkeypatch) -> None:
+    """A cold load stamps `_last_used` when it ENDS and before the model is
+    visible, so the idle watchdog keeps it for the full TTL from there."""
+    clock = [1000.0]
+    seen: list[float] = []
+
+    class _SlowModel(_FakeWhisperModel):
+        def __init__(self, *a: Any, **kw: Any) -> None:
+            clock[0] += 300.0  # a first load can outlast the TTL
+            super().__init__(*a, **kw)
+
+    class _Spy(main.WhisperEngine):
+        def __setattr__(self, name: str, value: Any) -> None:
+            if name == "_model" and value is not None:
+                seen.append(self._last_used)
+            object.__setattr__(self, name, value)
+
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _SlowModel)
+    monkeypatch.setattr(main, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: None)
+    engine = _Spy()
+    engine._ensure_loaded()
+    assert seen == [clock[0]]
+    assert engine.maybe_free_idle(120.0) is False
+    assert engine._model is not None
+    clock[0] += 121.0
+    assert engine.maybe_free_idle(120.0) is True
+    assert engine._model is None

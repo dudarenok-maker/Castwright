@@ -2257,8 +2257,8 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
          "wait until ready" on top). Honours the run abort. */
       await ensureReadyOrPause(engine, chapterSignal);
       /* #4995 — a CHECK-ONLY outside-usage probe for the Qwen tier this render uses, because
-         /synthesize-batch has no admission and the gate above never loads. It loads and evicts
-         nothing of the sidecar's: the model still loads lazily as before. Never fails or
+         /synthesize-batch's admission never asks that question and the gate above never loads.
+         It loads and evicts nothing of the sidecar's: the model still loads lazily as before. Never fails or
          changes the render (it logs and carries on); only a Pause/cancel propagates. */
       if (qwenInUse && !qwenUnavailable) {
         const preflightModel = qwenPreflightModel(usedQwenTiers, resolveForEngine('qwen').modelKey);
@@ -2954,13 +2954,10 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
             }
         : isRecycleStorm
           ? {
-              errorReason: (e as Error).message,
+              errorReason: FAILURE_REMEDIATIONS['recycle-storm'].userMessage,
               fatal: false,
               code: 'recycle-storm' as FailureCode,
-              remediation:
-                'Restart the TTS sidecar (clears a thrashing/leaking process) and/or lower ' +
-                'generation concurrency, then Retry. If it persists, the host-memory leak ' +
-                '(side-11) needs headroom.',
+              remediation: FAILURE_REMEDIATIONS['recycle-storm'].remediation,
             }
           : isClonedVoiceBroken
             ? {
@@ -3013,7 +3010,41 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
           `[generation] chapter ${chapter.id} (${chapter.slug}) RECYCLE STORM: sidecar recycled ` +
             `${recoveries}× on one chapter — recorded non-fatal. On the queue path the run is ` +
             `stopped by pausing the queue (below); the back-compat \`*\` job relies on the cascade.`,
+          e,
         );
+        /* C3 (Wave 3) — recycle storm on the QUEUE path: pause the queue so a
+           thrashing sidecar stops the run instead of grinding chapter after
+           chapter. The dispatcher fires ONE POST per chapter, so the cross-chapter
+           cascade below (recordNonFatal) can never escalate on this path — this
+           server-side pause is the faithful "stop the run". #6420 — written and
+           announced BEFORE the recycle and the chapter_failed broadcast: a sibling
+           chapter can close while either is pending, and the page must already
+           know the queue is paused. fatal stays false (the queue-pause is the
+           run-stop; flipping fatal would needlessly take the `*`-job
+           controller.abort() path). BEST-EFFORT: a queue-write hiccup must never
+           mask the real chapter failure, so this is wrapped + warns on error only.
+           The back-compat `*` job (no queueEntryId) is untouched — it keeps
+           relying on the cascade. */
+        if (job.queueEntryId != null) {
+          try {
+            await serializeQueueMutation(async () => {
+              const before = await readQueueFile(queueJsonPath());
+              await writeQueueFile(queueJsonPath(), setPaused(before, true));
+            });
+            /* #6420 — tell the page only once the pause is on disk. No chapterId:
+               the client reads an unrecognised tick with one as progress. */
+            broadcast(job, { type: 'queue_paused', errorCode: 'recycle-storm' });
+            console.error(
+              '[generation] RECYCLE STORM: paused the queue — restart the TTS sidecar / ' +
+                'restore headroom, then resume.',
+            );
+          } catch (pauseErr) {
+            console.warn(
+              `[generation] failed to pause the queue after a recycle storm on chapter ${chapter.id}:`,
+              pauseErr,
+            );
+          }
+        }
         await forceSidecarRecycle(
           `chapter ${chapter.id} hit a recycle storm (${recoveries} in-loop recoveries exhausted)`,
         );
@@ -3098,34 +3129,6 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
           `[generation] failed to persist error state for chapter ${chapter.id}:`,
           persistErr,
         );
-      }
-      /* C3 (Wave 3) — recycle storm on the QUEUE path: pause the queue so a
-         thrashing sidecar stops the run instead of grinding chapter after
-         chapter. The dispatcher fires ONE POST per chapter, so the cross-chapter
-         cascade above (recordNonFatal) can never escalate on this path — this
-         server-side pause is the faithful "stop the run". Runs AFTER the
-         chapter_failed broadcast + state persist, so the failure surfaces
-         regardless. fatal stays false (the queue-pause is the run-stop; flipping
-         fatal would needlessly take the `*`-job controller.abort() path).
-         BEST-EFFORT: a queue-write hiccup must never mask the real chapter
-         failure, so this is wrapped + warns on error only. The back-compat `*`
-         job (no queueEntryId) is untouched — it keeps relying on the cascade. */
-      if (isRecycleStorm && job.queueEntryId != null) {
-        try {
-          await serializeQueueMutation(async () => {
-            const before = await readQueueFile(queueJsonPath());
-            await writeQueueFile(queueJsonPath(), setPaused(before, true));
-          });
-          console.error(
-            '[generation] RECYCLE STORM: paused the queue — restart the TTS sidecar / ' +
-              'restore headroom, then resume.',
-          );
-        } catch (pauseErr) {
-          console.warn(
-            `[generation] failed to pause the queue after a recycle storm on chapter ${chapter.id}:`,
-            pauseErr,
-          );
-        }
       }
       if (fatal) {
         /* Back-compat `*` job only: set the flag AND abort the signal so the

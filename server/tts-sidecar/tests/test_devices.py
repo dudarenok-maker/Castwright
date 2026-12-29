@@ -454,7 +454,7 @@ class _FakeSynthEngine(main.CoquiEngine):
         super().__init__()
         self.calls: list[tuple[str, str, str]] = []
 
-    def synthesize(self, model, voice, text, language=None):
+    def synthesize(self, model, voice, text, language=None, device=None):
         self.calls.append((model, voice, text))
         return main.SynthResult(pcm=b"\x00\x00", sample_rate=24000, substituted_from=None)
 

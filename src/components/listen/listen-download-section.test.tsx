@@ -38,6 +38,15 @@ describe('ListenDownloadSection — Portable bundle tile (plan 75)', () => {
     expect(tile.textContent).toMatch(/Full backup/i);
   });
 
+  it('says what the backup holds and what it leaves out (#6396)', () => {
+    renderSection({ onPortableBundleExport: vi.fn() });
+    expect(
+      within(screen.getByTestId('download-tile-portable')).getByText(
+        'Everything in this book: text and your corrections, cast, audio and cover. Designed and cloned voices are not included.',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('fires onPortableBundleExport when the tile button is clicked', () => {
     const onPortableBundleExport = vi.fn();
     renderSection({ onPortableBundleExport });

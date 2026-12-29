@@ -914,7 +914,7 @@ exports[`attributeChapterStage2 — output shape \`full\` (invariant 2) > keeps 
   {
     "chapterId": 1,
     "characterId": "pell",
-    "confidence": 0.55,
+    "confidence": 0.65,
     "emotion": "excited",
     "id": 27,
     "text": ""Run, you fools — it'll have the lot of you!"",

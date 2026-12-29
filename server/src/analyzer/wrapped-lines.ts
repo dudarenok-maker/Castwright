@@ -2,7 +2,7 @@
    (`hasWrappedLines`) and joining them (`joinWrappedLines`). Pure. Rule, limits and
    figures: plan 298, "Revision 2026-12-26: joining wrapped lines (#6301)". */
 
-import { AUDIO_TAGS } from '../parsers/audio-tags.js';
+import { stripAudioTagsKeepingLines } from '../parsers/audio-tags.js';
 import { isRealCloser, repairMisprintedClosers } from './dialogue-structure/parser.js';
 import {
   isPunctuatedCloser,
@@ -12,9 +12,13 @@ import {
 } from './dialogue-structure/straight-single.js';
 import type { LanguageConventions } from './dialogue-structure/types.js';
 
-const TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*`, 'gi');
 /* A line whose last mark ends a sentence or a quotation. */
 const ENDED_RE = /[.!?…"”'’»)\]。！？」』）】》][*_]*$/u;
+/* #6682 — `“` and `«` close German dialogue (`„…“`, `»…«`). In English `“` opens a
+   quotation, so they count for German only. */
+const GERMAN_CLOSER_RE = /[“«][*_]*$/u;
+const isEnded = (line: string, ended: RegExp, language: string | undefined): boolean =>
+  ended.test(line) || (language === 'de' && GERMAN_CLOSER_RE.test(line));
 /* A line whose first letter, behind any marks, is lowercase. */
 const CARRIES_ON_RE = /^[\s\p{Ps}\p{Pi}\p{Pd}"'*_….]*\p{Ll}/u;
 
@@ -24,21 +28,21 @@ const CARRIES_ON_RE = /^[\s\p{Ps}\p{Pi}\p{Pd}"'*_….]*\p{Ll}/u;
     either is enough, both only after an unended line: the next one starts
     lowercase, or (with no blank line between) most lines do this whatever
     follows. Calibrated in plan 298, "Wrapped text". */
-export function hasWrappedLines(body: string): boolean {
+export function hasWrappedLines(body: string, language?: string): boolean {
   let pairs = 0;
   let lowercase = 0;
   let adjacent = 0;
   let previous = '';
   let blank = false;
   for (const raw of body.split('\n')) {
-    const line = raw.replace(TAG_RE, '').trim();
+    const line = stripAudioTagsKeepingLines(raw).trim();
     if (!line) {
       blank = true;
       continue;
     }
     if (previous) {
       pairs++;
-      if (!ENDED_RE.test(previous)) {
+      if (!isEnded(previous, ENDED_RE, language)) {
         if (CARRIES_ON_RE.test(line)) lowercase++;
         if (!blank) adjacent++;
       }
@@ -97,7 +101,7 @@ function linesOf(body: string): Line[] {
     }
     out.push({
       text,
-      bare: text.replace(TAG_RE, '').replace(/\s+/g, ' '),
+      bare: stripAudioTagsKeepingLines(text).replace(/\s+/g, ' '),
       indent: raw.length - raw.trimStart().length,
       blankBefore,
     });
@@ -312,12 +316,15 @@ const MIN_AT_COLUMN = 0.6;
 /** Whether the unended lines of a chapter stop because the column was full, so that
     their breaks are wraps. `hasWrappedLines` alone does not say so: it is also true for
     many chapters with whole paragraphs, whose unended lines have every length. */
-export function breaksAreWraps(body: string): boolean {
+export function breaksAreWraps(body: string, language?: string): boolean {
   const lines = linesOf(body);
   const lengths = lines.map((l) => l.bare.length).sort((a, b) => a - b);
   const column = lengths[Math.floor(0.95 * (lengths.length - 1))] ?? 0;
   const unended = lines.filter(
-    (l, i) => i + 1 < lines.length && !lines[i + 1].blankBefore && !ENDED_ANY_RE.test(l.bare),
+    (l, i) =>
+      i + 1 < lines.length &&
+      !lines[i + 1].blankBefore &&
+      !isEnded(l.bare, ENDED_ANY_RE, language),
   );
   return (
     unended.length >= MIN_UNENDED &&
@@ -326,7 +333,7 @@ export function breaksAreWraps(body: string): boolean {
 }
 
 /** The one text a chapter's dialogue structure is read from. Every offset taken from it
-    belongs to `body` here, never to the stored body.
+    belongs to `body` here, never to the stored body. It holds no voice tags (#6708).
 
     `wrapped` means that lines still break inside paragraphs. A quotation that runs over
     a line end has no closing mark on its line and is not found, so finding none does not
@@ -334,13 +341,14 @@ export function breaksAreWraps(body: string): boolean {
     A chapter that is not joined counts as wrapped only when `breaksAreWraps` agrees, so
     that whole paragraphs keep every correction. */
 export function structureText(
-  body: string,
+  storedBody: string,
   conventions: LanguageConventions,
 ): { body: string; wrapped: boolean } {
-  if (!hasWrappedLines(body)) return { body, wrapped: false };
+  const body = stripAudioTagsKeepingLines(storedBody);
+  if (!hasWrappedLines(body, conventions.language)) return { body, wrapped: false };
   if (conventions.language === 'en') {
     const joined = joinWrappedLines(body, conventions);
     if ('text' in joined) return { body: joined.text, wrapped: false };
   }
-  return { body, wrapped: breaksAreWraps(body) };
+  return { body, wrapped: breaksAreWraps(body, conventions.language) };
 }

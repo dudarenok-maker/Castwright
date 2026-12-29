@@ -11,12 +11,11 @@
 
    Usage (from repo root):
      npx tsx scripts/audit-stage2-coverage.mts
-     WORKSPACE_DIR=C:/AudiobookWorkspace CACHE_DIR=server/handoff/cache \
-       npx tsx scripts/audit-stage2-coverage.mts
+     WORKSPACE_DIR=C:/AudiobookWorkspace npx tsx scripts/audit-stage2-coverage.mts
 
    Env overrides:
      WORKSPACE_DIR  workspace root containing books/ (WORKSPACE_DIR set in the shell for THIS run wins (a relative value resolves against the cwd); otherwise the folder saved in Settings, then WORKSPACE_DIR in server/.env (relative to server/), then ../castwright-workspace -- the server's own order)
-     CACHE_DIR      analysis cache dir (default: server/handoff/cache)
+     CACHE_DIR      analysis cache dir (default: <workspace>/.analysis-cache)
 
    Only EPUB-sourced books are audited (the coverage check needs the parsed
    source prose); txt/pdf books are listed as skipped. */
@@ -30,12 +29,12 @@ import {
   validateStage2Coverage,
   type Stage2CoverageVerdict,
 } from '../server/src/analyzer/stage2-coverage.js';
-import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
+import { analysisCacheDirIn, resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..');
 const WORKSPACE_DIR = resolveWorkspaceRoot({ serverRoot: join(repoRoot, 'server') });
-const CACHE_DIR = resolve(process.env.CACHE_DIR || join(repoRoot, 'server', 'handoff', 'cache'));
+const CACHE_DIR = resolve(process.env.CACHE_DIR || analysisCacheDirIn(WORKSPACE_DIR));
 
 /** Recursively find every `.audiobook/state.json` under the workspace. */
 function findStateFiles(root: string): string[] {

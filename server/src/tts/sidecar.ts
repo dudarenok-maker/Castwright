@@ -37,6 +37,7 @@ import { evictIdleQwenBase, freeKokoroForRenderSynth } from '../gpu/evict-idle-t
 import { coquiLanguageCode } from './voice-mapping.js';
 import { manifestSlotFor } from './clone-engines.js';
 import { sidecarLanguageName } from './language.js';
+import { VoiceLoadFailedError } from './tts-errors.js';
 
 /* #1951 — decide what (if anything) goes in the request's `language` field for
    ONE synth item, given the caller's BCP-47 language and whether the voice is
@@ -445,6 +446,7 @@ export class SidecarTtsProvider implements TtsProvider {
       pollMs: this.capacityPollMs,
       maxAttempts: this.maxCapacityAttempts,
       isRenderSynth: renderSynth === true,
+      qwenTier: this.engine !== 'qwen' ? undefined : modelKey === 'qwen3-tts-1.7b' ? '1.7b' : '0.6b',
       evictIdleTts: (deviceKey, quiet) => evictIdleQwenBase({ modelKey, deviceKey, signal, quiet }),
       freeKokoroForRender:
         renderSynth === true ? () => freeKokoroForRenderSynth({ modelKey, isRenderSynth: true, signal }) : undefined,
@@ -465,6 +467,8 @@ export class SidecarTtsProvider implements TtsProvider {
    - 4xx other than 408 → client-side; retry won't help. */
 async function throwForResponse(response: Response): Promise<never> {
   const bodyText = await safeReadText(response);
+  const failedVoice = voiceLoadFailedName(bodyText);
+  if (failedVoice) throw new VoiceLoadFailedError(failedVoice);
   const trimmed = bodyText.length > 240 ? `${bodyText.slice(0, 240)}…` : bodyText;
   const poisoned = isPoisonedBody(bodyText);
   const transient =
@@ -473,6 +477,18 @@ async function throwForResponse(response: Response): Promise<never> {
     new Error(`Local voice engine returned ${response.status}: ${trimmed || response.statusText}`),
     { transient, status: response.status, poisoned },
   );
+}
+
+/* #6423 — the voice id from a `voice_load_failed` body, else null (another code,
+   no voice, or not JSON). */
+function voiceLoadFailedName(bodyText: string): string | null {
+  try {
+    const parsed = JSON.parse(bodyText) as { code?: unknown; voice?: unknown };
+    if (parsed?.code !== 'voice_load_failed') return null;
+    return typeof parsed.voice === 'string' && parsed.voice ? parsed.voice : null;
+  } catch {
+    return null;
+  }
 }
 
 /* Parse the /synthesize-batch length-prefixed binary frame:

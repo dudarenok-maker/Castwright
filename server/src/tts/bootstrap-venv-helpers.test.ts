@@ -254,9 +254,7 @@ describe('installForProfile — AMD pip calls in order (#433)', () => {
     'install torch==2.11.0+rocm7.2 torchaudio==2.11.0+rocm7.2 --index-url https://download.pytorch.org/whl/rocm7.2';
   const UNINSTALL = 'uninstall -y torch torchaudio triton-rocm';
   const CPU_INDEX =
-    'install torch==2.14.1 ; sys_platform != "darwin" torchaudio==2.11.1 ; sys_platform != "darwin" ' +
-    'torch==2.11.0 ; sys_platform == "darwin" torchaudio==2.11.0 ; sys_platform == "darwin" ' +
-    '--index-url https://download.pytorch.org/whl/cpu';
+    'install torch==2.14.1 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cpu';
 
   it('in a container: the ROCm index first, then the amd overlay', () => {
     vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
@@ -618,5 +616,131 @@ describe('main(): the NVIDIA driver check (#6319)', () => {
     process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', '--check'];
     main({ driverProbe: () => '' });
     expect(stdout).toMatch(/\[bootstrap-venv\] .*could not be read/);
+  });
+});
+
+describe('main(): the Mac check (#6562)', () => {
+  const dirs: string[] = [];
+  const realArgv = process.argv;
+  let stderr = '';
+  const OLD_MAC = { platform: 'darwin', release: '22.6.0', arch: 'arm64', cpu: 'Apple M1' };
+  const INTEL_MAC = { platform: 'darwin', release: '24.1.0', arch: 'x64', cpu: 'Intel(R) Core(TM) i7' };
+  const OLD_SENTENCE =
+    "This Mac's macOS is older than version 14, which this release needs. " +
+    'Update macOS, then try again. The voice engine was not changed.';
+  const INTEL_SENTENCE =
+    'This is an Intel Mac. This release needs a Mac with Apple Silicon (M1 or newer). ' +
+    'The voice engine was not changed.';
+  const HOSTS = [
+    ['an old Mac', OLD_MAC, OLD_SENTENCE],
+    ['an Intel Mac', INTEL_MAC, INTEL_SENTENCE],
+  ] as const;
+  const CASES = (['apple', 'cpu'] as const).flatMap((profile) =>
+    HOSTS.map(([name, host, sentence]) => [profile, name, host, sentence] as const),
+  );
+
+  beforeEach(() => {
+    stderr = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation((c) => {
+      stderr += String(c);
+      return true;
+    });
+    vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
+    vi.mocked(spawnSync).mockClear();
+  });
+  afterEach(() => {
+    process.argv = realArgv;
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    for (const d of dirs.splice(0))
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  type Kind = 'fresh' | 'in-place' | 'up-to-date' | 'wrong-python' | 'no-stamp';
+
+  function runtime(profile: 'apple' | 'cpu', kind: Kind) {
+    const root = mkdtempSync(join(tmpdir(), 'venv-'));
+    dirs.push(root);
+    const d = join(root, '.venv');
+    if (kind !== 'fresh') {
+      const py = venvPythonPath(d, process.platform);
+      mkdirSync(dirname(py), { recursive: true });
+      writeFileSync(py, '');
+    }
+    if (kind !== 'fresh' && kind !== 'no-stamp') {
+      const { pythonTag, reqHash } = resolveRequired(SIDECAR_DIR, profile);
+      writeStamp(d, {
+        pythonTag: kind === 'wrong-python' ? 'cp311' : pythonTag,
+        profile,
+        reqHash: kind === 'in-place' ? 'old' : reqHash,
+      });
+    }
+    vi.stubEnv('SIDECAR_VENV_DIR', d);
+    vi.stubEnv('ACCELERATOR', profile);
+    vi.stubEnv('PIP_CONSTRAINT', '');
+    process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', 'python'];
+    return d;
+  }
+
+  function expectRefused(macHost: typeof OLD_MAC, sentence: string) {
+    const pip = fakePip();
+    expect(() => main({ runPip: pip.run, ortLoads: loads, macHost })).toThrow('exit 1');
+    expect(stderr).toBe(`[bootstrap-venv] ${sentence}\n`);
+    expect(pip.calls).toEqual([]);
+    expect(spawnSync).not.toHaveBeenCalled();
+  }
+
+  it.each(CASES)('%s, fresh setup on %s: the sentence, no folder', (profile, _n, host, sentence) => {
+    const d = runtime(profile, 'fresh');
+    expectRefused(host, sentence);
+    expect(existsSync(d)).toBe(false);
+  });
+
+  it.each(CASES)('%s, update on %s: the sentence, marker and stamp kept', (profile, _n, host, sentence) => {
+    const d = runtime(profile, 'in-place');
+    const sitePackages = join(d, 'Lib', 'site-packages');
+    mkdirSync(sitePackages, { recursive: true });
+    writeOrtMarker(sitePackages, '1.26.0');
+    const marker = join(sitePackages, 'onnxruntime-1.26.0.dist-info');
+    const stamp = readStamp(d);
+    expectRefused(host, sentence);
+    expect(existsSync(marker)).toBe(true);
+    expect(readStamp(d)).toEqual(stamp);
+  });
+
+  it.each(CASES)('%s, --check on %s: refuses and changes nothing', (profile, _n, host, sentence) => {
+    const d = runtime(profile, 'wrong-python');
+    const stamp = readStamp(d);
+    process.argv = [realArgv[0]!, 'bootstrap-venv.mjs', '--check'];
+    expectRefused(host, sentence);
+    expect(readStamp(d)).toEqual(stamp);
+  });
+
+  it.each(CASES)('%s, unusable runtime on %s: the Mac sentence, not the reinstall text', (profile, _n, host, sentence) => {
+    for (const kind of ['no-stamp', 'wrong-python'] as const) {
+      stderr = '';
+      runtime(profile, kind);
+      expectRefused(host, sentence);
+    }
+  });
+
+  it('an nvidia profile is refused too, before the driver is asked', () => {
+    runtime('cpu', 'fresh');
+    vi.stubEnv('ACCELERATOR', 'nvidia');
+    const driverProbe = vi.fn(() => '572.16\n');
+    expect(() => main({ driverProbe, macHost: OLD_MAC })).toThrow('exit 1');
+    expect(stderr).toBe(`[bootstrap-venv] ${OLD_SENTENCE}\n`);
+    expect(driverProbe).not.toHaveBeenCalled();
+  });
+
+  it.each(CASES)('%s, up-to-date runtime on %s: not refused', (profile, _n, host) => {
+    runtime(profile, 'up-to-date');
+    const pip = fakePip();
+    main({ runPip: pip.run, macHost: host });
+    expect(stderr).toBe('');
+    expect(pip.calls).toEqual([]);
   });
 });

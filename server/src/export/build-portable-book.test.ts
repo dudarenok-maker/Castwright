@@ -634,3 +634,91 @@ describe('buildPortableBundle ships live take parts only (#4330)', () => {
     expect(names).toEqual([`audio/${SLUG}.mp3`]);
   });
 });
+
+describe('buildPortableBundle: cast and text corrections (#6396)', () => {
+  const PACKED = [
+    'cast.json',
+    'cast-id-history.json',
+    'cast-merges.json',
+    'cast-merge-suggestions.json',
+    'cast-reuse-carryover.json',
+    'manuscript-edits.json',
+  ];
+  const LEFT_OUT = [
+    'revisions.json',
+    'script-review-pending.json',
+    'restructure-edits-journal.json',
+    'analysis-state.json',
+    'listen-progress.json',
+    'listen-stats.json',
+  ];
+  const roots: string[] = [];
+
+  afterAll(() => {
+    for (const r of roots) rmSync(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  /* Distinct bytes per file, with spacing a re-serialisation would not keep. */
+  function contentFor(name: string): Buffer {
+    if (name === 'cast.json') return Buffer.from('{ "characters": [ {"id":"narrator"} ] }\n');
+    return Buffer.from(`{ "from": "${name}" }\n`);
+  }
+
+  function book(files: string[]): { dir: string; state: BookStateJson } {
+    const dir = mkdtempSync(join(tmpdir(), 'portable-cast-'));
+    roots.push(dir);
+    mkdirSync(dotAudiobook(dir), { recursive: true });
+    mkdirSync(audioDir(dir), { recursive: true });
+    writeFileSync(join(dir, 'manuscript.txt'), 'body');
+    for (const name of files) writeFileSync(join(dotAudiobook(dir), name), contentFor(name));
+    writeFileSync(join(audioDir(dir), '01-one.mp3'), 'mp3');
+    const state = {
+      bookId: 'a__standalones__t',
+      title: 'T',
+      author: 'A',
+      series: 'Standalones',
+      manuscriptFile: 'manuscript.txt',
+      chapters: [{ id: 1, title: 'One', slug: '01-one' }],
+    } as unknown as BookStateJson;
+    return { dir, state };
+  }
+
+  it('packs every file that exists, byte for byte, after the hints and before the audio', async () => {
+    const { dir, state } = book([...PACKED].reverse().concat('manuscript-hints.json'));
+    const result = await buildPortableBundle(dir, state);
+    const entries = await readZipEntries(result.buffer);
+    expect(entries.map((e) => e.name)).toEqual([
+      'MANIFEST.json',
+      'state.json',
+      'manuscript.txt',
+      'manuscript-hints.json',
+      ...PACKED,
+      'audio/01-one.mp3',
+    ]);
+    for (const name of PACKED) {
+      expect(entries.find((e) => e.name === name)?.data).toEqual(contentFor(name));
+    }
+    expect(result.manifest.contents.totalSizeBytes).toBe(
+      entries.filter((e) => e.name !== 'MANIFEST.json').reduce((n, e) => n + e.data.length, 0),
+    );
+  });
+
+  it('leaves out a file that does not exist', async () => {
+    const { dir, state } = book(['cast-merges.json']);
+    const result = await buildPortableBundle(dir, state);
+    expect(result.entries.filter((n) => PACKED.includes(n))).toEqual(['cast-merges.json']);
+  });
+
+  it('leaves out the files that do not travel even when they exist', async () => {
+    const { dir, state } = book([...PACKED, ...LEFT_OUT]);
+    const result = await buildPortableBundle(dir, state);
+    for (const name of LEFT_OUT) expect(result.entries).not.toContain(name);
+    expect(result.entries).toContain('cast.json');
+  });
+
+  it.each(['cast.json', 'manuscript-edits.json'])('refuses a broken %s', async (name) => {
+    const { dir, state } = book([]);
+    writeFileSync(join(dotAudiobook(dir), name), '{ broken');
+    await expect(buildPortableBundle(dir, state)).rejects.toThrow(name);
+  });
+});

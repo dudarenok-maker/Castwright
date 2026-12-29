@@ -180,7 +180,7 @@ The target was at most 1% in each group.
 | `.txt` (2,927 and 1,569 pieces) | 100% | 0% | 100% | 22.12% |
 | PDF (33,591 and 6,880 pieces) | 94.06% | 0% | 89.62% | 34.19% |
 
-**Intact books.** `hasWrappedLines` is also true for many chapters with whole paragraphs. In other languages the main reason is one paragraph per line: `。`, `」` and the German closing `“` are not among its sentence ends. `breaksAreWraps` keeps those chapters on the old decisions. It asks for at least 8 unended lines with no blank line after them, of which at least 60% reach 80% of the column. The two numbers were set once, before the first run, and not changed after it. Chapters for which both tests are true:
+**Intact books.** `hasWrappedLines` is also true for many chapters with whole paragraphs. In other languages the main reason is one paragraph per line: `。` and `」` are not among its sentence ends. `breaksAreWraps` keeps those chapters on the old decisions. It asks for at least 8 unended lines with no blank line after them, of which at least 60% reach 80% of the column. The two numbers were set once, before the first run, and not changed after it. Chapters for which both tests are true:
 
 | Books | Hard-wrapped, should be true | Whole paragraphs, should be false (blank lines / one per line) | `hasWrappedLines` alone on whole paragraphs |
 |---|---|---|---|
@@ -191,13 +191,15 @@ The target was at most 1% in each group.
 | Chinese | 100 of 100 | 0% / 0%; as stored 3 of 70 | 0% / 58.0%; as stored 50 of 70 |
 | Japanese | 19 of 23 (83%) | 0% / 0%; as stored 0 of 94 | 0% / 60.9%; as stored 94 of 94 |
 
+The German figures, here and under "Remaining misses", were measured before #6682, when a line ending in `“` or `«` counted as unended. They have not been measured again.
+
 Checked once on books not used for that run: 62 of 66 Italian, 40 of 42 Dutch, 33 of 37 Finnish and 71 of 119 Portuguese hard-wrapped chapters are found, and at most 1.5% of the same chapters with whole paragraphs. (These languages have no structure engine; they only test the rule.) Of the owner's Russian books, 94 of 94 PDF chapters are found and 0 of 195 EPUB chapters, where `hasWrappedLines` alone is true for 108.
 
 **Intact English books.** `hasWrappedLines` is true for 450 of 2,483 library EPUB chapters (18%), 22 of 2,370 Standard Ebooks and 592 of 5,699 Gutenberg MOBI chapters. All 22, 480 of the 592 and all 450 keep their old decisions (at least 21 of the 450 are not intact, see "Remaining misses"); two are joined and lose nothing. The other 110 count as wrapped: 96 of them are chapters of Shakespeare, 11 of Coleridge's poems. With a reply that gives every piece to a character, they lose 87,509 of 87,580 corrections to the narrator. That is a worst case and mostly not a loss: 76,385 of these are in plays, where all but about 13,900 (speaker names and stage directions) are lines that a character does speak. The remaining 11,124 are verse and non-fiction, where the correction was right.
 
 **Remaining misses.** A wrapped chapter that `breaksAreWraps` does not find behaves as before #6303:
 
-- Hard-wrapped text: Spanish 21% of the chapters, Japanese 17%, German 4%, French 1%, Russian 1 of 4 (none in the PDFs).
+- Hard-wrapped text: Spanish 21% of the chapters, Japanese 17%, German 4% (measured before #6682), French 1%, Russian 1 of 4 (none in the PDFs).
 - Library EPUBs that were made from a line-broken copy: each printed line is a paragraph of its own, with a blank line after it. At least 21 of the 450 chapters above are like this, in 4 books. The rule refuses them (`no-evidence`), and `breaksAreWraps` does not see them, because it leaves out lines with a blank line after them. They lose dialogue to the narrator as before.
 - English PDFs: 49 of 616 refused chapters, in 24 books, mostly because the line width is uneven (39 of the 49). They hold 0.7% of the text of all wrapped PDF chapters and 0.3% of its opening quotation marks. **How much of their dialogue goes to the narrator is not known:** 19 are in books whose EPUB is no reliable truth, and of the others only one could be scored (44 of 107 spoken pieces to the narrator, 41%). Expect the old rate there.
 
@@ -494,7 +496,7 @@ Every shortened form of every cast member of that test's 23 English rosters (3,0
 
 **U5, widened.** `classifyEchoes` returns `own` when any of these holds, tested before `neighbour`:
 1. the normalised echo equals the unit's normalised first word (today's rule);
-2. that first word holds an apostrophe, and the echo equals the non-empty part before the first one;
+2. that first word holds an apostrophe, and the echo equals the non-empty part before the first one (since #6648 these forms also make an echo a `neighbour` of the line before or after, so `It` next to `It's` counts toward `shifted`);
 3. the echo holds no word once tags are cut, and its first tag from `AUDIO_TAGS` (`server/src/parsers/audio-tags.ts`) is the tag the unit's own text opens with, quote marks and spaces before it ignored.
 
 The limit, the two-consecutive-neighbours rule and EV-RUN are unchanged. `length-mismatch` is no longer written, but the aggregation script still counts it, so old records stay readable.
@@ -757,7 +759,7 @@ A single disagreement with tag evidence is not a shift; the structure engine cor
 **Owner, 2026-12-11:** option (B), a one-word echo per unit, over (A), accepting EV-RUN's blind spot and relying on the shadow bar alone. Recorded on #2366.
 
 - **Wire:** every entry carries a required `w` as its first element, the unit's first word. Every unit holds a word (N2), so `w` is never legitimately empty. A split carries no echo.
-- **Comparison:** both sides are normalised the same way: tags cut, the first `WORD_TOKEN_RE` token taken, case-folded, `’` read as `'`; exact otherwise, no fuzzy match. So `"Leave`, `[excited] Run`, `Mr.`, `well-known` and `'Tis` echo as `leave`, `run`, `mr`, `well` and `tis`. An echo with no word token is stray. The skill tells the model to skip a leading tag and punctuation.
+- **Comparison:** both sides are normalised the same way: tags cut, the first `WORD_TOKEN_RE` token taken, case-folded, `’` read as `'`; exact otherwise, no fuzzy match. A `‘` between two letters or digits reads as `'` too, on both sides, because some books print `It‘s`; a split's `start` (U3) is matched the same way. Where a `‘` is glued to the word before it (`said‘Yes`), the echo is also accepted with `‘` as printed, and a `start` found nowhere is searched again that way; an ambiguous one is not. **Known limit:** the structure parser can still cut at a `‘` inside a word, in a book that quotes speech with single marks, and in a double-quote book when a `‘` outside double marks has a `’` later on the same line (`It‘s time, and I don’t know.`); an echo of `It's` then does not match (#6648). So `"Leave`, `[excited] Run`, `Mr.`, `well-known` and `'Tis` echo as `leave`, `run`, `mr`, `well` and `tis`. An echo with no word token is stray. The skill tells the model to skip a leading tag and punctuation.
 - **Classes:** a unit's echo is **own** if it matches its own unit's first word token, **neighbour** if it matches unit k−1's or k+1's instead, **stray** if it matches neither. An echo that matches both its own unit and a neighbour counts as own.
 - **U5:** reject `shifted` when 2 consecutive units' echoes are neighbour; reject `echo-mismatch` when more than `max(1, floor(0.05 × N))` units are neighbour or stray, counted together (E6). A few isolated typos up to that line are accepted. U5 runs before U4.
 - **Result:** `rehydrateUnitsStage2` returns `echo: { own, neighbour, stray }` on accept and on reject, for the shadow record.
@@ -782,7 +784,7 @@ Otherwise the call is today's full-text call, byte-identical. A skip is logged o
 
 In this shape the units are the stored sentences, and `parseChapterStructure` makes every physical line a paragraph. A body with line breaks inside its paragraphs (PDF, hard-wrapped `.txt` / `.md`, some EPUB and MOBI) would be stored as sentence fragments, one TTS call each. Such a chapter runs full text, as before the default changed, unless its lines are joined first (#6301, any book format). Joining needs evidence, because some sources put one paragraph on each line with a single newline. Line-by-line verse in an EPUB or MOBI is usually not caught (see "Limits").
 
-`hasWrappedLines(body)` (`wrapped-lines.ts`) is read once per chapter over the whole body, so its chunks agree, and gates `compact` and `shadow` alike. Parser tags and blank lines are ignored; a line is **unended** when its last mark ends neither a sentence nor a quotation. The chapter is wrapped when either:
+`hasWrappedLines(body)` (`wrapped-lines.ts`) is read once per chapter over the whole body, so its chunks agree, and gates `compact` and `shadow` alike. Parser tags and blank lines are ignored; a line is **unended** when its last mark ends neither a sentence nor a quotation. In a German book `“` and `«`, which close `„…“` and `»…«`, also end a line (#6682); in other languages they do not, because English `“` opens a quotation. The chapter is wrapped when either:
 
 - at least 3 unended lines, and at least 2% of line pairs, are followed by a line that starts lowercase; or
 - at least 8 unended lines, and at least 20% of line pairs, run into the next line with no blank line between (wraps before capitals, and verse whose lines have no blank line between them).

@@ -2,6 +2,7 @@
 - [Home](Home)
 - [Getting Started](Getting-Started)
 - [Installing Castwright](Installing-Castwright)
+- [Castwright on a Mac](Castwright-on-a-Mac)
 - [Uploading a Book](Uploading-a-Book)
 - [Manuscript Management](Manuscript-Management)
 - [Analysis & the Analyzer](Analysis-and-the-Analyzer)

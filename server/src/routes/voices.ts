@@ -77,10 +77,12 @@ import {
 } from '../tts/base-voices.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
+import type { BookStateJson } from '../workspace/scan.js';
 import { borrowsVoiceLink, voiceLinkId, hasSlot, withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { apartFromOrigin, type WriteOrigin } from '../workspace/series-voice-group.js';
 import { collectRenderedQwenVoiceNames } from '../audio/segments-io.js';
+import { readCopiedFrom } from '../workspace/variant-base-rev.js';
 import { listVoiceSampleFiles, sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
 import {
   CLONE_ENGINE_LIST,
@@ -328,10 +330,16 @@ async function aggregateVoices(
     for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
-        const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        /* One unreadable state.json or cast.json (empty, torn) must not fail the whole
+           library: skip that book and log it. */
+        let state: BookStateJson | null;
+        try {
+          state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        } catch (e) {
+          console.error(`[voices] skipping ${bookDir}: state.json unreadable`, e);
+          continue;
+        }
         if (!state || !state.castConfirmed) continue;
-        /* One unreadable cast.json (empty, torn) must not fail the whole library:
-           skip that book and log it. */
         let cast: CastJson | null;
         try {
           cast = await readJson<CastJson>(castJsonPath(bookDir));
@@ -366,6 +374,12 @@ async function aggregateVoices(
           engine === 'qwen'
             ? await collectRenderedQwenVoiceNames(bookDir, state.chapters)
             : new Set<string>();
+        /* #6396 -- a voice on a copied key sounds as the ones it was copied from, so
+           audio under one of those counts too. */
+        const hasRendered = async (key: string): Promise<boolean> =>
+          renderedQwenNames.has(key) ||
+          (renderedQwenNames.size > 0 &&
+            (await readCopiedFrom(key)).some((from) => renderedQwenNames.has(from)));
 
         for (const [i, rawC] of cast.characters.entries()) {
           /* Apply read-time migration so the rest of this loop never
@@ -447,7 +461,7 @@ async function aggregateVoices(
             if (
               !existing.generated &&
               existingStoreKey &&
-              renderedQwenNames.has(existingStoreKey)
+              (await hasRendered(existingStoreKey))
             ) {
               existing.generated = true;
             }
@@ -577,7 +591,7 @@ async function aggregateVoices(
                bearing voice (storage key = qwen-<uuid>) still matches the
                voice its rendered lines carry even though ttsVoice.name is now
                qwen-<voiceId>. */
-            generated: (qwenStoreKey ? renderedQwenNames.has(qwenStoreKey) : false) || undefined,
+            generated: (qwenStoreKey ? await hasRendered(qwenStoreKey) : false) || undefined,
             sampled: hasCachedQwenSample(sampleScope) || undefined,
             ttsVoice,
             overrideTtsVoices: overrideMap,
@@ -1402,11 +1416,20 @@ export async function applyOverrideToCastFiles(
     seriesFilter,
     (original, dir, borrowed) => {
       if (apart(original, dir)) return original;
+      const saved = !!origin && resolve(dir) === resolve(origin.bookDir) && original.id === origin.characterId;
+      /* #4948 -- the drawer's Save of a My voices entry on a row that only follows a link: it has
+         no voice to be left on, so it takes the slot. */
+      const savedBare = saved && !!libraryName && !hasSlot(original);
+      /* #4948 -- the Save did not change the row it was made on. */
+      const passedOver = (): CastCharacter => {
+        if (saved && libraryName) leftOrigin = true;
+        return original;
+      };
       /* #6243 — a borrowing row takes a designed voice only under a name it renders from or
          already has. */
-      if (borrowed && override?.engine === 'qwen') {
+      if (borrowed && override?.engine === 'qwen' && !savedBare) {
         const ownNames = [qwenStorageKey(original, original.id), normaliseCastCharacter(original).overrideTtsVoices?.qwen?.name];
-        if (!ownNames.includes(override.name)) return original;
+        if (!ownNames.includes(override.name)) return passedOver();
       }
       if (
         keepOwnSlot &&
@@ -1442,11 +1465,12 @@ export async function applyOverrideToCastFiles(
          (library slot and no-uuid row included) is declined. */
       if (
         designedUuid &&
+        !savedBare &&
         original.voiceUuid !== designedUuid &&
         (separatedUuid ||
           (original.voiceUuid && !original.overrideTtsVoices?.qwen?.libraryUuid))
       ) {
-        return original;
+        return passedOver();
       }
       const cloned = override === null
         ? characterHasClonedSlot(original)
@@ -1535,11 +1559,7 @@ export async function applyOverrideToCastFiles(
         override!.name !== qwenStorageKey(original, original.id)
       ) {
         const hasVoice = !!original.overrideTtsVoice || Object.keys(original.overrideTtsVoices ?? {}).length > 0;
-        if (hasVoice && typeof onlyBook !== 'object') {
-          const saved = !!origin && resolve(dir) === resolve(origin.bookDir) && original.id === origin.characterId;
-          if (libraryName && saved) leftOrigin = true;
-          return original;
-        }
+        if (hasVoice && typeof onlyBook !== 'object' && !savedBare) return passedOver();
         if (!libraryName) replacement.voiceUuid = designedUuid;
       }
       if (libraryName) {

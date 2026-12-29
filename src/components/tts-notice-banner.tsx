@@ -172,7 +172,61 @@ export function asrLoadFailureRowText(model: string): string {
   return `The voice engine could not load "${model}", set in "Content-QA (Whisper) model" (qa.asr.model). The name may be wrong, or the model's files may be damaged or unsupported. Nothing can be transcribed with it until it loads; if you change it, restart the voice engine. Chapters still render, without the transcript check.`;
 }
 
+/* #6426 — its own component so the last restart's outcome is forgotten once
+   `ttsDown` clears and this unmounts. Not dismissable. */
+function TtsDownLine({ tripped }: { tripped?: boolean }) {
+  const [restarting, setRestarting] = useState(false);
+  const [outcome, setOutcome] = useState<string | null>(null);
+
+  async function restart() {
+    setRestarting(true);
+    setOutcome(null);
+    try {
+      await api.restartSidecar();
+      setOutcome('Voice engine restarted.');
+    } catch (e) {
+      setOutcome((e as Error).message);
+    } finally {
+      setRestarting(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-[11px] text-amber-700">
+      <p className="inline-flex items-start gap-2 max-w-prose" role="alert">
+        <span className="w-1.5 h-1.5 mt-1 rounded-full bg-amber-500 shrink-0" />
+        <span>
+          {tripped
+            ? 'The voice engine is down: it kept crashing on a graphics card, so it stopped restarting, and restarting it from here cannot fix that. Check "Voice engine & device" in Advanced Configuration, then restart Castwright. Until then, the running chapter fails and queued chapters wait.'
+            : 'The voice engine is down: it stopped trying to restart. The running chapter fails, and queued chapters wait.'}
+        </span>
+      </p>
+      {/* The restart route refuses a trip (409), so no button for one. */}
+      {!tripped && (
+        <button
+          type="button"
+          onClick={() => void restart()}
+          disabled={restarting}
+          className="min-h-[44px] fine-pointer:min-h-0 px-2 rounded border border-amber-500 font-medium disabled:opacity-50"
+        >
+          Restart voice engine
+        </button>
+      )}
+      {outcome && (
+        <span className="min-w-0 break-words" role="status">
+          {outcome}
+        </span>
+      )}
+    </div>
+  );
+}
+
 interface TtsNoticeBannerProps {
+  /** #6426 — the voice-engine supervisor has given up: amber alert line with a
+      restart button. */
+  ttsDown?: boolean;
+  /** `ttsDown` from a code-43 trip: a restart cannot recover it, so no button. */
+  ttsTripped?: boolean;
   /** "Analyzer unloaded to free VRAM for TTS." — emerald info line. */
   evictionNotice: string | null;
   /** Rose alert line when a Load/Stop returns {status:'error'} or throws. */
@@ -246,6 +300,8 @@ interface TtsNoticeBannerProps {
    the two controls keep different accessible names (#1839 / #1841 CI
    triage). */
 export function TtsNoticeBanner({
+  ttsDown,
+  ttsTripped,
   evictionNotice,
   loadErrorNotice,
   tripNotice,
@@ -280,6 +336,7 @@ export function TtsNoticeBanner({
   if (coqui?.state === 'ready') resident.push({ label: 'Coqui XTTS', lifecycle: coqui });
 
   if (
+    !ttsDown &&
     !evictionNotice &&
     !loadErrorNotice &&
     !tripNotice &&
@@ -292,6 +349,7 @@ export function TtsNoticeBanner({
   }
   return (
     <div className="max-w-[1500px] mx-auto px-3 sm:px-6 mt-2 flex flex-col gap-1">
+      {ttsDown && <TtsDownLine tripped={ttsTripped} />}
       {extras && (
         <p
           className={`inline-flex items-start gap-2 text-[11px] max-w-prose ${

@@ -7,19 +7,24 @@
    card is an idle Qwen 1.7B base sitting under a Coqui/Kokoro preview
    (#1839 finding 5).
 
+   #6417 (owner decision, 2026-12-28) — the two Qwen tiers never evict each
+   other, anywhere. A Qwen synth (0.6B or 1.7B) or a variant mint frees NEITHER
+   tier here; this retires #4066's "free the standard model first" step for a
+   Quality op. Only a voice design (VoiceDesign is not a tier) and a non-Qwen
+   op still free the bases.
+
    Deliberately narrow:
    - Qwen bases only, for every op EXCEPT the two heavy ones below. Coqui and
      Kokoro are button-driven — the user loaded them on purpose and silently
      unloading them would be surprising.
    - #4066 (owner decision, "auto-free, then design"): a voice design
-     (`purpose: 'design'`) or a Quality op (`qwen3-tts-1.7b`) needs ~6 GB, so
-     on an 8 GB card it can never fit next to a resident standard Qwen base or
-     an on-GPU Kokoro. For those two op shapes the lever frees BOTH Qwen base
-     tiers it doesn't need (a design needs neither — the sidecar reloads the
-     0.6B audition base inside its own admitted budget) and a Kokoro that sits
-     on the GPU (a CPU Kokoro holds no VRAM, so it is left alone). What it
-     freed is recorded in ./tts-auto-free-notice.ts so the browser can show
-     the "unloaded to free VRAM" notice. The no-render-in-flight gate below
+     (`purpose: 'design'`), a variant mint and a Quality op (`qwen3-tts-1.7b`)
+     need ~6 GB. For those op shapes the lever frees a Kokoro that sits on the
+     GPU (a CPU Kokoro holds no VRAM, so it is left alone), and for a design
+     also BOTH Qwen base tiers (it needs neither — the sidecar reloads the
+     0.6B audition base inside its own admitted budget). What it freed is
+     recorded in ./tts-auto-free-notice.ts so the browser can show the
+     "unloaded to free VRAM" notice. The no-render-in-flight gate below
      applies unchanged.
    - #4533 (owner decision, model-scoped, count-minus-self): it never unloads
      a model ANOTHER live design or mint is using. A live design keeps the
@@ -205,9 +210,9 @@ export async function freeKokoroForRenderSynth(opts: FreeKokoroForRenderOpts): P
 }
 
 export interface EvictIdleQwenBaseOpts {
-  /** The model key the blocked op is asking for. When it's a Qwen key, its
-      own tier is the one KEPT (the elevate-only rule: an op only reclaims
-      the Qwen tier it doesn't need). When it's a NON-Qwen key (Coqui,
+  /** The model key the blocked op is asking for. When it's a Qwen key, BOTH
+      tiers are KEPT (#6417: they never evict each other), except for a voice
+      design. When it's a NON-Qwen key (Coqui,
       Kokoro), neither Qwen tier is anything that op could ever need, so
       BOTH are reclaimable (#1839 finding 5) — a Coqui/Kokoro preview no
       longer goes politely unmet just because the blocker is Qwen and not
@@ -218,10 +223,10 @@ export interface EvictIdleQwenBaseOpts {
       itself loads (the 1.7B VoiceDesign model), so this is what tells the
       lever a design needs neither Qwen base tier resident. */
   purpose?: 'design' | 'mint';
-  /* #4102 — `'mint'` is a variant mint (`/qwen/mint-variant`): it needs the
-      1.7B-Base resident (its sidecar admission protects it), so the lever keeps
-      the 1.7B tier and frees only the 0.6B. It is still a heavy op: it reclaims
-      an on-GPU Kokoro and declines under another resident VoiceDesign. */
+  /* #4102 — `'mint'` is a variant mint (`/qwen/mint-variant`): it loads the
+      1.7B-Base beside the 0.6B, so the lever keeps both (#6417). It is still a
+      heavy op: it reclaims an on-GPU Kokoro and declines under another resident
+      VoiceDesign. */
   /** #4066 — the device the blocked admission was denied on. A VoiceDesign
       resident on it makes a design/Quality op decline (`'declined'`). Absent
       means unknown, which declines on any resident VoiceDesign. */
@@ -333,18 +338,15 @@ export async function evictIdleQwenBase(opts: EvictIdleQwenBaseOpts): Promise<bo
 
   /* #1839 finding 5 — a non-Qwen op (Coqui/Kokoro) can never need either
      Qwen base resident, so it may reclaim BOTH idle tiers rather than
-     bailing out here just because the blocker isn't its own engine. A Qwen
-     op keeps the same elevate-only behaviour as before: it only reclaims
-     the ONE tier it doesn't itself want. */
+     bailing out here just because the blocker isn't its own engine. #6417 —
+     a Qwen synth or mint reclaims neither: one tier is never unloaded for the
+     other. */
   const isQwenOp = engineForModelKey(modelKey) === 'qwen';
   const isMint = opts.purpose === 'mint';
   const isDesign = opts.purpose === 'design' || isMint;
   const wants17 = !isDesign && modelKey === 'qwen3-tts-1.7b';
-  const keep: ResidentTtsKeep = isMint
-    ? { keep06: false, keep17: true }
-    : isQwenOp && !isDesign
-      ? { keep06: !wants17, keep17: wants17 }
-      : { keep06: false, keep17: false };
+  const keepTiers = isMint || (isQwenOp && !isDesign);
+  const keep: ResidentTtsKeep = { keep06: keepTiers, keep17: keepTiers };
 
   /* #4533 — model-scoped, count-minus-self: never unload a model ANOTHER live
      design or mint is using. A live design needs the 0.6B base AND VoiceDesign

@@ -58,6 +58,7 @@ owner: null
 ## Invariants to preserve
 
 - `ensureSidecarEngineReady` returns (does not throw) on a not-ready sidecar after the budget — only a run-level abort throws (`AbortError`). (`ensure-sidecar-loaded.ts`)
+- One exception to the line above (#6426): when `/health` is not ready and the supervisor has given up (`isTtsGivenUp()`: respawn budget spent or a code-43 trip), the gate throws `SidecarDownError` at once, with no forced recycle. `/health` is always tried first, so a sidecar that answers ready is used whatever the supervisor says. Best-effort on budget exhaustion still holds otherwise.
 - `READINESS_TIMEOUT_MS` ≥ the srv-17c drain grace (`SIDECAR_DRAIN_GRACE_MS`, default 180 s) + supervisor worst-case backoff (15 s) + a cold model load, so a single respawn is always ridden out. **Shipped value is 210 s** (raised from the originally-planned 120 s in [152](152-recycle-drain-readiness.md) once the 180 s drain was folded in — 120 s never covered it).
 - The inter-poll `sleep` is abort-aware (rejects on signal) so a Stop/pause doesn't wait out the full poll gap.
 

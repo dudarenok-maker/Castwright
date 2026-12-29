@@ -41,6 +41,7 @@ import { MIN_DURATION_SEC } from '../audio/render-integrity/constants.js';
 import { textHashForStale } from '../audio/segments-io.js';
 import { resamplePcm16 } from './resample-pcm16.js';
 import { withTtsRetry, isTransient } from './retry.js';
+import type { VoiceLoadFailedError } from './tts-errors.js';
 import { getResolvedSidecarUrl, getLastKnownCoquiInstallState } from '../workspace/user-settings.js';
 import { waitForDesignIdle, QWEN_EVICT_DESIGN_WAIT_MS } from './qwen-evict-wait.js';
 import {
@@ -104,7 +105,8 @@ const DEFAULT_SENTENCE_CONCURRENCY = 1;
    user-settings cache is still cold and only the shipped default resolves); `=1` is an
    instant per-call kill-switch (every Qwen sentence becomes a single synth,
    byte-identical to pre-112). When `QWEN_BATCH_TOKEN_BUDGET` is on (the default
-   now), this is the HARD width cap the token budget clamps to. Default 32 —
+   now), this is the HARD width cap the token budget clamps to. Default 4 on a
+   Mac (#6703, `platformDefaults` in the registry), else 32 —
    adopted 2026-05-30 after the plan-136 live A/B on the 8 GB box (cap 32 /
    budget 3600); lower it (or the budget) if a smaller card OOMs. Only Qwen
    batches; Coqui/Kokoro/Gemini sentences always synth one-per-call. */
@@ -778,7 +780,7 @@ export interface SynthesiseChapterOpts {
   callTimeoutMs?: number;
   /** How many Qwen sentences to pack per batched synth call (plan 112).
       Defaults to the `tts.batch.size` knob, read per render (env `QWEN_BATCH_SIZE`,
-      default 32). `=1` disables batching (every Qwen sentence is its own
+      default 32, 4 on a Mac). `=1` disables batching (every Qwen sentence is its own
       call). Mainly an explicit value for tests, which exercise packing /
       splitting without touching process env. Clamped to >= 1. Only Qwen
       sentences are ever batched — see the dispatch partition below. */
@@ -789,7 +791,7 @@ export interface SynthesiseChapterOpts {
       a card smaller than that mid-forward → recycle storm, so lower it there. The
       packer applies this to the 1.7B bucket only; 0.6B groups keep `qwenBatchSize`.
       Defaults to the `tts.batch.size17b` knob, read per render (env
-      `QWEN_BATCH_SIZE_17B`, default 32). Clamped to >= 1. */
+      `QWEN_BATCH_SIZE_17B`, default 32, 4 on a Mac). Clamped to >= 1. */
   qwenBatchSize17b?: number;
   /** Token-budget for the 1.7B tier only. Defaults to the
       `tts.batch.tokenBudget17b` knob, read per render (env
@@ -2249,133 +2251,6 @@ export async function synthesiseChapter(
   let runningBytes = 0;
   let sampleRate = 24000; // first call sets this; default matches Gemini's documented rate.
 
-  /* Title beat: when the caller supplies a pre-built spoken phrase, prepend
-     `[lead silence] + [narrator voicing the title] + [post silence]` ahead
-     of the body groups. The title's TTS response anchors the chapter's
-     sample rate, so the silence buffers can be sized correctly without
-     guessing — we synth the title first, set the anchor from its response,
-     then bracket it with silence. The title contributes one synthetic
-     segment with `kind: 'title'` and an empty sentenceIds[]; the silence
-     padding is deliberately NOT recorded as segments (it's not narration,
-     it's structural padding, and the listen view's timeline shouldn't show
-     dead-air rows). */
-  let recycleRecoveries = 0;
-  /* C1 in-loop recovery. Re-attempt `fn` after waiting out a sidecar respawn,
-     WITHOUT discarding completed groups (the function never restarts, so every
-     filled `results[]` slot survives). The shared `recycleRecoveries` counter
-     bounds total recoveries per chapter; exhaustion throws RecycleStormError
-     (C3). Recoverable = isTransient OR ChapterSynthTimeoutError; an abort or a
-     non-recoverable error re-throws. No-op passthrough when `onRecoverRecycle`
-     is absent (pre-C1). Wraps EVERY synth site (title, anchor, pool item,
-     QA/ASR re-record) so recovery coverage matches the old whole-chapter loop. */
-  async function withRecycleRecovery<T>(
-    engineForItem: TtsEngine,
-    fn: () => Promise<T>,
-  ): Promise<T> {
-    for (;;) {
-      try {
-        return await fn();
-      } catch (err) {
-        if (!onRecoverRecycle) throw err;
-        const name = (err as { name?: string })?.name;
-        if (name === 'AbortError' || signal?.aborted) throw err;
-        const isRecycleTimeout = name === 'ChapterSynthTimeoutError';
-        if (!isTransient(err) && !isRecycleTimeout) throw err;
-        if (recycleRecoveries >= maxRecycleRecoveries) {
-          throw new RecycleStormError(recycleRecoveries, err);
-        }
-        recycleRecoveries += 1;
-        /* May throw AbortError (run paused mid-wait) → propagates out as a clean
-           stop, exactly like the old generation.ts recovery loop. */
-        await onRecoverRecycle({ engine: engineForItem, attempt: recycleRecoveries });
-      }
-    }
-  }
-
-  if (titleText) {
-    if (signal?.aborted) {
-      throw new DOMException('synthesiseChapter aborted', 'AbortError');
-    }
-    const narratorChar = resolveNarratorChar();
-    /* The title beat speaks in the narrator's engine — which, per plan 108, is
-       usually the default (Kokoro) since the narrator rarely carries a bespoke
-       per-character engine. routeFor honours an explicit narrator ttsEngine if
-       one is set. */
-    const baseTitleRoute = routeFor(narratorChar);
-    const baseNarratorVoice = pickVoiceForEngine(
-      baseTitleRoute.engine,
-      toVoiceLike(narratorChar),
-      buildHintFromCast(narratorChar),
-    );
-    /* Title beat gets the same Qwen→Kokoro fallback — a Qwen narrator with no
-       designed voice (or an unavailable Qwen engine) must not fail the whole
-       chapter at its very first synth. */
-    const titleFb = applyQwenFallback(narratorChar, baseTitleRoute, baseNarratorVoice);
-    const titleRoute = titleFb.route;
-    const narratorVoice = titleFb.voiceName;
-
-    onTitleStart?.();
-
-    const titleResult = await withRecycleRecovery(titleRoute.engine, () =>
-      withCallTimeout('title', (sig) =>
-        withTtsRetry(
-          () =>
-            titleRoute.provider.synthesize({
-              text: normaliseForTts(titleText, langCode),
-              voiceName: narratorVoice,
-              modelKey: titleRoute.modelKey,
-              language: langCode,
-              /* #1951 — the title beat is a SEPARATE synth from the body's, and
-                 in a normally-batched Qwen chapter it is the ONLY /synthesize
-                 call. Omitting the flag here would render a German book under
-                 an English chapter title. */
-              cloned: hasClonedProvenance(narratorChar, 'qwen'),
-              renderSynth: true,
-              signal: sig,
-            }),
-          { signal: sig },
-        ),
-      ),
-    );
-
-    sampleRate = titleResult.sampleRate;
-    const leadSilence = buildSilencePcm16(sampleRate, CHAPTER_LEAD_SILENCE_SEC);
-    const postSilence = buildSilencePcm16(sampleRate, CHAPTER_POST_TITLE_SILENCE_SEC);
-
-    chunks.push(leadSilence);
-    runningBytes += leadSilence.length;
-    const titleStartSec = pcmDurationSec(runningBytes, sampleRate);
-    chunks.push(titleResult.pcm);
-    runningBytes += titleResult.pcm.length;
-    const titleEndSec = pcmDurationSec(runningBytes, sampleRate);
-    chunks.push(postSilence);
-    runningBytes += postSilence.length;
-
-    segments.push({
-      groupIndex: -1,
-      characterId: narratorChar.id,
-      sentenceIds: [],
-      startSec: titleStartSec,
-      endSec: titleEndSec,
-      kind: 'title',
-      renderedFallbackEngine: titleFb.renderedFallbackEngine,
-      voiceName: narratorVoice,
-      // The title beat never goes through pickEmotionVariantVoice, so its
-      // resolved voice is already the base — no separate derivation needed.
-      baseVoiceName: narratorVoice,
-    });
-
-    onTitleComplete?.({ accumulatedSec: titleEndSec });
-  }
-
-  type GroupResult = {
-    pcm: Buffer;
-    sampleRate: number;
-    voiceSubstitutedFrom?: string;
-    /** #5578 — the take ran to the sidecar's decode cap; the segment QA marks it suspect. */
-    decodeCapHit?: boolean;
-  };
-
   /* Resolve a group's engine route + voice ONCE (plan 108 routing), cached by
      group index. Used by the batchability partition AND by the synth calls, so
      `pickVoiceForEngine` runs at most once per group even though both consult
@@ -2500,6 +2375,203 @@ export async function synthesiseChapter(
     };
     resolvedByIndex.set(group.index, r);
     return r;
+  };
+
+  /* Title beat: when the caller supplies a pre-built spoken phrase, prepend
+     `[lead silence] + [narrator voicing the title] + [post silence]` ahead
+     of the body groups. The title's TTS response anchors the chapter's
+     sample rate, so the silence buffers can be sized correctly without
+     guessing — we synth the title first, set the anchor from its response,
+     then bracket it with silence. The title contributes one synthetic
+     segment with `kind: 'title'` and an empty sentenceIds[]; the silence
+     padding is deliberately NOT recorded as segments (it's not narration,
+     it's structural padding, and the listen view's timeline shouldn't show
+     dead-air rows). */
+  let recycleRecoveries = 0;
+  /* The title beat's voice, once resolved — read by `nameVoiceUsers` below. */
+  let titleVoice: string | undefined;
+
+  /* #6423 — the throw site knows only the voice id. Name who speaks in it in
+     this chapter, so the failure says whose voice to re-design or re-clone. */
+  function nameVoiceUsers(err: VoiceLoadFailedError): void {
+    const names = new Set(err.characterNames);
+    const add = (c: CastCharacter): void => void names.add(c.name ?? c.id);
+    if (titleVoice === err.voiceName) add(resolveNarratorChar());
+    for (const group of groups) {
+      /* A group that cannot resolve must not replace the load error (the title
+         beat fails before the body groups have been resolved). */
+      try {
+        const { voiceName, renderedFallbackCharacterId } = resolveGroup(group);
+        if (voiceName !== err.voiceName) continue;
+        const id = renderedFallbackCharacterId ?? castResolver.resolve(group.characterId)?.character.id;
+        add(castById.get(id ?? '') ?? resolveNarratorChar());
+      } catch {
+        continue;
+      }
+    }
+    err.characterNames.splice(0, err.characterNames.length, ...names);
+  }
+
+  /* #6423 — a designed or cloned voice's derived XTTS file that is current but
+     corrupt passes the pre-pass, so it is re-derived when the load fails. Memoised: the
+     chapter's concurrent calls share one derive per voice. Resolves false when
+     `voiceName` is not such a slot. */
+  const xttsRepairs = new Map<string, Promise<boolean>>();
+  function repairDerivedXtts(voiceName: string): Promise<boolean> {
+    let repair = xttsRepairs.get(voiceName);
+    if (!repair) {
+      const isSlot = (r: { engine: CloneEngine; libraryUuid: string | undefined }): boolean =>
+        r.engine === 'coqui' &&
+        r.libraryUuid !== undefined &&
+        cloneStorageKey('coqui', r.libraryUuid) === voiceName;
+      /* Cloned first: that resolver is the one that checks revocation. */
+      const cloned = clonedVoiceRequests.find(isSlot);
+      const designed = designedVoiceRequests.find(isSlot);
+      if (cloned) {
+        repair = withVoicePrepareHeartbeat(() =>
+          resolveClonedVoicesForChapter([{ ...cloned, unloadable: true }], cloneResolverDeps!),
+        ).then(() => true);
+      } else if (designed) {
+        repair = withVoicePrepareHeartbeat(() =>
+          resolveDesignedVoicesForChapter(
+            [{ ...designed, unloadable: true }],
+            designedResolverDeps!,
+          ),
+        ).then(() => true);
+      } else {
+        repair = Promise.resolve(false);
+      }
+      xttsRepairs.set(voiceName, repair);
+    }
+    return repair;
+  }
+
+  /* C1 in-loop recovery. Re-attempt `fn` after waiting out a sidecar respawn,
+     WITHOUT discarding completed groups (the function never restarts, so every
+     filled `results[]` slot survives). The shared `recycleRecoveries` counter
+     bounds total recoveries per chapter; exhaustion throws RecycleStormError
+     (C3). Recoverable = isTransient OR ChapterSynthTimeoutError; an abort or a
+     non-recoverable error re-throws. No-op passthrough when `onRecoverRecycle`
+     is absent (pre-C1). Wraps EVERY synth site (title, anchor, pool item,
+     QA/ASR re-record) so recovery coverage matches the old whole-chapter loop. */
+  async function withRecycleRecovery<T>(
+    engineForItem: TtsEngine,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    let reloaded = false;
+    for (;;) {
+      try {
+        return await fn();
+      } catch (err) {
+        /* #6423 — the same file fails the same way again: never recovered,
+           unless it can be re-derived, and then retried once. */
+        if ((err as { name?: string })?.name === 'VoiceLoadFailedError') {
+          if (!reloaded && (await repairDerivedXtts((err as VoiceLoadFailedError).voiceName))) {
+            reloaded = true;
+            continue;
+          }
+          nameVoiceUsers(err as VoiceLoadFailedError);
+          throw err;
+        }
+        if (!onRecoverRecycle) throw err;
+        const name = (err as { name?: string })?.name;
+        if (name === 'AbortError' || signal?.aborted) throw err;
+        const isRecycleTimeout = name === 'ChapterSynthTimeoutError';
+        if (!isTransient(err) && !isRecycleTimeout) throw err;
+        if (recycleRecoveries >= maxRecycleRecoveries) {
+          throw new RecycleStormError(recycleRecoveries, err);
+        }
+        recycleRecoveries += 1;
+        /* May throw AbortError (run paused mid-wait) → propagates out as a clean
+           stop, exactly like the old generation.ts recovery loop. */
+        await onRecoverRecycle({ engine: engineForItem, attempt: recycleRecoveries });
+      }
+    }
+  }
+
+  if (titleText) {
+    if (signal?.aborted) {
+      throw new DOMException('synthesiseChapter aborted', 'AbortError');
+    }
+    const narratorChar = resolveNarratorChar();
+    /* The title beat speaks in the narrator's engine — which, per plan 108, is
+       usually the default (Kokoro) since the narrator rarely carries a bespoke
+       per-character engine. routeFor honours an explicit narrator ttsEngine if
+       one is set. */
+    const baseTitleRoute = routeFor(narratorChar);
+    const baseNarratorVoice = pickVoiceForEngine(
+      baseTitleRoute.engine,
+      toVoiceLike(narratorChar),
+      buildHintFromCast(narratorChar),
+    );
+    /* Title beat gets the same Qwen→Kokoro fallback — a Qwen narrator with no
+       designed voice (or an unavailable Qwen engine) must not fail the whole
+       chapter at its very first synth. */
+    const titleFb = applyQwenFallback(narratorChar, baseTitleRoute, baseNarratorVoice);
+    const titleRoute = titleFb.route;
+    const narratorVoice = titleFb.voiceName;
+    titleVoice = narratorVoice;
+
+    onTitleStart?.();
+
+    const titleResult = await withRecycleRecovery(titleRoute.engine, () =>
+      withCallTimeout('title', (sig) =>
+        withTtsRetry(
+          () =>
+            titleRoute.provider.synthesize({
+              text: normaliseForTts(titleText, langCode),
+              voiceName: narratorVoice,
+              modelKey: titleRoute.modelKey,
+              language: langCode,
+              /* #1951 — the title beat is a SEPARATE synth from the body's, and
+                 in a normally-batched Qwen chapter it is the ONLY /synthesize
+                 call. Omitting the flag here would render a German book under
+                 an English chapter title. */
+              cloned: hasClonedProvenance(narratorChar, 'qwen'),
+              renderSynth: true,
+              signal: sig,
+            }),
+          { signal: sig },
+        ),
+      ),
+    );
+
+    sampleRate = titleResult.sampleRate;
+    const leadSilence = buildSilencePcm16(sampleRate, CHAPTER_LEAD_SILENCE_SEC);
+    const postSilence = buildSilencePcm16(sampleRate, CHAPTER_POST_TITLE_SILENCE_SEC);
+
+    chunks.push(leadSilence);
+    runningBytes += leadSilence.length;
+    const titleStartSec = pcmDurationSec(runningBytes, sampleRate);
+    chunks.push(titleResult.pcm);
+    runningBytes += titleResult.pcm.length;
+    const titleEndSec = pcmDurationSec(runningBytes, sampleRate);
+    chunks.push(postSilence);
+    runningBytes += postSilence.length;
+
+    segments.push({
+      groupIndex: -1,
+      characterId: narratorChar.id,
+      sentenceIds: [],
+      startSec: titleStartSec,
+      endSec: titleEndSec,
+      kind: 'title',
+      renderedFallbackEngine: titleFb.renderedFallbackEngine,
+      voiceName: narratorVoice,
+      // The title beat never goes through pickEmotionVariantVoice, so its
+      // resolved voice is already the base — no separate derivation needed.
+      baseVoiceName: narratorVoice,
+    });
+
+    onTitleComplete?.({ accumulatedSec: titleEndSec });
+  }
+
+  type GroupResult = {
+    pcm: Buffer;
+    sampleRate: number;
+    voiceSubstitutedFrom?: string;
+    /** #5578 — the take ran to the sidecar's decode cap; the segment QA marks it suspect. */
+    decodeCapHit?: boolean;
   };
 
   /* Run `fn` while a stall-resetting `onGroupStart` tick fires for `tickGroup`

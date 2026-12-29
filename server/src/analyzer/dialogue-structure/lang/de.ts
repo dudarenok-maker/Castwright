@@ -1,5 +1,32 @@
 import type { LanguageConventions } from '../types.js';
 
+/* #6681 — a stem counts only at the start of a word, so participles and verbs with a
+   separable prefix are stems of their own. */
+const ADDED_SPEECH_STEMS = [
+  'gesagt', 'gefragt', 'geantwortet', 'beantwortet', 'geflüstert', 'zuflüstert', 'zugeflüstert',
+  'einflüstert', 'eingeflüstert', 'zurückflüstert', 'zurückgeflüstert', 'gemurmelt', 'zumurmelt',
+  'zugemurmelt', 'gestammelt', 'gemeint', 'geäußert', 'gequietscht', 'gegrollt', 'geheult', 'aufheult',
+  'zusagt', 'zugesagt', 'absagt', 'abgesagt', 'untersagt', 'nachfragt', 'nachgefragt', 'anfragt',
+  'angefragt', 'befragt', 'zurückfragt', 'zurückgefragt', 'weiterfragt', 'dazwischenfragt',
+  'zurief', 'ausrief', 'anrief', 'entgegenrief', 'dazwischenrief', 'nachrief', 'hinterherrief',
+  'hinzurief', 'zurückrief', 'herbeirief', 'widerrief', 'aufrief', 'zuruft', 'ausruft', 'anruft',
+  'entgegenruft', 'dazwischenruft', 'nachruft', 'hinterherruft', 'hinzuruft', 'zurückruft',
+  'herbeiruft', 'widerruft', 'aufruft',
+  'gsagt', 'gmeint', 'gfragt', 'hinaufrief', 'hinüberrief', 'hineinrief', 'herausrief',
+  'heraufrief', 'zusammenrief', 'ansagt', 'aussagt', 'weissagt', 'wahrsagt', 'voraussagt',
+  'nachsagt', 'vorsagt', 'hersagt', 'aufsagt', 'hinsagt', 'ausgesagt', 'nachgesagt',
+  'vorausgesagt', 'geweissagt', 'wahrgesagt', 'hergesagt', 'hingesagt', 'aufgesagt', 'vorgesagt',
+  'ausfragt', 'abgefragt', 'herumgefragt', 'erfragt', 'hineinflüstert', 'hineingeflüstert',
+  'umflüstert', 'hineinmurmelt', 'nachmurmelt',
+  'heraussagt', 'vorhersagt', 'besagt$',
+];
+const ADDED_BEAT_STEMS = [
+  'genickt', 'zunickt', 'zugenickt', 'gelächelt', 'anlächelt', 'angelächelt', 'zulächelt',
+  'zugelächelt', 'zurücklächelt', 'geseufzt', 'aufseufzt', 'aufgeseufzt', 'gerunzelt', 'gelacht',
+  'auflacht', 'aufgelacht', 'loslacht', 'losgelacht', 'anlacht', 'angelacht', 'auslacht',
+  'ausgelacht', 'gezuckt', 'achselzuckt', 'schulterzuckt',
+];
+
 export const de: LanguageConventions = {
   language: 'de',
   dialogueOpen: null,
@@ -88,8 +115,18 @@ export const de: LanguageConventions = {
   speechVerbStems: [
     'sagt', 'fragt', 'antwortet', 'flüstert', 'rief', 'murmelt', 'erwidert', 'ergänzt', 'bemerkt', 'meint',
     'verkündet', 'ruft', 'stammelt', 'quietscht', 'grollt', 'heult', 'beharrt', 'äußert', 'beteuert', 'versichert',
+    ...ADDED_SPEECH_STEMS,
   ],
-  beatVerbStems: ['nickt', 'lächelt', 'seufzt', 'runzelt', 'lacht', 'zuckt'],
+  beatVerbStems: [
+    'nickt', 'lächelt', 'seufzt', 'runzelt', 'lacht', 'zuckt',
+    ...ADDED_BEAT_STEMS,
+  ],
+  firstNameVerbStems: [...ADDED_SPEECH_STEMS, ...ADDED_BEAT_STEMS],
+  determiners: [
+    'sein', 'seine', 'seinem', 'seinen', 'seiner', 'ihr', 'ihre', 'ihrem', 'ihren', 'ihrer', 'mein',
+    'meine', 'meinem', 'meinen', 'meiner', 'dein', 'deine', 'unser', 'unsere', 'euer', 'eure',
+    'dieser', 'diese', 'dieses', 'jener', 'jene',
+  ],
   nameStemmer: (t) => t,
   minStemLength: 3,
   pronouns: {
@@ -98,5 +135,14 @@ export const de: LanguageConventions = {
     female: /(^|[^\p{L}])sie([^\p{L}]|$)/iu,
   },
   addresseePrepositions: ['zu', 'an'],
+  lookerVerbs: ['sah', 'blickte', 'schaute'],
   tagClauseConjunctions: ['und', 'aber'],
+  abbreviations: ['Dr', 'Prof', 'Hr', 'Fr', 'Frl', 'St', 'Hl', 'Dipl', 'Ing', 'Mr', 'Mrs', 'Nr'],
+  articles: ['der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einen', 'einem', 'einer', 'eines'],
+  titles: [
+    'herr', 'herrn', 'frau', 'fräulein', 'doktor', 'professor', 'kapitän', 'hauptmann',
+    'leutnant', 'oberst', 'general', 'major', 'graf', 'gräfin', 'baron', 'baronin', 'könig',
+    'königin', 'prinz', 'prinzessin', 'onkel', 'tante', 'pastor', 'pfarrer', 'vater', 'mutter',
+    'schwester', 'bruder', 'meister', 'kommissar', 'konsul', 'senator', 'direktor',
+  ],
 };

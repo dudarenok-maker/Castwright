@@ -8,7 +8,7 @@ owner: null
 
 > Status: active — automated coverage green; live multi-failure acceptance owed.
 > Key files: `server/src/routes/failure-taxonomy.ts`, `server/src/routes/generation-error.ts`, `server/src/routes/generation.ts`, `src/store/generation-stream-runner.ts`, `src/views/generation.tsx`, `src/lib/types.ts`
-> URL surface: `#/books/<id>/generate` (error rows + toasts)
+> URL surface: `#/books/<id>/generate` (failed chapters on their row and in the Activity panel, whose entry has no "What to do:" line; `recycle-storm` and `vram-spill` also toast the message, the "What to do:" line and the help link; a queue-path recycle storm adds a "Queue paused" toast)
 > OpenAPI ops: none new — adds a `FailureCode` enum + two optional chapter / tick fields
 
 ## Benefit / Rationale
@@ -34,7 +34,12 @@ owner: null
 5. Analysis-side signatures are `source: 'analysis'` — the generation scan never
    sees them and its match ORDER is byte-identical to the pre-split table.
 6. `failure-remediations.ts` imports nothing (the frontend bundles it directly).
-7. The analysis classifier (`classifyAnalysisFailure`) carries its own copy for
+7. `voice-load-failed` (#6423) is `fatal: false` and matches by error name only
+   (`VoiceLoadFailedError`), ahead of every other generation entry. Its copy is
+   built from the error (voice id, and character names when set), like the
+   pin-blocked `vram-spill` copy; the `failure-remediations.ts` entry is the
+   nameless form that Help shows.
+8. The analysis classifier (`classifyAnalysisFailure`) carries its own copy for
    `disk-full` (`ANALYSIS_DISK_FULL_MESSAGE` / `ANALYSIS_DISK_FULL_REMEDIATION`)
    and for a permanent fs fault (`ANALYSIS_PERMANENT_FS_REMEDIATION`), because
    the `disk-full` entry in `failure-remediations.ts` is written for audio
@@ -45,8 +50,8 @@ owner: null
 
 ## Test plan
 
-- **Automated:** `server/src/routes/failure-taxonomy.test.ts` feeds real captured strings (XTTS tensor error, CUDA device-side assert, a 429 quota body, `ECONNREFUSED`, `ENOSPC`, the synth-timeout message, an unknown string) and asserts exact `code`, a jargon-free `userMessage`, a non-empty `remediation`, and the legacy `fatal`. `generation-error.test.ts` stays green (asserts `errorReason === userMessage`). A `generation-stream-runner` test asserts a `chapter_failed` tick carrying `remediation` surfaces it on the chapter row + toast.
-- **Manual:** force a known failure (stop the sidecar mid-run → `sidecar-unreachable`; oversubscribe VRAM → `vram-spill`) and confirm the Generate view shows the friendly message + a "What to do:" line, and the toast matches.
+- **Automated:** `server/src/routes/failure-taxonomy.test.ts` feeds real captured strings (XTTS tensor error, CUDA device-side assert, a 429 quota body, `ECONNREFUSED`, `ENOSPC`, the synth-timeout message, an unknown string) and asserts exact `code`, a jargon-free `userMessage`, a non-empty `remediation`, and the legacy `fatal`. `generation-error.test.ts` stays green (asserts `errorReason === userMessage`). `generation-stream-runner.test.ts` asserts a `chapter_failed` tick carrying `remediation` surfaces it on the chapter row (`surfaces a chapter_failed tick carrying remediation + errorCode onto the failed row (fs-19)`), that only `recycle-storm` and `vram-spill` put it on a toast (`recycle-storm and vram-spill toasts (#6420)`) and that a `queue_paused` tick pauses the queue and toasts why (`the queue_paused tick (#6420)`); `toast-stack.test.tsx` asserts the rendered "What to do:" line and help link, and `e2e/failure-toasts.spec.ts` drives both codes in mock mode.
+- **Manual:** force a known failure (stop the sidecar mid-run → `sidecar-unreachable`; oversubscribe VRAM → `vram-spill`) and confirm the Generate view shows the friendly message + a "What to do:" line; `vram-spill` also raises a toast that matches, `sidecar-unreachable` raises none (#6420).
 
 ## Ship notes
 

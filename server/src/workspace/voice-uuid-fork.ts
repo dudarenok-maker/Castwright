@@ -29,7 +29,7 @@
 
    Writes nothing and takes no lock. */
 
-import { dirname, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
 import { BOOKS_ROOT, castJsonPath, castReuseCarryoverJsonPath, stateJsonPath } from './paths.js';
 import { readJson } from './state-io.js';
@@ -41,6 +41,7 @@ import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { dropStaleVariants } from './variant-base-rev.js';
 import { hasSlot } from './borrowed-voice-link.js';
 import { ScanBlindError, assertBookDirStillThere, beginMoveGuard } from './scan-blind.js';
+import { scanSeriesFullCharacters } from './series-full-cast-scan.js';
 
 interface CastRow {
   id: string;
@@ -380,6 +381,46 @@ export async function scanVoiceHolders(
   return { books, followers, heldElsewhere, holderBookIds, unreadableDirs, chainUnreadable, unreadableMayHold, stranded };
 }
 
+/* #6585 -- does a row a series write does not write render the file `row` renders? `writes` are
+   the rows it writes (by bookId) as one character; a row that follows one of them by link is
+   that character too. A book that cannot be read counts when it may hold the file, and so does
+   a library that cannot be listed: the caller only copies the voice. `rows`: the row's own
+   book. Read-only and lock-free. */
+export async function voiceFileRenderedOutside(
+  bookDir: string,
+  rows: CastRow[],
+  row: CastRow,
+  writes: ReadonlyMap<string, readonly string[]>,
+): Promise<boolean> {
+  const key = qwenStorageKey(row, row.id);
+  /* A row holds it by its uuid whether or not it has a slot: its next design writes that file. */
+  const holds: VoiceHolds = (y) =>
+    (!!y.voiceUuid || hasSlot(y as never)) && rendersStorageKey(y) && qwenStorageKey(y, y.id) === key;
+  let scan: VoiceScan;
+  try {
+    scan = await scanVoiceHolders(bookDir, row, holds);
+  } catch (e) {
+    if (e instanceof ScanBlindError) return true;
+    throw e;
+  }
+  if (scan.unreadableMayHold) return true;
+  const selfDir = resolve(bookDir);
+  const books = [{ dir: selfDir, bookId: await readBookId(selfDir), rows }, ...scan.books];
+  const mine = new Set<string>();
+  for (const book of books) {
+    for (const id of (book.bookId && writes.get(book.bookId)) || []) {
+      const written = book.rows.find((c) => c.id === id);
+      if (!written) continue;
+      mine.add(rowKey(book.dir, id));
+      const others = books.filter((o) => o !== book) as OtherBook[];
+      for (const f of await chainFollowers(resolve(book.dir), written, holds, others, new Set())) {
+        mine.add(rowKey(f.dir, f.characterId));
+      }
+    }
+  }
+  return books.some((b) => b.rows.some((y) => holds(y) && !mine.has(rowKey(b.dir, y.id))));
+}
+
 /* #6429 -- a row with a voice of its own and the rows in other books that follow it by link
    are one character, so they move and are redesigned together. */
 export interface VoiceGroup {
@@ -526,31 +567,19 @@ export async function unmovableHolderBook(bookDir: string, holds: VoiceHolds): P
 
 /* #6429 -- a book of this book's series that cannot be read may hold a voice this book is
    about to write. Its title, or its folder relative to the library; null when every one reads,
-   and for a standalone book. `holds`: a book whose state.json alone is unreadable counts only
-   when one of its rows is on the voice. */
+   and for a standalone book. Which books those are is `scanSeriesFullCharacters`' answer
+   (#6601). `holds`: a book whose state.json alone is damaged counts only when one of its rows
+   is on the voice. */
 export async function unreadableSeriesBook(bookDir: string, holds: VoiceHolds): Promise<string | null> {
   const selfDir = resolve(bookDir);
-  if (!(await readBookIdentity(selfDir)).series) return null;
-  const folder = dirname(selfDir);
-  const titles = listDirsOrNull(folder);
-  if (titles === null) throw new ScanBlindError(`cannot list ${folder}`);
-  for (const title of titles) {
-    const dir = join(folder, title);
-    if (resolve(dir) === selfDir) continue;
-    const cast = await readOtherBookCast<CastFile>(dir);
-    let state: Awaited<ReturnType<typeof readBookState>> | typeof UNREADABLE;
-    try {
-      state = await readBookState(dir);
-    } catch {
-      state = UNREADABLE;
-    }
-    if (state !== UNREADABLE && state?.isStandalone === true) continue;
-    const blocks =
-      cast === UNREADABLE || (state === UNREADABLE && !!cast?.characters?.some(holds));
-    if (!blocks) continue;
-    return bookLabel(dir, state !== UNREADABLE ? state?.title : undefined);
-  }
-  return null;
+  const { series } = await readBookIdentity(selfDir);
+  if (!series) return null;
+  const { unreadable, unconfirmed, blind } = await scanSeriesFullCharacters(series.author, series.series);
+  if (blind) throw new ScanBlindError(`cannot list every folder of the series of ${selfDir}`);
+  const book = [...unreadable, ...unconfirmed].find(
+    (b) => resolve(b.bookDir) !== selfDir && (!b.rows || b.rows.some((y) => holds(y as CastRow))),
+  );
+  return book ? bookLabel(book.bookDir, book.untitled ? undefined : book.bookTitle) : null;
 }
 
 /* PR #4007 pass 11 (owner decision: share a first design) — the bookIds of the

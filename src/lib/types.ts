@@ -77,6 +77,9 @@ export type MatchFactor = components['schemas']['MatchFactor'];
    `FailureCode` enum. */
 export type GenerationTick = Omit<components['schemas']['GenerationTick'], 'errorCode'> & {
   errorCode?: components['schemas']['FailureCode'] | 'book-busy';
+  /** #6724 — set by the stream runner, not the server: a finished chapter
+      replayed as the stream opened, which this tab already showed as done. */
+  replayed?: boolean;
 };
 export type ChapterAudio = components['schemas']['ChapterAudio'];
 export type UploadResponse = components['schemas']['UploadResponse'];
@@ -268,6 +271,9 @@ export interface AppInfo {
   /* ops-2 — true when the server runs in a container, where the in-app updater
      is off. Optional: absent on an older server. */
   container?: boolean;
+  /* #6595 — true on an install with no releases/ layout, where the in-app
+     updater is off too. Optional: absent on an older server. */
+  plainFolder?: boolean;
   /* fs-43 — host hardware for the "Will it run on my machine?" panel
      (server-sourced; optional, absent on an older server). */
   hardware?: {

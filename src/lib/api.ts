@@ -97,6 +97,7 @@ import { initialSentences } from '../data/sentences';
 import { ANALYSIS_NORTHERN_STAR, MOCK_STAGED_COVER_CANDIDATES } from '../mocks/canned-data';
 import mockStagedCover from '../mocks/assets/staged-cover.jpg';
 import { MOCK_LIBRARY } from '../mocks/library';
+import { mockQueueRequest } from '../mocks/mock-queue';
 import { MOCK_SERIES_MEMORY } from '../mocks/series-memory';
 import {
   HOLLOW_TIDE_LIBRARY,
@@ -455,6 +456,8 @@ export interface SeriesRosterResponse {
    Each character also carries `sourceBookId`/`sourceBookTitle` provenance. */
 export interface SeriesCastResponse {
   characters: import('./types').Character[];
+  /* Titles of the series' books that cannot be read (#6601). An older server does not send it. */
+  unreadableBooks?: string[];
 }
 /* POST /api/books/:bookId/cast/add-from-roster — add a new local
    character pulled from a prior series-mate's cast. Used by the
@@ -602,6 +605,9 @@ export interface DesignQwenVoiceArgs {
       `<base>__<emotion>` with an emotion-augmented instruct; the server records
       it on `overrideTtsVoices.qwen.variants[emotion]`. Omit for the base voice. */
   emotion?: Emotion;
+  /** #6601 -- the series re-voice window: a book of the series that cannot be read does not
+      refuse the design; the character moves to a voice that book cannot be on. */
+  moveOffUnreadable?: boolean;
 }
 
 export interface DesignQwenVoiceResponse {
@@ -2004,6 +2010,28 @@ function mockStreamGeneration({
     const inFlight = chapters.filter((c) => c.state === 'in_progress');
     const queued = chapters.filter((c) => c.state === 'queued');
 
+    /* #6420 — e2e knob: fail this stream's in-flight chapter, once, in the
+       server's order (queue_paused for a storm, chapter_failed, idle). */
+    const win = window as unknown as {
+      __mockGenFailure?: Pick<
+        Parameters<StreamArgs['onTick']>[0],
+        'errorCode' | 'errorReason' | 'remediation'
+      >;
+    };
+    const failure = win.__mockGenFailure;
+    const failed = failure && inFlight.find((c) => chapterIds?.includes(c.id));
+    if (failure && failed) {
+      delete win.__mockGenFailure;
+      if (failure.errorCode === 'recycle-storm') {
+        mockQueueRequest('/api/queue/pause', { method: 'POST', body: '{"paused":true}' });
+        onTick({ type: 'queue_paused', errorCode: 'recycle-storm' });
+      }
+      onTick({ type: 'chapter_failed', chapterId: failed.id, ...failure });
+      onTick({ type: 'idle' });
+      clearInterval(handle);
+      return;
+    }
+
     if (inFlight.length === 0 && queued.length === 0) {
       onTick({ type: 'idle' });
       return;
@@ -2482,10 +2510,15 @@ async function realSetVoiceOverrideLinked(
       body: JSON.stringify({ override }),
     },
   );
-  if (!res.ok)
-    throw new Error(
-      `Linked voice override failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+  if (!res.ok) {
+    let detail = '';
+    try {
+      detail = ((await res.json()) as { error?: string }).error ?? '';
+    } catch {
+      /* not json */
+    }
+    throw new Error(detail || `The voice could not be saved (${res.status}).`);
+  }
   return res.json();
 }
 
@@ -2494,7 +2527,7 @@ async function realDesignQwenVoice(
   characterId: string,
   args: DesignQwenVoiceArgs,
 ): Promise<DesignQwenVoiceResponse> {
-  const { persona, sampleVoiceId, modelKey, preview, emotion } = args;
+  const { persona, sampleVoiceId, modelKey, preview, emotion, moveOffUnreadable } = args;
   const res = await fetch(
     `/api/books/${encodeURIComponent(bookId)}/cast/${encodeURIComponent(characterId)}/design-voice`,
     {
@@ -2506,6 +2539,7 @@ async function realDesignQwenVoice(
         modelKey,
         ...(preview ? { preview: true } : {}),
         ...(emotion ? { emotion } : {}),
+        ...(moveOffUnreadable ? { moveOffUnreadable: true } : {}),
       }),
     },
   );
@@ -7770,6 +7804,10 @@ export interface SidecarHealth {
      SudachiPy). Present only when it ran; also on `unreachable` replies, since
      it runs before the sidecar is spawned. */
   coquiExtras?: { status: 'installing' | 'installed' | 'failed'; message: string };
+  /* #6426 — the server stopped trying to restart the unreachable voice engine. */
+  ttsDown?: boolean;
+  /* `ttsDown` because of a code-43 trip, which the restart route cannot recover. */
+  ttsTripped?: boolean;
   /* #6319 — where the graphics card library for Whisper stands. Present only
      when Whisper is set to the card and there is something to say. */
   whisperGpu?: {
@@ -8305,6 +8343,7 @@ export function buildMockAppInfo(releaseNotes: string): AppInfo {
     releaseNotes,
     /* e2e-only: see mockGetSetupReadiness's container hatch. */
     container: globalThis.sessionStorage?.getItem('mock-container') === 'true',
+    plainFolder: false,
     hardware: { platform: 'win32', arch: 'x64', appleSilicon: false, label: 'Windows (x64)' },
     devices: { kokoro: 'cuda', coqui: 'cuda', qwen: 'cuda' },
     devicesState: 'ready',
@@ -9258,14 +9297,29 @@ export interface PortableImportResult {
   targetPath: string;
   importedFiles: number;
   conflict?: { strategy: 'rename' | 'overwrite' | 'fail'; renamedTo?: string };
+  restored: 'complete' | 'no-cast' | 'not-confirmed';
+}
+
+/* #6396 — a refused export or import shows the server's own sentence: `message`,
+   or `error` when there is no `message` (`book_busy`). */
+async function portableRefusal(res: Response, fallback: string): Promise<Error> {
+  const text = await res.text().catch(() => '');
+  let body: { message?: unknown; error?: unknown } | null = null;
+  try {
+    body = JSON.parse(text) as { message?: unknown; error?: unknown } | null;
+  } catch {
+    /* not JSON: the fallback below */
+  }
+  const sentence = [body?.message, body?.error].find((s) => typeof s === 'string' && s !== '');
+  if (typeof sentence === 'string') return new Error(sentence);
+  console.error(`${fallback} ${text.slice(0, 500) || res.statusText}`);
+  return new Error(fallback);
 }
 
 async function realExportPortable(bookId: string): Promise<Blob> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/export/portable`);
   if (!res.ok)
-    throw new Error(
-      `Portable export failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+    throw await portableRefusal(res, `The server couldn't export this book (${res.status}).`);
   return res.blob();
 }
 
@@ -9273,10 +9327,8 @@ async function realImportPortable(file: File): Promise<PortableImportResult> {
   const form = new FormData();
   form.append('file', file, file.name);
   const res = await fetch(`/api/import/portable`, { method: 'POST', body: form });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    throw new Error(`Portable import failed (${res.status}): ${detail || res.statusText}`);
-  }
+  if (!res.ok)
+    throw await portableRefusal(res, `The server couldn't import this backup (${res.status}).`);
   return res.json();
 }
 
@@ -9297,6 +9349,7 @@ async function mockImportPortable(file: File): Promise<PortableImportResult> {
     targetPath: `(mock workspace)/${baseTitle}`,
     importedFiles: 5,
     conflict: { strategy: 'rename', renamedTo: `${baseTitle} (imported)` },
+    restored: 'complete',
   };
 }
 

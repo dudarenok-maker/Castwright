@@ -18,7 +18,9 @@ set here.
 
 At the top, the **Application updates** card shows your installed app +
 sidecar version, whether you're up to date, a **See what's new** link, and
-**Apply a package manually…** for sideloading a release `.zip`. Below it is
+**Apply a package manually…** for sideloading a release `.zip`. On a plain
+folder or Pinokio install the app can't update itself, so the card has no
+button and links to [how to update](Installing-Castwright#updating). Below it is
 the same side-nav accordion pattern as
 [Model Manager](Model-Manager) and
 [Advanced Settings](Advanced-Settings), with these sections:

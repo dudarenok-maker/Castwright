@@ -32,7 +32,7 @@
    Config via env (defaults target the Drowning Bell incident):
      BOOK_DIR        live book dir (contains .audiobook/, audio/)
      BACKUP_BOOK_DIR known-good backup of the same book dir
-     CACHE_FILE      analysis cache json (server/handoff/cache/<manuscriptId>.json)
+     CACHE_FILE      analysis cache json (<workspace>/.analysis-cache/<manuscriptId>.json)
 
    Usage:
      node scripts/repair-reanalysis-dropped-chapters.mjs           # dry-run
@@ -41,6 +41,7 @@
 
 import { readFileSync, writeFileSync, copyFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { analysisCacheDirIn, resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 const APPLY = process.argv.includes('--apply');
 
@@ -51,7 +52,8 @@ const BACKUP_BOOK_DIR =
   process.env.BACKUP_BOOK_DIR ??
   'C:/AudiobookWorkspace/.upgrade-backups/from-1.5.1-to-1.6.0-2026-06-03T08-50-28-849Z/books/Della Renwick/The Hollow Tide/The Drowning Bell';
 const CACHE_FILE =
-  process.env.CACHE_FILE ?? 'server/handoff/cache/mns_SrHkwRVFEu.json';
+  process.env.CACHE_FILE ??
+  join(analysisCacheDirIn(resolveWorkspaceRoot()), 'mns_SrHkwRVFEu.json');
 
 const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');

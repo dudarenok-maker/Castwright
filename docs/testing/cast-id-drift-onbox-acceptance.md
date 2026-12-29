@@ -395,9 +395,10 @@ No `.audiobook/cast-id-history.json` exists yet for either book.
 - [ ] `cd server && npm run build` completed — `--apply` dynamically imports
       the compiled `buildCastResolver`/`retireCharacterId`/etc. from
       `server/dist/**` rather than re-implementing them.
-- [ ] `CACHE_DIR` set to the checkout that ran this workspace's analysis —
-      default `<repo>/server/handoff/cache` is git-ignored and per-checkout, so
-      a fresh worktree's copy is empty for these real books. Run the dry run
+- [ ] The workspace's `.analysis-cache/` (the default since #6599) holds these
+      books' caches. A workspace no v1.19.0 server has started on has none yet:
+      set `CACHE_DIR` to the `server/handoff/cache` of the checkout that ran
+      the analysis. Run the dry run
       and confirm its summary reads `books with an auto-record withheld for
       missing cache evidence: 0` before doing anything else — `--apply` now
       refuses outright otherwise (round-2 review fail-closed fix: a missing

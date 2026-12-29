@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 import { getAppVersion } from '../app-version.js';
 import { isContainer } from '../container.js';
+import { resolveUpgradePaths } from '../upgrade/paths.js';
 import { CURRENT_STATE_SCHEMA } from '../workspace/state-migrate.js';
 import { SCHEMA_SEAMS } from '../workspace/schema-migrate.js';
 import { SYNC_MANIFEST_SCHEMA } from '../workspace/sync-manifest.js';
@@ -167,6 +168,8 @@ infoRouter.get('/', async (_req: Request, res: Response) => {
     hardware: detectHardware(),
     /* #433 -- the in-app updater is off in a container. */
     container: isContainer(),
+    /* #6595 -- and on an install with no releases/ layout. */
+    plainFolder: !resolveUpgradePaths(REPO_ROOT).isVersioned,
     /* side-14 — which device each engine runs on (sidecar ground truth) and
        which engine the server currently resolves as the default. activeEngine
        can be 'gemini'/'piper' for exotic defaults — the panel only headlines

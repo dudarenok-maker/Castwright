@@ -57,6 +57,7 @@ const setVoiceOverrideLinked = vi.fn(
     canonicalVoiceId: string;
     updated: Array<{ bookId: string; bookTitle: string; characterId: string }>;
     failed: Array<{ bookId: string; bookTitle: string; error: string }>;
+    unreadableBooks?: string[];
   }> => ({
     canonicalVoiceId: `v_${characterId}`,
     updated: [],
@@ -67,7 +68,11 @@ const getBookState = vi.fn(async (_bookId: string, _signal?: AbortSignal) => nul
 /* The whole-series aggregation fetch. Default: no series-mates (single-book
    workspace), so the modal works from the anchor cast alone — the pre-
    aggregation baseline. Individual tests override it to inject siblings. */
-const getSeriesCast = vi.fn(async (_bookId: string) => ({ characters: [] as Character[] }));
+const getSeriesCast = vi.fn(
+  async (_bookId: string): Promise<{ characters: Character[]; unreadableBooks?: string[] }> => ({
+    characters: [],
+  }),
+);
 
 vi.mock('../lib/api', () => ({
   api: {
@@ -805,6 +810,40 @@ describe('RebaselineModal — the local mirror follows the LOADED book, not the 
     expect(row.voiceUuid).toBe('u-own');
   });
 
+  /* #6585: the server may copy the voice a row renders, or drop its uuid, so the mirror takes
+     what the answer says was saved. A later whole-roster save must not send the old ones back. */
+  it.each([
+    [
+      'a copy',
+      { voiceUuid: 'u-copy', qwen: { name: 'qwen-u-copy', variants: { angry: { name: 'qwen-u-copy__angry' } } } },
+    ],
+    ['no uuid', { qwen: { name: 'qwen-u-lent' } }],
+  ])('mirrors what the server saved on the row: %s', async (_label, saved: Record<string, unknown>) => {
+    targetCast();
+    setVoiceOverrideLinked.mockImplementation(async () => ({
+      canonicalVoiceId: 'det-marlow',
+      updated: [{ bookId: 'book-1', bookTitle: 'Book One', characterId: 'det-marlow', saved }],
+      failed: [],
+    }));
+    const store = makeStore(
+      [
+        char('narrator', 'Narrator', 400),
+        {
+          ...char('det-marlow', 'Marlow', 60),
+          voiceId: 'narrator',
+          voiceUuid: 'u-lent',
+          overrideTtsVoices: { qwen: { name: 'qwen-u-lent', variants: { angry: { name: 'qwen-u-lent__angry' } } } },
+        } as unknown as Character,
+      ],
+      VOICES,
+      { openBookId: null, loadedBookId: 'book-1' },
+    );
+    await approve(store, 'book-2');
+    const row = store.getState().cast.characters.find((c) => c.id === 'det-marlow')!;
+    expect(row.voiceUuid).toBe(saved.voiceUuid);
+    expect(row.overrideTtsVoices?.qwen).toEqual(saved.qwen);
+  });
+
   /* The loaded book is re-read at each write: a book switch while a server call is
      in flight must not land the old book's rebaseline on the new book's same-id row
      (series books share character ids). */
@@ -1259,6 +1298,37 @@ describe('RebaselineModal — approve', () => {
       [string, string, { name: string }]
     >;
     expect(calls[0][2].name).toBe('qwen-maerin');
+  });
+});
+
+describe('RebaselineModal — a design beside an unreadable book (#6601)', () => {
+  it('asks the server to move off that book, and keeps the earlier proposal when a Regenerate fails', async () => {
+    const store = makeStore(CHARACTERS, VOICES);
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await waitFor(() => expect(store.getState().rebaseline.status).toBe('proposed'));
+    expect(designQwenVoice.mock.calls[0]).toEqual([
+      'book-1',
+      'maerin',
+      expect.objectContaining({ moveOffUnreadable: true }),
+    ]);
+
+    designQwenVoice.mockRejectedValueOnce(new Error('The voice engine is busy.'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-regenerate-maerin'));
+    });
+    const row = screen.getByTestId('rebaseline-proposal-maerin');
+    await waitFor(() => expect(within(row).getByRole('alert')).toHaveTextContent('The voice engine is busy.'));
+    expect(within(row).getByText('Ready')).toBeInTheDocument();
+    expect(screen.getByTestId('rebaseline-include-maerin')).toBeChecked();
+    expect(store.getState().rebaseline.proposals.maerin.proposedVoiceId).toBe('qwen-maerin');
   });
 });
 
@@ -1789,5 +1859,302 @@ describe('RebaselineModal - a row linked to an earlier book, with a voice of its
     const second = store.getState().cast.characters.find((c) => c.id === 'marlow-two')!;
     expect(second).toMatchObject({ ...link, voiceId: 'marlow', sharedVoiceId: 'marlow' });
     expect(second.ownVoiceId).toBeUndefined();
+  });
+});
+
+describe('RebaselineModal — a book of the series cannot be read (#6601)', () => {
+  const ONE =
+    'Castwright can\'t read "Book Three", so its characters aren\'t listed and its voices won\'t change. Close other programs that may be using its files, then open this window again. If it still can\'t be read, restore that book from a backup or import it again. Then re-voice the series once more.';
+  const MORE =
+    "Castwright can't read these books, so their characters aren't listed and their voices won't change: Book Three, Book Four. Close other programs that may be using their files, then open this window again. If they still can't be read, restore them from a backup or import them again. Then re-voice the series once more.";
+  const FAILED =
+    "The other books of this series could not be loaded, so only this book's characters are listed. A voice you approve is still used in the other books. Close this window and open it again to try once more.";
+
+  /* clearAllMocks keeps queued one-time answers, so a failing test would hand its own to the next. */
+  beforeEach(() => {
+    getSeriesCast.mockReset();
+    getSeriesCast.mockResolvedValue({ characters: [] });
+  });
+
+  const modal = (store: ReturnType<typeof makeStore>, bookId: string) => (
+    <Provider store={store}>
+      <RebaselineModalContainer bookId={bookId} />
+    </Provider>
+  );
+
+  it.each([
+    ['one book', ['Book Three'], ONE],
+    ['two books', ['Book Three', 'Book Four'], MORE],
+  ])('names %s above the list in the first step, and Propose still works', async (_n, titles, text) => {
+    getSeriesCast.mockResolvedValue({ characters: [], unreadableBooks: titles });
+    render(modal(makeStore(CHARACTERS, VOICES), 'book-1'));
+    await waitForReady();
+    const notice = screen.getByTestId('rebaseline-notice');
+    expect(notice.textContent).toBe(text);
+    expect(notice).toHaveAttribute('role', 'status');
+    const list = screen.getByTestId('rebaseline-row-maerin').closest('ul')!;
+    expect(notice.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    expect(await screen.findByTestId('rebaseline-proposal-maerin')).toBeInTheDocument();
+    expect(screen.queryByTestId('rebaseline-notice')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['no unreadableBooks in the answer', { characters: [] as Character[] }],
+    ['an empty list', { characters: [] as Character[], unreadableBooks: [] as string[] }],
+  ])('shows no notice with %s', async (_n, answer) => {
+    getSeriesCast.mockResolvedValue(answer);
+    render(modal(makeStore(CHARACTERS, VOICES), 'book-1'));
+    await waitForReady();
+    expect(screen.queryByTestId('rebaseline-notice')).not.toBeInTheDocument();
+  });
+
+  it("says the other books could not be loaded, and still lists the open book's characters", async () => {
+    getSeriesCast.mockRejectedValue(new Error('scan blew up'));
+    render(modal(makeStore(CHARACTERS, VOICES), 'book-1'));
+    await waitForReady();
+    expect(screen.getByTestId('rebaseline-notice').textContent).toBe(FAILED);
+    expect(screen.getByLabelText('Rebaseline Maerin')).toBeInTheDocument();
+    expect(screen.getByLabelText('Rebaseline Marlow')).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      'the first named a book and the second fails',
+      () => getSeriesCast.mockResolvedValueOnce({ characters: [], unreadableBooks: ['Book Three'] }),
+      () => getSeriesCast.mockRejectedValueOnce(new Error('scan blew up')),
+      FAILED,
+    ],
+    [
+      'the first failed and the second succeeds',
+      () => getSeriesCast.mockRejectedValueOnce(new Error('scan blew up')),
+      () => getSeriesCast.mockResolvedValueOnce({ characters: [] }),
+      null,
+    ],
+  ])('drops the earlier notice for another book: %s', async (_n, first, second, expected) => {
+    first();
+    second();
+    const store = makeStore(CHARACTERS, VOICES);
+    const view = render(modal(store, 'book-1'));
+    expect(await screen.findByTestId('rebaseline-notice')).toBeInTheDocument();
+    view.rerender(modal(store, 'book-2'));
+    await waitFor(() => expect(getSeriesCast).toHaveBeenCalledWith('book-2'));
+    await waitFor(() => expect(screen.queryByTestId('rebaseline-loading')).not.toBeInTheDocument());
+    if (expected === null) expect(screen.queryByTestId('rebaseline-notice')).not.toBeInTheDocument();
+    else expect(screen.getByTestId('rebaseline-notice').textContent).toBe(expected);
+  });
+
+  it.each(['answers', 'fails'])(
+    'ignores the first book when its request %s late',
+    async (how) => {
+      let settle!: () => void;
+      getSeriesCast.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            settle = () =>
+              how === 'answers'
+                ? resolve({ characters: [], unreadableBooks: ['Book Three'] })
+                : reject(new Error('scan blew up'));
+          }),
+      );
+      const store = makeStore(CHARACTERS, VOICES);
+      const view = render(modal(store, 'book-1'));
+      view.rerender(modal(store, 'book-2'));
+      await waitFor(() => expect(screen.queryByTestId('rebaseline-loading')).not.toBeInTheDocument());
+      await act(async () => settle());
+      expect(screen.queryByTestId('rebaseline-notice')).not.toBeInTheDocument();
+    },
+  );
+});
+
+describe('RebaselineModal — a failed request and an unreadable book at Approve (#6601)', () => {
+  type Answer = Awaited<ReturnType<typeof setVoiceOverrideLinked>>;
+  const answer = (characterId: string, unreadableBooks?: string[]): Answer => ({
+    canonicalVoiceId: `v_${characterId}`,
+    updated: [],
+    failed: [],
+    ...(unreadableBooks ? { unreadableBooks } : {}),
+  });
+  const messages = (store: ReturnType<typeof makeStore>) =>
+    store.getState().notifications.toasts.map((t) => t.message);
+
+  async function proposeAll(store: ReturnType<typeof makeStore>) {
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await waitFor(() => {
+      expect(store.getState().rebaseline.proposals.maerin.status).toBe('ready');
+      expect(store.getState().rebaseline.proposals.marlow.status).toBe('ready');
+    });
+  }
+
+  async function approve() {
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-approve'));
+    });
+  }
+
+  async function renderAndApprove() {
+    const store = makeStore(CHARACTERS, VOICES);
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await proposeAll(store);
+    await approve();
+    await waitFor(() => expect(store.getState().rebaseline.status).toBe('done'));
+    return store;
+  }
+
+  it('marks the row of a rejected request with its sentence, changes the other and names only the first', async () => {
+    setVoiceOverrideLinked.mockImplementation(async (_b: string, characterId: string) => {
+      if (characterId === 'maerin') throw new Error('The cast file is damaged.');
+      return answer(characterId);
+    });
+    const store = await renderAndApprove();
+    const { proposals, appliedCount } = store.getState().rebaseline;
+    expect(proposals.maerin.status).toBe('failed');
+    expect(screen.getByTestId('rebaseline-proposal-maerin')).toHaveTextContent('The cast file is damaged.');
+    expect(proposals.marlow.status).toBe('applied');
+    expect(appliedCount).toBe(1);
+    expect(messages(store)).toContain("Couldn't change the voice of: Maerin.");
+  });
+
+  it('names every character when all requests reject', async () => {
+    setVoiceOverrideLinked.mockImplementation(async () => {
+      throw new Error('The voice could not be saved (500).');
+    });
+    const store = await renderAndApprove();
+    expect(messages(store)).toContain('No characters were rebaselined.');
+    expect(messages(store)).toContain("Couldn't change the voice of: Maerin, Marlow.");
+  });
+
+  it('gives a rejection without a message a sentence of its own', async () => {
+    setVoiceOverrideLinked.mockImplementation(async () => {
+      throw new Error('');
+    });
+    const store = await renderAndApprove();
+    expect(store.getState().rebaseline.proposals.maerin.error).toBe('The voice could not be saved.');
+  });
+
+  it.each([
+    [['Book Three'], "Couldn't read: Book Three. Its voices were not changed."],
+    [['Book Three', 'Book Four'], "Couldn't read: Book Three, Book Four. Their voices were not changed."],
+  ])('names the unreadable books %j once across the answers', async (titles, sentence) => {
+    setVoiceOverrideLinked.mockImplementation(async (_b: string, characterId: string) =>
+      answer(characterId, titles),
+    );
+    const store = await renderAndApprove();
+    expect(messages(store).filter((m) => m.startsWith("Couldn't read"))).toEqual([sentence]);
+  });
+
+  it('says nothing about unreadable books when the answers have no such field', async () => {
+    const store = await renderAndApprove();
+    expect(messages(store).some((m) => m.startsWith("Couldn't read"))).toBe(false);
+  });
+
+  it('does not mark a row of the next run when a request of a closed window rejects', async () => {
+    let reject: (e: Error) => void = () => undefined;
+    setVoiceOverrideLinked.mockImplementationOnce(
+      () => new Promise<Answer>((_resolve, rej) => (reject = rej)),
+    );
+    const store = makeStore(CHARACTERS, VOICES);
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await proposeAll(store);
+    await approve();
+    act(() => {
+      store.dispatch(uiSlice.actions.closeRebaselineModal());
+      store.dispatch(rebaselineSlice.actions.reset());
+    });
+    act(() => {
+      store.dispatch(uiSlice.actions.openRebaselineModal({ bookId: 'book-1' }));
+    });
+    await proposeAll(store);
+    await act(async () => {
+      reject(new Error('Too late.'));
+    });
+    await waitFor(() =>
+      expect(messages(store)).toContain("Couldn't change the voice of: Maerin."),
+    );
+    expect(store.getState().rebaseline.proposals.maerin.status).toBe('ready');
+  });
+
+  /* Closes the window and opens it again on the same book: the next run. */
+  function reopen(store: ReturnType<typeof makeStore>) {
+    act(() => {
+      store.dispatch(uiSlice.actions.closeRebaselineModal());
+      store.dispatch(rebaselineSlice.actions.reset());
+    });
+    act(() => {
+      store.dispatch(uiSlice.actions.openRebaselineModal({ bookId: 'book-1' }));
+    });
+  }
+
+  const window1 = (store: ReturnType<typeof makeStore>) => (
+    <Provider store={store}>
+      <RebaselineModalContainer bookId="book-1" />
+    </Provider>
+  );
+
+  it.each<[string, Answer]>([
+    ['saves the voice', answer('maerin')],
+    [
+      'refuses the home book',
+      { ...answer('maerin'), failed: [{ bookId: 'book-1', bookTitle: 'Book One', error: 'Kept.' }] },
+    ],
+  ])('leaves the next run alone when a late answer of a closed window %s', async (_n, late) => {
+    let resolve: (a: Answer) => void = () => undefined;
+    setVoiceOverrideLinked.mockImplementationOnce(
+      () => new Promise<Answer>((res) => (resolve = res)),
+    );
+    const store = makeStore(CHARACTERS, VOICES);
+    render(window1(store));
+    await proposeAll(store);
+    await approve();
+    reopen(store);
+    await proposeAll(store);
+    await act(async () => resolve(late));
+    /* The old run still reports what the server did. */
+    await waitFor(() =>
+      expect(messages(store).some((m) => m.includes('rebaselined') || m.startsWith('Rebaselined'))).toBe(true),
+    );
+    const { proposals, status, appliedCount } = store.getState().rebaseline;
+    expect(proposals.maerin.status).toBe('ready');
+    expect(proposals.marlow.status).toBe('ready');
+    expect(status).toBe('proposed');
+    expect(appliedCount).toBe(0);
+    expect(screen.getByTestId('rebaseline-approve')).toBeEnabled();
+  });
+
+  it('leaves the next run alone when a late design of a closed window lands', async () => {
+    type Design = Awaited<ReturnType<typeof designQwenVoice>>;
+    const held: Array<(d: Design) => void> = [];
+    designQwenVoice.mockImplementation(() => new Promise<Design>((res) => held.push(res)));
+    const stale: Design = { voiceId: 'qwen-stale', previewUrl: 'blob:stale' };
+    const store = makeStore(CHARACTERS, VOICES);
+    render(window1(store));
+    const propose = async () => {
+      await waitForReady();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rebaseline-propose'));
+      });
+    };
+    await propose();
+    reopen(store);
+    await propose();
+    expect(held).toHaveLength(2);
+
+    await act(async () => held[0](stale)); // the old run's first design lands
+    expect(store.getState().rebaseline.proposals.maerin.status).toBe('designing');
+    expect(store.getState().rebaseline.proposals.marlow.status).toBe('pending');
+    await act(async () => held[2](stale)); // and its second, which ends the old run
+    expect(store.getState().rebaseline.proposals.marlow.status).toBe('pending');
+    expect(store.getState().rebaseline.status).toBe('proposing');
   });
 });

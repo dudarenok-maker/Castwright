@@ -82,6 +82,8 @@ import {
   buildSynthReplacements,
   isRerecordableSegment,
   findDivergentSentences,
+  renderStamps,
+  type RenderStamps,
 } from '../audio/build-synth-replacement.js';
 import { prepareChapterAudio } from '../audio/finalize-chapter-write.js';
 import {
@@ -647,6 +649,7 @@ chapterQaRepairRouter.post(
          when the gate is off or an embed failed (that line is unembedded). */
       const reembeddedRows: EmbeddingRow[] = [];
       const replacements: SegmentReplacement[] = await buildSynthReplacements({
+        currentSentences: sentences,
         segments: segFile.segments,
         targetIndices: safeTargetIndices,
         chapterSampleRate: sampleRate,
@@ -665,6 +668,7 @@ chapterQaRepairRouter.post(
             voiceSubstitutedFrom?: string;
             renderedFallbackEngine?: ChapterSegment['renderedFallbackEngine'];
             renderedFallbackCharacterId?: string;
+            stamps: RenderStamps;
             embeddings?: EmbeddingRow[];
           } | null = null;
           let bestVerdict: SegmentQaVerdict | null = null;
@@ -765,6 +769,7 @@ chapterQaRepairRouter.post(
                 voiceSubstitutedFrom: bestSeg?.voiceSubstitutedFrom,
                 renderedFallbackEngine: bestSeg?.renderedFallbackEngine,
                 renderedFallbackCharacterId: bestSeg?.renderedFallbackCharacterId,
+                stamps: renderStamps(r.segments),
                 embeddings: r.embeddings,
               };
               bestVerdict = v;
@@ -844,6 +849,7 @@ chapterQaRepairRouter.post(
             // #3362 — the ACCEPTED take's own fallback stamps (replace/clear).
             renderedFallbackEngine: best.renderedFallbackEngine,
             renderedFallbackCharacterId: best.renderedFallbackCharacterId,
+            stamps: best.stamps,
             /* fs-51 follow-up — unlike the splice route, THIS route's whole job
                is signal-QA repair: `bestVerdict` above is always populated by
                `evaluateSegmentPcm` regardless of any config gate, so the

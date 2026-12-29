@@ -4050,7 +4050,7 @@ export async function attributeChapterStage2(opts: {
           opts.outputShapeOverride,
         );
   /* Read off the whole body, so every chunk of the chapter agrees. */
-  let wrapped = hasWrappedLines(opts.chapter.body);
+  let wrapped = hasWrappedLines(opts.chapter.body, fpConventions?.language);
   /* #6301 — the chapter every step below reads, and `opts.chapter` must not be read for
      its body again: with its lines joined when it gets the short format, else as stored.
      A later full-text call of the chapter (fallback, knob change) reads the same text. */

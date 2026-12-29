@@ -57,12 +57,28 @@ The plan for this page originally called for a screenshot of a **book
 bundle** — multiple books grouped or packaged together. That feature doesn't
 exist anywhere in the app today. The one feature that uses the word "bundle"
 is **Import portable bundle** (visible in the top-right of the screenshot
-above) — it imports a single book's `.portable.zip` export (manuscript +
-state + cast + audio) from another machine, not a multi-book package. A
+above) — it imports the backup of one book (see
+[Importing a book backup](#importing-a-book-backup)), not a multi-book package. A
 follow-up issue is filed to resolve the naming mismatch between this plan and
 the shipped feature set (see [#1294](https://github.com/dudarenok-maker/Castwright/issues/1294));
 this sub-section is intentionally omitted rather than describing a screenshot
 that doesn't exist.
+
+## Importing a book backup
+
+Press **Import portable bundle** and choose a `.portable.zip` file. You make that file with the **Portable bundle** tile — see [Backing up a book](Exporting#backing-up-a-book). If your library already has a book with the same title, author and series, the new one gets **(imported)** added to its title.
+
+**What comes back:** the manuscript, your text corrections, the cast and each character's voice choice, the chapter audio, the cover and the change history.
+
+**What does not:** designed and cloned voices, and your place in the book. On another computer, design or clone those voices again before you make new audio. The audio from the backup still plays.
+
+The message after an import tells you if something is missing:
+
+- **Imported:** and the title, with nothing after it: the backup's cast was confirmed and came with it.
+- **This backup has no cast, so voice choices and text corrections may be missing.** A backup made before version 1.19.0 has no cast.
+- **Its cast wasn't confirmed yet, so the book needs to be analysed again.** To avoid this, confirm the cast before you back a book up.
+
+The app can import a backup of up to 4 GB. While it imports, it needs free space of about twice the backup's size, for a short time, on the drive that holds your library.
 
 ## Everyday actions
 

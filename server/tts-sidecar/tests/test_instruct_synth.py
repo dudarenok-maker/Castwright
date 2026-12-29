@@ -429,7 +429,7 @@ def test_synthesize_batch_live_instruct_gain_drives_real_method(monkeypatch) -> 
     # gain application below is the REAL code under test.
     monkeypatch.setattr(engine, "_design", None, raising=False)
     monkeypatch.setattr(engine, "_base17_activity", lambda: contextlib.nullcontext())
-    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda device=None: None)
     # #1975: synthesize_batch now captures `_base17` under `_synth_lock` and
     # raises if it's None (a concurrent-unload guard) — so the no-op ensure
     # above must leave a stand-in resident, mirroring the sibling variant-path
@@ -481,7 +481,7 @@ def test_synthesize_batch_variant_path_gain_drives_real_method(monkeypatch) -> N
             return ([fake_wav.copy() for _ in text], SR)
 
     monkeypatch.setattr(engine, "_design", None, raising=False)
-    monkeypatch.setattr(engine, "_ensure_base_loaded", lambda: None)
+    monkeypatch.setattr(engine, "_ensure_base_loaded", lambda device=None: None)
     monkeypatch.setattr(engine, "_load_voice_prompt", lambda voice: (object(), "English", True))
     monkeypatch.setattr(engine, "_base", _FakeBase(), raising=False)
 

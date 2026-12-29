@@ -215,6 +215,13 @@ export function castIdHistoryPath(bookDir: string): string {
   return join(bookDir, '.audiobook', 'cast-id-history.json');
 }
 
+/** Hold the lock every writer in this module takes, for a caller that replaces
+ *  the file itself (#6396, the bundle overwrite). Lock order: cast -> this.
+ *  Do not call another function of this module that writes while holding it. */
+export function withCastIdHistoryLock<T>(bookDir: string, fn: () => Promise<T>): Promise<T> {
+  return withKeyLock(`cast-id-history:${bookDir}`, fn);
+}
+
 /** Load the cast id history from disk. Returns empty history if missing or malformed.
  *  Never throws — a lookup side-table must not be able to break a book's render.
  *  `displaced` is optional (#2040 Task 14 review item 2b) — absent entirely
