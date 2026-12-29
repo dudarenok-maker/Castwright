@@ -32,6 +32,7 @@
  * must inject `spawnFn` and `findPythonFn`.
  */
 
+import { RAM_LIMIT_ADVICE } from './restart-breadcrumb.js';
 import { spawn as realSpawn, type ChildProcess } from 'node:child_process';
 import { join } from 'node:path';
 import {
@@ -432,11 +433,14 @@ export class VenvBootstrap {
        reading then choosing would race. A refusal rejects before `fn`. */
     await supervisor.withSidecarHeld(fn, { fenceIfDown: true });
 
-    if (supervisor.tripEvent()) {
+    const trip = supervisor.tripEvent();
+    if (trip) {
       /* resetAndRespawn() would clear the trip, which is kept on purpose. */
       return (
         'Done. Venv ready. The voice engine stays held down after repeated crash-loop exits — ' +
-        'fix the device assignment and restart the server.'
+        (trip.ramLimit
+          ? `the last one was the RAM limit. ${RAM_LIMIT_ADVICE}`
+          : 'fix the device assignment and restart the server.')
       );
     }
     if (supervisor.exhaustedEvent()) {

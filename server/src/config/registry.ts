@@ -965,7 +965,7 @@ export const KNOBS: ConfigKnob[] = [
     env: 'SIDECAR_RESTART_MB',
     group: 'gpu-lifecycle',
     label: 'Hard restart threshold (MB committed RAM)',
-    help: 'Committed-private RAM (MB) at which the sidecar self-exits so the supervisor respawns a fresh process (process recycling). 0 = auto (default): uses 70% of total physical RAM when psutil can read it, or disabled when it cannot. -1 = off. Any other value is an absolute MB limit.',
+    help: 'Committed-private RAM (MB) at which the sidecar self-exits so the supervisor respawns a fresh process (process recycling). 0 = auto (default): uses 70% of total physical RAM, at least 24000 MB, when psutil can read it, or disabled when it cannot. -1 = off. Any other value is an absolute MB limit.',
     type: 'integer', min: -1,
     default: 0, // ← _mem_restart_threshold_mb() in tts-sidecar/main.py (unset or 0 → automatic, below 0 → off)
     apply: 'restart-sidecar', risk: 'high',

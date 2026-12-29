@@ -7808,6 +7808,8 @@ export interface SidecarHealth {
   ttsDown?: boolean;
   /* `ttsDown` because of a code-43 trip, which the restart route cannot recover. */
   ttsTripped?: boolean;
+  /** Set with `ttsTripped` when the RAM limit caused the last exit (#6775). */
+  ttsRamLimit?: boolean;
   /* #6319 — where the graphics card library for Whisper stands. Present only
      when Whisper is set to the card and there is something to say. */
   whisperGpu?: {

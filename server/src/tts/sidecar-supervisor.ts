@@ -21,7 +21,12 @@ import {
   rearmSidecarParent,
 } from './spawn-sidecar.js';
 import { resolveSidecarPort } from './sidecar-owner.js';
-import { readRestartBreadcrumb, type RestartBreadcrumbDevice } from './restart-breadcrumb.js';
+import {
+  readRestartBreadcrumb,
+  RAM_LIMIT_REASON,
+  RAM_LIMIT_ADVICE,
+  type RestartBreadcrumbDevice,
+} from './restart-breadcrumb.js';
 
 /** One code-43 streak trip, as handed to onTrip/tripEvent(). `devices` is the
     sidecar's own pre-crash device enumeration (see restart-breadcrumb.ts) —
@@ -31,6 +36,8 @@ export interface RestartTrip {
   card: unknown;
   residentEngines: string[];
   devices?: RestartBreadcrumbDevice[];
+  /** Set when the last exit of the streak was the hard RAM limit (#6775). */
+  ramLimit?: boolean;
 }
 
 async function defaultRecycleSidecar(host: string, port: number): Promise<boolean> {
@@ -649,14 +656,18 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
           card: breadcrumb?.card ?? null,
           residentEngines: breadcrumb?.residentEngines ?? [],
           devices: breadcrumb?.devices,
+          ...(breadcrumb?.reason === RAM_LIMIT_REASON ? { ramLimit: true } : {}),
         };
         handle = null;
         isRecycling = true;
         warn(
           `[sidecar] supervisor: ${restart43Timestamps.length} code-43 self-exits in ` +
             `${RESTART43_STREAK_WINDOW_MS / 60_000} minutes (card=${JSON.stringify(restart43Trip.card)}) — ` +
-            `this device assignment looks structurally too small. Holding TTS down (no further ` +
-            `respawn attempts) until the assignment changes and the server restarts.`,
+            (restart43Trip.ramLimit
+              ? `the last one was the RAM limit. Holding TTS down (no further respawn ` +
+                `attempts). ${RAM_LIMIT_ADVICE}`
+              : `this device assignment looks structurally too small. Holding TTS down (no further ` +
+                `respawn attempts) until the assignment changes and the server restarts.`),
         );
         try {
           onTrip?.(restart43Trip);
@@ -740,7 +751,9 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
         throw new SidecarHoldRefusedError(
           tripped
             ? 'The voice engine is held down after repeated crash-loop exits (code-43 streak) — ' +
-                'fix the device assignment and restart the server before installing.'
+                (restart43Trip?.ramLimit
+                  ? `the last one was the RAM limit. Before installing: ${RAM_LIMIT_ADVICE}`
+                  : 'fix the device assignment and restart the server before installing.')
             : 'The voice engine gave up restarting after repeated failures — ' +
                 'use "Restart sidecar" (or restart the server) before installing.',
         );

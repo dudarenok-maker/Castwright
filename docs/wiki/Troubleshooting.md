@@ -156,6 +156,12 @@ When a render goes wrong, Castwright names the failure instead of shrugging. Eve
 
 **What to do:** The voice engine is likely thrashing — the host-memory leak (side-11) or too little VRAM/RAM headroom. Restart the voice engine and/or lower generation concurrency, then Retry.
 
+### The voice engine is down because it reached its RAM limit
+
+**What you saw:** A banner says the voice engine kept restarting, the last time because it reached its RAM limit, so it stopped trying.
+
+**What to do:** [Raise or remove the RAM limit](Advanced-Settings#changing-the-voice-engines-ram-limit), then quit Castwright and start it again.
+
 ### GPU out of memory (VRAM)
 
 **What you saw:** The GPU ran out of video memory (VRAM) mid-render — too many models were resident at once.

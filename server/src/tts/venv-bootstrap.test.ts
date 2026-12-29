@@ -703,6 +703,29 @@ describe('VenvBootstrap rebuild', () => {
     expect(sup.current()).toBeNull();
   });
 
+  it('tripped by the RAM limit: the job names it, not the device assignment (#6775)', async () => {
+    const { root } = makeCompleteRuntime();
+    const { sup, spawnFn, state } = makeEngine();
+    await sup.start();
+    state.onExit?.(43, null);
+    await until(() => spawnFn.mock.calls.length === 2);
+    state.onExit?.(43, null);
+    await until(() => spawnFn.mock.calls.length === 3);
+    state.onExit?.(43, null);
+    expect(sup.tripEvent()).not.toBeNull();
+    const trip = sup.tripEvent()!;
+    vi.spyOn(sup, 'tripEvent').mockReturnValue({ ...trip, ramLimit: true });
+    const { b, bootstraps } = makeRebuild(root, sup);
+    const job = await rebuild(b);
+    expect(job.status).toBe('installed');
+    expect(job.step).toMatch(/held down.*RAM limit.*-1/);
+    expect(job.step).not.toMatch(/device assignment/);
+    expect(bootstraps).toEqual([{ folderExisted: false }]);
+    expect(sup.tripEvent()).not.toBeNull();
+    expect(spawnFn).toHaveBeenCalledTimes(3);
+    expect(sup.current()).toBeNull();
+  });
+
   it('auto-start off with no engine running: rebuilds and starts nothing', async () => {
     const { root } = makeCompleteRuntime();
     const { sup } = makeEngine({ autoStart: false });

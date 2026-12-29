@@ -156,6 +156,7 @@ setupReadinessRouter.get('/readiness', async (_req: Request, res: Response) => {
     venvDir: resolveSidecarVenvDir(REPO_ROOT),
     supervisorActive: supervisor !== null,
     supervisorTripped: supervisor?.tripEvent() != null,
+    supervisorRamLimit: supervisor?.tripEvent()?.ramLimit ?? false,
     supervisorExhausted: supervisor?.exhaustedEvent() ?? false,
     supervisorParked: supervisor?.parked?.() != null,
     needsPythonRebuild: models.runtime.needsRebuild === 'python',

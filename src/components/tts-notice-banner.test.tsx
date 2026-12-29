@@ -387,6 +387,16 @@ describe('TtsNoticeBanner — voice engine down (#6426)', () => {
     expect(screen.getAllByRole('button')).toEqual([restartButton()]);
   });
 
+  it('names the RAM limit, and how to change it, when that limit caused the trip (#6775)', () => {
+    render(<TtsNoticeBanner {...props} ttsDown ttsTripped ttsRamLimit />);
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent(
+      'The voice engine is down: it kept restarting, the last time because it reached its RAM limit, so it stopped trying. Raise "Hard restart threshold" in Advanced Configuration, or set it to -1 for no limit, then restart Castwright. A SIDECAR_RESTART_MB line in server/.env wins over that field. Until then, the running chapter fails and queued chapters wait.',
+    );
+    expect(alert).not.toHaveTextContent('graphics card');
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
   it('offers no restart button on a trip, which the restart route refuses', () => {
     render(<TtsNoticeBanner {...props} ttsDown ttsTripped />);
     expect(screen.getByRole('alert')).toHaveTextContent(

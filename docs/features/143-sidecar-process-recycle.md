@@ -43,7 +43,7 @@ srv-16's skip-completed-on-resume means a recycle only re-renders the single in-
 The original ceiling above was keyed on **RSS**, which is wrong: the OOM-relevant metric is **committed-private** bytes. Live monitoring showed **private ≈ 1.7–1.9× RSS** during generation, so an RSS-37 GB ceiling maps to private ~65–70 GB — *above* the 64 GB box's RAM. Private would hit the ~54 GB crash cliff (≈ RSS 28 GB) **before** an RSS-37 GB ceiling ever fired, so the recycle would never trigger in time. Corrected:
 
 - The recycle now keys on **committed-private** (`_process_commit_mb()` — Windows `pmem.private`, elsewhere `memory_full_info().uss`; falls back to RSS only if unavailable).
-- Env knob renamed `SIDECAR_RSS_RESTART_MB` → **`SIDECAR_RESTART_MB`**, default **70% of total physical RAM** (~45 GB on 64 GB — below the observed ~54 GB cliff with margin for the 60 s sampling). The old RSS-keyed env name is gone (its RSS-tuned values would mis-apply as a private ceiling).
+- Env knob renamed `SIDECAR_RSS_RESTART_MB` → **`SIDECAR_RESTART_MB`**, default **70% of total physical RAM, at least 24 GB** (the floor is #6775: a normal render commits about 20 GB; ~45 GB on 64 GB — below the observed ~54 GB cliff with margin for the 60 s sampling). The old RSS-keyed env name is gone (its RSS-tuned values would mis-apply as a private ceiling).
 - Helpers renamed accordingly: `_should_restart`, `_schedule_restart_exit`, `_restart_now`, `_restart_scheduled`. The soft `SIDECAR_RSS_WARN_MB` reclaim is unchanged (RSS-keyed is fine for that — it's just a gc nudge).
 
 ## Architectural impact
@@ -63,7 +63,7 @@ The original ceiling above was keyed on **RSS**, which is wrong: the OOM-relevan
 
 Automated (`npm run test:sidecar`, `server/tts-sidecar/tests/test_memory.py`):
 
-- `_mem_restart_threshold_mb()` parsing: override, `0`=automatic, `-1`=off (#6775), garbage→RAM default, unset→70% of total RAM, and disabled-without-psutil.
+- `_mem_restart_threshold_mb()` parsing: override, `0`=automatic, `-1`=off (#6775), garbage→RAM default, unset→70% of total RAM, at least 24 GB (an explicit value may be lower), and disabled-without-psutil.
 - `_should_restart_for_rss()` decision (inclusive at threshold; disabled ceiling never fires).
 - `_schedule_rss_restart_exit()` idempotency (two over-ceiling ticks → one exit), with `_rss_restart_now` patched so the timer can't kill the suite.
 
