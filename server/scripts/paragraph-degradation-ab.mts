@@ -71,6 +71,7 @@ import type { ParagraphEvidence, SpanEvidence } from '../src/analyzer/dialogue-s
 import { conventionsFor } from '../src/analyzer/dialogue-structure/lang/index.js';
 import { locateSentenceRanges } from '../src/analyzer/dialogue-structure/aligner.js';
 import { runStructureEngine } from '../src/routes/analysis.js';
+import { structureText } from '../src/analyzer/wrapped-lines.js';
 import { resolveCapacity } from '../src/analyzer/capacity.js';
 import { configValue } from '../src/config/resolver.js';
 import { allKnobs } from '../src/config/registry.js';
@@ -687,9 +688,10 @@ function firstDifference(control: EngineRun, saved: SavedCapture): ControlVoid |
 }
 
 /** R4-1: replay the engine over one captured `raw`: control (= on) and off. No analyzer, no coverage guard. */
-export function replayChapter(saved: SavedCapture, body: string, conventions: Conventions, status: ChapterStatus): ChapterReplay {
-  const args = () => ({ sentences: structuredClone(saved.raw), body, stage1: saved.stage1, conventions });
+export function replayChapter(saved: SavedCapture, stored: string, conventions: Conventions, status: ChapterStatus): ChapterReplay {
+  const args = () => ({ sentences: structuredClone(saved.raw), body: stored, stage1: saved.stage1, conventions });
   const control = runStructureEngine(args()); // recovery on; the "on" arm is this same output, reused
+  const body = control.body; // every offset below belongs to this text, not to `stored` (#6708)
   const off = runStructureEngine({ ...args(), structureOptions: { recoverMidParagraphTurns: false } });
   const diff = firstDifference(control, saved);
   const onS = control.examined.sentences;
@@ -1035,7 +1037,7 @@ export function renderSheetHeader(roster: SheetRoster[], rec: HandCheckRecord): 
   return [
     '# #2254 1A hand-check (blind)',
     '',
-    `${rec.items.length} sentence(s) (${rec.mode}${rec.mode === 'sample' ? `, seed ${rec.seed}` : ''}). Each shows the sentence and its line in the text as imported, with the line either side. No answer from either arm or from the engine is shown.`,
+    `${rec.items.length} sentence(s) (${rec.mode}${rec.mode === 'sample' ? `, seed ${rec.seed}` : ''}). Each shows the sentence and its line in the text as imported (voice tags left out), with the line either side. No answer from either arm or from the engine is shown.`,
     '',
     '## How to fill in an item',
     '',
@@ -1108,7 +1110,10 @@ export function runMeasurement(opts: { scratch: string; language: string; manife
     const m = opts.manifest.find((e) => e.chapterId === r.chapterId);
     if (m) for (const ch of rosterFrom(m.rosterPath).characters) if (!roster.has(ch.id)) roster.set(ch.id, { id: ch.id, name: ch.name });
   }
-  writeBlindSheet(scratch, report, bodyOf, [...roster.values()]);
+  // The sheet slices with the replay's offsets, so it reads the text the engine read (#6708):
+  // `structureText` is what `runStructureEngine` returns as `body`.
+  const conventions = conventionsFor(opts.language)!;
+  writeBlindSheet(scratch, report, (id) => structureText(bodyOf(id), conventions).body, [...roster.values()]);
   // A new measurement can change the sheet, so a score read from the old one is stale.
   if (existsSync(join(scratch, SCORE_FILE))) rmSync(join(scratch, SCORE_FILE));
   writeAtomic(join(scratch, 'report.json'), JSON.stringify(report, null, 2));

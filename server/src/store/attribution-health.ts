@@ -29,6 +29,7 @@ import { parseChapterStructure } from '../analyzer/dialogue-structure/parser.js'
 import { alignSentences, type AlignedSentence } from '../analyzer/dialogue-structure/aligner.js';
 import type { SpanEvidence } from '../analyzer/dialogue-structure/types.js';
 import { buildCastResolver } from './cast-resolve.js';
+import { stripAudioTagsKeepingLines } from '../parsers/audio-tags.js';
 import { NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
 import type { SentenceOutput } from '../handoff/schemas.js';
 import type { CastIdHistory } from './cast-id-history.js';
@@ -184,7 +185,8 @@ export function computeAttributionMeasurement(
     .sort((a, b) => a - b);
 
   for (const chapterId of chapterIds) {
-    const body = input.bodies[chapterId];
+    // #6708 — spans, offsets and reported text all belong to the tag-free chapter.
+    const body = stripAudioTagsKeepingLines(input.bodies[chapterId]);
     const paras = parseChapterStructure(body, index);
     const chapterSentences = sentencesByChapter.get(chapterId) ?? [];
     const alignment = alignSentences(chapterSentences, paras, body, conv.dialogueOpen !== null);

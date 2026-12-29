@@ -19,6 +19,26 @@ export const AUDIO_TAGS = [
 ] as const;
 export type AudioTag = (typeof AUDIO_TAGS)[number];
 
+const ANY_TAG = `\\[(?:${AUDIO_TAGS.join('|')})\\]`;
+/* #6708 — the one definition of what goes when a tag is removed: the tag with the one
+   space the importer put behind it, so that the text's own spaces stay. Two more cases:
+   a line holding only tags goes with its line break, and a tag typed before a closing
+   quote (`know [sighs]”`) takes the space in front of it. No other line break goes. */
+export const AUDIO_TAG_CUT_RE = new RegExp(
+  [
+    `^(?:[^\\S\\n]*${ANY_TAG})+[^\\S\\n]*(?:\\n|$)`,
+    `(?<=\\S)[^\\S\\r\\n]+${ANY_TAG}(?=["”»“」』'’](?:$|\\s|[,;:!?)\\]。、，！？」』]|\\.(?!\\.)|(?<=[”’」』])[—–-]))`,
+    `${ANY_TAG}[^\\S\\r\\n]?`,
+  ].join('|'),
+  'gimu',
+);
+
+/* `text` without the tags. Not the TTS `stripAudioTags` (tts/text-normalize.ts), which
+   collapses all whitespace. */
+export function stripAudioTagsKeepingLines(text: string): string {
+  return text.replace(AUDIO_TAG_CUT_RE, '');
+}
+
 /* Dialogue-wrapping quotes across English + Latin-script + Cyrillic + CJK
    books. A monolingual manuscript contains only its own pair, so the union
    is safe.
