@@ -6811,11 +6811,12 @@ class PlacementController:
         elif cpu_capable and not heavy:
             admission = {"device": "cpu"}
             # #6728 — say so for a load only: once on the processor, every later
-            # synth takes this branch with `load` False.
-            if load:
+            # synth takes this branch with `load` False. With no card listed
+            # (or the pinned one missing), nothing ran short.
+            if load and self._gpu_candidates(devices, constraint):
                 log.warning(
-                    "admission (%s): loading model=%s on the processor: %s has no room for %d MiB",
-                    engine, model,
+                    "admission (%s): loading%s on the processor: %s has no room for %d MiB",
+                    engine, _admission_model_label(engine, model),
                     constraint if constraint is not None else self._worst_device_key(devices),
                     max(peak - credit_mb, 0),
                 )
