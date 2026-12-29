@@ -248,9 +248,10 @@ full commit history):
    `'s` or `’s` (any case), or in `s'` or `s’`, that is not the last word is left out of
    `buildNameIndex` (`Alice's Sister`, `James' Wife`). Indexed, `alice` belonged to two characters
    and was dropped for both. A one-word name such as `Fagin's` is its own last word and stays. In
-   a tag the same holds for the text: `findSubjectName` passes over a name followed by `'s` (or a
-   bare apostrophe after a final s) and another word, so `said Alice's sister` goes to the sister.
-   So does the name in `Dallas's eyebrows went up`, which then names nobody.
+   a tag, `findSubjectName` passes over an owner only where the very next word belongs to another
+   character's name or alias (`said Alice's sister` goes to the sister). Every other possessive is
+   read as before, so `Tom's shout startled Alice` stays Tom's line, and so does a longer phrase
+   (`Alice's elder sister`).
 
 9. **A speech or beat verb counts only at the start of a word (#6681).** `hasStem` in
    `verb-stems.ts`, shared by the parser and paragraph recovery, was a substring test, so `ask`
@@ -258,18 +259,19 @@ full commit history):
    English, German, Spanish and French no letter may now stand directly before a stem; a dash, a
    quotation mark or an apostrophe may. So a speech verb that holds a stem later in the word is a
    stem of its own (German participles and separable verbs such as `gemurmelt` and `zurief`,
-   Spanish `argumentó`, French `rajouta`, English `recalled`). The lists are not exhaustive: a
-   form that is missing names nobody. Chinese has no word spaces, so the words in `nonSpeechWords`
+   Spanish `argumentó`, French `rajouta`, English `recalled`). A stem ending in `$` is a whole
+   word, for forms that open an ordinary word (`rassura$` beside `rassurant`, `lamenta$` beside
+   `lamentable`). The de, es and fr lists were filled from the word forms that the substring test
+   found in the public-domain books of those languages. They are not exhaustive: a missing form
+   names nobody, and in a dash line the tag then stays inside one unsplit piece of speech. French
+   writing verbs (`écrivait`, `écrivit`) are not listed, though `cri` was found inside them. Chinese has no word spaces, so the words in `nonSpeechWords`
    (知道, 道路, 问题 and others, set in `lang/zh.ts`) are taken out of the text before the search,
    except where a cast name ends inside the word (`林小小说`). Russian builds speech verbs with a
    prefix (`проговорил`) and Japanese has no word spaces, so both keep the substring test.
 
 **Figures for 7 to 9**, on the labelled English passages (strong and weak names together, final
-rules): right names 910 → 997, wrong names 121 → 83. The steps, in the order they were built:
-pronoun between name and verb 907 / 105; owner words left out of the index 1002 / 94; owner words
-passed over in the tag 1000 / 93; pronoun directly before the verb 997 / 83. Of the lines that lost
-a name and now carry a pronoun, its gender matches the labelled speaker in 29, differs in 6 and
-cannot be told in 1.
+rules): right names 910 → 999, wrong names 121 → 83. Of the lines that lost a name and now carry
+a pronoun, its gender matches the labelled speaker in 27, differs in 6 and cannot be told in 1.
 
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
