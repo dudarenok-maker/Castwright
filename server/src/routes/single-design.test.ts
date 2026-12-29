@@ -675,7 +675,7 @@ describe('single-design job — pre-try cast-read leak (#3171)', () => {
       // whose own message DOES embed one, and whose curated replacement is
       // what actually exercises `requestFailureMessage`. Kept because it
       // still pins the error surfaces onto a non-empty, well-formed message.
-      expect(String(err?.message ?? '')).toBeTruthy();
+      expect(err?.message).toBe('Voice design failed.');
       expect(String(err?.message ?? '')).not.toMatch(/[A-Za-z]:\\|\/(Users|home|AudiobookWorkspace)/);
       expect(events.some((e) => e.type === 'preview_ready' || e.type === 'designed')).toBe(false);
 
