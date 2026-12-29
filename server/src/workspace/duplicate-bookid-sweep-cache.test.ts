@@ -1,4 +1,4 @@
-/* #3713 / PR #4004 pass 2 -- the analysis cache (`handoff/cache/<manuscriptId>.json`)
+/* #3713 / PR #4004 pass 2 -- the analysis cache (`.analysis-cache/<manuscriptId>.json`)
    is global and, before the sweep, was ONE file read by both twins that shared a
    manuscriptId. Re-minting the loser's manuscriptId would leave the cache with the
    winner, and the status scan (`scanLibrary`) reads it: an analysed, unconfirmed copy
@@ -16,7 +16,7 @@ let sweep: typeof import('./duplicate-bookid-sweep.js');
 let scan: typeof import('./scan.js');
 let cache: typeof import('../store/analysis-cache.js');
 let warn: ReturnType<typeof vi.spyOn>;
-/** Cache files this run created, removed again so nothing leaks into server/handoff/cache. */
+/** Cache files this run created, removed again so nothing leaks into the shared workspace. */
 const created = new Set<string>();
 
 beforeAll(async () => {

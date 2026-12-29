@@ -76,6 +76,18 @@ function isCloneRefusal(f: { error: string; reason?: string }): boolean {
   return f.reason === 'clone_protected' || f.error.includes('has a consented cloned voice');
 }
 
+/* #6601 — what the setup step says when the list may not be the whole series. */
+function unreadableBooksNotice(titles: string[]): string | null {
+  if (titles.length === 0) return null;
+  if (titles.length === 1) {
+    return `Castwright can't read "${titles[0]}", so its characters aren't listed and its voices won't change. Close other programs that may be using its files, then open this window again. If it still can't be read, restore that book from a backup or import it again. Then re-voice the series once more.`;
+  }
+  return `Castwright can't read these books, so their characters aren't listed and their voices won't change: ${titles.join(', ')}. Close other programs that may be using their files, then open this window again. If they still can't be read, restore them from a backup or import them again. Then re-voice the series once more.`;
+}
+
+const SERIES_CAST_FAILED_NOTICE =
+  "The other books of this series could not be loaded, so only this book's characters are listed. A voice you approve is still used in the other books. Close this window and open it again to try once more.";
+
 /* Wires the modal to the store. Mounted in the Voices view; renders nothing
    when the modal is closed OR there is no book to anchor the series write
    (the global #/voices tab without a loaded book). */
@@ -136,6 +148,8 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
      the series total. null while loading; [] when the book is in no series OR
      the fetch failed (degrade gracefully to the anchor-only cast). */
   const [siblingCharacters, setSiblingCharacters] = useState<Character[] | null>(null);
+  const [unreadableBooks, setUnreadableBooks] = useState<string[]>([]);
+  const [seriesCastFailed, setSeriesCastFailed] = useState(false);
 
   useEffect(() => {
     if (targetIsOpenBook) return;
@@ -167,11 +181,14 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
   useEffect(() => {
     let cancelled = false;
     setSiblingCharacters(null);
+    setUnreadableBooks([]);
+    setSeriesCastFailed(false);
     api
       .getSeriesCast(bookId)
       .then((res) => {
         if (cancelled) return;
         setSiblingCharacters(res.characters ?? []);
+        setUnreadableBooks(res.unreadableBooks ?? []);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -180,6 +197,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
            characters). The anchor fetch above owns the hard-error surface. */
         console.error('[rebaseline] series-cast fetch failed', err);
         setSiblingCharacters([]);
+        setSeriesCastFailed(true);
       });
     return () => {
       cancelled = true;
@@ -210,6 +228,19 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
   /* Guards the approve loop against a second click + a close mid-flight (so a
      dispatch doesn't fire against a reset slice). */
   const runningRef = useRef(false);
+  /* The book of the window on screen; null once it closed (closing unmounts, so a reopened
+     window has a ref of its own). A request of a run that is over must not change the next
+     one: its proposal writes go through `dispatchToRun`. */
+  const shownBookRef = useRef<string | null>(null);
+  useEffect(() => {
+    shownBookRef.current = bookId;
+    return () => {
+      shownBookRef.current = null;
+    };
+  }, [bookId]);
+  const dispatchToRun = (action: Parameters<typeof dispatch>[0]) => {
+    if (shownBookRef.current === bookId) dispatch(action);
+  };
 
   /* Serial design queue — every voice design (the propose batch, Re-design,
      Regenerate) runs through this single FIFO so only one /qwen/design-voice
@@ -282,7 +313,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
   /* Design one character's bespoke voice: generate a persona if we don't
      have one, then design + cache the Qwen voice. Tolerates failure. */
   async function designOne(characterId: string, seedPersona: string): Promise<void> {
-    dispatch(rebaselineActions.proposalDesigning({ characterId }));
+    dispatchToRun(rebaselineActions.proposalDesigning({ characterId }));
     try {
       let persona = seedPersona.trim();
       if (!persona) {
@@ -317,10 +348,12 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         persona,
         sampleVoiceId,
         modelKey: modelKeyForEngineChoice('qwen', ttsModelKey),
+        /* #6601 — a broken book of the series must not stop the re-voice. */
+        moveOffUnreadable: true,
       });
       /* #6429 — the design may have moved other rows of this book. */
       if (bookId === loadedBookNow()) dispatch(takeCastVoices(before, castVoices));
-      dispatch(
+      dispatchToRun(
         rebaselineActions.proposalReady({
           characterId,
           persona,
@@ -332,7 +365,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
          every variant minted from the old one (#4040) — follow it in this tab. */
       void dispatch(refreshEmotionVariants(bookId, characterId));
     } catch (e) {
-      dispatch(
+      dispatchToRun(
         rebaselineActions.proposalFailed({
           characterId,
           error: (e as Error).message || 'Voice design failed.',
@@ -355,7 +388,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     drainingRef.current = false;
     if (settleAfterDrainRef.current) {
       settleAfterDrainRef.current = false;
-      dispatch(rebaselineActions.proposingSettled());
+      dispatchToRun(rebaselineActions.proposingSettled());
     }
   }
 
@@ -448,6 +481,9 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     /* PR #4109 review pass 3 -- every other `failed` entry (the route's name guard, lock
        contention, a missing cast) is not a kept clone, and is reported as what it is. */
     const failedBookTitles = new Set<string>();
+    /* #6601 */
+    const unreadableTitles = new Set<string>();
+    const rejectedNames: string[] = [];
     for (const p of included) {
       const character = charById.get(p.characterId);
       if (!character || !p.proposedVoiceId) continue;
@@ -463,6 +499,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
           engine: 'qwen',
           name: p.proposedVoiceId,
         });
+        for (const title of linked.unreadableBooks ?? []) unreadableTitles.add(title);
         for (const f of linked.failed) {
           (isCloneRefusal(f) ? refusedBookTitles : failedBookTitles).add(f.bookTitle);
         }
@@ -474,7 +511,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
            cloned-voice-protecting write still launders the slot client-side. */
         const refusal = linked.failed.find((f) => f.bookId === homeBookId);
         if (refusal) {
-          dispatch(
+          dispatchToRun(
             rebaselineActions.proposalFailed({ characterId: p.characterId, error: refusal.error }),
           );
           continue;
@@ -525,14 +562,21 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
             }, { routeBacked: true }),
           );
         }
-        dispatch(rebaselineActions.proposalApplied({ characterId: p.characterId }));
+        dispatchToRun(rebaselineActions.proposalApplied({ characterId: p.characterId }));
         applied += 1;
-      } catch {
-        /* A failed series write leaves the row un-applied; the next cast
+      } catch (e) {
+        /* A failed series write leaves the row un-applied and says why; the next cast
            hydrate reconciles. We don't abort the rest of the batch. */
+        rejectedNames.push(character.name);
+        dispatchToRun(
+          rebaselineActions.proposalFailed({
+            characterId: p.characterId,
+            error: (e as Error).message || 'The voice could not be saved.',
+          }),
+        );
       }
     }
-    dispatch(rebaselineActions.approveDone({ appliedCount: applied }));
+    dispatchToRun(rebaselineActions.approveDone({ appliedCount: applied }));
     dispatch(
       notificationsActions.pushToast({
         kind: 'info',
@@ -558,6 +602,24 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
           kind: 'error',
           message: `Couldn't update the voice in: ${[...failedBookTitles].join(', ')}.`,
           dedupeKey: `rebaseline-failed:${bookId}`,
+        }),
+      );
+    }
+    if (rejectedNames.length > 0) {
+      dispatch(
+        notificationsActions.pushToast({
+          kind: 'error',
+          message: `Couldn't change the voice of: ${rejectedNames.join(', ')}.`,
+          dedupeKey: `rebaseline-request-failed:${bookId}`,
+        }),
+      );
+    }
+    if (unreadableTitles.size > 0) {
+      dispatch(
+        notificationsActions.pushToast({
+          kind: 'error',
+          message: `Couldn't read: ${[...unreadableTitles].join(', ')}. ${unreadableTitles.size === 1 ? 'Its' : 'Their'} voices were not changed.`,
+          dedupeKey: `rebaseline-unreadable:${bookId}`,
         }),
       );
     }
@@ -700,6 +762,11 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
               </p>
             ) : status === 'setup' ? (
               <SetupStep
+                notice={
+                  seriesCastFailed
+                    ? SERIES_CAST_FAILED_NOTICE
+                    : unreadableBooksNotice(unreadableBooks)
+                }
                 candidates={characters.filter((c) => !isNarrator(c))}
                 narrator={characters.find(isNarrator) ?? null}
                 selectedIds={selectedCharacterIds}
@@ -817,12 +884,14 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
 }
 
 function SetupStep({
+  notice,
   candidates,
   narrator,
   selectedIds,
   lineCountById,
   onToggle,
 }: {
+  notice: string | null;
   candidates: Character[];
   narrator: Character | null;
   selectedIds: string[];
@@ -840,6 +909,15 @@ function SetupStep({
         bespoke Qwen voice designed from a persona. The narrator stays on its Kokoro preset by
         default.
       </p>
+      {notice && (
+        <p
+          role="status"
+          data-testid="rebaseline-notice"
+          className="px-4 py-3 rounded-2xl border border-amber-200 bg-amber-50/70 text-xs text-amber-800 leading-relaxed break-words"
+        >
+          {notice}
+        </p>
+      )}
       <ul className="space-y-2">
         {sorted.map((c) => (
           <CharacterToggleRow
@@ -1107,7 +1185,7 @@ function ProposeStep({
                   </div>
                 )}
 
-                {p.status === 'failed' && p.error && (
+                {p.error && (
                   <p className="mt-2 text-[11px] text-red-600/90" role="alert">
                     ⚠ {p.error}
                   </p>

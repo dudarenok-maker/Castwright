@@ -127,7 +127,7 @@ export function ListenDownloadSection({
             title="Portable bundle"
             format="full backup .zip"
             size="—"
-            description="Full backup (state + manuscript + audio + cover) for re-importing on another machine."
+            description="Everything in this book: text and your corrections, cast, audio and cover. Designed and cloned voices are not included."
             testid="download-tile-portable"
             onDownload={onPortableBundleExport}
           />

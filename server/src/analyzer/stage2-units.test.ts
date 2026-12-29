@@ -1503,3 +1503,12 @@ describe('buildStage2Units, a tag inside a line (#6493)', () => {
     expect(unitsOf(body, lang).map((u) => u.kind)).toEqual(['speech', 'tag', 'speech']);
   });
 });
+
+describe('#6708 — a unit rebuilt from text with a tag beside its own space', () => {
+  it('saves the two words apart', () => {
+    const body = 'He was[emphatic]  very tired of it.';
+    const units = buildStage2Units(body, roster, conventionsFor('en')!);
+    const result = accepted(rebuild(body, units, [[1, 'He', 'narrator']]));
+    expect(result.sentences.map((s) => s.text)).toEqual(['He was very tired of it.']);
+  });
+});

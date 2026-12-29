@@ -233,6 +233,78 @@ full commit history):
    `noAnchor` tag does not end the reach of an earlier tag. Both the structure engine and the
    stage-2 unit builder read these spans.
 
+7. **A subject pronoun at the speech verb is the speaker, in English only (#6679).** In
+   `When the Rabbit came near her, she said` the name is not taken, and in
+   `"Come in," he said. Alice opened the window.` neither is the name behind the verb (the pronoun
+   must stand directly before a speech verb, with no name in front). `findSubjectName` returns the
+   pronoun that stopped the name, and the line's pending pronoun is that one, not the first one in
+   the tag (`He turned to Alice, and she said` is female). The window then settles it. A name with a
+   speech verb directly behind it keeps the line (`When he asked, Alice said`). Opt-in
+   (`pronounBeforeVerbIsSubject`, set in `lang/en.ts` alone). German, tried with the first half of
+   the rule, lost more right names than it removed wrong ones, mostly because the pronoun refers to
+   the dropped name; French also matched a pronoun behind a preposition (`vers elle`). German,
+   Spanish, French and Russian therefore still take the name.
+
+8. **A word that names the owner is not a name (#6680).** In a name or alias, a word ending in
+   `'s` or `’s` (any case), or in `s'` or `s’`, that is not the last word is left out of
+   `buildNameIndex` (`Alice's Sister`, `James' Wife`). Indexed, `alice` belonged to two characters
+   and was dropped for both. A one-word name such as `Fagin's` is its own last word and stays. In
+   a tag, `findSubjectName` passes over an owner only where the very next word belongs to another
+   character's name or alias (`said Alice's sister` goes to the sister). `buildNameIndex` stores
+   every owner and owned word of a name or alias as a pair (`owned`), looked up first, so this
+   holds where the owned word is shared (`Tom's Sister` beside `Alice's Sister`), lowercase in an
+   alias, or under three letters (`Alice's Pa`), and where the owner is not in the cast (`The
+   Neighbours' Servant`). Two characters called by the same pair leave the owner unnamed. Every
+   other possessive is read as before, so `Tom's shout startled Alice` stays Tom's line, and so does
+   a longer phrase (`Alice's elder sister`).
+
+9. **A speech or beat verb counts only at the start of a word (#6681).** `hasStem` in
+   `verb-stems.ts`, shared by the parser and paragraph recovery, was a substring test, so `ask`
+   was found in "basket" and `add` in "ladder", and narration beside a quotation became a tag. In
+   English, German, Spanish and French no letter may now stand directly before a stem; a dash, a
+   quotation mark or an apostrophe may. So a speech verb that holds a stem later in the word is a
+   stem of its own (German participles and separable verbs such as `gemurmelt` and `zurief`,
+   Spanish `argumentó`, French `rajouta`, English `recalled`). A stem ending in `$` is a whole
+   word, for forms that open an ordinary word (`rassura$` beside `rassurant`, `lamenta$` beside
+   `lamentable`). The de, es and fr lists were filled from the word forms that the substring test
+   found in the public-domain books of those languages. They are not exhaustive: a missing form
+   names nobody, and in a dash line the tag then stays inside one unsplit piece of speech.
+   German puts a participle or separable verb at the end of its clause, where the nearest name is
+   often the person spoken to (`hatte Anna zu Tom gesagt`), so a verb that only an added German
+   stem matches takes the first name of its sentence (`firstNameVerbStems`). French does not set
+   it: the one book line it moved got worse. The Spanish `-ría` forms are beat verbs, as weak a
+   sign as the `rí` that found them before. French
+   writing verbs (`écrivait`, `écrivit`) are not listed, though `cri` was found inside them. Chinese has no word spaces, so the words in `nonSpeechWords`
+   (知道, 道路, 问题 and others, set in `lang/zh.ts`) are taken out of the text before the search,
+   except where a cast name ends inside the word (`林小小说`). Russian builds speech verbs with a
+   prefix (`проговорил`) and Japanese has no word spaces, so both keep the substring test.
+
+**Figures for 7 to 9**, on the labelled English passages (strong and weak names together, final
+rules): right names 910 → 999, wrong names 121 → 83. Of the lines that lost a name and now carry
+a pronoun, its gender matches the labelled speaker in 27, differs in 6 and cannot be told in 1.
+
+10. **The engine reads the chapter without its voice tags (#6708).** The importer writes
+    `AUDIO_TAGS` (`[emphatic]`, `[excited]`, ...) into the stored text and a reply mostly drops
+    them, so tagged sentences did not align and a tag-heavy chapter fell below the floor.
+    `stripAudioTagsKeepingLines` (`parsers/audio-tags.ts`) removes them on both sides:
+    `structureText` (engine, script-review evidence, quoted-speech check), the health measure's
+    chapter body, and the sentence text in `alignSentences`, `locateSentenceRanges` and the
+    dash-marker test. `AUDIO_TAG_CUT_RE` is the one definition of what goes with a tag: the one
+    space behind it (the importer adds exactly one, so the text's own spaces stay), the whole line
+    where a line holds only tags, and the space in front where a tag is typed before a closing
+    quote. No other line break changes. The short format's `cutTags` uses the same rule, so
+    `was[emphatic]  very` is saved and spoken as `was very`. Saving sentences
+    (`extractInlineEmotion`) is different on purpose: a tag becomes a space, so `“[excited] Run!”`
+    is saved as `“ Run!”`, which is what the Generate view hashes for the tagged text kept in
+    `manuscript-edits.json`; changing it alone would mark every such chapter edited after every
+    render. The aligner takes that space out only where the chapter does not hold the sentence as
+    saved and does hold it without. **Every span offset,
+    escalation snippet and `narratorSpoken` text belongs to that tag-free text, never to the stored
+    body** (`scripts/paragraph-degradation-ab.mts` slices with them too). The stored text, the model prompts for stage 2 and the text sent to the voice engine
+    keep their tags. Bracketed words that are not in `AUDIO_TAGS` stay. `annotateSceneBreaks`
+    (`analyzer/scene-breaks.ts`, #1679) does the same for the scene-break flags; its offsets
+    never leave it.
+
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
 | Key | Env var | Type | Default | Help |
@@ -560,7 +632,7 @@ they answer different questions.
 
 **Reproducing this measurement.** The probe is not committed (it is a throwaway, in the spirit of
 the §5.4 appendix): parse `…/Ночной дозор/manuscript.epub` with the production `parseManuscript`,
-read the cached stage-2 sentences from `server/handoff/cache/mns_oyK7Po6BiT.json` (`chapters` keyed
+read the cached stage-2 sentences from `<library>/.analysis-cache/mns_oyK7Po6BiT.json` (`chapters` keyed
 `"1"`–`"9"`, each an array of `{text, characterId, …}`), and for each chapter call
 `parseChapterStructure(body, buildNameIndex(roster, conventionsFor('ru')))` then
 `alignSentences(sentences, paras, body)` and read `alignedPct`. Run it once on the branch and once

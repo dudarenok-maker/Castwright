@@ -24,3 +24,16 @@ Plan [313](../../features/313-cuda-13.md), "Manual acceptance walkthrough", step
 - **Coqui: failed.** It installed through the app, but a line was refused with a 503 (`noCapacity`): the capacity check has no CPU case for Coqui ([#6605](https://github.com/dudarenok-maker/Castwright/issues/6605)). With `SEG_CAPACITY_ADMISSION=0` it spoke on the CPU: 58 s for 7 s of audio, about 18 s of it loading.
 
 A Whisper transcription of one line each from Kokoro on the card, Kokoro on the CPU and Coqui on the CPU gave the right words, except "lamplighter" in two of them.
+
+### Coqui again, with #6605 fixed, 2026-12-29
+
+Run by Claude (Opus 5.6) on the same machine with PR #6670 (`9dd69180a`), which contains #6417 and #6562. A new throwaway `ACCELERATOR=cpu` runtime (320 s, profile `cpu`, no NVIDIA packages), Coqui 0.27.5 from its installer (208 s), `pip check` clean after both. The app was started without `ACCELERATOR`, `COQUI_DEVICE` or `SEG_CAPACITY_ADMISSION`, and Coqui reported `cpu`.
+
+**Passed.** Two voice samples through the app, both HTTP 200:
+
+| Line | Audio | Time |
+|---|---|---|
+| First, with the model loading | 6.1 s | 59.0 s |
+| Second | 6.6 s | 25.6 s |
+
+The app's own Whisper gave the right words, except "lamp light across" for "lamplighter crossed". Other programs were using the whole processor, so an idle computer should be faster. A chapter was not rendered.

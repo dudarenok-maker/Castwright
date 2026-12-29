@@ -866,7 +866,7 @@ async function scanBook(
      'Cast confirmation' badge with no characters behind it. */
   const hasUsableCast = hasCast && castCharacterCount > 0;
 
-  /* Per-chapter analysis cache (server/handoff/cache/{manuscriptId}.json)
+  /* Per-chapter analysis cache (<library>/.analysis-cache/{manuscriptId}.json)
      records each chapter as Phase 1 completes. If the analysis aborted
      halfway — rate limit, crash, the user closed the tab mid-stream and
      came back — cast.json may already exist with characters even though

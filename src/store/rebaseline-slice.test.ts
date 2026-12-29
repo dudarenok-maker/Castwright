@@ -147,6 +147,27 @@ describe('rebaselineSlice — propose', () => {
     expect(s.proposals.maerin.error).toBeUndefined();
   });
 
+  it.each(['ready', 'unchanged'] as const)(
+    'a failed Regenerate gives back the %s proposal it replaced, with the error (#6601)',
+    (status) => {
+      let s = freshOpen();
+      s = reducer(s, rebaselineActions.startProposing({}));
+      s = reducer(
+        s,
+        status === 'ready'
+          ? rebaselineActions.proposalReady({ characterId: 'maerin', persona: 'p', proposedVoiceId: 'v', previewUrl: 'u' })
+          : rebaselineActions.proposalUnchanged({ characterId: 'maerin', proposedVoiceId: 'v' }),
+      );
+      s = reducer(s, rebaselineActions.proposalQueued({ characterId: 'maerin' }));
+      s = reducer(s, rebaselineActions.proposalDesigning({ characterId: 'maerin' }));
+      s = reducer(s, rebaselineActions.proposalFailed({ characterId: 'maerin', error: 'x' }));
+      expect(s.proposals.maerin).toMatchObject({ status, proposedVoiceId: 'v', include: true, error: 'x' });
+      /* A later failure that replaced nothing (the approve's refusal) fails the row. */
+      s = reducer(s, rebaselineActions.proposalFailed({ characterId: 'maerin', error: 'refused' }));
+      expect(s.proposals.maerin).toMatchObject({ status: 'failed', include: false });
+    },
+  );
+
   it('proposalUnchanged marks a row as kept with its existing voiceId (excluded from the write)', () => {
     let s = freshOpen();
     s = reducer(s, rebaselineActions.startProposing({}));

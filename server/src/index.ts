@@ -37,12 +37,12 @@ import { describeCertlessHttpBind, selectBindHost } from './bind-host.js';
 installCrashHandlers();
 installExitLogging();
 
-import { createServer as createHttpServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app } from './app.js';
 import { createLanHttpsServer } from './proxy-protocol.js';
+import { createAppHttpServer } from './app-http-server.js';
 import { lanExposureWarning } from './lan-safety.js';
 import { ensureLanAuthToken } from './lan-auth.js';
 import { setLanRuntime } from './lan-runtime.js';
@@ -67,6 +67,7 @@ import { replayAllRestructureEditsJournals } from './workspace/restructure-edits
 import { sweepStaleStaging } from './workspace/portable-staging.js';
 import { sweepOrphanVariantFiles, sweepStaleDesignStaging } from './routes/qwen-voice.js';
 import { repairDuplicateBookIds } from './workspace/duplicate-bookid-sweep.js';
+import { pickUpAnalysisCache } from './workspace/analysis-cache-pickup.js';
 import { loadRepairedBookGate } from './workspace/repaired-book-gate.js';
 import { resetOrphanedQueueEntries } from './workspace/queue-boot.js';
 import { initDeviceTotalVram, getDeviceTotalVramMb } from './gpu/device-total.js';
@@ -393,6 +394,13 @@ async function main(): Promise<void> {
      not at module scope, so importing this module (index.test.ts) creates no folder. */
   enableFatalErrorReports(resolve(resolveLogDir(repoRoot), 'node-reports'));
   ensureWorkspace();
+
+  /* #6599 — copy the analysis cache of an older install into the library.
+     AWAITED, and first: before anything reads the cache, and before the upgrade
+     coordinator below prunes the old releases it is copied from. Never throws. */
+  await pickUpAnalysisCache(repoRoot, {
+    readLastRunVersion: async () => (await readUserSettings()).lastSeenAppVersion,
+  });
 
   /* #3711 — drop portable-bundle staging left behind by a crashed import. AWAITED,
      and before either listenWithAutoRebind() call below, so it finishes before the
@@ -844,7 +852,7 @@ async function main(): Promise<void> {
       autoRebind,
     });
   } else {
-    const server = createHttpServer(app);
+    const server = createAppHttpServer(app);
     listenWithAutoRebind(server, {
       startPort: PORT,
       host: bindHost,

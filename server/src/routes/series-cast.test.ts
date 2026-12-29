@@ -180,11 +180,59 @@ describe('GET /api/books/:bookId/series-cast', () => {
     const res = await request(app).get('/api/books/does__not__exist/series-cast');
     expect(res.status).toBe(200);
     expect(res.body.characters).toEqual([]);
+    expect(res.body.unreadableBooks).toEqual([]);
   });
 
   it('returns 200 with empty characters for a lone book in its series', async () => {
     const res = await request(app).get(`/api/books/${siblingBookId}/series-cast`);
     expect(res.status).toBe(200);
     expect(res.body.characters).toEqual([]);
+  });
+});
+
+/* #6601 - a book that cannot be read is named, so the window can say so before the user starts. */
+describe('GET /api/books/:bookId/series-cast - unreadable books', () => {
+  const brokenDirs: string[] = [];
+
+  function breakState(series: string, title: string): void {
+    const dir = join(workspaceRoot, 'books', AUTHOR, series, title);
+    mkdirSync(join(dir, '.audiobook'), { recursive: true });
+    writeFileSync(join(dir, '.audiobook', 'state.json'), '{ not json');
+    brokenDirs.push(dir);
+  }
+
+  beforeAll(() => {
+    /* Seeded out of order: the answer is sorted. */
+    breakState(SERIES, 'Zephyr Broken');
+    breakState(SERIES, 'Amber Broken');
+    breakState('Different Series', 'Elsewhere Broken');
+  });
+
+  afterAll(() => {
+    for (const dir of brokenDirs)
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  it("names a broken state.json in the series' folder, sorted, and not one in another series", async () => {
+    const res = await request(app).get(`/api/books/${keeperBookId}/series-cast`);
+    expect(res.status).toBe(200);
+    expect(res.body.unreadableBooks).toEqual(['Amber Broken', 'Zephyr Broken']);
+    /* The readable books are still listed. */
+    const ids = (res.body.characters as Array<{ id: string }>).map((c) => c.id).sort();
+    expect(ids).toEqual(['marlow', 'nim']);
+  });
+
+  it('names nobody for a standalone', async () => {
+    const res = await request(app).get(`/api/books/${standaloneBookId}/series-cast`);
+    expect(res.status).toBe(200);
+    expect(res.body.unreadableBooks).toEqual([]);
+  });
+
+  it('puts no path in the answer', async () => {
+    const res = await request(app).get(`/api/books/${keeperBookId}/series-cast`);
+    expect(res.body.unreadableBooks).toHaveLength(2);
+    const body = JSON.stringify(res.body);
+    expect(body).not.toContain('audiobook-series-cast-test-');
+    expect(body).not.toContain('.audiobook');
   });
 });

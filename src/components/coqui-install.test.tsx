@@ -101,3 +101,28 @@ describe('CoquiInstall — install job', () => {
     expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
   });
 });
+
+describe('CoquiInstall — runs on the processor (#6605)', () => {
+  const states = [
+    { state: 'not-installed', packageBroken: false, packageFault: 'ok' },
+    { state: 'weights-missing', packageBroken: false, packageFault: 'ok' },
+    { state: 'ready', packageBroken: false, packageFault: 'ok' },
+  ] as const;
+
+  it.each(states)('adds the slow note to the $state card', (status) => {
+    render(<CoquiInstall status={status} runsOnCpu />);
+    expect(screen.getByTestId('coqui-cpu-slow')).toHaveTextContent(/processor.*slow/i);
+  });
+
+  it.each(states)('adds no note to the $state card otherwise', (status) => {
+    render(<CoquiInstall status={status} />);
+    expect(screen.queryByTestId('coqui-cpu-slow')).not.toBeInTheDocument();
+  });
+
+  it('drops the graphics-memory requirement when it will not use graphics', () => {
+    const { rerender } = render(<CoquiInstall status={states[0]} />);
+    expect(screen.getByText(/VRAM/)).toBeInTheDocument();
+    rerender(<CoquiInstall status={states[0]} runsOnCpu />);
+    expect(screen.queryByText(/VRAM/)).not.toBeInTheDocument();
+  });
+});

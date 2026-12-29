@@ -1590,6 +1590,196 @@ def test_load_propagates_when_codec_rollback_also_fails(fake_qwen_runtime, monke
         engine._load_qwen_model(engine.BASE_MODEL)
 
 
+# ── #6703 — a CPU codec without fast bfloat16 runs in float32 ─────────────
+#
+# These use real torch modules (skipped on CI's torch-less install); only the
+# CPU-capability probe is faked, so both kinds of CPU are covered on any box.
+
+
+def _torch_with_probe(
+    torch: Any, *, built: bool = True, enabled: bool = True, bf16: Any = False, native: Any = True
+) -> Any:
+    """Real torch dtypes around a fake CPU probe. `bf16` is the answer of
+    `_is_mkldnn_bf16_supported`, an exception to raise, or None for a build
+    that does not register the op. `native` is the answer of
+    `_is_avx512_bf16_supported`, or None for a torch without it."""
+
+    def supported() -> bool:
+        if isinstance(bf16, Exception):
+            raise bf16
+        return bf16
+
+    ops = types.SimpleNamespace() if bf16 is None else types.SimpleNamespace(_is_mkldnn_bf16_supported=supported)
+    cpu = types.SimpleNamespace()
+    if native is not None:
+        cpu._is_avx512_bf16_supported = lambda: native
+    return types.SimpleNamespace(
+        cpu=cpu,
+        float32=torch.float32,
+        bfloat16=torch.bfloat16,
+        device=torch.device,
+        backends=types.SimpleNamespace(
+            mkldnn=types.SimpleNamespace(is_available=lambda: built, enabled=enabled)
+        ),
+        ops=types.SimpleNamespace(mkldnn=ops),
+    )
+
+
+def _real_codec_model(torch: Any, cls: Any = None) -> Any:
+    """A wrapper shaped like Qwen3TTSModel around a tiny real bfloat16 codec."""
+
+    class Codec(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.conv = torch.nn.Conv1d(4, 2, 3)
+            self.register_buffer("codebook", torch.ones(4))
+            self.register_buffer("usage", torch.zeros(4, dtype=torch.long))
+
+    codec = (cls(Codec) if cls else Codec)().to(torch.bfloat16)
+    st = types.SimpleNamespace(model=codec, device=torch.device("cpu"))
+    return types.SimpleNamespace(model=types.SimpleNamespace(speech_tokenizer=st))
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        {"bf16": False},
+        {"bf16": True, "built": False},
+        {"bf16": True, "enabled": False},
+        {"bf16": None},
+        {"bf16": RuntimeError("probe failed")},
+        {"bf16": True, "native": False},
+        {"bf16": True, "native": None},
+    ],
+    ids=[
+        "cpu-lacks-bf16",
+        "no-onednn",
+        "onednn-switched-off",
+        "probe-missing",
+        "probe-raises",
+        "bf16-emulated-or-arm",
+        "native-probe-missing",
+    ],
+)
+def test_slow_bf16_cpu_codec_becomes_float32(probe: dict, caplog) -> None:
+    torch = pytest.importorskip("torch")
+    model = _real_codec_model(torch)
+    codec = model.model.speech_tokenizer.model
+
+    with caplog.at_level("INFO"):
+        main._float32_codec_on_slow_bf16_cpu(model, _torch_with_probe(torch, **probe))
+
+    assert {p.dtype for p in codec.parameters()} == {torch.float32}
+    assert codec.codebook.dtype == torch.float32
+    assert codec.usage.dtype == torch.long
+    assert codec.conv(torch.zeros(1, 4, 8)).dtype == torch.float32
+    assert [r for r in caplog.records if "float32" in r.getMessage() and r.levelname == "INFO"]
+
+
+def test_fast_bf16_cpu_codec_is_left_alone(caplog) -> None:
+    torch = pytest.importorskip("torch")
+    model = _real_codec_model(torch)
+    codec = model.model.speech_tokenizer.model
+
+    with caplog.at_level("INFO"):
+        main._float32_codec_on_slow_bf16_cpu(model, _torch_with_probe(torch, bf16=True))
+
+    assert {p.dtype for p in codec.parameters()} == {torch.bfloat16}
+    assert codec.codebook.dtype == torch.bfloat16
+    assert not [r for r in caplog.records if "float32" in r.getMessage()]
+
+
+@pytest.mark.parametrize("device", ["cuda", "mps"])
+def test_gpu_codec_is_left_alone(device: str) -> None:
+    """The device that counts is where the weights are: the wrapper's cached
+    `.device` says cpu here, and is ignored."""
+    torch = pytest.importorskip("torch")
+    calls: list[Any] = []
+    weight = types.SimpleNamespace(device=types.SimpleNamespace(type=device))
+    codec = types.SimpleNamespace(
+        parameters=lambda: iter([weight]), to=lambda *a, **k: calls.append((a, k))
+    )
+    st = types.SimpleNamespace(model=codec, device=torch.device("cpu"))
+    model = types.SimpleNamespace(model=types.SimpleNamespace(speech_tokenizer=st))
+
+    main._float32_codec_on_slow_bf16_cpu(model, _torch_with_probe(torch))
+
+    assert calls == []
+
+
+def test_no_codec_is_a_noop() -> None:
+    torch = pytest.importorskip("torch")
+    model = types.SimpleNamespace(model=types.SimpleNamespace())
+    main._float32_codec_on_slow_bf16_cpu(model, _torch_with_probe(torch))
+
+
+def test_codec_whose_move_was_rolled_back_becomes_float32() -> None:
+    torch = pytest.importorskip("torch")
+
+    def unmovable(base: Any) -> Any:
+        class Unmovable(base):
+            def to(self, *args: Any, **kwargs: Any) -> Any:
+                if args and args[0] == "cuda:0":
+                    raise RuntimeError("CUDA out of memory (fake OOM)")
+                return super().to(*args, **kwargs)
+
+        return Unmovable
+
+    model = _real_codec_model(torch, unmovable)
+    main._move_codec_to_device(model, "cuda:0", torch)
+    main._float32_codec_on_slow_bf16_cpu(model, _torch_with_probe(torch))
+
+    codec = model.model.speech_tokenizer.model
+    assert {p.dtype for p in codec.parameters()} == {torch.float32}
+
+
+def test_failed_float32_conversion_propagates() -> None:
+    """nn.Module.to() is not transactional, so a half-converted codec must
+    fail the load rather than be handed back."""
+    torch = pytest.importorskip("torch")
+
+    def failing(base: Any) -> Any:
+        class Failing(base):
+            def to(self, *args: Any, **kwargs: Any) -> Any:
+                if kwargs.get("dtype") == torch.float32:
+                    raise MemoryError("no memory for float32")
+                return super().to(*args, **kwargs)
+
+        return Failing
+
+    model = _real_codec_model(torch, failing)
+
+    with pytest.raises(MemoryError, match="float32"):
+        main._float32_codec_on_slow_bf16_cpu(model, _torch_with_probe(torch))
+
+
+@pytest.mark.parametrize("pin", [None, "cuda:0", "cuda:5"], ids=["default", "moved", "invalid-pin"])
+@pytest.mark.parametrize("tier", ["BASE_MODEL", "BASE17_MODEL", "VOICEDESIGN_MODEL"])
+def test_load_checks_the_codec_dtype_after_its_device_is_settled(
+    fake_qwen_runtime, monkeypatch, pin, tier
+) -> None:
+    engine = fake_qwen_runtime["engine"]
+    engine._device = "cuda:0"
+    if pin is None:
+        monkeypatch.delenv("QWEN_CODEC_DEVICE", raising=False)
+    else:
+        monkeypatch.setenv("QWEN_CODEC_DEVICE", pin)
+    import torch as fake_torch
+    monkeypatch.setattr(fake_torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(fake_torch.cuda, "device_count", lambda: 1, raising=False)
+    _patch_from_pretrained(fake_qwen_runtime, monkeypatch)
+    seen: list[Any] = []
+
+    def spy(model: Any, torch_module: Any) -> None:
+        seen.append((model, torch_module, list(model.model.speech_tokenizer.model.to_calls)))
+
+    monkeypatch.setattr(main, "_float32_codec_on_slow_bf16_cpu", spy)
+
+    model = engine._load_qwen_model(getattr(engine, tier))
+
+    assert seen == [(model, fake_torch, ["cuda:0"] if pin == "cuda:0" else [])]
+
+
 def test_read_int_env_parses_and_defaults(monkeypatch) -> None:
     monkeypatch.setenv("QWEN_CODEC_CHUNK_SIZE", "150")
     assert main._read_int_env("QWEN_CODEC_CHUNK_SIZE") == 150

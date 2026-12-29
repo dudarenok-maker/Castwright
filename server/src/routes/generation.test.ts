@@ -231,7 +231,7 @@ beforeAll(async () => {
     }),
   );
 
-  /* Seed the analysis cache — the route reads it from server/handoff/cache,
+  /* Seed the analysis cache — the route reads it from <library>/.analysis-cache,
      not from the workspace, so we have to drive it via the module's own
      saveAnalysisCache helper. */
   await cacheModule.saveAnalysisCache(MANUSCRIPT_ID, {
@@ -1087,7 +1087,7 @@ describe('POST /api/books/:bookId/generation — Bug E run aggregates on every t
 });
 
 /* ── Plan 70c — auto-heal empty analysis cache from manuscript-edits.json ─
-   Pre-fix, a merge/split/reorder wiped server/handoff/cache/{mId}.json
+   Pre-fix, a merge/split/reorder wiped the analysis cache {mId}.json
    and the next Generate POST halted with "No analysed sentences cached
    for this book." The route now rebuilds the cache from
    manuscript-edits.json transparently before falling through to that

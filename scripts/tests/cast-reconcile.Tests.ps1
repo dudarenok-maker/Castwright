@@ -356,3 +356,23 @@ $r = Resolve-WorkspaceDir -RepoRoot $Repo -Override $o -HomeDir $Repo
         }
     }
 }
+
+Describe 'reconcile-broken-cast.ps1 analysis cache (#6599)' {
+    It 'archives the entry from <workspace>\.analysis-cache' {
+        $root = Join-Path ([System.IO.Path]::GetTempPath()) "castws-cache-$([Guid]::NewGuid())"
+        try {
+            $audiobook = Join-Path $root 'books\A\S\T\.audiobook'
+            $cache = Join-Path $root '.analysis-cache'
+            New-Item -ItemType Directory -Path $audiobook, $cache -Force | Out-Null
+            Set-Content -Path (Join-Path $audiobook 'state.json') -Value '{"bookId":"a__s__t","manuscriptId":"mns_ws"}' -Encoding utf8
+            Set-Content -Path (Join-Path $cache 'mns_ws.json') -Value '{}' -Encoding utf8
+
+            & (Join-Path $PSScriptRoot '..\reconcile-broken-cast.ps1') -BookId 'a__s__t' -WorkspaceDir $root -SkipConfirm | Out-Null
+
+            Test-Path (Join-Path $cache 'mns_ws.json') | Should -BeFalse
+            @(Get-ChildItem -Path $audiobook -Recurse -Force -Filter 'cache-mns_ws.json').Count | Should -Be 1
+        } finally {
+            Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
