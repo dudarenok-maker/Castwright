@@ -621,6 +621,34 @@ describe('mergeSeriesCast — one row is what one approve writes (#6604)', () =>
     expect(designReach(one, two)).toEqual(changes ? ['b2:bob'] : undefined);
   });
 
+  /* #6597 -- the server moves a row whose source is on another file to a copy of its own first. */
+  const lib = { overrideTtsVoices: { qwen: { name: 'x', libraryUuid: 'l' } }, ttsEngine: 'qwen' as const };
+  it.each<[string, Partial<Character>, Partial<Character>, Partial<Character>, boolean]>([
+    ['the other was left behind', {}, link('b3', 'cid'), uuid('u2'), false],
+    ['this one was left behind', link('b3', 'cid'), {}, uuid('u2'), false],
+    ['the other was left behind by a character on a My voice', {}, link('b3', 'cid'), { ...lib, voiceUuid: 'u1' }, false],
+    ['the source of the other is on a My voice, and the window designed this file for her', {}, link('b3', 'cid'), { voiceUuid: 'u1', ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'x', libraryUuid: 'l', designUuid: 'u1' } as never } }, true],
+    ['both were left behind by one character', link('b3', 'cid'), link('b3', 'cid'), uuid('u2'), true],
+    ['the source of the other is on the file', {}, link('b3', 'cid'), uuid('u1'), true],
+    ['the source of the other has no voice', {}, link('b3', 'cid'), {}, true],
+    ['the source of the other is not in the window', {}, link('b9', 'cid'), {}, true],
+    ['the other is linked to one with a voice of her own', {}, link('b3', 'cid'), uuid('u1', { voiceId: 'x', ownVoiceId: 'x', ...link('b1', 'dora') }), true],
+    ['the other shares with this one on purpose', {}, { ...link('b3', 'cid'), voiceId: 'wren', sharedVoiceId: 'wren' }, uuid('u2'), true],
+    ['the other shares with one who was left behind', {}, { voiceId: 'cid', sharedVoiceId: 'cid' }, uuid('u1', link('b1', 'dora')), false],
+    ['this one shares with the other, who was left behind', { voiceId: 'bob', sharedVoiceId: 'bob' }, link('b3', 'cid'), uuid('u2'), true],
+  ])('on one uuid: %s', (_name, one, two, source, changes) => {
+    const out = mergeSeriesCast(
+      [char({ id: 'wren', name: 'Wren', ...uuid('u1'), ...one }), char({ id: 'dora', name: 'Dora', ...uuid('u3') })],
+      [
+        char({ id: 'bob', name: 'Bob', sourceBookId: 'b2', ...uuid('u1'), ...two }),
+        char({ id: 'cid', name: 'Cid', sourceBookId: 'b3', ...source }),
+      ],
+      'b1',
+    );
+    const named = [...(ids(out[0].designReaches) ?? []), ...(ids(out[0].members) ?? [])];
+    expect(named.includes('b2:bob')).toBe(changes);
+  });
+
   it('counts the same person on one old voice, on a row of its own because of a mark', () => {
     const old = qwen('qwen-wren');
     const out = mergeSeriesCast(
@@ -632,6 +660,20 @@ describe('mergeSeriesCast — one row is what one approve writes (#6604)', () =>
       'b1',
     );
     expect(out.map((c) => ids(c.members))).toEqual([['b1:wren', 'b2:wren'], ['b3:wren']]);
+    expect(ids(out[0].designReaches)).toEqual(['b3:wren']);
+  });
+
+  it('counts the same person on one uuid, also when that row was left behind', () => {
+    const out = mergeSeriesCast(
+      [char({ id: 'wren', name: 'Wren', ...uuid('u1') })],
+      [
+        char({ id: 'wren', name: 'Wren', sourceBookId: 'b2', ...uuid('u1') }),
+        char({ id: 'wren', name: 'Wren', sourceBookId: 'b3', ...uuid('u1', link('b4', 'cid')), notLinkedTo: [{ bookId: 'b2', characterId: 'wren' }] }),
+        char({ id: 'cid', name: 'Cid', sourceBookId: 'b4', ...uuid('u2') }),
+      ],
+      'b1',
+    );
+    expect(out.map((c) => ids(c.members))).toEqual([['b1:wren', 'b2:wren'], ['b3:wren', 'b4:cid']]);
     expect(ids(out[0].designReaches)).toEqual(['b3:wren']);
   });
 

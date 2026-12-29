@@ -242,8 +242,29 @@ export function mergeSeriesCast(
     );
   };
 
+  /* #6597 -- the row that left `n` behind on the file of `uuid`: up her link chain, or that of the
+     character she shares with on purpose, one who has a voice on another file. A row with a voice of
+     her own ends the walk, and a book that is not here tells nothing. The window's design of a row
+     on a My voice is not leaving (`designUuid`, which the types do not list). */
+  const leftBy = (n: Node, uuid: string): Node | undefined => {
+    const { sharedVoiceId, voiceId, id } = n.row;
+    const shares = !!sharedVoiceId && sharedVoiceId === voiceId && sharedVoiceId !== id;
+    const host = shares
+      ? nodes.find((x) => x.row.id === sharedVoiceId && hasSlot(x.row) && x.row.voiceUuid === uuid)
+      : undefined;
+    for (const x of chainOf(host ?? n)) {
+      const slot = x.row.overrideTtsVoices?.qwen as { libraryUuid?: string; designUuid?: string } | undefined;
+      if (!hasSlot(x.row)) continue;
+      if (slot?.designUuid === uuid) return undefined;
+      if (x.row.voiceUuid !== uuid || slot?.libraryUuid) return x;
+      if (x.row.ownVoiceId && x.row.ownVoiceId === x.row.voiceId) return undefined;
+    }
+    return undefined;
+  };
+
   /* Would a new design for `n` change what `to` plays? With a uuid it writes that uuid's file,
-     for everybody on it: no mark counts there, but a row that left the share is moved off first.
+     for everybody on it: no mark counts there, but a row that left the share is moved off first, and
+     so is one who was left behind, unless `n` was left by the same character or is the same person.
      Without one the row gets a uuid together with the same person's rows on its link id. A row that left the
      share and that `n` follows is one group with it, and gets the new voice too. When `n` itself
      left the share, it keeps the uuid of its own voice, for the rows linked to it. */
@@ -257,7 +278,9 @@ export function mergeSeriesCast(
     if (kept && to.c.voiceUuid === kept && chainOf(to).includes(n)) return true;
     const onUuid = from.row.voiceUuid;
     if (onUuid) {
-      return to.c.voiceUuid === onUuid && (oneGroup || !left || !hasSlot(to.row));
+      if (to.c.voiceUuid !== onUuid) return false;
+      if (oneGroup || !hasSlot(to.row)) return true;
+      return !left && (leftBy(n, onUuid) === leftBy(to, onUuid) || same(from, to));
     }
     if (voiceUuid) return false;
     if (goesAlong(n, to)) return true;
