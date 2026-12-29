@@ -3,6 +3,7 @@ import type { NameIndex } from './name-matcher.js';
 import { findIntroducerName, findRosterName, findSubjectName } from './name-matcher.js';
 import { splitEvidencedInteriorTurns } from './paragraph-recovery.js';
 import { hasStem } from './verb-stems.js';
+import { AUDIO_TAG_RUN } from '../../parsers/audio-tags.js';
 import { ruDialoguePieces } from './ru-dash-seams.js';
 import {
   holdsUnreadStraightSingle,
@@ -448,13 +449,17 @@ function parseRuDialogueSpans(text: string, base: number, openLen: number, index
   return spans;
 }
 
+const TAGS_BEFORE_DASH_RE = new RegExp(`^(?:\\s*(?=\\[)${AUDIO_TAG_RUN})?`, 'iu');
+
 function parseDashParagraph(
   line: string,
   base: number,
   index: NameIndex,
   openLen: number,
 ): ParagraphEvidence {
-  const spans = parseDialogueSpans(line, base, openLen, index);
+  /* #6593 — cut off first, so that the line reads as it does without its tag. */
+  const tags = TAGS_BEFORE_DASH_RE.exec(line)![0].length;
+  const spans = parseDialogueSpans(line.slice(tags), base + tags, openLen - tags, index);
   return { start: base, end: base + line.length, kind: 'dialogue', spans };
 }
 

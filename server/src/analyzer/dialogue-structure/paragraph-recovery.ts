@@ -1,6 +1,7 @@
 import type { NameIndex } from './name-matcher.js';
 import { findRosterName } from './name-matcher.js';
 import { hasStem } from './verb-stems.js';
+import { AUDIO_TAG_RUN } from '../../parsers/audio-tags.js';
 
 /* Conservative recovery for DEGRADED manuscripts — where a source
    conversion (most commonly a Calibre TXT→EPUB) collapsed many dialogue turns
@@ -49,8 +50,9 @@ import { hasStem } from './verb-stems.js';
 const DASH = String.raw`(?:&mdash;|&ndash;|[-–—])`;
 
 /** Candidate turn start: a sentence end followed by a dash (excludes the
-    apposition “X — это Y”, which follows a word, not a period). */
-const CANDIDATE = new RegExp(String.raw`([.!?…]|\.{3})\s*${DASH}\s*`, 'gu');
+    apposition “X — это Y”, which follows a word, not a period). The importer's tag in
+    front of the dash belongs to the turn. */
+const CANDIDATE = new RegExp(String.raw`([.!?…]|\.{3})\s*${AUDIO_TAG_RUN}${DASH}\s*`, 'gu');
 
 /** Interior tag opener: punctuation + dash + lowercase, same as parser.TAG_OPEN. */
 const TAG_OPEN = new RegExp(String.raw`([,!?…]|\.{3})\s*${DASH}\s*(?=\p{Ll})`, 'gu');
@@ -104,7 +106,7 @@ export function splitEvidencedInteriorTurns(body: string, index: NameIndex): str
     const candidates: { dash: number; start: number }[] = [];
     for (const m of line.matchAll(CANDIDATE)) {
       const punctLen = m[1].length;
-      const dashRel = m[0].slice(punctLen).search(/(?:&mdash;|&ndash;|[-–—])/);
+      const dashRel = m[0].slice(punctLen).search(/\S/);
       candidates.push({ dash: (m.index ?? 0) + punctLen + dashRel, start: (m.index ?? 0) + m[0].length });
     }
     const cuts: number[] = [];
