@@ -18,8 +18,8 @@
    streaming state. */
 
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 
 const stylesPath = resolve(__dirname, '..', 'styles.css');
 const css = readFileSync(stylesPath, 'utf8');
@@ -206,5 +206,73 @@ describe('dark-mode CSS overrides (styles.css)', () => {
       .at(-1)?.value;
     expect(color).toBe('#92400e');
     expect(darkValue('.text-amber-300')).toBeUndefined();
+  });
+});
+
+/* #6455 — a Tailwind palette text class keeps its light-theme shade unless
+   styles.css gives it a `[data-theme='dark']` rule, so on a surface that turns
+   dark it can be unreadable (`text-slate-700`: 1.65:1). This scans every
+   non-test .ts/.tsx under src/ for such classes, behind any variant prefix.
+
+   Not covered: `text-white` / `text-black`, whose failures are on fills that turn
+   LIGHT in the dark theme, and theme tokens (`text-ink`), which flip by
+   themselves.
+
+   A new hit needs a theme token or a dark rule. Allowlist it only if it measures
+   4.5:1 on the dark card, its surface keeps its colour, or it paints only an icon
+   (3:1).
+
+   On a diff touching only .tsx files the `--changed`-scoped leg does not select
+   this file (no import edge); the unscoped Windows `npm test` leg runs it. */
+const SRC_DIR = resolve(__dirname, '..');
+
+const PALETTE_TEXT =
+  /(?<![\w:-])((?:[\w-]+:)*)text-((?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}(?:\/\d+)?)(?![\w./-])/g;
+
+/* Keyed by class (fine wherever it is used) or by `file class`. */
+const NO_DARK_RULE_NEEDED: Record<string, string> = {
+  'text-amber-600': '5.3:1 on the dark card',
+  'text-green-600': '5.3:1 on the dark card',
+  'text-rose-500': '4.55:1 on the dark card',
+  'components/mini-player.tsx text-amber-300': 'ruled by .mini-player-issue-button',
+  'components/setup/step-voice.tsx text-sky-800': 'on bg-sky-100, which stays light',
+  'components/stale-audio-banner.tsx text-amber-50': 'on bg-amber-900, dark in the dark theme',
+  'views/voices.tsx text-amber-50': 'on .floating-pill-inverse, always dark',
+  'views/voices.tsx text-emerald-100': 'on .floating-pill-inverse, always dark',
+  'components/listen/listen-player-region.tsx hover:text-rose-500': '× icon button, 4.18:1',
+  'modals/profile-drawer.tsx hover:text-red-600': 'icon button, 3.43:1',
+};
+
+/** The dark rule a class needs: `hover:x` compiles to `.hover\:x:hover`. */
+function hasDarkTextRule(variants: string, utility: string) {
+  const name = `${variants}text-${utility}`.replace(/[:/]/g, '\\$&');
+  const pseudo = variants === 'hover:' ? ':hover' : '';
+  return darkValue(`.${name}${pseudo}`) !== undefined;
+}
+
+describe('palette text classes in the dark theme', () => {
+  const unruled: string[] = [];
+  for (const entry of readdirSync(SRC_DIR, { recursive: true, encoding: 'utf8' })) {
+    const file = relative(SRC_DIR, join(SRC_DIR, entry)).replace(/\\/g, '/');
+    if (!/\.tsx?$/.test(file) || /\.(test|spec)\./.test(file) || file.startsWith('test/')) continue;
+    for (const [, variants, utility] of readFileSync(join(SRC_DIR, file), 'utf8').matchAll(
+      PALETTE_TEXT,
+    )) {
+      if (!hasDarkTextRule(variants, utility)) unruled.push(`${file} ${variants}text-${utility}`);
+    }
+  }
+  const allows = (hit: string, key: string) => hit === key || hit.split(' ')[1] === key;
+
+  it('gives every one a dark rule, or a stated reason it needs none', () => {
+    const keys = Object.keys(NO_DARK_RULE_NEEDED);
+    const problems = [...new Set(unruled)].filter((hit) => !keys.some((key) => allows(hit, key)));
+    expect(problems.sort()).toEqual([]);
+  });
+
+  it('has no stale allowlist entry', () => {
+    const stale = Object.keys(NO_DARK_RULE_NEEDED).filter(
+      (key) => !unruled.some((hit) => allows(hit, key)),
+    );
+    expect(stale).toEqual([]);
   });
 });

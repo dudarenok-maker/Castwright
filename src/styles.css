@@ -485,7 +485,8 @@
 [data-theme='dark'] .text-rose-900\/70 {
   color: #fca5a5;
 }
-[data-theme='dark'] .text-rose-700 {
+[data-theme='dark'] .text-rose-700,
+[data-theme='dark'] .text-rose-700\/80 {
   color: #fca5a5;
 }
 [data-theme='dark'] .text-rose-300 {
@@ -529,6 +530,7 @@
 [data-theme='dark'] .text-red-900\/80 {
   color: #fca5a5;
 }
+[data-theme='dark'] .hover\:text-red-700:hover,
 [data-theme='dark'] .hover\:text-red-800:hover,
 [data-theme='dark'] .hover\:text-red-900:hover {
   color: #fecaca;
@@ -562,6 +564,10 @@
 }
 [data-theme='dark'] .text-emerald-600 {
   color: #34d399;
+}
+/* The setup wizard's engine caveat (`components/setup/step-voice.tsx`). */
+[data-theme='dark'] .text-sky-700 {
+  color: #7dd3fc;
 }
 /* The failed-cast-detection retry panel (`src/views/analysing.tsx:1471–1538`)
    paints its body copy as `text-amber-800/80` and its "What to do:" remediation

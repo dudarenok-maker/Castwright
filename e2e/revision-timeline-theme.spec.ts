@@ -10,10 +10,9 @@ import { test, expect, type Page, type Locator } from '@playwright/test';
 
 const AA = 4.5;
 
-/* The chip is text on the magenta-to-peach brand gradient. In the LIGHT theme
-   the white text already misses AA towards the peach end; fixing that means
-   changing the gradient's shared tokens, which #6455 does not do. This is the
-   measured floor, pinned so it cannot get worse. */
+/* The chip is `text-canvas` on the magenta-to-peach brand gradient. In the LIGHT
+   theme it measures 2.19:1 at the peach end, short of AA; #6801 tracks that, and
+   this exception goes with it. */
 const LIGHT_CHIP_FLOOR = 2;
 
 type Sample = { fg: string; bg: string; ratio: number };
@@ -208,6 +207,27 @@ async function sampleModal(page: Page): Promise<Record<string, Sample>> {
   return out;
 }
 
+/** Fills and borders carry no text to measure, so only their colours are
+    compared between the two OS schemes. */
+async function sampleSurfaces(page: Page): Promise<Record<string, string>> {
+  await showHistory(page, null);
+  const modal = page.getByTestId('revision-timeline-modal');
+  const out: Record<string, string> = {};
+  for (const id of ['ok', 'no', 'back', 'stale']) {
+    const row = modal.getByTestId(`revision-timeline-entry-${id}`);
+    for (const [name, target] of [
+      [`${id} row`, row],
+      [`${id} icon circle`, row.locator(':scope > span')],
+    ] as const) {
+      out[name] = await target.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return `${style.backgroundColor} / ${style.borderTopColor}`;
+      });
+    }
+  }
+  return out;
+}
+
 for (const theme of ['light', 'dark'] as const) {
   test(`#6455 — the ${theme} app theme stays readable under either OS colour scheme`, async ({
     context,
@@ -232,9 +252,11 @@ for (const theme of ['light', 'dark'] as const) {
 
     await seedTimeline(page);
     const modals: Record<string, Sample>[] = [];
+    const surfaces: Record<string, string>[] = [];
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       modals.push(await sampleModal(page));
+      surfaces.push(await sampleSurfaces(page));
     }
 
     for (const [i, scheme] of ['light', 'dark'].entries()) {
@@ -249,5 +271,26 @@ for (const theme of ['light', 'dark'] as const) {
     }
     expect.soft(chips[1], `chip, app ${theme}: OS dark vs OS light`).toEqual(chips[0]);
     expect.soft(modals[1], `modal, app ${theme}: OS dark vs OS light`).toEqual(modals[0]);
+    expect.soft(surfaces[1], `fills, app ${theme}: OS dark vs OS light`).toEqual(surfaces[0]);
   });
 }
+
+/* The same defect on the Advanced page's GPU-split note (#6455). */
+test('#6455 — the GPU-split note is readable on the dark app theme', async ({ context, page }) => {
+  await context.addInitScript(() => {
+    window.localStorage.setItem(
+      'persist:ui',
+      JSON.stringify({ themeOverride: JSON.stringify('dark') }),
+    );
+  });
+  await page.goto('/?e2eAnalyzerGpuSplit=unavailable#/advanced');
+  const header = page.locator('#cfg-section-analyzer-models button[aria-expanded]');
+  await expect(header).toBeVisible();
+  if ((await header.getAttribute('aria-expanded')) === 'false') await header.click();
+  const note = page.getByText(/Can't determine GPU split status/);
+  await expect(note).toBeVisible();
+  for (const target of [note, note.locator('code').first()]) {
+    const s = await sample(target);
+    expect.soft(s.ratio, `${s.fg} on ${s.bg}`).toBeGreaterThanOrEqual(AA);
+  }
+});
