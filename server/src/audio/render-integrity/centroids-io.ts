@@ -176,24 +176,21 @@ export async function readCentroids(
  *  The repair seam passes `currentWire` (the character's current `cloned` flag + book
  *  language, #5766) so an audition row also has to agree on those, exactly like
  *  `matchesCurrentVoice` in aggregate.ts; a caller that omits it compares the voice
- *  name + model key only. `sameNames` (#6707): earlier names of the current voice
- *  (`readSameVoiceNames`), accepted in place of its name on either kind of row. */
+ *  name + model key only. */
 export function auditionCentroidUsableForCurrent(
   row: CharacterCentroid,
   currentVoiceName: string | undefined,
   currentModelKey: string | undefined,
   currentWire?: { cloned: boolean; language: string | undefined },
-  sameNames: string[] = [],
 ): boolean {
-  const isCurrentName = (name: string) => name === currentVoiceName || sameNames.includes(name);
   if (row.referenceKind === 'in-book') {
     if (row.inBookModelKey == null || currentModelKey == null || row.inBookModelKey !== currentModelKey) return false;
-    return row.inBookVoiceName == null || isCurrentName(row.inBookVoiceName);
+    return row.inBookVoiceName == null || row.inBookVoiceName === currentVoiceName;
   }
   if (row.referenceKind !== 'audition') return false; // incl. 'too-short'
   if (row.auditionVoice == null || currentVoiceName == null || currentModelKey == null) return false;
   if (!auditionAnchorsMatchTier(row)) return false;
-  if (!isCurrentName(row.auditionVoice.voiceName) || row.auditionVoice.modelKey !== currentModelKey) return false;
+  if (row.auditionVoice.voiceName !== currentVoiceName || row.auditionVoice.modelKey !== currentModelKey) return false;
   /* #5766 — when the caller passes the current wire identity, `cloned` and `language` are
      compared STRICTLY like `sameVoiceIdentity`: an audition recorded before a linked copy
      was read as cloned (or in another language) is stale, not merely re-scored later. */

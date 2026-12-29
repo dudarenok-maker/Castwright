@@ -126,17 +126,6 @@ export async function readEarlierNames(voice: string): Promise<(renderedAt: stri
     names.filter((n) => !(at[n] && renderedAt && Date.parse(renderedAt) > Date.parse(at[n])));
 }
 
-/* #6707 -- the earlier names a saved voice-check reference may carry and still describe `voice`.
-   A saved reference has no time, so only a name with no redesign on either side counts: a
-   redesign over an existing base writes `rev`, which a copy carries. A json that cannot be read
-   counts as redesigned. */
-export async function readSameVoiceNames(voice: string): Promise<string[]> {
-  const from = await readCopiedFrom(voice);
-  if (from.length === 0 || (await readRevField(voice, 'rev')) !== undefined) return [];
-  const revs = await Promise.all(from.map((name) => readRevField(name, 'rev')));
-  return from.filter((_, i) => revs[i] === undefined);
-}
-
 /* The record with the marked row a group's move made this copy for, if one did. A copy made
    for any other reason names none: the row is bound to the key it was written for, so a json
    copied onto another key names nobody there, even when its record could not be cleared. */

@@ -30,7 +30,7 @@ import { audioDir, castJsonPath, stateJsonPath } from '../../workspace/paths.js'
 import { livePartPath } from '../../workspace/take-fields.js';
 import { readJson } from '../../workspace/state-io.js';
 import { bookStateLanguage } from '../../workspace/scan.js';
-import { readEarlierNames, readSameVoiceNames } from '../../workspace/variant-base-rev.js';
+import { readEarlierNames } from '../../workspace/variant-base-rev.js';
 import { readStateJsonWithRecovery } from '../../workspace/state-migrate.js';
 import { isAdmittedSegmentsFile, listSegmentsFileNames } from '../segments-io.js';
 import type { EmbeddingRow } from './embeddings-io.js';
@@ -325,9 +325,9 @@ function auditionVoiceOf(voiceInfo: AuditionCharacter): AuditionVoiceRef {
 /** Whether a recorded voice identity equals the character's CURRENT render identity
  *  (voiceName / modelKey / cloned / strict language). Shared by the audition and too-short
  *  reuse gates. language is compared STRICTLY: a recorded language — or the absence of one —
- *  must equal the current voice's language. `sameNames` (#6707): earlier names of the current voice. */
-function sameVoiceIdentity(recorded: AuditionVoiceRef | undefined, voiceInfo: AuditionCharacter, sameNames: string[]): boolean {
-  return recorded != null && (recorded.voiceName === voiceInfo.voiceName || sameNames.includes(recorded.voiceName)) && recorded.modelKey === voiceInfo.modelKey && recorded.cloned === voiceInfo.cloned && recorded.language === voiceInfo.language;
+ *  must equal the current voice's language. */
+function sameVoiceIdentity(recorded: AuditionVoiceRef | undefined, voiceInfo: AuditionCharacter): boolean {
+  return recorded != null && recorded.voiceName === voiceInfo.voiceName && recorded.modelKey === voiceInfo.modelKey && recorded.cloned === voiceInfo.cloned && recorded.language === voiceInfo.language;
 }
 
 /** #3518 — the `inBookModelKey` stamp for a pool of anchors: the one tier they all share,
@@ -348,7 +348,7 @@ function persistedAsRef(row: CharacterCentroid): CharacterReference {
  *  whose current voice info is absent) — or a missing bandMethod field (pre-fix row) — means the
  *  reference may describe a speaker the character no longer is, or it was computed with outdated
  *  band logic, so it must not be trusted as-is: the caller discards and rebuilds it. */
-function matchesCurrentVoice(row: CharacterCentroid, voiceInfo: AuditionCharacter, sameNames: string[]): boolean {
+function matchesCurrentVoice(row: CharacterCentroid, voiceInfo: AuditionCharacter): boolean {
   const r = row.auditionVoice;
   if (row.referenceKind !== 'audition' || r == null) return false;
   // A36 fix: a persisted audition row without bandMethod field is a pre-fix row
@@ -367,7 +367,7 @@ function matchesCurrentVoice(row: CharacterCentroid, voiceInfo: AuditionCharacte
   if (!auditionAnchorsMatchTier(row)) return false;
   // A legacy row that recorded no language while the book now has one is a mismatch
   // -> rebuild once, then it records the language and stabilises.
-  return sameVoiceIdentity(r, voiceInfo, sameNames);
+  return sameVoiceIdentity(r, voiceInfo);
 }
 
 /**
@@ -422,18 +422,13 @@ async function resolveCharacterReference(
     return { status: 'resolved', ref: { centroid: centroidArr, cleanMean, pSevere, pBand, referenceKind: 'in-book', ...(inBookVoiceName !== undefined ? { inBookVoiceName } : {}), ...(inBookModelKey !== undefined ? { inBookModelKey } : {}) } };
   }
 
-  // Only a Qwen voice has a copy record.
-  const sameNames =
-    voiceInfo && engineForModelKey(voiceInfo.modelKey as TtsModelKey) === 'qwen'
-      ? await readSameVoiceNames(voiceInfo.voiceName)
-      : [];
-  if (persisted?.referenceKind === 'too-short' && !persisted.noCurrentVoiceReference && (!voiceInfo || sameVoiceIdentity(persisted.auditionVoice, voiceInfo, sameNames))) {
+  if (persisted?.referenceKind === 'too-short' && !persisted.noCurrentVoiceReference && (!voiceInfo || sameVoiceIdentity(persisted.auditionVoice, voiceInfo))) {
     return { status: 'too-short', ref: persistedAsRef(persisted) };
   }
   if (
     persisted?.referenceKind === 'audition' &&
     voiceInfo != null &&
-    matchesCurrentVoice(persisted, voiceInfo, sameNames)
+    matchesCurrentVoice(persisted, voiceInfo)
   ) {
     return { status: 'resolved', ref: persistedAsRef(persisted) };
   }

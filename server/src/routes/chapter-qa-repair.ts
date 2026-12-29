@@ -72,7 +72,6 @@ import { hasClonedProvenance, nonEnglishEngineFor } from '../tts/clone-engines.j
 import { isNonEnglish, sidecarLanguageName, resolveEligibleEngines } from '../tts/language.js';
 import { clearMismatchedDesignedVoices } from '../tts/verify-designed-voice-language.js';
 import { ALL_TTS_ENGINES } from '../tts/model-keys.js';
-import { readSameVoiceNames } from '../workspace/variant-base-rev.js';
 import { getLastKnownQwenInstallState } from '../workspace/user-settings.js';
 import { loadAnalysisCache } from '../store/analysis-cache.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
@@ -526,25 +525,21 @@ chapterQaRepairRouter.post(
          kept only when it recorded no `inBookVoiceName` (legacy) or that name
          equals the current cast voice; one built from an older voice is dropped
          (#3524, settles #3517's in-book half). */
-      let centroids: Record<string, CharacterCentroid> | null = null;
-      if (readCentroidsMap) {
-        const usable: Array<[string, CharacterCentroid]> = [];
-        for (const [charId, row] of Object.entries(readCentroidsMap)) {
-          const current = castResolver.resolve(charId)?.character;
-          const currentVoiceName = current ? currentCastVoiceName(current, engine, bookLanguage) : undefined;
-          const currentModelKey = current ? currentCastModelKey(current, engine, modelKey, bookLanguage) : undefined;
-          // #6707 — only a Qwen voice has a copy record.
-          const sameNames =
-            currentVoiceName && currentModelKey && engineForModelKey(currentModelKey) === 'qwen'
-              ? await readSameVoiceNames(currentVoiceName)
-              : [];
-          const wire = current ? { cloned: hasClonedProvenance(current, engine), language: bookLanguage } : undefined;
-          if (auditionCentroidUsableForCurrent(row, currentVoiceName, currentModelKey, wire, sameNames)) {
-            usable.push([charId, row]);
-          }
-        }
-        centroids = Object.fromEntries(usable);
-      }
+      const centroids: Record<string, CharacterCentroid> | null =
+        readCentroidsMap &&
+        Object.fromEntries(
+          Object.entries(readCentroidsMap).filter(([charId, row]) => {
+            const current = castResolver.resolve(charId)?.character;
+            const currentVoiceName = current ? currentCastVoiceName(current, engine, bookLanguage) : undefined;
+            const currentModelKey = current ? currentCastModelKey(current, engine, modelKey, bookLanguage) : undefined;
+            return auditionCentroidUsableForCurrent(
+              row,
+              currentVoiceName,
+              currentModelKey,
+              current ? { cloned: hasClonedProvenance(current, engine), language: bookLanguage } : undefined,
+            );
+          }),
+        );
       /* #3362 pass-4 fix (🟠D / owner design b) — centroids/verdict rows are
          keyed by whatever id `scoreBook` resolved a chapter's rows under at
          SCORING time (see aggregate.ts's `resolveRowCharId` doc comment),
