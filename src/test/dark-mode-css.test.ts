@@ -207,6 +207,16 @@ describe('dark-mode CSS overrides (styles.css)', () => {
     expect(color).toBe('#92400e');
     expect(darkValue('.text-amber-300')).toBeUndefined();
   });
+
+  /* Same bar, same reason, for the playback error and "Cancel timer" (#6455). */
+  it('darkens the mini-player alert text under [data-theme=\'dark\']', () => {
+    const color = rules
+      .filter((r) => r.selectors.includes(`[data-theme='dark'] .mini-player-alert-text`))
+      .flatMap((r) => r.declarations)
+      .filter((d) => d.name === 'color')
+      .at(-1)?.value;
+    expect(color).toBe('#881337');
+  });
 });
 
 /* #6455 — a Tailwind palette text class keeps its light-theme shade unless
@@ -303,6 +313,53 @@ describe('white text on an ink fill', () => {
 
   it('appears nowhere under src/', () => {
     const hits = sources.flatMap(([file, source]) => whiteOnInk(source).map((s) => `${file} ${s}`));
+    expect(hits).toEqual([]);
+  });
+});
+
+/* A light palette shade on an ink fill vanishes when the fill turns cream, and
+   the dark rule its class may have makes that worse. In a file that paints an
+   ink fill, such a class needs a `.mini-player-*` class of its own beside it, or
+   a reason here why it is not on that fill. */
+const LIGHT_PALETTE_TEXT = new RegExp(
+  `text-(?:${PALETTE_TEXT.source.match(/slate\|[a-z|]+/)![0]})-(?:50|100|200|300|400)(?![\\w-])`,
+);
+const DARKENED_ON_INK = /mini-player-(?:issue-button|alert-text)/;
+const NOT_ON_THE_INK_FILL: Record<string, string> = {
+  'views/voices.tsx': 'on .floating-pill-inverse, always dark',
+};
+
+describe('light palette text in a file with an ink fill', () => {
+  it('is darkened for the dark theme, or is not on the fill', () => {
+    const hits = sources
+      .filter(([file, source]) => INK_FILL.test(source) && !(file in NOT_ON_THE_INK_FILL))
+      .flatMap(([file, source]) =>
+        source
+          .split('\n')
+          .filter((line) => LIGHT_PALETTE_TEXT.test(line) && !DARKENED_ON_INK.test(line))
+          .map((line) => `${file}: ${line.trim()}`),
+      );
+    expect(hits).toEqual([]);
+  });
+});
+
+/* #6455 — `dark:` follows the computer's colour scheme, not the app theme. */
+const DARK_VARIANT = /(?<![\w-])dark:[\w[!(*-]/;
+const darkVariants = (source: string) =>
+  (source.replace(/\/\*[\s\S]*?\*\//g, '').match(STRING_LITERAL) ?? []).filter((s) =>
+    DARK_VARIANT.test(s),
+  );
+
+describe('the `dark:` variant', () => {
+  it('is told apart from object keys and prose', () => {
+    expect(darkVariants(`'text-white dark:text-ink' "md:dark:bg-slate-900"`)).toHaveLength(2);
+    expect(darkVariants(`{ dark: 'bg-ink', label: 'Theme: Dark' } /* \`dark:x\` */`)).toEqual([]);
+  });
+
+  it('appears nowhere under src/', () => {
+    const hits = sources.flatMap(([file, source]) =>
+      darkVariants(source).map((s) => `${file} ${s}`),
+    );
     expect(hits).toEqual([]);
   });
 });

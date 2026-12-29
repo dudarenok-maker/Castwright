@@ -611,6 +611,10 @@
 [data-theme='dark'] .mini-player-issue-button {
   color: #92400e;
 }
+/* Likewise the bar's `text-rose-300` playback error and "Cancel timer". */
+[data-theme='dark'] .mini-player-alert-text {
+  color: #881337;
+}
 
 /* Borders. The Books library uses border-rose-200 / border-ink/15 as
    the card outline; under dark mode those pale outlines disappear
