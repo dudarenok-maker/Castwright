@@ -6,6 +6,9 @@
 // is required so the shell resolves against the app root (see install.js).
 const APP_ROOT = '..';
 const CONDA = { path: 'env', python: '3.12' };
+// Pinokio reads no exit code, so the build and venv steps run through run-step.js (#6548),
+// each paired with the bare command for a release without it (see install.js).
+const HAS_STEP_HELPER = "exists('lib/run-step.js') || exists('pinokio-scripts/lib/run-step.js')";
 
 module.exports = {
   run: [
@@ -69,6 +72,17 @@ module.exports = {
       },
     },
     {
+      when: `{{${HAS_STEP_HELPER}}}`,
+      method: 'shell.run',
+      params: {
+        path: APP_ROOT,
+        conda: CONDA,
+        env: { NODE_ENV: '' },
+        message: 'node pinokio-scripts/lib/run-step.js build',
+      },
+    },
+    {
+      when: `{{!(${HAS_STEP_HELPER})}}`,
       method: 'shell.run',
       params: { path: APP_ROOT, conda: CONDA, env: { NODE_ENV: '' }, message: 'npm run build' },
     },
@@ -84,6 +98,12 @@ module.exports = {
       },
     },
     {
+      when: `{{${HAS_STEP_HELPER}}}`,
+      method: 'shell.run',
+      params: { path: APP_ROOT, conda: CONDA, message: 'node pinokio-scripts/lib/run-step.js venv' },
+    },
+    {
+      when: `{{!(${HAS_STEP_HELPER})}}`,
       method: 'shell.run',
       params: {
         path: APP_ROOT,

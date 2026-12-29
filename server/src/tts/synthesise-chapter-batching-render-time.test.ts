@@ -102,6 +102,25 @@ describe('#4238 — Qwen batching knobs are read at render time', () => {
     expect(widths(batchCalls)).toEqual([4]);
   });
 
+  it.each([
+    ['darwin', 'qwen3-tts-0.6b', [4, 2]],
+    ['darwin', 'qwen3-tts-1.7b', [4, 2]],
+    ['linux', 'qwen3-tts-0.6b', [6]],
+    ['linux', 'qwen3-tts-1.7b', [6]],
+  ] as const)('#6703 default width on %s, %s', async (platform, modelKey, expected) => {
+    const real = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const { synthesiseChapter } = await load();
+    const { provider, batchCalls } = makeProvider();
+    const six = [...EVEN, ...[5, 6].map((id) => ({ ...EVEN[0], id }))];
+    Object.defineProperty(process, 'platform', { ...real, value: platform });
+    try {
+      await synthesiseChapter({ ...base(six, modelKey), provider });
+    } finally {
+      Object.defineProperty(process, 'platform', real);
+    }
+    expect(widths(batchCalls)).toEqual(expected);
+  });
+
   it('tts.batch.size set after import caps the 0.6B batch width', async () => {
     const { synthesiseChapter, settings } = await load();
     await settings.writeConfigOverride('tts.batch.size', 2);

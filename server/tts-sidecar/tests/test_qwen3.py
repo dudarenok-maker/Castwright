@@ -1780,6 +1780,86 @@ def test_load_checks_the_codec_dtype_after_its_device_is_settled(
     assert seen == [(model, fake_torch, ["cuda:0"] if pin == "cuda:0" else [])]
 
 
+# ── #6703 — NNPACK is off for a CPU codec on a Mac ───────────────────────
+#
+# All fakes: the real torch flag is process-wide and is never touched here.
+
+
+def _codec_on(device: str) -> Any:
+    weight = types.SimpleNamespace(device=types.SimpleNamespace(type=device))
+    codec = types.SimpleNamespace(parameters=lambda: iter([weight]))
+    st = types.SimpleNamespace(model=codec)
+    return types.SimpleNamespace(model=types.SimpleNamespace(speech_tokenizer=st))
+
+
+def _torch_with_nnpack(calls: list[Any]) -> Any:
+    nnpack = types.SimpleNamespace(set_flags=lambda *a: calls.append(a))
+    return types.SimpleNamespace(backends=types.SimpleNamespace(nnpack=nnpack))
+
+
+def test_mac_cpu_codec_turns_nnpack_off(monkeypatch, caplog) -> None:
+    monkeypatch.setattr(main.sys, "platform", "darwin")
+    calls: list[Any] = []
+
+    with caplog.at_level("INFO"):
+        main._disable_nnpack_for_mac_cpu_codec(_codec_on("cpu"), _torch_with_nnpack(calls))
+
+    assert calls == [(False,)]
+    assert [r for r in caplog.records if "NNPACK" in r.getMessage() and r.levelname == "INFO"]
+
+
+@pytest.mark.parametrize(
+    "platform, device", [("darwin", "mps"), ("win32", "cpu"), ("linux", "cpu")]
+)
+def test_nnpack_is_left_alone(monkeypatch, platform: str, device: str) -> None:
+    monkeypatch.setattr(main.sys, "platform", platform)
+    calls: list[Any] = []
+
+    main._disable_nnpack_for_mac_cpu_codec(_codec_on(device), _torch_with_nnpack(calls))
+
+    assert calls == []
+
+
+@pytest.mark.parametrize("broken", ["missing", "raises"])
+def test_nnpack_that_cannot_be_turned_off_does_not_fail_the_load(
+    monkeypatch, caplog, broken: str
+) -> None:
+    monkeypatch.setattr(main.sys, "platform", "darwin")
+
+    def set_flags(*args: Any) -> None:
+        raise RuntimeError("no nnpack here")
+
+    backends = types.SimpleNamespace()
+    if broken == "raises":
+        backends.nnpack = types.SimpleNamespace(set_flags=set_flags)
+
+    with caplog.at_level("INFO"):
+        main._disable_nnpack_for_mac_cpu_codec(
+            _codec_on("cpu"), types.SimpleNamespace(backends=backends)
+        )
+
+    records = [r for r in caplog.records if "NNPACK" in r.getMessage()]
+    assert [r.levelname for r in records] == ["WARNING"]
+
+
+@pytest.mark.parametrize("tier", ["BASE_MODEL", "BASE17_MODEL", "VOICEDESIGN_MODEL"])
+def test_load_checks_nnpack_after_the_codec_dtype(fake_qwen_runtime, monkeypatch, tier) -> None:
+    engine = fake_qwen_runtime["engine"]
+    _patch_from_pretrained(fake_qwen_runtime, monkeypatch)
+    import torch as fake_torch
+    seen: list[Any] = []
+    monkeypatch.setattr(
+        main, "_float32_codec_on_slow_bf16_cpu", lambda m, t: seen.append(("float32", m, t))
+    )
+    monkeypatch.setattr(
+        main, "_disable_nnpack_for_mac_cpu_codec", lambda m, t: seen.append(("nnpack", m, t))
+    )
+
+    model = engine._load_qwen_model(getattr(engine, tier))
+
+    assert seen == [("float32", model, fake_torch), ("nnpack", model, fake_torch)]
+
+
 def test_read_int_env_parses_and_defaults(monkeypatch) -> None:
     monkeypatch.setenv("QWEN_CODEC_CHUNK_SIZE", "150")
     assert main._read_int_env("QWEN_CODEC_CHUNK_SIZE") == 150

@@ -56,7 +56,10 @@ export interface SegmentReplacement {
 
       #3362 — same unconditional contract for `renderedFallbackEngine` and
       `renderedFallbackCharacterId`: the take's own fallback stamps replace the
-      prior render's, `undefined` clearing them. */
+      prior render's, `undefined` clearing them.
+
+      #6724 — and for `textHash`, `instructHash`, `decodeCapHit` and
+      `quarantined`. */
   freshVerdict?: Pick<
     ChapterSegment,
     | 'qa'
@@ -70,6 +73,10 @@ export interface SegmentReplacement {
     | 'voiceSubstitutedFrom'
     | 'renderedFallbackEngine'
     | 'renderedFallbackCharacterId'
+    | 'textHash'
+    | 'instructHash'
+    | 'decodeCapHit'
+    | 'quarantined'
   >;
 }
 
