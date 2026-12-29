@@ -8,12 +8,13 @@ import { join, resolve } from 'node:path';
 import type { CharacterOutput } from '../handoff/schemas.js';
 import { declinesVoice } from '../store/declined-voice.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
+import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { normaliseNameKey } from '../util/safe-id.js';
 import { asRejoining, hasSlot, voiceLinkId, type BorrowableRow } from './borrowed-voice-link.js';
 import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { BOOKS_ROOT, castJsonPath } from './paths.js';
 import { listDirsStrict } from './scan-blind.js';
-import { isDeclineSeparatedVoiceSync } from './separated-voices.js';
+import { isDeclineSeparatedVoiceSync, readSplitFromSync } from './separated-voices.js';
 import { readJson } from './state-io.js';
 import { readBookId } from './voice-uuid-fork.js';
 
@@ -23,6 +24,7 @@ export type GroupRow = Pick<CharacterOutput, 'id' | 'name' | 'aliases'> & {
   voiceUuid?: string;
   notLinkedTo?: Array<{ bookId: string; characterId: string }>;
   declinedVoiceFrom?: string[];
+  declinedVoiceUuids?: string[];
 };
 
 export interface GroupSource<T extends GroupRow> {
@@ -71,14 +73,18 @@ function keepsApart<T extends GroupRow>(source: GroupSource<T>, cand: T): boolea
 }
 
 /* Is a candidate (in `candBookId`, among that book's `rows`) in the source's rebaseline
-   group? `canonicalVoiceId` is the source's write key. */
+   group? `canonicalVoiceId` is the source's write key; `splitChain` is `splitChainTest`'s answer. */
 export function inGroup<T extends GroupRow>(
-  source: GroupSource<T> & { canonicalVoiceId: string; linkIdOf: (row: T, rows: T[]) => string },
+  source: GroupSource<T> & {
+    canonicalVoiceId: string;
+    linkIdOf: (row: T, rows: T[]) => string;
+    splitChain?: SplitTest;
+  },
   cand: T,
   candBookId: string,
   rows: T[],
 ): boolean {
-  if (declineApart(source, cand, candBookId)) return false;
+  if (!source.splitChain?.(cand as ChainRow, candBookId) && declineApart(source, cand, candBookId)) return false;
   if (source.linkIdOf(cand, rows) === source.canonicalVoiceId) return true; // shared write key
   if (BUCKET_IDS.has(cand.id)) return false;
   if (!intersects(tokensFor(cand), tokensFor(source.row))) return false;
@@ -161,6 +167,69 @@ async function linkStepper(books: GroupBook[]): Promise<(row: ChainRow) => { row
     const wanted = from?.characterId ?? cursor.id;
     const row = book.rows.find((r) => r.id === wanted) ?? resolvers.get(book.dir)?.resolve(wanted)?.character;
     return row ? { row, book } : undefined;
+  };
+}
+
+/** Is this row (as just read) the source's own character on the other half of a split voice? */
+export type SplitTest = (cand: ChainRow, candBookId: string) => boolean;
+
+/* #6712 -- a "Don't reuse" voice the app itself split: while a book of the series could not be
+   read, the readable rows took a copy, which records the keys it left (`splitFrom`). No user
+   separated the two halves, so the next rebaseline joins them. All of this must hold:
+   - the source is on a "Don't reuse" voice: any other may be shared with the very character the
+     other half was separated from;
+   - the copy record ties the two voices;
+   - the two rows' `matchedFrom` chains meet, neither following a link into a declined book, and
+     no row on them declines, or is marked as somebody else than, another one on them.
+   A voice that was never split has no such record, so nothing changes for it. */
+export async function splitChainTest(source: GroupSource<ChainRow>): Promise<SplitTest> {
+  const { row, bookId } = source;
+  const uuid = row.voiceUuid;
+  if (!uuid || !(row.declinedVoiceFrom?.length || isDeclineSeparatedVoiceSync(uuid, false))) return () => false;
+  const step = await linkStepper(await snapshotBooks());
+
+  interface Node {
+    bookId: string;
+    characterId: string;
+    row?: ChainRow;
+  }
+  /* The row and what its links lead to; the last one may be in a book that is not read. */
+  const pathOf = (start: ChainRow, startBookId: string): Node[] => {
+    const path: Node[] = [{ bookId: startBookId, characterId: start.id, row: start }];
+    for (let at: ChainRow | undefined = start; at?.matchedFrom?.bookId; ) {
+      const to = at.matchedFrom.bookId;
+      if (path.some((n) => n.row?.declinedVoiceFrom?.includes(to))) break;
+      const next: ChainRow | undefined = step(at)?.row;
+      const characterId: string = next?.id ?? at.matchedFrom.characterId ?? at.id;
+      if (path.some((n) => n.bookId === to && n.characterId === characterId)) break;
+      path.push({ bookId: to, characterId, row: next });
+      at = next;
+    }
+    return path;
+  };
+  const same = (a: Node, b: Node): boolean => a.bookId === b.bookId && a.characterId === b.characterId;
+  const parts = (a: Node, b: Node): boolean =>
+    !!a.row?.declinedVoiceFrom?.includes(b.bookId) || (!!a.row && notLinkedToPair(a.row, b.bookId, b.characterId));
+
+  /* The keys a row is or was on. A separation leaves the legacy key without recording it. */
+  const keysOf = (c: ChainRow): string[] => [
+    qwenStorageKey(c, c.id),
+    ...readSplitFromSync(c.voiceUuid),
+    ...(c.declinedVoiceUuids ?? []).map((u) => `qwen-${u}`),
+    ...(c.declinedVoiceFrom?.length ? [qwenStorageKey({ ...c, voiceUuid: undefined }, c.id)] : []),
+  ];
+  const sourceKeys = keysOf(row);
+  const sourcePath = pathOf(row, bookId);
+
+  return (cand, candBookId) => {
+    if (cand.voiceUuid === uuid || declinesVoice(cand, { bookId, voiceUuid: uuid })) return false;
+    const candKeys = keysOf(cand);
+    const split = [...readSplitFromSync(uuid), ...readSplitFromSync(cand.voiceUuid)];
+    if (!split.some((k) => sourceKeys.includes(k) && candKeys.includes(k))) return false;
+    const path = pathOf(cand, candBookId);
+    if (!path.some((a) => sourcePath.some((b) => same(a, b)))) return false;
+    const all = [...sourcePath, ...path];
+    return !all.some((a) => all.some((b) => parts(a, b)));
   };
 }
 

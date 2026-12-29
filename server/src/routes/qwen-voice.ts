@@ -72,6 +72,7 @@ import {
   isOwnSeparatedVoice,
   isSeparatedVoiceSync,
   markDeclineSeparatedVoice,
+  readSplitFromSync,
   recordSeparatedVoice,
   UNNAMED_OWN_STAMP,
 } from '../workspace/separated-voices.js';
@@ -104,6 +105,7 @@ import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import { createWorkspaceCastLoader, hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
 import { characterHasClonedSlot, hasClonedProvenance } from '../tts/clone-engines.js';
+import { declinesVoice } from '../store/declined-voice.js';
 import {
   type VoiceHolds,
   legacyKeyHolderBookIds,
@@ -507,7 +509,7 @@ export class CharacterGoneError extends Error {
    another book's voice. `separated` (#4067) is set when a separation moved the
    watcher, so the landing reports a separation some other writer performed
    mid-render, not only the design's own uuid step. `movedTo`: the copy a group's move put the row
-   on (#6429), a variant's row too. */
+   on (#6429), a variant's row too, or the key a separation did. */
 type DesignWatcher = { key: string; linkId: string; separated?: boolean; variant?: boolean; movedTo?: string };
 const designWatchers = new Map<string, DesignWatcher>();
 const watchTag = (bookId: string, characterId: string): string => `${bookId}|${characterId}`;
@@ -1092,6 +1094,28 @@ function moveFailure(e: unknown, key: string): unknown {
   );
 }
 
+/* #6712 -- the rows on `writer`'s recorded "Don't reuse" voice that follow it through a book that
+   cannot be read, so the scan found no chain to them. Everyone on such a voice is one character. */
+function cutOffRows(writer: VoiceWriter, self: CastCharacter, scan: VoiceScan, holds: VoiceHolds): LinkFollower[] {
+  if (!self.voiceUuid || !isDeclineSeparatedVoiceSync(self.voiceUuid, false)) return [];
+  const known = new Set([writer.bookId, ...scan.books.map((b) => b.bookId)]);
+  const out: LinkFollower[] = [];
+  for (let found = -1; found < out.length; ) {
+    found = out.length;
+    for (const { dir, bookId, rows } of scan.books) {
+      for (const y of rows as MarkedCharacter[]) {
+        const from = y.matchedFrom?.bookId;
+        if (!bookId || !from || !holds(y) || hasOwnMark(y)) continue;
+        if (known.has(from) && !out.some((f) => f.bookId === from)) continue;
+        if (out.some((f) => f.bookId === bookId && f.characterId === y.id)) continue;
+        if (declinesVoice(y, writer) || declinesVoice(self, { bookId })) continue;
+        out.push({ dir, bookId, characterId: y.id });
+      }
+    }
+  }
+  return out;
+}
+
 /* #6601 -- a base design from the re-voice window: when a book of the series that cannot be read
    may be on `key`, the row and the rows that follow it take a copy first and the design writes
    that, so the file the broken book may use is never written, whatever voice the row has. The
@@ -1115,14 +1139,19 @@ async function leaveUnreadableKey(writer: VoiceWriter, key: string, confirmed: b
       const holds: VoiceHolds = (y) => [key, copy?.key].includes(qwenStorageKey(y, y.id));
       const scan = await scanVoiceHolders(writer.bookDir, self, holds);
       const separates = mustSeparateOnDesign(self as MarkedCharacter, scan);
-      if (!blocked && !(separates && scan.chainUnreadable)) return false;
+      /* The scan does not see a book that lost its file; the series' own list does. */
+      const chainUnreadable = scan.chainUnreadable || (separates && !!(await unreadableSeriesBook(writer.bookDir, holds)));
+      if (!blocked && !(separates && chainUnreadable)) return false;
       /* A My voices uuid's file is the entry's, a clone's among them: readRowForDesign alone
          decides whether it is copied. */
       if (isLibraryVoiceUuid(self.voiceUuid)) return true;
       if (isDamagedClone(self)) throw cloneNotCopied();
       const own = confirmed ? (await planGroups(writer)).plan.own : undefined;
       const me = { dir: writer.bookDir, bookId: writer.bookId, characterId: writer.characterId };
-      const [root, ...followers] = own?.members ?? [me, ...(confirmed ? scan.followers : [])];
+      const [root, ...followers] = own?.members ?? [
+        me,
+        ...(confirmed ? [...scan.followers, ...(separates ? [] : cutOffRows(writer, self, scan, holds))] : []),
+      ];
       const rootRows = await readRows(root.dir);
       const rootRow = rootRows.find((c) => c.id === root.characterId);
       if (!rootRow) throw new HolderBookGoneError();
@@ -1131,7 +1160,10 @@ async function leaveUnreadableKey(writer: VoiceWriter, key: string, confirmed: b
         const decliners = declinerUuidsOf([...rows, ...scan.books.flatMap((b) => b.rows)] as MarkedCharacter[]);
         const declined = separates || (!!uuid && isDeclineSeparatedVoiceSync(uuid, decliners.has(uuid)));
         copy = await mintGroupCopy(key, own && groupRootId(root.bookId, root.characterId));
-        if (declined) await markDeclineSeparatedVoice(copy.voiceUuid);
+        /* #6712 -- the rows left on the old keys are still her, so the next re-voice finds them. A
+           row that goes alone leaves the series for good. */
+        const from = [key, own?.key, own?.movedTo, ...readSplitFromSync(uuid)].filter((k): k is string => !!k);
+        if (declined) await markDeclineSeparatedVoice(copy.voiceUuid, confirmed ? [...new Set(from)] : undefined);
       }
       const to = copy;
       /* A row on a voice it only borrows gives the link up, and its followers with it. */
@@ -1147,7 +1179,9 @@ async function leaveUnreadableKey(writer: VoiceWriter, key: string, confirmed: b
         },
         () => (written = true),
       );
-      if (own) await closeCopyRecord(to.key);
+      /* Every row was given another voice meanwhile. */
+      if (!written) await to.undo();
+      else if (own) await closeCopyRecord(to.key);
       return true;
     });
   } catch (e) {
@@ -1789,7 +1823,7 @@ export async function separateVoiceLocked(
   for (const m of moved) {
     const w = designWatchers.get(watchTag(m.bookId, m.characterId));
     if (w?.key === oldKey) {
-      w.key = `qwen-${newUuid}`;
+      w.key = w.movedTo = `qwen-${newUuid}`;
       w.separated = true;
     }
   }

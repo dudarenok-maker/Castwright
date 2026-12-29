@@ -33,6 +33,21 @@ vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
   };
 });
 
+/* Lets one test time out the next cast lock taken once `when` holds, with the real error class. */
+const lockFault = vi.hoisted(() => ({ when: undefined as undefined | ((bookDir: string) => boolean) }));
+vi.mock('../workspace/cast-lock.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/cast-lock.js')>();
+  const { LockAcquisitionTimeoutError } = await import('../workspace/file-lock.js');
+  return {
+    ...actual,
+    withCastLock: <T>(dir: string, fn: () => Promise<T>): Promise<T> => {
+      if (!lockFault.when?.(dir)) return actual.withCastLock(dir, fn);
+      lockFault.when = undefined;
+      return Promise.reject(new LockAcquisitionTimeoutError(join(dir, '.audiobook', 'cast.json'), 10_000));
+    },
+  };
+});
+
 /* Lets one test act once a voice is copied, before any row is written, or once a rendered design
    asks whether the row is on a My voices entry, before it reads the row to move it off. */
 const hook = vi.hoisted(() => ({
@@ -61,6 +76,20 @@ vi.mock('../workspace/variant-base-rev.js', async (importOriginal) => {
     recordCopiedFrom: async (...args: Parameters<typeof actual.recordCopiedFrom>): Promise<void> => {
       await actual.recordCopiedFrom(...args);
       hook.fire('copied');
+    },
+  };
+});
+
+/* Lets one test act after a read of the library for a voice's holders. */
+const scanHook = vi.hoisted(() => ({ run: undefined as undefined | (() => Promise<void>) }));
+vi.mock('../workspace/voice-uuid-fork.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/voice-uuid-fork.js')>();
+  return {
+    ...actual,
+    scanVoiceHolders: async (...args: Parameters<typeof actual.scanVoiceHolders>) => {
+      const out = await actual.scanVoiceHolders(...args);
+      await scanHook.run?.();
+      return out;
     },
   };
 });
@@ -164,6 +193,7 @@ const design = (extra: Row = {}, t = ONE) =>
   post(t, 'wren/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'wren', moveOffUnreadable: true, ...extra });
 const approve = (name: string, t = ONE) =>
   post(t, 'wren/voice-override-linked', { override: { engine: 'qwen', name } });
+const updatedBooks = (res: { body: Row }): string[] => res.body.updated.map((u: Row) => u.bookTitle);
 
 /* Every voice file, by name. */
 function voiceFiles(): Record<string, string> {
@@ -231,6 +261,8 @@ beforeEach(() => {
     rmSync(join(workspaceRoot, dir), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   folders.clear();
   hook.at = '';
+  lockFault.when = undefined;
+  scanHook.run = undefined;
   renameFault.staged = false;
   renders = 0;
   fetchMock.mockReset();
@@ -282,6 +314,9 @@ interface Kind {
   clone?: true;
   /* The voice stays a "Don't reuse" one on every key it moves to. */
   declined?: true;
+  /* Book Three's own voice is not the "Don't reuse" one, and Book Zero may share it, so a
+     re-voice started there leaves the character Books One and Two separated alone. */
+  apartFromThree?: true;
 }
 
 const kinds: Record<string, Kind> = {
@@ -308,6 +343,7 @@ const kinds: Record<string, Kind> = {
   },
   'a "Don\'t reuse" mark from before the records, on the voice it declined': {
     declined: true,
+    apartFromThree: true,
     apart: [[ZERO, 'wren', 'WREN-VOICE']],
     make: () => {
       series(on('u1', { declinedVoiceFrom: [bookId(ZERO)], declinedVoiceUuids: ['u1'] }), on('u1'));
@@ -316,6 +352,7 @@ const kinds: Record<string, Kind> = {
   },
   'a "Don\'t reuse" mark and no voice yet': {
     declined: true,
+    apartFromThree: true,
     make: () => {
       series({ declinedVoiceFrom: [bookId(ZERO)] }, {});
       rmSync(ptPath('qwen-u1'));
@@ -461,10 +498,186 @@ describe('a design from the re-voice window beside a book that cannot be read (#
     expect(heard(TWO)).toBe('DESIGN-2');
     for (const [t, id, words] of apart) expect([t, id, heard(t, id)]).toEqual([t, id, words]);
 
-    /* Repaired, the book sounds as it did. */
+    /* Repaired, the book sounds as it did, and the next re-voice includes it (#6712). */
     for (const [name, bytes] of files) writeFileSync(file(THREE, name), bytes);
     expect(heard(THREE)).toBe(threeHeard);
+    const third = await design();
+    expect([third.status, third.body.error]).toEqual([200, undefined]);
+    const again = await approve(third.body.voiceId);
+    expect(again.body.unreadableBooks).toEqual([]);
+    expect(updatedBooks(again)).toEqual(expect.arrayContaining(clone ? [TWO, THREE] : [ONE, TWO, THREE]));
+    expect([heard(TWO), heard(THREE)]).toEqual(['DESIGN-3', 'DESIGN-3']);
+    expect(heard(ONE)).toBe(clone ? 'CLONED-ENTRY' : 'DESIGN-3');
+    for (const [t, id, words] of apart) expect([t, id, heard(t, id)]).toEqual([t, id, words]);
   });
+});
+
+describe('a repaired book and the next re-voice (#6712)', () => {
+  const repairable = (t: string): (() => void) => {
+    const bytes = readFileSync(file(t, 'cast.json'));
+    ways['a broken cast.json'](t);
+    return () => writeFileSync(file(t, 'cast.json'), bytes);
+  };
+  const revoice = async (t: string) => {
+    const made = await design({}, t);
+    expect([made.status, made.body.error]).toEqual([200, undefined]);
+    const res = await approve(made.body.voiceId, t);
+    expect(res.body.failed).toEqual([]);
+    return { res, words: `DESIGN-${renders}` };
+  };
+  const reuse = kinds['a "Don\'t reuse" voice'].make;
+  const sounds = () => [ONE, TWO, THREE].map((t) => heard(t));
+
+  it.each(Object.keys(kinds).flatMap((kind) => [TWO, THREE].map((t) => [kind, t] as const)))(
+    '%s, re-voiced again from %s',
+    async (kind, from) => {
+      const { make, clone, apartFromThree } = kinds[kind];
+      /* Bob is left out from Book Three: it is still on his file there, and a design of it writes that. */
+      const apart = (kinds[kind].apart ?? []).filter(([, id]) => from !== THREE || id !== 'bob');
+      await make();
+      const repair = repairable(THREE);
+      const first = await design();
+      await approve(first.body.voiceId);
+      repair();
+
+      if (from === THREE && apartFromThree) {
+        const { words } = await revoice(THREE);
+        expect(sounds()).toEqual(['DESIGN-1', 'DESIGN-1', words]);
+        return;
+      }
+      const made = await design({}, from);
+      expect([made.status, made.body.error]).toEqual([200, undefined]);
+      const res = await approve(made.body.voiceId, from);
+      expect(updatedBooks(res)).toEqual(expect.arrayContaining(clone ? [TWO, THREE] : [ONE, TWO, THREE]));
+      expect(sounds()).toEqual([clone ? 'CLONED-ENTRY' : 'DESIGN-2', 'DESIGN-2', 'DESIGN-2']);
+      for (const [t, id, words] of apart) expect([t, id, heard(t, id)]).toEqual([t, id, words]);
+    },
+  );
+
+  const dontReuse = Object.keys(kinds).filter((kind) => kinds[kind].declined);
+  it.each(dontReuse.flatMap((kind) => ['still broken', 'repaired first'].map((when) => [kind, when] as const)))(
+    '%s: a move that stops after Book Two, tried again with Book Three %s, leaves nobody behind',
+    async (kind, when) => {
+      const { make, apart = [] } = kinds[kind];
+      await make();
+      const was = readRow(TWO).voiceUuid;
+      const repair = repairable(THREE);
+      lockFault.when = (dir) => dir === bookDir(ONE) && readRow(TWO).voiceUuid !== was;
+      expect((await design()).status).toBe(500);
+      expect(lockFault.when).toBeUndefined();
+      expect(readRow(TWO).voiceUuid).not.toBe(readRow(ONE).voiceUuid);
+
+      if (when === 'repaired first') repair();
+      const { res, words } = await revoice(ONE);
+      const all = when === 'repaired first' ? [ONE, TWO, THREE] : [ONE, TWO];
+      expect(updatedBooks(res)).toEqual(expect.arrayContaining(all));
+      for (const t of all) expect([t, heard(t)]).toEqual([t, words]);
+      for (const [t, id, sound] of apart) expect([t, id, heard(t, id)]).toEqual([t, id, sound]);
+    },
+  );
+
+  it.each([
+    ['the book between two others', TWO, ONE, () => writeBook(THREE, [wren({ ...readRow(THREE), ...follows(TWO) })])],
+    ['the book the others follow', ONE, TWO, () => {}],
+  ] as const)('%s is the broken one: the other two get the voice, and it joins once repaired', async (_label, broken, from, relink) => {
+    await reuse();
+    relink();
+    const before = voiceFiles();
+    const repair = repairable(broken);
+    const first = await revoice(from);
+    expectKept(before);
+    expect(first.res.body.unreadableBooks).toEqual([broken]);
+    for (const t of [ONE, TWO, THREE].filter((b) => b !== broken)) expect([t, heard(t)]).toEqual([t, first.words]);
+    repair();
+    expect(heard(broken)).toBe('SEPARATE-VOICE');
+    const { words } = await revoice(from);
+    expect(sounds()).toEqual([words, words, words]);
+    expect(heard(ZERO)).toBe('WREN-VOICE');
+  });
+
+  it('an Approve with no new design leaves the old voice to the broken book, which joins once repaired', async () => {
+    await reuse();
+    const own = `qwen-${readRow(ONE).voiceUuid}`;
+    const repair = repairable(THREE);
+    expect((await approve(own)).body.unreadableBooks).toEqual([THREE]);
+    for (const t of [ONE, TWO]) expect(`qwen-${readRow(t).voiceUuid}`).not.toBe(own);
+    repair();
+    const { words } = await revoice(ONE);
+    expect(sounds()).toEqual([words, words, words]);
+  });
+
+  /* The user separates people after the app split the voice: that always wins. */
+  const separations: Array<[string, () => Promise<unknown> | void]> = [
+    ['Book Three declined Book One', () => post(THREE, 'wren/decline-voice-link', { fromBookId: bookId(ONE) })],
+    ['Book One declined Book Three', () => post(ONE, 'wren/decline-voice-link', { fromBookId: bookId(THREE) })],
+    [
+      'Book Three was linked by hand to another person',
+      () => {
+        const link = { bookId: bookId(ONE), characterId: 'bob', confidence: 1 };
+        writeBook(THREE, [wren({ ...readRow(THREE), matchedFrom: link })]);
+      },
+    ],
+    [
+      'the two were marked as different people',
+      () => {
+        writeBook(THREE, [wren({ ...readRow(THREE), notLinkedTo: [{ bookId: bookId(ONE), characterId: 'wren' }] })]);
+      },
+    ],
+    [
+      'Book Three was given another voice',
+      () => {
+        withBob();
+        writeBook(THREE, [wren({ ...readRow(THREE), ...BOB })]);
+      },
+    ],
+  ];
+  it.each(separations.flatMap(([label, act]) => [ONE, TWO].map((from) => [label, from, act] as const)))(
+    '%s after the repair: a re-voice from %s leaves her apart',
+    async (_label, from, act) => {
+      await reuse();
+      const repair = repairable(THREE);
+      await revoice(ONE);
+      repair();
+      await act();
+      const words = heard(THREE);
+      const { res } = await revoice(from);
+      expect(updatedBooks(res)).not.toContain(THREE);
+      expect(heard(THREE)).toBe(words);
+      expect(heard(ONE)).toBe(heard(TWO));
+    },
+  );
+
+  /* No book was ever unreadable: a "Don't reuse" voice is shared with nobody new. */
+  it('with every book readable, a "Don\'t reuse" character stays apart from both sides', async () => {
+    await reuse();
+    /* A later book that follows her, with a voice of its own. */
+    withBob();
+    writeBook(THREE, [wren({ ...BOB, ...follows(ONE) })]);
+    const { res, words } = await revoice(ONE);
+    expect(updatedBooks(res)).toEqual([ONE, TWO]);
+    expect([ZERO, ONE, TWO, THREE].map((t) => heard(t))).toEqual(['WREN-VOICE', words, words, 'BOB-VOICE']);
+    const other = await revoice(ZERO);
+    expect(updatedBooks(other.res)).not.toContain(ONE);
+    expect(updatedBooks(other.res)).not.toContain(TWO);
+    expect([heard(ONE), heard(TWO)]).toEqual([words, words]);
+  });
+});
+
+it('a "Don\'t reuse" pressed as a design lands does not discard the design (#6712)', async () => {
+  series(on('u1', follows(ZERO)), on('u1'));
+  writeBook(ZERO, [wren(on('u1'))]);
+  /* The library is being read, after the render. */
+  let declined: Promise<{ status: number }> | undefined;
+  scanHook.run = async () => {
+    if (!renders) return;
+    scanHook.run = undefined;
+    declined = post(ONE, 'wren/decline-voice-link', { fromBookId: bookId(ZERO) }).then((r) => r);
+    await declined;
+  };
+  const res = await design({ moveOffUnreadable: false });
+  expect((await declined)?.status).toBe(200);
+  expect([res.status, res.body.error]).toEqual([200, undefined]);
+  expect([ZERO, ONE, TWO, THREE].map((t) => heard(t))).toEqual(['WREN-VOICE', 'DESIGN-1', 'DESIGN-1', 'DESIGN-1']);
 });
 
 /* The window and the refusal of any other design (#6429) go by the same list of books. */
@@ -476,6 +689,36 @@ it.each(Object.keys(ways))('a design from the drawer is refused beside %s', asyn
   expect(res.status).toBe(500);
   expect(res.body.error).toMatch(/Book Three" in this series could not be read/);
   expectKept(before);
+});
+
+describe('a broken book whose series name is spelled differently (#6712)', () => {
+  const respell = (name: string) => {
+    const state = JSON.parse(readFileSync(file(THREE, 'state.json'), 'utf8'));
+    writeFileSync(file(THREE, 'state.json'), JSON.stringify({ ...state, series: name }));
+    ways['a broken cast.json'](THREE);
+  };
+  const spellings = ['The hollow tide', ' The Hollow Tide ', 'The Hollow Tide.'];
+
+  it.each(spellings)('"%s": its voice is kept, and the window names it', async (name) => {
+    series(on('u1'));
+    respell(name);
+    const before = voiceFiles();
+    const panel = await design({ moveOffUnreadable: false });
+    expect(panel.status).toBe(500);
+    expect(panel.body.error).toMatch(/Book Three" in this series could not be read/);
+    const res = await design();
+    expect([res.status, res.body.error]).toEqual([200, undefined]);
+    expect((await approve(res.body.voiceId)).body.unreadableBooks).toEqual([THREE]);
+    expectKept(before);
+  });
+
+  it('a different series in the same folder is neither', async () => {
+    series(on('u1'));
+    respell('The Salt Road');
+    const panel = await design({ moveOffUnreadable: false });
+    expect([panel.status, panel.body.voiceId]).toEqual([200, 'qwen-u1']);
+    expect((await approve('qwen-u1')).body.unreadableBooks).toEqual([]);
+  });
 });
 
 describe('the ways such a design can go wrong (#6601)', () => {
@@ -500,6 +743,19 @@ describe('the ways such a design can go wrong (#6601)', () => {
     expect(res.body.error).toMatch(/voice changed while it was being designed/);
     expectKept(before);
     expect(heard(ONE, 'bob')).toBe('BOB-VOICE');
+  });
+
+  it('a copy that no row takes is removed (#6712)', async () => {
+    writeVoice('qwen-u1', 'WREN-VOICE');
+    writeBook(ONE, [wren(on('u1')), bob(BOB)]);
+    writeBook(THREE, [wren(on('u1'))]);
+    withBob();
+    ways['a broken cast.json'](THREE);
+    const before = voiceFiles();
+    Object.assign(hook, { at: 'copied', run: linkToBob });
+    expect((await design()).status).toBe(500);
+    expect(hook.at).toBe('');
+    expect(voiceFiles()).toEqual(before);
   });
 
   it('the same link while a marked group moves, in a design from the drawer', async () => {

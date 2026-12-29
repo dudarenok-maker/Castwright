@@ -108,8 +108,13 @@ export function isSeparatedVoiceSync(voiceUuid: string): boolean {
    voice. No record: an empty one. An OwnStamp: the same stamp plus `declined: true`, so
    isOwnSeparatedVoice still reads it. Anything else (already a "Don't reuse" record, or
    one that cannot be read, which already reads as one) is left alone. Returns the undo
-   for a failed write after it, or undefined when nothing changed. */
-export async function markDeclineSeparatedVoice(voiceUuid: string): Promise<(() => Promise<void>) | undefined> {
+   for a failed write after it, or undefined when nothing changed.
+   `splitFrom` (#6712), for a copy just made: the keys of the voice it left to a book of the
+   series that could not be read (read back by splitChainTest, series-voice-group.ts). */
+export async function markDeclineSeparatedVoice(
+  voiceUuid: string,
+  splitFrom?: string[],
+): Promise<(() => Promise<void>) | undefined> {
   const p = separatedVoicePath(voiceUuid);
   let body: string;
   try {
@@ -121,7 +126,7 @@ export async function markDeclineSeparatedVoice(voiceUuid: string): Promise<(() 
   }
   const stamp = parseRecord(body);
   if (!stamp || stamp.declined === true) return undefined;
-  await writeFile(p, JSON.stringify({ ...stamp, declined: true }));
+  await writeFile(p, JSON.stringify({ ...stamp, declined: true, ...(splitFrom?.length ? { splitFrom } : {}) }));
   return () => writeFile(p, body).catch(() => {});
 }
 
@@ -141,6 +146,17 @@ export function isDeclineSeparatedVoiceSync(voiceUuid: string, heldByDecliner: b
   const stamp = parseRecord(body);
   if (!stamp) return true;
   return stamp.declined === true || heldByDecliner;
+}
+
+/* #6712 -- the keys `voiceUuid` was split from, nearest first; none for any other voice. */
+export function readSplitFromSync(voiceUuid: string | null | undefined): string[] {
+  if (!voiceUuid) return [];
+  try {
+    const { splitFrom } = (parseRecord(readFileSync(separatedVoicePath(voiceUuid), 'utf8')) ?? {}) as { splitFrom?: unknown };
+    return Array.isArray(splitFrom) ? splitFrom.filter((k): k is string => typeof k === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 /* A non-empty record's stamp, or null when it is not a JSON object. */
