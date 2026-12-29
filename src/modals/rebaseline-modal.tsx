@@ -1155,6 +1155,8 @@ function ProposeStep({
         const offersCarried =
           p.status === 'ready' && p.proposedVoiceId === character.overrideTtsVoices?.qwen?.name;
         const members = character.members ?? [character];
+        /* #6792 — the members of a row can have other names than it, two of them in one book. */
+        const ofOther = (m: Character) => (m.name === character.name ? '' : ` of ${m.name}`);
         const voiceFrom =
           offersCarried && qwenVoiceName(home) !== p.proposedVoiceId
             ? members.find((m) => qwenVoiceName(m) === p.proposedVoiceId)
@@ -1163,7 +1165,7 @@ function ProposeStep({
           p.status === 'ready'
             ? members.flatMap((m) => {
                 const name = hasClone(m) ? undefined : chosenVoice(m, projectEngine);
-                return name && name !== p.proposedVoiceId ? [`${name} in ${inBookOf(m)}`] : [];
+                return name && name !== p.proposedVoiceId ? [`${name}${ofOther(m)} in ${inBookOf(m)}`] : [];
               })
             : [];
         const cloneRow = members.find(hasClone);
@@ -1289,7 +1291,7 @@ function ProposeStep({
                         data-testid={`rebaseline-voice-from-${p.characterId}`}
                         className="mt-1 text-[11px] text-ink/70 leading-relaxed break-words"
                       >
-                        This is the voice from {inBookOf(voiceFrom)}.
+                        This is the voice{ofOther(voiceFrom)} from {inBookOf(voiceFrom)}.
                       </p>
                     )}
                     {offersCarried && character.someWithoutVoice && (
