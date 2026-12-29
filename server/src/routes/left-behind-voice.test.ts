@@ -36,11 +36,18 @@ vi.mock('../gpu/gpu-load.js', () => ({
 const forkHook = vi.hoisted(() => ({
   run: undefined as undefined | (() => Promise<void>),
   afterScan: undefined as undefined | (() => void),
+  atConfirmed: undefined as undefined | (() => Promise<void>),
 }));
 vi.mock('../workspace/voice-uuid-fork.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/voice-uuid-fork.js')>();
   return {
     ...actual,
+    readBookCastConfirmed: async (dir: string) => {
+      const run = forkHook.atConfirmed;
+      forkHook.atConfirmed = undefined;
+      await run?.();
+      return actual.readBookCastConfirmed(dir);
+    },
     scanVoiceHolders: async (...args: Parameters<typeof actual.scanVoiceHolders>) => {
       const out = await actual.scanVoiceHolders(...args);
       const run = forkHook.afterScan;
@@ -212,6 +219,7 @@ beforeEach(() => {
   rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   forkHook.run = undefined;
   forkHook.afterScan = undefined;
+  forkHook.atConfirmed = undefined;
   fetchMock.mockReset();
   fetchMock.mockResolvedValue(okAudio());
   writePt('qwen-k', 'K-VOICE');
@@ -1362,6 +1370,30 @@ describe('a linked row whose source has another voice (#6597)', () => {
       let other: number | undefined;
       fetchMock.mockImplementationOnce(async () => {
         other = (await design('Book Three', 'wren')).status;
+        return okAudio();
+      });
+
+      const res = await design('Book Two', 'wren');
+
+      expect([res.status, other], JSON.stringify(res.body)).toEqual([200, 200]);
+      expect(wren('Book Two').voiceUuid).toBeTruthy();
+      expect(wren('Book Three').voiceUuid).toBe(wren('Book Two').voiceUuid);
+    });
+
+    /* #4072 -- the other book's whole design after this one has read its row back and before it
+       reads it again for the landing: the row is now on the uuid that design minted. */
+    it.each([
+      ['nobody protects', () => old('wren')],
+      ['left behind', () => y()],
+    ])('#4072: a whole design of the link after the render is read back, rows %s', async (_what, make) => {
+      x();
+      writeBook('Book Two', 2, [make()]);
+      writeBook('Book Three', 3, [make()]);
+      let other: number | undefined;
+      fetchMock.mockImplementationOnce(async () => {
+        forkHook.atConfirmed = async () => {
+          other = (await design('Book Three', 'wren')).status;
+        };
         return okAudio();
       });
 

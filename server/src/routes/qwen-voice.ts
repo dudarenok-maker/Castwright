@@ -97,6 +97,7 @@ import {
   declinerUuidsOf,
   strangerToOrigin,
   type ApartTest,
+  type WriteOrigin,
 } from '../workspace/series-voice-group.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
@@ -2231,7 +2232,7 @@ async function ensureCharacterVoiceUuidStep(
    The design lock is per book, so two books of one series can mint the same
    uuid-less link at once ("Design full cast" on two books); each minting its own
    uuid let their walks race and split the link across two voices. */
-const seriesMints = new Map<string, Promise<string | undefined>>();
+const seriesMints = new Map<string, { origin: WriteOrigin; minting: Promise<string | undefined> }>();
 const seriesMintKey = (series: { author: string; series: string }, linkId: string): string =>
   JSON.stringify([series.author, series.series, linkId]);
 
@@ -2255,15 +2256,18 @@ async function readOrMintVoiceUuid(
     for (let inFlight = seriesMints.get(key); inFlight; inFlight = seriesMints.get(key)) {
       /* #4072 (review pass 1) — a mint that stamped some books and then failed
          still names its uuid (withStampedUuid): adopt that one, never a new one. */
-      const adopted = await inFlight.catch((e: unknown) => (e as { stampedVoiceUuid?: string } | undefined)?.stampedVoiceUuid);
-      if (adopted) return stampOwnRow(bookDir, characterId, adopted, linkId);
+      const adopted = await inFlight.minting.catch((e: unknown) => (e as { stampedVoiceUuid?: string } | undefined)?.stampedVoiceUuid);
+      /* #6597 -- never from somebody else on the link id (plan 317, rows 51 to 57). */
+      if (adopted && !(await strangerToOrigin(inFlight.origin))(character, bookDir)) {
+        return stampOwnRow(bookDir, characterId, adopted, linkId);
+      }
     }
     const minting = mintSeriesVoiceUuid(bookDir, characterId, linkId, seriesFilter);
-    seriesMints.set(key, minting);
+    seriesMints.set(key, { origin: { bookDir, characterId }, minting });
     try {
       return await minting;
     } finally {
-      if (seriesMints.get(key) === minting) seriesMints.delete(key);
+      if (seriesMints.get(key)?.minting === minting) seriesMints.delete(key);
     }
   }
   return mintBookVoiceUuid(bookDir, characterId, unconfirmed);
@@ -3294,9 +3298,15 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
         const left = !!p.moveOffUnreadable && (await leaveUnreadableKey(p, watcher.key, confirmed));
         if (!left && confirmed) await moveOwnGroup(p, watcher.key);
         const grouped = (await readRows(p.bookDir)).find((c) => c.id === p.characterId);
-        if (grouped && qwenStorageKey(grouped, p.characterId) !== qwenStorageKey(now, p.characterId)) {
+        const groupedKey = grouped && qwenStorageKey(grouped, p.characterId);
+        if (grouped && groupedKey === watcher.mintedTo) {
+          /* #4072 -- another design of this link minted and stamped her row since it was read:
+             that is the voice to land on. The landing still asks who else is on it. */
+          current = grouped;
+          watcher.key = watcher.mintedTo;
+        } else if (grouped && groupedKey !== qwenStorageKey(now, p.characterId)) {
           /* A key no move here gave her came with a link or a voice made meanwhile. */
-          if (qwenStorageKey(grouped, p.characterId) !== watcher.movedTo) throw new DesignVoiceChangedError();
+          if (groupedKey !== watcher.movedTo) throw new DesignVoiceChangedError();
           movedFrom = qwenStorageKey(now, p.characterId);
           current = grouped;
           watcher.key = watcher.movedTo;
