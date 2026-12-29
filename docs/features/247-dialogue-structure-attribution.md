@@ -293,14 +293,18 @@ a pronoun, its gender matches the labelled speaker in 27, differs in 6 and canno
     - An article (`articles`; en, de, es, fr) is no name stem when the name has other words.
     - A title (`titles`) standing before a capitalised word that is none of its holder's names
       names nobody (`said Captain Hall` beside `Captain Dale`). A holder with no other name word
-      may be the person meant, and a title alone names as before.
+      may be the person meant, and a title alone names as before. `of`, `von`, `de` and the
+      like are read past only where the holder's name has that particle (`the King of Spain`
+      can be King Philip).
     - A German sentence does not end at the dot of an abbreviation, initial or number, or before
       a lowercase word. Where the verb's sentence names nobody, the first name of the last
       sentence that does is taken. The German `abbreviations` list is also read by the stage-2
       unit builder and the wrapped-line test.
     - In English and German (`phrasePrepositions`), where the nearest name before the verb stands
       in a phrase, between the commas behind the subject, or is the object in `… X and said`, the
-      first name or subject pronoun of the sentence is taken. Not after a relative pronoun
+      first name or subject pronoun of the sentence is taken. A phrase ends at punctuation
+      (`Anna stand auf, Tom fragte`), and the object rule does not reach past a comma (`Als
+      Anna ging, stand Tom auf und sagte`). Not after a relative pronoun
       (`at Ben, who said`), nor where a name stands directly behind the verb. Spanish and French
       are unchanged: no labelled text to measure them on.
 
@@ -310,13 +314,16 @@ a pronoun, its gender matches the labelled speaker in 27, differs in 6 and canno
 
 11. **Words that are not speech tags (#6720).** A possessive or demonstrative that opens a
     name of two or more words is no name stem (`determiners`). Chinese storyteller openers
-    (`却说`, `话说`, `且说`) are no verb at a line start or after `。！？!?…`, unless one of
-    `完到得不道` or a mark follows, or the text ends in a colon. Words such as `左右` between an
+    (`却说`, `话说`, `且说`) are no verb at a line start or after `。！？!?…` where a cast name
+    (perhaps behind `那` or `这`), `当下`, `当日` or `看官` follows and the text ends in no
+    colon; anything else (`话说出口`) keeps the verb. Words such as `左右` between an
     addressee marker and a name do not hide the marker. A short piece in the primary marks is
-    a term, and stays narration, only with a sign of one: `字`, `号`, `之语` or `的告示` behind
-    it, or `名曰`, `匾`, `上写` or `写着` in front; with a speech or beat verb in its sentence,
-    or in front of `字` a verb that gives words out (`吐出`), it stays speech. In doubt it is
-    speech: the narrator reads a term, so a wrong one overrules a model that had the speaker.
+    a term, and stays narration, only with a sign of one: `号`, `之语` or `的告示` behind it,
+    or `名曰`, `匾`, `上写` or `写着` in front. A piece counted with `字` needs a word of
+    writing or reading right in front (`写下`, `刻着`, `看着`, `盯着那个`, `上只有`), or `匾`,
+    or `字样` behind. With a speech or beat verb in its sentence it stays speech. In doubt it
+    is speech: the narrator reads a term, so a wrong one overrules a model that had the
+    speaker.
     English `yell` is matched as whole words. In a tag, a preposition that is a word of the
     name (`Duke of Marlow`) opens no phrase, and `l'homme` is the cast's `Homme` where there
     is one.

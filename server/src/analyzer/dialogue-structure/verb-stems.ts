@@ -31,9 +31,15 @@ export function hasStem(text: string, stems: string[], index: NameIndex): boolea
   }
   /* A text that ends in a colon introduces speech, whatever its verb (`曰`, `來報`, which no
      stem list holds): leave it alone. */
-  for (const opener of /[：:]\s*$/u.test(lower) ? [] : (conv.storyOpeners ?? [])) {
+  const openers = /[：:]\s*$/u.test(lower) ? [] : (conv.storyOpeners ?? []);
+  /* What a storyteller opens on: a cast name, or the day or the reader. Anything else is
+     taken for the words themselves (`话说出口`, `话说重了`), which no list can close. */
+  const told = openers.length
+    ? `(?:[那这這]?(?:${[...index.stems.keys(), '当下', '當下', '当日', '當日', '看官'].join('|')}))`
+    : '';
+  for (const opener of openers) {
     lower = lower.replace(
-      new RegExp(`(^\\s*|[。！？!?…\\n]\\s*)${opener}(?![完到得不道：:，,「『“])`, 'gu'),
+      new RegExp(`(^\\s*|[。！？!?…\\n]\\s*)${opener}(?=${told})`, 'gu'),
       '$1 ',
     );
   }

@@ -230,10 +230,11 @@ function rosterIdOf(tok: string, index: NameIndex): string | null {
 
 /* What stands behind a title: a capitalised word, behind a dot where the title is an
    abbreviation (`Mrs. Hall`). */
-const AFTER_TITLE_RE = /(\.?)\s+(?:(?:von|van|zu|of|de|du|del)\s+)?(\p{Lu}[\p{L}'’]+)/uy;
+const AFTER_TITLE_RE = /(\.?)\s+(?:(von|van|zu|of|de|du|del)\s+)?(\p{Lu}[\p{L}'’]+)/uy;
 
 /** #6717 — whether `tok`, ending at `end`, is a title of `id` that stands here before
-    another surname. A holder known by no other word may be the person meant. */
+    another surname. A holder known by no other word may be the person meant. So may one
+    where a particle follows that the holder's name lacks: `the King of Spain` is a place. */
 function titlesSomebodyElse(
   tok: string,
   text: string,
@@ -250,7 +251,8 @@ function titlesSomebodyElse(
     const next = AFTER_TITLE_RE.exec(text);
     if (!next) return false;
     if (next[1] && !abbreviations?.some((a) => a.toLowerCase() === title)) return false;
-    title = straight(next[2].toLowerCase()).replace(/'s$/u, '');
+    if (next[2] && !own.has(next[2])) return false;
+    title = straight(next[3].toLowerCase()).replace(/'s$/u, '');
     /* `Frau Steins Stimme`: the genitive of the holder's own name. */
     if (!titles.includes(title)) return !own.has(title) && !own.has(title.replace(/s$/u, ''));
     end += next[0].length;
@@ -337,6 +339,17 @@ function subjectBehind(
   if (!phrasePrepositions) return null;
   const idAt = new Map(names.map((n) => [n.start, n.id]));
   const at = toks.findIndex((t) => t.start === nearest.start);
+  /* Whether no punctuation parts token `i` from the next one, but for the dot of an
+     abbreviation or initial: `to the Queen, Tom` and `stand auf, Tom` are no phrases. */
+  const joined = (i: number) => {
+    const { tok, start } = toks[i];
+    const gap = text.slice(start + tok.length, toks[i + 1].start);
+    if (/^[\s'’-]*$/u.test(gap)) return true;
+    return (
+      /^\.\s*$/u.test(gap) &&
+      (tok.length === 1 || !!index.conventions.abbreviations?.some((a) => a.toLowerCase() === tok))
+    );
+  };
   /* Back over the rest of the name, and its title and article: `to the old Queen`. A
      preposition that is a word of that name (`Duke of Marlow`) opens nothing, nor does the
      one in `the voice of Tom`. */
@@ -347,10 +360,11 @@ function subjectBehind(
       const partOfName =
         idAt.get(start) === id || titles?.includes(tok) || index.ownWords.get(id)?.has(tok);
       if (!partOfName && !articles?.includes(tok)) break;
+      if (!joined(j)) return false;
       j--;
     }
     if (j < 0 || VOICE_WORD_RE.test(toks[j - 1]?.tok ?? '')) return false;
-    return phrasePrepositions.includes(toks[j].tok);
+    return joined(j) && phrasePrepositions.includes(toks[j].tok);
   };
   const sentence = sentenceStarts(text, index).filter((s) => s <= nearest.start).at(-1) ?? 0;
   const subjectAt = toks.findIndex(
@@ -359,7 +373,8 @@ function subjectBehind(
       t.start < nearest.start &&
       (idAt.has(t.start)
         ? idAt.get(t.start) !== nearest.id && !opensPhrase(i, idAt.get(t.start)!)
-        : isPronounToken(t.tok, index) && !phrasePrepositions.includes(toks[i - 1]?.tok)),
+        : isPronounToken(t.tok, index) &&
+          !(phrasePrepositions.includes(toks[i - 1]?.tok) && joined(i - 1))),
   );
   if (subjectAt < 0) return null;
   const subject = toks[subjectAt];
@@ -369,8 +384,10 @@ function subjectBehind(
   const aside =
     /^\p{L}*,\s*[^,]*,\s*$/u.test(between) &&
     !/^\p{L}*,\s*$/u.test(text.slice(subject.start + subject.tok.length, nearest.start));
-  /* `… Tom und sagte`, `… Tom an und sagte`. */
+  /* `… Tom und sagte`, `… Tom an und sagte`. Not behind a comma: in `Als Anna ging, stand
+     Tom auf und sagte` the name is the subject of its own clause. */
   const object =
+    !/[,;:]/u.test(text.slice(subject.start, nearest.start)) &&
     tagClauseConjunctions?.includes(toks[verbIdx - 1]?.tok) &&
     (at === verbIdx - 2 ||
       (at === verbIdx - 3 && phrasePrepositions.includes(toks[verbIdx - 2].tok)));

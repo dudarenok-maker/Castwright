@@ -51,8 +51,8 @@ export interface LanguageConventions {
       道). They are taken out of a text before it is searched for a verb. */
   nonSpeechWords?: string[];
   /** #6720, Chinese: a storyteller's words that open a new matter (`却说`) and hold a verb
-      character. Taken out only where one opens a sentence or clause and no speech
-      follows: `他却说：` is speech, and `把话说完` holds the same characters. */
+      character. Taken out only where one opens a text or sentence, a cast name or the
+      like follows, and the text ends in no colon: `话说出口` keeps its verb. */
   storyOpeners?: string[];
   /** #6681, German: the verb stems added for the start-of-word rule. A verb
       only these match takes the first name of its sentence, not the nearest. */
@@ -92,7 +92,8 @@ export interface LanguageConventions {
       the palace people are asked, not speaking). */
   addresseeFillers?: string[];
   /** #6720, Chinese: a quoted piece this long or shorter, set inside a sentence that has no
-      speech or beat verb, is a term (`看着「报仇」两个字`), not speech. */
+      speech or beat verb and shows a sign of a term (`看着「报仇」两个字`, `「芦洲」号`), is a
+      term, not speech. */
   quotedTermMaxChars?: number;
   /** Words whose trailing period does not end a sentence (`Mr`, `Dr`), without
       the period, case-sensitive. Read by `splitUnitSentences` (#2366), `wrapped-lines.ts`

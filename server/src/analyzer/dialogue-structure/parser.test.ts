@@ -2610,11 +2610,10 @@ describe('parser — Chinese words that are no speech tag (#6720)', () => {
   it.each([
     '王明看着「报仇」两个大字。',
     '王明上了公司船“芦洲”号。',
-    '王明讲起『兀』字来。',
   ])('a quoted term in narration is not speech: %s', (body) => {
     expect(speech(body)).toEqual([]);
   });
-  it.each(['王明口稱「娘娘」。', '王明贊唱「謝恩」。', '王明喊「救命」就跑。', '王明道：「好」', '「好。」王明点头。', '王明听见「救命！」两字。'])(
+  it.each(['王明口稱「娘娘」。', '王明贊唱「謝恩」。', '王明喊「救命」就跑。', '王明道：「好」', '「好。」王明点头。', '王明听见「救命！」两字。', '王明讲起『兀』字来。'])(
     'keeps a spoken line: %s',
     (body) => {
       expect(speech(body)).toHaveLength(1);
@@ -2661,7 +2660,7 @@ describe('parser — review pass 1 of #6720', () => {
     ['de', ['Anna', 'Tom'], 'Als Tom an Anna vorbeiging, sagte sie: „Komm.“', 'Anna'],
     ['fr', ['Madame Roche'], '« Non », dit Mme Pierre.', 'nobody'],
     ['fr', ['Madame Roche'], '« Non », dit Mlle Pierre.', 'nobody'],
-    ['de', ['Frau Stein'], '„Nein“, sagte Frau von Holz.', 'nobody'],
+    ['de', ['Frau Stein'], '„Nein“, sagte Frau von Holz.', 'Frau Stein'],
     ['en', ['Duke of Marlow'], '“No,” said the Duke of Dale.', 'nobody'],
     ['en', ['Duke of Marlow'], '“No,” said the Duke of Marlow.', 'Duke of Marlow'],
     ['de', ['Frau Stein'], 'Frau Steins Stimme sagte: „Komm.“', 'Frau Stein'],
@@ -2735,5 +2734,92 @@ describe('parser — review pass 1 of #6720', () => {
     '大家管他名曰“老狐狸”。',
   ])('a term stays narration: %s', (body) => {
     expect(read('zh', ['王明'], body)).toHaveLength(0);
+  });
+});
+
+describe('parser — review pass 2 of #6720', () => {
+  const read = (lang: string, cast: string[], body: string) => {
+    const idx = buildNameIndex(cast.map((c) => ({ id: c, name: c })), conventionsFor(lang)!);
+    return spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId ?? 'nobody');
+  };
+
+  it.each([
+    'When Alice curtsied to the Queen, Tom said, “Go.”',
+    'After Alice had left with the doctor, Tom said, “Go.”',
+    'When she sat with the doctor, Tom said, “Go.”',
+    'That was what Alice had dreamed of, Tom said. “It was sad.”',
+    'When Alice looked at Tom, Tom said, “Go.”',
+    'Alice turned to the Doctor. Tom said, “Go.”',
+  ])('punctuation ends a phrase: %s', (body) => {
+    expect(read('en', ['Alice', 'Tom'], body)).toEqual(['Tom']);
+  });
+
+  it.each([
+    'Anna stand auf, Tom fragte: „Wohin?“',
+    'Anna machte die Tür zu, Tom sagte: „Komm.“',
+    'Anna hörte zu; Tom sagte: „Komm.“',
+    'Als Anna ging, stand Tom auf und sagte: „Komm.“',
+    'Als Anna kam, erhob sich Tom und sagte: „Komm.“',
+  ])('punctuation ends a phrase: %s', (body) => {
+    expect(read('de', ['Anna', 'Tom'], body)).toEqual(['Tom']);
+  });
+
+  it('keeps the subject past a word with a preposition', () => {
+    const body = 'After a word with the doctor, Alice turned to Tom and said, “Go.”';
+    expect(read('en', ['Alice', 'Tom'], body)).toEqual(['Alice']);
+  });
+
+  it.each(
+    [
+      '话说出口，王明就后悔了。',
+      '话说了一半，王明停住了。',
+      '话说出来，王明自己也愣住了。',
+      '话说一半，王明又咽了回去。',
+      '话说罢，王明拂袖而去。',
+      '话说清楚了，王明松了口气。',
+      '话说重了，王明有些不安。',
+      '话说着，王明站了起来。',
+      '話說出口，王明就後悔了。',
+      '王明低下头。话说出口，他就后悔了。',
+    ].map((tag) => `“我去。”${tag}`),
+  )('`话说` before anything but a name keeps its verb: %s', (body) => {
+    expect(read('zh', ['王明'], body)).toEqual(['王明']);
+  });
+
+  it.each([
+    '王明艰难地发出“救命”两个字。',
+    '王明清清楚楚地讲了“不去”两个字。',
+    '王明低声重复“不要”两个字。',
+    '王明从喉咙里溢出一个“嗯”字。',
+    '王明送了他一个“滚”字，转身就走。',
+    '王明瞧也不瞧，赏了他一个“滚”字。',
+    '王明写完信，长叹一个“滚”字。',
+    '王明的回答是“好”一个字。',
+  ])('a counted word stays speech: %s', (body) => {
+    expect(read('zh', ['王明'], body)).toHaveLength(1);
+  });
+
+  it.each([
+    '纸上只有“速归”二字。',
+    '石碑上刻着“禁地”两个字。',
+    '王明在墙上写了一个“拆”字。',
+    '王明提笔写下“宁静”二字。',
+    '他认得那个“王”字。',
+    '楼上悬着金字一匾“习礼楼”三个大字。',
+    '王明又看了批文，有“遵例保举”字样。',
+  ])('a written word stays narration: %s', (body) => {
+    expect(read('zh', ['王明'], body)).toHaveLength(0);
+  });
+
+  it.each([
+    ['en', 'King Philip', '“Go,” said the King of Spain.'],
+    ['en', 'Bishop Grantly', '“Go,” said the Bishop of Durham.'],
+    ['de', 'König Friedrich', '„Nein“, sagte der König von Preußen.'],
+    ['fr', 'Reine Margot', '« Non », dit la reine de France.'],
+    ['de', 'Graf von Holm', '„Nein“, sagte Graf von Holm.'],
+  ])('%s: a place behind a title is no surname, %s', (lang, holder, body) => {
+    expect(read(lang, [holder, 'Tom'], body)).toEqual([holder]);
   });
 });
