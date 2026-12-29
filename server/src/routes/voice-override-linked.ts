@@ -47,7 +47,7 @@ import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { itemFailureReason, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
-import { declinerUuidsOf, inGroup } from '../workspace/series-voice-group.js';
+import { declinerUuidsOf, inGroup, splitChainTest, type ChainRow } from '../workspace/series-voice-group.js';
 import { RetryableForkError, voiceFileRenderedOutside } from '../workspace/voice-uuid-fork.js';
 import {
   mintVoiceCopy,
@@ -64,6 +64,7 @@ import {
   forgetSeparatedVoice,
   isDeclineSeparatedVoiceSync,
   markDeclineSeparatedVoice,
+  readSplitFromSync,
   recordSeparatedVoice,
   UNNAMED_OWN_STAMP,
 } from '../workspace/separated-voices.js';
@@ -261,20 +262,27 @@ voiceOverrideLinkedRouter.post(
           ? undefined
           : source.voiceUuid;
       /* Series-mates (confirmed, same author+series, source book excluded). */
-      const { records: siblings, unreadable } = await scanSeriesFullCharactersForBookId(bookId);
+      const { records: siblings, unreadable, unconfirmed } = await scanSeriesFullCharactersForBookId(bookId);
       const unreadableBooks = [...new Set(unreadable.map((b) => b.bookTitle))].sort();
 
       /* The group decision (series-voice-group.ts). The decliner uuids are read once, here,
          before the walk over the books. */
+      const declinerUuids = declinerUuidsOf([
+        ...sourceCast.characters,
+        ...siblings.map((r) => r.character as PersistedCharacter),
+      ]);
+      /* #6712 -- a book whose cast is not confirmed neither joins the halves of a split voice nor
+         records a split. */
+      const { castConfirmed } = sourceLocated.state;
       const groupSource = {
         row: source,
         bookId,
         canonicalVoiceId,
         linkIdOf: (row: PersistedCharacter, rows: PersistedCharacter[]) => voiceLinkId(asRejoining(row), rows),
-        declinerUuids: declinerUuidsOf([
-          ...sourceCast.characters,
-          ...siblings.map((r) => r.character as PersistedCharacter),
-        ]),
+        declinerUuids,
+        splitChain: castConfirmed
+          ? await splitChainTest({ row: source as ChainRow, bookId, declinerUuids })
+          : undefined,
       };
 
       /* PR #4109 review passes 4 (🟠2) and 5 (🟠1) -- the scan above is lock-free, and a decline
@@ -389,7 +397,11 @@ voiceOverrideLinkedRouter.post(
             /* A "Don't reuse" voice stays one on the uuid it moves to. */
             const from = voice.row.voiceUuid;
             if (copy && from && isDeclineSeparatedVoiceSync(from, groupSource.declinerUuids.has(from))) {
-              await markDeclineSeparatedVoice(copy.voiceUuid);
+              /* #6712 -- a book that cannot be read stays on the voice left here. */
+              const earlier = readSplitFromSync(from);
+              const splits = castConfirmed && (earlier.length || unreadable.length || unconfirmed.length);
+              const split = splits ? [fromKey, ...earlier] : undefined;
+              await markDeclineSeparatedVoice(copy.voiceUuid, split);
             }
             left = { fromKey, fromUuid: from, copy };
             uuid = copy?.voiceUuid;

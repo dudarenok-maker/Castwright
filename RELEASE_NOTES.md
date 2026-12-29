@@ -94,6 +94,7 @@
 - **In Pinokio, Start is no longer offered while an Install, Update or Reset is still running,** so none of them can be broken by starting the app half-way. (#6460)
 - **Quoted passages in Markdown books no longer keep their `>` marks.** The mark showed on screen and went to the voice with the words. This covers pasted text too. Import a book again to get this. (#6537)
 - **One damaged book in your library no longer stops you from re-voicing a series,** and Castwright tells you when it can't read a book of that series, or when a change fails. (#6601)
+- **Designing a new voice no longer replaces the voice of a book Castwright can't read.** This could happen with a voice you designed before confirming the cast, or one made with "Don't reuse". Castwright now saves nothing and tells you which book to repair first. (#6702)
 - **Links on the release notes page are now links you can tap.** They showed as brackets and a long address, which could make the page wider than a phone screen. The What's new banner shows just the link's words. (#6660)
 - **Keeping a voice preview no longer pauses for several seconds when its optional files are missing.** (#6656)
 - **In English books, more spoken lines get the right speaker when the text says “he said” or “she said” and names somebody else nearby.** Analyse a book again to get this. (#6679)
@@ -104,6 +105,7 @@
 - **MOBI chapters no longer take a whole paragraph, a “Contents” label, most web addresses or a footnote mark as their title.** Contents, copyright and similar pages are still left out of the audiobook. Books you already imported keep their titles. (#6733)
 - **The Qwen 1.7B model no longer unloads a few seconds after you load it.** It now stays for its usual idle time, two minutes by default. (#6727)
 - **Captions now export for chapters that have voice tags such as [sighs], and the tags no longer appear in them.** Chapters with a double space or a line break inside a sentence export too. (#6722)
+- **On a graphics card with little memory, a long chapter that uses both Qwen voice sizes no longer stops for about three minutes to restart the voice engine.** It restarts it between two lines, which takes a minute or two, and keeps what it already made. (#6728)
 
 # Castwright 1.18.0
 
