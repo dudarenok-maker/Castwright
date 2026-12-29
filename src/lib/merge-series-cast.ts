@@ -233,26 +233,31 @@ export function mergeSeriesCast(
   };
 
   /* The first design of a row with an old "Don't reuse" mark separates it, and takes along the rows
-     on its link id: in its own book, and in a book where one of them is linked to it. */
+     on its link id (its own id, when it only borrowed one): in its own book, and in a book where one
+     of them is linked to it. */
   const rawLinkId = ({ row }: Node) => row.voiceId ?? row.id;
   const goesAlong = (n: Node, to: Node): boolean => {
-    if (!n.row.declinedVoiceFrom?.length || rawLinkId(to) !== rawLinkId(n)) return false;
-    if (to.bookId === n.bookId) return !apart(n, to);
+    const from = asDesigned(n);
+    if (!n.row.declinedVoiceFrom?.length || rawLinkId(to) !== from.linkId) return false;
+    if (to.bookId === n.bookId) return !apart(from, to);
     return nodes.some(
-      (x) => x.bookId === to.bookId && rawLinkId(x) === rawLinkId(n) && chainOf(x).includes(n),
+      (x) => x.bookId === to.bookId && rawLinkId(x) === from.linkId && chainOf(x).includes(n),
     );
   };
 
   /* Would a new design for `n` change what `to` plays? With a uuid it writes that uuid's file,
      for everybody on it: no mark counts there, but a row that left the share is moved off first.
      Without one the row gets a uuid together with the rows on its link id. A row that left the
-     share and that `n` follows is one group with it, and gets the new voice too. */
+     share and that `n` follows is one group with it, and gets the new voice too. When `n` itself
+     left the share, it keeps the uuid of its own voice, for the rows linked to it. */
   const designChanges = (n: Node, to: Node): boolean => {
     if (!playsDesign(to)) return false;
     const from = asDesigned(n);
     const { voiceUuid, voiceId, ownVoiceId } = to.row;
     const left = !!ownVoiceId && ownVoiceId === voiceId;
     const oneGroup = left && chainOf(n).includes(to);
+    const kept = n.borrows && hasSlot(n.row) ? n.row.voiceUuid : undefined;
+    if (kept && to.c.voiceUuid === kept && chainOf(to).includes(n)) return true;
     const onUuid = from.row.voiceUuid;
     if (onUuid) {
       return to.c.voiceUuid === onUuid && (oneGroup || !left || !hasSlot(to.row));

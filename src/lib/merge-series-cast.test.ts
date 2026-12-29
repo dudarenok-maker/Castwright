@@ -601,6 +601,7 @@ describe('mergeSeriesCast — one row is what one approve writes (#6604)', () =>
     ['on one uuid', uuid('u1'), uuid('u1'), true],
     ['on one uuid, whatever the marks say', uuid('u1', { notLinkedTo: [{ bookId: 'b2', characterId: 'bob' }] }), uuid('u1'), true],
     ['on one uuid the other left, which moves off first', uuid('u1'), uuid('u1', { voiceId: 'wren', ownVoiceId: 'wren' }), false],
+    ['on one uuid the other left, also when linked to this one', uuid('u1'), uuid('u1', { voiceId: 'wren', ownVoiceId: 'wren', ...link('b1', 'wren'), notLinkedTo: [{ bookId: 'b1', characterId: 'wren' }] }), false],
     ['on one uuid it only borrowed, which it leaves', uuid('u1', { voiceId: 'x', ownVoiceId: 'x' }), uuid('u1'), false],
     ['on two uuids', uuid('u1'), uuid('u2'), false],
     ['beside a My voice', uuid('u1'), { voiceUuid: 'u1', ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'x', libraryUuid: 'l' } } }, false],
@@ -646,11 +647,51 @@ describe('mergeSeriesCast — one row is what one approve writes (#6604)', () =>
     /* A linked row goes along, also one marked "Not the same character", with the rows on its voice. */
     expect(across(marked, { ...link('b1', 'wren'), ...notWren })).toEqual(['b2:bob']);
     expect(across({}, { ...link('b1', 'wren'), ...notWren })).toBeUndefined();
+    const left = { voiceId: 'x', ownVoiceId: 'x' };
+    expect(across({ ...marked, ...left }, { ...link('b1', 'wren'), ...notWren })).toEqual(['b2:bob']);
     expect(across(marked, notWren)).toBeUndefined();
     const linked = char({ id: 'cid', name: 'Cid', sourceBookId: 'b2', voiceId: 'wren', ...link('b1', 'wren') });
     expect(across(marked, notWren, linked)).toEqual(['b2:bob']);
     expect(across(marked, notWren, { ...linked, voiceId: 'cid' })).toBeUndefined();
     expect(across(marked, notWren, { ...linked, sourceBookId: 'b3' })).toBeUndefined();
+  });
+
+  /* A row that left a share is moved to its own id by its design, and only then separated. */
+  it('names who a "Don\'t reuse" row that left a share takes along from its own id', () => {
+    const reach = (one: Partial<Character>) =>
+      ids(
+        mergeSeriesCast(
+          [
+            char({ id: 'wren', name: 'Wren', voiceId: 'x', ownVoiceId: 'x', ...one }),
+            char({ id: 'bob', name: 'Bob', voiceId: 'wren', ...qwen('qwen-wren') }),
+          ],
+          [],
+          'b1',
+        )[0].designReaches,
+      );
+    expect(reach({ declinedVoiceFrom: ['b9'] })).toEqual(['b1:bob']);
+    /* Nor does a uuid it has left over, which goes with the link. */
+    expect(reach({ declinedVoiceFrom: ['b9'], voiceUuid: 'u1' })).toEqual(['b1:bob']);
+    expect(reach({})).toBeUndefined();
+  });
+
+  /* A row that left a share keeps the uuid of its own voice, and who is linked to it plays that. */
+  it('names a character on another row that is linked to one with a voice of its own', () => {
+    const left = { voiceId: 'x', ownVoiceId: 'x' };
+    const reach = (one: Partial<Character>, two: Partial<Character>) => {
+      const out = mergeSeriesCast(
+        [char({ id: 'bob', name: 'Bob' }), char({ id: 'wren', name: 'Wren', ...left, ...one })],
+        [char({ id: 'b2', name: 'Bob', sourceBookId: 'b2', ...two })],
+        'b1',
+      );
+      expect(out.map((c) => ids(c.members))).toEqual([['b1:bob', 'b2:b2'], ['b1:wren']]);
+      return ids(out[1].designReaches);
+    };
+    expect(reach(uuid('u1'), uuid('u1', link('b1', 'wren')))).toEqual(['b2:b2']);
+    expect(reach(uuid('u1'), uuid('u1'))).toBeUndefined();
+    expect(reach(uuid('u1'), uuid('u2', link('b1', 'wren')))).toBeUndefined();
+    /* With no voice of its own it leaves the uuid. */
+    expect(reach({ voiceUuid: 'u1' }, uuid('u1', link('b1', 'wren')))).toBeUndefined();
   });
 
   /* A design of a row that only borrows its link puts it on its own id, with a voice of its own. */
