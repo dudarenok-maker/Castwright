@@ -1611,7 +1611,7 @@ describe('a design of the other character and a row that left her voice (#6429)'
     },
   );
 
-  it('holders in two other books each get a copy, from one scan of the library', async () => {
+  it('holders in two other books each get a copy, from one scan and one under the lock', async () => {
     const before = start();
     writeBook('Book Three', 3, [
       row('wren-sparrow', {
@@ -1624,7 +1624,7 @@ describe('a design of the other character and a row that left her voice (#6429)'
     ]);
     forkHook.scans = 0;
     expect((await wrenDesign(before.holder)).status).toBe(200);
-    expect(forkHook.scans).toBe(1);
+    expect(forkHook.scans).toBe(2);
     expectOwnCopy();
     expectOwnCopy(readRow('Book Three', 'wren-sparrow'));
   });

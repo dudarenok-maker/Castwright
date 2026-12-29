@@ -31,8 +31,25 @@ vi.mock('../gpu/gpu-load.js', () => ({
   },
 }));
 
-/* A move records its copy between the plan and the writes of the rows. */
-const forkHook = vi.hoisted(() => ({ run: undefined as undefined | (() => Promise<void>) }));
+/* A move records its copy between the plan and the writes of the rows; `afterScan` runs right
+   after the next read of the library. */
+const forkHook = vi.hoisted(() => ({
+  run: undefined as undefined | (() => Promise<void>),
+  afterScan: undefined as undefined | (() => void),
+}));
+vi.mock('../workspace/voice-uuid-fork.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/voice-uuid-fork.js')>();
+  return {
+    ...actual,
+    scanVoiceHolders: async (...args: Parameters<typeof actual.scanVoiceHolders>) => {
+      const out = await actual.scanVoiceHolders(...args);
+      const run = forkHook.afterScan;
+      forkHook.afterScan = undefined;
+      run?.();
+      return out;
+    },
+  };
+});
 vi.mock('../workspace/separated-voices.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/separated-voices.js')>();
   return {
@@ -194,6 +211,7 @@ beforeEach(() => {
   rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   forkHook.run = undefined;
+  forkHook.afterScan = undefined;
   fetchMock.mockReset();
   fetchMock.mockResolvedValue(okAudio());
   writePt('qwen-k', 'K-VOICE');
@@ -1318,5 +1336,118 @@ describe('a linked row whose source has another voice (#6597)', () => {
       expect(sound(wren('Book Two'))).toBe('K-VOICE');
       expect(zedSounds()).toBe('STAGED-BY-SIDECAR');
     });
+  });
+});
+
+/* Plan 317 step 7 -- the plan is asked again under the lock that writes the file. */
+describe('a row that appears between the scan and the landing (#6597)', () => {
+  /* Every voice file and every cast, by its bytes. */
+  const disk = (): Record<string, string> => {
+    const voices = dirname(qwenVoicePtPath('k'));
+    const out: Record<string, string> = {};
+    for (const f of readdirSync(voices).filter((f) => f.endsWith('.pt') && !f.startsWith('qwen-staging-')))
+      out[f] = readFileSync(join(voices, f), 'utf8');
+    for (const t of readdirSync(join(workspaceRoot, 'books', AUTHOR, SERIES)))
+      out[t] = readFileSync(castPath(t), 'utf8');
+    return out;
+  };
+  /* Right after the first read of the library, `write` lands; answers the disk as it left it. */
+  const landsAfterTheScan = (write: () => void) => {
+    const seen: { before?: Record<string, string> } = {};
+    forkHook.afterScan = () => {
+      write();
+      seen.before = disk();
+    };
+    return seen;
+  };
+  /* A link to a source that is on another file: she is left behind on K. */
+  const link = () => {
+    writeBook('Book One', 1, [designed('wren', 'a', { name: 'Wren', voiceId: 'wren' })]);
+    writeBook('Book Two', 2, [
+      designed('wren', 'k', {
+        name: 'Wren',
+        voiceId: 'wren',
+        matchedFrom: { bookId: bookId('Book One'), characterId: 'wren' },
+      }),
+    ]);
+  };
+  const zedBook = () => {
+    writePt('qwen-a', 'A-VOICE');
+    writeBook('Book Zed', 0, [designed('zed', 'k', { name: 'Zed' })]);
+  };
+  const expectRetryable = (res: request.Response, message: string) => {
+    expect(res.status).toBe(500);
+    expect(res.body.error).toContain(message);
+    expect(res.body.error).not.toContain(workspaceRoot);
+  };
+  const CHANGED = "This character's voice changed while it was being designed";
+
+  it('refuses the design, writes nothing, and the same design then goes through', async () => {
+    zedBook();
+    const seen = landsAfterTheScan(link);
+
+    expectRetryable(await design('Book Zed', 'zed'), CHANGED);
+
+    expect(seen.before).toBeDefined();
+    expect(disk()).toEqual(seen.before);
+    expect(sound(readRow('Book Two', 'wren'))).toBe('K-VOICE');
+
+    expect((await design('Book Zed', 'zed')).status).toBe(200);
+    expect(sound(readRow('Book Two', 'wren'))).toBe('K-VOICE');
+    expect(sound(readRow('Book Zed', 'zed'))).toBe('STAGED-BY-SIDECAR');
+  });
+
+  it('refuses Keep, keeps the preview, and the same Keep then goes through', async () => {
+    zedBook();
+    const preview = await post('Book Zed', 'cast/zed/design-voice', {
+      modelKey: QWEN_KEY,
+      sampleVoiceId: 'zed',
+      preview: true,
+    });
+    expect(preview.status).toBe(200);
+    const keep = () =>
+      post('Book Zed', 'cast/zed/promote-voice', {
+        previewVoiceId: preview.body.voiceId,
+        sampleVoiceId: 'zed',
+        modelKey: QWEN_KEY,
+      });
+    const seen = landsAfterTheScan(link);
+
+    expectRetryable(await keep(), CHANGED);
+
+    expect(seen.before).toBeDefined();
+    expect(disk()).toEqual(seen.before);
+    expect(readPt(preview.body.voiceId)).toBe('STAGED-BY-SIDECAR');
+    expect(sound(readRow('Book Two', 'wren'))).toBe('K-VOICE');
+
+    expect((await keep()).status).toBe(200);
+    expect(sound(readRow('Book Two', 'wren'))).toBe('K-VOICE');
+    expect(sound(readRow('Book Zed', 'zed'))).toBe('STAGED-BY-SIDECAR');
+  });
+
+  it('refuses the design of a kept row when somebody else arrives on her file', async () => {
+    writeBook('Book One', 1, [keptWren()]);
+    const seen = landsAfterTheScan(() =>
+      writeBook('Book Zed', 0, [designed('zed', 'k', { name: 'Zed' })]),
+    );
+
+    expectRetryable(await design('Book One', 'wren'), CHANGED);
+
+    expect(seen.before).toBeDefined();
+    expect(disk()).toEqual(seen.before);
+    expect((await design('Book One', 'wren')).status).toBe(200);
+    expect(sound(readRow('Book Zed', 'zed'))).toBe('K-VOICE');
+    expect(sound(readRow('Book One', 'wren'))).toBe('STAGED-BY-SIDECAR');
+  });
+
+  it('lands at the first try, with no copy, when nobody else is on the file', async () => {
+    zedBook();
+    const files = Object.keys(disk()).length;
+
+    expect((await design('Book Zed', 'zed')).status).toBe(200);
+
+    expect(sound(readRow('Book Zed', 'zed'))).toBe('STAGED-BY-SIDECAR');
+    expect(readRow('Book Zed', 'zed').voiceUuid).toBe('k');
+    expect(Object.keys(disk()).length).toBe(files);
   });
 });

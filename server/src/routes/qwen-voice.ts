@@ -1078,6 +1078,19 @@ async function moveOwnVoiceHolders(
   }
 }
 
+/* #6597 -- asked again under the lock that writes `key`: a link or a copy made since the groups
+   were moved left a row that would lose its voice. With no file at `key` there is none to lose, and
+   nothing a move could copy. */
+async function refuseIfGroupAppeared(writer: VoiceWriter, key: string): Promise<void> {
+  try {
+    if (!(await exists(qwenVoicePtPath(key)))) return;
+    const { plan } = await planGroups(writer);
+    if (plan.holders.length || plan.own?.heldOutside) throw new DesignVoiceChangedError();
+  } catch (e) {
+    throw moveFailure(e, key);
+  }
+}
+
 /* #6429 -- before a render: refuse a design whose landing would be refused because a series book
    cannot be read. A row that leaves the key on its own (a borrowed link, a My voices uuid) writes
    a copy of its own unless it is one of a group. */
@@ -2802,6 +2815,7 @@ async function landStagedDesign(
     const refusal = await refusalOf(row);
     if (refusal) throw refusal;
     const base = qwenStorageKey(row, p.characterId);
+    if (!p.preview && !newKey) await refuseIfGroupAppeared(p, base); // #6597
     const designed = p.emotion ? `${base}__${p.emotion}` : base;
     const voiceId = p.preview ? previewVoiceIdFor(designed, p.bookId, p.characterId) : designed;
     const sharing = await firstDesignOf(row); // decided before the move creates the file
@@ -3584,6 +3598,14 @@ qwenVoiceRouter.post(
        books with a row on that key. The holders are found lock-free here and
        re-decided inside the locks; a gone book falls back to this book alone. */
     const moved500 = () => res.status(500).json({ error: 'This book moved while the voice was being promoted; try again.' });
+    const answerFailure = (e: unknown) => {
+      /* #5426 — the separation's scan could not list a library folder: a retryable 409. */
+      if (refuseIfScanBlind(e, res)) return;
+      if (e instanceof RetryableForkError || isLockAcquisitionTimeout(e))
+        return res.status(500).json({ error: requestFailureMessageFs(e, (e as Error).message) });
+      if (e instanceof CharacterGoneError) return res.status(404).json({ error: e.message });
+      throw e;
+    };
     const promoteIn = async (
       located: BookHandle,
       seriesInfo: { author: string; series: string } | null,
@@ -3609,7 +3631,7 @@ qwenVoiceRouter.post(
        but still no reason to pin the lock for even that bounded worst case).
        Global order: design -> book-op -> cast (cast-lock.ts rule 4). */
     const moved = await withCastLock(located.bookDir, async (): Promise<
-      { status: number; body: Record<string, unknown> } | { realVoiceId: string; realFileName: string; voiceUuid?: string; first?: FirstKeptDesign }
+      'answered' | { status: number; body: Record<string, unknown> } | { realVoiceId: string; realFileName: string; voiceUuid?: string; first?: FirstKeptDesign }
     > => {
       const fresh = await readJson<CastFile>(castJsonPath(located.bookDir));
       const character = fresh?.characters?.find((c) => c.id === characterId);
@@ -3640,6 +3662,13 @@ qwenVoiceRouter.post(
            goes to the log, never the body. */
         console.warn('[qwen-voice] promote: no staged preview', e);
         return { status: 409, body: { error: 'No staged preview voice to promote.' } };
+      }
+      /* #6597 -- before the live file is written; a refusal leaves the preview for another Keep. */
+      try {
+        await refuseIfGroupAppeared({ bookId, bookDir: located.bookDir, characterId }, realVoiceId);
+      } catch (e) {
+        answerFailure(e);
+        return 'answered';
       }
       /* Nothing at the real key yet: this promote writes its first real file. */
       const firstFile = !(await exists(qwenVoicePtPath(realVoiceId)));
@@ -3705,6 +3734,7 @@ qwenVoiceRouter.post(
           : undefined;
       return { realVoiceId, realFileName, voiceUuid: character.voiceUuid ?? undefined, first };
     });
+    if (moved === 'answered') return res;
     if ('status' in moved) return res.status(moved.status).json(moved.body);
     /* Still under the book-ops (and this book's design lock): the first real file of
        a never-designed key is shared with the linked rows, under every involved
@@ -3753,14 +3783,6 @@ qwenVoiceRouter.post(
         const row = (await readJson<CastFile>(castJsonPath(peeked.bookDir)))?.characters?.find((c) => c.id === characterId);
         /* Keep separates nothing in a confirmed book, so a "Don't reuse" row moves its group too. */
         return row ? moveOwnGroup(writer, key, refuse) : undefined;
-      };
-      const answerFailure = (e: unknown) => {
-        /* #5426 — the separation's scan could not list a library folder: a retryable 409. */
-        if (refuseIfScanBlind(e, res)) return;
-        if (e instanceof RetryableForkError || isLockAcquisitionTimeout(e))
-          return res.status(500).json({ error: requestFailureMessageFs(e, (e as Error).message) });
-        if (e instanceof CharacterGoneError) return res.status(404).json({ error: e.message });
-        throw e;
       };
       try {
         if ((await ownGroupFirst()) === 'refused') return;
