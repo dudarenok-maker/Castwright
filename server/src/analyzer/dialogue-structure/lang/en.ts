@@ -32,6 +32,10 @@ export const en: LanguageConventions = {
   addresseePrepositions: ['to', 'at', 'toward', 'towards', 'for'],
   tagClauseConjunctions: ['and', 'but'],
   pronounBeforeVerbIsSubject: true,
+  subordinators: [
+    'when', 'after', 'as', 'before', 'while', 'once', 'until', 'because', 'though', 'although',
+    'if', 'since',
+  ],
   articles: ['the', 'a', 'an'],
   titles: [
     'miss', 'mrs', 'mister', 'master', 'sir', 'lady', 'lord', 'captain', 'colonel', 'major',

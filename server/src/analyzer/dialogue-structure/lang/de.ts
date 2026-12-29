@@ -131,6 +131,7 @@ export const de: LanguageConventions = {
   },
   addresseePrepositions: ['zu', 'an'],
   tagClauseConjunctions: ['und', 'aber'],
+  abbreviations: ['Dr', 'Prof', 'Hr', 'Fr', 'Frl', 'St', 'Hl', 'Dipl', 'Ing', 'Mr', 'Mrs', 'Nr'],
   articles: ['der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einen', 'einem', 'einer', 'eines'],
   titles: [
     'herr', 'herrn', 'frau', 'fräulein', 'doktor', 'professor', 'kapitän', 'hauptmann',

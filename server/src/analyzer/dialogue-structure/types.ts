@@ -71,13 +71,17 @@ export interface LanguageConventions {
       more right names than wrong ones (the pronoun mostly refers to that very
       name), so only English sets it. */
   pronounBeforeVerbIsSubject?: boolean;
+  /** #6718: words that open a subordinate clause, lowercase. In `When he asked, Alice
+      said` the pronoun rule above leaves the line to the name. */
+  subordinators?: string[];
   /** #6491, Chinese: words whose following name is the person ADDRESSED (`A对B道：`).
       PRESENCE switches on the colon-tag rule of `anchorSpansFromTags`, for a language
       that names the speaker before the speech.
       Not `addresseePrepositions`: findSubjectName needs spaces between words. */
   colonAddresseeMarkers?: string[];
   /** Words whose trailing period does not end a sentence (`Mr`, `Dr`), without
-      the period, case-sensitive. Read by `splitUnitSentences` (#2366). */
+      the period, case-sensitive. Read by `splitUnitSentences` (#2366), `wrapped-lines.ts`
+      and `findSubjectName` (#6718). */
   abbreviations?: string[];
   /** #6701: articles, lowercase. One is no name stem when it stands with other words of
       a name (`The Keeper`, `Der Müller`), or any tag saying "the man" would find them. */
