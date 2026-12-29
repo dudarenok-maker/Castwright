@@ -1006,6 +1006,41 @@ describe('sidecar supervisor (srv-15)', () => {
       expect(sup.tripEvent()).toEqual({ card: { uuid: 'GPU-1', idx: 1 }, residentEngines: ['coqui'] });
     });
 
+    /* #6775 — a trip whose last exit was the RAM limit says so, not "device assignment". */
+    it.each([
+      ['host RAM', true],
+      ['committed memory', false],
+      ['reserved VRAM', false],
+    ])('a trip whose last exit recorded "%s" names the RAM limit: %s', async (reason, ram) => {
+      let now = 0;
+      const spawn = makeSpawn([]);
+      vi.spyOn(breadcrumbModule, 'readRestartBreadcrumb').mockReturnValue({
+        card: null, reason, residentEngines: [],
+      });
+      const warn = vi.fn();
+      const sup = createSidecarSupervisor({
+        buildOpts: async () => BASE_OPTS,
+        spawnFn: spawn.fn,
+        delayFn: async () => {},
+        nowFn: () => now,
+        warn,
+        log: vi.fn(),
+      });
+      await sup.start();
+      for (let i = 0; i < 3; i++) {
+        now += 35_000;
+        spawn.exit(43);
+        await Promise.resolve();
+      }
+      expect(sup.tripEvent()?.ramLimit).toBe(ram ? true : undefined);
+      const text = warn.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(/RAM limit.*SIDECAR_RESTART_MB.*-1/.test(text)).toBe(ram);
+      expect(/device assignment/.test(text)).toBe(!ram);
+      const refusal = await sup.withSidecarHeld(async () => {}).catch((e: Error) => e.message);
+      expect(/RAM limit.*-1/.test(refusal as string)).toBe(ram);
+      expect(/device assignment/.test(refusal as string)).toBe(!ram);
+    });
+
     it('onTrip fires exactly once, synchronously, with the trip payload (Task 16/16.5, #2974)', async () => {
       let now = 0;
       const handles: ReturnType<typeof makeHandle>[] = [];

@@ -2501,6 +2501,7 @@ export function Layout() {
         <TtsNoticeBanner
           ttsDown={ttsLifecycle.sidecarHealth?.ttsDown}
           ttsTripped={ttsLifecycle.sidecarHealth?.ttsTripped}
+          ttsRamLimit={ttsLifecycle.sidecarHealth?.ttsRamLimit}
           evictionNotice={ttsLifecycle.evictionNotice}
           loadErrorNotice={ttsLifecycle.loadErrorNotice}
           tripNotice={ttsLifecycle.tripNotice}

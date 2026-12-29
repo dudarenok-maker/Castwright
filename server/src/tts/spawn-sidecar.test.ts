@@ -22,6 +22,8 @@ import {
   sidecarCeilingMismatch,
   findListenerPid,
   rearmSidecarParent,
+  expectedSidecarCeilings,
+  type SidecarHealthProbe,
 } from './spawn-sidecar.js';
 
 interface FakeChild extends EventEmitter {
@@ -1591,6 +1593,51 @@ describe('sidecarCeilingMismatch — per-card free floor', () => {
   it('is null when every reported card free-floor matches (or no expectation is configured)', () => {
     const health = { memRestartMb: null, vramRestartMb: null, gpus: [{ idx: 0, freeFloorMb: null }] } as any;
     expect(sidecarCeilingMismatch(health)).toBeNull();
+  });
+});
+
+describe('expectedSidecarCeilings — automatic (0) and off (-1) (#6775)', () => {
+  const names = ['SIDECAR_RESTART_MB', 'SIDECAR_VRAM_RESTART_MB'];
+  let prev: Array<string | undefined>;
+
+  beforeEach(() => {
+    prev = names.map((n) => process.env[n]);
+  });
+  afterEach(() => {
+    names.forEach((n, i) => {
+      if (prev[i] === undefined) delete process.env[n];
+      else process.env[n] = prev[i];
+    });
+  });
+
+  const set = (value: string) => {
+    for (const n of names) process.env[n] = value;
+  };
+  const probe = (memRestartMb?: number | null, vramRestartMb?: number | null) =>
+    ({ memRestartMb, vramRestartMb }) as SidecarHealthProbe;
+
+  it('0 sets no expectation', () => {
+    set('0');
+    expect(expectedSidecarCeilings()).toEqual({ memRestartMb: null, vramRestartMb: null });
+    expect(sidecarCeilingMismatch(probe(47583, 8414))).toBeNull();
+  });
+
+  it('-1 mismatches a sidecar that still has either limit on', () => {
+    set('-1');
+    expect(sidecarCeilingMismatch(probe(47583, null))).toMatch(/committed-RAM.*47583MB.*off/);
+    expect(sidecarCeilingMismatch(probe(null, 8414))).toMatch(/reserved-VRAM.*8414MB.*off/);
+  });
+
+  /* A sidecar spawned with -1 reports null, so replacing cannot repeat. */
+  it('-1 accepts a sidecar that reports no limit', () => {
+    set('-1');
+    expect(sidecarCeilingMismatch(probe(null, null))).toBeNull();
+  });
+
+  it('-1 accepts an older sidecar: no field, or a limit reported as -1', () => {
+    set('-1');
+    expect(sidecarCeilingMismatch(probe())).toBeNull();
+    expect(sidecarCeilingMismatch(probe(-1, -1))).toBeNull();
   });
 });
 

@@ -93,7 +93,7 @@ def test_soft_capacity_mib_converts_from_decimal_mb(monkeypatch):
 
 
 def test_soft_capacity_mib_is_none_when_disabled(monkeypatch):
-    monkeypatch.setenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", "0")
+    monkeypatch.setenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", "-1")
     assert main._soft_capacity_mib(CARD_MIB) is None
 
 

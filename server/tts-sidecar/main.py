@@ -22,6 +22,7 @@ that's fine. Read the license before redistributing audio you generate.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ctypes
 import ctypes.util
 import functools
@@ -12456,18 +12457,28 @@ _VRAM_SOFT_FRACTION = 0.90
 _VRAM_HARD_FRACTION = 0.98
 
 
+def _memory_guard_override_mb(name: str) -> Optional[float]:
+    """The override (MB) of one of the three memory guards, or None for the
+    automatic value: unset, unreadable and 0 are automatic (#6775). Below 0 is
+    off, returned as 0; so are nan and inf, which /health cannot serialise."""
+    try:
+        mb = float(os.environ.get(name, ""))
+    except ValueError:
+        return None
+    if mb == 0:
+        return None
+    return mb if math.isfinite(mb) and mb > 0 else 0.0
+
+
 def _vram_recycle_soft_threshold_mb(total_mb: Optional[float]) -> float:
     """Reserved-VRAM (MB) at which the watchdog sets `recycle_pending` (the SAME
     flag the host soft-recycle uses, so the server's clean recycle
     fires unchanged). Default = `_VRAM_SOFT_FRACTION` × device total (auto-scales
-    to the card). Override SIDECAR_VRAM_RECYCLE_SOFT_MB (absolute MB);
-    <=0 / garbage with no readable total → 0 (disabled)."""
-    env = os.environ.get("SIDECAR_VRAM_RECYCLE_SOFT_MB")
-    if env is not None:
-        try:
-            return float(env)
-        except (TypeError, ValueError):
-            pass
+    to the card). Override SIDECAR_VRAM_RECYCLE_SOFT_MB (absolute MB; 0 = auto,
+    -1 = off). Automatic with no readable total → 0 (disabled)."""
+    override = _memory_guard_override_mb("SIDECAR_VRAM_RECYCLE_SOFT_MB")
+    if override is not None:
+        return override
     if total_mb and total_mb > 0:
         return _VRAM_SOFT_FRACTION * total_mb
     return 0.0
@@ -12477,14 +12488,12 @@ def _vram_restart_threshold_mb(total_mb: Optional[float]) -> float:
     """Reserved-VRAM (MB) HARD ceiling → self-exit (code 43) so the supervisor
     respawns a fresh CUDA context (the only thing that resets a spilled pool).
     Default = `_VRAM_HARD_FRACTION` × device total. Override
-    SIDECAR_VRAM_RESTART_MB (absolute MB); <=0 / garbage with no readable
-    total → 0 (disabled)."""
-    env = os.environ.get("SIDECAR_VRAM_RESTART_MB")
-    if env is not None:
-        try:
-            return float(env)
-        except (TypeError, ValueError):
-            pass
+    SIDECAR_VRAM_RESTART_MB (absolute MB; 0 = auto, -1 = off; the per-card
+    check in `_check_per_card_ceilings` does not read it). Automatic with no
+    readable total → 0 (disabled)."""
+    override = _memory_guard_override_mb("SIDECAR_VRAM_RESTART_MB")
+    if override is not None:
+        return override
     if total_mb and total_mb > 0:
         return _VRAM_HARD_FRACTION * total_mb
     return 0.0
@@ -12567,23 +12576,28 @@ def _check_per_card_ceilings(ledger: "DeviceLedger", torch_module: Any = None) -
     return None
 
 
+# #6775 (owner, 2026-12-29): the automatic RAM limit is never below this. With the
+# Qwen 1.7B model a render passes 24 GB about 3 minutes after the load and levels off
+# at about 30 GB (docs/testing/onbox-2026-12-11/M4A-rerun-logs/sidecar-tts.err.log);
+# 70% of 16 GB is about 12 GB.
+_MEM_RESTART_AUTO_FLOOR_MB = 32000.0
+
+
 def _mem_restart_threshold_mb() -> float:
     """Committed-private (MB) at which the sidecar self-exits for the supervisor
-    to respawn it (process recycling). Default = 70% of total physical RAM so it
-    scales with the box (~45 GB on 64 GB) — below the ~85% commit cliff that
+    to respawn it (process recycling). Default = 70% of total physical RAM, at
+    least 32 GB, so it scales with the box (~45 GB on 64 GB) — below the ~85% commit cliff that
     crashed the run on 2026-05-30 (private ~54 GB), with margin for the watchdog's
-    60 s sampling. Override SIDECAR_RESTART_MB (absolute MB); <=0 disables
-    recycling. Returns 0 (disabled) when psutil can't read total RAM and no
-    override is set — never guess a ceiling that might fire on a healthy box."""
-    env = os.environ.get("SIDECAR_RESTART_MB")
-    if env is not None:
-        try:
-            return float(env)
-        except (TypeError, ValueError):
-            pass
+    60 s sampling. Override SIDECAR_RESTART_MB (absolute MB; 0 = auto, -1 = off).
+    Returns 0 (disabled) when psutil can't read total RAM and no override is
+    set — never guess a ceiling that might fire on a healthy box."""
+    override = _memory_guard_override_mb("SIDECAR_RESTART_MB")
+    if override is not None:
+        return override
     if psutil is not None:
         try:
-            return 0.70 * psutil.virtual_memory().total / 1_000_000.0
+            total_mb = psutil.virtual_memory().total / 1_000_000.0
+            return max(0.70 * total_mb, _MEM_RESTART_AUTO_FLOOR_MB)
         except Exception:
             return 0.0
     return 0.0
@@ -12703,6 +12717,10 @@ def _write_restart_breadcrumb(card: Optional[dict], metric_label: str) -> None:
     computed from the box's live state a moment before the crash rather than
     fetched after it."""
     try:
+        # #6775: drop the last exit's record first, so a failed write below cannot
+        # leave it to describe this exit (its reason, card or devices).
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(_RESTART_BREADCRUMB_PATH)
         os.makedirs(os.path.dirname(_RESTART_BREADCRUMB_PATH), exist_ok=True)
         resident = []
         devices: list[dict] = []
@@ -12763,7 +12781,7 @@ def _schedule_restart_exit(
     """Schedule a single hard self-exit so srv-15 respawns a fresh sidecar.
     Idempotent (a later over-ceiling tick won't double-schedule — see
     `_schedule_recycle_exit`). `metric_label` names the ceiling that tripped
-    (host "committed memory" vs "reserved VRAM") so the log says which one
+    (host "host RAM" vs "reserved VRAM") so the log says which one
     fired. `card` is None for the pre-existing host-RAM/device-0-VRAM
     triggers, and the breaching card's dict for a per-card trigger."""
     card_suffix = f" (card {card['idx']})" if card else ""
@@ -12859,7 +12877,7 @@ async def _memory_watchdog() -> None:
             if vram_reserved is not None:
                 vram_peak = max(vram_peak, vram_reserved)
             if _should_restart(recycle_metric, restart_threshold):
-                _schedule_restart_exit(recycle_metric, restart_threshold)
+                _schedule_restart_exit(recycle_metric, restart_threshold, "host RAM")
                 continue
             if vram_reserved is not None and _should_restart(vram_reserved, vram_hard):
                 _schedule_restart_exit(vram_reserved, vram_hard, "reserved VRAM")

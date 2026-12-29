@@ -681,7 +681,7 @@ Two defects in this area were split out as prerequisites. Both are now merged (#
   - what the Gemini adapter drops;
   - Gemini `schema` attribution quality against `json`.
 
-  This row gates Gemini's `schema` default.
+  This row gated Gemini's `schema` default. The owner closed it on 2026-12-29 without the measurement: making `schema` the default is not planned, and would need a measurement first.
 - **Thinking-model output:** `gemini-3.6-flash` on a 20,000-character chapter with Auto output. Record time to first chunk and whether thought summaries stream during thinking, plus idle retries, truncation, reasoning-overflow and request counts, against the 8192 baseline.
 - **Long silent prefill:** a llama-swap endpoint on the slower card with a 64k+ prompt completes within the default ceiling, without timeout or fallback.
 - **Same-card eviction:** a llama-swap endpoint with `gpu` set to one card and a per-model unload URL.

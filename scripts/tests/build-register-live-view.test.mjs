@@ -227,6 +227,13 @@ test('buildLiveView rewrites a gcount span located by its enclosing section id, 
   assert.match(next, /<span class="gtag">A<\/span> Group A/);
 });
 
+test('buildLiveView writes "0 rows" for a group whose last row has left the register', () => {
+  const md = buildRegisterFixture({ glanceRows: [['A', 1], ['D', 0]] }) + '\n## Group D — empty\n\nNo rows owed.\n';
+  const html = buildLiveViewFixture({ glance: { A: 1, D: 1 } });
+  const next = buildLiveView(md, html);
+  assert.match(next, /id="gd">(?:(?!<\/section>)[\s\S])*?<span class="gcount">0 rows<\/span>/);
+});
+
 test('parseTitledSectionBodyCounts derives Blocked/Unconfirmed counts from real rows, ignoring the glance-table cell', () => {
   const md = `## At a glance
 

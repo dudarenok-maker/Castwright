@@ -224,7 +224,7 @@ export const KNOBS: ConfigKnob[] = [
     env: 'STAGE2_OUTPUT_SHAPE',
     group: 'analyzer-chunking',
     label: 'Stage-2 output shape',
-    help: 'What the model returns when it attributes sentences. "full": every sentence with its text. "compact" (default): the server numbers the sentences and the model answers with speakers only, which is much less output; a reply that fails the checks is redone in full. "shadow" is a measurement mode: it runs the compact call and two full calls, uses the first full call, and writes a comparison record per call (about three times the generation cost). "compact" and "shadow" apply to English books analysed by a local model or an OpenAI-compatible endpoint (not Gemini, for now), with the dialogue-structure engine on and the attribution prompt unedited, to chapters without line breaks inside their paragraphs, or whose broken lines can be joined first (PDFs and text files often have them); any other call runs "full".',
+    help: 'What the model returns when it attributes sentences. "full": every sentence with its text. "compact" (default): the server numbers the sentences and the model answers with speakers only, which is much less output; a reply that fails the checks is redone in full. "shadow" is a measurement mode: it runs the compact call and two full calls, uses the first full call, and writes a comparison record per call (about three times the generation cost). "compact" and "shadow" apply to English, German, Spanish, French, Japanese and Chinese books analysed by a local model, English, German, Spanish and French books analysed by Gemini, and English books analysed by an OpenAI-compatible endpoint, with the dialogue-structure engine on and the attribution prompt unedited, to chapters without line breaks inside their paragraphs, or, in English only, whose broken lines can be joined first (PDFs and text files often have them); any other call runs "full".',
     type: 'enum', options: ['full', 'shadow', 'compact'],
     default: 'compact',
     apply: 'live', risk: 'medium',
@@ -957,7 +957,7 @@ export const KNOBS: ConfigKnob[] = [
     label: 'Soft recycle threshold (MB committed RAM)',
     help: 'Committed-private RAM (MB) at which the sidecar sets recycle_pending in /health, triggering a clean recycle (between batches or chapters) rather than a mid-chapter hard exit. 0 = disabled (default). Set a few GB below SIDECAR_RESTART_MB.',
     type: 'integer', min: 0,
-    default: 0, // ← _mem_recycle_soft_threshold_mb() default in tts-sidecar/main.py (line 2009, "0")
+    default: 0, // ← _mem_recycle_soft_threshold_mb() default in tts-sidecar/main.py ("0")
     apply: 'restart-sidecar', risk: 'high',
   },
   {
@@ -965,9 +965,9 @@ export const KNOBS: ConfigKnob[] = [
     env: 'SIDECAR_RESTART_MB',
     group: 'gpu-lifecycle',
     label: 'Hard restart threshold (MB committed RAM)',
-    help: 'Committed-private RAM (MB) at which the sidecar self-exits so the supervisor respawns a fresh process (process recycling). 0 = auto (default): uses 70% of total physical RAM when psutil can read it, or disabled when it cannot. Override with an absolute MB value.',
-    type: 'integer', min: 0,
-    default: 0, // ← _mem_restart_threshold_mb() default in tts-sidecar/main.py (line 1985–1996, env unset → auto-calculated; 0 = "auto/unset" sentinel)
+    help: 'Committed-private RAM (MB) at which the sidecar self-exits so the supervisor respawns a fresh process (process recycling). 0 = auto (default): uses 70% of total physical RAM, at least 32000 MB, when psutil can read it, or disabled when it cannot. -1 = off. Any other value is an absolute MB limit.',
+    type: 'integer', min: -1,
+    default: 0, // ← _mem_restart_threshold_mb() in tts-sidecar/main.py (unset or 0 → automatic, below 0 → off)
     apply: 'restart-sidecar', risk: 'high',
   },
   {
@@ -975,9 +975,9 @@ export const KNOBS: ConfigKnob[] = [
     env: 'SIDECAR_VRAM_RECYCLE_SOFT_MB',
     group: 'gpu-lifecycle',
     label: 'Soft VRAM recycle threshold (MB reserved)',
-    help: 'Reserved VRAM (MB) at which the sidecar sets recycle_pending in /health. 0 = auto (default): uses 90% of device total VRAM when readable. Override with an absolute MB value to tune for your card.',
-    type: 'integer', min: 0,
-    default: 0, // ← _vram_recycle_soft_threshold_mb() default in tts-sidecar/main.py (line 1949–1957, env unset → _VRAM_SOFT_FRACTION×total; 0 = "auto/unset" sentinel)
+    help: 'Reserved VRAM (MB) at which the sidecar sets recycle_pending in /health. 0 = auto (default): uses 90% of device total VRAM when readable. -1 = off. Any other value is an absolute MB limit, to tune for your card.',
+    type: 'integer', min: -1,
+    default: 0, // ← _vram_recycle_soft_threshold_mb() in tts-sidecar/main.py (unset or 0 → _VRAM_SOFT_FRACTION×total, below 0 → off)
     apply: 'restart-sidecar', risk: 'high',
   },
   {
@@ -985,9 +985,9 @@ export const KNOBS: ConfigKnob[] = [
     env: 'SIDECAR_VRAM_RESTART_MB',
     group: 'gpu-lifecycle',
     label: 'Hard VRAM restart threshold (MB reserved)',
-    help: 'Reserved VRAM (MB) at which the sidecar self-exits so the supervisor respawns a fresh CUDA context (the only thing that resets a spilled/fragmented VRAM pool). 0 = auto (default): uses 98% of device total VRAM when readable. Override with an absolute MB value.',
-    type: 'integer', min: 0,
-    default: 0, // ← _vram_restart_threshold_mb() default in tts-sidecar/main.py (line 1966–1974, env unset → _VRAM_HARD_FRACTION×total; 0 = "auto/unset" sentinel)
+    help: 'Reserved VRAM (MB) at which the sidecar self-exits so the supervisor respawns a fresh CUDA context (the only thing that resets a spilled/fragmented VRAM pool). 0 = auto (default): uses 98% of device total VRAM when readable. -1 = off (the separate per-card check at 98% stays on). Any other value is an absolute MB limit.',
+    type: 'integer', min: -1,
+    default: 0, // ← _vram_restart_threshold_mb() in tts-sidecar/main.py (unset or 0 → _VRAM_HARD_FRACTION×total, below 0 → off)
     apply: 'restart-sidecar', risk: 'high',
   },
   {

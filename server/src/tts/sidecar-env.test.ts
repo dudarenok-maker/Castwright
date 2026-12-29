@@ -481,3 +481,38 @@ describe('buildSidecarEnv passes the server pid and start time (#4054)', () => {
     expect(env.SIDECAR_PARENT_START_MS).toBe(String(Math.round(performance.timeOrigin)));
   });
 });
+
+/* #6775 — 0 (automatic) and -1 (off) must both reach the sidecar, which owns the rule. */
+describe.each([
+  ['sidecar.restartMb', 'SIDECAR_RESTART_MB'],
+  ['sidecar.vramRecycleSoftMb', 'SIDECAR_VRAM_RECYCLE_SOFT_MB'],
+  ['sidecar.vramRestartMb', 'SIDECAR_VRAM_RESTART_MB'],
+])('buildSidecarEnv memory guard %s', (key, envName) => {
+  const overrides = us.readConfigOverrides as ReturnType<typeof vi.fn>;
+  const build = () => buildSidecarEnv({ modelKey: 'kokoro-v1', repoRoot: process.cwd() });
+  let prev: string | undefined;
+
+  beforeEach(() => {
+    prev = process.env[envName];
+    delete process.env[envName];
+    overrides.mockReturnValue({});
+  });
+  afterEach(() => {
+    if (prev === undefined) delete process.env[envName];
+    else process.env[envName] = prev;
+  });
+
+  it('is not set when unset', () => {
+    expect(build()[envName]).toBeUndefined();
+  });
+
+  it.each(['0', '-1', '30000'])('passes %s from .env on', (value) => {
+    process.env[envName] = value;
+    expect(build()[envName]).toBe(value);
+  });
+
+  it.each([0, -1, 30000])('passes a saved %s on', (value) => {
+    overrides.mockReturnValue({ [key]: value });
+    expect(build()[envName]).toBe(String(value));
+  });
+});
