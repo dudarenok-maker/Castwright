@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="321" data-publish-id="6c8e77e394a9"></div>
+  <div hidden data-published-as="322" data-publish-id="17505276a149"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -203,7 +203,7 @@
     <!-- BEGIN GENERATED:strip -->
     <div class="stat"><div class="n owed">58</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
-    <div class="stat"><div class="n blk">12</div><div class="l">Blocked</div></div>
+    <div class="stat"><div class="n blk">11</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
     <div class="stat"><div class="n">6</div><div class="l">Still owed in A1 (of 60)</div></div>
     <div class="stat"><div class="n">06-01</div><div class="l">Oldest debt</div></div>
@@ -1271,7 +1271,7 @@
 
   <section class="group is-blocked" id="blocked">
     <header>
-      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">12 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">11 rows</span></h3>
     </header>
     <details class="item">
       <summary><span class="num">BLK101</span><span class="iname">AMD GPU support Phase 2</span><span class="risk">Dormant, not broken</span><span class="chev">›</span></summary>
@@ -1305,11 +1305,11 @@
         <p>On a ROCm/AMD box the VRAM-ledger admission layer (<code>PlacementController.admit()</code>) hands engines a device key like <code>"rocm:N"</code>, but a ROCm/HIP torch build only understands <code>"cuda:N"</code>, and CTranslate2 and speechbrain have no <code>"rocm"</code> device. <code>server/tts-sidecar/main.py</code> now converts the key forward to <code>"cuda:N"</code> at every device call, re-tags a pinned or resident engine&#39;s device back to <code>"rocm:N"</code> before <code>admit()</code> compares it, and normalises both sides in <code>_same_card</code> so the idle-eviction ladder works. The unit tests prove each conversion against stubbed <code>torch</code> and <code>_cuda_is_rocm</code>. They do not prove that a real ROCm/HIP torch build, CTranslate2 and speechbrain accept the converted values, load real models onto a real AMD card, and evict an idle one to make room.</p>
         <p><strong>Owed:</strong> With <code>SEG_CAPACITY_ADMISSION</code> on (the default), on ROCm/AMD hardware:</p>
         <ul>
-          <li>Trigger a GPU engine load on each of the other four engines the admission layer places on a ROCm card (Coqui/XTTS, Whisper <code>/transcribe</code>, the SPK <code>/embed</code> speaker embed, and Kokoro if it ever gains a GPU placement; Qwen Base is proven). Each succeeds (model resident, synth, transcribe or embed completes) rather than crashing on an unconverted <code>"rocm:N"</code>.</li>
+          <li>Trigger a GPU engine load on each of the other three engines the admission layer places on a ROCm card (Whisper <code>/transcribe</code>, the SPK <code>/embed</code> speaker embed, and Kokoro if it ever gains a GPU placement; Qwen Base and Coqui are proven). Each succeeds (model resident, synth, transcribe or embed completes) rather than crashing on an unconverted <code>"rocm:N"</code>.</li>
           <li>Repeat with an explicit <code>*_DEVICE=cuda:N</code> pin on at least one engine (for example <code>COQUI_DEVICE=cuda:0</code>). It admits onto that card rather than reporting permanent <code>noCapacity</code>.</li>
           <li>Fill the card with an idle-but-resident engine, then admit a different, heavier engine that needs the freed VRAM. The eviction ladder runs and frees it, rather than reporting <code>noCapacity</code> with an idle model sitting unused on the same card.</li>
         </ul>
-        <p><strong>Proven so far:</strong> On 2026-12-30 Qwen Base and VoiceDesign loaded, designed and spoke on the built-in Radeon 780M through the app (<a href="https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-30/6340-radeon-780m.md">results</a>).</p>
+        <p><strong>Proven so far:</strong> On 2026-12-30 Qwen Base and VoiceDesign loaded, designed and spoke on the built-in Radeon 780M through the app, and Coqui loaded and spoke on it through the voice engine (<a href="https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-30/6340-radeon-780m.md">results</a>).</p>
         <p><strong>Setup:</strong> Blocked on a ROCm card that can show these checks. This PC&#39;s only AMD chip is a built-in Radeon 780M, which uses system memory; whether it can show the pin and eviction checks is not known.</p>
         <p class="src"><a href="https://github.com/dudarenok-maker/Castwright/issues/2813">#2813</a> · branch <code>fix/sidecar-rocm-device-normalisation</code> · PR review passes 1–2</p>
       </div>
@@ -1359,19 +1359,6 @@
         </ul>
         <p><strong>Setup:</strong> Blocked on a Linux ARM machine with an NVIDIA GPU, which this box is not.</p>
         <p><strong>Criteria:</strong> The bullets above; plan 313, "Blocked here"; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6170">#6170</a>.</p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">BLK111</span><span class="iname">The voice engine on Transformers 5 runs on an AMD card</span><span class="risk">Needs an AMD card</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>The AMD requirements moved to Transformers 5 and <code>qwen-tts-hf</code> with the others, and Coqui has not spoken on an AMD chip with them. (<a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>)</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li><strong>Speech.</strong> Coqui speaks a line on the card.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> On 2026-12-30 the app rendered a chapter with Qwen on the built-in Radeon 780M, with <code>qwen-tts-hf</code> and Transformers 5.15.1 (<a href="https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-30/6340-radeon-780m.md">results</a>).</p>
-        <p><strong>Setup:</strong> This PC has a built-in Radeon 780M and no separate AMD card. Speech on the 780M needs a time agreed with the owner. Never stop a run on it early: it can stay hung until a restart (ROCm/TheRock#10822).</p>
-        <p><strong>Criteria:</strong> The bullets above; plan 315; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/1228">#1228</a>.</p>
       </div>
     </details>
     <details class="item">

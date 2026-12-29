@@ -16,6 +16,13 @@ if str(SIDECAR_ROOT) not in sys.path:
 import main  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _default_qwen_device_pref(monkeypatch) -> None:
+    """An admitted load in another test file leaves its card in the shared
+    Qwen engine's `_device_pref`, which the predictions read."""
+    monkeypatch.setattr(main.ENGINES["qwen"], "_device_pref", "auto")
+
+
 class _StubCuda:
     def __init__(self, available: bool) -> None:
         self._available = available

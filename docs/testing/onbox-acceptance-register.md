@@ -65,7 +65,7 @@ A row another lane published to the live view has to be carried by every later p
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 12 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 12 |
+| — | **Blocked** (hardware absent) | 11 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
 **58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
@@ -1183,11 +1183,11 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 
 **Owed:** With `SEG_CAPACITY_ADMISSION` on (the default), on ROCm/AMD hardware:
 
-- Trigger a GPU engine load on each of the other four engines the admission layer places on a ROCm card (Coqui/XTTS, Whisper `/transcribe`, the SPK `/embed` speaker embed, and Kokoro if it ever gains a GPU placement; Qwen Base is proven). Each succeeds (model resident, synth, transcribe or embed completes) rather than crashing on an unconverted `"rocm:N"`.
+- Trigger a GPU engine load on each of the other three engines the admission layer places on a ROCm card (Whisper `/transcribe`, the SPK `/embed` speaker embed, and Kokoro if it ever gains a GPU placement; Qwen Base and Coqui are proven). Each succeeds (model resident, synth, transcribe or embed completes) rather than crashing on an unconverted `"rocm:N"`.
 - Repeat with an explicit `*_DEVICE=cuda:N` pin on at least one engine (for example `COQUI_DEVICE=cuda:0`). It admits onto that card rather than reporting permanent `noCapacity`.
 - Fill the card with an idle-but-resident engine, then admit a different, heavier engine that needs the freed VRAM. The eviction ladder runs and frees it, rather than reporting `noCapacity` with an idle model sitting unused on the same card.
 
-**Proven so far:** On 2026-12-30 Qwen Base and VoiceDesign loaded, designed and spoke on the built-in Radeon 780M through the app ([results](onbox-2026-12-30/6340-radeon-780m.md)).
+**Proven so far:** On 2026-12-30 Qwen Base and VoiceDesign loaded, designed and spoke on the built-in Radeon 780M through the app, and Coqui loaded and spoke on it through the voice engine ([results](onbox-2026-12-30/6340-radeon-780m.md)).
 
 **Setup:** Blocked on a ROCm card that can show these checks. This PC's only AMD chip is a built-in Radeon 780M, which uses system memory; whether it can show the pin and eviction checks is not known.
 
@@ -1241,20 +1241,6 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 **Setup:** Blocked on a Linux ARM machine with an NVIDIA GPU, which this box is not.
 
 **Criteria:** The bullets above; plan 313, "Blocked here"; issue [#6170](https://github.com/dudarenok-maker/Castwright/issues/6170).
-
-### BLK111 · The voice engine on Transformers 5 runs on an AMD card ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **an AMD card**
-
-The AMD requirements moved to Transformers 5 and `qwen-tts-hf` with the others, and Coqui has not spoken on an AMD chip with them.
-
-**Owed:**
-
-- **Speech.** Coqui speaks a line on the card.
-
-**Proven so far:** On 2026-12-30 the app rendered a chapter with Qwen on the built-in Radeon 780M, with `qwen-tts-hf` and Transformers 5.15.1 ([results](onbox-2026-12-30/6340-radeon-780m.md)).
-
-**Setup:** This PC has a built-in Radeon 780M and no separate AMD card. Speech on the 780M needs a time agreed with the owner. Never stop a run on it early: it can stay hung until a restart (ROCm/TheRock#10822).
-
-**Criteria:** The bullets above; plan 315; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
 
 ### BLK114 · A driver from the 580 branch runs CUDA 13 ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a machine with an NVIDIA driver 580.x**
 
