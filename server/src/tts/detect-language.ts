@@ -19,7 +19,7 @@
 import { franc } from 'franc';
 import { allLanguageEntries } from './language-registry.js';
 import { stripFrontMatterBoilerplate } from '../analyzer/strip-front-matter.js';
-import { isLikelyFrontMatterTitle, FRONT_MATTER_WORD_THRESHOLD, countWords } from '../parsers/front-matter.js';
+import { isLikelyFrontMatterChapter, FRONT_MATTER_WORD_THRESHOLD, countWords } from '../parsers/front-matter.js';
 import {
   countProseUnits,
   PROSE_UNIT_FLOOR,
@@ -187,9 +187,11 @@ export function detectManuscriptLanguage(
    them from the voting pool. Falls back to the full chapter list if that
    leaves nothing (a book that's entirely front-matter-titled is better
    judged than refused outright). */
-export function selectBodyChapters<T extends { title: string; body: string }>(chapters: T[]): T[] {
+export function selectBodyChapters<T extends { title: string; body: string; contentsPage?: boolean }>(
+  chapters: T[],
+): T[] {
   return chapters.filter(
-    (c) => !isLikelyFrontMatterTitle(c.title) && countWords(c.body) >= FRONT_MATTER_WORD_THRESHOLD,
+    (c) => !isLikelyFrontMatterChapter(c) && countWords(c.body) >= FRONT_MATTER_WORD_THRESHOLD,
   );
 }
 

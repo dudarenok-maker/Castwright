@@ -81,9 +81,10 @@ owner: null
   `manuscriptExtractorVersion` is re-read implicitly (hydrate, title refresh,
   restructure, samples) with version 1, byte for byte, and a book stamped 2
   with version 2. New books, and an explicit re-parse or manuscript replace,
-  get the current version (4 since #5734; 3 since #5563/#5564, which changes
-  HTML emphasis tagging and quote pairing, pinned by
-  `parsers/extractor-version-3.parity.test.ts`) and the stamp. Version 2: named
+  get the current version (`MANUSCRIPT_EXTRACTOR_VERSION` in
+  `parsers/version.ts`, which lists what each version changed) and the stamp.
+  Version 3 (#5563/#5564) changes HTML emphasis tagging and quote pairing,
+  pinned by `parsers/extractor-version-3.parity.test.ts`. Version 2: named
   closers break. Version 4 (#5734): a legacy MOBI chapter's title comes from
   the book's own TOC (`filepos:N` resolved to the spine chapter that contains
   it); AZW3 is unchanged. Pinned by `parsers/mobi.test.ts`,
@@ -95,7 +96,8 @@ owner: null
   label that does not look like a title (`isTitleLikeTocLabel`: empty, too
   long, contents label, URL, footnote mark, line of dialogue, bare generic
   word) leaves its chapter with the version-3 title and body; books pinned to
-  1-12 keep theirs. Locked by `server/src/parsers/mobi-toc-label.test.ts`,
+  1-12 keep theirs. A chapter whose contents label was dropped is marked
+  `contentsPage`, so it is still treated as front matter. Locked by `server/src/parsers/mobi-toc-label.test.ts`,
   `parsers/mobi-toc-titles.test.ts` and
   `store/manuscripts.extractor-pin.test.ts`.
 

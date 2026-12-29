@@ -46,12 +46,12 @@ beforeEach(() => {
   chapterHtml = CHAPTER;
 });
 
-async function hydrateMobi(anchors?: [string, string]) {
+async function hydrateMobi(anchors?: [string, string], bodies?: [string, string]) {
   const dir = mkdtempSync(join(tmpdir(), 'extractor-pin-mobi-'));
   process.env.TEST_BOOK_DIR = dir;
   bookState.file = 'manuscript.mobi';
   try {
-    writeFileSync(join(dir, 'manuscript.mobi'), buildTocMobi(anchors));
+    writeFileSync(join(dir, 'manuscript.mobi'), buildTocMobi(anchors, bodies));
     return await getOrHydrateManuscript('m_extractor_pin');
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -147,5 +147,24 @@ describe('hydrateFromDisk - MOBI titles (#5734)', () => {
     bookState.stamp = MANUSCRIPT_EXTRACTOR_VERSION;
     const record = await hydrateMobi(['Contents', 'The Long Tide']);
     expect(record!.chapterHints.map((h) => h.title)).toEqual(['Chapter 1', 'Chapter 2', 'Chapter 3', 'The Long Tide']);
+  });
+});
+
+/* #6733: the re-read excludes a contents page by its mark, as version 12 did by its title. */
+describe('hydrateFromDisk — legacy MOBI contents page (#6733)', () => {
+  const LINES = '<p>Chapter 1 The Lamp at Dusk</p>'.repeat(60);
+  const excludedAt = async (stamp: number, label: string) => {
+    bookState.stamp = stamp;
+    removeManuscript('m_extractor_pin');
+    const record = await hydrateMobi([label, 'The Long Tide'], [LINES, '<p>Chapter B body.</p>']);
+    return record!.chapterHints.map((h) => h.excluded === true);
+  };
+
+  it.each([12, 13])('a book stamped %i leaves the contents page excluded', async (stamp) => {
+    expect(await excludedAt(stamp, 'Contents')).toEqual([false, false, true, false]);
+  });
+
+  it('a book stamped 13 does not exclude a page whose URL label was dropped', async () => {
+    expect(await excludedAt(13, 'http://example.org/')).toEqual([false, false, false, false]);
   });
 });

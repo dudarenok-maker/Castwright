@@ -495,6 +495,32 @@ describe('parseMobi - legacy filepos TOC titles (#5734)', () => {
   });
 });
 
+/* #6733 — the label filter and the contents mark are for legacy `filepos` labels only. */
+describe('parseMobi - labels the filter must not touch (#6733)', () => {
+  const run = (fileName: string) =>
+    parseMobi(mobiBufferWithEncryption(0), { extractorVersion: 13, fileName });
+  const LABELS = ['Contents', '[1]', 'http://example.org/', 'CHAPTER'];
+
+  it.each(['book.mobi', 'book.azw3'])('keeps id-matched labels and sets no mark (%s)', async (fileName) => {
+    chaptersMock = LABELS.map((_, i) => ({ id: `c${i}`, html: `<p>body ${i}</p>` }));
+    tocMock = LABELS.map((label, i) => ({ label, href: `c${i}` }));
+    const out = await run(fileName);
+    expect(out.chapters.map((c) => c.title)).toEqual(LABELS);
+    expect(out.chapters.filter((c) => 'contentsPage' in c)).toEqual([]);
+  });
+
+  it('sets no mark when an id-matched label wins over a dropped contents label', async () => {
+    chaptersMock = [{ id: '0', html: '<p>body</p>' }];
+    tocMock = [
+      { label: 'Contents', href: 'filepos:5' },
+      { label: 'The Lamp', href: '0' },
+    ];
+    const [chapter] = (await run('book.mobi')).chapters;
+    expect(chapter.title).toBe('The Lamp');
+    expect('contentsPage' in chapter).toBe(false);
+  });
+});
+
 /* #6245 — the shape a Calibre-made AZW3 hands over (ruby tags intact). Calibre's
    legacy MOBI output has no ruby tags left, so the `.mobi` rows cover a legacy
    file that does keep them. */

@@ -171,3 +171,35 @@ describe('legacy MOBI TOC titles (#5734)', () => {
     expect(v4.chapters.map((c) => c.title)).not.toEqual(v3.chapters.map((c) => c.title));
   });
 });
+
+/* #6733: a dropped contents label is no longer the title, so the chapter carries a
+   mark that front-matter checks read instead. */
+describe('legacy MOBI contents mark (#6733)', () => {
+  const marks = async (label: string, extractorVersion: number) => {
+    const buffer = buildTocMobi([label, 'The Long Tide']);
+    const r = await parseManuscript({ buffer, fileName: 'book.mobi', extractorVersion });
+    return r.chapters.map((c) => ('contentsPage' in c ? c.contentsPage : 'absent'));
+  };
+  const NONE = ['absent', 'absent', 'absent', 'absent'];
+
+  it.each(['Contents', 'Table of Contents:', 'Содержание', 'Оглавление.'])(
+    'marks the chapter whose label %s was dropped',
+    async (label) => {
+      expect(await marks(label, 13)).toEqual(['absent', 'absent', true, 'absent']);
+    },
+  );
+
+  it.each(Array.from({ length: 12 }, (_, i) => i + 1))('version %i carries no mark', async (v) => {
+    expect(await marks('Contents', v)).toEqual(NONE);
+  });
+
+  it.each([
+    'http://www.likebook.ru/',
+    '- Режь пальцы!',
+    '[1]',
+    'а'.repeat(101),
+    'CHAPTER',
+  ])('a dropped label that is not a contents label sets no mark: %s', async (label) => {
+    expect(await marks(label, 13)).toEqual(NONE);
+  });
+});

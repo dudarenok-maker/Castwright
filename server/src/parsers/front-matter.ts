@@ -83,3 +83,9 @@ export function isLikelyFrontMatterTitle(title: string): boolean {
   const t = (title ?? '').trim();
   return t.length > 0 && FRONT_MATTER_RX.test(t);
 }
+
+/* The same question for a parsed chapter: its title, or the parser's mark that a
+   contents label was dropped as its title (#6733). */
+export function isLikelyFrontMatterChapter(c: { title: string; contentsPage?: boolean }): boolean {
+  return c.contentsPage === true || isLikelyFrontMatterTitle(c.title);
+}

@@ -118,9 +118,11 @@ function buildFileposLabelMap(
 const TOC_LABEL_MAX_CODE_POINTS = 100;
 const CONTENTS_LABEL_RE = /^(?:contents|table of contents|содержание|оглавление)[:.]?$/iu;
 const URL_PREFIX_RE = /^(?:https?:\/\/|www\.)/i;
-const BARE_DOMAIN_RE = /^[^\s.]+(?:\.[^\s.]+)+\.\p{L}{2,}\/?$/u;
+/* Lower-case ASCII only, so `1.2.Prologue` and `J.R.R.Tolkien` stay titles. */
+const BARE_DOMAIN_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.[a-z]{2,}\/?$/;
 const FOOTNOTE_MARK_RE = /^\[[1-9]\d{0,3}\]$/;
-const DIALOGUE_LINE_RE = /^[-–—]\s/;
+/* Not `— 1 —`: a title set between dashes ends in a spaced dash. */
+const DIALOGUE_LINE_RE = /^[-–—]\s(?!.*\s[-–—]$)/;
 const BARE_GENERIC_WORD_RE = /^(?:chapter|глава)$/iu;
 
 /** Whether a legacy MOBI TOC label looks like a chapter title (#6733). The
@@ -129,10 +131,11 @@ const BARE_GENERIC_WORD_RE = /^(?:chapter|глава)$/iu;
     - too long: over 100 code points;
     - a contents label (Contents, Table of Contents, Содержание, Оглавление),
       with or without a trailing `:` or `.`;
-    - a URL: an http(s):// or www. prefix, or a bare domain of three or more
-      dot-separated parts ending in letters;
+    - a URL: an http(s):// or www. prefix, or a lower-case bare domain of three
+      or more dot-separated parts ending in letters;
     - a footnote mark, `[1]` to `[9999]` (a bare number stays a title);
-    - a line of dialogue: a leading dash followed by whitespace;
+    - a line of dialogue: a leading dash followed by whitespace, unless the
+      label also ends in a spaced dash;
     - a bare generic word: `chapter` or `глава` with no number. */
 export function isTitleLikeTocLabel(label: string): boolean {
   const text = label.trim();
@@ -257,11 +260,18 @@ export async function parseMobi(
        version 4, so books stamped 1-3 keep re-reading with today's titles. An
        entry that already matched by id keeps winning. From version 13 (#6733) a
        filepos label that does not look like a title is dropped, after the
-       first-entry-wins choice: the chapter gets no label, so it reads as in v3. */
+       first-entry-wins choice: the chapter gets no label, so it reads as in v3,
+       and a dropped contents label marks it (`contentsPage`). */
+    /* Chapters whose contents label was dropped: still front matter. */
+    const contentsPages = new Set<string>();
     if (opts.extractorVersion >= 4) {
       for (const [id, label] of buildFileposLabelMap(toc, spine)) {
-        if (opts.extractorVersion >= 13 && !isTitleLikeTocLabel(label)) continue;
-        if (!tocLabels.has(id)) tocLabels.set(id, label);
+        if (tocLabels.has(id)) continue;
+        if (opts.extractorVersion >= 13 && !isTitleLikeTocLabel(label)) {
+          if (CONTENTS_LABEL_RE.test(label)) contentsPages.add(id);
+          continue;
+        }
+        tocLabels.set(id, label);
       }
     }
     const chapters: ChapterHint[] = [];
@@ -307,6 +317,7 @@ export async function parseMobi(
         title: chTitle,
         body,
         ...(synthesized ? { titleSynthesized: true } : {}),
+        ...(contentsPages.has(entry.id) ? { contentsPage: true } : {}),
       });
     }
 

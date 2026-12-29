@@ -20,6 +20,7 @@ import request from 'supertest';
 import { detectManuscriptLanguage } from '../tts/detect-language.js';
 import { buildEmptyHrefEpub, buildEpub } from '../test-utils/empty-href-epub.js';
 import { buildMinimalMobi } from '../test-utils/minimal-mobi.js';
+import { buildTocMobi } from '../test-utils/toc-mobi.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
 import { extractEpubCover } from '../parsers/epub-cover.js';
 import { getStaging } from '../store/import-staging.js';
@@ -1355,5 +1356,55 @@ describe('POST /api/import — the EPUB embedded cover (#4013)', () => {
       .send({ text: '# One\n\nSome prose.', fileName: 'plain.md' });
     expect(res.status).toBe(200);
     expect(res.body.hasEmbeddedCover).toBe(false);
+  });
+});
+
+/* #6733: version 13 no longer titles a chapter "Contents", so the contents page is
+   found by the parser's mark instead. */
+describe('a legacy MOBI contents page (#6733)', () => {
+  const importMobi = (buffer: Buffer) =>
+    request(app)
+      .post('/api/import')
+      .attach('file', buffer, { filename: 'book.mobi', contentType: 'application/x-mobipocket-ebook' });
+
+  it('is pre-ticked on import and excluded on save, past the 150-word rule', async () => {
+    const page = '<p>Contents</p>' + '<p>Chapter 1 The Lamp at Dusk</p>'.repeat(60);
+    const importRes = await importMobi(buildTocMobi(['Contents', 'The Long Tide'], [page, '<p>Body.</p>']));
+    expect(importRes.status).toBe(200);
+    const chapter = importRes.body.candidate.chapters[2];
+    expect(chapter.title).toBe('Chapter 3');
+    expect(chapter.wordCount).toBeGreaterThan(150);
+    expect(chapter.isLikelyFrontMatter).toBe(true);
+    expect(chapter).not.toHaveProperty('contentsPage');
+
+    const confirmRes = await request(app).post('/api/books').send({
+      tempId: importRes.body.tempId,
+      author: 'Contents Author',
+      title: 'Contents Book',
+      isStandalone: true,
+    });
+    expect(confirmRes.status).toBe(201);
+    const statePath = join(confirmRes.body.paths.bookDir, '.audiobook', 'state.json');
+    const state = JSON.parse(readFileSync(statePath, 'utf8'));
+    expect(state.chapters[2].excluded).toBe(true);
+    expect(state.chapters[2]).not.toHaveProperty('contentsPage');
+  });
+
+  it('does not vote on the book language', async () => {
+    const english =
+      'The lighthouse keeper climbed the narrow stairs every evening and lit the great lamp before ' +
+      'the fishing boats came home across the darkening water of the bay. ';
+    const russian = readFileSync(FIXTURE_RU_MD, 'utf8')
+      .split(/\r?\n/)
+      .filter((line) => line.trim() && !line.startsWith('#'))
+      .slice(0, 12);
+    const buffer = buildTocMobi(
+      ['Contents', 'The Long Tide'],
+      [`<p>${english}</p>`.repeat(30), russian.map((line) => `<p>${line}</p>`).join('')],
+    );
+    const res = await importMobi(buffer);
+    expect(res.status).toBe(200);
+    expect(res.body.candidate.chapters[3].wordCount).toBeGreaterThan(150);
+    expect(res.body.candidate.language).toBe('ru');
   });
 });
