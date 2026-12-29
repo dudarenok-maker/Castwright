@@ -341,7 +341,7 @@ async function cli(t, { origin = true, tag, api }) {
     pathToFileURL(path.join(__dirname, '..', '..', 'scripts', 'git-env.mjs')).href
   );
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cw-resolve-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const env = scrubGitEnv();
   const git = (cwd, ...args) => {
     const done = spawnSync('git', args, { cwd, env, encoding: 'utf8', windowsHide: true });

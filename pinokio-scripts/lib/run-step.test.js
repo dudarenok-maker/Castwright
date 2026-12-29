@@ -14,7 +14,7 @@ const PINOKIO_STOPS = /error:|errno /i;
 /** A temp folder that is removed with the test. */
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cw-run-step-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   return dir;
 }
 
