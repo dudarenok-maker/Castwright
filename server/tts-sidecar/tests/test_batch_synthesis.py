@@ -2221,7 +2221,7 @@ def test_route_ignores_over_cap_instruct_when_live_instruct_off(
 #
 # THE PRIMARY REGRESSION SURFACE. Qwen chapter sentences do NOT go through
 # /synthesize — they go through /synthesize-batch (QWEN_BATCH_SIZE defaults to
-# 32; the only Qwen /synthesize in a chapter is the title beat). A cloned voice
+# 32, 4 on a Mac; the only Qwen /synthesize in a chapter is the title beat). A cloned voice
 # whose manifest says "English" must render a German book in German, so Node
 # stamps a per-ITEM `language` on the cloned items only. Per-item, not
 # per-batch: a batch may MIX a cloned character's line with a designed

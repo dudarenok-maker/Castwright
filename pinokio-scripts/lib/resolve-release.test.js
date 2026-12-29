@@ -205,11 +205,9 @@ test('renormalizeRequirementsCrlf restores only unrestorable files, not all back
   // OLD BUG: would restore ALL files from backup (overwriting tracked files with stale CRLF)
   // NEW FIX: should only restore untracked from backup, not overwrite tracked files
 
-  assert.throws(
-    () => renormalizeRequirementsCrlf(repo),
-    /backed-up file.*missing|missing.*from/,
-    'should throw because untracked file cannot be restored'
-  );
+  // It was written back, so this is not a failure (#6548).
+  renormalizeRequirementsCrlf(repo);
+  assert.equal(fs.readFileSync(untrackedFile, 'utf8'), 'untracked-content\n');
 
   // The crucial assertion: tracked files must retain their fresh LF content
   // from git checkout, NOT stale CRLF bytes from the backup
@@ -240,7 +238,7 @@ test('renormalizeRequirementsCrlf restores only unrestorable files, not all back
   fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-test('renormalizeRequirementsCrlf restores all missing files when multiple are unrestorable', () => {
+test('renormalizeRequirementsCrlf puts back every untracked file and does not fail', () => {
   // Regression test for PR #2799 pass-3 finding: when multiple files cannot
   // be restored by git checkout (e.g., untracked files), the old code would
   // throw on the FIRST missing file, leaving subsequent ones unrestored and
@@ -273,31 +271,9 @@ test('renormalizeRequirementsCrlf restores all missing files when multiple are u
   fs.writeFileSync(untrackedFile1, testContent1);
   fs.writeFileSync(untrackedFile2, testContent2);
 
-  // Call renormalizeRequirementsCrlf. It will:
-  // 1. Find all three files and back them up (tracked + 2 untracked)
-  // 2. Delete all three
-  // 3. Run 'git checkout -- server/tts-sidecar/requirements'
-  //    - Git restores tracked file
-  //    - Git cannot restore untracked files (not in index)
-  // 4. Verification finds both untracked files missing
-  // OLD BUG: would attempt to restore first untracked, then throw immediately
-  //          without checking/restoring the second untracked file
-  // NEW FIX: should restore both untracked and throw error naming both
-
-  let caughtError;
-  try {
-    renormalizeRequirementsCrlf(repo);
-  } catch (e) {
-    caughtError = e;
-  }
-
-  assert.ok(caughtError, 'should throw an error when untracked files cannot be restored');
-
-  // Verify the error message contains BOTH untracked filenames
-  const errorMsg = caughtError.message;
-  assert.match(errorMsg, /backed-up file.*missing|missing.*from/, 'error message format should match');
-  assert.match(errorMsg, /untracked1\.txt/, 'error message must name first untracked file');
-  assert.match(errorMsg, /untracked2\.txt/, 'error message must name second untracked file');
+  // git checkout restores base.txt only; both untracked files are written back from the
+  // backup, which is not a failure (#6548).
+  renormalizeRequirementsCrlf(repo);
 
   // Verify BOTH files were restored from backup (not just the first)
   // This is the critical regression test: both should exist on disk
@@ -326,3 +302,112 @@ test('renormalizeRequirementsCrlf restores all missing files when multiple are u
 
   fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
+
+/**
+ * A clone holding one tracked and one untracked requirements file.
+ * @param {string} [hook] shell commands git runs after `git checkout -- <dir>`
+ */
+function requirementsRepo(t, hook) {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'resolve-release-hook-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const reqDir = path.join(repo, 'server', 'tts-sidecar', 'requirements');
+  fs.mkdirSync(reqDir, { recursive: true });
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true });
+  git('init', '-q');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.name', 'test');
+  git('config', 'commit.gpgsign', 'false');
+  git('config', 'core.hooksPath', '.git/hooks');
+  fs.writeFileSync(path.join(reqDir, 'base.txt'), 'torch\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'initial');
+  fs.writeFileSync(path.join(reqDir, 'extra.txt'), 'mine\n');
+  if (hook) {
+    const file = path.join(repo, '.git', 'hooks', 'post-checkout');
+    fs.writeFileSync(file, `#!/bin/sh\n${hook}\n`, { mode: 0o755 });
+  }
+  return { repo, reqDir };
+}
+
+test('renormalizeRequirementsCrlf still fails for a file it cannot put back', (t) => {
+  const { repo } = requirementsRepo(t);
+  const write = () => {
+    throw new Error('EACCES');
+  };
+  assert.throws(() => renormalizeRequirementsCrlf(repo, { write }), /missing from .*extra\.txt/);
+});
+
+test('renormalizeRequirementsCrlf still fails for a tracked file git did not restore', (t) => {
+  // The hook takes the tracked file away again, so git has not restored it.
+  const { repo, reqDir } = requirementsRepo(t, 'rm -f server/tts-sidecar/requirements/base.txt');
+  assert.throws(
+    () => renormalizeRequirementsCrlf(repo),
+    (error) => /missing from .*base\.txt/.test(error.message) && !/extra/.test(error.message),
+  );
+  assert.equal(fs.readFileSync(path.join(reqDir, 'base.txt'), 'utf8').trim(), 'torch');
+});
+
+// #6548 — Pinokio reads no exit code, so every failure of the command line has to print
+// `Error:`. Each runs offline: a local `origin`, and a preload that answers for the API.
+const { spawnSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
+
+/**
+ * Run resolve-release.js in a scratch clone.
+ * @param {{origin?: boolean, tag?: string, api: string}} setup `api` is the body of fetch().
+ */
+async function cli(t, { origin = true, tag, api }) {
+  const { scrubGitEnv } = await import(
+    pathToFileURL(path.join(__dirname, '..', '..', 'scripts', 'git-env.mjs')).href
+  );
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cw-resolve-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const env = scrubGitEnv();
+  const git = (cwd, ...args) => {
+    const done = spawnSync('git', args, { cwd, env, encoding: 'utf8', windowsHide: true });
+    assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`);
+  };
+  const clone = path.join(dir, 'app');
+  fs.mkdirSync(clone);
+  git(clone, 'init', '-q');
+  git(clone, 'remote', 'add', 'origin', path.join(dir, 'origin.git'));
+  if (origin) {
+    git(dir, 'init', '-q', '--bare', 'origin.git');
+    if (tag) {
+      const identity = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid'];
+      const quiet = ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=no-hooks'];
+      git(clone, ...identity, ...quiet, 'commit', '-q', '--allow-empty', '-m', 'release');
+      git(clone, 'tag', tag);
+    }
+  }
+  const preload = path.join(dir, 'api.js');
+  fs.writeFileSync(preload, `globalThis.fetch = async () => { ${api} };\n`);
+  return spawnSync(
+    process.execPath,
+    ['--require', preload, path.join(__dirname, 'resolve-release.js')],
+    { cwd: clone, env, encoding: 'utf8', windowsHide: true },
+  );
+}
+
+const published = (tag) => `return { status: 200, json: async () => ({ tag_name: '${tag}' }) };`;
+
+for (const [title, setup, status, message] of [
+  ['the fetch fails', { origin: false, api: published('v1.0.0') }, 1, /Command failed: git fetch/],
+  ['no release is published', { api: 'return { status: 404 };' }, 2, /No published Castwright/],
+  ['the API is down and there is no tag', { api: "throw new Error('offline');" }, 3, /unreachable/],
+  [
+    'the release predates Pinokio support',
+    { tag: 'v1.0.0', api: published('v1.0.0') },
+    4,
+    /release v1\.0\.0 predates Pinokio support/,
+  ],
+]) {
+  test(`${title}: the command line prints the line Pinokio stops on`, async (t) => {
+    const result = await cli(t, setup);
+    assert.equal(result.status, status, result.stderr);
+    const line = result.stderr.split('\n').find((l) => l.startsWith('Error: '));
+    assert.ok(line, `no "Error:" line in:\n${result.stderr}`);
+    assert.match(line, message);
+  });
+}
