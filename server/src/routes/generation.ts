@@ -95,7 +95,7 @@ import {
 } from '../workspace/user-settings.js';
 import { appendTelemetry } from '../tts/resource-telemetry.js';
 import { probeSidecarHealth } from './sidecar-health.js';
-import { forceSidecarRecycle } from '../tts/sidecar-supervisor.js';
+import { forceSidecarRecycle, getActiveSupervisor } from '../tts/sidecar-supervisor.js';
 import { abortInFlightSplice } from './chapter-job-coordination.js';
 import { openChapterStartSpan } from './generation-chapter-start.js';
 import {
@@ -814,14 +814,14 @@ function resolveSegmentQaRerecords(): number {
    segment-asr-qa.ts (asrEnabled / resolveAsrRerecords / resolveAsrSampleEvery /
    buildCastNameAllowlist). OFF by default via SEG_ASR_ENABLED. */
 
-/* side-11 item 2 — soft recycle at the chapter boundary. The sidecar raises
-   `recycle_pending` in /health once committed-private memory crosses the SOFT
-   threshold (SIDECAR_RECYCLE_SOFT_MB, below the hard watchdog ceiling). Reading
-   it between chapters lets us trigger a CLEAN recycle (POST /recycle → drain →
-   respawn) at a boundary — earlier than the hard ceiling (sustained RTF) and
-   without cutting a chapter mid-synth. Best-effort throughout: a flaky/timed-out
-   health read or recycle POST must NEVER block or fail generation — the hard
-   watchdog remains the backstop. */
+/* side-11 item 2 — soft recycle at the chapter boundary, or between two batches
+   mid-chapter (#6728). The sidecar raises `recycle_pending` in /health once
+   committed-private memory crosses the SOFT threshold (SIDECAR_RECYCLE_SOFT_MB,
+   below the hard watchdog ceiling). Reading it there lets us trigger a CLEAN
+   recycle (POST /recycle → drain → respawn) with nothing of this chapter in
+   flight — earlier than the hard ceiling (sustained RTF) and without cutting a
+   synth. Best-effort throughout: a flaky/timed-out health read or recycle POST
+   must NEVER block or fail generation — the hard watchdog remains the backstop. */
 const BOUNDARY_RECYCLE_PROBE_TIMEOUT_MS = 2_000;
 
 async function getSidecarRecyclePending(): Promise<boolean> {
@@ -842,11 +842,12 @@ async function getSidecarRecyclePending(): Promise<boolean> {
   }
 }
 
-async function triggerSidecarRecycle(): Promise<void> {
+/* True only when the sidecar accepted the request. */
+async function triggerSidecarRecycle(): Promise<boolean> {
   try {
-    await fetch(`${getResolvedSidecarUrl()}/recycle`, { method: 'POST' });
+    return (await fetch(`${getResolvedSidecarUrl()}/recycle`, { method: 'POST' })).ok;
   } catch {
-    /* best-effort — the hard watchdog still recycles if this never lands */
+    return false; // best-effort — the hard watchdog still recycles if this never lands
   }
 }
 
@@ -2552,8 +2553,15 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
               'soft memory limit mid-chapter; restarting it between two batches (completed ' +
               'lines are kept).',
           );
-          recycledMidChapter = true;
-          await triggerSidecarRecycle();
+          recycledMidChapter = true; // one attempt, accepted or not.
+          /* This restart is ours, so it stays off the supervisor's code-43 streak.
+             Marked before the POST: the exit can beat the response. */
+          getActiveSupervisor()?.setPlannedRecycle(true);
+          if (!(await triggerSidecarRecycle())) {
+            getActiveSupervisor()?.setPlannedRecycle(false);
+            console.warn('[generation] the restart request was not accepted; carrying on.');
+            return;
+          }
           await rideOutRespawn(nextEngine);
         },
         onRecoverRecycle: async ({ engine: recEngine, attempt }) => {

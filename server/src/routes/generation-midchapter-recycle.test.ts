@@ -25,6 +25,8 @@ const h = vi.hoisted(() => ({
   events: [] as string[],
   /* The body of the mocked chapter; each test sets its own. */
   script: (async () => undefined) as (opts: unknown) => Promise<void>,
+  /* Set by a test to replace the readiness wait. */
+  ready: undefined as ((signal?: AbortSignal) => Promise<void>) | undefined,
 }));
 
 vi.mock('../tts/synthesise-chapter.js', async (importOriginal) => {
@@ -40,8 +42,9 @@ vi.mock('../tts/synthesise-chapter.js', async (importOriginal) => {
 vi.mock('../tts/ensure-sidecar-loaded.js', () => ({
   /* Takes a moment, so a caller that does not await it is caught by the order.
      SIDECAR_ENGINES is the REAL set so the engine guard is exercised honestly. */
-  ensureSidecarEngineReady: async (engine: string) => {
+  ensureSidecarEngineReady: async (engine: string, signal?: AbortSignal) => {
     h.events.push(`ready:start:${engine}`);
+    if (h.ready) return h.ready(signal);
     await new Promise((r) => setTimeout(r, 25));
     h.events.push(`ready:done:${engine}`);
   },
@@ -83,6 +86,8 @@ let healthRecyclePending = false;
 let healthOk = true;
 let healthHits = 0;
 let recycleHits = 0;
+let recycleStatus = 202;
+let registerActiveSupervisor: typeof import('../tts/sidecar-supervisor.js').registerActiveSupervisor;
 
 function okResult() {
   return {
@@ -118,7 +123,7 @@ beforeAll(async () => {
   sidecarApp.post('/recycle', (_req, res) => {
     recycleHits += 1;
     h.events.push('recycle');
-    return res.status(202).json({ status: 'recycling', committed_mb: 30000 });
+    return res.status(recycleStatus).json({ status: 'recycling', committed_mb: 30000 });
   });
   await new Promise<void>((resolve) => {
     fakeSidecar = sidecarApp.listen(0, () => {
@@ -140,6 +145,7 @@ beforeAll(async () => {
   const cacheModule = await import('../store/analysis-cache.js');
   const migrateModule = await import('../workspace/queue-migrate.js');
   const settings = await import('../workspace/user-settings.js');
+  ({ registerActiveSupervisor } = await import('../tts/sidecar-supervisor.js'));
   writeQueueFile = migrateModule.writeQueueFile;
   resetUserSettingsCache = settings._resetUserSettingsCache;
 
@@ -195,6 +201,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  registerActiveSupervisor(null);
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await new Promise<void>((resolve) => fakeSidecar.close(() => resolve()));
   const { rm } = await import('node:fs/promises');
@@ -218,8 +225,18 @@ beforeEach(async () => {
   healthOk = true;
   healthHits = 0;
   recycleHits = 0;
+  recycleStatus = 202;
   h.events = [];
   h.script = async () => undefined;
+  h.ready = undefined;
+  /* Only what the route reads; the marker's effect is the supervisor's test. */
+  registerActiveSupervisor({
+    setPlannedRecycle: (expected: boolean) => h.events.push(`planned:${expected}`),
+    recycling: () => false,
+    current: () => null,
+    tripEvent: () => null,
+    exhaustedEvent: () => false,
+  } as unknown as import('../tts/sidecar-supervisor.js').SidecarSupervisor);
   resetUserSettingsCache(); // cached=null → getResolvedSidecarUrl uses LOCAL_TTS_URL
   await writeQueueFile(queuePath, {
     entries: [
@@ -268,6 +285,7 @@ describe('#6728 mid-chapter soft recycle', () => {
     const from = h.events.indexOf('batch:1');
     expect(h.events.slice(from, h.events.indexOf('batch:2') + 1)).toEqual([
       'batch:1',
+      'planned:true',
       'recycle',
       'ready:start:qwen',
       'ready:done:qwen',
@@ -337,6 +355,65 @@ describe('#6728 mid-chapter soft recycle', () => {
     expect(body).not.toContain('"type":"chapter_failed"');
     expect(healthHits).toBeGreaterThanOrEqual(1);
     expect(hitsDuringChapter).toBe(0);
+  }, 10_000);
+
+  it('does not mark the chapter-boundary restart as planned', async () => {
+    healthRecyclePending = true;
+
+    const body = await runChapter('qwen3-tts-0.6b');
+
+    expect(body).toContain('"type":"chapter_complete"');
+    await vi.waitFor(() => expect(recycleHits).toBe(1));
+    expect(h.events.filter((e) => e.startsWith('planned:'))).toEqual([]);
+  }, 10_000);
+
+  it('carries on at once when the restart request is refused, and asks only once', async () => {
+    healthRecyclePending = true;
+    recycleStatus = 500;
+    let during: string[] = [];
+    chapterScript(async (opts) => {
+      h.events = [];
+      await between(opts);
+      h.events.push('batch:2');
+      await between(opts);
+      during = [...h.events];
+    });
+
+    const body = await runChapter('qwen3-tts-0.6b');
+
+    expect(during).toEqual(['planned:true', 'recycle', 'planned:false', 'batch:2']);
+    expect(body).not.toContain('"type":"chapter_recovering"');
+    expect(body).toContain('"type":"chapter_complete"');
+  }, 10_000);
+
+  it('Stop during the restart wait ends the wait and starts no further batch', async () => {
+    healthRecyclePending = true;
+    chapterScript(async (opts) => {
+      /* A wait that only the run's own abort signal can end early. */
+      h.ready = (signal) =>
+        new Promise((resolve, reject) => {
+          const lapse = setTimeout(() => {
+            h.events.push('ready:ran-out');
+            resolve();
+          }, 3_000);
+          signal?.addEventListener('abort', () => {
+            clearTimeout(lapse);
+            h.events.push('ready:aborted');
+            reject(new DOMException('aborted', 'AbortError'));
+          });
+          h.events.push('ready:waiting');
+        });
+      await between(opts);
+      h.events.push('batch:2');
+    });
+
+    const run = runChapter('qwen3-tts-0.6b');
+    await vi.waitFor(() => expect(h.events).toContain('ready:waiting'));
+    await fetch(`${baseUrl}/api/books/${bookId}/generation/pause`, { method: 'POST' });
+    await run;
+
+    expect(h.events).toContain('ready:aborted');
+    expect(h.events).not.toContain('batch:2');
   }, 10_000);
 
   /* The recovery counter lives inside synthesiseChapter, mocked here, so this

@@ -99,8 +99,8 @@ two renders racing to write the same `render-integrity` state.
    - Result (RAM ceiling reached, exit code observed):
 3. **VRAM soft/hard thresholds — same render.** Watch reserved VRAM via
    `nvidia-smi` alongside D1/D2's queued renders. At the 90% soft threshold,
-   confirm `GET /health` sets `recycle_pending` and a clean chapter-boundary
-   recycle fires (not a mid-chapter hard exit). If the soft recycle doesn't
+   confirm `GET /health` sets `recycle_pending` and a clean recycle fires
+   (between two batches or at the chapter boundary, not a hard exit). If the soft recycle doesn't
    relieve enough pressure, continue toward 98% and confirm the hard
    self-exit fires instead of an uncontrolled OOM.
    - Result (soft recycle at 90%, chapter-boundary not mid-chapter): PASS 2026-12-04, 7881 MB reserved set `recycle_pending`; the same process finished the chapter and recycled at the boundary.

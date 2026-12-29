@@ -78,7 +78,14 @@ owner: null
    between two batches with nothing in flight, at most once per chapter, without spending
    the chapter's recovery budget; a later flag in the same chapter waits for the boundary.
    This replaces freeing an idle Qwen tier, which the tier rules of #6417 and the render
-   lease of #4079 forbid (#6728).
+   lease of #4079 forbid (#6728). If `/recycle` is not accepted, the chapter carries on at
+   once; that still uses up the chapter's one attempt.
+6. That mid-chapter restart stays off the supervisor's code-43 crash-loop streak
+   (`setPlannedRecycle`, one-shot: cleared by any child exit or new spawn, withdrawn when
+   the POST is not accepted). It cannot hide a restart storm: there is at most one uncounted
+   restart per chapter, and chapter-boundary, manual `/recycle` and hard-limit exits still
+   count. One limit: `/recycle` also answers 202 while a hard-limit restart is already
+   draining, so a marked request landing in that drain leaves that exit uncounted.
 
 ## Test plan
 
@@ -113,7 +120,11 @@ owner: null
 - Vitest server (`server/src/routes/generation-midchapter-recycle.test.ts`, #6728) —
   recycle and readiness wait before the next batch; once per chapter; none when
   `recycle_pending` is false; no probe for a cloud engine; a failing `/health` neither
-  recycles nor fails the chapter; the recovery budget is left whole.
+  recycles nor fails the chapter; the recovery budget is left whole. Also: only the
+  mid-chapter restart is marked as planned; a refused request is not waited for; Stop
+  during the restart wait ends it.
+- Vitest server (`server/src/tts/sidecar-supervisor.test.ts`, #6728) — a planned restart
+  stays off the code-43 streak, once; a withdrawn, spent or outdated marker does not.
 
 ### Manual acceptance walkthrough (USER-RUN, live GPU)
 
