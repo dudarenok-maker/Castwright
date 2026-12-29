@@ -263,13 +263,36 @@ describe('splice re-record render stamps (#6724)', () => {
 
     await rerecord();
 
-    const before = (JSON.parse(originalSegments) as { segments: Segment[] }).segments;
     const after = readSegments();
-    expect(after[1].textHash).toBe(before[1].textHash);
+    expect(after[1].textHash).toBe('missing-audio');
     /* Every other stamp is still the new take's. */
     expect(after[1].quarantined).toBeUndefined();
     expect(stale.isChapterTextEditedSinceRender(hashes(after), split)).toBe(true);
     await expect(captions(after, split)).rejects.toThrow(/no longer matches/);
+  });
+
+  /* No old hash that differs: a render from before text hashes, or a re-record
+     of an unedited line while an excluded one has been put back. */
+  it.each([
+    ['the split chapter was rendered before text hashes', true],
+    ['a line was put back into the book after the render', false],
+  ])('stays marked and refuses captions when %s', async (_name, unhashed) => {
+    const [amy, castor, last] = sentences(OLD);
+    if (unhashed) {
+      const file = JSON.parse(originalSegments) as { segments: Segment[] };
+      writeFileSync(
+        segPath(),
+        JSON.stringify({ ...file, segments: file.segments.map((s) => ({ ...s, textHash: undefined })) }),
+      );
+    }
+    const list = [amy, castor, last, { ...castor, id: 4, text: 'the old line.' }];
+    editSentences(list);
+
+    await rerecord();
+
+    const after = readSegments();
+    expect(stale.isChapterTextEditedSinceRender(hashes(after), list)).toBe(true);
+    await expect(captions(after, list)).rejects.toThrow(/no longer matches/);
   });
 
   it('a sentence the renderer does not speak, with no segment, does not keep the mark', async () => {

@@ -253,7 +253,9 @@ export const chaptersSlice = createSlice({
     },
 
     /** #6724 — replaces some chapters' render maps with a fresh book-state read;
-        a chapter the read has no map for loses its old one. */
+        a chapter the read has no map for loses its old one. The read's render
+        stamp goes with them, older or newer: the "reassigned" mark also
+        compares it with the change log. */
     setChapterRenderedStamps: (
       s,
       a: PayloadAction<{
@@ -261,10 +263,14 @@ export const chaptersSlice = createSlice({
         renderedSpeakersByChapter?: Record<number, Record<number, string>>;
         renderedTextByChapter?: Record<number, Record<number, string>>;
         renderedInstructByChapter?: Record<number, Record<number, string>>;
+        renderedAtByChapter?: Record<number, string | undefined>;
       }>,
     ) => {
       s.renderedInstructByChapter ??= {};
       for (const id of a.payload.chapterIds) {
+        const renderedAt = a.payload.renderedAtByChapter?.[id];
+        const ch = s.chapters.find((c) => c.id === id);
+        if (ch && renderedAt) ch.audioRenderedAt = renderedAt;
         const speakers = a.payload.renderedSpeakersByChapter?.[id];
         if (speakers) s.renderedSpeakersByChapter[id] = speakers;
         else delete s.renderedSpeakersByChapter[id];

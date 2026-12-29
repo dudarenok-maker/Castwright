@@ -126,6 +126,10 @@ export interface BuildSynthReplacementsOpts {
   currentSentences: SentenceOutput[];
 }
 
+/** #6724 — a `textHash` no text can hash to (the hashes are base-36, this has a
+    hyphen): the line reads as edited and caption export refuses it. */
+const MISSING_AUDIO_TEXT_HASH = 'missing-audio';
+
 /** #6724 — true when a sentence the renderer would speak is in no segment, as
     after a line is split: its audio is missing until the chapter is generated. */
 function hasSentenceWithoutAudio(segments: ChapterSegment[], sentences: SentenceOutput[]): boolean {
@@ -137,9 +141,9 @@ export async function buildSynthReplacements(
   opts: BuildSynthReplacementsOpts,
 ): Promise<SegmentReplacement[]> {
   const replacements: SegmentReplacement[] = [];
-  /* The old `textHash` is the only thing left that marks such a chapter as
-     edited, so a re-recorded line keeps it. */
-  const keepTextHash = hasSentenceWithoutAudio(opts.segments, opts.currentSentences);
+  /* A real hash would leave such a chapter unmarked, and the old one is not
+     enough: it may be absent, or still match its line. */
+  const audioMissing = hasSentenceWithoutAudio(opts.segments, opts.currentSentences);
   for (const i of [...opts.targetIndices].sort((a, b) => a - b)) {
     const seg = opts.segments[i];
     const out = await opts.synth(seg);
@@ -187,7 +191,7 @@ export async function buildSynthReplacements(
       // #6724 — UNCONDITIONAL too: the old hashes describe the old words.
       ...out.stamps,
     };
-    if (keepTextHash) delete freshVerdict.textHash;
+    if (audioMissing) freshVerdict.textHash = MISSING_AUDIO_TEXT_HASH;
     replacements.push({
       startSegmentIndex: i,
       endSegmentIndex: i,

@@ -589,7 +589,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     }
 
     expect(readSegmentsJson(bookTitle, chapterSlug).segments[1]).toMatchObject({
-      textHash: 'oldhash',
+      textHash: 'missing-audio',
     });
   });
 

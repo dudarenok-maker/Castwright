@@ -217,6 +217,36 @@ describe('rendered stamps refresh (#6724)', () => {
     expect(reassigned(store)).toBe(true);
   });
 
+  it('applies the chapters owed by a failed read with the next one that lands', async () => {
+    getBookState.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(null);
+    const store = makeStore();
+    store.dispatch(audioUpdated(1));
+    await flush();
+    store.dispatch(audioUpdated(3));
+    await flush();
+    expect(chapterOne(store)).toEqual([{ 1: 'old' }, { 1: 'old-i' }]);
+
+    store.dispatch(audioUpdated(2));
+    await flush();
+
+    expect(getBookState).toHaveBeenCalledTimes(3);
+    expect(chapterOne(store)).toEqual([{ 1: 'new' }, { 1: 'new-i' }]);
+  });
+
+  it('does not read for a replayed finished chapter', async () => {
+    const store = makeStore();
+    store.dispatch(
+      chaptersActions.applyGenerationTick({
+        type: 'chapter_complete',
+        chapterId: 1,
+        replayed: true,
+      } as never),
+    );
+    await flush();
+
+    expect(getBookState).not.toHaveBeenCalled();
+  });
+
   it('does not read for a book whose rows are not held', async () => {
     const store = makeStore();
     await store.dispatch(
