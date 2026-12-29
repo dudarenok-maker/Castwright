@@ -1436,6 +1436,7 @@ A Mac moves to torch 2.14.1 and torchaudio 2.11.1. One tester has run part of th
 - **Qwen by ear.** Somebody listens to a Qwen chapter made on the Mac.
 - **Coqui.** Coqui renders a chapter.
 - **Comparison.** Time and sound are compared with v1.18.0 or an earlier `main` on the same Mac.
+- **Qwen's speed.** On a build with [#6703](https://github.com/dudarenok-maker/Castwright/issues/6703)'s fix and no `QWEN_CODEC_DEVICE` set, the log says the codec runs in float32; record the time for a chapter and its length, and whether it sounds right.
 
 Nothing is owed for `TORCH_DISABLE_NATIVE_JIT=1` (plan 313, decision 8): in the Windows build of torch 2.14.1 these kernels exist for CUDA and XPU only, so on a Mac the flag should have nothing to switch off.
 
@@ -1453,7 +1454,7 @@ Coqui is now allowed on the processor, and a model already loaded on Apple's gra
 
 - **Coqui's device under defaults.** In BLK116's Coqui chapter the log shows `mps`, and the words are the right ones, not garbled.
 - **`COQUI_DEVICE=cpu`.** Set it in `server/.env`, restart and generate a few lines. The log shows `cpu`, the audio is right, and the Model Manager's Coqui card says it is slow. Record the time per line.
-- **No refusal with a model loaded.** No later line is refused for lack of room, with Coqui and with Qwen. Record the Mac's memory size.
+- **No refusal with a model loaded.** No later line is refused for lack of room, with Coqui and with Qwen. Record the Mac's memory size. Run it on a build with [#6703](https://github.com/dudarenok-maker/Castwright/issues/6703)'s change: Qwen's sound stage takes about 340 MB more there, and the memory check does not count it.
 - **Low free memory.** With other programs open until little memory is free, but a first Coqui line still renders: the next three lines render, and after Stop the model loads again without a sidecar restart. Note the free memory Activity Monitor shows before the load, after each line and after Stop, any pause before a line starts, and any swapping.
 - **Both Qwen sizes.** With the 0.6B loaded, render a chapter that needs the 1.7B. It renders.
 

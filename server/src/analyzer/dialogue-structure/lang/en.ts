@@ -18,6 +18,8 @@ export const en: LanguageConventions = {
     'said', 'say', 'ask', 'repli', 'whisper', 'shout', 'mutter', 'murmur', 'call', 'answer',
     'snap', 'sigh', 'groan', 'growl', 'hiss', 'yell', 'cried', 'cry', 'added', 'add', 'agree',
     'insist', 'demand', 'wonder', 'continu', 'interrupt', 'observ', 'remark', 'promis', 'warn',
+    /* #6681 — these hold a stem above later in the word, where it does not count. */
+    'recall', 'disagreed', 'disagrees', 'forewarn', 'gainsaid', 'gainsay', 'decried',
   ],
   beatVerbStems: ['nod', 'smil', 'shrug', 'frown', 'laugh', 'grin'],
   nameStemmer: (t) => t.replace(/'s$/u, '').replace(/'$/u, ''),
@@ -29,6 +31,7 @@ export const en: LanguageConventions = {
   },
   addresseePrepositions: ['to', 'at', 'toward', 'towards', 'for'],
   tagClauseConjunctions: ['and', 'but'],
+  pronounBeforeVerbIsSubject: true,
   abbreviations: [
     'Mr', 'Mrs', 'Ms', 'Dr', 'St', 'Prof', 'Sr', 'Jr', 'Capt', 'Lt', 'Col', 'Gen', 'Rev',
   ],
