@@ -855,6 +855,14 @@ export interface SynthesiseChapterOpts {
       in-loop recovery: a transient bubbles out unchanged (pre-C1 behaviour, the
       passthrough every existing caller/test relies on). */
   onRecoverRecycle?: (e: { engine: TtsEngine; attempt: number }) => Promise<void>;
+  /** #6728 — a step run between two body work items (a single group or a batch),
+      for maintenance that must not wait for the chapter boundary. Awaited before
+      every work item except the first of each batch-loop call, only while no
+      other work item is in flight, and no item starts until it settles, so with
+      `sentenceConcurrency > 1` the pool runs one item at a time. `nextEngine` is
+      the engine of the item about to start. An AbortError propagates; any other
+      error is logged and the chapter goes on. ABSENT → the loop is unchanged. */
+  betweenBatches?: (e: { nextEngine: TtsEngine }) => Promise<void>;
   /** Max in-loop recycle recoveries SHARED across all groups/workers of this
       chapter. Mirrors generation.ts `MAX_RECYCLE_RECOVERIES` (2). Exceeding it
       throws `RecycleStormError` so the chapter fails fast (no infinite grind).
@@ -1415,6 +1423,7 @@ export async function synthesiseChapter(
     onSegmentRerecord,
     asr,
     onRecoverRecycle,
+    betweenBatches,
     maxRecycleRecoveries = 2,
     cloneResolverDepsOverride,
     designedResolverDepsOverride,
@@ -2958,41 +2967,79 @@ export async function synthesiseChapter(
     let nextItem = 0;
     const effectiveWidth = Math.min(poolWidth, Math.max(1, workItems.length));
     const workers: Promise<void>[] = [];
+    const runItem = async (item: WorkItem): Promise<void> => {
+      if (item.kind === 'single') {
+        const r = await withRecycleRecovery(resolveGroup(item.group).route.engine, () =>
+          synthGroup(item.group),
+        );
+        out.set(item.group.index, r);
+        onDone?.(item.group, r);
+      } else {
+        const res = await withRecycleRecovery(resolveGroup(item.groups[0]).route.engine, () =>
+          synthBatch(item.groups),
+        );
+        /* Scatter each batched chunk back to ITS OWN group index — this is
+           what keeps the index-order concat below identical to the per-call
+           path. */
+        item.groups.forEach((g, k) => {
+          const r: GroupResult = {
+            pcm: res.pcms[k],
+            sampleRate: res.sampleRate,
+            ...(res.capHits?.includes(k) ? { decodeCapHit: true } : {}),
+          };
+          out.set(g.index, r);
+          onDone?.(g, r);
+        });
+      }
+    };
+    const throwIfAborted = (): void => {
+      if (signal?.aborted) {
+        throw new DOMException('synthesiseChapter aborted', 'AbortError');
+      }
+    };
+    const runBetweenBatches = async (item: WorkItem): Promise<void> => {
+      const lead = item.kind === 'single' ? item.group : item.groups[0];
+      throwIfAborted();
+      try {
+        await betweenBatches?.({ nextEngine: resolveGroup(lead).route.engine });
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError' || signal?.aborted) throw err;
+        console.warn(
+          `[synthesiseChapter] between-batches step failed in chapter ${sentences[0]?.chapterId}: ${String(err)}`,
+        );
+      }
+      throwIfAborted();
+    };
+    /* #6728 — used only with `betweenBatches`: items start one at a time in claim
+       order, each after the first once the pool has drained and the hook has
+       settled. A rejected hook leaves the gate rejected, so nothing else starts. */
+    let startGate: Promise<void> = Promise.resolve();
+    const started: Promise<void>[] = [];
     for (let w = 0; w < effectiveWidth; w++) {
       workers.push(
         (async () => {
           for (;;) {
             /* Cheap abort check before claiming the next item. The provider also
                receives the signal so a mid-call abort is honoured. */
-            if (signal?.aborted) {
-              throw new DOMException('synthesiseChapter aborted', 'AbortError');
-            }
+            throwIfAborted();
             const i = nextItem++;
             if (i >= workItems.length) return;
             const item = workItems[i];
-            if (item.kind === 'single') {
-              const r = await withRecycleRecovery(resolveGroup(item.group).route.engine, () =>
-                synthGroup(item.group),
-              );
-              out.set(item.group.index, r);
-              onDone?.(item.group, r);
-            } else {
-              const res = await withRecycleRecovery(resolveGroup(item.groups[0]).route.engine, () =>
-                synthBatch(item.groups),
-              );
-              /* Scatter each batched chunk back to ITS OWN group index — this is
-                 what keeps the index-order concat below identical to the per-call
-                 path. */
-              item.groups.forEach((g, k) => {
-                const r: GroupResult = {
-                  pcm: res.pcms[k],
-                  sampleRate: res.sampleRate,
-                  ...(res.capHits?.includes(k) ? { decodeCapHit: true } : {}),
-                };
-                out.set(g.index, r);
-                onDone?.(g, r);
-              });
+            if (!betweenBatches) {
+              await runItem(item);
+              continue;
             }
+            let running: Promise<void> | undefined;
+            startGate = startGate.then(async () => {
+              if (i > 0) {
+                await Promise.allSettled(started);
+                await runBetweenBatches(item);
+              }
+              running = runItem(item);
+              started.push(running);
+            });
+            await startGate;
+            await running;
           }
         })(),
       );
