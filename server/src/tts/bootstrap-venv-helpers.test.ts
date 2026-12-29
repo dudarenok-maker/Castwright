@@ -1137,7 +1137,7 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
 
     it('control: no runtime passes', () => {
       const d = amdRuntime(77);
-      rmSync(d, { recursive: true, force: true });
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       expect(check(d)).toBe(0);
       expect(stderr).toBe('');
     });
@@ -1191,7 +1191,7 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     const pip = fakePip(['amd-rocm.txt']);
     const run = (args: string[]) => {
       if (args.includes('--cache-dir')) {
-        rmSync(join(site, OLD_TORCH), { recursive: true });
+        rmSync(join(site, OLD_TORCH), { recursive: true, maxRetries: 5, retryDelay: 100 });
         mkdirSync(join(site, NEW_TORCH));
       }
       return pip.run(args);
@@ -1343,7 +1343,7 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     const runPython = vi.fn(() => ({ status: 0 }));
     const run = (args: string[]) => {
       if (args.includes('--cache-dir')) {
-        rmSync(join(site, OLD_TORCH), { recursive: true });
+        rmSync(join(site, OLD_TORCH), { recursive: true, maxRetries: 5, retryDelay: 100 });
         mkdirSync(join(site, NEW_TORCH));
       }
       return true;

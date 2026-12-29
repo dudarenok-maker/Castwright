@@ -204,10 +204,14 @@ export function relayPip(
     at 1 MB. */
 function pipOk(venvPy, pipArgs, relay) {
   const args = ['-m', 'pip', ...pipArgs];
-  const options = { stdio: 'inherit', windowsHide: true };
+  // Written out in each call: spawn-windows-hide.test.ts reads the text of each.
   const r = relay
-    ? spawnSync(process.execPath, [fileURLToPath(import.meta.url), RELAY_FLAG, venvPy, ...args], options)
-    : spawnSync(venvPy, args, options);
+    ? spawnSync(
+        process.execPath,
+        [fileURLToPath(import.meta.url), RELAY_FLAG, venvPy, ...args],
+        { stdio: 'inherit', windowsHide: true },
+      )
+    : spawnSync(venvPy, args, { stdio: 'inherit', windowsHide: true });
   return r.status === 0;
 }
 
