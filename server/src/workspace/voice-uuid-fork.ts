@@ -54,7 +54,7 @@ interface CastRow {
   ownVoiceId?: string | null;
   sharedVoiceId?: string | null;
   voiceUuid?: string | null;
-  overrideTtsVoices?: { qwen?: { name?: string; libraryUuid?: string; variants?: object } } | null;
+  overrideTtsVoices?: { qwen?: { name?: string; libraryUuid?: string; designUuid?: string; variants?: object } } | null;
   matchedFrom?: unknown;
   declinedVoiceFrom?: string[] | null;
   declinedVoiceUuids?: string[] | null;
@@ -528,6 +528,14 @@ const sharesOnPurpose = (books: OtherBook[], row: CastRow, key: string): boolean
   row.sharedVoiceId !== row.id &&
   books.some((b) => b.rows.some((c) => c.id === row.sharedVoiceId && slotOn(c, key)));
 
+/* #6601 -- did a design from the re-voice window move `row`, on a My voice, onto `key` with the
+   rows that follow it? Its slot still names the My voice until Approve, so the slot says it left.
+   `designUuid` is written by that move alone, and an assignment drops it. */
+const windowMovedTo = (row: CastRow, key: string): boolean => {
+  const uuid = row.voiceUuid;
+  return !!uuid && row.overrideTtsVoices?.qwen?.designUuid === uuid && key === `qwen-${uuid}`;
+};
+
 /* #6597 -- was `start` left behind on `key`: is the character she is linked to, at the end of the
    walk up `matchedFrom`, on another file now, or gone? Answers that row's id and how far away it
    is. `copyGroup`: the group a half-finished move made the file at a key for, when it was copied
@@ -586,6 +594,8 @@ async function leftBehindBy(
       } else {
         const loopAt = path.findIndex((p) => atKey(p) === atKey(next));
         if (loopAt < 0) {
+          /* She follows a row the window's design put on this file: they change together. */
+          if (windowMovedTo(next.row, key)) return undefined;
           if (hasSlot(next.row as never) && !onFile(next.row)) {
             if (!mf.characterId) return undefined;
             return answer(groupRootId(next.book.bookId!, next.row.id), depth);

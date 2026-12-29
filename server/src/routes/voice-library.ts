@@ -2297,6 +2297,8 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
                 libraryUuid: voiceUuid,
                 provenance: entry.provenance,
                 variants: undefined,
+                /* #6597 -- a new assignment: no design of the window has moved this row since. */
+                designUuid: undefined,
               },
               ...(shouldWriteCoquiSlot
                 ? {

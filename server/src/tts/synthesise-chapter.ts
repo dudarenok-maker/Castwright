@@ -310,6 +310,8 @@ export interface CastCharacter {
             find every character referencing a given library voice for the
             DELETE usage report + confirm flow. */
         libraryUuid?: string;
+        /** #6601: see voice-mapping.ts. */
+        designUuid?: string;
         /** Mirrors the library entry's own `provenance` at assignment time. */
         provenance?: 'designed' | 'cloned' | 'imported';
         variants?: Partial<Record<Emotion, { name: string }>>;

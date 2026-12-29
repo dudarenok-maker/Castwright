@@ -1193,8 +1193,18 @@ async function leaveUnreadableKey(writer: VoiceWriter, key: string, confirmed: b
               borrowedId: dropsLink ? rootRow.voiceId : undefined,
             },
           );
-          /* A slot on a My voice keeps playing that; the design writes the uuid's own file. */
-          return { ...next, voiceUuid: to.voiceUuid };
+          /* A slot on a My voice keeps playing that; the design writes the uuid's own file, and
+             the slot records it, so the rows moved with this one still count as following it. */
+          const qwen = next.overrideTtsVoices?.qwen;
+          if (!qwen?.libraryUuid) return { ...next, voiceUuid: to.voiceUuid };
+          return {
+            ...next,
+            voiceUuid: to.voiceUuid,
+            overrideTtsVoices: {
+              ...next.overrideTtsVoices,
+              qwen: { ...qwen, designUuid: to.voiceUuid },
+            },
+          };
         },
         () => (written = true),
       );

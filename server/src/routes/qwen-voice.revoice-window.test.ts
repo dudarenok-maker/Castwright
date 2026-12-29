@@ -626,3 +626,100 @@ describe('the ways such a design can go wrong (#6601)', () => {
     expect((await approve(res.body.voiceId)).body.unreadableBooks).toEqual([]);
   });
 });
+
+/* #6597 against #6601 -- Book Two was moved along by the window, so she is not "left behind"
+   while Book One's slot still names the My voice. An assignment with no window design after it
+   is the user's choice, and protects her. */
+describe('a follower the window moved along with a character on a My voice (#6597, #6776)', () => {
+  const assign = async (voiceUuid: string) => {
+    const res = await request(app)
+      .post(`/api/voice-library/${voiceUuid}/assign`)
+      .send({ bookId: bookId(ONE), characterId: 'wren', modelKey: QWEN_KEY });
+    expect(res.status).toBe(200);
+  };
+  const drawer = () => design({ moveOffUnreadable: false });
+  const stateJson = () => readFileSync(file(THREE, 'state.json'));
+  async function onMyVoice() {
+    await kinds['a My voices entry, assigned over a "Don\'t reuse" voice'].make();
+    const good = stateJson();
+    ways['a broken state.json'](THREE);
+    return () => writeFileSync(file(THREE, 'state.json'), good);
+  }
+
+  it('Regenerate twice, then Approve: both play the last design', async () => {
+    await onMyVoice();
+    const before = voiceFiles();
+    let name = '';
+    for (let i = 0; i < 3; i++) name = (await design()).body.voiceId;
+    expectKept(before);
+    const res = await approve(name);
+    expect([res.status, res.body.failed]).toEqual([207, []]);
+    expect([heard(ONE), heard(TWO)]).toEqual(['DESIGN-3', 'DESIGN-3']);
+  });
+
+  it('the window closed without Approve: a later design of the character still takes her along', async () => {
+    const repair = await onMyVoice();
+    await design();
+    await design();
+    expect([heard(ONE), heard(TWO)]).toEqual(['DESIGNED-ENTRY', 'DESIGN-2']);
+    repair();
+    expect((await drawer()).status).toBe(200);
+    expect([heard(ONE), heard(TWO)]).toEqual(['DESIGNED-ENTRY', 'DESIGN-3']);
+  });
+
+  it('a My voice assigned after the window: her next design leaves the follower as she was', async () => {
+    const repair = await onMyVoice();
+    const name = (await design()).body.voiceId;
+    await approve(name);
+    repair();
+    await entry('lib-2', 'designed');
+    await assign('lib-1');
+    const two = heard(TWO);
+    expect((await drawer()).status).toBe(200);
+    expect(heard(TWO)).toBe(two);
+    expect(heard(ONE)).toBe('DESIGNED-ENTRY');
+  });
+
+  it('a My voice assigned with no window design, beside a broken book: her file is not written', async () => {
+    series(on('u1'));
+    await entry('lib-1', 'designed');
+    await assign('lib-1');
+    ways['a broken state.json'](THREE);
+    const before = voiceFiles();
+    await drawer();
+    expectKept(before);
+    expect([heard(ONE), heard(TWO)]).toEqual(['DESIGNED-ENTRY', 'WREN-VOICE']);
+  });
+
+  it('a row that was itself left behind leaves a broken book with her follower, links kept', async () => {
+    writeVoice('qwen-u1', 'WREN-VOICE');
+    writeVoice('qwen-u0', 'ZERO-VOICE');
+    writeBook(ZERO, [wren(on('u0'))]);
+    writeBook(ONE, [wren(on('u1', follows(ZERO)))]);
+    writeBook(TWO, [wren(on('u1', follows(ONE)))]);
+    writeBook(THREE, [wren()]);
+    ways['a broken cast.json'](THREE);
+    const before = voiceFiles();
+    const res = await design();
+    expect([res.status, res.body.error]).toEqual([200, undefined]);
+    expectKept(before);
+    expect([heard(ZERO), heard(TWO)]).toEqual(['ZERO-VOICE', 'DESIGN-1']);
+    expect(readRow(ONE).matchedFrom).toEqual(follows(ZERO).matchedFrom);
+    expect(readRow(TWO).matchedFrom).toEqual(follows(ONE).matchedFrom);
+  });
+
+  it('a follower waiting to be analysed again is moved in the carryover with her group', async () => {
+    series(on('u1', { voiceId: 'wren', ownVoiceId: 'wren' }), on('u1', { voiceId: 'wren' }));
+    renameSync(file(TWO, 'cast.json'), file(TWO, 'cast-reuse-carryover.json'));
+    ways['a broken cast.json'](THREE);
+    const before = voiceFiles();
+    const res = await design();
+    expect([res.status, res.body.error]).toEqual([200, undefined]);
+    expectKept(before);
+    const waiting = JSON.parse(readFileSync(file(TWO, 'cast-reuse-carryover.json'), 'utf8'))
+      .characters[0];
+    expect(waiting.voiceUuid).toBe(readRow(ONE).voiceUuid);
+    expect(waiting.voiceUuid).not.toBe('u1');
+    expect(existsSync(file(TWO, 'cast.json'))).toBe(false);
+  });
+});

@@ -105,6 +105,8 @@ What cannot be told apart, and what happens then:
 | Two is gone; One is in another series | – | Three keeps K |
 | Two moved to another voice, Three could not follow, and Two was deleted **after that** | the case of decision 8, byte for byte | Three changes with One. This is the one state in which a voice is replaced that part 1 protected before. If the user had kept Three ("Only this book"), she has the mark and stays |
 
+**The re-voice window is not a departure (#6776, derived from #6601 and #4948).** A design from the window beside a book that cannot be read moves X, who is on a My voice, and the rows that follow her to a new uuid. X's slot names the My voice until Approve, so the move records `designUuid` on that slot. While it equals X's `voiceUuid` and a follower is on that file, she is not left behind. An assignment drops the field, so a My voice assigned with no window design after it protects the follower as the table says.
+
 A left-behind row is treated like a row with an own-voice mark:
 
 - She and the rows that follow her on K are one group. **Rows left behind by the same departed character are one group too**, so Wren in Three and Wren in Four do not end on two copies. The copy's record (`groupRoot`) then names the departed row (`bookId|characterId`).
