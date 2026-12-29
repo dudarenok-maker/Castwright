@@ -595,6 +595,19 @@ describe('a repaired book and the next re-voice (#6712)', () => {
     expect(heard(ZERO)).toBe('WREN-VOICE');
   });
 
+  it('she now follows a book that follows the one she was separated from: her own followers still join', async () => {
+    const half = 'Book Half';
+    await reuse();
+    writeBook(half, [wren(on('u1', follows(ZERO)))]);
+    writeBook(ONE, [wren({ ...readRow(ONE), ...follows(half) })]);
+    const repair = repairable(THREE);
+    await revoice(ONE);
+    repair();
+    const { words } = await revoice(ONE);
+    expect(sounds()).toEqual([words, words, words]);
+    expect([heard(ZERO), heard(half)]).toEqual(['WREN-VOICE', 'WREN-VOICE']);
+  });
+
   it('an Approve with no new design leaves the old voice to the broken book, which joins once repaired', async () => {
     await reuse();
     const own = `qwen-${readRow(ONE).voiceUuid}`;
@@ -621,6 +634,13 @@ describe('a repaired book and the next re-voice (#6712)', () => {
       'the two were marked as different people',
       () => {
         writeBook(THREE, [wren({ ...readRow(THREE), notLinkedTo: [{ bookId: bookId(ONE), characterId: 'wren' }] })]);
+      },
+    ],
+    [
+      'Book Three declined the voice Book One is on, from another book',
+      () => {
+        const mark = { declinedVoiceFrom: [bookId(ZERO)], declinedVoiceUuids: [readRow(ONE).voiceUuid] };
+        writeBook(THREE, [wren({ ...readRow(THREE), ...mark })]);
       },
     ],
     [
