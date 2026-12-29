@@ -131,11 +131,11 @@ On first start the server downloads about 36 MB of Chinese and Japanese cover fo
 > the GPU (`mps`) and falls back to CPU. To force a specific device, set
 > `QWEN_DEVICE=cpu` (or `mps`) in `server/.env`.
 >
-> **Qwen is very slow on a Mac for now.** On an M5 Pro with 64 GB it took about 25
-> times as long as the audio it made: 445 seconds for 17.6 seconds. A long chapter may
-> stop with a time-out. Use Kokoro on a Mac until this is fixed; on the same Mac it made
-> the same chapter in 3.3 seconds. See
-> [#6703](https://github.com/dudarenok-maker/Castwright/issues/6703).
+> **Which voice engine to use on a Mac.** All three local engines run on one. On an M5 Pro
+> with 64 GB, Qwen made a chapter of 3 min 47 s in 1 min 44 s. Qwen makes 4 sentences at a
+> time on a Mac instead of 32, because batches of 16 or more can be much slower there. You can
+> change this with `QWEN_BATCH_SIZE` in `server/.env`. See
+> [Castwright on a Mac](https://github.com/dudarenok-maker/Castwright/wiki/Castwright-on-a-Mac).
 
 Open `http://localhost:8080` in your browser. If you have `mkcert` installed (see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)), Castwright uses `https://localhost:8443` instead. The `[READY]` line in the terminal shows which one.
 
@@ -581,8 +581,8 @@ steps above). All knobs have safe defaults — set only what you need.
 - `GPU_VRAM_BUDGET` — VRAM-weighted GPU budget in GiB (default `8`). Drop to `6`
   on a 6 GB card.
 - `PRELOAD_COQUI` — `0` (default; Coqui loads on demand) or `1`.
-- `QWEN_BATCH_SIZE` (default `8`) and `QWEN_ATTN_IMPL` (default `sdpa`) — Qwen
-  tuning knobs.
+- `QWEN_BATCH_SIZE` (default `32`, or `4` on a Mac) and `QWEN_ATTN_IMPL` (default
+  `sdpa`) — Qwen tuning knobs.
 - `AUDIO_LOUDNORM_ENABLED` — `true` (default; two-pass EBU R128 at
   -16 LUFS / 11 LU / -1.5 dBTP) or `false` to opt out.
 

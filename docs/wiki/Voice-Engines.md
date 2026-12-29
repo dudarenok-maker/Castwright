@@ -47,7 +47,8 @@ It is slow there: on one Windows laptop the first line, 7 seconds of audio, took
 58 seconds, about 18 of them loading the model. A graphics card that is only
 full does not move Coqui to the processor; the app reports that there isn't
 room. On an Apple Silicon Mac Coqui uses the Mac's own graphics by default.
-Coqui has not been tested on a Mac.
+One tester has run it there, on an M5 Pro: see
+[Castwright on a Mac](Castwright-on-a-Mac).
 
 Below, Coqui's row once installed: **Installed** badge,
 **Load model** pill, and an **Update** toggle for reinstalling the package.
