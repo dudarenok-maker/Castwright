@@ -17,8 +17,8 @@
 > Design of record: [`docs/superpowers/specs/2026-08-07-qwen-ort-namespace-chokepoint-design.md`](../superpowers/specs/2026-08-07-qwen-ort-namespace-chokepoint-design.md)
 > ("### On-box acceptance" section — the six numbered criteria this sheet mirrors)
 > Register rows: A28 (discharged 2026-08-31, retired, not reused) and [A29–A30](onbox-acceptance-register.md#group-a--the-gpu-box),
-> [E7](onbox-acceptance-register.md#group-e--not-the-gpu-box),
-> [Blocked — AMD/ROCm](onbox-acceptance-register.md#blocked--hardware-not-available)
+> [E7](onbox-acceptance-register.md#group-e--not-the-gpu-box).
+> The former Blocked row for criterion 5 (BLK102) is discharged, 2026-12-29, and removed: see §7.
 > Issue: [#2192](https://github.com/dudarenok-maker/Castwright/issues/2192)
 
 ---
@@ -46,7 +46,7 @@ acceptance criterion.
 | 2 | **The reported bug** — Windows + NVIDIA, app running, in-app Qwen3 install completes with no `WinError 5`; GPU Kokoro afterwards | A29 | Owed — this is #2192 itself |
 | 3 | Self-heal on an existing (pre-marker) box | — | **Discharged**, see §5 |
 | 4 | Pinokio update path (`update.js`, the deployment shape that reported the bug) | E7 | Owed |
-| 5 | AMD box — no marker is written; the live case is the AMD→ROCm-failure→CPU-fallback ordering | Blocked (AMD/ROCm) | Blocked — no hardware |
+| 5 | AMD box — no marker is written; the live case is the AMD→ROCm-failure→CPU-fallback ordering | *(removed)* | **Discharged, 2026-12-29 — see §7.2** |
 | 6 | Clobbered box — both dist-infos present, GPU build's files in the namespace; boot takes the loud path | *(removed)* | **Discharged, 2026-08-23 — see §8.6** |
 | — | *Addition, not one of the spec's six:* the in-app upgrade path (`upgrade/apply.ts` → `pipInstall`) | A30 (renumbered from A39, fold #2625) | Owed — blocked |
 
@@ -58,8 +58,8 @@ acceptance criterion.
       (`server/tts-sidecar/.venv/Scripts/python.exe -m pip check`).
 - [ ] For criteria 1, 2, 6 and the upgrade addition: willingness to deliberately
       rebuild/break the venv, or a disposable copy of it.
-- [ ] For criterion 5: AMD/ROCm hardware — not present on the primary dev box; see
-      §6.
+- [ ] For criterion 5: no AMD hardware is needed, only `ACCELERATOR=amd` and an
+      unreachable package index; see §7.
 - [ ] For criterion 4: a machine with Pinokio installed, on an existing (pre-fix)
       install so the update path actually fires.
 
@@ -439,19 +439,17 @@ requirements found.` on a second, separate throwaway, `pip-in-place`-shaped.
 
 ---
 
-## 7. Criterion 5 — AMD box (Blocked, not owed)
+## 7. Criterion 5 — AMD profile (DISCHARGED 2026-12-29)
 
-No AMD/ROCm hardware exists on this box — see the register's Blocked section.
 `planOrtSwap('amd', …).marker.action === 'delete'` is unit-tested; the AMD-specific
 ordering (delete-at-entry protecting the ROCm-failure→CPU fallback's own
-`onnxruntime` install) has never run against real hardware. This section stays
-templated so a future AMD box has a ready-to-run recipe rather than needing one
-authored from scratch.
+`onnxruntime` install) needs no AMD card, only the `amd` profile and a ROCm install
+that fails.
 
-### 7.1 Procedure (for when AMD/ROCm hardware exists)
+### 7.1 Procedure
 
-1. Force the AMD→ROCm-failure→CPU fallback inside `installForProfile` (e.g. by
-   pointing the ROCm wheel index at an unreachable URL).
+1. Force the AMD→ROCm-failure→CPU fallback inside `installForProfile`: set
+   `ACCELERATOR=amd` and point the ROCm wheel index at an unreachable URL.
 2. Confirm the marker is deleted **before** the fallback's `pip install -r
    <cpu overlay>` runs — inspect for the marker's absence, or a log/timestamp
    ordering check.
@@ -463,7 +461,14 @@ authored from scratch.
 
 ### 7.2 Result
 
-_(N/A — no AMD/ROCm hardware. Filed as a Blocked entry, not an owed row.)_
+**Passed, 2026-12-29**, in the Linux container on this PC (image built from
+`1e7c1084d`, no GPU), with `bootstrap-venv.mjs` run directly and not through the
+app's API. A stale ORT marker was planted. Three torch tries failed, then the CPU
+fallback ran and exited 0. The marker was deleted before the fallback's first pip
+call, `onnxruntime` 1.32.0 from `cpu.txt` installed as a normal pip package, and no
+new marker was written. Stamp profile `cpu`, fallback marker reason
+`rocm-install-failed`, torch `2.14.1+cpu` calculates, `pip check` clean. Recorded in
+plan [314](../features/314-amd-rocm-torch.md), "Measured", for [#6340](https://github.com/dudarenok-maker/Castwright/issues/6340).
 
 ---
 
@@ -823,7 +828,8 @@ _(Update as each remaining criterion runs.)_
 - Criterion 3 — self-heal: **Discharged 2026-08-07.**
 - Criterion 4 — Pinokio update path (E7): **DISCHARGED 2026-09-08.** See §6.3
   above and `docs/testing/onbox-2card-pinokio-batch-results/step-6-e7.md`.
-- Criterion 5 — AMD box: blocked, no hardware.
+- Criterion 5 — AMD profile: **DISCHARGED 2026-12-29** (§7.2). BLK102 is removed
+  from `onbox-acceptance-register.md` and the live view.
 - Criterion 6 — clobbered box (formerly A38, now removed): **DISCHARGED,
   2026-08-23 (§8.6).** Re-verified against a full copy of the real
   in-service sidecar venv: `ensureOrtMarker` refuses and logs exactly as

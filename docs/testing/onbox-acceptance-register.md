@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 39 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 41 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 12 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**62 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**64 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A161 -->
+<!-- next-id: A163 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -273,6 +273,37 @@ Record each verdict on #3374, plus the line of `onbox-batch-results/a31.md` it s
 **Setup:** No GPU run is needed. All 23 files in `onbox-batch-results/a31-audio/` are tracked and were checked as openable on 2026-09-23. Issue [#3374](https://github.com/dudarenok-maker/Castwright/issues/3374) (open) tracks both listens; [#2056](https://github.com/dudarenok-maker/Castwright/issues/2056) (open, upstream-blocked) is the `-ее` defect.
 
 **Criteria:** [`fs38-wave3-onbox-acceptance.md`](fs38-wave3-onbox-acceptance.md), section `#2026 — additional acceptance criteria: Russian XTTS quality`. Issue [#2026](https://github.com/dudarenok-maker/Castwright/issues/2026) (closed), PR [#2050](https://github.com/dudarenok-maker/Castwright/pull/2050).
+
+### A161 · The app runs AMD from setup to a chapter on the Radeon 780M ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340), [#1335](https://github.com/dudarenok-maker/Castwright/issues/1335)) · **this PC's built-in Radeon 780M, at a time agreed with the owner**
+
+AMD installs moved to newer ROCm builds of torch. The Windows installs were run with the chip hidden, so the app itself has not run on an AMD chip with these versions.
+
+**Owed:**
+
+- **Card check.** With `ACCELERATOR=amd` and without `HIP_VISIBLE_DEVICES`, setup runs the card check on the 780M, it exits 0 and the stamp is `amd`.
+- **App.** The app starts with `ACCELERATOR=amd` and reports the AMD card.
+- **Voice design.** A VoiceDesign voice can be made.
+- **Chapter.** One short chapter renders on the card.
+
+**Proven so far:** On 2026-12-29, with the chip hidden (`HIP_VISIBLE_DEVICES=-1`): `torch.cuda.device_count()` was 0; a new install at a 76-character path and an update over `main`'s torch 2.8 runtime ended with the stamp `amd` and torch `2.11.0+rocm7.14.1`; a forced failure of the AMD package list and a 77-character path each ended as a clean CPU runtime ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340) comments). Qwen on its own spoke on this chip on 2026-12-26, with `qwen-tts` 0.1.1 and Transformers 4.57.3 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335)).
+
+**Setup:** This PC, with `ACCELERATOR=amd` set because it also has NVIDIA cards. Agree a time with the owner first. Never stop a run on the chip early, because it can stay hung until a reboot (ROCm/TheRock#10822); close the app only when the chapter is finished and the engine is idle.
+
+**Criteria:** The bullets above; plan [314, "Task 8"](../features/314-amd-rocm-torch.md); issue [#6340](https://github.com/dudarenok-maker/Castwright/issues/6340).
+
+### A162 · AMD's Windows files install in a long folder when Windows long paths are on ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340)) · **this PC, with Windows long paths turned on with the owner's agreement; no GPU work**
+
+The path check lets the AMD install go ahead in a folder longer than 76 characters when `LongPathsEnabled` is 1. The documents say that long paths should lift the limit, because no install has tried it.
+
+**Owed:**
+
+- **Install at 100 characters.** With long paths on, `ACCELERATOR=amd` and `HIP_VISIBLE_DEVICES=-1`, run `bootstrap-venv.mjs` with `SIDECAR_VENV_DIR` at 100 characters. It ends with the stamp `amd`, and `import torch` works.
+
+**Proven so far:** Not yet run. The two installs at the path limit on 2026-12-29 ran with long paths off ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340)).
+
+**Setup:** This PC, about 20 GB free, and the owner's agreement to turn on long paths. The Radeon stays hidden.
+
+**Criteria:** The bullets above; plan [314, "Task 8"](../features/314-amd-rocm-torch.md); issue [#6340](https://github.com/dudarenok-maker/Castwright/issues/6340).
 
 ---
 
@@ -769,7 +800,7 @@ The capacity rule, the two new eviction steps and the Qwen tier rule are unit-te
 
 **Owed:**
 
-- **Standard and Quality characters in one Qwen chapter, with one Kokoro fallback line.** The two Qwen tiers never evict each other: the log shows no `Qwen 0.6B Base unloaded (evicted for admission)` and no `Qwen 1.7B-Base unloaded (evicted for admission)` line during the chapter, and each tier loads once. An idle Kokoro may be freed (`evicted step kokoro`) before a Qwen load. Record reserved memory with both tiers resident and whether a soft or hard restart follows. **Failed on 2026-12-29:** the sidecar crossed the hard limit mid-chapter (8856 MB reserved), drained for 3 minutes and restarted; the chapter still finished. [#6728](https://github.com/dudarenok-maker/Castwright/issues/6728) must be fixed before this is re-run.
+- **Standard and Quality characters in one Qwen chapter, with one Kokoro fallback line.** Within one sidecar process the two tiers never evict each other (no `... unloaded (evicted for admission)` line for either Qwen tier) and each loads once. An idle Kokoro may be freed (`evicted step kokoro`) before a Qwen load; a Kokoro load that finds no room logs the new `on the processor` line. Record reserved memory with both tiers resident. **Pass:** no hard-limit line (`breached the restart limit`) and no `drain grace ... expired` line; if the soft threshold is crossed mid-chapter, the server log shows the mid-chapter restart line from #6754 once, the sidecar restarts between two batches, and the chapter finishes with the lines made before the restart kept. **Failed on 2026-12-29:** the sidecar crossed the hard limit mid-chapter (8856 MB reserved), drained for 3 minutes and restarted; the chapter still finished. Fixed by [#6728](https://github.com/dudarenok-maker/Castwright/issues/6728); re-run on the same card and book.
 - **The smallest card at hand.** If a 4 GB or 6 GB card is available, load Coqui on it, then render a Quality (1.7B) line: both must still load, with the warning if over the threshold, and no `noCapacity` from the batch route.
 - **Two cards.** On the 2-card boot (not pinned to one card), render a chapter that opens on a Quality voice and then uses a Standard one. Both tiers load on the same card (`beside` warnings and `GET /api/sidecar/health` name one Qwen device), and neither moves during the chapter.
 
@@ -1134,7 +1165,7 @@ The automated tests use a synthetic ASCII MOBI with one TOC. They cannot show th
 
 **Owed:**
 
-- **Titles at v3 against v4 over the real MOBIs.** Run a scratch script outside the repo (read in place, never copying books) over every legacy `.mobi` in the Calibre library corpus the 2026-12-11 and 2026-12-12 parity runs used (`.azw3` files are a separate bullet). For each book, run `parseManuscript` at `extractorVersion: 3` and at `4`. Record how many books' title lists differ and how many are identical (a book with no usable TOC is identical). For ten books that differ, chosen to include at least one Russian or other non-ASCII book and one with more than 60 chapters, open the chapter list at v4 and say for each whether every TOC-titled chapter holds the text that title names, with no title shifted by one chapter, none that is the book's "Contents" page, and none repeated on two chapters. Record the number wrong. It must be 0, and any wrong one is a defect to file, not a pass. **Failed on 2026-12-29:** one of the ten books was wrong. [#6733](https://github.com/dudarenok-maker/Castwright/issues/6733) must ship before this is re-run, and the re-run is against the new extractor version it adds: use that version wherever this bullet says 4 or v4.
+- **Titles at v3 against v4 over the real MOBIs.** Run a scratch script outside the repo (read in place, never copying books) over every legacy `.mobi` in the Calibre library corpus the 2026-12-11 and 2026-12-12 parity runs used (`.azw3` files are a separate bullet). For each book, run `parseManuscript` at `extractorVersion: 3` and at `4`. Record how many books' title lists differ and how many are identical (a book with no usable TOC is identical). For ten books that differ, chosen to include at least one Russian or other non-ASCII book and one with more than 60 chapters, open the chapter list at v4 and say for each whether every TOC-titled chapter holds the text that title names, with no title shifted by one chapter, none that is the book's "Contents" page, and none repeated on two chapters. Record the number wrong. It must be 0, and any wrong one is a defect to file, not a pass. **Failed on 2026-12-29:** one of the ten books was wrong. [#6733](https://github.com/dudarenok-maker/Castwright/issues/6733) adds extractor version 13; it must ship before this is re-run, and the re-run is against version 13: use 13 wherever this bullet says 4 or v4. Compare bodies and `sourceText` between version 12 and 13, not with 3 or 4: versions 9 to 11 changed ruby readings and speech tags, so that comparison can differ for other reasons.
 
 **Proven so far:** On 2026-12-29, over the Calibre library (297 `.mobi`, 2 `.azw3`, `main` at `b86e9cb49`): bodies, `sourceText` and chapter counts were identical at v3 and v4 in all 283 parsed `.mobi`, and both `.azw3` books were unchanged (differ 0). A new MOBI import showed its contents titles, stamped `"manuscriptExtractorVersion": 12`, the current version. The existing-book check could not run, because no book in the live library is MOBI-sourced; the owner decided on 2026-12-29 to accept it on the automated tests (`server/src/store/manuscripts.extractor-pin.test.ts`). Titles failed: 172 books differ, 111 are identical and 14 did not parse (zero-byte files); "Метро 2033: К свету" takes paragraph-length contents labels as titles (114 wrong), and other books take "Contents", URL and footnote labels ([evidence](onbox-2026-12-29/A156-E126.md)).
 
@@ -1220,25 +1251,11 @@ Not a hardware prerequisite: the blocker is a real-book fixture this repo's corp
 
 ## Blocked — hardware not available
 
-<!-- next-id: BLK118 -->
+<!-- next-id: BLK119 -->
 
 ### BLK101 · AMD GPU support Phase 2 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335))
 
-Waves A–G were built and merged **dormant** — the code path exists but has never run
-against real ROCm hardware. A dormant capability, not an active bug. This box is
-dual-NVIDIA; this will not move until AMD/ROCm hardware exists.
-
-### BLK102 · ORT pip-consistency marker — AMD box ([#2192](https://github.com/dudarenok-maker/Castwright/issues/2192), plan [282](../features/282-ort-pip-consistency-marker.md))
-
-Design doc §On-box acceptance, criterion 5: "no marker is written" on AMD. The AMD profile takes the same marker-delete branch as cpu and apple, which this box can exercise. What is unverified is the ordering that branch protects: the AMD to ROCm-failure to CPU fallback inside `bootstrap-venv.mjs`'s `installForProfile`. `cpu.txt` carries an explicit `onnxruntime` line the fallback needs to actually install, and a stale marker present at that moment would make pip silently skip it. That ordering is unit-tested through the injected `runPip` and marker seam, but has never run against a real ROCm-to-CPU fallback.
-
-**Owed:**
-
-- On AMD/ROCm hardware, force the fallback (for example by pointing the ROCm wheel index at an unreachable URL), confirm the marker is deleted before the fallback's `pip install -r <cpu overlay>` runs, and confirm the fallback's explicit `onnxruntime` line from `cpu.txt` actually installs and is not skipped. Confirm no marker is ever written on this profile.
-
-**Setup:** Blocked on AMD/ROCm hardware, which this dual-NVIDIA box does not have.
-
-**Criteria:** [`ort-marker-onbox-acceptance.md` §7](ort-marker-onbox-acceptance.md) holds the recipe. Issue [#2192](https://github.com/dudarenok-maker/Castwright/issues/2192) (closed), plan [282](../features/282-ort-pip-consistency-marker.md).
+Waves A–G were built and merged **dormant**, and the app has not run on an AMD chip. This PC has a built-in Radeon 780M beside its NVIDIA cards, and the app picks an NVIDIA card first. What stays in this row is the app detecting an AMD card by itself, with `ACCELERATOR` unset, which needs a machine with an AMD card and no NVIDIA one. The app from setup to a chapter on the 780M is row A161, a separate card on Windows is BLK118, and Linux in the container is BLK109.
 
 ### BLK103 · CPU-only `RAM_HEAVY_MODELS` clamp (plan 263, B2 step 7)
 
@@ -1273,7 +1290,7 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 - Repeat with an explicit `*_DEVICE=cuda:N` pin on at least one engine (for example `COQUI_DEVICE=cuda:0`). It admits onto that card rather than reporting permanent `noCapacity`.
 - Fill the card with an idle-but-resident engine, then admit a different, heavier engine that needs the freed VRAM. The eviction ladder runs and frees it, rather than reporting `noCapacity` with an idle model sitting unused on the same card.
 
-**Setup:** Blocked on AMD/ROCm hardware, which this dual-NVIDIA box does not have (same constraint as BLK101 and BLK102).
+**Setup:** Blocked on a ROCm card that can show these checks. This PC's only AMD chip is a built-in Radeon 780M, which uses system memory; whether it can show them is not known, and the app has not run on it (row A161).
 
 **Criteria:** Issue [#2813](https://github.com/dudarenok-maker/Castwright/issues/2813) (closed) and this row.
 
@@ -1302,14 +1319,14 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 **Owed:**
 
 - **Detection.** With `docker-compose.amd.yml` and `ACCELERATOR` unset, the setup wizard detects the AMD card.
-- **ROCm install.** The runtime install ends with the stamp `amd` and torch `2.11.0+rocm7.2`. A `cpu` stamp is a failure, not a pass.
+- **ROCm install.** The runtime install ends with the stamp `amd` and torch `2.14.1+rocm7.14` with torchaudio `2.11.1+rocm7.14`. A `cpu` stamp is a failure, not a pass.
 - **Device access.** Record the output of `ls -l /dev/kfd /dev/dri`. The app's user opens the card's devices.
 - **Qwen.** Qwen installed through the app speaks on the GPU, seen in `rocm-smi`.
 - **Ollama.** With `COMPOSE_PROFILES=ollama`, an analysis run on the `ollama/ollama:rocm` service uses the card.
 
-**Proven so far:** On an NVIDIA box with no AMD card, the ROCm runtime installs and imports (plan 307, "Measured"); it has not run on an AMD card.
+**Proven so far:** With no AMD card, the ROCm runtime installs and imports in a Linux container (plan 314, "Measured"); it has not run on an AMD card.
 
-**Setup:** Blocked on AMD hardware, which this dual-NVIDIA box does not have. Needs Docker Engine 28+, Docker Compose 2.24.4+, about 32 GB free for the runtime install and the published image.
+**Setup:** Blocked on a native Linux host with a ROCm-supported AMD card. This PC's only AMD chip is a built-in Radeon 780M, under Windows. Needs Docker Engine 28+, Docker Compose 2.24.4+, about 38 GB free for the runtime install and the published image.
 
 **Criteria:** The bullets above; plan [307, sections "Task 14 - Acceptance register" and "Verify"](../features/307-docker-lean-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
 
@@ -1328,16 +1345,15 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 
 ### BLK111 · The voice engine on Transformers 5 runs on an AMD card ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **an AMD card**
 
-The AMD requirements moved to Transformers 5 and `qwen-tts-hf` with the others, and nothing has run on an AMD card.
+The AMD requirements moved to Transformers 5 and `qwen-tts-hf` with the others, and nothing has spoken on an AMD chip with them.
 
 **Owed:**
 
-- **Install.** The voice engine installs with the `amd` profile and ends with `qwen-tts-hf` and Transformers 5.
 - **Speech.** Qwen and Coqui each speak a line on the card.
 
-**Proven so far:** Nothing on AMD. The trial covered one NVIDIA card (plan 315, "Trial").
+**Proven so far:** On 2026-12-29 the Windows install with the `amd` profile ended with `qwen-tts-hf` and Transformers 5.15.1, with the Radeon 780M hidden ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340)). No speech on an AMD chip on Transformers 5.
 
-**Setup:** Blocked: no machine with an AMD card.
+**Setup:** This PC has a built-in Radeon 780M and no separate AMD card. Speech on the 780M needs a time agreed with the owner (see row A161).
 
 **Criteria:** The bullets above; plan 315; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
 
@@ -1385,6 +1401,22 @@ Coqui is now allowed on the processor, and a model already loaded on Apple's gra
 **Setup:** Blocked: no Mac available.
 
 **Criteria:** The bullets above; issue [#6605](https://github.com/dudarenok-maker/Castwright/issues/6605).
+
+### BLK118 · A separate Radeon card on Windows installs the new AMD runtime and speaks ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340)) · **a Radeon RX 7000 or 9000 card on Windows 11**
+
+This PC's only AMD chip is the Radeon 780M built into its processor. Nothing has run on a separate AMD card.
+
+**Owed:**
+
+- **Install.** On Windows 11 with a Radeon RX 7000 or 9000, setup ends with the stamp `amd`.
+- **Speech.** Qwen speaks on the card.
+- **Voice design.** A VoiceDesign voice can be made.
+
+**Proven so far:** Not yet run on a separate card.
+
+**Setup:** Blocked: no separate AMD card.
+
+**Criteria:** The bullets above; plan [314](../features/314-amd-rocm-torch.md); issue [#6340](https://github.com/dudarenok-maker/Castwright/issues/6340).
 
 ---
 

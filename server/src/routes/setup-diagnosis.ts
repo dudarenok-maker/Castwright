@@ -117,7 +117,7 @@ export function diagnoseSidecar(input: SidecarDiagnosisInput): BlockerDiagnosis 
       'fail',
       'venv-missing',
       'Voice engine runtime not set up.',
-      'Set up the voice engine runtime — a one-time download that takes about 8 GB of disk space for NVIDIA, 16 GB for AMD and 2 GB for CPU.',
+      'Set up the voice engine runtime — a one-time download that takes about 8 GB of disk space for NVIDIA, up to 19 GB for AMD and 2 GB for CPU.',
       { kind: 'venv-bootstrap', label: 'Set up the voice engine runtime' },
     );
   }

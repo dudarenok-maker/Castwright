@@ -8524,13 +8524,14 @@ export interface components {
             cardUnknown?: boolean;
             /**
              * @description `python`: the runtime was built for another Python, or its
-             *     interpreter is gone. `card`: in a container only, the installed
-             *     profile differs from `wantedProfile`. Null when neither applies.
-             *     A `fallback` naming `wantedProfile` suppresses `card` only; `python`
-             *     is still reported.
+             *     interpreter is gone. `torch`: on Windows only, an AMD runtime holds
+             *     a torch older than 2.10, which has a known security hole; nothing is
+             *     blocked. `card`: in a container only, the installed profile differs
+             *     from `wantedProfile`. Null when none applies. A `fallback` naming
+             *     `wantedProfile` suppresses `card` only; `python` is still reported.
              * @enum {string|null}
              */
-            needsRebuild: "python" | "card" | null;
+            needsRebuild: "python" | "card" | "torch" | null;
             /** @description The card the installer could not use; it installed for CPU. */
             fallback: {
                 wanted: string;
@@ -12904,6 +12905,16 @@ export interface operations {
                      *     `castVoices` the answer carries (#6259).
                      */
                     bookId?: string;
+                    /**
+                     * @description The character of `bookId` the write starts at (#6604).
+                     *     Two characters of a book can be on one voice id, and a
+                     *     character marked "Not the same character" as this one, or
+                     *     kept apart from it by "Don't reuse", is not written. Left
+                     *     out, or not in that book: the first of its characters on
+                     *     the voice id. Not read with `scope: 'book'`, where the
+                     *     path parameter names the character.
+                     */
+                    characterId?: string;
                 };
             };
         };

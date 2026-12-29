@@ -237,8 +237,8 @@ export interface SidecarHealthProbe {
       leak-saturated orphan). */
   committedMb: number | null;
   /** The sidecar's SOFT recycle signal — true once it has crossed the soft
-      committed/VRAM ceiling and intends to recycle at the next boundary. An
-      adopt target reporting this is about to self-exit, so we replace it. */
+      committed/VRAM ceiling and intends to recycle at the next gap between
+      batches or chapters. An adopt target reporting this is about to self-exit, so we replace it. */
   recyclePending: boolean;
   /** The sidecar's EFFECTIVE hard recycle ceilings (committed RAM / reserved
       VRAM, MB) — what it will actually self-exit at, after resolving its env +

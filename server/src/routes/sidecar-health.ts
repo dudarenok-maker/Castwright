@@ -185,10 +185,11 @@ interface SidecarHealthBody {
   /* side-11 item 2 — SOFT recycle signal. `recycle_pending` flips true once the
      sidecar's committed-private memory crosses SIDECAR_RECYCLE_SOFT_MB (below the
      hard ceiling); the generation worker reads it off this poll and triggers a
-     clean boundary recycle. `committed_mb` is the figure behind that decision
+     clean recycle between batches or chapters. `committed_mb` is the figure
+     behind that decision
      (may be null when psutil can't read it). `recycle_pending` ALSO flips true
      when reserved VRAM crosses the VRAM soft ceiling (plan 159) — the server
-     can't tell the two pressures apart and doesn't need to; the boundary recycle
+     can't tell the two pressures apart and doesn't need to; the recycle
      is identical. `vram_reserved_mb` / `vram_total_mb` are the VRAM figures
      behind that decision (observability). `qwen_design_ever_loaded` is true when
      the VoiceDesign model has been resident at any point in this sidecar process —

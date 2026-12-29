@@ -15,6 +15,8 @@ import type { SpawnSidecarOpts } from './spawn-sidecar.js';
 import { macRefusal } from '../../tts-sidecar/scripts/mac-support.mjs';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
 import { assertNvidiaDriver } from '../../tts-sidecar/scripts/nvidia-driver.mjs';
+// @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
+import { amdPathProblem } from '../../tts-sidecar/scripts/accelerator-profile.mjs';
 
 function makeFakeChild(exitCode: number, opts: { stdout?: string; stderr?: string } = {}) {
   const child = new EventEmitter() as EventEmitter & {
@@ -308,6 +310,28 @@ describe('VenvBootstrap', () => {
 });
 
 /* Plan 307 task 3 (#433) — every change to `installed` starts a parked engine. */
+describe('VenvBootstrap and the AMD card check line (#6340)', () => {
+  it('goes to the server log, never to the job', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const line = '[amd-card-check] ImportError: /data/venv/torch: [bootstrap-venv] not a step';
+    const b = new VenvBootstrap({
+      repoRoot: '/repo',
+      detectVenvFn: () => 'absent',
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: () =>
+        makeFakeChild(1, {
+          stdout: `[bootstrap-venv] checking the card\r\n${line}\r\n`,
+        }) as never,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'error');
+    expect(warn).toHaveBeenCalledWith(`[venv-bootstrap] ${line}`);
+    expect(b.getJob(job.id)?.step).toBe('checking the card');
+    expect(JSON.stringify(b.getJob(job.id))).not.toContain('amd-card-check');
+    warn.mockRestore();
+  });
+});
+
 describe('VenvBootstrap and a parked voice engine', () => {
   const REASON = 'The voice engine runtime is not installed yet.';
 
@@ -1175,6 +1199,35 @@ describe('VenvBootstrap and the NVIDIA driver check', () => {
       expect(sup.park).not.toHaveBeenCalled();
     },
   );
+
+  it("rebuild with a path too long for AMD's files: the sentence, and nothing is touched (#6340)", async () => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+    const sentence = amdPathProblem({
+      profile: 'amd',
+      platform: 'win32',
+      venvDir: `C:\\${'x'.repeat(74)}`,
+      longPathProbe: () => '',
+    }) as string;
+    const { root, dir } = complete();
+    const sup = supervisor(null);
+    const calls: string[][] = [];
+    const b = new VenvBootstrap({
+      repoRoot: root,
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: (_cmd, args) => {
+        calls.push([...args]);
+        return makeFakeChild(1, { stderr: `[bootstrap-venv] ${sentence}\n` }) as never;
+      },
+      getSupervisorFn: () => sup as never,
+    });
+    const job = await b.waitFor(b.start({ mode: 'rebuild' }).id);
+    expect(job.status).toBe('error');
+    expect(job.error).toBe(sentence);
+    expect(calls).toEqual([[expect.stringMatching(/bootstrap-venv\.mjs$/), '--check']]);
+    expect(existsSync(join(dir, '.venv-stamp.json'))).toBe(true);
+    expect(sup.withSidecarHeld).not.toHaveBeenCalled();
+    expect(sup.park).not.toHaveBeenCalled();
+  });
 
   it.each(MAC_SENTENCES)('install on %s shows the sentence alone (#6562)', async (_n, sentence) => {
     const b = new VenvBootstrap({

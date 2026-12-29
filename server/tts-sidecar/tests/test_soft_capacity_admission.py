@@ -185,6 +185,62 @@ def test_cpu_capable_load_over_soft_stays_on_the_gpu(caplog):
     run_case(body())
 
 
+def processor_warnings_of(caplog):
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING and "on the processor" in r.getMessage()
+    ]
+
+
+@pytest.mark.parametrize("model, label", [("v1", " model=v1"), (None, "")])
+def test_a_load_that_fits_nowhere_and_goes_to_the_processor_warns(caplog, model, label):
+    pc = make({"free": 1000}, peak=4000)
+
+    async def body():
+        adm = await resolve(pc, engine="kokoro", model=model, cpu_capable=True, heavy=False)
+        assert adm == {"device": "cpu"}
+        assert processor_warnings_of(caplog) == [
+            f"admission (kokoro): loading{label} on the processor: cuda:0 has no room for 4000 MiB"
+        ]
+        return _RAN
+
+    run_case(body())
+
+
+@pytest.mark.parametrize(
+    "cards, pinned",
+    [([], None), ([], "cuda:0"), ([card(7000)], "cuda:1")],
+    ids=["no card", "no card, pinned", "pinned card missing"],
+)
+def test_a_load_with_no_card_to_run_short_goes_to_the_processor_quietly(caplog, cards, pinned):
+    pc = make({"free": 1000}, peak=4000)
+    host = {"kind": "cpu", "index": 0, "label": "cpu", "totalMb": 16000, "freeMb": 8000}
+    pc.probe = lambda: [*cards, host]
+
+    async def body():
+        async with pc.reservation(
+            "kokoro", None, {}, cpu_capable=True, heavy=False, pinned=pinned
+        ) as adm:
+            assert adm == {"device": "cpu"}
+        assert processor_warnings_of(caplog) == []
+        return _RAN
+
+    run_case(body())
+
+
+def test_a_warm_op_on_the_processor_does_not_warn(caplog):
+    pc = make({"free": 1000}, peak=4000, loads=False)
+
+    async def body():
+        adm = await resolve(pc, engine="kokoro", model=None, cpu_capable=True, heavy=False)
+        assert adm == {"device": "cpu"}
+        assert processor_warnings_of(caplog) == []
+        return _RAN
+
+    run_case(body())
+
+
 def test_no_soft_capacity_admits_as_before(caplog):
     pc = make({"free": 4600}, peak=4000, soft=None)
 

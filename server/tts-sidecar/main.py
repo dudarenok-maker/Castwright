@@ -6811,6 +6811,16 @@ class PlacementController:
                     foreign_before = self._foreign_pid_holds_device(held[0]) is not False
         elif cpu_capable and not heavy:
             admission = {"device": "cpu"}
+            # #6728 — say so for a load only: once on the processor, every later
+            # synth takes this branch with `load` False. With no card listed
+            # (or the pinned one missing), nothing ran short.
+            if load and self._gpu_candidates(devices, constraint):
+                log.warning(
+                    "admission (%s): loading%s on the processor: %s has no room for %d MiB",
+                    engine, _admission_model_label(engine, model),
+                    constraint if constraint is not None else self._worst_device_key(devices),
+                    max(peak - credit_mb, 0),
+                )
         else:
             device_key = constraint if constraint is not None else self._worst_device_key(devices)
             # A credited refusal reports what must be free BESIDE the resident
@@ -12041,9 +12051,10 @@ _inflight_synth = 0
 # side-11 item 2 — SOFT recycle signal. Set True by the watchdog once committed
 # crosses SIDECAR_RECYCLE_SOFT_MB (below the HARD SIDECAR_RESTART_MB ceiling).
 # Advisory only: it does NOT drain or exit — it is surfaced in /health so the
-# generation worker can trigger a CLEAN recycle (POST /recycle) at the next
-# chapter boundary, before the hard watchdog would fire mid-chapter. Plain bool
-# read under the GIL, no lock (same reasoning as _restart_pending above).
+# generation worker can trigger a CLEAN recycle (POST /recycle) between two
+# batches or at the chapter boundary, before the hard watchdog would fire
+# mid-chapter. Plain bool read under the GIL, no lock (same reasoning as
+# _restart_pending above).
 _recycle_pending = False
 
 
@@ -12440,7 +12451,7 @@ _DEVICE_LEDGER = DeviceLedger()
 
 
 # Reserved-VRAM recycle fractions of device total (defaults; absolute MB env
-# overrides below). Soft flags a clean boundary recycle; hard self-exits. Both
+# overrides below). Soft flags a clean recycle; hard self-exits. Both
 # key on RESERVED crossing the card — the spill trigger on Windows.
 _VRAM_SOFT_FRACTION = 0.90
 _VRAM_HARD_FRACTION = 0.98
@@ -12461,7 +12472,7 @@ def _memory_guard_override_mb(name: str) -> Optional[float]:
 
 def _vram_recycle_soft_threshold_mb(total_mb: Optional[float]) -> float:
     """Reserved-VRAM (MB) at which the watchdog sets `recycle_pending` (the SAME
-    flag the host soft-recycle uses, so the server's chapter-boundary recycle
+    flag the host soft-recycle uses, so the server's clean recycle
     fires unchanged). Default = `_VRAM_SOFT_FRACTION` × device total (auto-scales
     to the card). Override SIDECAR_VRAM_RECYCLE_SOFT_MB (absolute MB; 0 = auto,
     -1 = off). Automatic with no readable total → 0 (disabled)."""
@@ -12594,8 +12605,9 @@ def _mem_restart_threshold_mb() -> float:
 def _mem_recycle_soft_threshold_mb() -> float:
     """Committed-private (MB) at which the sidecar sets `recycle_pending` in
     /health (the side-11 item-2 SOFT signal — does NOT exit). The generation
-    worker reads it and triggers a CLEAN recycle at the next chapter boundary,
-    so the recycle lands between chapters and EARLIER than the hard ceiling
+    worker reads it and triggers a CLEAN recycle between two batches or at the
+    chapter boundary, so the recycle lands with nothing in flight and EARLIER
+    than the hard ceiling
     (sustained RTF). Default 0 (DISABLED) — opt-in until a live GPU run tunes it
     (same default-OFF convention as SIDECAR_DISABLE_MKLDNN). Override
     SIDECAR_RECYCLE_SOFT_MB (absolute MB); <=0 / garbage → 0 (disabled).
@@ -12829,7 +12841,7 @@ async def _memory_watchdog() -> None:
       * RESERVED VRAM — a reload/fragmentation pool creeping past the card and
         spilling into the Windows sysmem fallback (the 2026-06-01 reload spill).
         Same soft/hard tiers, SAME `recycle_pending` flag so the server's
-        chapter-boundary recycle fires unchanged.
+        clean recycle fires unchanged.
     Both hard branches are evaluated before either soft branch so a hard ceiling
     never races the soft signal."""
     global _recycle_pending
@@ -12882,7 +12894,7 @@ async def _memory_watchdog() -> None:
                 )
                 continue
             # SOFT recycle: below the hard ceilings, flag a pending recycle so the
-            # generation worker recycles cleanly at the next chapter boundary. Set
+            # generation worker recycles cleanly between batches or chapters. Set
             # once; no drain, no exit here — the hard branches remain the backstop.
             if _should_soft_recycle(recycle_metric, soft_threshold, restart_threshold):
                 if not _recycle_pending:
@@ -12890,7 +12902,7 @@ async def _memory_watchdog() -> None:
                     log.warning(
                         "sidecar committed %.0fMB crossed the SOFT recycle threshold "
                         "%.0fMB (hard ceiling %.0fMB) — surfacing recycle_pending in "
-                        "/health so the server recycles at the next chapter boundary. "
+                        "/health so the server recycles between batches or chapters. "
                         "No exit here (the hard watchdog remains the backstop).",
                         recycle_metric, soft_threshold, restart_threshold,
                     )
@@ -12902,8 +12914,8 @@ async def _memory_watchdog() -> None:
                     log.warning(
                         "sidecar reserved VRAM %.0fMB crossed the SOFT recycle threshold "
                         "%.0fMB (hard ceiling %.0fMB, card %.0fMB) — surfacing "
-                        "recycle_pending so the server recycles at the next chapter "
-                        "boundary before the pool spills into host RAM. No exit here.",
+                        "recycle_pending so the server recycles between batches or "
+                        "chapters, before the pool spills into host RAM. No exit here.",
                         vram_reserved, vram_soft, vram_hard, vram_total or 0.0,
                     )
             # Throttled (every _MEM_WATCHDOG_INTERVAL): the memory log line, the
@@ -14007,9 +14019,9 @@ def health() -> dict[str, Any]:
         # side-11 item 2 — SOFT recycle signal. `recycle_pending` flips True once
         # committed crosses SIDECAR_RECYCLE_SOFT_MB OR reserved VRAM crosses the
         # VRAM soft ceiling (below either hard ceiling); the generation worker
-        # reads it off this same poll and triggers a clean boundary recycle.
+        # reads it off this same poll and triggers a clean recycle.
         # `committed_mb` / `vram_reserved_mb` / `vram_total_mb` (may be None) give
-        # the boundary decision observability without a separate /debug/memory hit.
+        # the recycle decision observability without a separate /debug/memory hit.
         "recycle_pending": _recycle_pending,
         "inflight_synth": _inflight_synth,
         "committed_mb": _process_commit_mb(),
@@ -14533,9 +14545,10 @@ def _planned_recycle_message(commit_mb: float) -> str:
 @app.post("/recycle")
 async def recycle() -> JSONResponse:
     """Server-triggered CLEAN recycle (side-11 item 2). The generation worker
-    POSTs this at a chapter boundary after seeing `recycle_pending` in /health,
-    so the leak-forced recycle lands BETWEEN chapters rather than mid-chapter at
-    the hard ceiling. The server's supervisor also POSTs it, on a timer, to an
+    POSTs this between two batches or at a chapter boundary after seeing
+    `recycle_pending` in /health, so the leak-forced recycle lands with nothing in
+    flight rather than at the hard ceiling.
+    The server's supervisor also POSTs it, on a timer, to an
     adopted sidecar that reports `recycle_pending` or is over its committed-memory
     adopt ceiling, so the route cannot assume either. Reuses the hard watchdog's drain->exit path:
     `_schedule_recycle_exit` flips `_restart_pending` (new synth fast-fails 503),

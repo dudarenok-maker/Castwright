@@ -486,15 +486,16 @@ export const STEPS = [
          Same shape as the runtime-read pin that went inert under
          `vitest --changed` in #1847. */
       /* The rest are imported or read by the tests from outside the glob (#6562).
-         mac-support.mjs and nvidia-driver.mjs write the sentences reset-guard.js holds
-         copies of. run-step.js imports venv-migration.mjs, and its test reads the
-         runtime-entry list it copies from venv.ts (#6548). */
+         mac-support.mjs, nvidia-driver.mjs and accelerator-profile.mjs write the sentences
+         reset-guard.js stops on. run-step.js imports venv-migration.mjs, and its test reads
+         the runtime-entry list it copies from venv.ts (#6548). */
       extraFiles: [
         'pinokio.js',
         'scripts/run-pinokio-tests.mjs',
         'package.json',
         'server/tts-sidecar/scripts/mac-support.mjs',
         'server/tts-sidecar/scripts/nvidia-driver.mjs',
+        'server/tts-sidecar/scripts/accelerator-profile.mjs',
         'server/tts-sidecar/scripts/venv-migration.mjs',
         'server/src/diagnostics/venv.ts',
         'scripts/git-env.mjs',

@@ -7,7 +7,7 @@
 
    Powers the "Rebaseline the series" modal's whole-series aggregation:
    the modal merges these SIBLING characters onto the anchor book's own
-   cast (deduped by the series-override write key, `voiceId ?? id`) so a
+   cast (one row per person, src/lib/merge-series-cast.ts) so a
    character who appears only in a later volume is still selectable, and
    principal-cast line counts reflect the series total — not just one
    representative book.

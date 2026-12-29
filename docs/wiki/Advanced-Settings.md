@@ -356,7 +356,7 @@ the table's risk column shows each correctly.
 | Speaker-embed (ECAPA) idle TTL (s) | Idle secs before freeing ECAPA model | 120 | integer, min 0 | restart · sidecar | high |
 | Coqui (XTTS) idle TTL (s) | Idle secs before a VRAM-starved op may reclaim resident XTTS (~3GB); no watchdog | 30 | integer, min 0 | restart · sidecar | high |
 | Disable torch MKLDNN | Curb variable-shape CPU host-RAM leak; no-op on CUDA | `false` | boolean | restart · sidecar | high |
-| Soft recycle threshold (MB committed RAM) | Clean chapter-boundary recycle trigger; 0 disables | 0 | integer, min 0 | restart · sidecar | high |
+| Soft recycle threshold (MB committed RAM) | Clean recycle trigger (between batches or chapters); 0 disables | 0 | integer, min 0 | restart · sidecar | high |
 | Hard restart threshold (MB committed RAM) | Sidecar self-exits at this RAM; 0 = auto (70% of total, at least 24 GB), -1 = off ([how to change it](#changing-the-voice-engines-ram-limit)) | 0 | integer, min -1 | restart · sidecar | high |
 | Soft VRAM recycle threshold (MB reserved) | Recycle trigger; 0 = auto (90% of device VRAM), -1 = off | 0 | integer, min -1 | restart · sidecar | high |
 | Hard VRAM restart threshold (MB reserved) | Self-exits to reset CUDA context; 0 = auto (98% of VRAM), -1 = off (the per-card check stays on) | 0 | integer, min -1 | restart · sidecar | high |

@@ -30,15 +30,40 @@ profile** knob (a change rebuilds the venv).
 |---|---|---|---|
 | `nvidia` (default) | `nvidia-cuda.txt` | `cu132` wheel from PyTorch's index | `onnxruntime-gpu` |
 | `cpu` / `apple` | `cpu.txt` / nvidia-cuda | cpu/mps wheel | `onnxruntime` (CPU/CoreML) |
-| `amd` *(experimental preview)* | `amd-rocm.txt` | **ROCm** preview wheels (repo.radeon.com), pre-installed by `install-torch.mjs` | **CPU** — see below |
+| `amd` *(experimental preview)* | `amd-rocm.txt` | **ROCm** build (Windows and the Linux container), pre-installed by `install-torch.mjs` | **CPU** — see below |
 
 **AMD notes:** Qwen/Coqui run on **ROCm** torch (`torch.version.hip` → reported as
 `rocm` in `/health`). Kokoro runs on **CPU**: DirectML was validated on-box and
 **cannot run the Kokoro model** (the `onnxruntime-directml` ConvTranspose op fails;
-see `side-16` / #819). The AMD install is **best-effort with a CPU fallback** — if the
-alpha ROCm wheels fail to install, the bootstrap degrades to a working CPU install
-(writes `.accelerator-fallback.json`, stamps `cpu`) rather than failing. AMD is an
-experimental preview pending beta validation on a ROCm-supported card.
+see `side-16` / #819). A new AMD install is **best-effort with a CPU fallback** — if the
+ROCm build fails to install, the bootstrap degrades to a working CPU install
+(writes `.accelerator-fallback.json`, stamps `cpu`) rather than failing. An update of a
+working AMD runtime that fails before torch changes stops and leaves it as it was. A failure
+after the new torch is installed also keeps the runtime; update again to finish. AMD is
+an experimental preview: tried on a built-in Radeon 780M, not on a separate AMD card. Only
+the Qwen speech model was tried, run directly, with the same PyTorch version that Windows now
+installs but before the move to Transformers 5. The app has not been run on an AMD chip.
+
+| AMD install | torch | torchaudio | Source |
+|---|---|---|---|
+| Windows | `2.11.0+rocm7.14.1` | `2.11.0+rocm7.14.1` | `https://repo.amd.com/rocm/whl-multi-arch` |
+| Linux container | `2.14.1+rocm7.14` | `2.11.1+rocm7.14` | `https://download.pytorch.org/whl/rocm7.14` |
+
+Linux outside a container gets no ROCm build.
+
+- **Cards:** Radeon RX 7000 and 9000, some Radeon PRO cards and recent Ryzen AI chips
+  ([AMD's matrix](https://rocm.docs.amd.com/en/docs-7.14.1/compatibility/compatibility-matrix.html)).
+  RX 6000 cards are not on AMD's list, but their files are included, so they may work. RX
+  Vega 56/64, Radeon VII and the graphics in older Ryzen chips run on the CPU.
+- **Drivers:** Windows 11 25H2 with Adrenalin 26.6.4 (older Windows versions may not work;
+  an older driver may still work, as it did here when Qwen was run directly). Linux `amdgpu`
+  30.10.0 to 31.40.1.
+- **Windows path limit:** the runtime's folder may have at most 76 characters, so the
+  Castwright folder may have 51 (git install or plain folder) or 71 (versioned install).
+  Turning on Windows long paths (`LongPathsEnabled` = 1 under
+  `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`) should lift it; not tested.
+- **Disk:** about 11 GB on Windows, about 19 GB in the Linux container. The temporary
+  download cache holds a second copy while it installs (container peak: about 38 GB).
 
 ## Python version
 
@@ -570,17 +595,18 @@ $resp.Headers['X-Sample-Rate']
   — the memory guards (committed RAM; reserved VRAM soft and hard). Unset or `0` =
   automatic (70% of total RAM, at least 24 GB; 90% and 98% of the card), `-1` = off, any other
   value = MB. The per-card VRAM check (98% of each card) does not read these.
-- `SIDECAR_RECYCLE_SOFT_MB` (default `0`/off) — **side-11 item 2: soft recycle at
-  the chapter boundary.** Once committed-private crosses this threshold the
+- `SIDECAR_RECYCLE_SOFT_MB` (default `0`/off) — **side-11 item 2: soft recycle
+  between batches or chapters.** Once committed-private crosses this threshold the
   sidecar sets `recycle_pending: true` in `/health` (it does **not** exit). The
-  generation worker reads that at each chapter boundary and POSTs `/recycle` to
-  trigger a CLEAN recycle (drain → respawn) — so the leak-forced recycle lands
-  *between* chapters and *earlier* than the hard `SIDECAR_RESTART_MB` ceiling
+  generation worker reads that between batches and at each chapter boundary and
+  POSTs `/recycle` to trigger a CLEAN recycle (drain → respawn) — so the
+  leak-forced recycle lands *between* batches or chapters and *earlier* than the
+  hard `SIDECAR_RESTART_MB` ceiling
   (which fires late, after RTF has degraded, and can drain mid-chapter). Set it a
   few GB **below** `SIDECAR_RESTART_MB`. Opt-in (default off) until a live GPU run
   tunes it; the hard ceiling stays the untouched backstop. `POST /recycle` reuses
   the hard watchdog's drain→exit path verbatim (idempotent), and `/health` also
-  carries `committed_mb` for boundary-decision observability.
+  carries `committed_mb` for recycle-decision observability.
 - `SIDECAR_PARENT_PID` / `SIDECAR_PARENT_START_MS` (unset by default; **the server sets them**,
   not an operator) — the pid and start time (ms since the epoch) of the Castwright server that
   spawned this sidecar (#4054). When set, `parent_watch.py` waits on that process. When it dies the
