@@ -1384,6 +1384,13 @@ recite:
     earlier tag reached past the line's own). Checkable: list every consumer
     that counts, names or walks the units, and give each a cut one.
 
+104. **A loose grouping rule that was harmless while the screen only listed, and
+    writes once a new default offers and ticks the group** (PR #6738, #6604:
+    the re-voice window merged two characters on an equal link id, a pre-ticked
+    "fill in the missing voice" then gave one person's voice to another).
+    Checkable: when a change starts to write by a group, run the pairs the user
+    keeps apart, and the pairs with only a weak tie, through that write.
+
 ### Keeping the catalogue current
 
 A catalogue written once is a snapshot that decays, and the next new shape

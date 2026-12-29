@@ -88,7 +88,7 @@
 - **A character is recognised again in “said Alice” when the book also has “Alice’s sister”.** Analyse a book again to get this. (#6680)
 - **A character who is only mentioned beside a spoken line is given that line less often.** Analyse a book again to get this. (#6681)
 - **In German books, more lines are read by the right voice.** This helps when the text has one paragraph per line, or lines broken in mid-sentence. Analyse a book again to get this. (#6682)
-- **Re-voicing a series now also works when the book you start from is the one where the character has no voice yet,** and characters who only appear in another book can be designed from there too. (#6604)
+- **Re-voicing a series now also works when the book you start from is the one where the character has no voice yet,** and characters who only appear in another book can be designed from there too. The window says which book a voice comes from and which voice it replaces. Characters you marked “Not the same character” keep their own voices, and re-voicing never copies a cloned voice to another book. (#6604)
 
 # Castwright 1.18.0
 
