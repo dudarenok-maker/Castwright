@@ -19,7 +19,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
 const stylesPath = resolve(__dirname, '..', 'styles.css');
 const css = readFileSync(stylesPath, 'utf8');
@@ -215,8 +215,8 @@ describe('dark-mode CSS overrides (styles.css)', () => {
    non-test .ts/.tsx under src/ for such classes, behind any variant prefix.
 
    Not covered: `text-white` / `text-black`, whose failures are on fills that turn
-   LIGHT in the dark theme, and theme tokens (`text-ink`), which flip by
-   themselves.
+   LIGHT in the dark theme (`bg-ink` has its own check below), and theme tokens
+   (`text-ink`), which flip by themselves.
 
    A new hit needs a theme token or a dark rule. Allowlist it only if it measures
    4.5:1 on the dark card, its surface keeps its colour, or it paints only an icon
@@ -250,14 +250,16 @@ function hasDarkTextRule(variants: string, utility: string) {
   return darkValue(`.${name}${pseudo}`) !== undefined;
 }
 
+/** Every non-test .ts/.tsx under src/, as [path relative to src, contents]. */
+const sources = readdirSync(SRC_DIR, { recursive: true, encoding: 'utf8' })
+  .map((entry) => entry.replace(/\\/g, '/'))
+  .filter((f) => /\.tsx?$/.test(f) && !/\.(test|spec)\./.test(f) && !f.startsWith('test/'))
+  .map((f) => [f, readFileSync(join(SRC_DIR, f), 'utf8')] as const);
+
 describe('palette text classes in the dark theme', () => {
   const unruled: string[] = [];
-  for (const entry of readdirSync(SRC_DIR, { recursive: true, encoding: 'utf8' })) {
-    const file = relative(SRC_DIR, join(SRC_DIR, entry)).replace(/\\/g, '/');
-    if (!/\.tsx?$/.test(file) || /\.(test|spec)\./.test(file) || file.startsWith('test/')) continue;
-    for (const [, variants, utility] of readFileSync(join(SRC_DIR, file), 'utf8').matchAll(
-      PALETTE_TEXT,
-    )) {
+  for (const [file, source] of sources) {
+    for (const [, variants, utility] of source.matchAll(PALETTE_TEXT)) {
       if (!hasDarkTextRule(variants, utility)) unruled.push(`${file} ${variants}text-${utility}`);
     }
   }
@@ -274,5 +276,33 @@ describe('palette text classes in the dark theme', () => {
       (key) => !unruled.some((hit) => allows(hit, key)),
     );
     expect(stale).toEqual([]);
+  });
+});
+
+/* `--ink` turns cream in the dark theme, so white on a `bg-ink` fill vanishes
+   there (about 1.1:1); `text-canvas` flips with it. This reads one string literal
+   at a time, so it does not see white set on a child element. Fills fainter than
+   /40 stay dark enough in the dark theme. */
+const STRING_LITERAL = /"[^"\n]*"|'[^'\n]*'|`[^`]*`/g;
+const INK_FILL = /(?<![\w-])bg-ink(?:-soft|-mute)?(?:\/(?:[4-9]\d|100))?(?![\w/-])/;
+const WHITE_INK = /(?<![\w-])(?:text|fill|stroke)-white(?![\w-])/;
+const whiteOnInk = (source: string) =>
+  (source.match(STRING_LITERAL) ?? []).filter((s) => INK_FILL.test(s) && WHITE_INK.test(s));
+
+describe('white text on an ink fill', () => {
+  it('matches the pair however the classes are prefixed or faded', () => {
+    expect(
+      whiteOnInk(
+        `"bg-ink text-white" 'hover:bg-ink/60 text-white/70' \`x \${y} disabled:bg-ink-soft fill-white\``,
+      ),
+    ).toHaveLength(3);
+    expect(whiteOnInk(`"bg-ink text-canvas" "bg-ink/10 text-white" "bg-magenta text-white"`)).toEqual(
+      [],
+    );
+  });
+
+  it('appears nowhere under src/', () => {
+    const hits = sources.flatMap(([file, source]) => whiteOnInk(source).map((s) => `${file} ${s}`));
+    expect(hits).toEqual([]);
   });
 });
