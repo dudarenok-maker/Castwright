@@ -187,7 +187,7 @@ export function detectManuscriptLanguage(
    them from the voting pool. Falls back to the full chapter list if that
    leaves nothing (a book that's entirely front-matter-titled is better
    judged than refused outright). */
-export function selectBodyChapters<T extends { title: string; body: string; contentsPage?: boolean }>(
+export function selectBodyChapters<T extends { title: string; body: string; frontMatterLabel?: boolean }>(
   chapters: T[],
 ): T[] {
   return chapters.filter(

@@ -96,8 +96,8 @@ owner: null
   label that does not look like a title (`isTitleLikeTocLabel`: empty, too
   long, contents label, URL, footnote mark, line of dialogue, bare generic
   word) leaves its chapter with the version-3 title and body; books pinned to
-  1-12 keep theirs. A chapter whose contents label was dropped is marked
-  `contentsPage`, so it is still treated as front matter. Locked by `server/src/parsers/mobi-toc-label.test.ts`,
+  1-12 keep theirs. A chapter whose dropped label reads as front matter is
+  marked `frontMatterLabel`, so it is still treated as front matter. Locked by `server/src/parsers/mobi-toc-label.test.ts`,
   `parsers/mobi-toc-titles.test.ts` and
   `store/manuscripts.extractor-pin.test.ts`.
 

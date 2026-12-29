@@ -38,11 +38,12 @@ export interface ChapterHint {
       exclude, rename and refresh-titles; dropped by merge and split, whose
       bodies have no single origin. Absent on a hint of unknown origin. */
   parseIndex?: number;
-  /** `true` when the parser dropped a contents label ("Contents") as this
-      chapter's title (#6733, legacy MOBI from extractor version 13), so it is
-      still treated as front matter. Absent otherwise. Server-only and in
-      memory only: not sent to the client or written to the book. */
-  contentsPage?: boolean;
+  /** `true` when the parser dropped this chapter's title label and the label
+      reads as front matter ("Contents", a long "Copyright ..." line) (#6733,
+      legacy MOBI from extractor version 13), so it is still treated as front
+      matter. Absent otherwise. Server-only and in memory only: not sent to the
+      client or written to the book. */
+  frontMatterLabel?: boolean;
 }
 
 /** Hints born from a parse, each stamped with the parse index it came from. */

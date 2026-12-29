@@ -507,7 +507,7 @@ importRouter.post('/books', async (req: Request, res: Response) => {
         body: c.body,
         excluded: isExcluded || undefined,
         titleSynthesized: c.titleSynthesized || undefined,
-        contentsPage: c.contentsPage,
+        frontMatterLabel: c.frontMatterLabel,
       };
     });
     /* #3711 — the path claim covers "is this Author/Series/Title path free ->
@@ -605,7 +605,7 @@ importRouter.post('/books', async (req: Request, res: Response) => {
         excluded: c.excluded,
         titleSynthesized: c.titleSynthesized,
         parseIndex: c.parseIndex,
-        ...(c.contentsPage ? { contentsPage: true } : {}),
+        ...(c.frontMatterLabel ? { frontMatterLabel: true } : {}),
       })) as ChapterHint[],
       sourceSha256: sha256Hex(entry.originalBuffer),
       bookId,

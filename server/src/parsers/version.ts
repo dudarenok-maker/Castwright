@@ -107,9 +107,8 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
    - 13: #6733: a legacy MOBI filepos TOC label that is not a title is dropped
         (`isTitleLikeTocLabel` in mobi.ts), by seven rules: empty, too long,
         contents label, URL, footnote mark, line of dialogue, bare generic word.
-        The chapter is then titled as version 3 titled it, and one whose label was
-        a contents label is marked `contentsPage`, so it is still left out as
-        front matter. Only legacy MOBI
+        The chapter is then titled as version 3 titled it, and one whose label read
+        as front matter is marked `frontMatterLabel`, so it is still left out. Only legacy MOBI
         titles (and a body heading a rejected label would have kept, see 4)
         change at 13; books pinned to 1-12 keep their text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;

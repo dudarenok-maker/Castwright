@@ -495,7 +495,7 @@ describe('parseMobi - legacy filepos TOC titles (#5734)', () => {
   });
 });
 
-/* #6733 — the label filter and the contents mark are for legacy `filepos` labels only. */
+/* #6733 — the label filter and the front-matter mark are for legacy `filepos` labels only. */
 describe('parseMobi - labels the filter must not touch (#6733)', () => {
   const run = (fileName: string) =>
     parseMobi(mobiBufferWithEncryption(0), { extractorVersion: 13, fileName });
@@ -506,7 +506,7 @@ describe('parseMobi - labels the filter must not touch (#6733)', () => {
     tocMock = LABELS.map((label, i) => ({ label, href: `c${i}` }));
     const out = await run(fileName);
     expect(out.chapters.map((c) => c.title)).toEqual(LABELS);
-    expect(out.chapters.filter((c) => 'contentsPage' in c)).toEqual([]);
+    expect(out.chapters.filter((c) => 'frontMatterLabel' in c)).toEqual([]);
   });
 
   it('sets no mark when an id-matched label wins over a dropped contents label', async () => {
@@ -517,7 +517,7 @@ describe('parseMobi - labels the filter must not touch (#6733)', () => {
     ];
     const [chapter] = (await run('book.mobi')).chapters;
     expect(chapter.title).toBe('The Lamp');
-    expect('contentsPage' in chapter).toBe(false);
+    expect('frontMatterLabel' in chapter).toBe(false);
   });
 });
 

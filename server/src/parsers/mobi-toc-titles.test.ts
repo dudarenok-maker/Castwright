@@ -172,14 +172,15 @@ describe('legacy MOBI TOC titles (#5734)', () => {
   });
 });
 
-/* #6733: a dropped contents label is no longer the title, so the chapter carries a
-   mark that front-matter checks read instead. */
-describe('legacy MOBI contents mark (#6733)', () => {
-  const marks = async (label: string, extractorVersion: number) => {
-    const buffer = buildTocMobi([label, 'The Long Tide']);
+/* #6733: a dropped front-matter label is no longer the title, so the chapter carries
+   a mark that front-matter checks read instead. */
+describe('legacy MOBI front-matter label mark (#6733)', () => {
+  const marks = async (label: string, extractorVersion: number, body?: string) => {
+    const buffer = buildTocMobi([label, 'The Long Tide'], body ? [body, '<p>Body.</p>'] : undefined);
     const r = await parseManuscript({ buffer, fileName: 'book.mobi', extractorVersion });
-    return r.chapters.map((c) => ('contentsPage' in c ? c.contentsPage : 'absent'));
+    return r.chapters.map((c) => ('frontMatterLabel' in c ? c.frontMatterLabel : 'absent'));
   };
+  const LONG_COPYRIGHT = 'Copyright © 2008 by Jane Example. ' + 'All rights reserved. '.repeat(5);
   const NONE = ['absent', 'absent', 'absent', 'absent'];
 
   it.each(['Contents', 'Table of Contents:', 'Содержание', 'Оглавление.'])(
@@ -189,8 +190,14 @@ describe('legacy MOBI contents mark (#6733)', () => {
     },
   );
 
+  it('marks a chapter that has a heading of its own', async () => {
+    const body = '<h2>Prologue</h2><p>Chapter A body.</p>';
+    expect(await marks('Contents', 13, body)).toEqual(['absent', 'absent', true, 'absent']);
+  });
+
   it.each(Array.from({ length: 12 }, (_, i) => i + 1))('version %i carries no mark', async (v) => {
     expect(await marks('Contents', v)).toEqual(NONE);
+    expect(await marks(LONG_COPYRIGHT, v)).toEqual(NONE);
   });
 
   it.each([
@@ -199,7 +206,7 @@ describe('legacy MOBI contents mark (#6733)', () => {
     '[1]',
     'а'.repeat(101),
     'CHAPTER',
-  ])('a dropped label that is not a contents label sets no mark: %s', async (label) => {
+  ])('a dropped label that is not front matter sets no mark: %s', async (label) => {
     expect(await marks(label, 13)).toEqual(NONE);
   });
 });

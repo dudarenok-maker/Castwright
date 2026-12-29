@@ -33,6 +33,7 @@ import {
   labelWithoutReadings,
   GENERIC_NCX_RE,
 } from './html-utils.js';
+import { isLikelyFrontMatterTitle } from './front-matter.js';
 import { UnusableMediaError } from './errors.js';
 import { ensureMobiLibraryTolerant } from './mobi-library-patch.js';
 
@@ -261,14 +262,15 @@ export async function parseMobi(
        entry that already matched by id keeps winning. From version 13 (#6733) a
        filepos label that does not look like a title is dropped, after the
        first-entry-wins choice: the chapter gets no label, so it reads as in v3,
-       and a dropped contents label marks it (`contentsPage`). */
-    /* Chapters whose contents label was dropped: still front matter. */
-    const contentsPages = new Set<string>();
+       and a dropped front-matter label marks it (`frontMatterLabel`). */
+    /* Chapters whose dropped label reads as front matter. As at version 12, a story
+       chapter sharing that part of the file with such a label is left out too. */
+    const frontMatterLabels = new Set<string>();
     if (opts.extractorVersion >= 4) {
       for (const [id, label] of buildFileposLabelMap(toc, spine)) {
         if (tocLabels.has(id)) continue;
         if (opts.extractorVersion >= 13 && !isTitleLikeTocLabel(label)) {
-          if (CONTENTS_LABEL_RE.test(label)) contentsPages.add(id);
+          if (isLikelyFrontMatterTitle(label)) frontMatterLabels.add(id);
           continue;
         }
         tocLabels.set(id, label);
@@ -317,7 +319,7 @@ export async function parseMobi(
         title: chTitle,
         body,
         ...(synthesized ? { titleSynthesized: true } : {}),
-        ...(contentsPages.has(entry.id) ? { contentsPage: true } : {}),
+        ...(frontMatterLabels.has(entry.id) ? { frontMatterLabel: true } : {}),
       });
     }
 
