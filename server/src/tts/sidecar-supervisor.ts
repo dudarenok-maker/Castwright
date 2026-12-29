@@ -600,14 +600,14 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
         sinceHealthMs = 0;
         const health = await healthProbeFn(info.host, info.port);
         if (!health.reachable || !health.looksLikeSidecar) continue; // transient /health miss — let TCP own liveness
-        const ceiling = adoptCommittedCeilingMb();
+        const ceiling = adoptCommittedCeilingMb(health);
         const overCeiling =
           ceiling > 0 && health.committedMb !== null && health.committedMb >= ceiling;
         if (health.recyclePending || overCeiling) {
           await drainThenRespawn(
             health.recyclePending
               ? 'reports recycle_pending'
-              : `is leak-saturated (committed ${Math.round(health.committedMb ?? 0)}MB ≥ ${ceiling}MB)`,
+              : `is leak-saturated (committed ${Math.round(health.committedMb ?? 0)}MB ≥ ${Math.round(ceiling)}MB)`,
           );
           return;
         }
