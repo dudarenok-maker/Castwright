@@ -101,8 +101,8 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 - **Cards and drivers.** AMD lists Radeon RX 7000 and 9000, some Radeon PRO cards and recent Ryzen AI chips, with Windows 11 25H2 and Adrenalin 26.6.4. RX 6000 cards are not on that list, but their files are included. RX Vega 56/64, Radeon VII and the graphics in older Ryzen chips run on the CPU: setup, Rebuild and Pinokio updates now check that torch can calculate on the card and fall back to the CPU when it cannot.
 - **Failed installs.** A failed or unsupported install says why. An update that fails before torch changes leaves a working AMD runtime as it was. A failure after the new PyTorch is installed also keeps the runtime; update again to finish.
 - **Built-in Radeon graphics.** On some PCs, stopping the app while it is speaking may leave the graphics chip hung until a restart ([ROCm/TheRock#10822](https://github.com/ROCm/TheRock/issues/10822), seen once by AMD, not by us).
-- **Not tested on a separate AMD card.** We have only a built-in Radeon 780M. On 2026-12-30 the app ran on it from setup to a chapter: the card check passed, three VoiceDesign voices were made and 44.7 s of audio rendered in 61.2 s with Qwen 0.6B ([results](testing/onbox-2026-12-30/6340-radeon-780m.md)). Coqui has not run on an AMD chip.
-- **The GPU line names an AMD card.** The setup data and the health board called it `cuda`; they now say `rocm`.
+- **Not tested on a separate AMD card.** We have only a built-in Radeon 780M. On 2026-12-30 the app ran on it from setup to a chapter: the card check passed, three VoiceDesign voices were made and 44.7 s of audio rendered in 61.2 s with Qwen 0.6B ([results](https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-30/6340-radeon-780m.md)). Coqui has not run on an AMD chip.
+- **An AMD card is no longer reported as NVIDIA.** The setup data and the health board called it `cuda`, and the About panel said "NVIDIA GPU (CUDA)" once an engine was loaded. They now report ROCm.
 
 ## ⚡ Analysis
 
