@@ -405,6 +405,9 @@ describe('qa-report — srv-36 hardening: embeddings-sourced roster + characters
         'pell-hollis': { voiceEngine: 'qwen' },
       },
     });
+    await writeEmbeddings(join(audioDir(dir), 'ch1.embeddings.json'), [
+      { characterId: 'ren', sentenceIds: [1], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) },
+    ], EMBEDDINGS_VERSION);
     await writeCentroids(dir, [
       { characterId: 'narrator', centroid: [1, 0, 0, 0, 0, 0, 0, 0], cleanMean: 0.9, pSevere: 0.5, pBand: 0.7, referenceKind: 'in-book' },
       { characterId: 'pell-hollis', centroid: [0, 0, 0, 0, 0, 0, 0, 0], cleanMean: 0, pSevere: 0, pBand: 0, referenceKind: 'too-short' },
@@ -445,6 +448,7 @@ describe('qa-report — srv-36 hardening: embeddings-sourced roster + characters
     });
     await writeEmbeddings(join(audioDir(dir), 'ch1.embeddings.json'), [
       { characterId: 'thurid', sentenceIds: [1], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) },
+      { characterId: 'ren', sentenceIds: [1], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) },
     ], EMBEDDINGS_VERSION);
     await writeCentroids(dir, [
       { characterId: 'narrator', centroid: [1, 0, 0, 0, 0, 0, 0, 0], cleanMean: 0.9, pSevere: 0.5, pBand: 0.7, referenceKind: 'in-book' },
@@ -594,6 +598,10 @@ describe('qa-report — srv-36 hardening: embeddings-sourced roster + characters
       segments: [seg({ characterId: 'narrator' }), seg({ characterId: 'ren' })],
       characterSnapshots: { narrator: { voiceEngine: 'qwen' }, ren: { voiceEngine: 'qwen' } },
     });
+    await writeEmbeddings(join(audioDir(dir), 'ch1.embeddings.json'), [
+      { characterId: 'narrator', sentenceIds: [1], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) },
+      { characterId: 'ren', sentenceIds: [1], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) },
+    ], EMBEDDINGS_VERSION);
 
     const report = await buildAudioQaReport(dir, [{ id: 1, slug: 'ch1' }]);
     expect(report.voiceDrift).toMatchObject({

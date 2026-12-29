@@ -14,7 +14,8 @@
  *      the character no longer has is `inconclusive`, not scored against the
  *      current-voice reference, and a character with no line in its current
  *      voice yet gets no reference at all — a marked `noCurrentVoiceReference`
- *      row, every line inconclusive (#3524).
+ *      row, every line inconclusive (#3524). A character with no measured line
+ *      at all gets neither a reference nor a marker (#6716).
  *
  * Idempotent: safe to re-run; verdict + centroid files are overwritten each call.
  * Skips Kokoro-configured characters entirely (deterministic engine, no drift risk).
@@ -703,7 +704,7 @@ export async function createCurrentVoiceFacts(args: {
 
 /** #3524 — characters with a current voice that have at least one rendered line in it
  *  (`stochasticChars` only). The no-current-voice marker is exactly: current voice
- *  known AND not in this set. */
+ *  known AND not in this set AND in `charsWithMeasuredLine` (#6716). */
 export function charsWithCurrentVoiceLine(
   chapterData: CurrentVoiceChapter[],
   stochasticChars: Set<string>,
@@ -718,6 +719,21 @@ export function charsWithCurrentVoiceLine(
       if (isCurrentVoiceLine(seg, cd.snapshots, rowCharId)) {
         out.add(rowCharId);
       }
+    }
+  }
+  return out;
+}
+
+/** #6716 — characters with at least one measured line: an embedding row in any chapter.
+ *  A backup carries no embeddings, so a restored chapter's lines are unmeasured until it
+ *  is rendered again. Shared by `scoreBook` and the QA report. */
+export function charsWithMeasuredLine(chapterData: CurrentVoiceChapter[]): Set<string> {
+  const out = new Set<string>();
+  for (const cd of chapterData) {
+    for (const row of cd.embRows) {
+      const seg = cd.segsByKey.get(segKey(row.characterId, row.sentenceIds));
+      const rowCharId = resolveRowCharId(seg, row.characterId, cd.snapshots);
+      if (rowCharId !== undefined) out.add(rowCharId);
     }
   }
   return out;
@@ -1164,7 +1180,18 @@ export async function scoreBook(
   const pendingMap: Record<string, number> = (await readPendingAttempts(bookDir)) ?? {};
   const MAX_PENDING_ATTEMPTS = 3;
 
-  const orderedChars = Array.from(stochasticChars).sort((a, b) => {
+  /* #6716 — with no measured line there is nothing to compare: no reference, no audition
+     and no marker. A marker an earlier pass saved for such a character is removed. */
+  const measured = charsWithMeasuredLine(chapterData);
+  const unfoundedMarkers = Object.values(centroidsMap).filter(
+    (row) => row.noCurrentVoiceReference && !measured.has(row.characterId),
+  );
+  if (unfoundedMarkers.length > 0) {
+    for (const row of unfoundedMarkers) delete centroidsMap[row.characterId];
+    await writeCentroids(bookDir, Object.values(centroidsMap));
+  }
+
+  const orderedChars = Array.from(stochasticChars).filter((id) => measured.has(id)).sort((a, b) => {
     const aReady = (anchorVecsByChar.get(a)?.length ?? 0) >= CENTROID_MIN_N ? 0 : 1;
     const bReady = (anchorVecsByChar.get(b)?.length ?? 0) >= CENTROID_MIN_N ? 0 : 1;
     return aReady - bReady;

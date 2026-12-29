@@ -12039,6 +12039,8 @@ components:
                 "charactersChecked < charactersOnRoster", which also stays
                 true forever for a terminally too-short character (nothing
                 left to resume for those). Frozen snapshot keys.
+                A character with no measured line (no usable embedding row in
+                any chapter) is never listed (#6716).
             charactersNeedingRerender:
               type: array
               items: { type: string }
@@ -12051,6 +12053,8 @@ components:
                 marker the cast no longer supports is in charactersPending
                 instead. The marker is per key, so a merged character's other
                 keys can be healthy. See #3680.
+                A key with no measured line is never listed, whatever marker it
+                holds (#6716).
             charactersNeedingRerenderChapters:
               type: object
               additionalProperties:

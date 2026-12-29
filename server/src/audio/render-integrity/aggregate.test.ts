@@ -1451,18 +1451,23 @@ describe('scoreBook reads each segments file once, with two filters (#4321 B7, R
     await writeChapter(dir, 'plain', segmentsJson(1, 'a', 'qwen', 1), 'a', 1);
     await writeChapter(dir, 'no-id', segmentsJson(undefined, 'b', 'qwen', 1), 'b', 1);
     await writeChapter(dir, 'text-id', segmentsJson('3', 'c', 'qwen', 1), 'c', 1);
-    await writeChapter(dir, 'no-embeddings', segmentsJson(4, 'd', 'qwen', 1));
-    await writeChapter(dir, 'bom', '\ufeff' + segmentsJson(5, 'e', 'qwen', 1), 'e', 1);
+    /* `d` and `e` are kokoro here and qwen later. Neither chapter has a joinable embeddings
+       read, so only the classifier can see the kokoro that keeps them off the roster. The
+       later chapters give them the measured lines a roster entry needs (#6716). */
+    await writeChapter(dir, 'no-embeddings', segmentsJson(4, 'd', 'kokoro', 1));
+    await writeChapter(dir, 'bom', '\ufeff' + segmentsJson(5, 'e', 'kokoro', 1), 'e', 1);
     await writeChapter(dir, 'broken', '{ not json', 'f', 1);
-    const book = chapters('plain', 'no-id', 'text-id', 'no-embeddings', 'bom', 'broken', 'unrendered');
+    await writeChapter(dir, 'later-d', segmentsJson(6, 'd', 'qwen', 1), 'd', 1);
+    await writeChapter(dir, 'later-e', segmentsJson(7, 'e', 'qwen', 1), 'e', 1);
+    const book = chapters('plain', 'no-id', 'text-id', 'no-embeddings', 'bom', 'broken', 'unrendered', 'later-d', 'later-e');
     const expected = resolveConfiguredEngineByChar(await loadSegmentsFiles(dir, book));
     let rosterSize: number | undefined;
 
     await scoreBook(dir, book, undefined, { onRosterKnown: (n) => (rosterSize = n) });
 
     expect([...expected.keys()]).toEqual(['a', 'd', 'e']);
-    expect(rosterSize).toBe(expected.size);
-    expect(Object.keys((await readCentroids(dir))!).sort()).toEqual(['a', 'd', 'e']);
+    expect(rosterSize).toBe(1);
+    expect(Object.keys((await readCentroids(dir))!).sort()).toEqual(['a']);
     // The join keeps today's behaviour for a BOM file: it does not parse there.
     expect(await verdictsOf(dir, 'bom')).toBeNull();
   });
