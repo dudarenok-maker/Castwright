@@ -1,5 +1,6 @@
 import type { NameIndex } from './name-matcher.js';
 import { hasStem } from './verb-stems.js';
+import { AUDIO_TAG_RUN } from '../../parsers/audio-tags.js';
 
 /* #6593 — where speech and the author's words meet inside a Russian line. A dash behind
    a punctuation mark mostly switches between the two; one behind a bare word never does.
@@ -22,6 +23,9 @@ const SEAM_RE = /([,;:.!?…])([»"”’)\]]*)\s*(?:&mdash;|&ndash;|—|–|(?<
 
 /* The marks a tag that names its speaker opens behind. */
 const CLASSIC_MARK_RE = /(?:[,!?…]|\.{3})[»"”’)\]]*$/u;
+
+/* The importer's tags are no words of the line. */
+const IMPORTER_TAGS_RE = new RegExp(`(?=\\[)${AUDIO_TAG_RUN}`, 'giu');
 
 const words = (list: string): Set<string> => new Set(list.split(' '));
 
@@ -114,12 +118,13 @@ function verbAt(piece: string, toks: Word[], loud: boolean, listed: (word: strin
 }
 
 export function ruDialoguePieces(
-  text: string,
+  line: string,
   openLen: number,
   index: NameIndex,
   /** Whether a word is a verb of saying, in any form (`спрашивает`). */
   isTagVerb: (word: string) => boolean,
 ): RuPiece[] {
+  const text = line.replace(IMPORTER_TAGS_RE, (tags) => ' '.repeat(tags.length));
   const { speechVerbStems, beatVerbStems } = index.conventions;
   const listedStems = [...speechVerbStems, ...beatVerbStems];
   const seams = [...text.matchAll(SEAM_RE)]
@@ -156,6 +161,9 @@ export function ruDialoguePieces(
     const first = toks[0].lower;
     const opensSpeech = SPEECH_OPENERS.has(first) && !(seam.sentenceEnd && LOOSE_OPENERS.has(first));
     if (listed && !opensSpeech && hasStem(sentence, listedStems, index)) return 'listed';
+    /* The author hardly ever asks or cries out (`— Как? — уже ушли?`), except what somebody
+       in the scene thinks, behind a colon. */
+    if (/^[^.!?…:]*[?!]+[»"”’)\]]*\s*$/u.test(piece)) return null;
     if (introduces && toks.some((w) => isPast(w.lower) || isTagVerb(w.lower)))
       return listed ? 'listed' : 'describes';
     const verb = verbAt(piece, toks, /[!?]/u.test(seam.mark), isTagVerb);
@@ -175,6 +183,34 @@ export function ruDialoguePieces(
     return namesItsSubject(piece, toks, verb, index) ? 'subject' : 'describes';
   };
 
+  /** Who the piece behind seam `i` says is speaking, when it opens as a tag does: in lower
+      case, with a verb of saying after four words at most (`тихо и грустно сказала Элли`). */
+  const sayingClause = (i: number): 'pronoun' | 'name' | 'other' | null => {
+    const seam = seams[i];
+    const piece = text.slice(seam.from, seams[i + 1]?.at ?? text.length);
+    if (!/^\p{Ll}/u.test(piece) || !authorPiece(i, false)) return null;
+    const toks = wordsOf(piece);
+    const verb = verbAt(piece, toks, /[!?]/u.test(seam.mark), isTagVerb);
+    if (verb < 0 || verb > 4 || toks.slice(0, verb).some((w) => PRONOUN_SUBJECTS.has(w.lower))) return null;
+    const { lower } = toks[verb];
+    if (!isTagVerb(lower) && !hasStem(lower, listedStems, index)) return null;
+    const subject = toks[verb + 1];
+    if (subject && PRONOUN_SUBJECTS.has(subject.lower)) return 'pronoun';
+    return namesCastMember(subject, index) ? 'name' : 'other';
+  };
+
+  /** Whether the piece behind seam `i`, read as the author's, was speech after all, now that
+      `saying` follows it. A verb of saying is mostly the author's own, so a piece that holds
+      one gives way only to a cast name, and only with no subject in it (`— Я… — добавила
+      соли, — сказала Элли.`). A bare verb always does. */
+  const wasSpeech = (i: number, names: RuPiece['names'], saying: ReturnType<typeof sayingClause>): boolean => {
+    if (!saying) return false;
+    const toks = wordsOf(text.slice(seams[i].from, seams[i + 1].at));
+    if (toks.length === 1) return true;
+    if (names !== 'listed') return saying !== 'other';
+    return saying === 'name' && !toks.some((w) => isCapital(w) || PRONOUN_SUBJECTS.has(w.lower));
+  };
+
   const read = (capitals: boolean): { pieces: RuPiece[]; undecided: number } => {
     const pieces: RuPiece[] = [];
     let undecided = 0;
@@ -182,18 +218,28 @@ export function ruDialoguePieces(
     let names: RuPiece['names'];
     let start = openLen;
     let insideSentence = false;
+    let opened = 0;
     const push = (end: number) => {
       if (end > start) pieces.push({ kind: state, start, end, ...(names ? { names } : {}) });
       start = end;
     };
     seams.forEach((seam, i) => {
       if (state === 'tag') {
-        /* A comma closes only what opened inside a sentence (`, — сказал он, — а потом`). */
-        if (!seam.sentenceEnd && seam.mark !== ':' && !insideSentence) return;
-        push(seam.at);
+        const saying = sayingClause(i);
+        /* `— Снег! — просияла Вера, — сказала она`: both are the author's. */
+        if (saying === 'pronoun' && names === 'subject') return;
+        const reread = wasSpeech(opened, names, saying);
+        if (!reread) {
+          /* A comma closes only what opened inside a sentence (`, — сказал он, — а потом`). */
+          if (!seam.sentenceEnd && seam.mark !== ':' && !insideSentence) return;
+          push(seam.at);
+        } else {
+          start = pieces.pop()?.start ?? openLen;
+          if (seams[opened].sentenceEnd) undecided++;
+        }
         state = 'speech';
         names = undefined;
-        return;
+        if (!reread) return;
       }
       const found = authorPiece(i, capitals);
       if (!found) {
@@ -203,6 +249,7 @@ export function ruDialoguePieces(
       push(seam.at);
       state = 'tag';
       names = found;
+      opened = i;
       insideSentence = !seam.sentenceEnd || !/^\p{Lu}/u.test(text.slice(seam.from));
     });
     push(text.length);
@@ -220,6 +267,13 @@ export function ruDialoguePieces(
 const AFTER_SUBJECT_RE =
   /^(?:\s*$|\s*[,.;:!?…]|\s+(?:и|с|со|в|во|на|из|от|к|ко|не|за|под|над|по|у|без|при|через|перед|после|так)(?!\p{L}))/u;
 
+/** A cast name as the cast list spells it, so in the nominative. */
+function namesCastMember(word: Word | undefined, index: NameIndex): boolean {
+  if (!word || !isCapital(word)) return false;
+  const id = index.stems.get(index.conventions.nameStemmer(word.lower));
+  return id !== undefined && index.ownWords.get(id)?.has(word.lower) === true;
+}
+
 /** `обрадовалась Надя`: the verb opens the piece and a cast name in the nominative stands
     right behind it. A name that does not decline (`Элли`) reads as the object as well,
     so there the verb must be a reflexive one, which takes none. */
@@ -227,8 +281,7 @@ function namesItsSubject(piece: string, toks: Word[], verb: number, index: NameI
   const name = toks[verb + 1];
   if (verb !== 0 || !isCapital(name)) return false;
   if (!/^\s+$/u.test(piece.slice(toks[verb].end, name.start))) return false;
-  const id = index.stems.get(index.conventions.nameStemmer(name.lower));
-  if (!id || !index.ownWords.get(id)?.has(name.lower)) return false;
+  if (!namesCastMember(name, index)) return false;
   const reflexive = /(?:ся|сь)$/u.test(toks[verb].lower);
   const feminineVerb = /ла$/u.test(toks[verb].lower);
   const declines = /[ая]$/u.test(name.lower) || (/[^аеёиоуыэюя]$/u.test(name.lower) && !feminineVerb);

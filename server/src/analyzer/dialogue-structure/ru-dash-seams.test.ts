@@ -24,6 +24,24 @@ const spansOf = (line: string) => parseChapterStructure(line, index).flatMap((p)
 /** `S` for speech, `A` for the author, one letter a span. */
 const kinds = (line: string) => spansOf(line).map((s) => (s.kind === 'speech' ? 'S' : 'A')).join('');
 const pieces = (line: string) => spansOf(line).map((s) => line.slice(s.start, s.end));
+/** What the structure engine makes of the model's answers, given as [text, character]. */
+const examined = (body: string, answers: [string, string][]) => {
+  const paras = parseChapterStructure(body, index);
+  resolveWindows(paras, genders, null);
+  const sentences = answers.map(([text, characterId], i) => ({
+    id: i + 1,
+    chapterId: 1,
+    characterId,
+    text,
+    confidence: 0.9,
+  })) as SentenceOutput[];
+  return crossExamine(alignSentences(sentences, paras, body, true), {
+    rosterIds: new Set(['vera', 'ignat', 'elli', 'narrator']),
+    unknownBucketIds: new Set(),
+    alignmentFloorPct: 80,
+    dialogueOpen: ru.dialogueOpen,
+  }).sentences;
+};
 const speakers = (lines: string[]) => {
   const paras = parseChapterStructure(lines.join('\n'), index);
   resolveWindows(paras, genders, null);
@@ -99,6 +117,70 @@ describe('ru dash lines — what stays speech (#6593)', () => {
     ['a question', '— Садись. — Кто опоздал на час?'],
     ['turns run together in one line', '— Где Пётр? — Он уехал. — Куда? — В город. — Давно? — Вчера.'],
   ])('%s', (_, line) => expect(kinds(line)).toMatch(/^S+$/));
+});
+
+describe('ru dash lines — the tag behind a piece that looks like the author (#6593)', () => {
+  it.each([
+    ['— Я… — забыла, — сказала Элли.', 'elli'],
+    ['— Он… — умер, — сказала Вера.', 'vera'],
+    ['— Нет! — он пришёл сам! — крикнула Элли.', 'elli'],
+    ['— Нет! — он пришёл сам, — тихо сказала Элли.', 'elli'],
+    ['— Как? — уже ушли? — спросила Вера.', 'vera'],
+    ['— Лодка течёт. — Лесник вычерпал воду, — сказала Вера.', 'vera'],
+    ['— Он… — ответил, — сказала Вера.', 'vera'],
+    ['— Нет! — обрадовалась Вера, — сказала Элли.', 'elli'],
+    ['— Я… — добавила соли, — сказала Элли.', 'elli'],
+    ['— Там… — стояла лодка, — тихо и грустно сказала Элли.', 'elli'],
+  ])('is still the tag, and what stood before it is speech: %s', (line, id) => {
+    expect(kinds(line)).toBe('SA');
+    expect(spansOf(line)[0].speaker).toEqual({ characterId: id, source: 'tag-name' });
+  });
+
+  it('holds with a speaker who is not in the cast', () => {
+    expect(kinds('— Я… — забыла, — сказала соседка.')).toBe('SA');
+  });
+
+  it('lets speech go on behind the tag', () => {
+    const line = '— Я… — забыла, — сказала Элли. — Прости.';
+    expect(kinds(line)).toBe('SAS');
+    expect(spansOf(line)[2].speaker?.characterId).toBe('elli');
+  });
+
+  it.each([
+    ['two clauses of the author', '— Снег! — просияла Вера, — сказала она и засмеялась.', 'SA'],
+    ['a verb of saying the tables lack', '— Снег! — заверил её лесник, — говорили тихо.', 'SAS'],
+    ['speech behind a tag that names somebody', '— Вчера, — сказал Игнат, — говорила Вера другое.', 'SAS'],
+    ['speech that opens with such a verb', '— Вера, — кивнул Игнат, — говорила другое.', 'SAS'],
+    ['the same behind a verb no list holds', '— Вера, — поморщился он, — говорила другое.', 'SAS'],
+  ])('leaves alone %s', (_, line, want) => expect(kinds(line)).toBe(want));
+
+  it.each([
+    '— Как? — уже ушли?',
+    '— Что? — не понял?',
+    '— Нет! — он пришёл сам!',
+  ])('a piece that asks or cries out as a whole stays speech: %s', (line) => expect(kinds(line)).toBe('S'));
+
+  it.each([
+    ['a listed verb', '— Как? — спросила Вера?'],
+    ['a thought behind a colon', '— Снег, — лесник выглянул в окно: не ушли ли?'],
+  ])('but not where it holds %s', (_, line) => expect(kinds(line)).toBe('SA'));
+});
+
+describe('ru dash lines — an importer tag inside the line (#6593)', () => {
+  it.each([
+    ['— Стой! — [emphatic] Мама уже пришла! — сказала Вера.', 'SA'],
+    ['— Тебе письмо! — [emphatic] Папа прислал!', 'S'],
+    ['— Стой! — [emphatic] он уже пришёл! — сказала Вера.', 'SA'],
+    ['— Я ждала, — [emphatic] а он ушёл.', 'S'],
+    ['— Лодка течёт. — [emphatic] Он вычерпал воду. — Греби.', 'SAS'],
+    ['— Стой! — [excited] сказала Вера. — [emphatic] [sighs] Мама пришла!', 'SAS'],
+    ['— Стой! [emphatic] — сказала Вера.', 'SA'],
+  ])('changes nothing: %s', (line, want) => {
+    const bare = line.replace(/\[[a-z]+\] /g, '');
+    expect(kinds(bare)).toBe(want);
+    expect(kinds(line)).toBe(want);
+    expect(spansOf(line).map((s) => s.speaker)).toEqual(spansOf(bare).map((s) => s.speaker));
+  });
 });
 
 describe('ru dash lines — who speaks (#6593)', () => {
@@ -180,25 +262,38 @@ describe('ru dash lines — who speaks (#6593)', () => {
     ]);
   });
 
+  it('leaves the words of a tag to the narrator in a conversation', () => {
+    const lines: [string, string][][] = [
+      [['— Готов?', 'vera'], ['— спросила Вера.', 'narrator']],
+      [['— Готов,', 'ignat'], ['— ответил Игнат.', 'narrator']],
+      [['— Я… — забыла,', 'elli'], ['— сказала Элли.', 'narrator']],
+      [['— Опять,', 'ignat'], ['— ответил Игнат.', 'narrator']],
+      [['— Идём,', 'vera'], ['— сказала Вера.', 'narrator']],
+    ];
+    const body = lines.map((l) => l.map(([text]) => text).join(' ')).join('\n');
+    const answers = lines.flat();
+    expect(examined(body, answers).map((s) => s.characterId)).toEqual(answers.map(([, id]) => id));
+  });
+
   it.each([
-    ['— Снег! — просияла Вера. — Бегом!', 'ignat'],
-    ['— Снег. — Вера распахнула окно. — Бегом!', 'ignat'],
-  ])('does not replace the cast member the model named: %s', (body, modelId) => {
-    const paras = parseChapterStructure(body, index);
-    resolveWindows(paras, genders, null);
-    const sentences = pieces(body).map((text, i) => ({
-      id: i + 1,
-      chapterId: 1,
-      characterId: modelId,
-      text: text.trim(),
-      confidence: 0.9,
-    })) as SentenceOutput[];
-    const out = crossExamine(alignSentences(sentences, paras, body, true), {
-      rosterIds: new Set(['vera', 'ignat', 'elli', 'narrator']),
-      unknownBucketIds: new Set(),
-      alignmentFloorPct: 80,
-      dialogueOpen: ru.dialogueOpen,
-    });
-    expect([out.sentences[0].characterId, out.sentences[2].characterId]).toEqual([modelId, modelId]);
+    [['— Снег!', '— просияла Вера.', '— Бегом!']],
+    [['— Снег.', '— Вера распахнула окно.', '— Бегом!']],
+  ])('moves narration from a cast member to the narrator only without its dash, speech never: %s', (texts) => {
+    const ids = (answers: string[]) =>
+      examined(texts.join(' '), answers.map((text) => [text, 'ignat'])).map((s) => s.characterId);
+    // Behind a dash the sentence still reads as a line of dialogue, so the model's answer stays.
+    expect(ids(texts)).toEqual(['ignat', 'ignat', 'ignat']);
+    expect(ids(texts.map((text) => text.replace(/^— /, '')))).toEqual(['ignat', 'narrator', 'ignat']);
+  });
+
+  it('does not give narration the model left to the narrator to the speaker of the line', () => {
+    const answers: [string, string][] = [
+      ['— Снег,', 'vera'],
+      ['— сказала Вера.', 'narrator'],
+      ['— Бегом!', 'vera'],
+      ['— Она села у окна.', 'narrator'],
+    ];
+    const body = answers.map(([text]) => text).join(' ');
+    expect(examined(body, answers).map((s) => s.characterId)).toEqual(answers.map(([, id]) => id));
   });
 });
