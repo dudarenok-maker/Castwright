@@ -29,6 +29,7 @@ import { configSlice } from '../store/config-slice';
 import { haltActiveGeneration } from '../store/queue-thunks';
 import { seedSameCardPersona } from '../test/seed-same-card-persona';
 import type { Character, Voice } from '../lib/types';
+import { revoiceStates, type RevoiceRow } from '../../server/src/test-utils/revoice-states';
 
 /* The guard's Confirm dispatches haltActiveGeneration; stub it to a plain action so the test asserts the call. */
 vi.mock('../store/queue-thunks', async (importOriginal) => ({
@@ -397,11 +398,13 @@ describe('RebaselineModal — whole-series aggregation', () => {
 
   it('collapses a divergent-id same-name sibling into ONE row (plan 122 name/alias)', async () => {
     /* Anchor book-1 has "Maerin" (id 'maerin'). A later volume detected her as
-       "Maerin Vell" (different id, NO shared voiceId) — divergent write key.
+       "Maerin Vell", also known as Maerin (different id, NO shared voiceId).
        Name/alias collapse must fold her into the single anchor row, NOT render
        a second "Maerin Vell" row. */
     getSeriesCast.mockResolvedValue({
-      characters: [{ ...char('maerin-vell', 'Maerin Vell', 200), sourceBookId: 'book-2' } as Character],
+      characters: [
+        { ...char('maerin-vell', 'Maerin Vell', 200), aliases: ['Maerin'], sourceBookId: 'book-2' } as Character,
+      ],
     });
     const store = makeStore(CHARACTERS, VOICES, { openBookId: 'book-1' });
     render(
@@ -416,11 +419,25 @@ describe('RebaselineModal — whole-series aggregation', () => {
     expect(screen.queryByLabelText('Rebaseline Maerin Vell')).toBeNull();
   });
 
+  it('lists a sibling whose name only contains the other as a row of its own (#6604)', async () => {
+    getSeriesCast.mockResolvedValue({
+      characters: [{ ...char('maerin-vell', 'Maerin Vell', 200), sourceBookId: 'book-2' } as Character],
+    });
+    render(
+      <Provider store={makeStore(CHARACTERS, VOICES)}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitFor(() => expect(screen.getByLabelText('Rebaseline Maerin Vell')).toBeInTheDocument());
+    expect(screen.getByLabelText('Rebaseline Maerin')).toBeInTheDocument();
+  });
+
   it('keeps a notLinkedTo sibling as a SEPARATE row (auto-collapse escape hatch)', async () => {
     getSeriesCast.mockResolvedValue({
       characters: [
         {
           ...char('maerin-vell', 'Maerin Vell', 200),
+          aliases: ['Maerin'],
           sourceBookId: 'book-2',
           notLinkedTo: [{ bookId: 'book-1', characterId: 'maerin' }],
         } as Character,
@@ -1373,10 +1390,11 @@ describe('RebaselineModal — per-character failure', () => {
 
 describe('RebaselineModal — approve honours a server refusal (fs-38 wave3c task4 CRITICAL-1)', () => {
   it('does not launder a cloned slot into redux when the linked write is refused (207)', async () => {
-    /* Clara currently carries a CONSENTED CLONE on qwen but her active engine
-       in this book is coqui — the "approved Qwen voice exists but wrong
-       engine" reuse branch (runPropose) proposes reusing that exact cloned
-       voiceId with NO re-design. The server refuses the linked write per-book
+    /* Clara's slot says designed, but its voice is a CONSENTED CLONE of My
+       voices, which only the server can tell. Her active engine in this book is
+       coqui — the "approved Qwen voice exists but wrong engine" reuse branch
+       (runPropose) proposes reusing that exact voiceId with NO re-design. A slot
+       that says cloned is never proposed (the next test). The server refuses the linked write per-book
        (207, `failed` non-empty, no throw — `res.ok` is true for 207) because
        writing it would replace a cloned slot. Pre-fix, runApprove ignored
        `failed` and applied the optimistic update anyway, stripping
@@ -1387,7 +1405,7 @@ describe('RebaselineModal — approve honours a server refusal (fs-38 wave3c tas
       ...char('clara', 'Clara', 90),
       ttsEngine: 'coqui',
       overrideTtsVoices: {
-        qwen: { name: 'clone-voice-original', libraryUuid: 'lib-uuid-1', provenance: 'cloned' },
+        qwen: { name: 'clone-voice-original', libraryUuid: 'lib-uuid-1', provenance: 'designed' },
       },
     } as Character;
     const cast = [char('narrator', 'Narrator', 500), cloned];
@@ -1445,7 +1463,7 @@ describe('RebaselineModal — approve honours a server refusal (fs-38 wave3c tas
     expect(clara.overrideTtsVoices?.qwen).toEqual({
       name: 'clone-voice-original',
       libraryUuid: 'lib-uuid-1',
-      provenance: 'cloned',
+      provenance: 'designed',
     });
     expect(clara.ttsEngine).toBe('coqui');
     expect(store.getState().notifications.toasts.map((t) => t.message)).toContain(
@@ -2485,5 +2503,398 @@ describe('RebaselineModal — same-id characters kept apart', () => {
     expect(boxes).toHaveLength(2);
     for (const box of boxes) expect(box).not.toBeChecked();
     expect(store.getState().rebaseline.selectedCharacterIds).toEqual(['wren']);
+  });
+});
+
+/* #6712 — a row is its book AND its character id: "Don't reuse" leaves two rows with one id. */
+describe('RebaselineModal — two books with the same character id (#6712)', () => {
+  const NARRATOR = char('narrator', 'Narrator', 500);
+  /* No voiceId, as a freshly analysed book has. */
+  const wren = (book: string, lines: number, over: Partial<Character> = {}): Character => ({
+    ...char('wren', `Wren of ${book}`, lines),
+    voiceId: undefined,
+    voiceStyle: `persona of ${book}`,
+    ...over,
+  });
+  const as = (c: Character, book: string): Character => ({ ...c, sourceBookId: book });
+
+  /* `opened` and `lines` move the two rows to either side of each other in the merged list and
+     on screen. Book One declined Book Zero, as in the review's repro. */
+  const CASES = [
+    ['window on Book One, Book One first', 'book-1', 90, 80],
+    ['window on Book One, Book Zero first', 'book-1', 80, 90],
+    ['window on Book Zero, Book Zero first', 'book-0', 80, 90],
+    ['window on Book Zero, Book One first', 'book-0', 90, 80],
+    ['window on Book Two, Book One first', 'book-2', 90, 80],
+    ['window on Book Two, Book Zero first', 'book-2', 80, 90],
+  ] as const;
+
+  const open = async (opened: string, linesOne: number, linesZero: number) => {
+    const rows: Record<string, Character> = {
+      'book-1': wren('book-1', linesOne, { declinedVoiceFrom: ['book-0'] }),
+      'book-0': wren('book-0', linesZero),
+    };
+    const siblings = Object.keys(rows)
+      .filter((b) => b !== opened)
+      .map((b) => as(rows[b], b));
+    if (linesZero > linesOne) siblings.reverse();
+    getSeriesCast.mockResolvedValue({ characters: siblings });
+    designQwenVoice.mockImplementation(async (book: string, id: string) => ({
+      voiceId: `qwen-${book}-${id}`,
+      previewUrl: `blob:${book}-${id}`,
+    }));
+    const store = makeStore([NARRATOR, ...(rows[opened] ? [rows[opened]] : [])], [], {
+      openBookId: opened,
+    });
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId={opened} />
+      </Provider>,
+    );
+    await waitForReady();
+    return store;
+  };
+  const box = (book: string) =>
+    screen.getByLabelText(`Rebaseline Wren of ${book}`) as HTMLInputElement;
+  const run = async (store: Awaited<ReturnType<typeof open>>) => {
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await waitFor(() => expect(store.getState().rebaseline.status).toBe('proposed'));
+  };
+  const approve = async (store: Awaited<ReturnType<typeof open>>) => {
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-approve'));
+    });
+    await waitFor(() => expect(store.getState().rebaseline.status).toBe('done'));
+  };
+
+  describe.each(CASES)('%s', (_name, opened, linesOne, linesZero) => {
+    it.each(['book-0', 'book-1'])('designs and approves only the ticked row, %s', async (ticked) => {
+      const other = ticked === 'book-0' ? 'book-1' : 'book-0';
+      const store = await open(opened, linesOne, linesZero);
+      expect(box(ticked).checked).toBe(true);
+      expect(box(other).checked).toBe(true);
+      fireEvent.click(box(other));
+      expect(box(ticked).checked).toBe(true);
+      expect(box(other).checked).toBe(false);
+      await run(store);
+      expect(designQwenVoice.mock.calls).toEqual([
+        [ticked, 'wren', expect.objectContaining({ persona: `persona of ${ticked}` })],
+      ]);
+      await approve(store);
+      expect(setVoiceOverrideLinked.mock.calls).toEqual([
+        [ticked, 'wren', { engine: 'qwen', name: `qwen-${ticked}-wren` }],
+      ]);
+    });
+
+    it('shows each row its own name and lines', async () => {
+      await open(opened, linesOne, linesZero);
+      expect(box('book-1').closest('li')).toHaveTextContent(`${linesOne} lines`);
+      expect(box('book-0').closest('li')).toHaveTextContent(`${linesZero} lines`);
+    });
+
+    it('marks only the row whose Approve fails', async () => {
+      const store = await open(opened, linesOne, linesZero);
+      setVoiceOverrideLinked.mockImplementation(async (book: string) => {
+        if (book === 'book-0') throw new Error('disk full');
+        return { canonicalVoiceId: 'wren', updated: [], failed: [] };
+      });
+      await run(store);
+      await approve(store);
+      const row = (book: string) =>
+        within(screen.getByRole('heading', { name: `Wren of ${book}` }).closest('article')!);
+      expect(row('book-0').getByRole('alert')).toHaveTextContent('disk full');
+      expect(row('book-0').getByText('Failed')).toBeInTheDocument();
+      expect(row('book-1').getByText('Applied')).toBeInTheDocument();
+      expect(row('book-1').queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
+});
+
+/* #6604 — what the window shows and sends, over the states the server's own table runs
+   (voice-override-linked.voiceless-source.test.ts), so an "Applied" row is one it really wrote. */
+describe('RebaselineModal — the window offers what the server writes (#6604)', () => {
+  const BOOKS = { one: 'book-1', two: 'book-2' };
+  const states = revoiceStates(BOOKS);
+  const LABEL = {
+    offered: 'Ready',
+    designed: 'Ready',
+    kept: 'Already on Qwen — kept',
+    cloned: 'No voice to offer',
+  };
+
+  it.each(states.map((s) => [s.name, s] as const))('%s', async (_name, state) => {
+    const base = { role: 'role', color: 'narrator', lines: 50, attributes: [], voiceStyle: 'p' };
+    const one = { ...base, lines: 60, ...state.one } as Character;
+    const two = { ...base, ...state.two, sourceBookId: 'book-2', sourceBookTitle: 'Book Two' } as Character;
+    getSeriesCast.mockResolvedValue({ characters: [two] });
+    const keyOf = (r: RevoiceRow) =>
+      r.book === 'one' ? one.id : two.id === one.id ? `book-2::${two.id}` : two.id;
+    const sent = (r: RevoiceRow) => [
+      BOOKS[r.book],
+      state[r.book].id,
+      { engine: 'qwen', name: r.voice ?? `qwen-${state[r.book].id}` },
+    ];
+    setVoiceOverrideLinked.mockImplementation(async (bookId: string, characterId: string) => {
+      const row = state.rows.find((r) => BOOKS[r.book] === bookId)!;
+      return {
+        canonicalVoiceId: characterId,
+        updated: (row.writes ?? [row.book]).map((b) => ({
+          bookId: BOOKS[b],
+          bookTitle: b,
+          characterId: state[b].id,
+        })),
+        failed: [],
+      };
+    });
+    const store = makeStore([one], []);
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    expect(screen.getAllByTestId(/^rebaseline-row-/).map((el) => el.dataset.testid)).toEqual(
+      state.rows.map((r) => `rebaseline-row-${keyOf(r)}`),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await waitFor(() => expect(store.getState().rebaseline.status).toBe('proposed'));
+
+    const card = (r: RevoiceRow) => within(screen.getByTestId(`rebaseline-proposal-${keyOf(r)}`));
+    for (const r of state.rows) {
+      expect(card(r).getByText(LABEL[r.shown])).toBeInTheDocument();
+      const box = card(r).queryByRole('checkbox');
+      if (r.shown === 'kept' || r.shown === 'cloned') expect(box).toBeNull();
+      else if (r.ticked) expect(box).toBeChecked();
+      else {
+        /* Unticked, and it says who else the approve would change. */
+        expect(box).not.toBeChecked();
+        const other = r.book === 'one' ? two : one;
+        expect(card(r).getByTestId(/^rebaseline-also-/)).toHaveTextContent(other.name);
+      }
+      if (r.ticked) expect(card(r).queryByTestId(/^rebaseline-also-/)).toBeNull();
+    }
+    expect(designQwenVoice.mock.calls.map((c) => c.slice(0, 2))).toEqual(
+      state.rows.filter((r) => r.shown === 'designed').map((r) => [BOOKS[r.book], state[r.book].id]),
+    );
+
+    const ticked = state.rows.filter((r) => r.ticked);
+    if (ticked.length === 0) {
+      expect(screen.getByTestId('rebaseline-approve')).toBeDisabled();
+      return;
+    }
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-approve'));
+    });
+    await waitFor(() => expect(store.getState().rebaseline.status).toBe('done'));
+    expect(setVoiceOverrideLinked.mock.calls).toEqual(ticked.map(sent));
+    for (const r of state.rows) {
+      const applied = card(r).queryByText('Applied');
+      if (r.ticked) expect(applied).toBeInTheDocument();
+      else expect(applied).toBeNull();
+    }
+    const now = store.getState().cast.characters[0];
+    if (!ticked.some((r) => (r.writes ?? [r.book]).includes('one'))) expect(now).toEqual(one);
+  });
+});
+
+/* #6604 — whose voice a row offers, and what the approve replaces. */
+describe('RebaselineModal — the texts of a proposal (#6604)', () => {
+  const wren = (over: Partial<Character> = {}): Character =>
+    ({
+      ...char('wren', 'Wren', 90),
+      voiceId: undefined,
+      voiceStyle: 'p',
+      ...over,
+    }) as Character;
+  const inBook = (n: 'two' | 'three', over: Partial<Character> = {}): Character =>
+    wren({
+      sourceBookId: n === 'two' ? 'book-2' : 'book-3',
+      sourceBookTitle: n === 'two' ? 'Book Two' : 'Book Three',
+      ...over,
+    });
+  const designed = (name: string): Partial<Character> => ({
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name } },
+  });
+  const kokoro = (name: string): Partial<Character> => ({
+    ttsEngine: 'kokoro',
+    overrideTtsVoices: { kokoro: { name } },
+  });
+  const clone: Partial<Character> = {
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name: 'qwen-clone', provenance: 'cloned' } },
+  };
+
+  const propose = async (opened: Character[], siblings: Character[], voices: Voice[] = []) => {
+    getSeriesCast.mockResolvedValue({ characters: siblings });
+    const store = makeStore(opened, voices);
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await waitFor(() => expect(store.getState().rebaseline.status).toBe('proposed'));
+    return store;
+  };
+  const row = (key = 'wren') => within(screen.getByTestId(`rebaseline-proposal-${key}`));
+  const text = (id: string, key = 'wren') => row(key).queryByTestId(`rebaseline-${id}-${key}`);
+
+  it('names the book of the voice, the voice it replaces, and the own current one', async () => {
+    await propose([wren(kokoro('af_heart'))], [inBook('two', designed('qwen-two'))]);
+    expect(row().getByTitle('af_heart')).toBeInTheDocument();
+    expect(row().getByTitle('qwen-two')).toBeInTheDocument();
+    expect(text('voice-from')).toHaveTextContent('This is the voice from "Book Two".');
+    expect(text('replaces')).toHaveTextContent('Approve replaces af_heart in this book.');
+    expect(text('fill-in')).toHaveTextContent('Not every book has this voice yet.');
+    fireEvent.click(row().getByTestId('rebaseline-play-current-wren'));
+    const { args } = vi.mocked(playSampleWithAutoLoad).mock.calls.at(-1)![0];
+    expect(args.modelKey).toBe('kokoro-v1');
+  });
+
+  it('names the other book whose chosen voice the approve replaces', async () => {
+    await propose(
+      [wren(designed('qwen-one'))],
+      [inBook('two', kokoro('bf_emma')), inBook('three', kokoro('af_sky'))],
+    );
+    expect(text('voice-from')).toBeNull();
+    expect(text('replaces')).toHaveTextContent(
+      'Approve replaces bf_emma in "Book Two" and af_sky in "Book Three".',
+    );
+  });
+
+  it('says nothing is replaced, and that this book has no voice, when it has none', async () => {
+    await propose([wren({ ttsEngine: 'qwen' })], [inBook('two', designed('qwen-two'))]);
+    expect(text('replaces')).toBeNull();
+    expect(row().getByTitle('None in this book')).toBeInTheDocument();
+  });
+
+  it('says a voice another book has is replaced when the books differ', async () => {
+    await propose(
+      [wren(kokoro('af_heart'))],
+      [inBook('two', designed('qwen-two')), inBook('three', designed('qwen-three'))],
+    );
+    expect(text('differs')).toHaveTextContent(
+      'The books have different voices for this character. Approve to use this one in all of them.',
+    );
+    expect(text('replaces')).toHaveTextContent(
+      'Approve replaces af_heart in this book and qwen-three in "Book Three".',
+    );
+  });
+
+  it('says a cloned voice of another book stays when a designed one is offered', async () => {
+    await propose([wren()], [inBook('two', clone), inBook('three', designed('qwen-three'))]);
+    expect(row().getByText('The cloned voice in "Book Two" stays as it is.')).toBeInTheDocument();
+    expect(text('replaces')).toBeNull();
+    expect(text('voice-from')).toHaveTextContent('"Book Three"');
+  });
+
+  it('has a sentence for a character whose only voice is a clone of another book', async () => {
+    await propose([wren()], [inBook('two', clone)]);
+    expect(row().getByText('No voice to offer')).toBeInTheDocument();
+    expect(text('no-offer')).toHaveTextContent(
+      'This character has a cloned voice in "Book Two". Re-voicing does not copy a cloned voice to other books.',
+    );
+    expect(row().queryByText('Already on Qwen — kept')).toBeNull();
+    expect(row().queryByTitle('qwen-clone')).toBeNull();
+  });
+
+  it.each(['qwen', 'kokoro'] as const)('does not offer a voice that only a link brings to a row on %s', async (engine) => {
+    const lent = { ...designed('qwen-old'), ttsEngine: engine };
+    await propose(
+      [wren()],
+      [
+        inBook('two', {
+          ...lent,
+          borrowedVoice: lent as Character['borrowedVoice'],
+          matchedFrom: { bookId: 'book-0', characterId: 'wren', bookTitle: 'Zero', confidence: 1 },
+        }),
+      ],
+    );
+    expect(text('no-offer')).toHaveTextContent('through a link to a book that is not listed here');
+    expect(row().queryByRole('checkbox')).toBeNull();
+  });
+
+  it.each(['kokoro', 'coqui'] as const)(
+    'keeps a cloned voice of a row that plays %s, and sends nothing',
+    async (engine) => {
+      await propose([wren({ ...clone, ttsEngine: engine })], [inBook('two')]);
+      expect(row().getByText('Cloned voice — kept')).toBeInTheDocument();
+      expect(row().queryByRole('checkbox')).toBeNull();
+      expect(screen.getByTestId('rebaseline-approve')).toBeDisabled();
+      expect(designQwenVoice).not.toHaveBeenCalled();
+    },
+  );
+
+  it('fills in a book whose link leads to no voice', async () => {
+    const dead = { bookId: 'book-9', characterId: 'wren', bookTitle: 'Nine', confidence: 1 };
+    await propose([wren(designed('qwen-one'))], [inBook('two', { matchedFrom: dead })]);
+    expect(text('fill-in')).toBeInTheDocument();
+    expect(row().getByRole('checkbox')).toBeChecked();
+  });
+
+  it('shows the book of two rows with one name, and names it to a screen reader', async () => {
+    await propose([wren()], [inBook('two', { declinedVoiceFrom: ['book-1'] })]);
+    expect(row().getByText('This book')).toBeInTheDocument();
+    expect(row('book-2::wren').getByText('Book Two')).toBeInTheDocument();
+    for (const name of ['Wren, This book', 'Wren, Book Two']) {
+      expect(screen.getByLabelText(`Include ${name}`)).toBeInTheDocument();
+      expect(screen.getByLabelText(`Voice persona for ${name}`)).toBeInTheDocument();
+    }
+  });
+
+  it('shows no book on a row whose name nobody else has', async () => {
+    await propose([wren()], []);
+    expect(row().queryByText('This book')).toBeNull();
+    expect(screen.getByLabelText('Include Wren')).toBeInTheDocument();
+  });
+
+  it('ticks an unticked row when its Re-design lands', async () => {
+    const store = await propose(
+      [wren()],
+      [inBook('two', designed('qwen-two')), inBook('three', designed('qwen-three'))],
+    );
+    expect(row().getByRole('checkbox')).not.toBeChecked();
+    await act(async () => {
+      fireEvent.click(row().getByRole('button', { name: /Re-design/ }));
+    });
+    await waitFor(() =>
+      expect(store.getState().rebaseline.proposals.wren.proposedVoiceId).toBe('qwen-wren'),
+    );
+    expect(row().getByRole('checkbox')).toBeChecked();
+    expect(text('replaces')).toHaveTextContent(
+      'Approve replaces qwen-two in "Book Two" and qwen-three in "Book Three".',
+    );
+  });
+
+  it('plays the current voice of each of two rows with one id from its own book', async () => {
+    const card = (book: string) =>
+      ({
+        ...voice('wren', 'wren'),
+        bookId: book,
+        source: 'library',
+        ttsVoice: { provider: 'qwen', name: `qwen-of-${book}`, description: '' },
+      }) as unknown as Voice;
+    await propose(
+      [wren({ ttsEngine: 'qwen', declinedVoiceFrom: ['book-2'] })],
+      [inBook('two', { ttsEngine: 'qwen' })],
+      [card('book-1'), card('book-2')],
+    );
+    for (const [key, book] of [
+      ['wren', 'book-1'],
+      ['book-2::wren', 'book-2'],
+    ]) {
+      vi.mocked(playSampleWithAutoLoad).mockClear();
+      fireEvent.click(row(key).getByTestId(`rebaseline-play-current-${key}`));
+      const { args } = vi.mocked(playSampleWithAutoLoad).mock.calls[0][0];
+      expect((args.voice as Voice).ttsVoice?.name).toBe(`qwen-of-${book}`);
+    }
   });
 });

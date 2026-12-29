@@ -53,6 +53,8 @@ export interface Proposal {
   /** Whether this row is included in the approve write. Defaults true on a
       ready row; the user can untick it. */
   include: boolean;
+  /** #6604 — the tick a re-queued row had; a failed design goes back to it. */
+  includeBefore?: boolean;
 }
 
 /* Overall modal phase. `setup` is the character-toggle step, `proposing`
@@ -106,8 +108,12 @@ export const rebaselineSlice = createSlice({
       }
     },
     /* Enter the propose phase — seed a pending proposal per selected
-       character (so the rows render immediately) and flip to 'proposing'. */
-    startProposing: (s, a: PayloadAction<{ personaSeeds?: Record<string, string> }>) => {
+       character (so the rows render immediately) and flip to 'proposing'.
+       #6604 — the `unticked` ones wait for the user's own tick. */
+    startProposing: (
+      s,
+      a: PayloadAction<{ personaSeeds?: Record<string, string>; unticked?: string[] }>,
+    ) => {
       s.status = 'proposing';
       const seeds = a.payload.personaSeeds ?? {};
       s.proposals = {};
@@ -117,19 +123,22 @@ export const rebaselineSlice = createSlice({
           persona: seeds[id] ?? '',
           proposedVoiceId: null,
           status: 'pending',
-          include: true,
+          include: !a.payload.unticked?.includes(id),
         };
       }
     },
     /* Re-queue a proposal (Re-design / Regenerate) — back to pending so it
        shows "Queued…" until the serial design worker reaches it. Keeps the
-       existing persona + preview until the new design lands. */
+       existing persona + preview until the new design lands. #6604 — asking for
+       a design ticks the row, as a designed row is. */
     proposalQueued: (s, a: PayloadAction<{ characterId: string }>) => {
       const p = s.proposals[a.payload.characterId];
       if (p) {
         if (p.status === 'ready' || p.status === 'unchanged') p.fallback = p.status;
         p.status = 'pending';
         p.error = undefined;
+        p.includeBefore ??= p.include;
+        p.include = true;
       }
     },
     /* Mark a single proposal as in-flight. */
@@ -161,6 +170,7 @@ export const rebaselineSlice = createSlice({
       p.error = undefined;
       if (a.payload.include !== undefined) p.include = a.payload.include;
       delete p.fallback;
+      delete p.includeBefore;
     },
     /* The character already has its bespoke Qwen voice in this book — nothing
        to design or write. Carries the existing voiceId so the row can show it.
@@ -172,6 +182,7 @@ export const rebaselineSlice = createSlice({
       p.status = 'unchanged';
       p.error = undefined;
       delete p.fallback;
+      delete p.includeBefore;
     },
     /* A proposal's design failed — keep the row, mark it failed, untick it
        so it can't be approved. A row that already had a voice keeps it. */
@@ -179,8 +190,11 @@ export const rebaselineSlice = createSlice({
       const p = s.proposals[a.payload.characterId];
       if (!p) return;
       p.error = a.payload.error;
+      const tickedBefore = p.includeBefore ?? true;
+      delete p.includeBefore;
       if (p.fallback) {
         p.status = p.fallback;
+        p.include = p.include && tickedBefore;
         delete p.fallback;
         return;
       }

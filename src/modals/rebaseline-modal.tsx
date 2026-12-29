@@ -51,7 +51,7 @@ import { notificationsActions } from '../store/notifications-slice';
 import { rebaselineActions, includedProposals, type Proposal } from '../store/rebaseline-slice';
 import { selectPrincipalCast } from '../lib/principal-cast';
 import { NARRATOR_CHARACTER_IDS } from '../lib/narrator-ids';
-import { mergeSeriesCast } from '../lib/merge-series-cast';
+import { hasClone, mergeSeriesCast, qwenVoiceName } from '../lib/merge-series-cast';
 import { resolveDisplayTtsVoice, rowSampleSubject } from '../lib/tts-voice-mapping';
 import { findVoiceForCharacter } from '../lib/voice-character-link';
 import { withoutBorrowedVoice } from '../lib/saved-voices';
@@ -61,7 +61,7 @@ import { engineForModelKey, modelKeyForEngineChoice } from '../lib/tts-models';
 import { useSamplePlayback } from '../lib/use-sample-playback';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { buildCharacterHint } from '../lib/build-character-hint';
-import type { Character, CharColor, Voice, TtsModelKey } from '../lib/types';
+import type { Character, CharColor, TtsEngine, Voice, TtsModelKey } from '../lib/types';
 
 function isNarrator(c: Character): boolean {
   if (NARRATOR_CHARACTER_IDS.includes(c.id.toLowerCase())) return true;
@@ -70,6 +70,55 @@ function isNarrator(c: Character): boolean {
 
 /* #6604 — what tells the window's rows apart. Requests and the loaded cast use `id`. */
 const keyOf = (c: Character): string => c.rowKey ?? c.id;
+
+/* #6604 — the row of the book a request starts at, without the voice merged in from another. */
+const homeRowOf = (c: Character): Character => c.members?.[0] ?? c;
+
+const bookOf = (c: Character): string =>
+  c.sourceBookId ? (c.sourceBookTitle ?? 'Another book') : 'This book';
+/* The same inside a sentence. */
+const inBookOf = (c: Character): string =>
+  c.sourceBookId ? (c.sourceBookTitle ? `"${c.sourceBookTitle}"` : 'another book') : 'this book';
+
+const listed = (items: string[]): string =>
+  items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+
+/* #6604 — two rows of one name say which book each is from. */
+function namesakeBooks(rows: Character[]): (c: Character) => string | undefined {
+  const count = new Map<string, number>();
+  for (const c of rows) count.set(c.name, (count.get(c.name) ?? 0) + 1);
+  return (c) => (count.get(c.name)! > 1 ? bookOf(c) : undefined);
+}
+
+/* #6604 — the library card of a row. Two books can each have a card with one bare id, so a card
+   found by it only counts when it is from the row's own book. */
+function cardOf(c: Character, voices: Voice[], openedBookId: string): Voice | undefined {
+  const card = findVoiceForCharacter(c, voices);
+  if (!card || (c.voiceId && card.id === c.voiceId)) return card;
+  return voices.find((v) => v.id === c.id && v.bookId === (c.sourceBookId ?? openedBookId));
+}
+
+/* The voice a row was given for the engine it plays on; none for an automatic one. */
+function chosenVoice(c: Character, projectEngine: TtsEngine): string | undefined {
+  const engine = c.ttsEngine ?? projectEngine;
+  return engine === 'qwen' ? qwenVoiceName(c) : c.overrideTtsVoices?.[engine]?.name;
+}
+
+/* What Propose does with a row, see runPropose. */
+type Plan =
+  | { kind: 'offer'; voice: string; include?: boolean }
+  | { kind: 'keep'; voice: string }
+  | { kind: 'design' };
+function planFor(c: Character | undefined): Plan {
+  const voice = c?.overrideTtsVoices?.qwen?.name;
+  if (c?.keepsClone || c?.clonedNoneHere || c?.linkedVoiceOnly) {
+    return { kind: 'keep', voice: voice ?? '' };
+  }
+  if (!voice) return { kind: 'design' };
+  if (c?.voicesDifferNoneHere) return { kind: 'offer', voice, include: false };
+  if (!c?.someWithoutVoice && c?.ttsEngine === 'qwen') return { kind: 'keep', voice };
+  return { kind: 'offer', voice };
+}
 
 /* A `voice-override-linked` 207 entry that refused a book because a row there carries a
    consented clone. The server types the entry (reason: 'clone_protected',
@@ -335,7 +384,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
       }
       /* Cache the audition under the same identity playCurrent / the cast row
          use, so the proposed preview doubles as the character's 12s sample. */
-      const matched = character ? findVoiceForCharacter(character, voices) : undefined;
+      const matched = character ? cardOf(character, voices, bookId) : undefined;
       /* bug #1411 code-review follow-up: this modal walks a series' characters
          across MULTIPLE books, so the fallback scope must use the character's
          OWN home book (its stamped sourceBookId for a sibling, the anchor
@@ -407,17 +456,20 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
   /* Propose step — flip to the proposing phase immediately (so the queued rows
      + footer progress show the instant Propose is clicked), then handle each
      selected character TOP-TO-BOTTOM:
-       - one voice in the series that some book lacks (`someWithoutVoice`) →
-         ready with that voice, so approve fills it in (#6604);
+       - a clone, here (`keepsClone`) or in another book (`clonedNoneHere`), or a
+         voice only a link brings (`linkedVoiceOnly`) → 'unchanged', whatever
+         engine the row is on: the server would refuse it (#6604);
        - different voices and none in this book (`voicesDifferNoneHere`) →
          ready with the carried voice, NOT ticked (#6604);
+       - one voice in the series that some book lacks (`someWithoutVoice`) →
+         ready with that voice, so approve fills it in (#6604);
        - already on its bespoke Qwen voice HERE → 'unchanged' (skip entirely);
-       - the carried voice is a clone this book does not have (`clonedNoneHere`)
-         → 'unchanged', whatever engine the row is on (#6604);
        - has an approved Qwen voice but the wrong engine in this book → reuse
          that voice with NO re-design, marked ready so approve re-applies it
          (the series write also fixes the engine — see server applyOverride);
        - otherwise → enqueue a fresh design.
+     A row whose approve would also write a character of another row
+     (`alsoReaches`) starts unticked (#6604).
      designOne reuses an existing persona and generates one only when missing,
      so we never rebuild a persona OR a voice that already exists. Per-character
      failures don't abort the run. */
@@ -425,7 +477,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     if (status !== 'setup' || drainingRef.current) return;
     /* Asks only when a persona will be written: designOne generates one just for a row it designs
        (no existing Qwen voice) whose seed is empty — see runProposeNow's branches. */
-    const designed = selectedCharacterIds.filter((id) => !charById.get(id)?.overrideTtsVoices?.qwen?.name);
+    const designed = selectedCharacterIds.filter((id) => planFor(charById.get(id)).kind === 'design');
     const rows = characters.map((c) => ({ id: keyOf(c), voiceStyle: c.voiceStyle }));
     if (designWillGeneratePersona(rows, designed)) designGuard(runProposeNow);
     else runProposeNow();
@@ -436,39 +488,24 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
       const c = charById.get(id);
       if (c?.voiceStyle) seeds[id] = c.voiceStyle;
     }
-    dispatch(rebaselineActions.startProposing({ personaSeeds: seeds }));
+    const unticked = selectedCharacterIds.filter((id) => charById.get(id)?.alsoReaches);
+    dispatch(rebaselineActions.startProposing({ personaSeeds: seeds, unticked }));
     settleAfterDrainRef.current = true;
     const ordered = [...selectedCharacterIds].sort(orderByLineDesc);
     for (const id of ordered) {
-      const c = charById.get(id);
-      const existingQwenVoice = c?.overrideTtsVoices?.qwen?.name;
-      if (existingQwenVoice && (c?.someWithoutVoice || c?.voicesDifferNoneHere)) {
+      const plan = planFor(charById.get(id));
+      if (plan.kind === 'offer') {
         dispatch(
           rebaselineActions.proposalReady({
             characterId: id,
             persona: seeds[id] ?? '',
-            proposedVoiceId: existingQwenVoice,
-            include: !!c.someWithoutVoice,
+            proposedVoiceId: plan.voice,
+            include: plan.include,
           }),
         );
-      } else if (existingQwenVoice && (c?.ttsEngine === 'qwen' || c?.clonedNoneHere)) {
-        // Already on its bespoke Qwen voice in this book, or a clone this book
-        // does not have (never offered, #6604) — nothing to do.
+      } else if (plan.kind === 'keep') {
         dispatch(
-          rebaselineActions.proposalUnchanged({
-            characterId: id,
-            proposedVoiceId: existingQwenVoice,
-          }),
-        );
-      } else if (existingQwenVoice) {
-        // Approved Qwen voice exists (likely from another book in the series)
-        // but this book is on the wrong engine — reuse it, no re-design.
-        dispatch(
-          rebaselineActions.proposalReady({
-            characterId: id,
-            persona: seeds[id] ?? c?.voiceStyle ?? '',
-            proposedVoiceId: existingQwenVoice,
-          }),
+          rebaselineActions.proposalUnchanged({ characterId: id, proposedVoiceId: plan.voice }),
         );
       } else {
         designQueueRef.current.push({ characterId: id, persona: seeds[id] ?? '' });
@@ -651,7 +688,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
        characters across multiple books, not just the globally-open one;
        preferring the open book's own same-id voice would silently
        substitute the wrong book's voice/sample for a sibling-book character. */
-    const matched = findVoiceForCharacter(character, voices);
+    const matched = cardOf(character, voices, bookId);
     /* bug #1411 code-review follow-up: same book-scoped fallback fix as
        designOne above — this character may be a sibling from another book. */
     const voiceId = matched?.id ?? sampleScopeFor(character, character.sourceBookId ?? bookId);
@@ -797,7 +834,8 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
                 proposals={proposalList}
                 ttsModelKey={ttsModelKey}
                 charById={charById}
-                voices={voices}
+                bookTitleOf={namesakeBooks(characters)}
+                cardOf={(c) => cardOf(c, voices, bookId)}
                 playbackUrl={playback.currentUrl}
                 playbackPlaying={playback.isPlaying}
                 onPlayCurrent={playCurrent}
@@ -920,13 +958,7 @@ function SetupStep({
   const sorted = [...candidates].sort(
     (a, b) => (lineCountById[keyOf(b)] ?? 0) - (lineCountById[keyOf(a)] ?? 0),
   );
-  /* #6604 — two rows of one name say which book each is from. */
-  const nameCount = new Map<string, number>();
-  for (const c of [...candidates, ...narrators]) {
-    nameCount.set(c.name, (nameCount.get(c.name) ?? 0) + 1);
-  }
-  const bookOf = (c: Character) =>
-    nameCount.get(c.name)! > 1 ? (c.sourceBookTitle ?? 'This book') : undefined;
+  const bookTitleOf = namesakeBooks([...candidates, ...narrators]);
   return (
     <div className="space-y-4">
       <p className="text-sm text-ink/70 leading-relaxed">
@@ -949,7 +981,7 @@ function SetupStep({
           <CharacterToggleRow
             key={keyOf(c)}
             character={c}
-            bookTitle={bookOf(c)}
+            bookTitle={bookTitleOf(c)}
             lines={lineCountById[keyOf(c)] ?? 0}
             checked={selectedIds.includes(keyOf(c))}
             onToggle={() => onToggle(keyOf(c))}
@@ -959,7 +991,7 @@ function SetupStep({
           <CharacterToggleRow
             key={keyOf(c)}
             character={c}
-            bookTitle={bookOf(c)}
+            bookTitle={bookTitleOf(c)}
             lines={lineCountById[keyOf(c)] ?? 0}
             checked={selectedIds.includes(keyOf(c))}
             onToggle={() => onToggle(keyOf(c))}
@@ -1022,7 +1054,8 @@ function CharacterToggleRow({
 function ProposeStep({
   proposals,
   charById,
-  voices,
+  bookTitleOf,
+  cardOf,
   ttsModelKey,
   playbackUrl,
   playbackPlaying,
@@ -1036,7 +1069,8 @@ function ProposeStep({
 }: {
   proposals: Proposal[];
   charById: Map<string, Character>;
-  voices: Voice[];
+  bookTitleOf: (c: Character) => string | undefined;
+  cardOf: (c: Character) => Voice | undefined;
   ttsModelKey: TtsModelKey;
   playbackUrl: string | null;
   playbackPlaying: boolean;
@@ -1058,15 +1092,34 @@ function ProposeStep({
       {proposals.map((p) => {
         const character = charById.get(p.characterId);
         if (!character) return null;
-        const matched = findVoiceForCharacter(character, voices);
-        /* #6259 — the row speaks its own voice, not its card's. */
+        const bookTitle = bookTitleOf(character);
+        const label = bookTitle ? `${character.name}, ${bookTitle}` : character.name;
+        const projectEngine = engineForModelKey(ttsModelKey);
+        const home = homeRowOf(character);
+        /* #6259 — the row speaks its own voice, not its card's. #6604 — nor another book's. */
         const currentVoiceName =
-          resolveDisplayTtsVoice(character, matched, engineForModelKey(ttsModelKey)).name ||
-          'Current voice';
+          resolveDisplayTtsVoice(home, cardOf(home), projectEngine).name ||
+          `None in ${inBookOf(home)}`;
         const proposedPlaying = playbackPlaying && !!p.previewUrl && playbackUrl === p.previewUrl;
         /* #6604 — said only of the carried voice, not of one designed since. */
         const offersCarried =
           p.status === 'ready' && p.proposedVoiceId === character.overrideTtsVoices?.qwen?.name;
+        const members = character.members ?? [character];
+        const voiceFrom =
+          offersCarried && qwenVoiceName(home) !== p.proposedVoiceId
+            ? members.find((m) => qwenVoiceName(m) === p.proposedVoiceId)
+            : undefined;
+        const replaced =
+          p.status === 'ready'
+            ? members.flatMap((m) => {
+                const name = hasClone(m) ? undefined : chosenVoice(m, projectEngine);
+                return name && name !== p.proposedVoiceId ? [`${name} in ${inBookOf(m)}`] : [];
+              })
+            : [];
+        const cloneRow = members.find(hasClone);
+        const noOffer = !!character.clonedNoneHere || !!character.linkedVoiceOnly;
+        const proposedName = (!(noOffer && p.status === 'unchanged') && p.proposedVoiceId) || '';
+        const canBeTicked = !done && p.status !== 'failed' && p.status !== 'unchanged';
         return (
           <article
             key={p.characterId}
@@ -1076,12 +1129,12 @@ function ProposeStep({
             }`}
           >
             <div className="flex items-start gap-3">
-              {!done && p.status !== 'failed' && p.status !== 'unchanged' && (
+              {canBeTicked && (
                 <Checkbox
                   className="mt-1"
                   checked={p.include}
                   onChange={() => onToggleInclude(p.characterId)}
-                  aria-label={`Include ${character.name}`}
+                  aria-label={`Include ${label}`}
                   data-testid={`rebaseline-include-${p.characterId}`}
                 />
               )}
@@ -1089,6 +1142,9 @@ function ProposeStep({
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap mb-2">
                   <h4 className="text-sm font-bold text-ink">{character.name}</h4>
+                  {bookTitle && (
+                    <span className="text-xs text-ink/60 break-words min-w-0">{bookTitle}</span>
+                  )}
                   {p.status === 'pending' && (
                     <span className="inline-flex items-center gap-1 text-[11px] text-ink/60">
                       <IconSpinner className="w-3 h-3" /> Queued…
@@ -1106,7 +1162,12 @@ function ProposeStep({
                   )}
                   {p.status === 'unchanged' && (
                     <span className="inline-flex items-center gap-1 text-[11px] text-ink/60">
-                      <IconCheck className="w-3 h-3" /> Already on Qwen — kept
+                      <IconCheck className="w-3 h-3" />{' '}
+                      {noOffer
+                        ? 'No voice to offer'
+                        : character.keepsClone && home.ttsEngine !== 'qwen'
+                          ? 'Cloned voice — kept'
+                          : 'Already on Qwen — kept'}
                     </span>
                   )}
                   {p.status === 'applied' && (
@@ -1132,7 +1193,7 @@ function ProposeStep({
                     </p>
                     <button
                       type="button"
-                      onClick={() => onPlayCurrent(character)}
+                      onClick={() => onPlayCurrent(home)}
                       data-testid={`rebaseline-play-current-${p.characterId}`}
                       className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-ink/6 text-ink/70 hover:text-ink text-[11px] font-medium min-h-[32px]"
                     >
@@ -1152,8 +1213,26 @@ function ProposeStep({
                         <IconSpinner className="w-3 h-3" /> Queued…
                       </p>
                     ) : (
-                      <p className="text-xs text-ink/70 truncate" title={p.proposedVoiceId ?? ''}>
-                        {p.proposedVoiceId ?? '—'}
+                      <p className="text-xs text-ink/70 truncate" title={proposedName}>
+                        {proposedName || '—'}
+                      </p>
+                    )}
+                    {p.status === 'unchanged' && noOffer && (
+                      <p
+                        data-testid={`rebaseline-no-offer-${p.characterId}`}
+                        className="mt-1 text-[11px] text-ink/70 leading-relaxed break-words"
+                      >
+                        {character.clonedNoneHere && cloneRow
+                          ? `This character has a cloned voice in ${inBookOf(cloneRow)}. Re-voicing does not copy a cloned voice to other books.`
+                          : "This character's voice comes through a link to a book that is not listed here, so it can't be used for the series."}
+                      </p>
+                    )}
+                    {voiceFrom && (
+                      <p
+                        data-testid={`rebaseline-voice-from-${p.characterId}`}
+                        className="mt-1 text-[11px] text-ink/70 leading-relaxed break-words"
+                      >
+                        This is the voice from {inBookOf(voiceFrom)}.
                       </p>
                     )}
                     {offersCarried && character.someWithoutVoice && (
@@ -1169,8 +1248,31 @@ function ProposeStep({
                         data-testid={`rebaseline-differs-${p.characterId}`}
                         className="mt-1 text-[11px] text-ink/70 leading-relaxed break-words"
                       >
-                        The books have different voices for this character, and this book has none.
+                        The books have different voices for this character
+                        {chosenVoice(home, projectEngine) ? '' : `, and ${inBookOf(home)} has none`}.
                         Approve to use this one in all of them.
+                      </p>
+                    )}
+                    {replaced.length > 0 && (
+                      <p
+                        data-testid={`rebaseline-replaces-${p.characterId}`}
+                        className="mt-1 text-[11px] text-ink/70 leading-relaxed break-words"
+                      >
+                        Approve replaces {listed([...new Set(replaced)])}.
+                      </p>
+                    )}
+                    {p.status === 'ready' && cloneRow && (
+                      <p className="mt-1 text-[11px] text-ink/70 leading-relaxed break-words">
+                        The cloned voice in {inBookOf(cloneRow)} stays as it is.
+                      </p>
+                    )}
+                    {canBeTicked && p.status !== 'applied' && character.alsoReaches && (
+                      <p
+                        data-testid={`rebaseline-also-${p.characterId}`}
+                        className="mt-1 text-[11px] text-ink/70 leading-relaxed break-words"
+                      >
+                        Approve also changes the voice of{' '}
+                        {listed(character.alsoReaches.map((c) => `${c.name} in ${inBookOf(c)}`))}.
                       </p>
                     )}
                     <button
@@ -1227,7 +1329,7 @@ function ProposeStep({
                     </div>
                     <textarea
                       id={`rebaseline-persona-${p.characterId}`}
-                      aria-label={`Voice persona for ${character.name}`}
+                      aria-label={`Voice persona for ${label}`}
                       data-testid={`rebaseline-persona-${p.characterId}`}
                       value={p.persona}
                       onChange={(e) => onPersonaChange(p.characterId, e.target.value)}

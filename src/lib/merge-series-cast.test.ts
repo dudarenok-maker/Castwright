@@ -15,11 +15,11 @@ describe('mergeSeriesCast', () => {
     expect(out[0]).not.toBe(anchor[0]);
   });
 
-  it('dedupes by voiceId across books and sums line counts series-wide', () => {
-    const anchor = [char({ id: 'wren-b1', voiceId: 'v_wren', lines: 120 })];
+  it('dedupes across books and sums line counts series-wide', () => {
+    const anchor = [char({ id: 'wren-b1', name: 'Wren', voiceId: 'v_wren', lines: 120 })];
     const siblings = [
-      char({ id: 'wren-b2', voiceId: 'v_wren', lines: 80 }),
-      char({ id: 'wren-b3', voiceId: 'v_wren', lines: 30 }),
+      char({ id: 'wren-b2', name: 'Wren', voiceId: 'v_wren', lines: 80 }),
+      char({ id: 'wren-b3', name: 'Wren', voiceId: 'v_wren', lines: 30 }),
     ];
     const out = mergeSeriesCast(anchor, siblings);
     expect(out).toHaveLength(1);
@@ -37,9 +37,7 @@ describe('mergeSeriesCast', () => {
     expect(out.find((c) => c.id === 'newcomer')?.lines).toBe(200);
   });
 
-  it('falls back to id as the key when a character has no voiceId', () => {
-    /* No voiceId → keyed by id, so two same-named but unlinked entries stay
-       separate (honest: one approve only writes the book sharing that key). */
+  it('keeps two characters apart that share neither a name nor an id', () => {
     const anchor = [char({ id: 'ghost-b1', lines: 5 })];
     const siblings = [char({ id: 'ghost-b2', lines: 7 })];
     const out = mergeSeriesCast(anchor, siblings);
@@ -48,8 +46,8 @@ describe('mergeSeriesCast', () => {
 
   it('aggregates sibling-only duplicates among themselves', () => {
     const siblings = [
-      char({ id: 'k-b2', voiceId: 'v_marlow', lines: 90 }),
-      char({ id: 'k-b3', voiceId: 'v_marlow', lines: 60 }),
+      char({ id: 'k-b2', name: 'Marlow', voiceId: 'v_marlow', lines: 90 }),
+      char({ id: 'k-b3', name: 'Marlow', voiceId: 'v_marlow', lines: 60 }),
     ];
     const out = mergeSeriesCast([], siblings);
     expect(out).toHaveLength(1);
@@ -58,10 +56,11 @@ describe('mergeSeriesCast', () => {
   });
 
   it("carries a sibling's approved Qwen voice + persona onto the representative", () => {
-    const anchor = [char({ id: 'marlow-b1', voiceId: 'v_marlow', lines: 40 })];
+    const anchor = [char({ id: 'marlow-b1', name: 'Marlow', voiceId: 'v_marlow', lines: 40 })];
     const siblings = [
       char({
         id: 'marlow-b2',
+        name: 'Marlow',
         voiceId: 'v_marlow',
         lines: 90,
         ttsEngine: 'qwen',
@@ -90,16 +89,17 @@ describe('mergeSeriesCast', () => {
       }),
     ];
     const siblings = [
-      char({ id: 'a-b2', voiceId: 'v_a', lines: 5, overrideTtsVoices: { qwen: { name: 'sib-voice' } } }),
+      char({ id: 'a-b2', name: 'a', voiceId: 'v_a', lines: 5, overrideTtsVoices: { qwen: { name: 'sib-voice' } } }),
     ];
     const out = mergeSeriesCast(anchor, siblings);
+    expect(out).toHaveLength(1);
     expect(out[0].overrideTtsVoices?.qwen?.name).toBe('anchor-voice');
   });
 
   it('does not mutate the input characters', () => {
     const anchor = [char({ id: 'a', voiceId: 'v_a', lines: 10 })];
-    const siblings = [char({ id: 'a-b2', voiceId: 'v_a', lines: 5 })];
-    mergeSeriesCast(anchor, siblings);
+    const siblings = [char({ id: 'a-b2', name: 'a', voiceId: 'v_a', lines: 5 })];
+    expect(mergeSeriesCast(anchor, siblings)).toHaveLength(1);
     expect(anchor[0].lines).toBe(10); // unchanged
   });
 
@@ -120,12 +120,15 @@ describe('mergeSeriesCast', () => {
     expect(out[0].lines).toBe(3303);
   });
 
-  it('collapses a strict-substring name pair with no alias bridge', () => {
+  it('keeps a pair apart when one name only contains the other (#6604)', () => {
+    /* The server compares whole names, so one approve would not reach both. */
     const anchor = [char({ id: 'wren', name: 'Wren', lines: 10 })];
     const siblings = [char({ id: 'wren-sparrow', name: 'Wren Sparrow', sourceBookId: 'b2', lines: 5 })];
     const out = mergeSeriesCast(anchor, siblings, 'b1');
-    expect(out).toHaveLength(1);
-    expect(out[0].lines).toBe(15);
+    expect(out.map((c) => [c.id, c.lines])).toEqual([
+      ['wren', 10],
+      ['wren-sparrow', 5],
+    ]);
   });
 
   it('collapses punctuation/case id variants (Castor ≡ cas-tor)', () => {
@@ -138,12 +141,12 @@ describe('mergeSeriesCast', () => {
 
   it('does NOT collapse a notLinkedTo pair (divergent keys, name would otherwise match)', () => {
     /* Different ids + no shared voiceId, so only the name/alias pass could
-       merge them — and notLinkedTo blocks it. (A shared write key is a
-       different story: same propagation target, collapses regardless.) */
+       merge them — and notLinkedTo blocks it. */
     const anchor = [
       char({
         id: 'wren',
         name: 'Wren',
+        aliases: ['Wren Sparrow'],
         lines: 10,
         notLinkedTo: [{ bookId: 'b2', characterId: 'wren-sparrow' }],
       }),
@@ -166,6 +169,7 @@ describe('mergeSeriesCast', () => {
       char({
         id: 'wren-sparrow',
         name: 'Wren Sparrow',
+        aliases: ['Wren'],
         sourceBookId: 'b2',
         lines: 5,
         ttsEngine: 'qwen',
@@ -246,10 +250,16 @@ describe('mergeSeriesCast', () => {
       expect(out).toHaveLength(2);
     });
 
-    it('a follower that shares only the write key still joins the decliner, not the declined book', () => {
-      /* No name match, so only pass 1 (the key) can put it with the decliner; the declined
-         book holds the key first and refuses it. */
-      const follower = char({ id: 'girl', name: 'The Girl', voiceId: 'v_wren', voiceUuid: 'r0', sourceBookId: 'b3', lines: 3 });
+    it('a follower that only its link ties to the decliner still joins it, not the declined book', () => {
+      const follower = char({
+        id: 'girl',
+        name: 'The Girl',
+        voiceId: 'v_wren',
+        voiceUuid: 'r0',
+        matchedFrom: { bookId: 'b2', characterId: 'wren', bookTitle: 'Two', confidence: 1 },
+        sourceBookId: 'b3',
+        lines: 3,
+      });
       const out = mergeSeriesCast([one()], [declinedTwo(), follower], 'b1');
       expect(out).toHaveLength(2);
       expect(out.find((c) => c.sourceBookId === 'b2')!.lines).toBe(10);
@@ -286,7 +296,7 @@ describe('mergeSeriesCast - borrowed voice links (#6243)', () => {
     const owner = char({ id: 'wren', name: 'Wren', lines: 1, sourceBookId: 'b2' });
     /* Borrows in b2, where the id's owner is; shares the key in b3, where it is not. */
     const inB2 = char({ id: 'cal', name: 'Cal', lines: 3, voiceId: 'wren', sourceBookId: 'b2' });
-    const inB3 = char({ id: 'bird', name: 'Bird', lines: 2, voiceId: 'wren', sourceBookId: 'b3' });
+    const inB3 = char({ id: 'bird', name: 'Bird', lines: 2, voiceId: 'wren', ownVoiceId: 'wren', sourceBookId: 'b3' });
     const out = mergeSeriesCast([wren], [owner, inB2, inB3], 'b1');
     expect(out.map((c) => [c.id, c.lines])).toEqual([
       ['wren', 13],
@@ -490,5 +500,179 @@ describe('mergeSeriesCast — row keys (#6604)', () => {
   it('keys two clashing rows that are both from other books apart', () => {
     const out = mergeSeriesCast([], [wren({ sourceBookId: 'b2' }), apart('b3', ['b2'])], 'b1');
     expect(out.map((c) => c.rowKey)).toEqual(['b2::wren', 'b3::wren']);
+  });
+});
+
+describe('mergeSeriesCast — one row is what one approve writes (#6604)', () => {
+  const qwen = (name: string, over: Partial<Character> = {}): Partial<Character> => ({
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name } },
+    ...over,
+  });
+  const link = (bookId: string, characterId: string): Partial<Character> => ({
+    matchedFrom: { bookId, characterId, bookTitle: bookId, confidence: 1 },
+  });
+  const marks = (c: Character) => ({
+    fill: c.someWithoutVoice,
+    differs: c.voicesDifferNoneHere,
+    clone: c.clonedNoneHere,
+    keeps: c.keepsClone,
+    linked: c.linkedVoiceOnly,
+  });
+  const none = { fill: undefined, differs: undefined, clone: undefined, keeps: undefined, linked: undefined };
+  const ids = (rows: Character[] | undefined) => rows?.map((c) => `${c.sourceBookId ?? 'b1'}:${c.id}`);
+
+  it('keeps two rows on one link id apart, and says the approve of either writes the other', () => {
+    const out = mergeSeriesCast(
+      [char({ id: 'wren', voiceId: 'bob', ...qwen('qwen-wren') })],
+      [char({ id: 'bob', sourceBookId: 'b2' })],
+      'b1',
+    );
+    expect(out.map((c) => ids(c.members))).toEqual([['b1:wren'], ['b2:bob']]);
+    expect(out.map((c) => ids(c.alsoReaches))).toEqual([['b2:bob'], ['b1:wren']]);
+    expect(out[1].overrideTtsVoices).toBeUndefined();
+    expect(out.map(marks)).toEqual([none, none]);
+  });
+
+  it('does not say so for a row with a clone, which the approve never writes', () => {
+    const out = mergeSeriesCast(
+      [char({ id: 'wren', voiceId: 'bob' })],
+      [
+        char({
+          id: 'bob',
+          sourceBookId: 'b2',
+          overrideTtsVoices: { coqui: { name: 'c', provenance: 'cloned' } },
+        }),
+      ],
+      'b1',
+    );
+    expect(out[0].alsoReaches).toBeUndefined();
+  });
+
+  it("keeps a third row's namesakes apart, and names the one both approves would write", () => {
+    const out = mergeSeriesCast(
+      [char({ id: 'wren', name: 'Wren' })],
+      [
+        char({ id: 'w2', name: 'Wren', aliases: ['Wren Sparrow'], sourceBookId: 'b2' }),
+        char({ id: 'w3', name: 'Wren Sparrow', sourceBookId: 'b3' }),
+      ],
+      'b1',
+    );
+    expect(out.map((c) => ids(c.members))).toEqual([['b1:wren', 'b2:w2'], ['b3:w3']]);
+    expect(out.map((c) => ids(c.alsoReaches))).toEqual([undefined, ['b2:w2']]);
+  });
+
+  it('never puts two members marked "Not the same character" on one row', () => {
+    const out = mergeSeriesCast(
+      [char({ id: 'wren', name: 'Wren' })],
+      [
+        char({ id: 'w2', name: 'Wren', sourceBookId: 'b2' }),
+        char({
+          id: 'w3',
+          name: 'Wren',
+          sourceBookId: 'b3',
+          notLinkedTo: [{ bookId: 'b2', characterId: 'w2' }],
+        }),
+      ],
+      'b1',
+    );
+    expect(out.map((c) => ids(c.members))).toEqual([['b1:wren', 'b2:w2'], ['b3:w3']]);
+    expect(ids(out[0].alsoReaches)).toEqual(['b3:w3']);
+  });
+
+  it('follows a link through a book in between, and stops at a loop', () => {
+    const out = mergeSeriesCast(
+      [char({ id: 'a' })],
+      [
+        char({ id: 'b', sourceBookId: 'b2', ...link('b1', 'a') }),
+        char({ id: 'c', sourceBookId: 'b3', ...link('b2', 'b') }),
+        char({ id: 'd', sourceBookId: 'b4', ...link('b5', 'e') }),
+        char({ id: 'e', sourceBookId: 'b5', ...link('b4', 'd') }),
+      ],
+      'b1',
+    );
+    expect(out.map((c) => ids(c.members))).toEqual([
+      ['b1:a', 'b2:b', 'b3:c'],
+      ['b4:d', 'b5:e'],
+    ]);
+  });
+
+  it.each([
+    ['a book that is not here', link('b9', 'old')],
+    ['a row without a voice', link('b3', 'wren')],
+  ])('does not count a link to %s as a voice', (_what, over) => {
+    const out = mergeSeriesCast(
+      [char({ id: 'wren', ...qwen('qwen-wren') })],
+      [char({ id: 'wren', sourceBookId: 'b2', ...over }), char({ id: 'wren', sourceBookId: 'b3' })],
+      'b1',
+    );
+    expect(out).toHaveLength(1);
+    expect(marks(out[0])).toEqual({ ...none, fill: true });
+  });
+
+  it('counts a link that leads to a voice through a row without one', () => {
+    const out = mergeSeriesCast(
+      [char({ id: 'wren', ...qwen('qwen-wren') })],
+      [
+        char({ id: 'wren', sourceBookId: 'b2', ...link('b3', 'wren') }),
+        char({ id: 'wren', sourceBookId: 'b3', ...link('b1', 'wren') }),
+      ],
+      'b1',
+    );
+    expect(marks(out[0])).toEqual(none);
+  });
+
+  /* The server takes a voice only from a row that holds it itself. */
+  const lent = (name: string): Partial<Character> => ({
+    ...qwen(name),
+    ...link('b9', 'old'),
+    borrowedVoice: qwen(name) as Character['borrowedVoice'],
+  });
+
+  it('does not offer a voice that reaches a row only through its link', () => {
+    const out = mergeSeriesCast(
+      [char({ id: 'wren' })],
+      [char({ id: 'wren', sourceBookId: 'b2', ...lent('qwen-old') })],
+      'b1',
+    );
+    expect(marks(out[0])).toEqual({ ...none, linked: true });
+  });
+
+  it('offers the voice a row holds itself, not the one a link lends to the row before it', () => {
+    const out = mergeSeriesCast(
+      [char({ id: 'wren' })],
+      [
+        char({ id: 'wren', sourceBookId: 'b2', ...lent('qwen-old') }),
+        char({ id: 'wren', sourceBookId: 'b3', ...qwen('qwen-three') }),
+      ],
+      'b1',
+    );
+    expect(out[0].overrideTtsVoices?.qwen?.name).toBe('qwen-three');
+    expect(marks(out[0])).toEqual({ ...none, differs: true });
+  });
+
+  it.each(['qwen', 'coqui'] as const)('marks a clone on %s as one no approve replaces', (engine) => {
+    const clone = { overrideTtsVoices: { [engine]: { name: 'c', provenance: 'cloned' } } } as Partial<Character>;
+    const designed = char({ id: 'wren', sourceBookId: 'b2', ...qwen('qwen-two') });
+    const here = mergeSeriesCast([char({ id: 'wren', ...clone })], [designed], 'b1');
+    expect(marks(here[0])).toEqual({ ...none, keeps: true });
+    const elsewhere = mergeSeriesCast([], [char({ id: 'wren', sourceBookId: 'b3', ...clone })], 'b1');
+    expect(marks(elsewhere[0])).toEqual({ ...none, clone: true });
+  });
+
+  it('does not offer the designed voice of a row that also holds a clone', () => {
+    const out = mergeSeriesCast(
+      [char({ id: 'wren' })],
+      [
+        char({
+          id: 'wren',
+          sourceBookId: 'b2',
+          ttsEngine: 'qwen',
+          overrideTtsVoices: { qwen: { name: 'qwen-two' }, coqui: { name: 'c', provenance: 'cloned' } },
+        }),
+      ],
+      'b1',
+    );
+    expect(marks(out[0])).toEqual({ ...none, clone: true });
   });
 });
