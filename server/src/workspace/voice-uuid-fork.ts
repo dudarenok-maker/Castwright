@@ -29,7 +29,7 @@
 
    Writes nothing and takes no lock. */
 
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
 import { BOOKS_ROOT, castJsonPath, castReuseCarryoverJsonPath, stateJsonPath } from './paths.js';
 import { onRecheck } from './rename-optional.js';
@@ -600,7 +600,18 @@ export async function unmovableHolderBook(bookDir: string, holds: VoiceHolds, se
   if (!book) return null;
   /* #6665 -- renamed mid-scan, it only looked unnamed: refuse as a scan that could not see it. */
   assertBookDirStillThere(book.dir);
-  return bookLabel(book.dir, (await readBookState(book.dir))?.title);
+  const state = await readBookState(book.dir);
+  /* #6665 -- it reads with an id now, so it was only hidden: do not tell the user to move it. */
+  if (state?.bookId) throw new ScanBlindError(`could not read the state.json in ${book.dir}`);
+  return bookLabel(book.dir, state?.title);
+}
+
+/* #6665 -- a book beside `bookDir` that a scan read with rows but no id, one of them `holds` the
+   voice: its state.json did not read, so no group or follower of it was found. Its label. */
+export function halfReadBook(bookDir: string, books: OtherBook[], holds: VoiceHolds): string | undefined {
+  const folder = dirname(resolve(bookDir));
+  const book = books.find((b) => !b.bookId && dirname(resolve(b.dir)) === folder && b.rows.some(holds));
+  return book && bookLabel(book.dir, undefined);
 }
 
 /* #6429 -- a book of this book's series that cannot be read may hold a voice this book is

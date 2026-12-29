@@ -118,6 +118,7 @@ import {
   scanVoiceHolders,
   planVoiceGroups,
   unmovableHolderBook,
+  halfReadBook,
   unreadableSeriesBook,
   hasOwnMark,
   groupRootId,
@@ -1018,6 +1019,30 @@ async function refuseIfHolderUnmovable(
   );
 }
 
+/* #6665 -- refuse on what one read of the library could not account for, before anything returns
+   early or writes: a row on `key` in a book that cannot be written, a book with no cast, or a
+   book whose state.json did not read. */
+async function refuseOnScan(
+  writer: VoiceWriter,
+  key: string,
+  scan: Awaited<ReturnType<typeof scanVoiceHolders>>,
+): Promise<void> {
+  await refuseIfHolderUnmovable(writer, key, scan.books);
+  const missed =
+    scan.lostCast ?? halfReadBook(writer.bookDir, scan.books, (y) => qwenStorageKey(y, y.id) === key);
+  if (missed) await refuseIfSeriesUnreadable(writer, key, missed);
+}
+
+/* #6429 -- does `self` leave its key on its own (a borrowed link, a My voices uuid, a "Don't
+   reuse" separation)? It then writes a copy, unless it is one of a group. */
+async function leavesItsKey(bookDir: string, self: CastCharacter, rows: CastCharacter[]): Promise<boolean> {
+  return (
+    borrowsVoiceLink(self, rows) ||
+    (await isLibraryVoiceUuidOnRecheck(self.voiceUuid)) ||
+    (await needsDesignSeparation(bookDir, self as MarkedCharacter))
+  );
+}
+
 /* #6429 -- the groups around `writer`'s key, from one read of the library. */
 async function planGroups(writer: VoiceWriter, leaving = false) {
   const self = (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
@@ -1206,12 +1231,13 @@ async function moveOwnGroup(
   try {
     return await rescanOnce(async () => {
       /* Only a row with the mark, or one that links to another, can be one of a group. */
-      const self = (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
+      const rows = await readRows(writer.bookDir);
+      const self = rows.find((c) => c.id === writer.characterId);
       if (!self || (!hasOwnMark(self) && !(self as BorrowableRow).matchedFrom?.bookId)) return undefined;
       const { scan, plan } = await planGroups(writer);
       const own = plan.own;
+      if (scan && (own || !(await leavesItsKey(writer.bookDir, self, rows)))) await refuseOnScan(writer, key, scan);
       if (!own) return undefined;
-      await refuseIfHolderUnmovable(writer, key, scan!.books);
       const rootRow = await groupRootRow(own.members[0]);
       if (!rootRow) return undefined;
       /* A voice with no uuid is under a borrowed name: the row leaves it in any case. */
@@ -1246,7 +1272,7 @@ async function moveOwnVoiceHolders(
     } else {
       /* One of a group itself: moveOwnGroup has done what it needs. */
       if (plan.own) return undefined;
-      await refuseIfHolderUnmovable(writer, key, scan?.books);
+      if (scan) await refuseOnScan(writer, key, scan);
       await refuseIfSeriesUnreadable(writer, key, scan?.lostCast);
     }
     const bookIds = groups.flatMap((g) => g.members.map((m) => m.bookId));
@@ -1280,11 +1306,7 @@ async function refuseDesignIfSeriesUnreadable(writer: VoiceWriter, key: string):
   )
     return;
   if (!(await bookCastConfirmedOrRetry(writer.bookDir))) return;
-  const leaves =
-    borrowsVoiceLink(self, rows) ||
-    (await isLibraryVoiceUuidOnRecheck(self.voiceUuid)) ||
-    (await needsDesignSeparation(writer.bookDir, self as MarkedCharacter));
-  if (leaves && !(await planGroups(writer)).plan.own) return;
+  if ((await leavesItsKey(writer.bookDir, self, rows)) && !(await planGroups(writer)).plan.own) return;
   await refuseIfHolderUnmovable(writer, key);
   await refuseIfSeriesUnreadable(writer, key);
 }
