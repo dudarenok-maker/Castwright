@@ -105,7 +105,8 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         quoted Japanese table row keeps its bars (`markCellBars`). Only
         Markdown changes at 12; books pinned to 1-11 keep their text.
    - 13: #6733: a legacy MOBI filepos TOC label that is not a title is dropped
-        (`isTitleLikeTocLabel` in mobi.ts), by seven rules: empty, too long,
+        (`isTitleLikeTocLabel` in mobi.ts), by seven rules: empty, too long (a
+        numbered chapter label gets a higher limit),
         contents label, URL, footnote mark, line of dialogue, bare generic word.
         The chapter is then titled as version 3 titled it, and one whose label read
         as front matter is marked `frontMatterLabel`, so it is still left out. Only legacy MOBI

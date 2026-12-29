@@ -94,7 +94,8 @@ owner: null
   `routes/book-state.extractor-pin.test.ts`.
 - **Legacy MOBI TOC label filter (#6733).** Version 13: a legacy MOBI TOC
   label that does not look like a title (`isTitleLikeTocLabel`: empty, too
-  long, contents label, URL, footnote mark, line of dialogue, bare generic
+  long (over 100 code points; over 200 for a label that starts with a chapter
+  word and a number), contents label, URL, footnote mark, line of dialogue, bare generic
   word) leaves its chapter with the version-3 title and body; books pinned to
   1-12 keep theirs. A chapter whose dropped label reads as front matter is
   marked `frontMatterLabel`, so it is still treated as front matter. Locked by `server/src/parsers/mobi-toc-label.test.ts`,

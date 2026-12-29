@@ -210,3 +210,17 @@ describe('legacy MOBI front-matter label mark (#6733)', () => {
     expect(await marks(label, 13)).toEqual(NONE);
   });
 });
+
+describe('legacy MOBI long numbered chapter label (#6733)', () => {
+  const LABEL = `Глава 4 Философия ${'и так далее '.repeat(8)}конец`;
+  const titles = async (extractorVersion: number) => {
+    const buffer = buildTocMobi([LABEL, 'The Long Tide']);
+    const r = await parseManuscript({ buffer, fileName: 'book.mobi', extractorVersion });
+    return r.chapters.map((c) => c.title);
+  };
+
+  it.each(Array.from({ length: 10 }, (_, i) => i + 4))('version %i titles the chapter with it', async (v) => {
+    expect([...LABEL].length).toBeGreaterThan(100);
+    expect((await titles(v))[2]).toBe(LABEL);
+  });
+});

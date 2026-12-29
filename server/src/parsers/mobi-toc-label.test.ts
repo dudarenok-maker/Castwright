@@ -65,3 +65,42 @@ describe('isTitleLikeTocLabel keeps', () => {
     expect(isTitleLikeTocLabel(label)).toBe(true);
   });
 });
+
+/* #6733: a label that starts with a chapter word and a number gets a higher length limit. */
+describe('isTitleLikeTocLabel with a numbered chapter label', () => {
+  /* The label padded with invented words to `length` code points. */
+  const long = (start: string, length = 150) =>
+    `${start} ${'and so on '.repeat(30)}`.slice(0, length - 1) + '.';
+
+  it.each([
+    ['Глава 4, 105 code points', long('Глава 4 Философия', 105)],
+    ['Глава XI, 111 code points', long('Глава XI ПОВЕСТВУЮЩАЯ', 111)],
+    ['Chapter 12', long('Chapter 12')],
+    ['upper case CHAPTER IV', long('CHAPTER IV')],
+    ['Часть 2 with a full stop', long('Часть 2.')],
+    ['part 3 with a colon', long('part 3:')],
+    ['exactly 200 code points', long('Глава 4', 200)],
+  ])('keeps %s', (_case, label) => {
+    expect([...label].length).toBeGreaterThan(100);
+    expect(isTitleLikeTocLabel(label)).toBe(true);
+  });
+
+  it.each([
+    ['201 code points', long('Глава 4', 201)],
+    ['a whole paragraph', long('Глава 1', 260)],
+    ['Part of the reason', long('Part of the reason')],
+    ['Глава семьи', long('Глава семьи')],
+    ['Chapter and verse', long('Chapter and verse')],
+    ['a word that starts like a numeral: Part Imagine', long('Part Imagine')],
+    ['a word that starts like a numeral: Глава Идол', long('Глава Идол')],
+    ['lower case letters that spell a numeral', long('Part did')],
+    ['a Cyrillic letter right after a numeral', long('Глава XЯ')],
+    ['a number run into a word', long('Глава 4я')],
+    ['no space before the number', long('Глава4')],
+    ['the number not at the start', long('Сказано: глава 4')],
+    ['ordinary prose', long('The lighthouse keeper climbed')],
+  ])('drops %s', (_case, label) => {
+    expect([...label].length).toBeGreaterThan(100);
+    expect(isTitleLikeTocLabel(label)).toBe(false);
+  });
+});
