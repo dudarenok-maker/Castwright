@@ -1889,6 +1889,29 @@ describe('parser — #6028 a quoted fragment embedded in narration is not speech
       expect(speech('Advirtió a los «camaradas» del peligro.', 'es')).toEqual([]);
     });
   });
+
+  // #6706: the language files' `speechVerbStems` count, but only as the first word
+  // after the closing mark.
+  describe('(#6706) a shared speech verb straight after the closer is a tag', () => {
+    it.each([
+      ['es', '«Entra», argumentó Ana.', 'Entra'],
+      ['fr', '«Entre», renchérit Anne.', 'Entre'],
+      ['ru', '«Нет», ворчал Иван.', 'Нет'],
+      ['ru', '«Нет» ворчал Иван.', 'Нет'],
+    ])('%s: %s', (lang, body, quote) => {
+      expect(speech(body, lang)).toEqual([quote]);
+    });
+    it.each([
+      ['es', 'Pedro lamentó el «qué dirán» del pueblo.'],
+      ['es', 'Leyó la «Gaceta», argumento de su tío.'],
+      ['fr', 'Il renchérit sur le «dernier mot» du jour.'],
+      ['ru', 'Иван ворчал про «Ласточку» весь день.'],
+      // An infinitive is no tag, after the closer too.
+      ['ru', 'Слово «нет» говорить он не любил.'],
+    ])('%s: a title or quoted word stays narration: %s', (lang, body) => {
+      expect(speech(body, lang)).toEqual([]);
+    });
+  });
 });
 
 describe('parser — #6388 a curly opening mark printed where only a closing one can stand', () => {

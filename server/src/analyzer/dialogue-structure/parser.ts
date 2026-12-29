@@ -1079,7 +1079,8 @@ const embeddedQuoteFinite = (lang: string, toks: string[]): string[] =>
     and NOT joined: `cont` would match `contra`, `rí` `río`, `пожа` `пожар`); and the
     look-back before the run is 4 words, not 3. Pass 3 adds es postposed-only stems
     (`EMBEDDED_QUOTE_POSTPOSED_STEMS`), tested against the first word after the closer
-    and never the look-back. */
+    and never the look-back. #6706 adds the language file's `speechVerbStems` to that
+    same first-word test, for es, fr and ru. */
 function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageConventions): boolean {
   if (!conv.dialogueOpen) return false;
   const lang = conv.language;
@@ -1137,19 +1138,24 @@ function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageCon
      comma or dash optional, a `[n]` footnote marker and clitic/reflexive
      pronouns skipped) is a tag verb:
      «…» dit-il, «…» lui dit Paul, «…» se demanda Paul, «…» pensa X, «…» dijo
-     Pedro. fr and es only. A fr inversion (`<verb>-il/-elle/-ils/-elles/-on`,
-     `-t-il`) is a tag whatever the verb (incise inversion is a tag by grammar), so
-     `fait`/`font` need no stem (`fait` as a stem would also match "il fait «…»"). */
+     Pedro. A fr inversion (`<verb>-il/-elle/-ils/-elles/-on`, `-t-il`) is a tag
+     whatever the verb (incise inversion is a tag by grammar), so `fait`/`font` need
+     no stem (`fait` as a stem would also match "il fait «…»").
+     #6706: the language file's `speechVerbStems` count here and nowhere else. They
+     are written for a substring test, so before a run `cont` would take `contra` and
+     `cri` `crime` for a tag. ru has no clitics and tests only those stems here. */
   const clitics = EMBEDDED_QUOTE_CLITICS[lang];
-  if (clitics) {
-    // A bracketed numeric footnote marker (`"…"[8] comenzó`) sits between the closer and the verb.
-    let after = right.replace(/^[\s,;–—―-]*(?:\[\d{1,3}\][\s,;–—―-]*)?/u, '');
-    for (let m = clitics.exec(after); m; m = clitics.exec(after)) after = after.slice(m[0].length);
-    const first = embeddedQuoteTokens(after)[0];
-    const inverted = lang === 'fr' && /^[\p{L}]+(?:-t)?-(?:il|elle|ils|elles|on)(?![\p{L}])/u.test(after);
-    const postposed = EMBEDDED_QUOTE_POSTPOSED_STEMS[lang] ?? [];
-    if (inverted || (first && embeddedQuoteWordStart([first], [...stems, ...postposed]))) return false;
-  }
+  // A bracketed numeric footnote marker (`"…"[8] comenzó`) sits between the closer and the verb.
+  let after = right.replace(/^[\s,;–—―-]*(?:\[\d{1,3}\][\s,;–—―-]*)?/u, '');
+  if (clitics) for (let m = clitics.exec(after); m; m = clitics.exec(after)) after = after.slice(m[0].length);
+  const first = embeddedQuoteFinite(lang, embeddedQuoteTokens(after).slice(0, 1));
+  const inverted = lang === 'fr' && /^[\p{L}]+(?:-t)?-(?:il|elle|ils|elles|on)(?![\p{L}])/u.test(after);
+  const postposed = [
+    ...conv.speechVerbStems,
+    ...(clitics ? stems : []),
+    ...(EMBEDDED_QUOTE_POSTPOSED_STEMS[lang] ?? []),
+  ];
+  if (inverted || embeddedQuoteWordStart(first, postposed)) return false;
 
   if (colonL) {
     const dashRight = /(^|[\s.!?…,;:»”)])(--|—|–)(?=[\s\p{L}«"“¿¡])/u.test(rightAll);

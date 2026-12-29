@@ -91,6 +91,7 @@
 - **In English books, more spoken lines get the right speaker when the text says “he said” or “she said” and names somebody else nearby.** Analyse a book again to get this. (#6679)
 - **A character is recognised again in “said Alice” when the book also has “Alice’s sister”.** Analyse a book again to get this. (#6680)
 - **A character who is only mentioned beside a spoken line is given that line less often.** Analyse a book again to get this. (#6681)
+- **In Spanish, French and Russian books, more short spoken lines are read as speech.** A line such as «Entra», argumentó Ana could be read by the narrator. Analyse a book again to get this. (#6706)
 - **In German books, more lines are read by the right voice.** This helps when the text has one paragraph per line, or lines broken in mid-sentence. Analyse a book again to get this. (#6682)
 - **Captions now export for chapters that have voice tags such as [sighs], and the tags no longer appear in them.** Chapters with a double space or a line break inside a sentence export too. (#6722)
 

@@ -188,6 +188,7 @@ All of these only ever turn a would-be reclassification back into speech (the re
 - **F. Beat-verb entries in the stem list (#6062).** The conventions' `speechVerbStems` and `beatVerbStems` (`lang/<lang>.ts`) are NOT joined to the list: they are written for a substring test, not for a word start, so a join re-adds `cont` (`contra`), `rí` (`río`), `cri` (`crime`), `rit`, `пожа` (`пожар`, `пожалуй`) and `отрез` (`отрезок`), and a fragment beside one of those becomes speech again. The list below already covers the speech verbs word-shaped; addition F is only the beat verbs it lacked, written as word-shaped entries at the end of each language's list: es `asintió sonrió suspiró frunció encogió rió$`, fr `hocha sourit soupira fronça haussa rit$`, ru `кивн улыбн вздохн нахмур помолча покача` and the whole words `пожал$ пожала$ пожали$`.
 - **G. `[n]` footnote skip (#6062).** A bracketed numeric footnote marker (`[8]`, `[12]`; digits only) straight after the closer is skipped before addition A's first-word test, so `"…"[8] comenzó a gritar Plutón` keeps its tag verb as the first word. Pass 4 extended the same skip to the comma-right test (the tag verb within 3 words after a comma or dash) and to the ru `», —` test: `"Raphel mai amech isabi almi"[40], empezó a gritar la fiera boca` (`pg/es/57303.txt`) was narration with the marker unskipped there, and is speech now (0 fragments lost; bars unchanged).
 - **H. es postposed-only verbs (#6062 pass 3).** `advirt`, `repetía` and `reflexionaba` (forms the list does not enumerate: `advirtió`, the imperfects; `repetía` also covers `repetían` as a word start) count as a tag only as the first word after the closer, in addition A's test. They are a separate constant (`EMBEDDED_QUOTE_POSTPOSED_STEMS`), not part of the list below, and are not tested in the look-back: joined to the list they would also keep `repetía entre sollozos el «mea culpa»` and `advirtió á los «camaradas»` as speech (two fragments lost). Five corpus lines read as narration before this (`pg/es/52597.txt` ×2, `55514.txt`, `25640.txt`, `61851.txt`) and read as speech now. The list is pinned to the block under "The es postposed-only stems" below by `embedded-quote-stems-doc.test.ts`.
+- **I. The language file's speech verbs, after the closer only (#6706).** `speechVerbStems` (`lang/<lang>.ts`) are tested against the same first word as addition A, for `es`, `fr` and `ru` (for `ru` that test reads these stems alone). A `ru` infinitive there is no tag. They are never tested before the run or in the comma-right window: see "#6706 re-measure".
 
 Pseudo-code of the shipped rule, with the calibrated `tagAdj` extended by B and the additions applied in the order the code applies them (all after conditions 1, 3, 5, 6 and 7, which are cheap exits):
 
@@ -202,6 +203,7 @@ reclassify(run) =
   && !(ru && right (`[n]` skipped) matches `, —` word)          // E, with G
   && !(fr/es && first word after the closer is a stem           // A, with G, C and D:
        or fr inversion)             //   skip `[n]`, skip clitics, then test
+  && !(first word after the closer is a `speechVerbStems` stem) // I, es/fr/ru
   && !(colon2 && (dashRight || units > 2))
 ```
 
@@ -340,6 +342,21 @@ N=4 is the smallest N that meets both bars, so N=5 was not run. The corpus bars 
 Pass 3 (addition H) re-measured through the shipped parser: corpus 61/67 fragments caught, 0/34 speech lost; sitting 36/41 and 0/10, all unchanged. Pass 4 (the `[n]` skip extended to the comma-right and ru `», —` tests) re-measured with `6028-shipped-score.mts` (`CW_REPO` set to the worktree): corpus 61/67 and 0/34, sitting 36/41 and 0/10, unchanged; the replay against pre-#6030 `main` gives removed `es` 1,381, `fr` 1,483, `ru` 63 (2,927), added 0.
 
 The new rows are pinned as tests in `server/src/analyzer/dialogue-structure/parser.test.ts` (`#6062`, one per reported input).
+
+## #6706 re-measure: the language files' speech verbs
+
+The rule's own lists lack verbs that `speechVerbStems` holds, so `«Entra», argumentó Ana.` read as a quoted word. The owner's decision (2026-12-29): let the rule use the shared stems, and keep the change only if it still meets the bar above. Two forms were measured against `main` at `18d9bdd9`.
+
+| form | corpus fragments caught | corpus speech lost | sitting fragments caught | sitting speech lost | test books: narration to speech | speech to narration |
+|---|--:|--:|--:|--:|--:|--:|
+| `main` | 61/67 | 0/34 | 36/41 | 0/10 | | |
+| stems joined to the whole tag test (rejected) | 61/67 | 0/34 | 36/41 | 0/10 | 22 (`es` 18, `fr` 4, `ru` 0) | 0 |
+| **stems as the first word after the closer only (shipped)** | **61/67 (91.0%)** | **0/34** | **36/41** | **0/10** | **2 (`es` 2, `fr` 0, `ru` 0)** | **0** |
+
+- **Why the join was rejected although it meets the two figures.** All 22 spans it turns into speech were read: all are fragments, none is a spoken line. It also fails four of the #6062 look-alike tests (`contra`, `crime`, `dite`, `отрезок`), for the reason addition F gives. The labelled sample holds none of these shapes.
+- **What the shipped form costs.** Both of its 2 spans were read and both are fragments: the stem `cont` matches `contra`, and an English word in a glossary entry. No spoken line that the change recovers occurs in the test books; the issue's shape is proved by invented sentences only.
+- **Test books:** 226 Gutenberg texts (`es` 40, `fr` 40, `ru` 9, `en` 40, `de` 39, `ja` 22, `zh` 36); ids 52200, 52205, 25286 and 24156 were not opened. `en`, `de`, `ja` and `zh` do not change (the rule does not apply to them). The 18 PDNC English novels do not change either.
+- The two pinned counts of `tier-sweep.test.ts` for `ru` moved by 4 each (241 to 245, 628 to 632): generated shapes with an unclosed run before a Russian "she said", which now keep the turn as speech.
 
 ## How to re-run
 

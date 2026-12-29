@@ -282,6 +282,12 @@ full commit history):
    except where a cast name ends inside the word (`林小小说`). Russian builds speech verbs with a
    prefix (`проговорил`) and Japanese has no word spaces, so both keep the substring test.
 
+**A quoted line followed by a shared speech verb (es, fr, ru, #6706).** The embedded-quote rule
+(#6028) reads its own verb lists, so `«Entra», argumentó Ana.` was narration. It now also reads
+`speechVerbStems`, but only as the first word after the closing mark: before the run those
+stems match `contra` or `crime`. Figures:
+[the calibration](../testing/6028-embedded-quote-calibration.md), "#6706 re-measure".
+
 **Figures for 7 to 9**, on the labelled English passages (strong and weak names together, final
 rules): right names 910 → 999, wrong names 121 → 83. Of the lines that lost a name and now carry
 a pronoun, its gender matches the labelled speaker in 27, differs in 6 and cannot be told in 1.
