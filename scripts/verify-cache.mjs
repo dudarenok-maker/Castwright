@@ -640,6 +640,10 @@ export const STEPS = [
            to the doc (exactly the shape the guard exists to catch) reported [cached] /
            out of scope, so a stale stem list merged green and broke the next server PR. */
         'docs/testing/6028-embedded-quote-calibration.md',
+        /* #6708: analysis-cache-rebuild.test.ts loads the Generate view's stale check at RUNTIME
+           by a computed path, so a diff to these two is invisible to the globs above. */
+        'src/lib/stale-chapters.ts',
+        'src/lib/audio-tags.ts',
       ],
       includeLockfiles: ['server'],
     },

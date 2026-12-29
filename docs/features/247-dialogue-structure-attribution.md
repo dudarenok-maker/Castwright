@@ -283,6 +283,28 @@ full commit history):
 rules): right names 910 → 999, wrong names 121 → 83. Of the lines that lost a name and now carry
 a pronoun, its gender matches the labelled speaker in 27, differs in 6 and cannot be told in 1.
 
+10. **The engine reads the chapter without its voice tags (#6708).** The importer writes
+    `AUDIO_TAGS` (`[emphatic]`, `[excited]`, ...) into the stored text and a reply mostly drops
+    them, so tagged sentences did not align and a tag-heavy chapter fell below the floor.
+    `stripAudioTagsKeepingLines` (`parsers/audio-tags.ts`) removes them on both sides:
+    `structureText` (engine, script-review evidence, quoted-speech check), the health measure's
+    chapter body, and the sentence text in `alignSentences`, `locateSentenceRanges` and the
+    dash-marker test. `AUDIO_TAG_CUT_RE` is the one definition of what goes with a tag: the one
+    space behind it (the importer adds exactly one, so the text's own spaces stay), the whole line
+    where a line holds only tags, and the space in front where a tag is typed before a closing
+    quote. No other line break changes. The short format's `cutTags` uses the same rule, so
+    `was[emphatic]  very` is saved and spoken as `was very`. Saving sentences
+    (`extractInlineEmotion`) is different on purpose: a tag becomes a space, so `“[excited] Run!”`
+    is saved as `“ Run!”`, which is what the Generate view hashes for the tagged text kept in
+    `manuscript-edits.json`; changing it alone would mark every such chapter edited after every
+    render. The aligner takes that space out only where the chapter does not hold the sentence as
+    saved and does hold it without. **Every span offset,
+    escalation snippet and `narratorSpoken` text belongs to that tag-free text, never to the stored
+    body** (`scripts/paragraph-degradation-ab.mts` slices with them too). The stored text, the model prompts for stage 2 and the text sent to the voice engine
+    keep their tags. Bracketed words that are not in `AUDIO_TAGS` stay. `annotateSceneBreaks`
+    (`analyzer/scene-breaks.ts`, #1679) does the same for the scene-break flags; its offsets
+    never leave it.
+
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
 | Key | Env var | Type | Default | Help |
