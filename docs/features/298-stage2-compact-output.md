@@ -76,7 +76,7 @@ A repeat in the long format cost 112 to 148 seconds a passage in the PDF run of 
 An unknown speaker is handled as before (U2); reading a reply that names a person the cast lacks is a separate issue (#6546).
 
 - **A mark as echo (U5).** An echo with no word is `own` when its unit opens with that mark. If a neighbouring unit opens with it too, it proves nothing and counts neither for nor against, but only in runs of at most 3 (`SILENT_RUN_LENGTH`) and on at most a fifth of the call's units or 3, whichever is more (`SILENT_SHARE`). Beyond either limit these echoes are strays.
-- **The echo in Chinese and Japanese.** The echo is two characters, so a reply with one of the two right and in place counts as its unit's own. If a neighbouring unit is just as close it is silent, under the same two limits; an echo that fits a neighbour exactly still counts for the neighbour. An echo of one character counts when the unit starts with it and neither neighbour does. A split is looked up by characters. No language list includes zh or ja, so this is reached only by the #6180 measurement.
+- **The echo in Chinese and Japanese.** The echo is two characters, so a reply with one of the two right and in place counts as its unit's own. If a neighbouring unit is just as close it is silent, under the same two limits; an echo that fits a neighbour exactly still counts for the neighbour. An echo of one character counts when the unit starts with it and neither neighbour does. A split is looked up by characters. The local list includes zh and ja since 2026-12-29.
 - **Broken brackets.** A reply that does not parse or does not validate is read line by line, before the second request (`readUnitsLineByLine`): every number exactly once, every id clean, and the text ending in `]` or `}` so a cut-off reply is never complete. A line with `e` or `c` after `split` is read only when they sit inside the split's own braces and those are complete; otherwise nothing says whose they are, and the reply is not read. All later checks still run.
 - **A split that splits nothing (U3)** is ignored: it starts as its own line or the next line starts, or both speakers are the same. A start longer than that line must be how the text goes on. The line keeps its own `who`.
 - **A split found nowhere (U3)** is dropped, within `echoStrayLimit(N)` per call, and its line is marked for review (confidence 0.5, set after the structure engine). Beyond the limit the reply is rejected `split-not-found`.
@@ -394,27 +394,6 @@ The base text below is invented; `/` is a line end and the column is about 40. *
 
 1. **PDFs: decided 2026-12-27.** The short format is used for them and for every other format, on the text alone ("Which sources are joined"). Keeping each line's x position in the PDF parser, which would raise L2 and L3, is not part of this design. The serious error, a lost paragraph end that merges two speakers, happened 28 times in 67,463 paragraph ends.
 2. **Running headers and footers.** Dropping them from the text that is read would let most of those PDF chapters in and stop them being read aloud, but it removes printed text. Not part of this design.
-
-## Revision 2026-12-26: cast order, and the text before the numbered lines (#6294)
-
-Where this section and an older one disagree, this section wins.
-
-**Why.** The short format gave whole parts to the wrong character in some passages. Two differences between what the two formats give the model were tested on 120 English passages (share of speech words attributed to the right speaker):
-
-| Variant | Right |
-|---|---|
-| long format | 89.81% |
-| units, as built on 2026-12-24 | 86.20% |
-| units, cast in its original order | 86.66% |
-| units, original order, the text as prose before the numbered lines | 90.97% |
-
-The last variant is +1.16 points over the long format (95% interval +0.21 to +2.31). It writes 14 output tokens for every 71 the long format writes (20%), takes about 23% of its time, and reads 23% more input tokens. The order change alone did not help, and prose with the mention order was never tested, so exactly the tested combination is built.
-
-**Caveats.** 20 of the 120 passages were used to pick the candidates. On the other 100 the figures are: long 90.18, units as built on 2026-12-24 90.89, this variant 91.18, so most of the gain over the earlier units shape comes from the 20. The passages are cut mid-scene, so a real chapter's figures may differ.
-
-**What changed.** Both units prompts list the cast in its own order, as the long format does (the most-named-first order and `orderRosterByMentions` are gone). Both give the call's own text as the book prints it, inside `<text>` tags, and then the numbered lines. The wording is the measured one; a change to it needs a new measurement. The skill file and the long-format prompt are unchanged, and there is no knob.
-
-**Sizing.** Chunk budgets are still sized from the body. The units prompt is longer than the long-format one, so a limit can refuse it where the long-format call fits. A tokens-per-minute limit counts input only; our limiter refuses such a request before sending it (after a schema retry, the first request has already been sent and answered). An endpoint can also refuse it itself: an input cap, or a server that checks prompt plus `max_tokens` against the context when a manual Max output tokens value is set. Both now run that call in full text (`fallback reason=over-tpm`, and `over-limit` for a 413, whatever its text, or a 400 that `namesContextOrTokenLimit` recognises). Any other error still fails the call, including a size refusal sent as a 400 the recogniser has no pattern for, or as another status. The fallback target's size guard still measures the numbered lines alone.
 
 ## Revision 2026-12-24: the reply carries the unit number
 
@@ -910,7 +889,7 @@ There is no "words newly spoken" field and no lenient rebuild: a rejected units 
    - **2. Speaker disagreement.** Pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA disagreement + 0.5 points, where disagreement = 1 − Σ`agreeingChars` ÷ Σ`comparedChars` over the records whose units reply was accepted, per character (`compareSpeakerMaps`), over one record set for both pools: a record whose fullB threw or that is more than 10% unlocated is left out of both (counted and reported). 0.5 points is a starting margin, now measured against a real control. `unlocatedChars` is reported beside each figure.
    - **3. Zero `shift` runs in accepted replies**, counting every run in `shRunClasses`, not only the longest. `speech-only` runs are counted and reported, not gated. SH-RUN's false-flag rate is reported from `controlShRun` (fullB as the reply against fullA).
    - **4. Output tokens ≤ 40%, reasoning off.** Output tokens of a call = `outputTokens` as reported (with reasoning off there are no reasoning tokens to count; a report with `reasoningTokens` > 0 marks a misconfigured run). Pooled over every units-attempted call in the shadow records: (Σ output tokens of the units attempt, both transport calls if the runner retried, + Σ output tokens of fullA for each call whose units reply was not accepted, since compact would have fallen back to it) ÷ Σ output tokens of fullA ≤ 0.40. Because it is pooled and includes fallbacks and rejects, it leaves room for bar 1's 5% reject cap. A units-attempted call any of whose counted calls threw before returning a transport result (a truncation returns one first) has no usage: it is left out of the pool and listed, and if such calls exceed 5% of units-attempted calls the row is `insufficient`. The ratio is null only when a returned result lacks `outputTokens`, and a null ratio makes the row `insufficient`, never a pass. The design expects about 0.22 (0.20 to 0.24 minified across three tokenizers, 0.25 to 0.29 with 5% fallbacks); the `{id, w, who}` object shape measured 0.445 and would fail. The bar compares the tokens each call actually emitted, so a model that pretty-prints is measured as it is (pretty-printed tuples measured 0.41 to 0.45 of a minified full-text reply). Settled without an owner choice: speed is the point of #2366, so a units path that is safe but not faster is not a reason to flip the default.
-3. **Default `compact`** (decision 4), English only through `UNIT_LANGUAGES`: made on 2026-12-24 by owner decision, before step 2 was re-run. Gemini was taken out on 2026-12-25.
+3. **Default `compact`** (decision 4), English only through `UNIT_LANGUAGES`: made on 2026-12-24 by owner decision, before step 2 was re-run. Gemini was taken out on 2026-12-25. Since 2026-12-29 the languages are set per engine from the #6180 test ("Decision 2026-12-29").
 4. **Russian and other table languages:** see "Follow-ups".
 
 **Undo:** set the knob to `full`. Nothing stored changes shape; no migration in either direction.
@@ -922,7 +901,7 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 - **Silent: a shift the echo cannot see.** U5 misses a shift in which every unit in the run starts with the same word as its neighbour, for example consecutive lines all starting "He": each echo then matches its own unit. EV-RUN still covers some of it, when the run changes 2 consecutive informative strong evidence units (24% of 10-unit runs offline). U5 shows which unit the model was reading when it wrote an entry, not that the speaker is right: an entry with its own unit's `w` but a neighbour's `who` passes U5 (EV-RUN and SH-RUN are the only checks on that). Short shifted runs pass U5 more often: 10.4% of 2-unit and 6.0% of 3-unit runs. Only ±1 shifts were simulated for EV-RUN and SH-RUN; U5's neighbour test is likewise ±1.
 - **U5's tolerance:** up to `max(1, floor(0.05 × N))` of a call's units may carry a neighbour or stray echo (no two neighbours consecutive) and the reply is still accepted; such a unit's speaker is not checked by the echo.
 - **Silent: the splitter decides boundaries.** It agreed with 99.2% of the model's boundaries offline and put two speakers in one unit 0.47% of the time overall (English 0.1 to 0.2%). The `split` escape hatch covers a model that notices; one that does not voices that unit in one speaker. The shadow record's `mixedUnits` measures it live.
-- **Abbreviation coverage.** An abbreviation missing from the list splits a sentence into two units under the same speaker: a cosmetic boundary, not a wrong voice.
+- **Abbreviation coverage.** An abbreviation missing from the list splits a sentence into two units under the same speaker: not a wrong voice, but each unit is spoken on its own, so the listener hears a sentence end inside a name. English and German have lists in their convention tables; Spanish and French have lists for the unit splitter only (#6180).
 - **EV-RUN's false-reject rate** is 0 of 109 offline, which bounds it below about 2.7%, not below 1%; the noise stress (≤ 0.9%) is the supporting evidence. A false reject costs a fallback, never a voice.
 - **SH-RUN false flags** (1.4% at 10% neighbour noise offline) are measured live from `controlShRun`; only flags classified `shift` gate the flip, so a speech-only disagreement cannot block it, but a genuine full-text disagreement that crosses a narration or tag unit can.
 - **Word-free paragraphs** (an empty `""`, a dash-only line, `* * *`, Coalfall's closing `---`) yield no unit and no stored sentence. They hold no word, so nothing is lost to the coverage guard, and scene-break flags are computed from the body (task 9); a full-text reply that kept such a line as a sentence would differ there.
@@ -939,7 +918,7 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 ## Follow-ups (not tasks here)
 
 - **Russian mid-paragraph dash turns in `parseChapterStructure`.** Its own ticket: it changes the structure engine for every Russian book today, not just units, so it needs its own corpus check. Then a larger Russian replay, then a one-line PR adding `ru` to `UNIT_LANGUAGES` citing that check.
-- **Each other table language** (es, fr, de, zh, ja): a measurement, then a one-line PR.
+- **Each language not in the table yet**: a measurement, then a one-line PR. es, fr, de, zh and ja were measured in #6180; Russian is #6593.
 - **Raising the stage-2 chunk budget** once units are the default; blocked while a fallback needs the full-text budget.
 
 ## Architectural impact
@@ -992,10 +971,10 @@ Fixtures: a chapter body in any test comes from the real parser, never the markd
   - `splitUnitSentences('Mr. Fedgewick met Seamus T. Steepe. They left.', 'en')` returns 2 ranges, the first ending at `Steepe.`; `'Dr. No. Then Rev. Green spoke.'` does not split after `Dr.` or `Rev.`; `'He ran. She hid! Did he? Yes.'` returns 4 ranges.
   - A unit whose span carries `strength: 'weak'` evidence has no `evidence`.
   - `splitParagraphIntoSentences` returns the same output as before for its existing tests (they stay green untouched).
-  - zh/ja: either a CJK split or a thrown error; a test pins that `UNIT_LANGUAGES` contains neither `zh` nor `ja`.
+  - zh/ja: either a CJK split or a thrown error; a test pins that `UNIT_LANGUAGES` contains neither `zh` nor `ja`. (Superseded 2026-12-29: #6180 added the CJK split, and both are on for the local model.)
   - Mutations: give an uncovered glyph that touches a speech span's end to the following unit; make a word-free paragraph a unit; give a word-free piece to the next unit when a previous one exists; send an in-span word-free piece to the previous unit across the span boundary (the `... Fine.` case goes red); let bridged adjacency win (the `"A." "B."` case goes red); drop the abbreviation guard; drop the single-capital rule; take evidence from weak tags too; widen the regex to split after `…`. Each turns a named test red.
   - `npm --prefix server run test -- src/analyzer/stage2-units.test.ts src/analyzer/stage2-chunk.test.ts src/analyzer/sentence-progress.test.ts src/analyzer/dialogue-structure` passes; `npm run typecheck` passes.
-- **Not in scope:** the prompt rendering of units (task 5); any `abbreviations` list other than `en`; any change to `parseChapterStructure`.
+- **Not in scope:** the prompt rendering of units (task 5); any `abbreviations` list other than `en` (German, Spanish and French came later); any change to `parseChapterStructure`.
 
 ### Task 4. Units schema and the rebuild
 
@@ -1293,7 +1272,7 @@ Steps 2 to 4 need a real model, so they belong to the Group B row.
 
 ### On-box acceptance (owed; the rows are added by task 13)
 
-Neither row can be run by an agent task: each needs a real model. Both are still owed; the Group B row now checks a live default instead of gating a flip. English only. Every step follows "Rollout" step 2 (copy of the book, reasoning off, fresh-call request, `checkRunCalls`, copy-out, shadow-record clearing); every figure comes from the task 12 script.
+Neither row can be run by an agent task: each needs a real model. Both were discharged on 2026-12-29 and removed from the register (outcomes in the run sheet). They were written for English only. Every step follows "Rollout" step 2 (copy of the book, reasoning off, fresh-call request, `checkRunCalls`, copy-out, shadow-record clearing); every figure comes from the task 12 script.
 
 **Group B row (local analyzer, no TTS sidecar).** *Stage-2 numbered units on a real local model (#2366).*
 Owed:

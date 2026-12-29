@@ -12,7 +12,7 @@
 
 Plan 298 adds a second stage-2 output shape, `analyzer.stage2.outputShape` (`full` / `shadow` / `compact`, default `compact`). In `compact` the server numbers each call's units and the model returns one minified `[number, firstWord, speaker]` tuple per unit (an optional fourth element holds extras). In `shadow` each call that passes the gate makes three calls: the units call, **fullA** (today's full-text call, whose result is the one used) and **fullB** (a second full-text call on the same span, the **control**). Unit tests pin every rule against mocks. Only a real model can show whether the reject rate, the speaker agreement, the shift runs, the token saving and the lost-speaker check clear the go bars. The first run, on the old shape without the number, failed: see "Run 1" below. The `shadow` steps in sections 4 and 5 were never run to the sample the bars need; see section 7 for what settled the rows.
 
-**The default is `compact` since 2026-12-24** (owner decision, ahead of this re-run). B112 now checks a live default instead of gating a flip. **On Gemini** the app did not use the shape from 2026-12-25 to 2026-12-29; since 2026-12-29 it uses it for English, German, Spanish and French. E125 is to be settled by the #6180 test, which forces the shape (section 5). On the local model the numbered shape has only been measured by an offline replay harness. An unset knob means `compact`, so set `full` explicitly wherever a step needs a `full` run.
+**The default is `compact` since 2026-12-24** (owner decision, ahead of this re-run). B112 now checks a live default instead of gating a flip. **On Gemini** the app did not use the shape from 2026-12-25 to 2026-12-29; since 2026-12-29 it uses it for English, German, Spanish and French. E125 was settled by the #6180 test, which forces the shape (section 5). On the local model the numbered shape was measured by that test and run in the app (section 7). An unset knob means `compact`, so set `full` explicitly wherever a step needs a `full` run.
 
 These rows are run on English only. The language table is `UNIT_LANGUAGES`, one list per analyzer engine (`local`: `en`, `de`, `es`, `fr`, `ja`, `zh`; `gemini`: `en`, `de`, `es`, `fr`; `openai`: `en`); Russian is a follow-up and is only checked here to see it skipped.
 
@@ -147,7 +147,7 @@ Start this only after every local bar holds. Numbering the units does not explai
 
 Pass: the same go bars; no new block reason. Take the result to the owner either way.
 
-Result: steps 1 to 3 not run; closed 2026-12-29 by owner decision on the #6180 blind test. `gemini-3.5-flash-lite`: English +0.77 (interval −1.19 to +2.93), 60 passages, 298 s against 1348 s, 64,385 against 407,390 output tokens, 0 of 76 short calls fell back. Gemini `schema` mode was not measured. From the #6180 PR on, the app uses the short format on Gemini for English and German.
+Result: steps 1 to 3 not run; closed 2026-12-29 by owner decision on the #6180 blind test. `gemini-3.5-flash-lite`: English +0.77 (interval −1.19 to +2.93), 60 passages, 298 s against 1348 s, 64,385 against 407,390 output tokens, 0 of 76 short calls fell back. Gemini `schema` mode was not measured. From the #6180 PR on, the app uses the short format on Gemini for English, German, Spanish and French.
 
 ## 6. The go bars, and where each figure comes from
 

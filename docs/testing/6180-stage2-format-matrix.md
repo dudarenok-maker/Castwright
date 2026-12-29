@@ -28,6 +28,7 @@ The short format goes on where it saves time and is not clearly worse. A languag
 - **Japanese on Gemini is off because it saves no time**, not for accuracy, which was not read: 14 of 38 short replies were rejected and redone in full, so the short format took 114% of the full format's time.
 - **Chinese on Gemini is off for accuracy** (-5.19), although it took about 65% of the time. In one book (`zh-24032`) the short runs also lost 5.8% of the text. One of the 60 passages is missing: Gemini kept answering that it was overloaded.
 - **Some Gemini Chinese passages ran four at a time**, so their wall times are not comparable with the rest. Tokens and scores are.
+- **Only the speaker was scored, not where sentences are cut.** Review of the change found that the short format cut Spanish and French sentences after titles such as `Dr.` or `MM.`, which is heard as a pause inside a name: 4 to 10 cuts per language and engine in these results, against 0 or 1 in the full format. That was fixed after the test (#6180, `stage2-units.ts`), so the results here were made without the fix.
 - **The results belong to build `8c1188e0221784fc`.** `main` has changed the speaker rules and the echo check since. Both formats go through the same rules.
 
 ## Not tested
