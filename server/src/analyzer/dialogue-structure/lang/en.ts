@@ -16,12 +16,15 @@ export const en: LanguageConventions = {
   secondaryQuotePairs: [['«', '»']],
   speechVerbStems: [
     'said', 'say', 'ask', 'repli', 'whisper', 'shout', 'mutter', 'murmur', 'call', 'answer',
-    'snap', 'sigh', 'groan', 'growl', 'hiss', 'yell', 'cried', 'cry', 'added', 'add', 'agree',
+    'snap', 'sigh', 'groan', 'growl', 'hiss', 'yell$', 'yells$', 'yelled$', 'yelling$', 'cried', 'cry', 'added', 'add', 'agree',
     'insist', 'demand', 'wonder', 'continu', 'interrupt', 'observ', 'remark', 'promis', 'warn',
     /* #6681 — these hold a stem above later in the word, where it does not count. */
     'recall', 'disagreed', 'disagrees', 'forewarn', 'gainsaid', 'gainsay', 'decried',
   ],
   beatVerbStems: ['nod', 'smil', 'shrug', 'frown', 'laugh', 'grin'],
+  determiners: [
+    'his', 'her', 'my', 'their', 'your', 'our', 'its', 'this', 'that', 'these', 'those',
+  ],
   nameStemmer: (t) => t.replace(/'s$/u, '').replace(/'$/u, ''),
   minStemLength: 3,
   pronouns: {

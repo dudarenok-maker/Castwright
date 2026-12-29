@@ -32,6 +32,10 @@ export const fr: LanguageConventions = {
     'escria', 'respondit', 'repondit', 'prétendit', 'renchérit', 'surenchérit', 'enchérit',
   ],
   beatVerbStems: ['hocha', 'sourit', 'soupira', 'fronça', 'rit', 'haussa'],
+  determiners: [
+    'son', 'sa', 'ses', 'mon', 'ma', 'mes', 'ton', 'ta', 'tes', 'notre', 'nos', 'votre', 'vos',
+    'leur', 'leurs', 'ce', 'cet', 'cette', 'ces',
+  ],
   nameStemmer: (t) => t,
   minStemLength: 3,
   pronouns: {

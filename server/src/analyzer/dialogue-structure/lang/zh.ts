@@ -24,10 +24,13 @@ export const zh: LanguageConventions = {
   nonSpeechWords: [
     '知道', '难道', '難道', '道路', '街道', '味道', '道理', '小说', '小說', '问题', '問題', '笑话', '笑話',
   ],
+  storyOpeners: ['却说', '卻說', '话说', '話說', '且说', '且說'],
   // #6491 — `A对B道：`: B is spoken to, A speaks.
   colonAddresseeMarkers: ['对', '對', '向', '朝', '冲', '衝', '跟', '给', '給', '问', '問', '看着', '看著', '望着', '望著',
     '对着', '對著', '冲着', '衝著', '朝着', '朝著', '向着', '向著', '告诉', '告訴', '指着', '指著', '盯着', '盯著', '瞪着', '瞪著',
     '谓', '謂', '指', '奏', '谕', '諭'],
+  addresseeFillers: ['左右', '身边', '身邊', '旁边', '旁邊', '身旁', '两边', '兩邊', '了', '那', '这', '這', '的'],
+  quotedTermMaxChars: 6,
   nameStemmer: (t) => t,
   minStemLength: 1,
   pronouns: {

@@ -50,6 +50,10 @@ export interface LanguageConventions {
   /** #6681, Chinese: words that hold a verb character but are not speech (知道 is not
       道). They are taken out of a text before it is searched for a verb. */
   nonSpeechWords?: string[];
+  /** #6720, Chinese: a storyteller's words that open a new matter (`却说`) and hold a verb
+      character. Taken out only where one opens a sentence or clause and no speech
+      follows: `他却说：` is speech, and `把话说完` holds the same characters. */
+  storyOpeners?: string[];
   /** #6681, German: the verb stems added for the start-of-word rule. A verb
       only these match takes the first name of its sentence, not the nearest. */
   firstNameVerbStems?: string[];
@@ -84,6 +88,12 @@ export interface LanguageConventions {
       that names the speaker before the speech.
       Not `addresseePrepositions`: findSubjectName needs spaces between words. */
   colonAddresseeMarkers?: string[];
+  /** #6720, Chinese: words that may stand between such a marker and the name (`问左右宫人`:
+      the palace people are asked, not speaking). */
+  addresseeFillers?: string[];
+  /** #6720, Chinese: a quoted piece this long or shorter, set inside a sentence that has no
+      speech or beat verb, is a term (`看着「报仇」两个字`), not speech. */
+  quotedTermMaxChars?: number;
   /** Words whose trailing period does not end a sentence (`Mr`, `Dr`), without
       the period, case-sensitive. Read by `splitUnitSentences` (#2366), `wrapped-lines.ts`
       and `findSubjectName` (#6718). */
@@ -91,6 +101,9 @@ export interface LanguageConventions {
   /** #6701: articles, lowercase. One is no name stem when it stands with other words of
       a name (`The Keeper`, `Der Müller`), or any tag saying "the man" would find them. */
   articles?: string[];
+  /** #6720: possessives and demonstratives, lowercase. One that OPENS a name of two or
+      more words is no name stem (`His Valet`), or every "his" beside a verb would name it. */
+  determiners?: string[];
   /** #6717: titles, lowercase. A title followed by a surname that is not the holder's
       names somebody else (`said Captain Hall` with `Captain Dale` in the cast). */
   titles?: string[];

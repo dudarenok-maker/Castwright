@@ -1158,6 +1158,24 @@ function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageCon
   return true;
 }
 
+/** #6720 — a term quoted inside narration: short, no punctuation inside, a word running
+    straight into the opening mark and out of the closing one, and no speech or beat verb
+    in the rest of its sentence. */
+function isQuotedTerm(line: string, run: QuoteRun, index: NameIndex): boolean {
+  const conv = index.conventions;
+  const interior = line.slice(run.start + run.openLen, run.end - run.closeLen);
+  if (!conv.quotedTermMaxChars || interior.length > conv.quotedTermMaxChars) return false;
+  /* Only the primary marks: a nested `‘…’` keeps its own reading. */
+  if (!conv.quotePairs.some(([open]) => line.startsWith(open, run.start))) return false;
+  if (/[。！？!?…，,；;：:—]/u.test(interior)) return false;
+  const left = line.slice(0, run.start);
+  const right = line.slice(run.end);
+  if (!/\p{L}$/u.test(left) || !/^[\p{L}。、]/u.test(right)) return false;
+  if (/(?:口[称稱]|唱)$/u.test(left)) return false; // `口稱「娘娘」`, `贊唱「謝恩」` are called out
+  const rest = `${/[^。！？!?；;\n」』”]*$/u.exec(left)![0]} ${/^[^。！？!?；;\n「『“]*/u.exec(right)![0]}`;
+  return !hasStem(rest, [...conv.speechVerbStems, ...conv.beatVerbStems], index);
+}
+
 /** Quote-language (en, de) + embedded-quote (ru/fr «…») narration branch:
     scan the paragraph for quoted runs → `speech` (recursively re-parsed for
     an interior dash-tag, e.g. ru «…, — сказал X. — …»); gaps → `narration`,
@@ -1188,7 +1206,7 @@ function parseQuoteParagraph(
   for (const run of runs) {
     /* #6028: an embedded fragment stays inside the surrounding narration span —
        `cursor` does not advance, so the next gap starts where this one did. */
-    if (isEmbeddedNarrationQuote(line, run, conv)) continue;
+    if (isEmbeddedNarrationQuote(line, run, conv) || isQuotedTerm(line, run, index)) continue;
     emitted++;
     if (run.start > cursor) spans.push({ kind: 'narration', start: base + cursor, end: base + run.start });
     const interiorStart = run.start + run.openLen;

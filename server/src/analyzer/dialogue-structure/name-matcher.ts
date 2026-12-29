@@ -72,8 +72,9 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
       owned.set(key, prev === undefined || prev === id ? id : null);
     }
   };
-  const add = (tok: string, id: string, words: number) => {
+  const add = (tok: string, id: string, words: number, first: boolean) => {
     if (words > 1 && conventions.articles?.includes(tok.toLowerCase())) return; // #6701
+    if (words > 1 && first && conventions.determiners?.includes(tok.toLowerCase())) return; // #6720
     const stem = conventions.nameStemmer(straight(tok.toLowerCase()));
     if (stem.length < conventions.minStemLength) return;
     const prev = stems.get(stem);
@@ -89,7 +90,7 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
       .filter((w) => !conventions.titles?.includes(w) && !conventions.articles?.includes(w));
     ownWords.set(c.id, new Set(words));
     addOwned(name, c.id);
-    for (const tok of withoutOwnerWords(name)) add(tok, c.id, name.length); // name field: no case gate
+    for (const tok of withoutOwnerWords(name)) add(tok, c.id, name.length, tok === name[0]); // name field: no case gate
     for (const alias of c.aliases ?? []) {
       // #1774 — a MULTI-word alias is often a relational descriptor
       // ("her mother", "the captain"), not a proper name; its lowercase tokens
@@ -100,7 +101,7 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
       const toks = tokensOf(alias);
       addOwned(toks, c.id);
       for (const tok of withoutOwnerWords(toks)) {
-        if (toks.length === 1 || !isLowercaseWord(tok)) add(tok, c.id, toks.length);
+        if (toks.length === 1 || !isLowercaseWord(tok)) add(tok, c.id, toks.length, tok === toks[0]);
       }
     }
   }
@@ -150,8 +151,9 @@ export function findRosterName(text: string, index: NameIndex): string | null {
 /** #6491 — the first CJK roster name in a clause that introduces speech, passing over
     a name that stands behind an addressee marker. First, not longest: the subject
     opens the clause (`A对B道`). A name inside a passed-over one is passed over too, and
-    so is one listed with it (`对A、B道`). */
+    so is one listed with it (`对A、B道`). `addresseeFillers` may stand between marker and name (#6720). */
 export function findIntroducerName(clause: string, index: NameIndex, markers: string[]): string | null {
+  const fillers = index.conventions.addresseeFillers ?? [];
   const hits: Array<{ at: number; end: number; id: string }> = [];
   for (const [stem, id] of index.stems) {
     if (stem.length < 2 || !CJK_RE.test(stem)) continue; // same guards as findRosterName
@@ -164,7 +166,9 @@ export function findIntroducerName(clause: string, index: NameIndex, markers: st
   for (const hit of hits) {
     if (hit.at < passed) continue;
     const listed = /^[、和与與及]$/u.test(clause.slice(passed, hit.at));
-    if (!listed && !markers.some((m) => clause.slice(0, hit.at).endsWith(m))) return hit.id;
+    let before = clause.slice(0, hit.at);
+    for (let f; (f = fillers.find((x) => before.endsWith(x))); ) before = before.slice(0, -f.length);
+    if (!listed && !markers.some((m) => before.endsWith(m))) return hit.id;
     passed = hit.end;
   }
   return null;

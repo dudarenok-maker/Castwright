@@ -6,6 +6,7 @@ import { es } from './lang/es.js';
 import { fr } from './lang/fr.js';
 import { ru as ruConventions } from './lang/ru.js';
 import { buildNameIndex, findRosterName, findSubjectName } from './name-matcher.js';
+import { hasStem } from './verb-stems.js';
 
 const ru = conventionsFor('ru')!;
 const roster = [
@@ -646,5 +647,43 @@ describe('findSubjectName — the nearest name is not always the subject (#6713)
       conventionsFor(lang)!,
     );
     expect(findSubjectName(text, idx)).toEqual({ id: null, pronoun });
+  });
+});
+
+describe('a function word that opens a cast name is no name (#6720)', () => {
+  const who = (lang: string, name: string, text: string) =>
+    findSubjectName(
+      text,
+      buildNameIndex([{ id: name, name }], conventionsFor(lang)!),
+    )?.id ?? null;
+
+  it.each([
+    ['en', 'His Valet', 'said his wife'],
+    ['en', 'Her Ladyship', 'said her brother'],
+    ['de', 'Seine Frau', 'sagte seine Mutter'],
+    ['fr', 'Son Valet', 'dit son frère'],
+    ['es', 'Su Criado', 'dijo su hermano'],
+  ])('%s, %s: nobody for "%s"', (lang, name, text) => {
+    expect(who(lang, name, text)).toBeNull();
+  });
+
+  it.each([
+    ['en', 'His Valet', 'said his valet'],
+    ['de', 'Seine Frau', 'sagte seine Frau'],
+    ['fr', 'Son Valet', 'dit son valet'],
+    ['es', 'Su Criado', 'dijo su criado'],
+  ])('%s, %s: still named by "%s"', (lang, name, text) => {
+    expect(who(lang, name, text)).toBe(name);
+  });
+});
+
+describe('"yellow" is no yell (#6720)', () => {
+  const idx = buildNameIndex([{ id: 'tom', name: 'Tom' }], en);
+  const speaks = (word: string) => hasStem(`Tom ${word}`, en.speechVerbStems, idx);
+  it.each(['yell', 'yells', 'yelled', 'yelling'])('still reads "%s"', (verb) => {
+    expect(speaks(verb)).toBe(true);
+  });
+  it.each(['yellow', 'yellowed'])('does not read "%s"', (word) => {
+    expect(speaks(word)).toBe(false);
   });
 });

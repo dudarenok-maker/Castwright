@@ -2574,3 +2574,60 @@ describe('parser — traditional Chinese speech and beat verbs (#6700)', () => {
     expect(speakers(`「進來。」王明的${word}。`)).toEqual([undefined]);
   });
 });
+
+describe('parser — Chinese words that are no speech tag (#6720)', () => {
+  const idx = buildNameIndex(
+    [{ id: 'wang', name: '王明' }, { id: 'li', name: '李华' }, { id: 'gong', name: '宫人' }],
+    conventionsFor('zh')!,
+  );
+  const speech = (body: string) =>
+    spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId);
+
+  it.each(['却说', '卻說', '话说', '話說', '且说', '且說'])(
+    'a storyteller opener is no speech verb: %s',
+    (opener) => {
+      expect(speech(`「進來。」${opener}王明回家。`)).toEqual([undefined]);
+      expect(speech(`　　${opener}王明回家。「進來。」`)).toEqual([undefined]);
+      expect(speech(`「進來。」王明走了。${opener}李华回家。`)).toEqual([undefined]);
+    },
+  );
+  it.each(['王明把话说完。', '王明而且说。'])('still reads the verb inside a sentence: %s', (tag) => {
+    expect(speech(`「進來。」${tag}`)).toEqual(['wang']);
+  });
+
+  it.each(['问左右宫人', '問左右宮人', '问了身边宫人', '对旁边的宫人'])(
+    'does not name the person asked: %s',
+    (tag) => {
+      expect(speech(`${tag.replace('宮', '宫')}：「進來。」`)).toEqual([undefined]);
+    },
+  );
+  it('names the asker in front of the person asked', () => {
+    expect(speech('王明问左右宫人：「進來。」')).toEqual(['wang']);
+  });
+
+  it.each([
+    '王明看着「报仇」两个大字。',
+    '王明上了公司船“芦洲”号。',
+    '王明讲起『兀』字来。',
+  ])('a quoted term in narration is not speech: %s', (body) => {
+    expect(speech(body)).toEqual([]);
+  });
+  it.each(['王明口稱「娘娘」。', '王明贊唱「謝恩」。', '王明喊「救命」就跑。', '王明道：「好」', '「好。」王明点头。', '王明听见「救命！」两字。'])(
+    'keeps a spoken line: %s',
+    (body) => {
+      expect(speech(body)).toHaveLength(1);
+    },
+  );
+});
+
+describe('parser — a tag ending in a colon keeps its speaker beside a storyteller opener (#6720)', () => {
+  const idx = buildNameIndex([{ id: 'xun', name: '荀攸' }], conventionsFor('zh')!);
+  it('names the one in front of the colon', () => {
+    const [s] = spansOf(parseChapterStructure('却说箭已收齐。荀攸进计曰：「可也。」', idx)).filter(
+      (x) => x.kind === 'speech',
+    );
+    expect(s.speaker?.characterId).toBe('xun');
+  });
+});

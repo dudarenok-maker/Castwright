@@ -308,6 +308,15 @@ a pronoun, its gender matches the labelled speaker in 27, differs in 6 and canno
     915 → 861; after turn-taking: right 9257 → 9324, wrong 1532 → 1477. On the labelled English
     passages: right 999 → 1002, wrong 83 → 74.
 
+11. **Words that are not speech tags (#6720).** A possessive or demonstrative that opens a
+    name of two or more words is no name stem (`determiners`). Chinese storyteller openers
+    (`却说`, `话说`, `且说`) at the start of a sentence or clause are no verb, unless the text
+    ends in a colon (speech follows, whatever its verb). Words such as `左右` between an
+    addressee marker and a name do not hide the marker. A short piece in the primary marks,
+    set straight into a sentence with no speech or beat verb, is a term and stays narration;
+    `口稱` and `唱` in front of it keep it speech. English `yell` is matched as whole words.
+    On the same novels as item 10: wrong names from tags 861 → 830, right ones 8667 → 8671.
+
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
 | Key | Env var | Type | Default | Help |

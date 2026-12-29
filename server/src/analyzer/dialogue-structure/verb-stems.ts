@@ -29,6 +29,14 @@ export function hasStem(text: string, stems: string[], index: NameIndex): boolea
       nameEndsInside(whole, at, found.length, index) ? found : ' ',
     );
   }
+  /* A text that ends in a colon introduces speech, whatever its verb (`曰`, `來報`, which no
+     stem list holds): leave it alone. */
+  for (const opener of /[：:]\s*$/u.test(lower) ? [] : (conv.storyOpeners ?? [])) {
+    lower = lower.replace(
+      new RegExp(`(^\\s*|[。！？!?…；;，,\\n」』”]\\s*)${opener}(?![道：:，,「『“])`, 'gu'),
+      '$1 ',
+    );
+  }
   const wordStart = WORD_START_STEM_LANGUAGES.has(conv.language);
   return stems.some((s) => (wordStart ? wordStartRe(s).test(lower) : lower.includes(s)));
 }

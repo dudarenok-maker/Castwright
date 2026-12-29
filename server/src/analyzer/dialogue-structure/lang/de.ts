@@ -122,6 +122,11 @@ export const de: LanguageConventions = {
     ...ADDED_BEAT_STEMS,
   ],
   firstNameVerbStems: [...ADDED_SPEECH_STEMS, ...ADDED_BEAT_STEMS],
+  determiners: [
+    'sein', 'seine', 'seinem', 'seinen', 'seiner', 'ihr', 'ihre', 'ihrem', 'ihren', 'ihrer', 'mein',
+    'meine', 'meinem', 'meinen', 'meiner', 'dein', 'deine', 'unser', 'unsere', 'euer', 'eure',
+    'dieser', 'diese', 'dieses', 'jener', 'jene',
+  ],
   nameStemmer: (t) => t,
   minStemLength: 3,
   pronouns: {
