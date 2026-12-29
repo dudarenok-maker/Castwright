@@ -3,7 +3,7 @@
    whatever is wrong with the book. Approve then puts the readable books on the new voice, and
    nobody else loses a voice. Driven through the real design and approve routes. */
 import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
@@ -33,8 +33,12 @@ vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
   };
 });
 
-/* Lets one test time out the next cast lock taken once `when` holds, with the real error class. */
-const lockFault = vi.hoisted(() => ({ when: undefined as undefined | ((bookDir: string) => boolean) }));
+/* Lets one test time out the next cast lock taken once `when` holds, with the real error class, or
+   act just before the next lock on a list of casts. */
+const lockFault = vi.hoisted(() => ({
+  when: undefined as undefined | ((bookDir: string) => boolean),
+  before: undefined as undefined | (() => void),
+}));
 vi.mock('../workspace/cast-lock.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/cast-lock.js')>();
   const { LockAcquisitionTimeoutError } = await import('../workspace/file-lock.js');
@@ -44,6 +48,12 @@ vi.mock('../workspace/cast-lock.js', async (importOriginal) => {
       if (!lockFault.when?.(dir)) return actual.withCastLock(dir, fn);
       lockFault.when = undefined;
       return Promise.reject(new LockAcquisitionTimeoutError(join(dir, '.audiobook', 'cast.json'), 10_000));
+    },
+    withCastLocks: <T>(dirs: string[], fn: () => Promise<T>): Promise<T> => {
+      const run = lockFault.before;
+      lockFault.before = undefined;
+      run?.();
+      return actual.withCastLocks(dirs, fn);
     },
   };
 });
@@ -122,9 +132,11 @@ let app: Express;
 let makeBookId: (a: string, s: string, t: string) => string;
 let ptPath: (name: string) => string;
 let writeEntry: (e: any) => Promise<unknown>;
+let recordPath: (voiceUuid: string) => string;
 let separated: typeof import('../workspace/separated-voices.js');
 const fetchMock = vi.fn();
 let renders = 0;
+let moodRenders = 0;
 
 /* The series folder each book lies in, when it is not called what the series is. */
 const folders = new Map<string, string>();
@@ -261,7 +273,7 @@ beforeAll(async () => {
   const { castCopyVoiceRouter } = await import('./cast-copy-voice.js');
   const { voiceLibraryRouter } = await import('./voice-library.js');
   ({ writeEntry } = await import('../workspace/voice-library.js'));
-  ({ makeBookId, qwenVoicePtPath: ptPath } = await import('../workspace/paths.js'));
+  ({ makeBookId, qwenVoicePtPath: ptPath, separatedVoicePath: recordPath } = await import('../workspace/paths.js'));
   separated = await import('../workspace/separated-voices.js');
   app = express();
   app.use(express.json());
@@ -276,10 +288,12 @@ function reset() {
   folders.clear();
   hook.at = '';
   lockFault.when = undefined;
+  lockFault.before = undefined;
   scanHook.run = undefined;
   unlistable.dir = '';
   renameFault.staged = false;
   renders = 0;
+  moodRenders = 0;
   fetchMock.mockReset();
   /* The stand-in engine: each render writes other bytes, in every file it makes. */
   fetchMock.mockImplementation(async (url: unknown, init?: { body?: string }) => {
@@ -292,6 +306,8 @@ function reset() {
       writeFileSync(ptPath(key).replace(/\.pt$/, '.json'), JSON.stringify({ voiceId: key, instruct: words }));
       writeFileSync(ptPath(`${key}__master`).replace(/\.pt$/, '.wav'), `${words}-WAV`);
     }
+    if (/mint-variant/.test(String(url)))
+      writeFileSync(ptPath(JSON.parse(init?.body ?? '{}').variantVoiceId), `MOOD-${++moodRenders}`);
     return {
       ok: true,
       status: 200,
@@ -1034,6 +1050,161 @@ describe('a repaired book and the next re-voice (#6712)', () => {
       expect(voiceUuid).not.toBe(was);
       expect(separated.isDeclineSeparatedVoiceSync(voiceUuid, false)).toBe(true);
       expect(separated.readSplitFromSync(voiceUuid)).toEqual([]);
+    });
+
+    /* Wren in Book One left a copy behind while Book Two was broken, got two moods later, and the
+       book was then parsed again. */
+    describe('parsed again, with moods on a voice that records the one it left', () => {
+      const drop = (t: string) => rmSync(bookDir(t), { recursive: true, maxRetries: 5, retryDelay: 100 });
+      const parsedAgain = (castConfirmed: boolean) => writeBook(ONE, [readRow(ONE)], { castConfirmed, editEpoch: 'e2' });
+      const addMoods = async () => {
+        for (const emotion of ['angry', 'sad']) await panel(ONE, { emotion });
+        parsedAgain(false);
+      };
+      /* What each mood of hers plays. */
+      const moods = (): Record<string, string> => {
+        const { voiceUuid, overrideTtsVoices } = readRow(ONE);
+        const names = Object.keys(overrideTtsVoices.qwen.variants ?? {});
+        return Object.fromEntries(names.map((e) => [e, readPt(`qwen-${voiceUuid}__${e}`)]));
+      };
+      /* Nobody else is on either half: Book Two always had a voice of its own. */
+      const alone = async () => {
+        await reuse();
+        drop(THREE);
+        withBob();
+        writeBook(TWO, [wren(BOB)]);
+        const repair = breaks(TWO, eight[0]);
+        await revoice(ONE);
+        repair();
+        await addMoods();
+        expect(separated.readSplitFromSync(readRow(ONE).voiceUuid)).not.toEqual([]);
+      };
+      const acts: Record<string, { act: () => Promise<unknown>; now: string; more?: Record<string, string> }> = {
+        'another mood': { act: () => panel(ONE, { emotion: 'whisper' }), now: 'DESIGN-1', more: { whisper: 'MOOD-3' } },
+        'a new base voice': { act: () => panel(ONE), now: 'DESIGN-2' },
+        'a kept Design & compare': {
+          act: async () => {
+            const { body } = await panel(ONE, { preview: true });
+            const kept = await post(ONE, 'wren/promote-voice', { previewVoiceId: body.voiceId, sampleVoiceId: 'wren', modelKey: QWEN_KEY });
+            expect([kept.status, kept.body.error]).toEqual([200, undefined]);
+          },
+          now: 'DESIGN-2',
+        },
+      };
+
+      it.each(Object.keys(acts))('alone on it: %s leaves her other moods, and no re-voice reaches her after Confirm', async (what) => {
+        await alone();
+        const { voiceUuid } = readRow(ONE);
+        await acts[what].act();
+        const hers = { angry: 'MOOD-1', sad: 'MOOD-2', ...acts[what].more };
+        expect([readRow(ONE).voiceUuid, heard(ONE), moods()]).toEqual([voiceUuid, acts[what].now, hers]);
+        /* Still a "Don't reuse" voice, that nobody joins any more. */
+        expect(separated.isDeclineSeparatedVoiceSync(voiceUuid, false)).toBe(true);
+        expect(separated.readSplitFromSync(voiceUuid)).toEqual([]);
+        parsedAgain(true);
+        expect((await revoiced(TWO)).updated).toEqual([TWO]);
+        expect([heard(ONE), moods()]).toEqual([acts[what].now, hers]);
+      });
+
+      const isolated: Record<string, { make: () => Promise<unknown>; then?: () => void }> = {
+        'another book is on her voice': {
+          make: async () => {
+            await reuse();
+            const repair = breaks(THREE, eight[0]);
+            await revoice(ONE);
+            repair();
+            drop(THREE);
+            await addMoods();
+            expect(readRow(TWO).voiceUuid).toBe(readRow(ONE).voiceUuid);
+          },
+        },
+        'another book is on the voice she left': {
+          make: async () => {
+            await reuse();
+            drop(THREE);
+            const repair = breaks(TWO, eight[0]);
+            await revoice(ONE);
+            repair();
+            await addMoods();
+            expect(separated.readSplitFromSync(readRow(ONE).voiceUuid)).toContain(`qwen-${readRow(TWO).voiceUuid}`);
+          },
+        },
+        'a book that cannot be read may be on one of them': {
+          make: async () => {
+            await alone();
+            ways[eight[0]](TWO);
+          },
+          then: () => writeBook(TWO, [wren(BOB)]),
+        },
+        "the record of another book's voice cannot be read": {
+          make: async () => {
+            await alone();
+            mkdirSync(recordPath('u-bob'), { recursive: true });
+          },
+          then: () => rmSync(recordPath('u-bob'), { recursive: true }),
+        },
+        'another book joins her voice just before it is written': {
+          make: async () => {
+            await alone();
+            const { voiceUuid } = readRow(ONE);
+            lockFault.before = () => writeBook(TWO, [wren(on(voiceUuid))]);
+          },
+        },
+      };
+      it.each(Object.keys(isolated))('%s: a mood designed there moves her to a voice of her own', async (what) => {
+        await isolated[what].make();
+        const { voiceUuid } = readRow(ONE);
+        await panel(ONE, { emotion: 'whisper' });
+        expect(readRow(ONE).voiceUuid).not.toBe(voiceUuid);
+        expect([heard(ONE), moods()]).toEqual(['DESIGN-1', { whisper: 'MOOD-3' }]);
+        isolated[what].then?.();
+        parsedAgain(true);
+        expect((await revoiced(TWO)).updated).toEqual([TWO]);
+        expect(heard(ONE)).toBe('DESIGN-1');
+      });
+
+      it('the book on the voice she left lies outside the library during the design: it does not take her back', async () => {
+        await reuse();
+        drop(TWO);
+        const repair = breaks(THREE, eight[0]);
+        await revoice(ONE);
+        const away = join(workspaceRoot, 'away');
+        renameSync(bookDir(THREE), away);
+        await addMoods();
+        await panel(ONE);
+        parsedAgain(true);
+        renameSync(away, bookDir(THREE));
+        repair();
+        expect((await revoiced(THREE)).updated).toEqual([THREE]);
+        expect([heard(ONE), moods()]).toEqual(['DESIGN-2', { angry: 'MOOD-1', sad: 'MOOD-2' }]);
+      });
+
+      it.each(['written', 'read'])('the record of her voice cannot be %s: the design is refused and nothing changes', async (what) => {
+        await alone();
+        const row = readRow(ONE);
+        const path = recordPath(row.voiceUuid);
+        const record = readFileSync(path);
+        if (what === 'written') chmodSync(path, 0o444);
+        else {
+          rmSync(path);
+          mkdirSync(path);
+        }
+        const before = voiceFiles();
+        const refused = await design({ moveOffUnreadable: undefined }, ONE);
+        expect(refused.status).toBe(500);
+        expect(refused.body.error).not.toContain(workspaceRoot);
+        expect(readRow(ONE)).toEqual(row);
+        expectKept(before);
+        if (what === 'written') {
+          expect(readFileSync(path)).toEqual(record);
+          chmodSync(path, 0o666);
+        } else {
+          rmSync(path, { recursive: true });
+          writeFileSync(path, record);
+        }
+        await panel(ONE);
+        expect([readRow(ONE).voiceUuid, moods()]).toEqual([row.voiceUuid, { angry: 'MOOD-1', sad: 'MOOD-2' }]);
+      });
     });
   });
 
