@@ -8,7 +8,7 @@
 > Regression plan: [`docs/features/284-openai-compatible-analyzer.md`](../features/284-openai-compatible-analyzer.md)
 > Issue: [#3084](https://github.com/dudarenok-maker/Castwright/issues/3084)
 >
-> Register rows: A113 (§6), A116 (§9), E110 (§1), E111 (§2), E112 (discharged 2026-11-28 (#4728), removed from the register; §5), A109 (§10 below, rewritten by #3777; the id is unchanged), A118 (§11, endpoint reasoning styles on llama-swap), A119 (§14, custom payload on real servers) (discharged 2026-12-04 (#4926), removed from the register), B107 (discharged 2026-11-26 (#4699), removed from the register; §12, Ollama reasoning levels and Test attribution), E114 (§13, Gemini reasoning levels) and E115 (discharged 2026-11-28 (#4738), removed from the register; §15, Gemini config payload).
+> Register rows: A113 (discharged 2026-12-29, removed from the register; §6), A116 (§9), E110 (§1), E111 (§2), E112 (discharged 2026-11-28 (#4728), removed from the register; §5), A109 (§10 below, rewritten by #3777; the id is unchanged), A118 (§11, endpoint reasoning styles on llama-swap), A119 (§14, custom payload on real servers) (discharged 2026-12-04 (#4926), removed from the register), B107 (discharged 2026-11-26 (#4699), removed from the register; §12, Ollama reasoning levels and Test attribution), E114 (§13, Gemini reasoning levels) and E115 (discharged 2026-11-28 (#4738), removed from the register; §15, Gemini config payload).
 
 ---
 
@@ -264,7 +264,9 @@ Run by / date / SHA: claude lane (#4701) / 2026-11-26 / 035ff80a (base; evidence
 
 Run by / date / SHA (step 1 re-run): claude lane (#4731) / 2026-11-28 / 68849e3a (docs-only over main ddf1b3f0; evidence commit on chore/ops-onbox-gemini-rerun). Step 3: server env only again, nothing saved to restore.
 
-## 6. Live structured output — register row A113
+## 6. Live structured output — register row A113 (discharged 2026-12-29, removed from the register)
+
+**Closed 2026-12-29 by owner decision; items 1 to 10 were not run as written.** The row gated Gemini `schema` as the default, which is not planned. The Test action was live-checked on several Gemini and Gemma models (§13, E114), and the llama-swap schema leg of the [#2366 run](2366-stage2-units-onbox-acceptance.md) had 0 fallbacks. **Not run:** Test on Ollama, on llama-swap with thinking on and off, and on a small-context endpoint.
 
 Register rows: A113 (this PR; id minted from Group A's next-id marker); wave 3's last
 PR extends it and adds the eviction and long-prefill rows. Prerequisites: the GPU box,
@@ -276,38 +278,38 @@ small `--max-model-len` or an OpenRouter key.
    one `gemini-*`, and the llama-swap model (thinking on, then off): click **Test**, confirm
    the request count (2; 1 for a model whose configured mode is `off`), run. Then **Test**
    with "Test every structured-output mode" (3: the off-mode control, `schema`, `json`).
-   Result:
+   Result: not run (see above).
 2. For each `schema` outcome, send one request by hand in `schema` mode and note whether the
    reply contains `cw_probe_marker`. `enforced` ⇔ present, `ignored` ⇔ absent.
-   Result:
+   Result: not run (see above).
 3. Thinking models: `gemini-3.6-flash` (default `json`) and the llama-swap Qwen3 model with
    thinking on each end with a saved record, not 502 `finish=length`. Note the
    `max_tokens` / `maxOutputTokens` every request carried; all requests of one test carry
-   the same value. Result:
+   the same value. Result: not run (see above).
 4. Small context: on the small-context vLLM endpoint (or an OpenRouter model whose output
    cap exceeds its remaining context), **Test every mode**. No mode is recorded `rejected`
-   because of size; note any 502 "inconclusive" message verbatim. Result:
+   because of size; note any 502 "inconclusive" message verbatim. Result: not run (see above).
 5. Failed test keeps the record: stop llama-swap, **Test** its model → the 502 says the
-   control request failed; the Settings row still shows the earlier outcome. Result:
+   control request failed; the Settings row still shows the earlier outcome. Result: not run (see above).
 6. `GET /api/analyzer/models` → note each Gemini entry's `structuredOutput.dropped`.
-   Result:
+   Result: not run (see above).
 7. Change the llama-swap endpoint's base URL (e.g. `localhost` → `127.0.0.1`): the entry's
    `capability` is gone and the label no longer says "not enforced".
-   Result:
+   Result: not run (see above).
 7a. Re-pulled Ollama model: note the saved record's `digest` for `qwen3.5:4b`; pull a different
    build of the tag (new digest in `ollama list`); the catalog entry has no `capability`, and an
-   analysis on it starts rather than refusing. Old digest ___ new digest ___ Result:
+   analysis on it starts rather than refusing. Old digest ___ new digest ___ Result: not run (see above).
 
 ### Real chapters (added in W3d, extends A113)
 
 8. Pick the llama-swap model as the per-run model; analyse one chapter with thinking on,
-   then off (`chat_template_kwargs` / server config). Result:
+   then off (`chat_template_kwargs` / server config). Result: not run (see above).
 9. Same chapter on `gemma-4-31b-it` and `gemini-3.6-flash` in `schema`, then `json`
-   (Advanced → `analyzer.gemini.structuredOutput`). Compare attributions. Result:
+   (Advanced → `analyzer.gemini.structuredOutput`). Compare attributions. Result: not run (see above).
 10. For the thinking-on llama-swap model and `gemini-3.6-flash`: did any call end
-    `analyzer-reasoning-overflow` in a mode the Test recorded `enforced`/`accepted`? Result:
+    `analyzer-reasoning-overflow` in a mode the Test recorded `enforced`/`accepted`? Result: not run (see above).
 
-Run by / date / SHA:
+Run by / date / SHA: not run; closed by owner decision, recorded by Claude, 2026-12-29.
 
 ## 7. Long silent prefill — register row A115
 

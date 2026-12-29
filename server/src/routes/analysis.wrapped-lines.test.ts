@@ -347,8 +347,10 @@ describe.each(LANGUAGES)('a chapter in $language (#6303)', ({ language, space, c
   const speakers = (body: string) => engine(body, reply, language).examined.sentences.map((x) => x.characterId);
   const notes = (body: string) => [...buildStructureEvidence(body, reply, CHARACTERS, language)];
 
-  it('with one whole paragraph per line keeps its corrections, though hasWrappedLines is true', () => {
-    expect(hasWrappedLines(intact, language)).toBe(true);
+  it('with one whole paragraph per line keeps its corrections', () => {
+    /* #6180 — `hasWrappedLines` knows the Chinese and Japanese line ends; elsewhere these
+       bodies still trip it, and `structureText` has to tell them from wrapped text. */
+    expect(hasWrappedLines(intact, language)).toBe(language !== 'zh' && language !== 'ja');
     expect(structureText(intact, conventionsFor(language)!)).toEqual({ body: intact, wrapped: false });
     expect(speakers(intact)).toEqual(['marlow', 'narrator']);
     expect(notes(intact)).toContainEqual([2, '[structure: narration]']);

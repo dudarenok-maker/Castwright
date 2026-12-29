@@ -22,13 +22,14 @@ import { isStopword } from './roster-coverage.js';
 import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
 import { cutTags, cutTagsWithMap, WORD_TOKEN_RE } from './stage2-compact.js';
 
-/** Languages the units shape is switched on for, per analyzer engine (#6180).
-    `openai` (any OpenAI-compatible endpoint) is not measured: it keeps `en` by
-    the owner's decision. `gemini` is off since 2026-12-25, by owner decision
-    after the #6180 pilot; the full test decides. */
+/** Languages the units shape is switched on for, per analyzer engine, set from
+    the #6180 test (2026-12-29). `gemini`: ja and zh stay on full text (ja:
+    no time saved, too many replies were rejected and redone; zh: lost
+    more text, and scored -5.19). `openai` (any OpenAI-compatible endpoint) is
+    not measured: it keeps `en` by the owner's decision. */
 export const UNIT_LANGUAGES: Record<AnalysisEngine, readonly string[]> = {
-  local: ['en'],
-  gemini: [],
+  local: ['en', 'de', 'es', 'fr', 'ja', 'zh'],
+  gemini: ['en', 'de', 'es', 'fr'],
   openai: ['en'],
 };
 
@@ -36,18 +37,40 @@ export const UNIT_LANGUAGES: Record<AnalysisEngine, readonly string[]> = {
 const INITIAL_RE = /(?<![\p{L}\p{M}\p{N}])\p{Lu}\.$/u;
 const LAST_WORD_RE = /(?<![\p{L}\p{M}\p{N}])([\p{L}\p{M}]+)\.$/u;
 
-/** Sentence ranges of `text`: offsets into it, whitespace-trimmed. No split
-    after one of the language's `abbreviations` or after an initial. Throws for
-    zh/ja, whose prose this Latin boundary cannot split. */
+/* es/fr titles for this splitter alone: name matching reads a table's `abbreviations`. */
+const SPLITTER_ABBREVIATIONS: Record<string, string> = {
+  es: 'Sr Sra Srta Sres Sras Srtas Dr Dra Dª Dña Da Sto Sta Excmo Excma Ilmo Ilma Gral Cap cap Prof Lic Mons Fr pág págs pp núm núms Mr Mrs Ms Exmo Exma',
+  fr: 'MM Mme Mmes Mlle Mlles Dr Pr Me Mgr St Ste chap p cf Mr Mrs Ms',
+};
+/* These often end a sentence too, so they join only a lowercase continuation. */
+const BEFORE_LOWERCASE: Record<string, string> = { es: 'Ud Uds Vd Vds Vm', fr: 'Cie' };
+const listed = (lists: Record<string, string>, language = ''): string[] =>
+  lists[language]?.split(' ') ?? [];
+
+/* The zh/ja boundary: full-width sentence-ending marks, plus any closing quotes
+   and brackets after them; no space follows. A straight `"` closes only when an
+   odd number of them precede it, else it opens the next sentence. */
+const UNSPACED_SENTENCE_END_RE =
+  /(?:[。！？…]+(?:[\p{Pe}\p{Pf}]|(?<=^[^"]*"(?:[^"]*"[^"]*")*[^"]*)")*)+/gu;
+
+/** Whether `language` (a convention table's) is written without spaces. */
+export const isUnspaced = (language: string | undefined): boolean =>
+  language === 'zh' || language === 'ja';
+
+/** Sentence ranges of `text`: offsets into it, whitespace-trimmed. zh/ja split
+    after `。！？…`; other languages split at the Latin boundary, never after one
+    of the language's `abbreviations` or after an initial. */
 export function splitUnitSentences(
   text: string,
   lang: string,
 ): Array<{ start: number; end: number }> {
   const conventions = conventionsFor(lang);
-  if (conventions?.language === 'zh' || conventions?.language === 'ja') {
-    throw new Error(`splitUnitSentences has no sentence splitter for '${conventions.language}'`);
-  }
-  const abbreviations = new Set(conventions?.abbreviations);
+  const abbreviations = new Set([
+    ...(conventions?.abbreviations ?? []),
+    ...listed(SPLITTER_ABBREVIATIONS, conventions?.language),
+  ]);
+  const beforeLowercase = new Set(listed(BEFORE_LOWERCASE, conventions?.language));
+  const dashOpensSpeech = listed(SPLITTER_ABBREVIATIONS, conventions?.language).length > 0;
   const ranges: Array<{ start: number; end: number }> = [];
   const push = (from: number, to: number): void => {
     const piece = text.slice(from, to);
@@ -56,11 +79,22 @@ export function splitUnitSentences(
     if (start < end) ranges.push({ start, end });
   };
   let from = 0;
+  if (isUnspaced(conventions?.language)) {
+    for (const match of text.matchAll(UNSPACED_SENTENCE_END_RE)) {
+      push(from, match.index + match[0].length);
+      from = match.index + match[0].length;
+    }
+    push(from, text.length);
+    return ranges;
+  }
   for (const match of text.matchAll(new RegExp(SENTENCE_SPLIT_RE, 'g'))) {
     const before = text.slice(from, match.index);
     if (INITIAL_RE.test(before)) continue;
     const word = LAST_WORD_RE.exec(before)?.[1];
-    if (word && abbreviations.has(word)) continue;
+    const next = text.slice(match.index + match[0].length);
+    /* es/fr: a dash there is the next speaker's line, so a title does not join it. */
+    if (word && abbreviations.has(word) && !(dashOpensSpeech && /^[-–—―]/.test(next))) continue;
+    if (word && beforeLowercase.has(word) && /^\p{Ll}/u.test(next)) continue;
     push(from, match.index);
     from = match.index + match[0].length;
   }
@@ -78,6 +112,8 @@ export interface Stage2Unit {
   paragraph: number;
   kind: SpanEvidence['kind'];
   evidence?: string;
+  /* Set on zh/ja units, whose echo is two characters and not a word. */
+  unspaced?: true;
 }
 
 type Range = { start: number; end: number };
@@ -147,9 +183,12 @@ function paragraphUnits(body: string, paragraph: ParagraphEvidence, lang: string
   };
   for (let at = paragraph.start; at < paragraph.end; at++) {
     if (!isGlyph(at)) continue;
+    const after = speech.find((s) => s.start === at + 1);
+    /* zh/ja set no space, so an inner `「` touches both sides: it opens the right one. */
     const touched =
+      (isUnspaced(lang) && opensText(body, at) ? after : undefined) ??
       speech.find((s) => s.end === at) ??
-      speech.find((s) => s.start === at + 1) ??
+      after ??
       speech.filter((s) => s.end <= at && bridges(s.end, at)).at(-1) ??
       speech.find((s) => s.start > at && bridges(at + 1, s.start));
     const unit = touched && (touched.end <= at ? touched.last : touched.first);
@@ -181,7 +220,12 @@ export function buildStage2Units(
   });
   paragraphs.forEach((paragraph, index) => {
     for (const unit of paragraphUnits(body, paragraph, conventions.language)) {
-      units.push({ id: units.length + 1, paragraph: index, ...unit });
+      units.push({
+        id: units.length + 1,
+        paragraph: index,
+        ...unit,
+        ...(isUnspaced(conventions.language) ? { unspaced: true as const } : {}),
+      });
     }
   });
   return units;
@@ -210,10 +254,18 @@ const asPrinted: Reading = (text) => text.replaceAll('’', "'");
 const READINGS = [straighten, asPrinted];
 
 /** The first word of `text` as the drift echo compares it: parser tags cut,
-    case-folded, apostrophes straightened. Null when it holds no word. */
-export function normaliseEcho(text: string, reading: Reading = straighten): string | null {
-  const word = reading(cutTags(text)).match(WORD_TOKEN_RE)?.[0];
-  return word ? word.toLowerCase() : null;
+    case-folded, apostrophes straightened. For `unspaced` (zh/ja) text, where a "word"
+    is a whole clause, its first two characters, read as printed: there `‘` and `’`
+    are quotation marks. Null when it holds no word. */
+export function normaliseEcho(
+  text: string,
+  unspaced = false,
+  reading: Reading = straighten,
+): string | null {
+  const word = (unspaced ? asPrinted : reading)(cutTags(text)).match(WORD_TOKEN_RE)?.[0];
+  if (!word) return null;
+  const whole = word.toLowerCase();
+  return unspaced ? [...whole].slice(0, 2).join('') : whole;
 }
 
 const ECHO_TAG_RE = new RegExp(`\\[(${AUDIO_TAGS.join('|')})\\]`, 'i');
@@ -223,16 +275,27 @@ const LEADING_UNIT_TAG_RE = new RegExp(
   'iu',
 );
 
+/** zh/ja only: whether `echo`, two characters or more and holding a word, is
+    literally how `text` starts. The model's two characters for `「且说` are
+    `「且`, which `normaliseEcho` cuts to one. */
+function startsUnit(text: string, echo: string, unspaced?: boolean): boolean {
+  if (!unspaced || normaliseEcho(echo, unspaced) === null) return false;
+  const start = cutTags(echo).trim();
+  return [...start].length >= 2 && cutTags(text).trim().startsWith(start);
+}
+
 /** Whether `echo` names the unit `text`: its first word, whole or cut at its
-    apostrophe, or (for an echo with no word) the tag it opens with. */
-function echoesUnit(text: string, echo: string): boolean {
-  if (normaliseEcho(echo) === null) {
+    apostrophe, or (for an echo with no word) the tag it opens with, or in zh/ja
+    the unit's own start (see `startsUnit`). */
+function echoesUnit(text: string, echo: string, unspaced?: boolean): boolean {
+  if (startsUnit(text, echo, unspaced)) return true;
+  if (normaliseEcho(echo, unspaced) === null) {
     const tag = ECHO_TAG_RE.exec(echo)?.[1].toLowerCase();
     return tag !== undefined && tag === LEADING_UNIT_TAG_RE.exec(text)?.[1].toLowerCase();
   }
   return READINGS.some((reading) => {
-    const word = normaliseEcho(echo, reading);
-    const first = normaliseEcho(text, reading);
+    const word = normaliseEcho(echo, unspaced, reading);
+    const first = normaliseEcho(text, unspaced, reading);
     return word === first || (!!first?.includes("'") && word === first.split("'")[0]);
   });
 }
@@ -241,6 +304,17 @@ function echoesUnit(text: string, echo: string): boolean {
 function opensWith(text: string, echo: string): boolean {
   const mark = cutTags(echo).trim();
   return mark !== '' && !WORD_CHAR_RE.test(mark) && cutTags(text).trim().startsWith(mark);
+}
+
+/* A zh/ja "word" is a whole clause, so a split or a near echo there is read on
+   characters. */
+const CHARACTER_RE = /[\p{L}\p{N}]/gu;
+
+/** zh/ja (#6490): whether one of the echo's two characters is how `text` has it, in
+    the same place. */
+function nearlyOpens(text: string, echo: string): boolean {
+  const [want, have] = [echo, text].map((t) => (cutTags(t).match(CHARACTER_RE) ?? []).slice(0, 2));
+  return want.length === 2 && want.some((c, k) => c === have[k]);
 }
 
 /** How many of a call's units may carry a neighbour or stray echo. */
@@ -254,8 +328,10 @@ export const SILENT_SHARE = 0.2;
 
 /** Per unit, whether its echo names it (see `echoesUnit`; this wins when a
     neighbour matches too), names the unit before or after it the same way, or
-    neither. A punctuation echo the unit opens with names it, but is `silent`,
-    when a neighbour opens with it too, and is then counted neither way; a `silent` run
+    neither. A zh/ja echo of one character names the unit that starts with it, unless a
+    unit beside it does too. A punctuation echo the unit opens with names it, and so does
+    a zh/ja echo that is `nearlyOpens`; either is `silent`,
+    when a neighbour matches it the same way, and is then counted neither way; a `silent` run
     longer than `SILENT_RUN_LENGTH`, or more `silent` units than `SILENT_SHARE` of the
     call, are strays instead. `echoes[i]` belongs to `units[i]`. */
 export function classifyEchoes(
@@ -265,13 +341,22 @@ export function classifyEchoes(
 ): Array<'own' | 'neighbour' | 'stray' | 'silent'> {
   const texts = units.map((u) => body.slice(u.start, u.end));
   const kinds = texts.map((text, i): 'own' | 'neighbour' | 'stray' | 'silent' => {
-    if (echoesUnit(text, echoes[i])) return 'own';
+    const { unspaced } = units[i];
+    if (echoesUnit(text, echoes[i], unspaced)) return 'own';
     if (opensWith(text, echoes[i])) {
       const near = [texts[i - 1], texts[i + 1]];
       return near.some((t) => t !== undefined && opensWith(t, echoes[i])) ? 'silent' : 'own';
     }
     const near = [texts[i - 1], texts[i + 1]];
-    return near.some((t) => t !== undefined && echoesUnit(t, echoes[i])) ? 'neighbour' : 'stray';
+    if (near.some((t) => t !== undefined && echoesUnit(t, echoes[i], unspaced))) return 'neighbour';
+    const [only, more] = cutTags(echoes[i]).match(CHARACTER_RE) ?? [];
+    if (unspaced && only !== undefined && more === undefined) {
+      const opens = (t: string | undefined): boolean => t?.match(CHARACTER_RE)?.[0] === only;
+      const [own, ...beside] = [text, ...near].map((t) => t !== undefined && opens(cutTags(t)));
+      return own && !beside.some(Boolean) ? 'own' : 'stray';
+    }
+    if (!unspaced || !nearlyOpens(text, echoes[i])) return 'stray';
+    return near.some((t) => t !== undefined && nearlyOpens(t, echoes[i])) ? 'silent' : 'own';
   });
   let from = 0;
   for (let i = 0; i <= kinds.length; i++) {
@@ -472,12 +557,27 @@ export type UnitsRehydrateResult =
 const DEFAULT_CONFIDENCE = 0.9;
 const TRAILING_TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*$`, 'i');
 
-/** Whether the character at `at` opens what follows it. A straight quote or a
-    dash does so only when it does not hang off the text before it: `"Go,"then`
+/* Each guillemet and the one that can open the quotation it closes. */
+const GUILLEMET_PAIRS: Record<string, string> = { '«': '»', '»': '«', '‹': '›', '›': '‹' };
+
+/** Whether the character at `at` opens what follows it. A straight quote, a
+    guillemet (French and German point it opposite ways) or a dash does so only when it does not hang off the text before it: `"Go,"then`
     keeps its closing quote. */
 function opensText(body: string, at: number): boolean {
-  if ('“‘([{'.includes(body[at])) return true;
-  if (!`"'-–—`.includes(body[at])) return false;
+  /* German closes with `“`: while a `„` waits for it, it opens nothing. */
+  if (body[at] === '“' && body.lastIndexOf('„', at) > body.lastIndexOf('“', at - 1)) return false;
+  /* French closes with `»` and German with `«`: while the other one, having opened,
+     waits for it, it opens nothing. Looks no further back than its own line. */
+  const pair = GUILLEMET_PAIRS[body[at]];
+  if (pair) {
+    const open = body.lastIndexOf(pair, at);
+    const waits = open > body.lastIndexOf(body[at], at - 1) && open > body.lastIndexOf('\n', at);
+    /* `«` and `‹` close only with no space before them: a repeated `»` opens nothing. */
+    const hangs = '»›'.includes(body[at]) || !/\s/u.test(body[at - 1] ?? ' ');
+    if (hangs && waits && opensText(body, open)) return false;
+  }
+  if ('“‘([{「『（《【〈〔¿¡„‚'.includes(body[at])) return true;
+  if (!pair && !`"'-–—`.includes(body[at])) return false;
   return at === 0 || /\s/u.test(body[at - 1]) || opensText(body, at - 1);
 }
 
@@ -487,24 +587,28 @@ function splitCut(body: string, wordAt: number, floor: number): number {
   let at = wordAt;
   for (;;) {
     const tag = TRAILING_TAG_RE.exec(body.slice(floor, at));
+    /* French sets a space inside `« ` and `‹ `. */
+    const spaced = /[«‹]\s+$/u.exec(body.slice(floor, at));
     if (tag) at = floor + tag.index;
+    else if (spaced && opensText(body, floor + spaced.index)) at = floor + spaced.index;
     else if (at > floor && opensText(body, at - 1)) at -= 1;
     else return at;
   }
 }
 
-/** U3: the raw offset at which `start` splits `unit`, found on word tokens
-    inside that unit only, or the reason it cannot. */
+/** U3: the raw offset at which `start` splits `unit`, found on word tokens (zh/ja:
+    letters and digits) inside that unit only, or the reason it cannot. */
 function locateSplit(
   body: string,
   unit: Stage2Unit,
   start: string,
 ): number | 'split-not-found' | 'split-ambiguous' {
   const { text, kept } = cutTagsWithMap(body.slice(unit.start, unit.end));
-  if (!cutTags(start).match(WORD_TOKEN_RE)) return 'split-not-found';
+  const pattern = unit.unspaced ? CHARACTER_RE : WORD_TOKEN_RE;
+  if (!cutTags(start).match(pattern)) return 'split-not-found';
   const search = (reading: Reading) => {
-    const tokens = [...reading(text).matchAll(WORD_TOKEN_RE)];
-    const wanted: string[] = reading(cutTags(start)).match(WORD_TOKEN_RE) ?? [];
+    const tokens = [...reading(text).matchAll(pattern)];
+    const wanted: string[] = reading(cutTags(start)).match(pattern) ?? [];
     const found = tokens.flatMap((_, i) =>
       wanted.every((word, k) => tokens[i + k]?.[0] === word) ? [i] : [],
     );
@@ -522,9 +626,10 @@ function locateSplit(
 /** #6490 — whether a split's `start` is how `unit` starts. One longer than the unit must
     be how the text goes on. */
 function startsAt(body: string, unit: Stage2Unit, start: string): boolean {
+  const pattern = unit.unspaced ? CHARACTER_RE : WORD_TOKEN_RE;
   return READINGS.some((reading) => {
     const words = (text: string) =>
-      (reading(cutTags(text)).match(WORD_TOKEN_RE) ?? []).map((word) => word.toLowerCase());
+      (reading(cutTags(text)).match(pattern) ?? []).map((word) => word.toLowerCase());
     const wanted = words(start);
     const have = words(body.slice(unit.start));
     return wanted.length > 0 && wanted.every((word, k) => word === have[k]);

@@ -144,3 +144,116 @@ describe('stage-2 roster order in the units prompt (#6294)', () => {
     expect(rosterOf(prompt)).toEqual(inCastOrder);
   });
 });
+
+describe('stage-2 units prompt echo wording by language (#6180)', () => {
+  const unitLines = '1: x';
+  const builders = [
+    {
+      name: 'chapter',
+      build: (language?: string) =>
+        buildStage2ChapterInbox(
+          'm-1',
+          'Synthetic Book',
+          stage1,
+          chapter,
+          null,
+          unitLines,
+          language,
+        ),
+    },
+    {
+      name: 'chunk',
+      build: (language?: string) =>
+        buildStage2ChunkInbox(
+          'm-1',
+          'Synthetic Book',
+          stage1,
+          chapter,
+          subBody,
+          null,
+          null,
+          null,
+          unitLines,
+          language,
+        ),
+    },
+  ];
+
+  it.each(builders)('$name: the en units prompt is byte-identical', ({ build }) => {
+    expect(build('en')).toMatchSnapshot();
+  });
+
+  it.each(builders)('$name: every other spaced language gets the en wording', ({ build }) => {
+    for (const language of [undefined, 'de', 'ru', 'es', 'fr']) {
+      expect(build(language)).toBe(build('en'));
+    }
+  });
+
+  it.each(builders)('$name: asks zh and ja to echo two characters', ({ build }) => {
+    for (const language of ['zh', 'zh-CN', 'ja', 'ja-JP']) {
+      const flat = build(language).replace(/\s+/g, ' ');
+      expect(flat).toContain("`w` echoes that line's first two characters");
+      expect(flat).not.toContain("echoes that line's first word");
+    }
+  });
+
+  it.each(builders)('$name: words split.start in characters for zh and ja only', ({ build }) => {
+    for (const language of ['zh', 'zh-CN', 'ja', 'ja-JP']) {
+      const flat = build(language).replace(/\s+/g, ' ');
+      expect(flat).toContain('`split.start` is the first six characters of the second part');
+    }
+    for (const language of [undefined, 'en', 'de', 'ru', 'es', 'fr']) {
+      expect(build(language)).not.toContain('split.start');
+    }
+  });
+});
+
+describe('stage-2 units prompt in zh and ja (#6294)', () => {
+  const cast = {
+    characters: [
+      { id: 'bei', name: '贝林', role: 'Mason' },
+      { id: 'bu', name: '布兰', role: 'Mason' },
+    ],
+  } as unknown as Stage1Output;
+  /* 布兰, listed last, is the only one named. */
+  const body = '然后布兰说，布兰走了。';
+  const unitLines = '1: x';
+  const rosterOf = (prompt: string) => [...prompt.matchAll(/"id": "([^"]+)"/g)].map((m) => m[1]);
+  const block = `First the text as the book prints it. Read it to learn who is present and who speaks:
+
+<text>
+${body}
+</text>
+
+The same text again, split into the numbered lines to answer:
+
+${unitLines}`;
+
+  it.each(['zh', 'ja'])('keeps the cast order and gives the %s text as prose', (language) => {
+    const whole = buildStage2ChapterInbox(
+      'm-1',
+      'Synthetic Book',
+      cast,
+      { ...chapter, body },
+      null,
+      unitLines,
+      language,
+    );
+    const section = buildStage2ChunkInbox(
+      'm-1',
+      'Synthetic Book',
+      cast,
+      chapter,
+      body,
+      null,
+      null,
+      null,
+      unitLines,
+      language,
+    );
+    for (const prompt of [whole, section]) {
+      expect(rosterOf(prompt)).toEqual(['bei', 'bu']);
+      expect(prompt.endsWith(`\n\n${block}\n`)).toBe(true);
+    }
+  });
+});
