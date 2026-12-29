@@ -44,7 +44,7 @@ an experimental preview: tried on Windows on a built-in Radeon 780M, not on a se
 card. The app installed, designed Qwen voices and rendered a short chapter there, taking
 about 1.4 times as long as the audio lasts
 ([results](https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-30/6340-radeon-780m.md)).
-Coqui spoke three lines there too, taking about 7 times as long as the audio lasts.
+Coqui spoke three test lines there, run directly and not through the app, taking about 8 times as long as the audio lasts.
 
 | AMD install | torch | torchaudio | Source |
 |---|---|---|---|
