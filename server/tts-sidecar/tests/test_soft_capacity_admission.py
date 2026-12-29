@@ -73,6 +73,20 @@ async def resolve(pc, engine="qwen", model="1.7b", cpu_capable=False, heavy=True
         return adm
 
 
+def test_a_coqui_load_over_the_soft_threshold_prints_no_model(caplog):
+    pc = make({"free": 7000}, peak=4000, soft=100)
+
+    async def body():
+        await resolve(pc, engine="coqui", model=None)
+        return _RAN
+
+    with caplog.at_level("WARNING", logger="sidecar"):
+        run_case(body())
+
+    [line] = [m for m in caplog.messages if "soft recycle threshold" in m]
+    assert "admission (coqui): loading over the soft recycle threshold on cuda:0:" in line
+
+
 def test_soft_capacity_mib_converts_from_decimal_mb(monkeypatch):
     monkeypatch.delenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", raising=False)
     assert main._soft_capacity_mib(CARD_MIB) == SOFT_MIB
