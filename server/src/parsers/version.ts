@@ -103,9 +103,15 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         line of marks alone becomes blank; speech marks `>…<` stay, and a byte order
         mark goes. Headings are detected as before, and a
         quoted Japanese table row keeps its bars (`markCellBars`). Only
-        Markdown changes at 12; books pinned to 1-11 keep their text. */
+        Markdown changes at 12; books pinned to 1-11 keep their text.
+   - 13: #6733: a legacy MOBI filepos TOC label that is not a title is dropped
+        (`isTitleLikeTocLabel` in mobi.ts), by seven rules: empty, too long,
+        contents label, URL, footnote mark, line of dialogue, bare generic word.
+        The chapter is then titled as version 3 titled it. Only legacy MOBI
+        titles (and a body heading a rejected label would have kept, see 4)
+        change at 13; books pinned to 1-12 keep their text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
-export const MANUSCRIPT_EXTRACTOR_VERSION = 12;
+export const MANUSCRIPT_EXTRACTOR_VERSION = 13;
 
 /* Every extractor version from the legacy one to the current: what the parse
    worker parity harness (`scripts/parse-worker-parity.ts`) runs each book at. */

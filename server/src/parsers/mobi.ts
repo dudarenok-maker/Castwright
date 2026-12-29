@@ -255,9 +255,12 @@ export async function parseMobi(
     const spine = guardLibrary(() => lib.getSpine());
     /* #5734, owner decision (a): legacy filepos TOC titles ship behind extractor
        version 4, so books stamped 1-3 keep re-reading with today's titles. An
-       entry that already matched by id keeps winning. */
+       entry that already matched by id keeps winning. From version 13 (#6733) a
+       filepos label that does not look like a title is dropped, after the
+       first-entry-wins choice: the chapter gets no label, so it reads as in v3. */
     if (opts.extractorVersion >= 4) {
       for (const [id, label] of buildFileposLabelMap(toc, spine)) {
+        if (opts.extractorVersion >= 13 && !isTitleLikeTocLabel(label)) continue;
         if (!tocLabels.has(id)) tocLabels.set(id, label);
       }
     }

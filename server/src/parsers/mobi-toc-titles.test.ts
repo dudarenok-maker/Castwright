@@ -102,6 +102,69 @@ describe('legacy MOBI TOC titles (#5734)', () => {
     });
   });
 
+  /* #6733: from version 13 a filepos label that does not look like a title is
+     dropped, and the chapter is titled as version 3 titled it. */
+  describe('non-title TOC labels (#6733)', () => {
+    const at = (buffer: Buffer, extractorVersion: number) =>
+      parseManuscript({ buffer, fileName: 'book.mobi', extractorVersion });
+    const BAD_LABELS: Array<[string, string]> = [
+      ['a 101-code-point label', 'x'.repeat(101)],
+      ['a URL', 'http://www.example.org/'],
+      ['a footnote mark', '[1]'],
+      ['a line of dialogue', '- Режь пальцы!'],
+    ];
+
+    it('T1: a Contents label is dropped at 13 and kept at 12', async () => {
+      const buffer = buildTocMobi(['Contents', 'The Long Tide']);
+      const v13 = await at(buffer, 13);
+      const v12 = await at(buffer, 12);
+      expect(v13.chapters.map((c) => c.title)).toEqual(['Chapter 1', 'Chapter 2', 'Chapter 3', 'The Long Tide']);
+      expect(v12.chapters.map((c) => c.title)).toEqual(['Chapter 1', 'Chapter 2', 'Contents', 'The Long Tide']);
+    });
+
+    it.each(BAD_LABELS)('T2: at 13, %s gives the synthesized "Chapter 3"', async (_name, label) => {
+      const r = await at(buildTocMobi([label, 'The Long Tide']), 13);
+      expect(r.chapters[2].title).toBe('Chapter 3');
+      expect(r.chapters[2].titleSynthesized).toBe(true);
+    });
+
+    it.each([4, 5, 6, 7, 8, 9, 10, 11, 12])('T3: v%i still titles with a bad label', async (v) => {
+      for (const [, label] of BAD_LABELS) {
+        const r = await at(buildTocMobi([label, 'The Long Tide']), v);
+        expect(r.chapters.map((c) => c.title)).toEqual(['Chapter 1', 'Chapter 2', label, 'The Long Tide']);
+      }
+    });
+
+    it('T4: a rejected label leaves the title and body exactly as version 3 gave them', async () => {
+      const buffer = buildTocMobi(
+        ['Contents', 'The Long Tide'],
+        ['<h2>The Real Heading</h2><p>Chapter A body.</p>', '<p>Chapter B body.</p>'],
+      );
+      const v3 = await at(buffer, 3);
+      const v13 = await at(buffer, 13);
+      expect(v13.chapters[2].title).toBe(v3.chapters[2].title);
+      expect(v13.chapters[2].body).toBe(v3.chapters[2].body);
+    });
+
+    it('T5: with good labels, version 13 equals version 12', async () => {
+      const v12 = await at(buildTocMobi(), 12);
+      const v13 = await at(buildTocMobi(), 13);
+      expect(v13.chapters.map((c) => c.title)).toEqual(v12.chapters.map((c) => c.title));
+      expect(v13.chapters.map((c) => c.body)).toEqual(v12.chapters.map((c) => c.body));
+      expect(v13.sourceText).toBe(v12.sourceText);
+    });
+
+    it('T6: a later label for the same chapter does not replace a rejected first one', async () => {
+      const buffer = buildTocMobi(
+        undefined,
+        undefined,
+        '<p><a {A}>Contents</a></p><p><a {A}>Good Title</a></p><p><a {B}>The Long Tide</a></p>',
+      );
+      const r = await at(buffer, 13);
+      expect(r.chapters.map((c) => c.title)).toEqual(['Chapter 1', 'Chapter 2', 'Chapter 3', 'The Long Tide']);
+    });
+  });
+
   it('R4: the fixture is not vacuous (v4 titles differ from v3)', async () => {
     const v3 = await parse(3);
     const v4 = await parse(4);
