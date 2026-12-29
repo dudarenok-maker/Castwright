@@ -5,7 +5,7 @@ const { EventEmitter } = require('node:events');
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
-const { runStep, parseArgs, STEPS } = require('./run-step.js');
+const { runStep, parseArgs, runtimeFolder, RUNTIME_ENTRIES, STEPS } = require('./run-step.js');
 
 const WINDOWS = process.platform === 'win32';
 // Pinokio stops a script on output that matches one of these.
@@ -27,9 +27,14 @@ function put(dir, files) {
   return dir;
 }
 
-/** What a setup cut off during the download leaves behind: no stamp. */
-const unfinished = (t) =>
-  put(path.join(tempDir(t), '.venv'), { 'pyvenv.cfg': '', 'Lib/site-packages/torch/half': '' });
+/**
+ * A temp app folder whose voice engine runtime holds the named files. The default is
+ * what a setup cut off during the download leaves behind: no stamp.
+ */
+function appWith(t, files = { 'pyvenv.cfg': '', 'Lib/site-packages/torch/half': '' }) {
+  const appRoot = tempDir(t);
+  return { appRoot, venvDir: put(path.join(appRoot, 'server', 'tts-sidecar', '.venv'), files) };
+}
 
 /** A spawn that records its calls and ends each child with the given code or error. */
 function fakeSpawn({ code = 0, error } = {}) {
@@ -50,9 +55,9 @@ function fakeSpawn({ code = 0, error } = {}) {
 
 async function run(options) {
   const lines = [];
-  // Never the real runtime folder: an Install may remove what it is pointed at.
-  const venvDir = path.join(os.tmpdir(), 'cw-run-step-no-such-runtime');
-  const code = await runStep({ log: (line) => lines.push(line), venvDir, ...options });
+  // Never the real app folder: an Install may remove the runtime inside it.
+  const appRoot = path.join(os.tmpdir(), 'cw-run-step-no-such-app');
+  const code = await runStep({ log: (line) => lines.push(line), appRoot, env: {}, ...options });
   return { code, lines };
 }
 
@@ -78,7 +83,8 @@ test("the child's exit code is returned and named in the line", async () => {
   assert.equal(code, 3);
   assert.deepEqual(lines, [
     'Error: The voice engine setup failed (exit 3). Check the messages above, then run Update again. ' +
-      'If it fails the same way, press Reset, which rebuilds the voice engine.',
+      'If the messages above say this release needs a fresh reinstall, press Reset, which ' +
+      'rebuilds the voice engine.',
   ]);
 });
 
@@ -176,16 +182,23 @@ test('the CLI exits 1 and prints the line for an unknown step name', () => {
   assert.equal(result.stderr, 'Error: [run-step] unknown step "deploy".\n');
 });
 
-test('Install removes an unfinished runtime, says so, and then runs the step', async (t) => {
-  const venvDir = unfinished(t);
-  const { spawn: start, calls } = fakeSpawn();
-  let thereAtSpawn;
-  const { code, lines } = await run({
+/** An Install's venv step over a temp app folder, with no real setup spawned. */
+const install = (app, options) =>
+  run({
     name: 'venv',
     retryAction: 'Install',
-    venvDir,
+    appRoot: app.appRoot,
+    spawn: fakeSpawn().spawn,
+    ...options,
+  });
+
+test('Install removes an unfinished runtime, says so, and then runs the step', async (t) => {
+  const app = appWith(t);
+  const { spawn: start, calls } = fakeSpawn();
+  let thereAtSpawn;
+  const { code, lines } = await install(app, {
     spawn: (...args) => {
-      thereAtSpawn = fs.existsSync(venvDir);
+      thereAtSpawn = fs.existsSync(app.venvDir);
       return start(...args);
     },
   });
@@ -193,71 +206,133 @@ test('Install removes an unfinished runtime, says so, and then runs the step', a
   assert.equal(calls.length, 1);
   assert.equal(code, 0);
   assert.deepEqual(lines, [
-    `[run-step] Removing the unfinished voice engine runtime at ${venvDir}.`,
+    `[run-step] Removing the unfinished voice engine runtime at ${app.venvDir}.`,
   ]);
 });
 
-test('Install removes a runtime whose stamp cannot be read', async (t) => {
-  const venvDir = put(unfinished(t), { '.venv-stamp.json': '\0\0\0' });
-  await run({ name: 'venv', retryAction: 'Install', venvDir, spawn: fakeSpawn().spawn });
-  assert.equal(fs.existsSync(venvDir), false);
+test('Install removes what a removal cut short left behind, without pyvenv.cfg', async (t) => {
+  for (const files of [
+    { 'Scripts/python.exe': '' },
+    { 'bin/python': '' },
+    { 'Include/x': '', 'Lib/x': '', 'Scripts/python.exe': '' },
+  ]) {
+    const app = appWith(t, files);
+    await install(app);
+    assert.equal(fs.existsSync(app.venvDir), false, Object.keys(files).join(', '));
+  }
+});
+
+test('Install leaves a folder with a foreign entry and no pyvenv.cfg alone', async (t) => {
+  const app = appWith(t, { 'Scripts/python.exe': '', 'my-book.txt': 'chapter one' });
+  const { spawn, calls } = fakeSpawn();
+  const { lines } = await install(app, { spawn });
+  assert.equal(fs.existsSync(path.join(app.venvDir, 'my-book.txt')), true);
+  assert.equal(calls.length, 1, 'the step still runs');
+  assert.deepEqual(lines, []);
+});
+
+test("the runtime entries are the same list as the app's own removal rule", () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'server', 'src', 'diagnostics', 'venv.ts'),
+    'utf8',
+  );
+  const list = source.match(/const RUNTIME_ENTRIES = new Set\(\[([^\]]*)\]\)/);
+  assert.ok(list, 'venv.ts: no RUNTIME_ENTRIES list');
+  const names = list[1]
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map((item) => {
+      if (item.startsWith("'")) return item.slice(1, -1);
+      const constant = source.match(new RegExp(`const ${item} = '([^']+)';`));
+      assert.ok(constant, `venv.ts: no value for ${item}`);
+      return constant[1];
+    });
+  assert.deepEqual([...RUNTIME_ENTRIES].sort(), names.sort());
+});
+
+test("the runtime folder is the app's own server/tts-sidecar/.venv", () => {
+  const app = path.resolve(__dirname, '..', '..');
+  assert.equal(runtimeFolder(), path.join(app, 'server', 'tts-sidecar', '.venv'));
+});
+
+test('Install deletes nothing when SIDECAR_VENV_DIR names another folder', async (t) => {
+  const app = appWith(t);
+  const other = appWith(t).venvDir;
+  const { lines } = await install(app, { env: { SIDECAR_VENV_DIR: other } });
+  assert.equal(fs.existsSync(path.join(other, 'pyvenv.cfg')), true, 'the named folder');
+  assert.equal(fs.existsSync(path.join(app.venvDir, 'pyvenv.cfg')), true, "the app's folder");
+  assert.deepEqual(lines, []);
+});
+
+test("Install still removes it when SIDECAR_VENV_DIR names the app's own folder", async (t) => {
+  const app = appWith(t);
+  await install(app, { env: { SIDECAR_VENV_DIR: app.venvDir + path.sep } });
+  assert.equal(fs.existsSync(app.venvDir), false);
+});
+
+test('Install removes a runtime whose stamp does not parse', async (t) => {
+  for (const stamp of ['\0\0\0', 'null', '']) {
+    const app = appWith(t, { 'pyvenv.cfg': '', '.venv-stamp.json': stamp });
+    await install(app);
+    assert.equal(fs.existsSync(app.venvDir), false, JSON.stringify(stamp));
+  }
 });
 
 test('Install never removes a stamped runtime', async (t) => {
-  const venvDir = put(unfinished(t), { '.venv-stamp.json': '{"profile":"cpu"}' });
-  const { lines } = await run({
-    name: 'venv',
-    retryAction: 'Install',
-    venvDir,
-    spawn: fakeSpawn().spawn,
-  });
-  assert.equal(fs.existsSync(path.join(venvDir, 'pyvenv.cfg')), true);
+  const app = appWith(t, { 'pyvenv.cfg': '', '.venv-stamp.json': '{"profile":"cpu"}' });
+  const { lines } = await install(app);
+  assert.equal(fs.existsSync(path.join(app.venvDir, 'pyvenv.cfg')), true);
+  assert.deepEqual(lines, []);
+});
+
+test('Install deletes nothing when the stamp is there but cannot be read', async (t) => {
+  // A folder where the file should be: reading it fails with something other than ENOENT.
+  const app = appWith(t, { 'pyvenv.cfg': '', '.venv-stamp.json/held': '' });
+  const { spawn, calls } = fakeSpawn();
+  const { lines } = await install(app, { spawn });
+  assert.equal(fs.existsSync(path.join(app.venvDir, 'pyvenv.cfg')), true);
+  assert.equal(calls.length, 1, 'the setup decides');
   assert.deepEqual(lines, []);
 });
 
 test('Update, and any other step, never removes an unfinished runtime', async (t) => {
-  const venvDir = unfinished(t);
+  const app = appWith(t);
   for (const [name, retryAction] of [
     ['venv', 'Update'],
     ['build', 'Install'],
     ['lan-certs', 'Install'],
   ]) {
-    await run({ name, retryAction, venvDir, spawn: fakeSpawn().spawn });
-    assert.equal(fs.existsSync(path.join(venvDir, 'pyvenv.cfg')), true, `${name} ${retryAction}`);
+    await install(app, { name, retryAction });
+    const kept = fs.existsSync(path.join(app.venvDir, 'pyvenv.cfg'));
+    assert.equal(kept, true, `${name} ${retryAction}`);
   }
 });
 
 test('Install does not delete through a link to a folder', async (t) => {
-  const target = unfinished(t);
-  const link = path.join(tempDir(t), '.venv');
+  const target = appWith(t).venvDir;
+  const appRoot = put(tempDir(t), { 'server/tts-sidecar/placeholder': '' });
+  const link = runtimeFolder(appRoot);
   fs.symlinkSync(target, link, WINDOWS ? 'junction' : 'dir');
-  const { lines } = await run({
-    name: 'venv',
-    retryAction: 'Install',
-    venvDir: link + path.sep,
-    spawn: fakeSpawn().spawn,
-  });
+  const { lines } = await install({ appRoot });
   assert.equal(fs.existsSync(path.join(target, 'Lib', 'site-packages', 'torch', 'half')), true);
   assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
   assert.deepEqual(lines, []);
 });
 
-test('Install leaves a folder that is not a virtual environment alone', async (t) => {
-  const venvDir = put(tempDir(t), { 'my-book.txt': 'chapter one' });
-  const { spawn, calls } = fakeSpawn();
-  const { lines } = await run({ name: 'venv', retryAction: 'Install', venvDir, spawn });
-  assert.equal(fs.existsSync(path.join(venvDir, 'my-book.txt')), true);
-  assert.equal(calls.length, 1, 'the step still runs');
-  assert.deepEqual(lines, []);
+test('the removal waits out a brief Windows file lock', async (t) => {
+  const app = appWith(t);
+  const calls = [];
+  await install(app, { remove: (...args) => calls.push(args) });
+  assert.deepEqual(calls, [
+    [app.venvDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }],
+  ]);
 });
 
 test('a runtime that cannot be removed stops Install and says what to do', async (t) => {
-  const venvDir = unfinished(t);
+  const app = appWith(t);
   const { spawn, calls } = fakeSpawn();
-  const { code, lines } = await run({
-    name: 'venv',
-    retryAction: 'Install',
-    venvDir,
+  const { code, lines } = await install(app, {
     spawn,
     remove: () => {
       throw new Error('EBUSY: resource busy or locked');
@@ -268,7 +343,7 @@ test('a runtime that cannot be removed stops Install and says what to do', async
   assert.equal(
     lines.at(-1),
     'Error: The unfinished voice engine runtime could not be removed: EBUSY: resource busy or ' +
-      `locked. Close anything using ${venvDir}, delete that folder, then run Install again.`,
+      `locked. Close anything using ${app.venvDir}, delete that folder, then run Install again.`,
   );
 });
 

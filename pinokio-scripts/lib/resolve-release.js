@@ -130,7 +130,7 @@ const REQUIREMENTS_DIR = path.join('server', 'tts-sidecar', 'requirements');
  * @param {string} [cwd]
  * @throws {Error} if git checkout fails and recovery fails
  */
-function renormalizeRequirementsCrlf(cwd = process.cwd()) {
+function renormalizeRequirementsCrlf(cwd = process.cwd(), { write = writeFileSync } = {}) {
   const dir = path.join(cwd, REQUIREMENTS_DIR);
   if (!existsSync(dir)) return;
 
@@ -196,46 +196,44 @@ function renormalizeRequirementsCrlf(cwd = process.cwd()) {
     );
   }
 
-  // Verify that checkout actually restored the files
-  const restored = readdirSync(dir).filter((name) => name.endsWith('.txt'));
-  if (restored.length === 0) {
-    // Checkout succeeded (didn't throw) but produced no files. Restore backup and error.
-    for (const [name, content] of Object.entries(backup)) {
-      try {
-        writeFileSync(path.join(dir, name), content);
-      } catch {
-        /* swallow recovery failures */
-      }
+  // Verify each backed-up file is back. One that git does not track cannot come back from
+  // 'git checkout --': writing it back is enough (#6548). Files that could not be read,
+  // and so were not backed up, are git's to restore.
+  const gone = Object.keys(backup).filter((name) => !existsSync(path.join(dir, name)));
+  if (gone.length === 0) return;
+  const tracked = trackedRequirements(cwd);
+  // Collect ALL the failures before throwing, so the error names all of them.
+  const failed = [];
+  for (const name of gone) {
+    let written = true;
+    try {
+      write(path.join(dir, name), backup[name]);
+    } catch {
+      written = false;
     }
-    throw new Error(
-      `git checkout succeeded but no .txt files were restored to ${REQUIREMENTS_DIR}/. ` +
-      `Attempted to restore from backup. Please verify ${REQUIREMENTS_DIR}/ files are intact and retry.`
-    );
+    if (!written || !tracked || tracked.has(name)) failed.push(name);
   }
-
-  // Verify each backed-up file was restored. Only verify files that were
-  // successfully backed up — files that failed to read are not our concern
-  // (e.g., permissions, in-use), as they should be restored by git checkout.
-  // Files that were never in git (untracked) won't come back from 'git checkout --'.
-  // Collect ALL missing files before throwing, so the error names all of them.
-  const missingBackedupFiles = [];
-  for (const name of Object.keys(backup)) {
-    if (!existsSync(path.join(dir, name))) {
-      missingBackedupFiles.push(name);
-      // This file failed to be restored by git checkout. Restore from backup.
-      try {
-        writeFileSync(path.join(dir, name), backup[name]);
-      } catch {
-        /* swallow recovery failures; will be reported in error below */
-      }
-    }
-  }
-  if (missingBackedupFiles.length > 0) {
+  if (failed.length > 0) {
     throw new Error(
       `git checkout succeeded but backed-up file(s) are missing from ${REQUIREMENTS_DIR}/: ` +
-      missingBackedupFiles.join(', ') + '. ' +
+      failed.join(', ') + '. ' +
       `Attempted to restore from backup. Please verify ${REQUIREMENTS_DIR}/ files are intact and retry.`
     );
+  }
+}
+
+/** The names git tracks in the requirements folder, or null when it cannot say. */
+function trackedRequirements(cwd) {
+  try {
+    const listed = execFileSync('git', ['ls-files', '--', REQUIREMENTS_DIR], {
+      cwd,
+      encoding: 'utf8',
+      env: scrubGitEnv(),
+      windowsHide: true,
+    });
+    return new Set(listed.split('\n').filter(Boolean).map((file) => path.basename(file)));
+  } catch {
+    return null;
   }
 }
 

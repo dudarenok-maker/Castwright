@@ -205,11 +205,9 @@ test('renormalizeRequirementsCrlf restores only unrestorable files, not all back
   // OLD BUG: would restore ALL files from backup (overwriting tracked files with stale CRLF)
   // NEW FIX: should only restore untracked from backup, not overwrite tracked files
 
-  assert.throws(
-    () => renormalizeRequirementsCrlf(repo),
-    /backed-up file.*missing|missing.*from/,
-    'should throw because untracked file cannot be restored'
-  );
+  // It was written back, so this is not a failure (#6548).
+  renormalizeRequirementsCrlf(repo);
+  assert.equal(fs.readFileSync(untrackedFile, 'utf8'), 'untracked-content\n');
 
   // The crucial assertion: tracked files must retain their fresh LF content
   // from git checkout, NOT stale CRLF bytes from the backup
@@ -240,7 +238,7 @@ test('renormalizeRequirementsCrlf restores only unrestorable files, not all back
   fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-test('renormalizeRequirementsCrlf restores all missing files when multiple are unrestorable', () => {
+test('renormalizeRequirementsCrlf puts back every untracked file and does not fail', () => {
   // Regression test for PR #2799 pass-3 finding: when multiple files cannot
   // be restored by git checkout (e.g., untracked files), the old code would
   // throw on the FIRST missing file, leaving subsequent ones unrestored and
@@ -273,31 +271,9 @@ test('renormalizeRequirementsCrlf restores all missing files when multiple are u
   fs.writeFileSync(untrackedFile1, testContent1);
   fs.writeFileSync(untrackedFile2, testContent2);
 
-  // Call renormalizeRequirementsCrlf. It will:
-  // 1. Find all three files and back them up (tracked + 2 untracked)
-  // 2. Delete all three
-  // 3. Run 'git checkout -- server/tts-sidecar/requirements'
-  //    - Git restores tracked file
-  //    - Git cannot restore untracked files (not in index)
-  // 4. Verification finds both untracked files missing
-  // OLD BUG: would attempt to restore first untracked, then throw immediately
-  //          without checking/restoring the second untracked file
-  // NEW FIX: should restore both untracked and throw error naming both
-
-  let caughtError;
-  try {
-    renormalizeRequirementsCrlf(repo);
-  } catch (e) {
-    caughtError = e;
-  }
-
-  assert.ok(caughtError, 'should throw an error when untracked files cannot be restored');
-
-  // Verify the error message contains BOTH untracked filenames
-  const errorMsg = caughtError.message;
-  assert.match(errorMsg, /backed-up file.*missing|missing.*from/, 'error message format should match');
-  assert.match(errorMsg, /untracked1\.txt/, 'error message must name first untracked file');
-  assert.match(errorMsg, /untracked2\.txt/, 'error message must name second untracked file');
+  // git checkout restores base.txt only; both untracked files are written back from the
+  // backup, which is not a failure (#6548).
+  renormalizeRequirementsCrlf(repo);
 
   // Verify BOTH files were restored from backup (not just the first)
   // This is the critical regression test: both should exist on disk
@@ -325,6 +301,51 @@ test('renormalizeRequirementsCrlf restores all missing files when multiple are u
   );
 
   fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+/**
+ * A clone holding one tracked and one untracked requirements file.
+ * @param {string} [hook] shell commands git runs after `git checkout -- <dir>`
+ */
+function requirementsRepo(t, hook) {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'resolve-release-hook-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const reqDir = path.join(repo, 'server', 'tts-sidecar', 'requirements');
+  fs.mkdirSync(reqDir, { recursive: true });
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true });
+  git('init', '-q');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.name', 'test');
+  git('config', 'commit.gpgsign', 'false');
+  git('config', 'core.hooksPath', '.git/hooks');
+  fs.writeFileSync(path.join(reqDir, 'base.txt'), 'torch\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'initial');
+  fs.writeFileSync(path.join(reqDir, 'extra.txt'), 'mine\n');
+  if (hook) {
+    const file = path.join(repo, '.git', 'hooks', 'post-checkout');
+    fs.writeFileSync(file, `#!/bin/sh\n${hook}\n`, { mode: 0o755 });
+  }
+  return { repo, reqDir };
+}
+
+test('renormalizeRequirementsCrlf still fails for a file it cannot put back', (t) => {
+  const { repo } = requirementsRepo(t);
+  const write = () => {
+    throw new Error('EACCES');
+  };
+  assert.throws(() => renormalizeRequirementsCrlf(repo, { write }), /missing from .*extra\.txt/);
+});
+
+test('renormalizeRequirementsCrlf still fails for a tracked file git did not restore', (t) => {
+  // The hook takes the tracked file away again, so git has not restored it.
+  const { repo, reqDir } = requirementsRepo(t, 'rm -f server/tts-sidecar/requirements/base.txt');
+  assert.throws(
+    () => renormalizeRequirementsCrlf(repo),
+    (error) => /missing from .*base\.txt/.test(error.message) && !/extra/.test(error.message),
+  );
+  assert.equal(fs.readFileSync(path.join(reqDir, 'base.txt'), 'utf8').trim(), 'torch');
 });
 
 // #6548 — Pinokio reads no exit code, so every failure of the command line has to print
