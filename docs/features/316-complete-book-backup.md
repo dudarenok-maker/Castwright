@@ -1,0 +1,158 @@
+---
+status: active
+shipped: null
+owner: dudarenok-maker
+---
+
+# 316 — A book backup that brings everything back
+
+> Status: active
+> Key files: `server/src/export/build-portable-book.ts`, `server/src/routes/exports-portable.ts`, `server/src/import/scan-import-folder.ts`, `src/routes/index.tsx`, `src/components/listen/listen-download-section.tsx`
+> URL surface: Listen, "Portable bundle" tile; Library, "Import portable bundle"
+> OpenAPI ops: `GET /api/books/{bookId}/export/portable`, `POST /api/import/portable`
+> Issues: #6396 (cast and text corrections are missing), #6462 (import stops at 50 MB). Builds on plan 75.
+
+## Benefit / Rationale
+
+- **User:** a restored book has its cast, voice choices and text corrections. Today it has none of them, and says the cast is confirmed. A backup of a normal-length book (365 to 567 MB of audio) can be imported at all.
+- **Technical:** the import no longer holds a whole book in memory.
+- **Architectural:** one list says which book files travel, and packer and importer both use it.
+
+## Owner decision (2026-12-27)
+
+Voice files stay out. The backup keeps which voice each character has. On another computer, designed and cloned voices must be designed or cloned again before new audio is made; existing audio plays. The tile and the guide say so. Importing voice files waits for the safety work in #485.
+
+## Design
+
+### 1. What travels
+
+New file `server/src/workspace/portable-files.ts`, used by packer and importer:
+
+```ts
+export const PORTABLE_CAST_FILES = ['cast.json', 'cast-id-history.json', 'cast-merges.json', 'cast-merge-suggestions.json', 'cast-reuse-carryover.json'] as const;
+export const PORTABLE_EDITS_FILE = 'manuscript-edits.json';
+export function checkPortableCast(bytes: Buffer): string | null;   // null = fine, else what is wrong
+export function checkPortableEdits(bytes: Buffer): string | null;
+```
+
+`checkPortableCast`: valid JSON (a leading BOM is allowed, as `readJson` allows it), an object with a `characters` array, and every row an object with a non-empty string `id`. `checkPortableEdits`: a valid JSON object, and `sentences`, when present, an array.
+
+The files sit at the top level of the zip under these names, after `manuscript-hints.json` and before `audio/`: the cast files in list order, then the edits. A file that is not on disk is left out. `cast-reuse-carryover.json` travels because after a re-parse, and before the next analysis, it is the only place that holds the voice choices. `PORTABLE_SCHEMA_VERSION` stays 1: an older release skips names it does not know.
+
+Still left out: `revisions.json` (it points at earlier takes that do not travel), `script-review-pending.json`, `restructure-edits-journal.json`, analysis state, listening progress and stats.
+
+### 2. Export reads one moment in time
+
+An autosave can land between two reads. The export job opens one short `withBookOpRetry(bookId)` span (a chapter commit can hold the book longer than one wait). In it:
+
+- `consumeRestructureEditsJournal(book)`, so an interrupted chapter change is finished first. If a journal exists and another job is registered for the book, or the journal is still there afterwards, the export answers 409 with the sentence of `PendingRestructureJournalError`;
+- the parsed `state.json` from the handle (never its raw bytes: recovery and migration would be lost), and the bytes of the cast files, the edits, `change-log.json` and `manuscript-hints.json`.
+
+Audio, cover, manuscript and zip work stay outside the span. `BOOK_GONE` answers 404. The 409 is decided before the route's catch-all, which turns everything else into its fixed 500.
+
+`cast.json` or `manuscript-edits.json` that fails its check fails the export: a backup never drops them silently and never contains what the import would refuse. The other files ship as they are, with a warning in the log when they are not JSON.
+
+`buildPortableBundle(bookDir, state)` keeps working for its tests: without a snapshot it reads the files itself.
+
+### 3. Import into a free folder, or as a renamed copy
+
+- The two checks run on the entries. A failure is `InvalidBundleError('malformed_cast' | 'malformed_edits')`, a 400, with nothing written. The other cast files are staged as they are; one that is not JSON is dropped with a warning, as bad hints are today.
+- They are staged under `.audiobook/`, byte for byte, except in section 4.
+- `sentencesPredateChapters`: when the bundle carries the edits, the marker in the bundle's own `state.json` is kept, because it describes those edits. Without the edits it is dropped, as today.
+- The 201 answer gains `restored: 'complete' | 'no-cast' | 'not-confirmed'`. `no-cast`: `state.castConfirmed` is true and there is no `cast.json` entry (a backup from an older version, or of a book restored from one). `castConfirmed` is not cleared, because that would send a finished book back to the cast step. `not-confirmed`: `state.castConfirmed` is not true.
+- **A book whose cast was not confirmed** is analysed again after a restore, because the analysis cache does not travel, and that run writes new sentences. The app says so (section 7). For a confirmed book the saved text is used as it is.
+
+### 4. A copy beside its original gets its own voices
+
+When another book in this library already has the bundle's `bookId` (`bookIdTakenIn`, not "the new book got a new id": a renamed import always gets one), the copy's rows would point at the original's voice files, and a design in one book would change the other. Marks on the rows do not prevent that: a design finds rows by the file they render from, and most rows have no mark it reads.
+
+So the import makes voice files for the copy, inside the library. New exported function beside `mintVoiceCopy` in `server/src/routes/qwen-voice.ts`:
+
+```ts
+/** #6396: `rows` stop sharing Qwen voices with the original book; `undo` removes what was made. */
+export async function mintVoicesForBookCopy(rows: CastCharacter[], originalBookId: string): Promise<{ rows: CastCharacter[]; undo: () => Promise<void> }>;
+```
+
+- Rows are grouped by key (`qwenStorageKey(row, row.id)`), with or without a Qwen slot. One `mintVoiceCopy(key, true, true)` per group, and every row of the group gets the new `voiceUuid`. The third argument records on the new voice which key it was copied from: the copy's chapters were rendered under that key, and without the record the changed-voice check would report every one of them. A design in the copy drops the record. A row with a slot gets its slot built anew, as `readRowForDesign` does; a row without one gets none.
+- A group with no voice file and no slot (nobody designed that character yet) gets a fresh `voiceUuid`, recorded with `recordSeparatedVoice(uuid, UNNAMED_OWN_STAMP)`. Otherwise its first design in one book would be written onto the other book's row. `undo` removes that record too.
+- Every row of the copy gets the original's `bookId` in `declinedVoiceFrom`, so a later analysis does not link the copy back. It is added to the array directly, not through `withDeclineMark`, which also ends a voice shared by two characters of the copy.
+- The voice is left as it is for a library or cloned slot (My voices), for a slot whose voice file is missing, and for a row whose `voiceUuid` is a My voices entry's (`isLibraryVoiceUuid`, PR #6461) even when its slot has no `libraryUuid`. A clone's file is never copied.
+- A voice that is being saved at that moment refuses the import with 409 and that error's own sentence. Nothing is placed, and the copies made so far are removed.
+- The rows of `cast-reuse-carryover.json` go through the same step when `cast.json` is absent or has no characters.
+- The copies are made before the path claim is taken, on an unlocked look at the library's ids. Under the claim the question is asked again; if the answer changed, the copies are undone and the import starts over once, then refuses with "try again". A later failure undoes them only while no cast naming them is on disk: once an overwrite has placed `cast.json` or the carryover, they stay.
+- Known effects: a row that followed a third book's voice stops following it in the copy. In a series, preset and engine changes made for the whole series still reach both books, as between any two books of a series.
+
+### 5. Import over an existing book (`onConflict=overwrite`, API only)
+
+A bundle with no edits, no `cast.json` and no `cast-reuse-carryover.json` behaves exactly as today. Otherwise, under the path claim, in this order:
+
+1. The existing `state-json` hold and rename loop: `state.json`, hints, the edits, then the rest except the cast files. `state.json` lands with `sentencesPredateChapters` set whenever the target has local sentences or the bundle carries edits, so a crash from here on leaves the safe answer. A bundle with a cast and no edits removes the local edits in this hold: they name characters of the old cast. A bundle with edits, or with a cast, removes the local `script-review-pending.json`.
+2. After that hold is released: `withCastLock(targetDir)`, then the cast history lock (new export `withCastIdHistoryLock(bookDir, fn)` in `store/cast-id-history.ts`, same key as its other functions). In it the cast files are replaced as a set: a file of `PORTABLE_CAST_FILES` that the bundle does not carry is removed. This step runs only when the bundle carries `cast.json` or `cast-reuse-carryover.json`: a bundle with edits and neither of them leaves the local cast files alone.
+3. The analysis cache of the kept `manuscriptId` is cleared (`clearAnalysisCacheWithRetry`). This and the two `removeManuscript` calls stay in the existing `finally`, and run whenever the bundle's `state.json` landed, also when step 1 or 2 failed: otherwise an analysis started after the failure would replay old chapters. Steps 4 and 5 run only when 1 to 3 succeeded.
+4. The marker is taken off through `updateStateAtDir` (`book`, then `state-json`), after the first hold is released, unless the bundle's own `state.json` has it and the bundle carries the edits.
+5. The chapter takes are installed, as today.
+
+Holding the two locks one after the other keeps the documented lock order. A failure in steps 1 to 4, once `state.json` landed, leaves the marker on if it was set. A failure in step 5 is reported as today, with the marker already settled. The error reaches the caller, and importing again repairs the book. Section 4 applies when the book keeps an id other than the bundle's and another book has the bundle's id.
+
+### 6. Large backups (#6462)
+
+- The importer takes `importPortableBundle(source: Buffer | { path: string }, opts)`. From a path it opens the zip there; `audio/` entries are streamed into the staging folder, every other entry the importer uses is read into memory, and an entry it does not use is never read (of the `cover.*` entries, only those tried for the one cover). A non-audio entry it reads that is over 100 MB is `InvalidBundleError('entry_too_large')`. It must not depend on the order of entries. On every exit the zip is closed and open streams are ended **before** the staging folder is removed: Windows keeps an open file. `assertContained` stays on every staged name.
+- The route writes the upload to a file in a fresh `makeStagingDir()` (multer `diskStorage`), with a limit of 4 GB. multer runs inside the handler's own `try`/`finally`, so an aborted or refused upload is removed too. Over the limit: 413, `error: 'bundle_too_large'`, message "This backup is larger than 4 GB, so it can't be imported here."
+- Node ends any request that is still arriving after 5 minutes, which a phone or laptop on Wi-Fi reaches with a normal book. Every HTTP and HTTPS server the app starts sets `requestTimeout` to one hour.
+- An import needs about twice the backup's size in free disk space for a short time. The guide says so.
+- The export still builds the zip in memory, as today. Changing that is out of scope.
+
+### 7. What the app says
+
+- Tile: "Everything in this book: text and your corrections, cast, audio and cover. Designed and cloned voices are not included."
+- After an import: `complete` "Imported: {title}" as today. `no-cast` "Imported: {title}. This backup has no cast, so voice choices and text corrections may be missing." `not-confirmed` "Imported: {title}. Its cast wasn't confirmed yet, so the book needs to be analysed again."
+- A refused import **or export** shows the server's sentence, not raw JSON. The sentence is in `message`, or in `error` when there is no `message` (`book_busy`).
+- `docs/wiki/Exporting.md` and `docs/wiki/Library-Management.md` say what is and is not in a backup, that voices must be made again on another computer, that a book is best backed up after its cast is confirmed, and the disk space note. Plan 75's layout, excluded files, conflict table and size note are brought up to date.
+
+## Tasks
+
+All tasks ship in one PR: between tasks 2 and 3b a copy still uses the original's voice files. Task 3a and everything after it need PR #6461 merged.
+
+1. Export: sections 1 and 2.
+2. Import into a free folder or as a copy: section 3, with `restored` in `openapi.yaml`. Until task 4 an overwrite ignores the cast files and the edits.
+3. A copy gets its own voices, section 4. 3a: `mintVoicesForBookCopy`. 3b: its use in the import and the route.
+4. Import over an existing book: section 5.
+5. The importer reads from a file on disk: section 6, first point.
+6. The upload route and the request time: section 6, the rest, with the 413 in `openapi.yaml`.
+7. What the app says, and the two release notes: section 7 without the guide pages.
+8. Guide pages and plan 75.
+
+## Invariants to preserve
+
+- A bundle never carries a voice file, a voice sample or the listening position.
+- `state.json` in a fresh import is written under the `state-json` lock of its final path; a cast written over an existing book is written under its cast lock. The guard test cannot see this write, so a test holds the lock and sees the import wait.
+- Lock order in CLAUDE.md is unchanged. No new lock class.
+- A round trip of a book through export and a fresh import gives the same `cast.json` and `manuscript-edits.json` bytes when the original is not in the library.
+
+## Test plan
+
+### Automated coverage
+
+- Vitest server: `build-portable-book.test.ts`, `exports-portable.test.ts`, `scan-import-folder*.test.ts`. The reporter's case end to end through the two routes: three characters, one corrected sentence, export, delete the book, import; the state answer has the same three characters and the corrected sentence, `castConfirmed` true.
+- A copy beside its original, for a book in a series and a standalone one, with one row of each kind (a `voiceUuid` and no `voiceId`; a `voiceId` equal to the row id; neither; another row's `voiceId`; a My voices row; a row whose voice file is missing; a character nobody designed yet; a row on a My voices uuid whose slot has no `libraryUuid`): a design in the copy leaves the original's voice files and cast rows byte for byte the same, and the other way round.
+- Overwrite: the cast set is replaced whole; a failure in each of steps 2 to 4 of section 5 leaves the marker set, the analysis cache is empty after a failure in step 2, and a second import repairs the book.
+- A bundle over 50 MB imports from a file on disk.
+- Vitest frontend: tile text, the three toasts, the refused import and export messages.
+
+### Manual acceptance walkthrough
+
+1. Export the largest book in the library (about 600 MB of audio), import it in a second workspace. The cast page, a corrected sentence and the audio match.
+2. Import it again beside the original. Before any design, the copy shows no changed voices. Design a new voice for one character in the copy. The original's character sounds as before.
+
+Owed: row A160 of [`docs/testing/onbox-acceptance-register.md`](../testing/onbox-acceptance-register.md).
+
+## Out of scope
+
+- Voice files in the backup (#485).
+- Restoring the analysis cache. Two known limits follow: a book whose cast was not confirmed is analysed again, and a chapter with no readable text shows as not finished, as it does today.
+- A backup of the whole library.
+- Repairing books imported from older backups: import a new backup instead.
+
+## Ship notes
+
+Not shipped yet.

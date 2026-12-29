@@ -1017,6 +1017,34 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(double.units).not.toHaveBeenCalled();
   });
 
+  /* #6682 — `“` closes German dialogue. German is not on the unit list yet, so the
+     `units` override takes the chapter to the gate. */
+  const german = async (body: string) => {
+    const double = unitsDouble();
+    await run(double.analyzer, { ...wrappedChapter, body }, {
+      outputShapeOverride: 'units',
+      stageCall: { language: 'de' } as StageCall,
+    });
+    return double;
+  };
+
+  it('does not take German dialogue, one paragraph per line, for wrapped text', async () => {
+    const body = Array.from({ length: 12 }, (_, i) => `„Die Lampe Nummer ${10 + i} brennt noch.“`);
+    const double = await german(body.join('\n'));
+
+    expect(skipLines()).toEqual([]);
+    expect(double.units).toHaveBeenCalled();
+  });
+
+  it('runs German text broken in mid-sentence as full text', async () => {
+    const double = await german(Array(14).fill('und die Boote schlugen leise gegen die').join('\n'));
+
+    expect(skipLines()).toEqual([
+      '[analysis:stage2-units] skipped: line breaks inside paragraphs ch=7 (language)',
+    ]);
+    expect(double.units).not.toHaveBeenCalled();
+  });
+
   it('gates `shadow` the same way', async () => {
     vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'shadow');
     const double = unitsDouble();

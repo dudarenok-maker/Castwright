@@ -23,7 +23,8 @@
  * (a .bak is written first per file).
  *
  * Env:
- *   CACHE_DIR  analysis-cache directory (default: server/handoff/cache)
+ *   CACHE_DIR  analysis-cache directory (default: <workspace>/.analysis-cache, the
+ *              workspace resolved as the server does: scripts/lib/resolve-workspace.mjs)
  *
  * Usage:
  *   node scripts/migrate-emotion-from-tags.mjs            # dry run
@@ -32,13 +33,12 @@
  */
 
 import { readdirSync, readFileSync, writeFileSync, existsSync, copyFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
+import { analysisCacheDirIn, resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
 const CACHE_DIR = process.env.CACHE_DIR
   ? resolve(process.env.CACHE_DIR)
-  : resolve(__dirname, '..', 'server', 'handoff', 'cache');
+  : analysisCacheDirIn(resolveWorkspaceRoot());
 const APPLY = process.argv.includes('--apply');
 
 /* Mirror of server/src/parsers/audio-tags.ts:AUDIO_TAGS + the fs-25 mapping. */

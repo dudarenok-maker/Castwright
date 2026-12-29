@@ -837,3 +837,62 @@ for (const dts of ['scripts/lib/server-owner.d.mts', 'scripts/lib/node-runtime-g
     assert.equal(computeScopes([dts]).step_typecheck, true);
   });
 }
+
+// #6614 -- the real runner in a fixture with no sidecar venv: reported as
+// skipped, the run passes, and nothing is cached as green. The stubbed second
+// half pins only that verify-cache still reads exit 0 as a pass and exit 1 as a
+// fail; the runner's own exit codes are pinned in run-sidecar-tests.test.mjs.
+test('runPipeline: test:sidecar with no venv prints [skip], passes and is not cached; exit 0/1 still read as pass/fail (#6614)', async () => {
+  const dir = makeGitFixture();
+  for (const rel of ['run-sidecar-tests.mjs', 'lib/is-main-module.mjs']) {
+    const to = join(dir, 'scripts', rel);
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, readFileSync(join(HERE, '..', rel), 'utf8'), 'utf8');
+  }
+  const setScript = (script) =>
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({ name: 'skip-fixture', private: true, scripts: { 'test:sidecar': script } }),
+      'utf8',
+    );
+  setScript('node scripts/run-sidecar-tests.mjs');
+  gitAt(dir, ['add', '.']);
+  gitAt(dir, ['commit', '-q', '-m', 'fixture']);
+
+  const run = async () => {
+    const logs = [];
+    const originalLog = console.log;
+    console.log = (...args) => logs.push(args.join(' '));
+    try {
+      const result = await runPipeline({
+        argv: ['--steps', 'test:sidecar'],
+        cwd: dir,
+        env: { ...scrubGitEnvForThrowawayRepo(process.env), SKIP_CONTENTION_CHECK: '1' },
+      });
+      return { result, out: logs.join('\n') };
+    } finally {
+      console.log = originalLog;
+    }
+  };
+  const cached = () => loadCache(join(dir, '.verify-cache.json')).steps?.['test:sidecar'];
+
+  for (let i = 0; i < 2; i += 1) {
+    const { result, out } = await run();
+    assert.equal(result, 0, out);
+    assert.match(out, /^\[skip\] test:sidecar \(some or all tests did NOT run/m);
+    assert.doesNotMatch(out, /\[(pass|cached|fail)\] test:sidecar/);
+    assert.equal(cached(), undefined, 'a skip must not be cached as green');
+  }
+
+  setScript('node -e "process.exit(1)"');
+  const failed = await run();
+  assert.equal(failed.result, 1, failed.out);
+  assert.match(failed.out, /\[fail\] test:sidecar \(exit 1/);
+  assert.equal(cached(), undefined);
+
+  setScript('node -e "process.exit(0)"');
+  const passed = await run();
+  assert.equal(passed.result, 0, passed.out);
+  assert.match(passed.out, /\[pass\] test:sidecar/);
+  assert.ok(cached(), 'a real pass is still cached');
+});

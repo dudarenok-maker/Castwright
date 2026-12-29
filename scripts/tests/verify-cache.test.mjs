@@ -451,6 +451,12 @@ test('stepTouchedByDiff: docs/testing/6028-embedded-quote-calibration.md diff ma
   assert.equal(stepTouchedByDiff(stepByName['test:server'], diff), true);
 });
 
+test('stepTouchedByDiff: a stale-chapters.ts / audio-tags.ts diff matches test:server via extraFiles (analysis-cache-rebuild.test.ts loads them at runtime, #6708)', () => {
+  for (const f of ['src/lib/stale-chapters.ts', 'src/lib/audio-tags.ts']) {
+    assert.equal(stepTouchedByDiff(stepByName['test:server'], [f]), true, f);
+  }
+});
+
 test('stepTouchedByDiff: a frontend diff is in scope for test, not test:server', () => {
   const diff = ['src/views/listen.tsx'];
   assert.equal(stepTouchedByDiff(stepByName['test'], diff), true);

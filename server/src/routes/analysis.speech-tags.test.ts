@@ -35,7 +35,7 @@ const CASES: Case[] = [
   ['behind a colon, no verb', 'zh', '王明：“好，”李华答道：“是。”', [null, 'anne']],
   ['dash in front of the clause', 'zh', '“走吧，”——王明说道：“快。”', ['tom', 'tom']],
   // A gap ending in a colon stops an earlier tag, with or without a listed verb.
-  ['unlisted verb', 'zh', '王明問道：「好嗎？」李华說：「好。」', ['tom', null]],
+  ['unlisted verb', 'zh', '王明問道：「好嗎？」李华曰：「好。」', ['tom', null]],
   ['no verb', 'zh', '王明说道：“走吧。”李华：“好。”', ['tom', null]],
   ['no colon', 'zh', '王明说道：“走吧。”天很黑。“快。”', ['tom', 'tom']],
   // Every other language has no colon rule: the answers below are the ones from

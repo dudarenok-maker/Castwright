@@ -239,6 +239,10 @@ const MAIN_COVERED = [
     file: 'a file under the state-language guard scan scope (STATE_LANGUAGE_GUARD_SCAN_GLOB)',
     base: REPO_ROOT,
   },
+  /* #6708: analysis-cache-rebuild.test.ts loads the Generate view's stale check at
+     RUNTIME by a computed path, and it in turn imports audio-tags.ts. */
+  { rel: 'src/lib/stale-chapters.ts', file: 'the Generate view stale check', base: REPO_ROOT },
+  { rel: 'src/lib/audio-tags.ts', file: 'the frontend tag stripper the stale check uses', base: REPO_ROOT },
 ];
 
 const SLOW_COVERED = [
@@ -259,6 +263,9 @@ const NOT_COVERED = [
 const SLOW_NOT_COVERED = [
   ...NOT_COVERED,
   { rel: 'src/index.ts', file: 'an ordinary server source file', base: SERVER_ROOT },
+  /* #6708: only a main-suite test loads these two, so the slow tier needs no trigger. */
+  { rel: 'src/lib/stale-chapters.ts', file: 'the Generate view stale check', base: REPO_ROOT },
+  { rel: 'src/lib/audio-tags.ts', file: 'the frontend tag stripper', base: REPO_ROOT },
 ];
 
 /* #3085: state-language.guard.test.ts's new trigger deliberately covers the

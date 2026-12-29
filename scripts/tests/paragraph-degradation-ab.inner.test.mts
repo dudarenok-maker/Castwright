@@ -1490,3 +1490,18 @@ test('--score: no sheet argument or no scratch is a usage error', async () => {
   assert.equal((await withStderr(() => main(['--score'], noAnalyzerDeps()))).code, 2);
   assert.equal((await withStderr(() => main(['--score', 'x.md'], noAnalyzerDeps()))).code, 2);
 });
+
+/* #6708 — the engine reads the chapter without its voice tags, so its offsets must too. */
+test('a tagged chapter gets the classes and the sheet of the untagged one', async () => {
+  const tagged = MERGED_BODY.replace(
+    '— Ты уверен, что это сработает?',
+    '— [emphatic] Ты [emphatic] уверен, [emphatic] что это [emphatic] сработает?',
+  );
+  const r = await threeChapterRun();
+  assert.equal(await main(FROM_CAPTURES(r), noAnalyzerDeps()), 0);
+  const plain = { sheet: sheetOf(r.scratch), report: reportOf(r.scratch) };
+  for (const m of r.manifest) writeFileSync(m.chapterTextPath, tagged);
+  assert.equal(await main(FROM_CAPTURES(r), noAnalyzerDeps()), 0);
+  assert.deepEqual(reportOf(r.scratch).picked, plain.report.picked);
+  assert.equal(itemsOf(sheetOf(r.scratch)), itemsOf(plain.sheet));
+});

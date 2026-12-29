@@ -93,7 +93,7 @@ function Invoke-CastReconciliation {
     param(
         [Parameter(Mandatory)] [string] $BookDir,
         # Optional -- when provided, the cache entry at
-        # `<repo>/server/handoff/cache/<ManuscriptId>.json` is archived
+        # `<workspace>/.analysis-cache/<ManuscriptId>.json` is archived
         # too. Without it the cache stays put (caller may not know the
         # manuscriptId, or may be running against a non-workspace book).
         [string] $ManuscriptId,

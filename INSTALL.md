@@ -144,6 +144,12 @@ On first start the server downloads about 36 MB of Chinese and Japanese cover fo
 > **Apple Silicon TTS device**: no configuration needed — the sidecar auto-detects
 > the GPU (`mps`) and falls back to CPU. To force a specific device, set
 > `QWEN_DEVICE=cpu` (or `mps`) in `server/.env`.
+>
+> **Qwen is very slow on a Mac for now.** On an M5 Pro with 64 GB it took about 25
+> times as long as the audio it made: 445 seconds for 17.6 seconds. A long chapter may
+> stop with a time-out. Use Kokoro on a Mac until this is fixed; on the same Mac it made
+> the same chapter in 3.3 seconds. See
+> [#6703](https://github.com/dudarenok-maker/Castwright/issues/6703).
 
 Open `http://localhost:8080` in your browser. If you have `mkcert` installed (see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)), Castwright uses `https://localhost:8443` instead. The `[READY]` line in the terminal shows which one.
 
@@ -677,6 +683,8 @@ Coqui XTTS v2 is not installed by default. To add it:
 2. Click **Install** on the Coqui card. The installer runs `pip install coqui-tts==0.27.5 -c base.txt` (respects the shared `transformers>=5.15.1,<5.16` pin) and fetches the model weights (~2 GB) in the background.
 3. Once complete, go to **Admin → Model Manager → Defaults for new books → Voice model** → pick "Coqui XTTS v2". Save.
 
+**Without a graphics card.** Coqui runs on the processor when the computer has no graphics card it can use, or when `COQUI_DEVICE=cpu` is set in `server/.env` (this works on a Mac too). It is slow there: on one Windows laptop the first line, 7 seconds of audio, took 58 seconds, about 18 of them loading the model. The Coqui card in the Model Manager says so. A graphics card that is only full does not move Coqui to the processor; the app reports that there isn't room. On an Apple Silicon Mac Coqui uses the Mac's own graphics by default. Coqui has not been tested on a Mac.
+
 ## Using Gemini for TTS (cloud, free tier)
 
 The same Gemini key configured for the analyzer (see Option B above) doubles as the TTS provider when picked.
@@ -843,7 +851,7 @@ A plain folder is one where you extracted the zip and ran the Install steps righ
 1. **Note where your library is, then stop the old Castwright.** While the old version is still running, open it on the same computer at a `localhost` address (`http://localhost:8080`, or `https://localhost:8443`), because other addresses shorten the path to `~\...`. Go to **Account → Workspace** and write down **Active workspace root** (the full path of your library) and **Source**. If Source is `override` and the **Workspace directory override** box holds a path that doesn't start with a drive letter or `/`, replace it with the full path you wrote down and save. Then open a terminal in the old folder and run `npm run stop:prod`.
 2. **Extract the new zip into a new folder**, not over the old one. Keep the old folder until the new one works.
 3. **Set up the new folder.** Check the Prerequisites at the top of this page, because a new version can need newer software. Then do steps 1 to 3 of the Install section for your system: [Windows](#install--windows), [macOS](#install--macos) or [Linux](#install--linux). For Kokoro in step 3, use the terminal command (Option B), or install it in the app after step 6. Don't start the app yet.
-4. **Instead of Install step 4, copy your old settings.** Copy `server/.env` from the old folder into the `server` folder of the new one. If the old folder has a `server/handoff` folder, copy that too: it holds analysis progress, and without it a half-analysed book has to be analysed again. On macOS, press Cmd+Shift+. in Finder to see `.env`.
+4. **Instead of Install step 4, copy your old settings.** Copy `server/.env` from the old folder into the `server` folder of the new one. Only if you are updating from v1.18.0 or older: if the old folder has a `server/handoff` folder, copy that too, before you start the new version. It holds analysis progress, and without it a half-analysed book has to be analysed again. From v1.19.0, progress is kept in your library, so don't copy that folder. On macOS, press Cmd+Shift+. in Finder to see `.env`.
 5. **Tell the new version where your library is.** If Source in step 1 was `override`, you chose the folder in the app. That choice carries over by itself, so go to step 6. Otherwise open the new `server/.env` in a text editor, find the line that starts with `WORKSPACE_DIR=` and set it to the full path you wrote down, for example `WORKSPACE_DIR=C:\Castwright\castwright-workspace`. Add the line if it isn't there. Without this, the new version can open an empty library.
 
    If you couldn't open the old version, or you already updated a plain folder inside the app, work the path out from the line in the old `server/.env`:

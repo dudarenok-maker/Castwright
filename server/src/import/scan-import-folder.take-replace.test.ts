@@ -8,7 +8,8 @@
    caches it at import). Real files, real locks; the hooks below are
    pass-through unless a test arms them. ffmpeg is never run: a spawn of it is
    answered by a stub that reports 65 s. */
-import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
+import { it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
+import { describeForms, inCurrentForm } from '../test-utils/portable-import-forms.js';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, sep } from 'node:path';
@@ -282,7 +283,7 @@ function makeBundle(book: Book, audio: Record<string, Buffer> = bundleTake()): P
 }
 
 const overwrite = async (book: Book, audio?: Record<string, Buffer>) =>
-  importer.importPortableBundle(await makeBundle(book, audio), { onConflict: 'overwrite' });
+  inCurrentForm(importer.importPortableBundle)(await makeBundle(book, audio), { onConflict: 'overwrite' });
 
 const readState = (book: Book) =>
   JSON.parse(readFileSync(paths.stateJsonPath(book.dir), 'utf8')) as {
@@ -366,7 +367,7 @@ function expectNothingSwapped(book: Book): void {
 
 /* ---- the install ----------------------------------------------------------- */
 
-describe('bundle overwrite: takes are installed by replaceTakesFromBundle (#4320)', () => {
+describeForms('bundle overwrite: takes are installed by replaceTakesFromBundle (#4320)', () => {
   it('replaces both local takes whole: no part of either survives', async () => {
     const book = seedBook();
     await overwrite(book);
@@ -485,7 +486,7 @@ describe('bundle overwrite: takes are installed by replaceTakesFromBundle (#4320
 
 /* ---- the pre-claim replay -------------------------------------------------- */
 
-describe('bundle overwrite: pending journals are replayed before the path claim (#4320)', () => {
+describeForms('bundle overwrite: pending journals are replayed before the path claim (#4320)', () => {
   it('a slow replay on book A does not hold an import into book B', async () => {
     const a = seedBook();
     const b = seedBook();
@@ -622,7 +623,7 @@ describe('bundle overwrite: pending journals are replayed before the path claim 
 
 /* ---- a carried drop journal (E14) ------------------------------------------ */
 
-describe('bundle overwrite: a carried drop journal (E14, #4324)', () => {
+describeForms('bundle overwrite: a carried drop journal (E14, #4324)', () => {
   /** Fail every `state.json` write that would exclude chapter 1: the drop's own
       write, and no write of the bundle's state or of its take's stamp. */
   function failExcludeWrites(book: Book): void {
@@ -792,7 +793,7 @@ describe('bundle overwrite: a carried drop journal (E14, #4324)', () => {
 
 /* ---- a target with no bookId ----------------------------------------------- */
 
-describe('bundle overwrite of a target with no bookId (R5-7, R6-6)', () => {
+describeForms('bundle overwrite of a target with no bookId (R5-7, R6-6)', () => {
   const respell = (dir: string) => {
     const folds = process.platform === 'win32' || process.platform === 'darwin';
     return `${(folds ? dir.toUpperCase() : dir).split(sep).join(`${sep}${sep}`)}${sep}`;

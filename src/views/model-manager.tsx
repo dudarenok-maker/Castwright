@@ -7,7 +7,8 @@
 
    The moved form sections land in step A7 (alongside the Account surgery). */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useAppInfo } from '../lib/use-app-info';
 import { MixedHeading } from '../components/primitives';
 import { DevicePanel } from '../components/device-panel';
 import { useAppDispatch, useAppSelector } from '../store';
@@ -96,6 +97,18 @@ function engineInstallLabel(status: {
   return 'Update'; // ready | loaded | weights-missing → present; an update/complete action
 }
 
+/* #6605 — the Coqui card plus where the sidecar predicts Coqui will run. Unknown
+   (probe pending, sidecar down) says nothing. */
+function ManagerCoquiInstall(props: Omit<ComponentProps<typeof CoquiInstall>, 'runsOnCpu'>) {
+  const { info } = useAppInfo();
+  return (
+    <CoquiInstall
+      {...props}
+      runsOnCpu={info?.devicesState === 'ready' && info.devices?.coqui === 'cpu'}
+    />
+  );
+}
+
 /* The three voice-engine cards are CONTROLLED — their status comes from the
    shared models-status fetch. Whisper (ASR) is excluded from models-status and
    stays self-fetching. Returns the installer element (or null while models-status
@@ -114,7 +127,8 @@ function renderInstaller(id: string, modelsStatus: ModelsStatus | null, onInstal
           onInstalled={onInstalled}
         />
       );
-    if (id === 'coqui') return <CoquiInstall status={status} onInstalled={onInstalled} />;
+    if (id === 'coqui')
+      return <ManagerCoquiInstall status={status} onInstalled={onInstalled} />;
     return (
       <QwenInstall
         status={status}

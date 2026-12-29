@@ -5,7 +5,7 @@
    endpoint with supertest to download the zip, then POSTs the same zip
    back to the import endpoint and verifies the new book lands on disk. */
 
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import {
   mkdtempSync,
   mkdirSync,
@@ -16,19 +16,50 @@ import {
   readFileSync,
   existsSync,
 } from 'node:fs';
+import { get as httpGet, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 import { ZipFile } from 'yazl';
+import { createHash } from 'node:crypto';
+import { fromBuffer as yauzlFromBuffer } from 'yauzl';
 
 /* Pass-through spy on node:fs/promises.writeFile so a test can inject a
    part-way write failure (#4218); every other test sees the real function. */
-const fsMock = vi.hoisted(() => ({ writeFile: vi.fn() }));
+const fsMock = vi.hoisted(() => ({
+  writeFile: vi.fn(),
+  /* #6396: runs before each read, so a test can act while the export is reading. */
+  beforeRead: null as null | ((path: string) => Promise<void>),
+}));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   fsMock.writeFile.mockImplementation(actual.writeFile as never);
-  return { ...actual, writeFile: fsMock.writeFile };
+  const readFile = async (...args: Parameters<typeof actual.readFile>) => {
+    const bytes = await actual.readFile(...args);
+    await fsMock.beforeRead?.(String(args[0]));
+    return bytes;
+  };
+  return { ...actual, writeFile: fsMock.writeFile, readFile };
+});
+
+/* #6396: runs after the export job is registered and before its body, where
+   another job or a removal can land. */
+const jobMock = vi.hoisted(() => ({ afterRegistration: null as null | (() => void) }));
+vi.mock('../workspace/book-jobs.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/book-jobs.js')>();
+  const runBookJob: typeof actual.runBookJob = (bookId, kind, fn, opts) =>
+    actual.runBookJob(
+      bookId,
+      kind,
+      (lease) => {
+        jobMock.afterRegistration?.();
+        return fn(lease);
+      },
+      opts,
+    );
+  return { ...actual, runBookJob };
 });
 
 const AUTHOR = 'Portable Test Author';
@@ -196,6 +227,379 @@ describe('GET /api/books/:bookId/export/portable', () => {
   });
 });
 
+/* #6396: `res.send` hashes the whole body for its ETag, which throws over 2 GB, so
+   the bundle goes out in pieces and without one. */
+describe('GET /export/portable: sending a large bundle (#6396)', () => {
+  const PIECE = 8 * 1024 * 1024;
+  const audio = (): string => join(bookDir, 'audio', '01-chapter-one.mp3');
+  let audioBefore: Buffer;
+  /* The size of every chunk the route gave the response. */
+  let sent: number[];
+  let server: Server;
+  let url: string;
+
+  beforeAll(async () => {
+    audioBefore = readFileSync(audio());
+    writeFileSync(audio(), Buffer.alloc(3 * PIECE, 7));
+    const watched = express();
+    watched.use((_req, res, next) => {
+      for (const method of ['write', 'end'] as const) {
+        const real = res[method].bind(res) as (...args: unknown[]) => unknown;
+        res[method] = ((chunk: unknown, ...rest: unknown[]) => {
+          if (Buffer.isBuffer(chunk)) sent.push(chunk.length);
+          return real(chunk, ...rest);
+        }) as never;
+      }
+      next();
+    });
+    watched.use('/api/books', (await import('./exports-portable.js')).portableExportRouter);
+    server = watched.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/books/${encodeURIComponent(bookId)}/export/portable`;
+  });
+
+  afterAll(async () => {
+    writeFileSync(audio(), audioBefore);
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  beforeEach(() => {
+    sent = [];
+  });
+
+  it('sends the bundle in bounded pieces, with its length and no ETag', async () => {
+    const res = await fetch(url);
+    const body = Buffer.from(await res.arrayBuffer());
+    expect(res.status).toBe(200);
+    expect(res.headers.get('etag')).toBeNull();
+    expect(res.headers.get('content-type')).toBe('application/zip');
+    expect(res.headers.get('content-disposition')).toMatch(/attachment; filename=".*\.portable\.zip"/);
+    expect(res.headers.get('cache-control')).toBe('no-cache');
+    expect(Number(res.headers.get('content-length'))).toBe(body.length);
+    expect(body.length).toBeGreaterThan(3 * PIECE);
+    expect(Math.max(...sent)).toBeLessThanOrEqual(PIECE);
+    expect(sent.reduce((a, b) => a + b, 0)).toBe(body.length);
+    expect(body.equals(readFileSync(join(bookDir, 'exports', 'portable-test-book.portable.zip')))).toBe(
+      true,
+    );
+  }, 30_000);
+
+  it('logs a client that leaves part-way, and serves the next one', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await new Promise<void>((resolve, reject) => {
+      const client = httpGet(url, (res) => {
+        res.once('data', () => {
+          client.destroy();
+          resolve();
+        });
+      });
+      client.once('error', reject);
+    });
+    await vi.waitFor(
+      () =>
+        expect(warn).toHaveBeenCalledWith(
+          '[portable-export] download not completed',
+          'ERR_STREAM_PREMATURE_CLOSE',
+        ),
+      { timeout: 5_000 },
+    );
+    const res = await fetch(url);
+    expect((await res.arrayBuffer()).byteLength).toBe(Number(res.headers.get('content-length')));
+    warn.mockRestore();
+  }, 30_000);
+});
+
+describe('GET /export/portable: cast and text corrections (#6396)', () => {
+  const PENDING = "This book's last chapter change could not be finished. Try again in a moment.";
+  const castBytes = (id: string): string => JSON.stringify({ characters: [{ id }] });
+  const editsBytes = (text: string): string =>
+    JSON.stringify({ sentences: [{ id: 1, chapterId: 1, characterId: 'narrator', text }] });
+  const file = (name: string): string => join(bookDir, '.audiobook', name);
+  const NAMES = ['cast.json', 'manuscript-edits.json', 'cast-merges.json', 'restructure-edits-journal.json'];
+  let stateBefore: string;
+
+  beforeAll(() => {
+    stateBefore = readFileSync(file('state.json'), 'utf8');
+  });
+
+  afterEach(() => {
+    fsMock.beforeRead = null;
+    jobMock.afterRegistration = null;
+    for (const name of NAMES) rmSync(file(name), { force: true });
+    writeFileSync(file('state.json'), stateBefore);
+    vi.restoreAllMocks();
+  });
+
+  const exportZip = () =>
+    request(app)
+      .get(`/api/books/${encodeURIComponent(bookId)}/export/portable`)
+      .buffer(true)
+      .parse((response, callback) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (c: Buffer) => chunks.push(c));
+        response.on('end', () => {
+          const body = Buffer.concat(chunks);
+          const json = String(response.headers['content-type']).includes('application/json');
+          callback(null, json ? JSON.parse(body.toString('utf8')) : body);
+        });
+      })
+      .then((r) => r);
+
+  function zipEntries(zip: Buffer): Promise<Map<string, string>> {
+    return new Promise((resolve, reject) => {
+      yauzlFromBuffer(zip, { lazyEntries: true }, (err, z) => {
+        if (err || !z) return reject(err);
+        const out = new Map<string, string>();
+        z.on('entry', (entry) => {
+          z.openReadStream(entry, (e, stream) => {
+            if (e || !stream) return reject(e);
+            const chunks: Buffer[] = [];
+            stream.on('data', (c: Buffer) => chunks.push(c));
+            stream.on('end', () => {
+              out.set(entry.fileName, Buffer.concat(chunks).toString('utf8'));
+              z.readEntry();
+            });
+          });
+        });
+        z.on('end', () => resolve(out));
+        z.readEntry();
+      });
+    });
+  }
+
+  it.each(['cast.json', 'manuscript-edits.json'])('fails when %s is broken', async (name) => {
+    writeFileSync(file(name), '{ broken');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await exportZip();
+    expect(res.status).toBe(500);
+    expect(res.body.error).toBe('portable_export_failed');
+    expect(JSON.stringify(res.body)).not.toContain(name);
+    expect(String(err.mock.calls[0]?.[1])).toContain(name);
+  });
+
+  it('ships a broken cast-merges.json as it is, with a warning', async () => {
+    writeFileSync(file('cast-merges.json'), '{ broken');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const res = await exportZip();
+    expect(res.status).toBe(200);
+    expect((await zipEntries(res.body)).get('cast-merges.json')).toBe('{ broken');
+    expect(warn.mock.calls.flat().join(' ')).toContain('cast-merges.json');
+  });
+
+  /* A restructure that wrote state.json and died before rewriting the edits. */
+  function plantUnfinishedChapterChange(): void {
+    const state = JSON.parse(stateBefore);
+    state.chapters = state.chapters.map((c: object, i: number) => ({ ...c, uuid: `uuid-${i + 1}` }));
+    writeFileSync(file('state.json'), JSON.stringify(state));
+    const edits = editsBytes('moved');
+    writeFileSync(file('manuscript-edits.json'), edits);
+    writeFileSync(
+      file('restructure-edits-journal.json'),
+      JSON.stringify({
+        schema: 1,
+        editsSha256: createHash('sha256').update(edits).digest('hex'),
+        chapters: [
+          { id: 1, uuid: 'uuid-1' },
+          { id: 2, uuid: 'uuid-2' },
+        ],
+        remap: [{ oldChapterId: 1, oldSentenceId: 1, newChapterId: 2, newSentenceId: 1 }],
+      }),
+    );
+  }
+
+  it('finishes an unfinished chapter change first', async () => {
+    plantUnfinishedChapterChange();
+    const res = await exportZip();
+    expect(res.status).toBe(200);
+    const edits = JSON.parse((await zipEntries(res.body)).get('manuscript-edits.json') ?? '{}');
+    expect(edits.sentences?.[0]?.chapterId).toBe(2);
+    expect(existsSync(file('restructure-edits-journal.json'))).toBe(false);
+  });
+
+  it('answers 409 when a chapter change is unfinished and another job holds the book', async () => {
+    plantUnfinishedChapterChange();
+    const { __addBookJobToken } = await import('../workspace/book-op-lock.js');
+    const release = __addBookJobToken(bookId, 'render');
+    try {
+      const res = await exportZip();
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: 'restructure_pending', message: PENDING });
+      expect(existsSync(file('restructure-edits-journal.json'))).toBe(true);
+    } finally {
+      release();
+    }
+  });
+
+  it('does not refuse for another job when no chapter change is unfinished', async () => {
+    const { __addBookJobToken } = await import('../workspace/book-op-lock.js');
+    const release = __addBookJobToken(bookId, 'render');
+    try {
+      expect((await exportZip()).status).toBe(200);
+    } finally {
+      release();
+    }
+  });
+
+  it('answers 404 when the book is removed after the job registered', async () => {
+    const away = join(workspaceRoot, 'removed-book');
+    jobMock.afterRegistration = () => renameSync(bookDir, away);
+    try {
+      const res = await exportZip();
+      expect(res.status).toBe(404);
+      expect(res.body.error).toBe('book_not_found');
+    } finally {
+      if (existsSync(away)) renameSync(away, bookDir);
+    }
+  });
+
+  it('reads cast and edits from one moment: a write waiting on the lock lands after', async () => {
+    const { withBookOp } = await import('../workspace/book-op-lock.js');
+    writeFileSync(file('cast.json'), castBytes('before'));
+    writeFileSync(file('manuscript-edits.json'), editsBytes('before'));
+    let write: Promise<unknown> | undefined;
+    fsMock.beforeRead = async (path) => {
+      if (write || !path.endsWith('cast.json')) return;
+      write = withBookOp(bookId, async () => {
+        writeFileSync(file('cast.json'), castBytes('after'));
+        writeFileSync(file('manuscript-edits.json'), editsBytes('after'));
+      });
+      /* Give the write every chance to land between the two reads. */
+      await Promise.race([write, new Promise((r) => setTimeout(r, 300))]);
+    };
+    const res = await exportZip();
+    await write;
+    expect(res.status).toBe(200);
+    const entries = await zipEntries(res.body);
+    expect(entries.get('cast.json')).toBe(castBytes('before'));
+    expect(entries.get('manuscript-edits.json')).toBe(editsBytes('before'));
+    expect(readFileSync(file('cast.json'), 'utf8')).toBe(castBytes('after'));
+  });
+
+  it('waits for a write that holds the book before reading', async () => {
+    const { withBookOp } = await import('../workspace/book-op-lock.js');
+    writeFileSync(file('cast.json'), castBytes('before'));
+    writeFileSync(file('manuscript-edits.json'), editsBytes('before'));
+    let write: Promise<unknown> | undefined;
+    jobMock.afterRegistration = () => {
+      write = withBookOp(bookId, async () => {
+        writeFileSync(file('cast.json'), castBytes('after'));
+        await new Promise((r) => setTimeout(r, 300));
+        writeFileSync(file('manuscript-edits.json'), editsBytes('after'));
+      });
+    };
+    const res = await exportZip();
+    await write;
+    expect(res.status).toBe(200);
+    const entries = await zipEntries(res.body);
+    expect(entries.get('cast.json')).toBe(castBytes('after'));
+    expect(entries.get('manuscript-edits.json')).toBe(editsBytes('after'));
+  });
+});
+
+describe('export, delete, import (#6396)', () => {
+  it('brings the cast and a corrected sentence back, byte for byte', async () => {
+    const [{ bookStateRouter }, { makeBookId }] = await Promise.all([
+      import('./book-state.js'),
+      import('../workspace/paths.js'),
+    ]);
+    const title = 'Restored Book';
+    const id = makeBookId(AUTHOR, SERIES, title);
+    const dir = join(workspaceRoot, 'books', AUTHOR, SERIES, title);
+    const file = (name: string): string => join(dir, '.audiobook', name);
+    mkdirSync(join(dir, 'audio'), { recursive: true });
+    mkdirSync(join(dir, '.audiobook'), { recursive: true });
+    writeFileSync(join(dir, 'manuscript.txt'), 'Chapter One\nSomebody speaks.');
+    writeFileSync(
+      file('state.json'),
+      JSON.stringify({
+        bookId: id,
+        manuscriptId: 'mns_restored',
+        title,
+        author: AUTHOR,
+        series: SERIES,
+        seriesPosition: null,
+        isStandalone: true,
+        manuscriptFile: 'manuscript.txt',
+        castConfirmed: true,
+        chapters: [{ id: 1, title: 'Chapter One', slug: '01-chapter-one' }],
+        coverGradient: ['#abc', '#def'],
+        createdAt: '2025-01-01T00:00:00Z',
+        updatedAt: '2025-01-01T00:00:00Z',
+      }),
+    );
+    const cast = JSON.stringify({
+      characters: [
+        { id: 'narrator', name: 'Narrator' },
+        { id: 'ann', name: 'Ann' },
+        { id: 'bob', name: 'Bob' },
+      ],
+    });
+    const edits = JSON.stringify({
+      sentences: [{ id: 1, chapterId: 1, characterId: 'bob', text: 'Somebody speaks.' }],
+    });
+    writeFileSync(file('cast.json'), cast);
+    writeFileSync(file('manuscript-edits.json'), edits);
+
+    const exported = await request(app)
+      .get(`/api/books/${encodeURIComponent(id)}/export/portable`)
+      .buffer(true)
+      .parse((response, callback) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (c: Buffer) => chunks.push(c));
+        response.on('end', () => callback(null, Buffer.concat(chunks)));
+      });
+    expect(exported.status).toBe(200);
+    const zipPath = join(workspaceRoot, 'restore-upload.zip');
+    writeFileSync(zipPath, exported.body as Buffer);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+
+    const imported = await request(app).post('/api/import/portable').attach('file', zipPath);
+    expect(imported.status).toBe(201);
+    expect(imported.body.restored).toBe('complete');
+    expect(imported.body.bookId).toBe(id);
+    expect(readFileSync(file('cast.json'), 'utf8')).toBe(cast);
+    expect(readFileSync(file('manuscript-edits.json'), 'utf8')).toBe(edits);
+
+    const stateApp = express();
+    stateApp.use('/api/books', bookStateRouter);
+    const state = await request(stateApp).get(`/api/books/${encodeURIComponent(id)}/state`);
+    expect(state.status).toBe(200);
+    expect(state.body.state.castConfirmed).toBe(true);
+    expect(state.body.cast.characters.map((c: { id: string }) => c.id)).toEqual([
+      'narrator',
+      'ann',
+      'bob',
+    ]);
+    expect(state.body.manuscriptEdits.sentences).toEqual(JSON.parse(edits).sentences);
+  });
+
+  it.each([
+    ['cast.json', 'malformed_cast'],
+    ['manuscript-edits.json', 'malformed_edits'],
+  ])('answers 400 for a broken %s (%s)', async (name, reason) => {
+    const bytes = await new Promise<Buffer>((resolve, reject) => {
+      const zip = new ZipFile();
+      const chunks: Buffer[] = [];
+      zip.outputStream.on('data', (c: Buffer) => chunks.push(c));
+      zip.outputStream.on('end', () => resolve(Buffer.concat(chunks)));
+      zip.outputStream.on('error', reject);
+      const state = { title: 'Refused', author: AUTHOR, manuscriptFile: 'manuscript.txt' };
+      zip.addBuffer(Buffer.from(JSON.stringify({ schemaVersion: 1 })), 'MANIFEST.json');
+      zip.addBuffer(Buffer.from(JSON.stringify(state)), 'state.json');
+      zip.addBuffer(Buffer.from('body'), 'manuscript.txt');
+      zip.addBuffer(Buffer.from('{ broken'), name);
+      zip.end();
+    });
+    const zipPath = join(workspaceRoot, 'broken-upload.zip');
+    writeFileSync(zipPath, bytes);
+    const res = await request(app).post('/api/import/portable').attach('file', zipPath);
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ error: 'invalid_bundle', reason });
+    expect(existsSync(join(workspaceRoot, 'books', AUTHOR, SERIES, 'Refused'))).toBe(false);
+  });
+});
+
 describe('POST /api/import/portable', () => {
   it('accepts a multipart bundle and writes it under a renamed target dir', async () => {
     /* Export the existing fixture, then post the bytes back. The default
@@ -235,6 +639,49 @@ describe('POST /api/import/portable', () => {
       readFileSync(join(importedTarget, '.audiobook', 'state.json'), 'utf8'),
     );
     expect(stateRead.title).toContain('(imported)');
+  });
+
+  /* #6396 -- a rename import names the new folder twice; a client that is not
+     loopback gets neither with the home folder in it. */
+  it.each([
+    { client: 'a LAN client', ip: '192.168.1.50', masked: true },
+    { client: 'a loopback client', ip: '127.0.0.1', masked: false },
+  ])('answers $client a renamed import with the folder path masked: $masked', async (c) => {
+    const exported = await request(app)
+      .get(`/api/books/${encodeURIComponent(bookId)}/export/portable`)
+      .buffer(true)
+      .parse((response, callback) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => callback(null, Buffer.concat(chunks)));
+      });
+    expect(exported.status).toBe(200);
+    const zipPath = join(workspaceRoot, 'masked-upload.zip');
+    writeFileSync(zipPath, exported.body as Buffer);
+
+    const { portableImportRouter } = await import('./exports-portable.js');
+    const clientApp = express();
+    clientApp.use((req, _res, done) => {
+      Object.defineProperty(req, 'ip', { value: c.ip });
+      done();
+    });
+    clientApp.use('/api/import', portableImportRouter);
+    /* The home folder is the workspace, so the target lies under it everywhere. */
+    vi.stubEnv('HOME', workspaceRoot);
+    vi.stubEnv('USERPROFILE', workspaceRoot);
+    try {
+      const res = await request(clientApp).post('/api/import/portable').attach('file', zipPath);
+      expect(res.status).toBe(201);
+      const paths = [res.body.targetPath, res.body.conflict.renamedTo] as string[];
+      expect(paths[1]).toBe(paths[0]);
+      for (const p of paths) {
+        expect(p).toContain('(imported');
+        expect(p.startsWith(c.masked ? '~' : workspaceRoot), p).toBe(true);
+        expect(p.includes(workspaceRoot), p).toBe(!c.masked);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   /* #3714 review pass 1 — the 409 used to carry the target's absolute path (in

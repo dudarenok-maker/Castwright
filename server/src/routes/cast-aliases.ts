@@ -123,10 +123,7 @@ async function booksSharingWith(bookId: string, characterId: string): Promise<st
     if (!source) return [];
     const linkId = linkIdOf(source);
     /* A damaged sibling must not block this book's edit. */
-    const siblings = await scanSeriesFullCharactersForBookId(bookId, {
-      onUnreadable: (dir, err) =>
-        console.warn(`[cast-aliases] book=${bookId} passed over an unreadable book: ${dir}`, err),
-    });
+    const { records: siblings } = await scanSeriesFullCharactersForBookId(bookId);
     return siblings.filter((s) => linkIdOf(s.character as CharacterOutput) === linkId).map((s) => s.bookId);
   });
   return found === BOOK_GONE ? [] : [...new Set(found)];

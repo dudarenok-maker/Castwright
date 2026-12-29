@@ -2,6 +2,12 @@
 
 **What's new in 1.19.0**
 
+- **Fewer lines go to the wrong character.** Castwright reads "he said" tags better, in English most of all: names with apostrophes, shared titles and "Tom, turning to Alice, said" are handled, and traditional Chinese tags are now read. More quoted Chinese terms stay with the narrator. Analyse a book again to get this. (#6700, #6701, #6705, #6713, #6717, #6718, #6720)
+- **A book backup now brings back your cast, voice choices and text corrections.** Large backups, up to 4 GB, can now be imported. Backups made before v1.19.0 do not have the cast, so make a new one. Designed and cloned voices are not in a backup. (#6396, #6462)
+- **The voice check now counts lines made before a voice was copied.** When a character gets its own copy of a voice inside a book, Castwright no longer treats the lines made before as a different voice. (#6707)
+- **The quality report no longer asks you to re-record a character it never checked.** A restored backup does not bring the voice check's measurements with it. Chapters from a backup stay unchecked until you generate them again. (#6716)
+- **Coqui now works on a computer without a graphics card Castwright can use.** It runs on the processor, so it is slow, and the Coqui card in the Model Manager says so. On a Mac, a voice model that is already loaded is no longer asked for room a second time. We have not tried either change on a Mac. (#6605)
+- **A half-analysed book now carries on after an update.** Analysis progress is now kept in your library folder, and an in-app update brings your current progress with it. (#6599)
 - **When a voice model needs room on your graphics card, Castwright now frees Kokoro if it is sitting idle.** (#6417)
 - **A Qwen chapter now checks there is room on the graphics card, and frees idle voice models, before it loads Qwen.** (#6417)
 - **The two Qwen voice sizes now stay loaded together and never push each other out, on the same card if you have two.** When a load really does not fit, Castwright frees other models first. (#6417)
@@ -13,6 +19,8 @@
 - **The Activity list no longer says chapters were generated when they were already there.** (#6420)
 - **The Assign button on a My voices card now works.** Pick a book, then a character, and Castwright asks before it replaces a voice or switches that character to Qwen. In a series, you choose whether every book gets the voice or only this one. Emotion variants are not offered for a voice from My voices. Chapters you have already made keep the old voice until you generate them again. (#4948)
 - **A voice you keep different in one book of a series now stays that way.** Designing or saving a voice in another book no longer undoes it. Saving a character who uses one of your voices also no longer sends them back to their old voice. (#4948)
+- **Words next to a voice cue added when the book was imported no longer run together.** In some books two words could be saved and read as one, such as “wasvery”. Analyse the book again to fix lines already saved. (#6708)
+- **Books with many voice cues, such as excited or emphatic lines, now get the same speaker checks as other books, and their scene breaks land in the right place.** Analyse a book again to get this. (#6708)
 - **When an answer gives all the dialogue in a passage to the narrator, Castwright now asks one more time.** It takes the new answer only if it finds more of your cast in at least as many spoken lines, and is as close to the passage in length. This works for books with quoted speech too, including English, German, Japanese and Chinese. (#6494)
 - **More spoken lines get the right speaker.** A line such as “said Tom's sister Mara” could move Mara's words to Tom. Castwright now keeps the speaker the model picked and marks the line for you to check. Analyse a book again to get this. (#6492)
 - **Re-voicing a series now separates a character from a voice she had borrowed, so designing her later leaves the lender's alone.** Characters that are re-voiced together still share one voice, even if one of them borrowed it. (#6585)
@@ -26,7 +34,9 @@
 - **The Manuscript page now opens on the first chapter that isn't excluded, not on chapter 3.** (#6488)
 - **Spanish and French lines with a tag in the middle are handled better.** When "said Ana" sits between two halves of what she says, French books now give those words to the narrator more often. In Spanish books, words that follow a question's tag stay with the speaker; who reads the tag itself rarely changes yet. Your cast list no longer gains a second, broken entry with a dash stuck to a name. Analyse a book again to get this. (#6493)
 - **Amber notes are readable again in dark mode.** Several warning boxes, on screens such as Cast and Generate, showed light text on a pale cream background. They now have a dark background. Faded amber text on other notes and install panels is brighter, and amber buttons stay readable when you point at them. The previous and next issue buttons on the player bar now show up in dark mode too. (#6443)
-- **Macs move to newer voice engine software (PyTorch 2.14.1), which includes a security fix.** A Mac now needs macOS 14 or newer. On an older Mac, updating from inside the app stops before it changes anything, and your old version keeps working. In Pinokio, if your Mac is older than macOS 14 or has an Intel processor, don't press **Update** or **Reset**: stay on 1.18.0. Nobody has run this on a Mac yet. (#6562)
+- **Macs move to newer voice engine software (PyTorch 2.14.1), which includes a security fix.** A Mac now needs macOS 14 or newer. On an older Mac, updating from inside the app stops before it changes anything, and your old version keeps working. In Pinokio, if your Mac is older than macOS 14 or has an Intel processor, don't press **Update** or **Reset**: stay on 1.18.0. One tester has run it on an M5 Pro: Qwen and Kokoro both spoke correctly. Coqui, and updating from inside the app, have not been tried on a Mac. (#6562)
+- **Qwen is very slow on a Mac for now, so use Kokoro there.** On an M5 Pro, Qwen took about 25 times as long as the audio it made, and a long chapter may stop with a time-out. Kokoro made the same chapter in 3.3 seconds. This version includes a change meant to speed Qwen up, but nobody has measured it on a Mac yet. (#6703)
+- **Qwen should also be much faster on PCs whose processor lacks fast support for the number format Qwen uses.** We have timed only the last step, which turns Qwen's output into sound, not a whole chapter. (#6703)
 - **Intel Macs cannot run the voice engine.** Our guides and the app said they could, on the processor. That was wrong. (#6563)
 - **AMD cards on Windows move to newer voice engine software (PyTorch 2.11.0), which closes a high-severity security hole.** A malicious model file could run code through the old version. One low-severity PyTorch issue remains on Windows, because AMD has no build with the fix yet. (#6340)
 - **Some AMD users on Windows need to act.** If you run Castwright from a git checkout, or you update from 1.16 or older, open **Admin**, then **Open Model Manager**, and press **Rebuild the runtime**. The Model Manager shows you a notice. Do the same if the voice engine stops speaking after the update. (#6340)
@@ -80,8 +90,15 @@
 - **Re-design in the Rebaseline window now replaces a voice from My voices.** It reported success, but the books went on using the old voice. (#6456)
 - **In Pinokio, Start is no longer offered while an Install, Update or Reset is still running,** so none of them can be broken by starting the app half-way. (#6460)
 - **Quoted passages in Markdown books no longer keep their `>` marks.** The mark showed on screen and went to the voice with the words. This covers pasted text too. Import a book again to get this. (#6537)
+- **One damaged book in your library no longer stops you from re-voicing a series,** and Castwright tells you when it can't read a book of that series, or when a change fails. (#6601)
 - **Links on the release notes page are now links you can tap.** They showed as brackets and a long address, which could make the page wider than a phone screen. The What's new banner shows just the link's words. (#6660)
 - **Keeping a voice preview no longer pauses for several seconds when its optional files are missing.** (#6656)
+- **In English books, more spoken lines get the right speaker when the text says “he said” or “she said” and names somebody else nearby.** Analyse a book again to get this. (#6679)
+- **A character is recognised again in “said Alice” when the book also has “Alice’s sister”.** Analyse a book again to get this. (#6680)
+- **A character who is only mentioned beside a spoken line is given that line less often.** Analyse a book again to get this. (#6681)
+- **In German books, more lines are read by the right voice.** This helps when the text has one paragraph per line, or lines broken in mid-sentence. Analyse a book again to get this. (#6682)
+- **The Qwen 1.7B model no longer unloads a few seconds after you load it.** It now stays for its usual idle time, two minutes by default. (#6727)
+- **Captions now export for chapters that have voice tags such as [sighs], and the tags no longer appear in them.** Chapters with a double space or a line break inside a sentence export too. (#6722)
 
 # Castwright 1.18.0
 

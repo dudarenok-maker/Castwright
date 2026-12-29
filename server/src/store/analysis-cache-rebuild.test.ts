@@ -1,6 +1,6 @@
 /* Unit tests for rebuildCacheFromEdits — plan 70c.
 
-   The helper reads server/handoff/cache/{manuscriptId}.json via
+   The helper reads <library>/.analysis-cache/{manuscriptId}.json via
    loadAnalysisCache / saveAnalysisCache, so the test points the cache
    resolution at a tempdir by spoofing the module's CACHE_DIR constant via
    the WORKSPACE_DIR env knob is NOT applicable (cache is resolved relative
@@ -19,6 +19,8 @@ import {
   loadAnalysisCache,
   saveAnalysisCache,
 } from './analysis-cache.js';
+import { textHashForStale } from '../audio/segments-io.js';
+import { stripAudioTags } from '../tts/text-normalize.js';
 
 let tmp: string;
 let editsPath: string;
@@ -571,5 +573,34 @@ describe('a non-object entry in the saved edits (#5437)', () => {
     const cache = await loadAnalysisCache(manuscriptId);
     expect(cache.chapters[1].map((x) => x.text)).toEqual(['edited-1']);
     expect(Object.hasOwn(cache.chapters, 2)).toBe(false);
+  });
+});
+
+describe('#6708 — a chapter whose saved sentences keep a voice tag', () => {
+  it('does not read as edited after it is rendered, once or again', async () => {
+    const sentences = [
+      { id: 1, chapterId: 1, characterId: 'mara', text: '“[excited] Run!”' },
+      { id: 2, chapterId: 1, characterId: 'narr', text: 'said[emphatic]  Tom.' },
+    ];
+    writeFileSync(editsPath, JSON.stringify({ sentences }));
+    /* The Generate view's own check. A computed path: the server build's root is
+       server/src, so it cannot import the frontend statically. */
+    const viewCheck = new URL('../../../src/lib/stale-chapters.ts', import.meta.url).href;
+    const { isChapterTextEditedSinceRender } = (await import(/* @vite-ignore */ viewCheck)) as {
+      isChapterTextEditedSinceRender: (
+        rendered: Record<number, string>,
+        current: Array<{ id: number; text: string }>,
+      ) => boolean;
+    };
+
+    for (let render = 1; render <= 2; render++) {
+      await rebuildCacheFromEdits(manuscriptId, editsPath);
+      const cached = (await loadAnalysisCache(manuscriptId))!.chapters[1];
+      /* The hash a render stamps (synthesise-chapter.ts). */
+      const stamped = Object.fromEntries(
+        cached.map((s) => [s.id, textHashForStale(stripAudioTags(s.text))]),
+      );
+      expect(isChapterTextEditedSinceRender(stamped, sentences)).toBe(false);
+    }
   });
 });

@@ -24,8 +24,18 @@ export const fr: LanguageConventions = {
   speechVerbStems: [
     'dit', 'demand', 'répond', 'murmur', 'cri', 'soupir', 'ajout', 'repri', 'lanç', 'rétorqu',
     'continu', 'interromp', 'observ', 'remarqu', 'affirm', 'assur', 'promis', 'averti', 'déclara',
+    /* #6681 — `s’écrier`: `cri` stands behind `é`, so not at the start of the word. The
+       forms, not `écri`, which `écrit` also opens with. */
+    'écria', 'écrie', 'écrié', 'écriè',
+    'redit', 'contredit', 'prédit', 'rajout', 'relanç', 'redemand', 'récria', 'récrie', 'récrié',
+    'réaffirm', 'rassura$', 'rassurai', 'rassurèrent', 'rassure',
+    'escria', 'respondit', 'repondit', 'prétendit', 'renchérit', 'surenchérit', 'enchérit',
   ],
   beatVerbStems: ['hocha', 'sourit', 'soupira', 'fronça', 'rit', 'haussa'],
+  determiners: [
+    'son', 'sa', 'ses', 'mon', 'ma', 'mes', 'ton', 'ta', 'tes', 'notre', 'nos', 'votre', 'vos',
+    'leur', 'leurs', 'ce', 'cet', 'cette', 'ces',
+  ],
   nameStemmer: (t) => t,
   minStemLength: 3,
   pronouns: {
@@ -35,4 +45,11 @@ export const fr: LanguageConventions = {
   },
   addresseePrepositions: ['à'],
   tagClauseConjunctions: ['et', 'mais'],
+  articles: ['le', 'la', 'les', 'un', 'une'],
+  titles: [
+    'madame', 'mademoiselle', 'monsieur', 'maître', 'capitaine', 'colonel', 'général',
+    'commandant', 'lieutenant', 'sergent', 'docteur', 'professeur', 'comte', 'comtesse',
+    'baron', 'baronne', 'duc', 'duchesse', 'roi', 'reine', 'prince', 'princesse', 'père',
+    'mère', 'frère', 'sœur', 'oncle', 'tante', 'abbé', 'mme', 'mlle',
+  ],
 };

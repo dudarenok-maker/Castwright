@@ -1,8 +1,8 @@
 /* fs-52 — durable sentence-text source for caption export. Sentence text for
    line/sentence captions comes from `manuscript-edits.json`, NOT the
-   analysis cache (`server/handoff/cache/{manuscriptId}.json`): that cache is
-   install-relative, transient-by-design resumable-analysis scratch space,
-   and doesn't travel with the book if the workspace moves to another
+   analysis cache (`<library>/.analysis-cache/{manuscriptId}.json`): that cache is
+   transient-by-design resumable-analysis scratch space, outside the book
+   folder, and doesn't travel with the book if the book is moved to another
    machine. `manuscript-edits.json` lives durably inside the book's own
    `.audiobook/` directory and already carries the `{id, chapterId,
    characterId, text}` shape needed — the same file `rebuildCacheFromEdits`

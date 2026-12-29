@@ -13,15 +13,18 @@ import { buildPortableBundle } from '../export/build-portable-book.js';
 import {
   BundleConflictError,
   InvalidBundleError,
-  importPortableBundle,
+  importPortableBundle as importFromSource,
 } from './scan-import-folder.js';
+import { describeForms, inCurrentForm } from '../test-utils/portable-import-forms.js';
+
+const importPortableBundle = inCurrentForm(importFromSource);
 import { ZipFile } from 'yazl';
 
 /* #3625 — widens the unlocked check-then-mkdir window so the concurrency tests
    below race deterministically: the FIRST mkdir of `slowMkdir.path` stalls. A
    pass-through for every other call. */
 const slowMkdir = vi.hoisted(() => ({ path: null as string | null, ms: 250 }));
-/* #3703 -- fails the FIRST rename whose destination is `path` with EBUSY. */
+/* #3703 -- while set, every rename whose destination is `path` fails with EBUSY. */
 const failRename = vi.hoisted(() => ({ path: null as string | null }));
 vi.mock('node:fs/promises', async () => {
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
@@ -35,8 +38,8 @@ vi.mock('node:fs/promises', async () => {
       return (actual.mkdir as (...a: unknown[]) => Promise<unknown>)(p, ...rest);
     }) as typeof actual.mkdir,
     rename: (async (from: string, to: string) => {
+      /* Stays set: the importer retries a locked file. Each test clears it. */
       if (failRename.path !== null && to === failRename.path) {
-        failRename.path = null;
         throw Object.assign(new Error('EBUSY: injected'), { code: 'EBUSY' });
       }
       return actual.rename(from, to);
@@ -165,7 +168,7 @@ function targetDirFor(state: BookStateJson, title?: string): string {
   return join(BOOKS_ROOT, state.author, state.series, title ?? state.title);
 }
 
-describe('importPortableBundle', () => {
+describeForms('importPortableBundle', () => {
   it('writes state.json, manuscript, cover, change-log, and audio files to the workspace', async () => {
     const state = fixtureState({ title: 'Import Basic Test' });
     const bundle = await makeBundleFixture(state, await tinyImage('jpeg'));

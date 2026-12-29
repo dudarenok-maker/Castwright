@@ -115,6 +115,17 @@ export async function readCopiedAt(key: string): Promise<Record<string, string>>
   return (json?.copiedAt as Record<string, string> | undefined) ?? {};
 }
 
+/* #6396, #6707 -- the earlier names a line spoken in `voice` may carry and still be in that
+   voice: the keys it was copied from, for a render made before that copy was. The time is the
+   character's full render's (`renderedAt`), not the chapter's `synthesizedAt`, which a partial
+   write moves while the other lines stay as they were. A character with no `renderedAt` was never
+   fully rendered since v1.15.0, so before any copy was made. */
+export async function readEarlierNames(voice: string): Promise<(renderedAt: string | undefined) => string[]> {
+  const [names, at] = await Promise.all([readCopiedFrom(voice), readCopiedAt(voice)]);
+  return (renderedAt) =>
+    names.filter((n) => !(at[n] && renderedAt && Date.parse(renderedAt) > Date.parse(at[n])));
+}
+
 /* The record with the marked row a group's move made this copy for, if one did. A copy made
    for any other reason names none: the row is bound to the key it was written for, so a json
    copied onto another key names nobody there, even when its record could not be cleared. */

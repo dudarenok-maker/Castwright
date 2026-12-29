@@ -43,8 +43,11 @@ export interface Proposal {
       re-design / unmount. */
   previewUrl?: string;
   status: ProposalStatus;
-  /** Per-row failure message when status === 'failed'. */
+  /** Per-row failure message: a failed row's, or why a Regenerate did not replace the proposal
+      the row still holds. */
   error?: string;
+  /** #6601 — the state a re-queued row had a voice in; a failed design goes back to it. */
+  fallback?: 'ready' | 'unchanged';
   /** Whether this row is included in the approve write. Defaults true on a
       ready row; the user can untick it. */
   include: boolean;
@@ -122,6 +125,7 @@ export const rebaselineSlice = createSlice({
     proposalQueued: (s, a: PayloadAction<{ characterId: string }>) => {
       const p = s.proposals[a.payload.characterId];
       if (p) {
+        if (p.status === 'ready' || p.status === 'unchanged') p.fallback = p.status;
         p.status = 'pending';
         p.error = undefined;
       }
@@ -151,6 +155,7 @@ export const rebaselineSlice = createSlice({
       p.previewUrl = a.payload.previewUrl;
       p.status = 'ready';
       p.error = undefined;
+      delete p.fallback;
     },
     /* The character already has its bespoke Qwen voice in this book — nothing
        to design or write. Carries the existing voiceId so the row can show it.
@@ -161,14 +166,20 @@ export const rebaselineSlice = createSlice({
       p.proposedVoiceId = a.payload.proposedVoiceId;
       p.status = 'unchanged';
       p.error = undefined;
+      delete p.fallback;
     },
     /* A proposal's design failed — keep the row, mark it failed, untick it
-       so it can't be approved. */
+       so it can't be approved. A row that already had a voice keeps it. */
     proposalFailed: (s, a: PayloadAction<{ characterId: string; error: string }>) => {
       const p = s.proposals[a.payload.characterId];
       if (!p) return;
-      p.status = 'failed';
       p.error = a.payload.error;
+      if (p.fallback) {
+        p.status = p.fallback;
+        delete p.fallback;
+        return;
+      }
+      p.status = 'failed';
       p.include = false;
     },
     /* Edit a proposal's persona (the textarea). Clears any prior failure so

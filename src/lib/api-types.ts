@@ -2304,8 +2304,8 @@ export interface paths {
          * Write (or clear) a voice override across a character's linked series group
          * @description Name/alias-aware series voice write used by the rebaseline approve
          *     (plan 122). Writes the override to every member book of the
-         *     character's group. 207 when any book failed; the other books' writes
-         *     stand. A book with a consented cloned voice on a targeted row is
+         *     character's group. 207 when any book failed, or a book that is or may
+         *     be in the series cannot be read; the other books' writes stand. A book with a consented cloned voice on a targeted row is
          *     refused whole and reported with `reason: clone_protected`.
          */
         post: operations["setVoiceOverrideLinked"];
@@ -2816,26 +2816,35 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Stream the portable book bundle (plan 75)
-         * @description Plan 75 — returns a single `.zip` containing every artifact needed
-         *     to re-create the book on another machine: `state.json` +
-         *     manuscript file + every chapter's audio + cover image +
-         *     change-log + a `MANIFEST.json` envelope with schemaVersion +
-         *     hashes. Excludes the private `listen-progress.json` and any
+         * Download the portable book bundle (plan 75)
+         * @description Plan 75 — returns a single `.zip` backup of one book:
+         *     `state.json`, the manuscript file, each chapter's audio with its
+         *     segments and peaks, the cover, the change log, the restructured
+         *     chapter bodies (`manuscript-hints.json`), the cast files, the
+         *     text corrections (`manuscript-edits.json`) and a `MANIFEST.json`
+         *     envelope with schemaVersion and sha256 hashes of `state.json`,
+         *     the manuscript and the cover. Voice files and voice samples are
+         *     not in it. Excludes the private `listen-progress.json` and any
          *     `.previous.*` rollback files.
          *
-         *     Internal layout:
+         *     Internal layout (entry names are relative to the root of the zip):
          *     ```
-         *     portable-book/
-         *       MANIFEST.json
-         *       state.json
-         *       manuscript.<ext>
-         *       cover.<ext>           (optional)
-         *       change-log.json       (optional)
-         *       audio/
-         *         <slug>.mp3
-         *         <slug>.peaks.json
-         *         <slug>.segments.json
+         *     MANIFEST.json
+         *     state.json
+         *     manuscript.<ext>
+         *     cover.jpg             (optional)
+         *     change-log.json       (optional)
+         *     manuscript-hints.json (optional)
+         *     cast.json             (optional)
+         *     cast-id-history.json  (optional)
+         *     cast-merges.json      (optional)
+         *     cast-merge-suggestions.json (optional)
+         *     cast-reuse-carryover.json   (optional)
+         *     manuscript-edits.json (optional — the text corrections)
+         *     audio/
+         *       <chapter-slug>.mp3         (or .m4a / .ogg, mirroring disk)
+         *       <chapter-slug>.segments.json
+         *       <chapter-slug>.peaks.json  (when present)
          *     ```
          *
          *     Response `Content-Disposition` carries an `attachment` filename
@@ -2867,7 +2876,9 @@ export interface paths {
          *     field carrying a `.zip` bundle produced by
          *     `GET /api/books/:bookId/export/portable`. The MANIFEST.json
          *     envelope must declare a `schemaVersion` this server understands
-         *     (currently 1).
+         *     (currently 1). The upload limit is 4 GB (413 above it); the file
+         *     is held on disk, not in memory, and the server allows one hour
+         *     for a request to arrive.
          *
          *     Conflict handling (when a book directory already exists at the
          *     author/series/title path the bundle's state.json declares):
@@ -2878,13 +2889,29 @@ export interface paths {
          *                             imported bundle's state.json is rewritten
          *                             with the new title and bookId so the
          *                             library scan picks up a distinct entry.
-         *     - `overwrite` — writes into the existing directory, preserving
-         *                     files not in the bundle (e.g. the user's
-         *                     listen-progress.json).
-         *     - `fail`      — returns 409 without touching disk.
+         *     - `overwrite` — writes into the existing directory, which keeps
+         *                     its bookId, replacing files by path. Each chapter the
+         *                     bundle carries audio for has its take replaced whole.
+         *                     Other files not in the bundle are left in place (the
+         *                     user's listen-progress.json survives), with these
+         *                     exceptions. A local manuscript-hints.json the bundle
+         *                     does not carry is deleted. A bundle with cast.json or
+         *                     cast-reuse-carryover.json replaces the cast files as a
+         *                     set, removing the ones it does not carry. A bundle
+         *                     with a cast or text corrections removes the local
+         *                     pending script review, clears the analysis cache, and
+         *                     removes local text corrections it does not carry.
+         *                     Returns 409 (`book_busy`) while a long job runs on
+         *                     the book.
+         *     - `fail`      — returns 409 and imports nothing; the existing
+         *                     book is not changed.
          *
-         *     Per-file atomic write: each entry lands in a `.tmp-<pid>-<ts>`
-         *     sibling before being renamed over its final path.
+         *     Every file the import keeps is first written under
+         *     `<workspace>/.staging/`. A new book is put in place by one folder
+         *     rename. An overwrite renames the staged files over the live ones
+         *     one by one and installs each chapter's audio take through the
+         *     take module, so it is not atomic as a whole: after a crash
+         *     part-way, import again with `onConflict=overwrite`.
          */
         post: operations["importPortableBook"];
         delete?: never;
@@ -5910,8 +5937,9 @@ export interface components {
              *     chapters keep flowing. See plan `docs/features/archive/102-global-queue-modal.md`.
              *     `scoring_started` / `scoring_progress` / `scoring_complete` (srv-36
              *     hardening) surface the voice-match background scoring pass:
-             *     `scoring_started` fires once when a scoreBook run begins, carrying
-             *     `charactersOnRoster`; `scoring_progress` fires once per character
+             *     `scoring_started` fires at most once per scoreBook run, before any
+             *     character is scored (not at all when there is nobody to score),
+             *     carrying `charactersOnRoster`; `scoring_progress` fires once per character
              *     resolved, carrying `characterId` (reusing the existing field above)
              *     plus updated `charactersChecked`/`charactersOnRoster`;
              *     `scoring_complete` fires once at the end, carrying final
@@ -6319,6 +6347,8 @@ export interface components {
         };
         LinkedVoiceOverrideResponse: {
             canonicalVoiceId: string;
+            /** @description Titles of books that are, or may be, in the series and were not changed because they cannot be read. */
+            unreadableBooks?: string[];
             updated: {
                 bookId: string;
                 bookTitle: string;
@@ -8177,13 +8207,13 @@ export interface components {
                 chaptersScored: number;
                 /** @description Eligible chapters the voice-drift gate attempted but never produced a verdict for (an embedding failure). Nonzero for both an isolated failure (some chapters scored, this one didn't) and a fleet-wide failure (every eligible chapter was attempted but ALL of them failed, so chaptersScored is also 0) — the two are otherwise indistinguishable from chaptersScored alone. Stays 0 only when the gate was never attempted on any eligible chapter ("gate off"). */
                 chaptersEmbedFailed: number;
-                /** @description How many eligible chapters have a verdict file (at the chapter's current slug) holding at least one voice-match verdict row. A chapter restructure deletes that file with the chapter, but a plain re-render with the check off does not; the attempted marker is what flags such a chapter as couldn't-be-embedded. Unlike charactersChecked (the roster minus too-short verdicts, so a never-scored book reports it whole) and charactersPending (read from the book-level centroids file, which outlives a restructure). #4454. */
+                /** @description How many eligible chapters have a verdict file (at the chapter's current slug) holding at least one voice-match verdict row. A chapter restructure deletes that file with the chapter, but a plain re-render with the check off does not; the attempted marker is what flags such a chapter as couldn't-be-embedded. Unlike charactersChecked (the roster characters with a measured line, minus too-short verdicts, so a never-scored book can report it whole; #6716) and charactersPending (read from the book-level centroids file, which outlives a restructure). #4454. */
                 chaptersWithVerdicts: number;
                 charactersOnRoster: number;
                 charactersChecked: number;
-                /** @description srv-36 hardening — stochastic characters with no row in centroids.json yet (never attempted, or mid-retry-cycle under the transient-failure cap), plus those whose row is a STALE no-current-voice marker (#3680: the cast no longer supports it, so a score-only pass clears it). Drives the frontend's Resume-scoring affordance — narrower than "charactersChecked < charactersOnRoster", which also stays true forever for a terminally too-short character (nothing left to resume for those). Frozen snapshot keys. */
+                /** @description srv-36 hardening — stochastic characters with no row in centroids.json yet (never attempted, or mid-retry-cycle under the transient-failure cap), plus those whose row is a STALE no-current-voice marker (#3680: the cast no longer supports it, so a score-only pass clears it). Drives the frontend's Resume-scoring affordance — narrower than "charactersChecked < charactersOnRoster", which also stays true forever for a terminally too-short character (nothing left to resume for those). Frozen snapshot keys. A character with no measured line (no usable embedding row in any chapter) is never listed (#6716). */
                 charactersPending: string[];
-                /** @description CAST ids (resolved through the cast of record; a merged character is listed once) with a no-current-voice marker (#3524) on one of their render keys and no rendered line in that key's current cast voice. Re-checked at read time against the cast, not trusted from the last scoring pass; a marker the cast no longer supports is in charactersPending instead. The marker is per key, so a merged character's other keys can be healthy. See #3680. */
+                /** @description CAST ids (resolved through the cast of record; a merged character is listed once) with a no-current-voice marker (#3524) on one of their render keys and no rendered line in that key's current cast voice. Re-checked at read time against the cast, not trusted from the last scoring pass; a marker the cast no longer supports is in charactersPending instead. The marker is per key, so a merged character's other keys can be healthy. See #3680. A key with no measured line is never listed, whatever marker it holds (#6716). */
                 charactersNeedingRerender: string[];
                 /** @description Per id in charactersNeedingRerender, the chapter ids holding lines under the marked key(s), ascending. A re-render keys its fresh lines under the canonical id, so each re-rendered chapter drops off the list. */
                 charactersNeedingRerenderChapters?: {
@@ -11597,6 +11627,14 @@ export interface operations {
                     modelKey: string;
                     preview?: boolean;
                     emotion?: string;
+                    /**
+                     * @description #6601 -- sent by the series re-voice window. When a book of the series cannot
+                     *     be read and may use the voice this base design would overwrite, the character
+                     *     (with the rows that follow it) first moves to a copy, so that book's voice file
+                     *     is left as it is. Without it such a design answers 500 and names the book
+                     *     (#6429). No effect on a variant or a preview.
+                     */
+                    moveOffUnreadable?: boolean;
                 };
             };
         };
@@ -12969,7 +13007,7 @@ export interface operations {
                     "application/json": components["schemas"]["LinkedVoiceOverrideResponse"];
                 };
             };
-            /** @description At least one book failed; see the failed entries */
+            /** @description At least one book failed (see failed) or could not be read (see unreadableBooks) */
             207: {
                 headers: {
                     [name: string]: unknown;
@@ -12992,7 +13030,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Source book has no cast yet, or a repaired book needs a reload (book_repaired_reload) */
+            /** @description Source book has no cast yet or its cast cannot be read, or a repaired book needs a reload (book_repaired_reload) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14266,6 +14304,19 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description An interrupted chapter change of this book could not be finished first. No bundle was built; try again in a moment. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "restructure_pending";
+                        message: string;
+                    };
+                };
+            };
             /** @description Build failed (manuscript missing, etc.) */
             500: {
                 headers: {
@@ -14315,6 +14366,11 @@ export interface operations {
                             strategy?: "rename" | "overwrite" | "fail";
                             renamedTo?: string;
                         };
+                        /**
+                         * @description How complete the restore is. `no-cast`: the book's cast was confirmed but the bundle has no cast.json. `not-confirmed`: the cast was not confirmed, so the book is analysed again.
+                         * @enum {string}
+                         */
+                        restored: "complete" | "no-cast" | "not-confirmed";
                     };
                 };
             };
@@ -14343,6 +14399,10 @@ export interface operations {
              *     files that cannot be moved into place. A fixed, path-free sentence;
              *     nothing was replaced. Close any program using the book's folder,
              *     check free disk space and the folder's permissions, and retry.
+             *     Also `{ error: import_retry, message }` (#6396) when the bundle is
+             *     imported as a copy of a book in the library and one of the voices it
+             *     needs a copy of is being saved, or the library changed twice during
+             *     the import. Nothing was imported.
              */
             409: {
                 headers: {
@@ -14354,6 +14414,19 @@ export interface operations {
                         /** @enum {string} */
                         code?: "book_busy" | "take_repair_pending";
                         message?: string;
+                    };
+                };
+            };
+            /** @description The bundle is larger than 4 GB. Nothing was imported. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "bundle_too_large";
+                        message: string;
                     };
                 };
             };

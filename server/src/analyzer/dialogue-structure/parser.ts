@@ -2,6 +2,7 @@ import type { LanguageConventions, ParagraphEvidence, SpanEvidence } from './typ
 import type { NameIndex } from './name-matcher.js';
 import { findIntroducerName, findRosterName, findSubjectName } from './name-matcher.js';
 import { splitEvidencedInteriorTurns } from './paragraph-recovery.js';
+import { hasStem } from './verb-stems.js';
 import {
   holdsUnreadStraightSingle,
   mayHoldUnreadStraightSingle,
@@ -120,11 +121,6 @@ function inlineTagCuts(text: string, lang: string): Cut[] {
   return cuts;
 }
 
-function hasStem(text: string, stems: string[]): boolean {
-  const lower = text.toLowerCase();
-  return stems.some((s) => lower.includes(s));
-}
-
 /** Exported for Task 5: the pronoun classification of a tag clause that had
     no roster-name match. Recorded on the anchored span as `pendingPronoun`. */
 export interface ParsedTag {
@@ -189,12 +185,16 @@ export function anchorSpansFromTags(
     if (tag.noAnchor) return;
     if (!sp || sp.speaker || 'pendingPronoun' in sp) return;
     let name: string | null;
+    let pronounText: string | undefined;
     if (markers && introduces(tag)) {
       name = findIntroducerName(text, index, markers);
       // `对他道` names the person addressed, not the speaker.
       for (const marker of markers) text = text.replace(new RegExp(`${marker}[他她我]`, 'gu'), '');
     } else if (conv.addresseePrepositions) {
-      name = findSubjectName(text, index)?.id ?? null;
+      const subject = findSubjectName(text, index);
+      name = subject?.id ?? null;
+      /* #6679 — the pronoun that stopped the name, not the first one in the text. */
+      if (subject?.id === null) pronounText = subject.pronoun;
     } else {
       name = findRosterName(text, index);
     }
@@ -202,7 +202,8 @@ export function anchorSpansFromTags(
       const weak = 'weakTag' in tag; // set only on beat-only quote-gap tags (parseQuoteParagraph)
       sp.speaker = { characterId: name, source: 'tag-name', ...(weak ? { strength: 'weak' as const } : {}) };
     } else {
-      const { pronoun } = classifyPronoun(text, conv.pronouns);
+      /* The language's pronoun regexes want a boundary around the word. */
+      const { pronoun } = classifyPronoun(pronounText ? ` ${pronounText} ` : text, conv.pronouns);
       if (pronoun) (sp as SpanEvidence & { pendingPronoun?: ParsedTag['pronoun'] }).pendingPronoun = pronoun;
     }
   };
@@ -356,7 +357,7 @@ function parseDialogueSpans(text: string, base: number, openLen: number, index: 
 
   const verbs = [...conv.speechVerbStems, ...conv.beatVerbStems];
   const hasListedVerb = (tag: SpanEvidence): boolean =>
-    hasStem(text.slice(tag.start - base, tag.end - base), verbs);
+    hasStem(text.slice(tag.start - base, tag.end - base), verbs, index);
   let state: 'speech' | 'tag' = 'speech';
   let segStart = openLen;
   let inline = false;
@@ -410,7 +411,7 @@ function parseDialogueSpans(text: string, base: number, openLen: number, index: 
   if (
     tagSpans.some((t) => {
       const tag = text.slice(t.start - base, t.end - base);
-      return !hasStem(tag, verbs) && !opensWithVerb(tag);
+      return !hasStem(tag, verbs, index) && !opensWithVerb(tag);
     })
   ) {
     return [{ kind: 'speech', start: base + openLen, end: base + text.length }];
@@ -717,7 +718,8 @@ function isGuardSentenceEnd(line: string, i: number): boolean {
     (defect A: the guard is inert where no primary run precedes the candidate),
     which is accepted, priced at <=21 of 1,164, and pinned in `parser.test.ts`.
  */
-function cutsATagClause(line: string, cand: QuoteRun, primaryRuns: QuoteRun[], conv: LanguageConventions): boolean {
+function cutsATagClause(line: string, cand: QuoteRun, primaryRuns: QuoteRun[], index: NameIndex): boolean {
+  const conv = index.conventions;
   /* #2346 defect B (#2427). A colon immediately before the candidate means the
      verb INTRODUCES what follows — `sagte er …: «…»`, the Latin analogue of
      CJK's `：`. Every test below assumes the opposite (that the verb ATTRIBUTES
@@ -750,7 +752,8 @@ function cutsATagClause(line: string, cand: QuoteRun, primaryRuns: QuoteRun[], c
   for (let i = cand.start - 1; i >= from; i--) {
     if (isGuardSentenceEnd(line, i)) { from = i + 1; break; }
   }
-  return hasStem(line.slice(from, cand.start), [...conv.speechVerbStems, ...conv.beatVerbStems]);
+  const verbs = [...conv.speechVerbStems, ...conv.beatVerbStems];
+  return hasStem(line.slice(from, cand.start), verbs, index);
 }
 
 /** Two-tier scan (#2288 M2, rule B). Primary-pair runs are found first and
@@ -779,7 +782,7 @@ function findQuoteRuns(
   line: string,
   pairs: Array<[string, string]>,
   secondary: Array<[string, string]>,
-  conv: LanguageConventions,
+  index: NameIndex,
 ): QuoteRun[] {
   const primaryRuns = scanQuoteRuns(line, pairs);
   if (!secondary.length) return primaryRuns;
@@ -798,7 +801,7 @@ function findQuoteRuns(
       }
     }
     if (straddles) continue;
-    if (cutsATagClause(line, c, primaryRuns, conv)) continue;
+    if (cutsATagClause(line, c, primaryRuns, index)) continue;
     out.push(c);
   }
   return out.sort((a, b) => a.start - b.start);
@@ -1155,6 +1158,40 @@ function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageCon
   return true;
 }
 
+/* What shows a short quoted piece to be a term: `「报仇」两个大字`, `「芦洲」号`, `匾“…”`. */
+const TERM_BEHIND_RE =
+  /^(?:[这這那]?[一二两兩三四五六七八九十几幾数數]?[个個]?大?字|[号號](?![哭啕叫])|之(?:文|义|義)|的(?:封条|封條|告示))/u;
+const TERM_AHEAD_RE = /(?:名曰|匾[额額]?|上[写寫]|[写寫][着著])$/u;
+/* A `…字` can as well be said (`发出“救命”两个字`), by more verbs than a list can hold: it
+   is a term only where a word of writing or reading stands right in front of it (or `匾`,
+   or `字样`, the wording of a paper). */
+const WRITTEN_RE =
+  /(?:(?:[写寫书書刻题題贴貼印绣繡看盯]|认[得识]|認[得識])[着著了过過见見到下上]?)(?:[这這那]?[一二两兩三四五六七八九十几幾数數]*[个個]?大?)?$/u;
+
+/** #6720 — a term quoted inside narration. It takes a positive sign of one: the narrator
+    reads a term, and a spoken line taken for a term overrules a model that had it right,
+    so whatever shows no sign stays speech. */
+function isQuotedTerm(line: string, run: QuoteRun, index: NameIndex): boolean {
+  const conv = index.conventions;
+  const interior = line.slice(run.start + run.openLen, run.end - run.closeLen);
+  if (!conv.quotedTermMaxChars || interior.length > conv.quotedTermMaxChars) return false;
+  /* Only the primary marks: a nested `‘…’` keeps its own reading. */
+  if (!conv.quotePairs.some(([open]) => line.startsWith(open, run.start))) return false;
+  if (/[。！？!?…，,；;：:—]/u.test(interior)) return false;
+  const left = line.slice(0, run.start);
+  const right = line.slice(run.end);
+  if (!/\p{L}$/u.test(left) || !/^[\p{L}。、]/u.test(right)) return false;
+  const sign = TERM_BEHIND_RE.exec(right)?.[0];
+  if (!sign && !TERM_AHEAD_RE.test(left)) return false;
+  const before = /[^。！？!?；;\n」』”]*$/u.exec(left)![0];
+  const behind = /^[^。！？!?；;\n「『“]*/u.exec(right)![0];
+  const counted = sign?.endsWith('字') && !/^[字][样樣]/u.test(right.slice(sign.length - 1));
+  if (counted && !WRITTEN_RE.test(left) && !TERM_AHEAD_RE.test(left)) return false;
+  /* The opening mark stays in, so `却说“…”` is not read as a storyteller's opener. */
+  const rest = `${before}${line.slice(run.start, run.start + run.openLen)} ${behind}`;
+  return !hasStem(rest, [...conv.speechVerbStems, ...conv.beatVerbStems], index);
+}
+
 /** Quote-language (en, de) + embedded-quote (ru/fr «…») narration branch:
     scan the paragraph for quoted runs → `speech` (recursively re-parsed for
     an interior dash-tag, e.g. ru «…, — сказал X. — …»); gaps → `narration`,
@@ -1167,7 +1204,7 @@ function parseQuoteParagraph(
   straightSingle: boolean,
 ): ParagraphEvidence {
   const conv = index.conventions;
-  let runs = findQuoteRuns(line, conv.quotePairs, conv.secondaryQuotePairs, conv);
+  let runs = findQuoteRuns(line, conv.quotePairs, conv.secondaryQuotePairs, index);
   if (straightSingle) {
     /* #6321 — leftmost wins: a quotation in one kind of mark keeps what it nests. */
     let cursor = 0;
@@ -1185,7 +1222,7 @@ function parseQuoteParagraph(
   for (const run of runs) {
     /* #6028: an embedded fragment stays inside the surrounding narration span —
        `cursor` does not advance, so the next gap starts where this one did. */
-    if (isEmbeddedNarrationQuote(line, run, conv)) continue;
+    if (isEmbeddedNarrationQuote(line, run, conv) || isQuotedTerm(line, run, index)) continue;
     emitted++;
     if (run.start > cursor) spans.push({ kind: 'narration', start: base + cursor, end: base + run.start });
     const interiorStart = run.start + run.openLen;
@@ -1205,8 +1242,8 @@ function parseQuoteParagraph(
     for (const s of spans) {
       if (s.kind !== 'narration') continue;
       const gap = line.slice(s.start - base, s.end - base);
-      const hasSpeechVerb = hasStem(gap, conv.speechVerbStems);
-      const hasBeatVerb = hasStem(gap, conv.beatVerbStems);
+      const hasSpeechVerb = hasStem(gap, conv.speechVerbStems, index);
+      const hasBeatVerb = hasStem(gap, conv.beatVerbStems, index);
       if (!hasSpeechVerb && !hasBeatVerb) continue;
       s.kind = 'tag';
       // A beat-only reclassification is weak evidence: an English "Anton
