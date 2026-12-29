@@ -850,7 +850,9 @@ The dialogue parser no longer emits a quoted fragment inside a narration sentenc
 
 **Owed:**
 
-- Re-analyse the sitting book, located by manuscript id and never named, on a scratch copy of the workspace, then run `LIST_NARRATOR_SPOKEN=1 node scripts/measure-attribution.mjs` against the copy. Observe that chapter 7's narrator-read spoken spans fall from 23 of 163 and chapter 8's from 17 of 170 to roughly the one genuine miss each way ([#5982](https://github.com/dudarenok-maker/Castwright/issues/5982)), and that the book's character-attributed spoken lines do not fall. Record the model, the build and the counts before and after.
+- Show that the book's character-attributed spoken lines did not fall. That needs both analyses read by the same parser: the one before the change was not kept, so analyse the book once on a build from before the parser change ([#6030](https://github.com/dudarenok-maker/Castwright/issues/6030)) and once after it, on a scratch copy of the workspace, and compare `attributableSpoken` minus `narratorIdSpoken` with `scripts/measure-attribution.mjs`. Look at the split lines too (one spoken line, more than one speaker): they rose from 193 to 224.
+
+**Proven so far:** On 2026-12-29 the whole book was re-analysed on `qwen38-cw-iq3-80k` (full format, context 32768, build `b86e9cb49`): 9 of 9 chapters, no errors. Narrator-read spoken spans fell from 23 of 163 to 6 of 143 in chapter 7, from 17 of 170 to 2 of 154 in chapter 8, and from 100 of 2,122 to 33 of 2,019 in the book. Lines given to a character went from 1,794 (84.5% of spoken spans) to 1,737 (86.0%). The parser now counts 103 fewer spans as speech, so part of that fall is quoted fragments that no longer count; how much is not known.
 
 **Setup:** A local Ollama analyzer (model recorded), structure engine on, `allowCloudFallback` off, no TTS. Work on a scratch copy of the workspace; never write to the owner's library, and never name the book, its author or its path in a comment, a commit or a doc.
 
