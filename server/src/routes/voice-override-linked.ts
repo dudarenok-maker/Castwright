@@ -16,15 +16,16 @@
    field writes to `applyOverrideToCastFiles`. After this, the group shares a
    key, so future plain series writes reach all of them too.
 
-   Targets = the union of, across the source book + every confirmed series-mate:
-     - the source character itself,
-     - every character whose own key already equals the canonical key
-       (preserves the old voiceId-keyed propagation). The key is `voiceId ?? id`,
-       except for a row that only borrowed its link (#6243), whose key is its id;
-       such a row loses the link when this route writes it, and
-     - every character that name/alias-matches the source — UNLESS the pair is
-       marked `notLinkedTo` (the user's "intentionally different" escape hatch).
-   Fold buckets (`unknown-male`/`unknown-female`/`narrator`) never match by name.
+   Targets = across the source book + every confirmed series-mate, the rows that are the same
+   person as the source (`samePerson`, plan 317 part 4: name or alias, link chain, or the same
+   link id where that means one person) and are not kept apart by a "Don't reuse". An equal
+   link id alone is not enough (#6597). A link id is `voiceId ?? id`, except for a row that only
+   borrowed its link (#6243), whose link id is its own; such a row loses the link when this route
+   writes it. A pair marked `notLinkedTo` never matches. Fold buckets
+   (`unknown-male`/`unknown-female`/`narrator`) never match by name.
+
+   The key is the source's link id. When a row outside the group has that link id, the key is
+   the own id of the topmost character of the source's link chain instead (`seriesGroupKey`).
 
    Body: { override: { engine, name } | null }  (null clears the engine map).
    Response: { canonicalVoiceId, updated: [{bookId,bookTitle,characterId,saved}],
@@ -40,7 +41,13 @@ import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { itemFailureReason, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
-import { declinerUuidsOf, inGroup } from '../workspace/series-voice-group.js';
+import {
+  declinerUuidsOf,
+  inGroup,
+  seriesGroupKey,
+  sourceChain,
+  type ChainRow,
+} from '../workspace/series-voice-group.js';
 import { RetryableForkError, voiceFileRenderedOutside } from '../workspace/voice-uuid-fork.js';
 import {
   mintVoiceCopy,
@@ -211,7 +218,7 @@ voiceOverrideLinkedRouter.post(
 
       /* #6243 -- a borrowing source is written under its own id, and with no slot of its own its
          uuid may be the lender's, so it is not spread. */
-      const canonicalVoiceId = voiceLinkId(asRejoining(source), sourceCast.characters);
+      const sourceLinkId = voiceLinkId(asRejoining(source), sourceCast.characters);
       const canonicalVoiceUuid =
         borrowsVoiceLink(asRejoining(source), sourceCast.characters) && !hasSlot(source)
           ? undefined
@@ -219,18 +226,34 @@ voiceOverrideLinkedRouter.post(
       /* Series-mates (confirmed, same author+series, source book excluded). */
       const siblings = await scanSeriesFullCharactersForBookId(bookId);
 
-      /* The group decision (series-voice-group.ts). The decliner uuids are read once, here,
-         before the walk over the books. */
+      /* The group decision (series-voice-group.ts). The decliner uuids and the link chains are
+         read once, here, before the walk over the books. */
+      const chain = await sourceChain({
+        row: source as ChainRow,
+        bookId,
+        bookDir: sourceLocated.bookDir,
+        rows: sourceCast.characters as ChainRow[],
+      });
       const groupSource = {
         row: source,
         bookId,
-        canonicalVoiceId,
+        linkId: sourceLinkId,
+        leadsTo: (from: PersistedCharacter, toBookId: string, toId: string) =>
+          chain.leadsTo(from as ChainRow, toBookId, toId),
         linkIdOf: (row: PersistedCharacter, rows: PersistedCharacter[]) => voiceLinkId(asRejoining(row), rows),
         declinerUuids: declinerUuidsOf([
           ...sourceCast.characters,
           ...siblings.map((r) => r.character as PersistedCharacter),
         ]),
       };
+
+      /* #6597 -- the key the group gets, chosen from the same read the group is made from. */
+      const canonicalVoiceId = seriesGroupKey<PersistedCharacter>(chain.top.row, {
+        linkId: sourceLinkId,
+        books: chain.seriesBooks,
+        linkIdOf: groupSource.linkIdOf,
+        isMember: (c, inBookId, rows) => inGroup(groupSource, c, inBookId, rows),
+      });
 
       /* PR #4109 review passes 4 (🟠2) and 5 (🟠1) -- the scan above is lock-free, and a decline
          or a "Not the same character" locks only its own books, so either can land between the scan

@@ -10,17 +10,21 @@ import { declinesVoice } from '../store/declined-voice.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { asRejoining, hasSlot, voiceLinkId, type BorrowableRow } from './borrowed-voice-link.js';
 import { loadCastIdHistory } from '../store/cast-id-history.js';
-import { BOOKS_ROOT, castJsonPath } from './paths.js';
+import { BOOKS_ROOT, castJsonPath, stateJsonPath } from './paths.js';
 import { listDirsStrict } from './scan-blind.js';
-import { BUCKET_IDS, intersects, notLinkedToPair, tokensFor } from './same-person.js';
+import { BUCKET_IDS, intersects, notLinkedToPair, samePerson, tokensFor } from './same-person.js';
 import { isDeclineSeparatedVoiceSync } from './separated-voices.js';
 import { readJson } from './state-io.js';
-import { readBookId } from './voice-uuid-fork.js';
+import { readStateJsonWithRecovery } from './state-migrate.js';
+import { readBookId, readHeldCast } from './voice-uuid-fork.js';
 
 /** The fields the group decision reads. */
 export type GroupRow = Pick<CharacterOutput, 'id' | 'name' | 'aliases'> & {
   voiceId?: string;
   voiceUuid?: string;
+  /* #6283 marks, read by `samePerson`. */
+  sharedVoiceId?: string;
+  ownVoiceId?: string;
   notLinkedTo?: Array<{ bookId: string; characterId: string }>;
   declinedVoiceFrom?: string[];
 };
@@ -69,20 +73,25 @@ function keepsApart<T extends GroupRow>(source: GroupSource<T>, cand: T): boolea
 }
 
 /* Is a candidate (in `candBookId`, among that book's `rows`) in the source's rebaseline
-   group? `canonicalVoiceId` is the source's write key. */
+   group: the same person (`samePerson`), and not kept apart by a "Don't reuse". `linkId` is the
+   source's link id, which is not always the key the group gets. Rows are matched by book and
+   character id, as the candidate may be a fresh read of a row the chain walk holds. */
 export function inGroup<T extends GroupRow>(
-  source: GroupSource<T> & { canonicalVoiceId: string; linkIdOf: (row: T, rows: T[]) => string },
+  source: GroupSource<T> & {
+    linkId: string;
+    linkIdOf: (row: T, rows: T[]) => string;
+    leadsTo: (from: T, toBookId: string, toId: string) => boolean;
+  },
   cand: T,
   candBookId: string,
   rows: T[],
 ): boolean {
   if (declineApart(source, cand, candBookId)) return false;
-  if (source.linkIdOf(cand, rows) === source.canonicalVoiceId) return true; // shared write key
-  if (BUCKET_IDS.has(cand.id)) return false;
-  if (!intersects(tokensFor(cand), tokensFor(source.row))) return false;
-  if (notLinkedToPair(source.row, candBookId, cand.id)) return false;
-  if (notLinkedToPair(cand, source.bookId, source.row.id)) return false;
-  return true;
+  return samePerson(
+    { row: source.row, bookId: source.bookId, linkId: source.linkId },
+    { row: cand, bookId: candBookId, linkId: source.linkIdOf(cand, rows) },
+    (from, to) => source.leadsTo(from, to === cand ? candBookId : source.bookId, to.id),
+  );
 }
 
 /** The one row a series voice write starts at. */
@@ -138,6 +147,100 @@ async function linkStepper(books: GroupBook[]): Promise<(row: ChainRow) => { row
     const wanted = from?.characterId ?? cursor.id;
     const row = book.rows.find((r) => r.id === wanted) ?? resolvers.get(book.dir)?.resolve(wanted)?.character;
     return row ? { row, book } : undefined;
+  };
+}
+
+/** The key a series write gives its group (#6597): the source's own link id, or the own id of
+    `top` (the topmost character of the source's link chain) when a row outside the group is on
+    that link id, so the outsider is not on the group's key. `books` are the series' books and
+    `isMember` is the caller's group test. */
+export function seriesGroupKey<T extends BorrowableRow>(
+  top: { id: string },
+  group: {
+    linkId: string;
+    books: ReadonlyArray<{ bookId?: string; rows: readonly unknown[] }>;
+    linkIdOf: (row: T, rows: T[]) => string;
+    isMember: (row: T, bookId: string, rows: T[]) => boolean;
+  },
+): string {
+  const sharedOutside = group.books.some((b) => {
+    const rows = b.rows as T[];
+    return rows.some(
+      (c) => group.linkIdOf(c, rows) === group.linkId && !group.isMember(c, b.bookId as string, rows),
+    );
+  });
+  return sharedOutside ? top.id : group.linkId;
+}
+
+/* Every book's rows for the rebaseline, unconfirmed ones and ones that wait to be analysed
+   again included. What cannot be listed or read is left out: this walk only widens the group
+   along links and moves its key, and the writes have their own reads. */
+async function readableBooks(): Promise<Array<GroupBook & { series?: { author: string; series: string } }>> {
+  const list = (path: string): string[] => {
+    try {
+      return listDirsStrict(path);
+    } catch (e) {
+      console.warn(`[series-voice-group] cannot list ${path}: ${(e as Error).message}`);
+      return [];
+    }
+  };
+  const out: Array<GroupBook & { series?: { author: string; series: string } }> = [];
+  for (const author of list(BOOKS_ROOT)) {
+    for (const series of list(join(BOOKS_ROOT, author))) {
+      for (const title of list(join(BOOKS_ROOT, author, series))) {
+        const dir = join(BOOKS_ROOT, author, series, title);
+        try {
+          const { cast } = await readHeldCast<{ characters?: ChainRow[] }>(dir);
+          if (!cast?.characters?.length) continue;
+          const state = await readStateJsonWithRecovery(stateJsonPath(dir));
+          if (!state?.bookId) continue;
+          out.push({
+            dir: resolve(dir),
+            bookId: state.bookId,
+            rows: cast.characters,
+            series: state.isStandalone === true ? undefined : { author: state.author, series: state.series },
+          });
+        } catch (e) {
+          console.warn(`[series-voice-group] skipping unreadable book in ${dir}: ${(e as Error).message}`);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** What the rebaseline reads once, from its source row: the link walk, the topmost character of
+    the source's chain (the source herself when she has no link), and the books of her series. */
+export async function sourceChain(source: { row: ChainRow; bookId: string; bookDir: string; rows: ChainRow[] }) {
+  const all = await readableBooks();
+  const homeDir = resolve(source.bookDir);
+  const listed = all.find((b) => b.dir === homeDir);
+  /* The source book is the rows the caller read. */
+  const home = { dir: homeDir, bookId: source.bookId, rows: source.rows, series: listed?.series };
+  const books = [home, ...all.filter((b) => b.dir !== homeDir)];
+  const step = await linkStepper(books);
+  const key = (bookId: string | undefined, id: string): string => `${bookId}|${id}`;
+
+  /* The rows up the chain of `from`, nearest first; a loop ends it. */
+  const chain = (from: ChainRow, fromBookId?: string) => {
+    const seen = new Set([key(fromBookId, from.id)]);
+    const out: Array<{ row: ChainRow; book: GroupBook }> = [];
+    for (let next = step(from); next && !seen.has(key(next.book.bookId, next.row.id)); next = step(next.row)) {
+      seen.add(key(next.book.bookId, next.row.id));
+      out.push(next);
+    }
+    return out;
+  };
+
+  return {
+    leadsTo: (from: ChainRow, toBookId: string, toId: string): boolean =>
+      chain(from).some((n) => n.book.bookId === toBookId && n.row.id === toId),
+    top: chain(source.row, source.bookId).at(-1) ?? { row: source.row, book: home as GroupBook },
+    seriesBooks: books.filter(
+      (b) =>
+        b === home ||
+        (!!home.series && b.series?.author === home.series.author && b.series.series === home.series.series),
+    ),
   };
 }
 

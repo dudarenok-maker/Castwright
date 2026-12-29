@@ -7,11 +7,12 @@
    the decline marker; this record is what covers the rest.
 
    One file per uuid (paths.ts separatedVoicePath): a uuid is minted once, so a separation, an
-   isolation or an unconfirmed mint writes the file only as it mints the uuid. The one later writer is a decline
-   of a row already on it (markDeclineSeparatedVoice), which flags an existing record, or
-   creates the empty one for a uuid that has none (any uuid a series mint made), under the
-   decliner's book-op and cast locks; every holder of the uuid is in that decliner's chain, so
-   those writes are serialised. Nothing in a cast.json changes, so re-analysis and the analyzer grammar
+   isolation or an unconfirmed mint writes the file only as it mints the uuid. Later writers go through
+   markDeclineSeparatedVoice, which flags an existing record, or creates the empty one for a
+   uuid that has none (any uuid a series mint made). A decline of a row already on the uuid does
+   that under the decliner's book-op and cast locks; every holder of the uuid is in that
+   decliner's chain, so those writes are serialised. The series rebaseline
+   (voice-override-linked) also calls it, on the new uuid it gives a "Don't reuse" voice. Nothing in a cast.json changes, so re-analysis and the analyzer grammar
    never see it. It survives a restart.
 
    Review pass 4 (🟠1) -- WHO a record vouches for. The file is empty for a
@@ -29,9 +30,10 @@
    voices. The rebaseline (voice-override-linked) keeps apart only a "Don't reuse" voice,
    never one first designed before Confirm, so it reads isDeclineSeparatedVoiceSync: an
    empty record (every "Don't reuse" separation, then and now), or an OwnStamp carrying
-   `declined: true`. Two writers set the flag: a decline of a row already on an OwnStamp
+   `declined: true`. The flag is set by: a decline of a row already on an OwnStamp
    uuid adds it (markDeclineSeparatedVoice; that decline mints nothing, so it writes no
-   record of its own), and an unconfirmed mint or isolation writes it straight away when
+   record of its own), the series rebaseline on the new uuid it gives a "Don't reuse" voice, and
+   an unconfirmed mint or isolation writes it straight away when
    the row it moves already carries the decline marker (PR #4109 review pass 4). So an
    OwnStamp without the flag held by a decline-marked row is one written before the flag
    existed, or one whose row got its marker without a decline (a legacy marker): it cannot say whether a decline followed it, so the caller answers that from
