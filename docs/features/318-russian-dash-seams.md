@@ -91,7 +91,7 @@ A second check on the set-aside books: 336 cuts that the old rule did not make, 
 - A female name that does not decline and ends in a consonant (`Элис`), as the object of a masculine verb, can be taken for the speaker, but only weakly.
 - Narration that goes on behind a comma and dash after other narration can be read as speech, and a quoted thought around a tag as narration.
 - Where a book has many turns run together in one paragraph, the parser holds back.
-- Rule 11's gap also exists in Spanish and French. It was left alone there, because this work was not to change those languages.
+- By the code, rule 11's gap also exists in Spanish and French ([#6804](https://github.com/dudarenok-maker/Castwright/issues/6804)).
 
 ## Test plan
 
