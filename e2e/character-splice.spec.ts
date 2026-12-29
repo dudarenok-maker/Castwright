@@ -109,6 +109,50 @@ test.describe('Fix audio — full run', () => {
   });
 });
 
+/* #6724 — the "edited since render" mark follows the audio without a reload.
+   The mock book state ships no render maps, so the spec seeds a mismatching one;
+   the splice then re-reads the state and the mark goes. The other direction
+   (Reject bringing the mark back) needs a server and is covered by
+   src/store/rendered-stamps-refresh.test.ts. */
+test.describe('Fix audio → the edited mark', () => {
+  test('clears on the Generate view once the chapter audio is replaced', async ({ page }) => {
+    test.setTimeout(60_000);
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: /Start a new book/i })).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.goto('/#/books/cc/cast');
+    await expect(page.getByTestId('cast-row-eliza_cc')).toBeVisible({ timeout: 10_000 });
+    await markChaptersRendered(page);
+    await page.evaluate(() => {
+      (window as unknown as StoreWin).__store__?.dispatch({
+        type: 'chapters/setChapterRenderedStamps',
+        payload: { chapterIds: [1], renderedTextByChapter: { 1: { 1: 'not-the-text' } } },
+      });
+    });
+
+    const mark = page.getByText(/regenerate to refresh/i);
+    await page.goto('/#/books/cc/generate');
+    await expect(mark).toHaveCount(1, { timeout: 10_000 });
+
+    await page.goto('/#/books/cc/cast');
+    await page.getByTestId('cast-row-eliza_cc').click();
+    await page.getByRole('button', { name: /Fix Eliza.*audio \(loudness \/ re-record\)/i }).click();
+    await page.evaluate(() => {
+      (window as unknown as StoreWin).__store__?.dispatch({
+        type: 'ui/setOpenProfileId',
+        payload: null,
+      });
+    });
+    await page.getByRole('button', { name: /Apply to \d+ chapters?/i }).click();
+    await expect(page.getByTestId('fix-audio-summary')).toBeVisible({ timeout: 15_000 });
+
+    await page.goto('/#/books/cc/generate');
+    await expect(page.getByText(/Activity/).first()).toBeVisible({ timeout: 10_000 });
+    await expect(mark).toHaveCount(0);
+  });
+});
+
 /**
  * fs-26 follow-up (#480) — per-line re-record entry from the Listen view.
  *
