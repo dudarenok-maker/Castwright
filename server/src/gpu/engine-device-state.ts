@@ -23,6 +23,12 @@ export type EngineDeviceFamily = 'cuda' | 'rocm' | 'directml' | 'mps' | 'cpu' | 
 export type SidecarDeviceFamily = 'cuda' | 'rocm' | 'directml' | 'mps' | 'cpu';
 export type SidecarDeviceMap = Record<TrackedEngine, SidecarDeviceFamily | null>;
 
+/** #6340 — the word that starts a human GPU line. ROCm torch answers through
+    the `torch.cuda` API, so only the devices map tells an AMD card apart. */
+export function gpuLineLabel(devices: SidecarDeviceMap | null | undefined): 'cuda' | 'rocm' {
+  return Object.values(devices ?? {}).includes('rocm') ? 'rocm' : 'cuda';
+}
+
 function emptyState(): Record<TrackedEngine, EngineDeviceFamily> {
   return { kokoro: 'unknown', coqui: 'unknown', qwen: 'unknown' };
 }

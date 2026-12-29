@@ -108,6 +108,24 @@ describe('computeModelsStatus', () => {
     expect(s.info.vramTotalMb).toBe(8192);
   });
 
+  it.each([
+    ['an NVIDIA card', { kokoro: 'cuda', coqui: 'cuda', qwen: 'cuda' }, 'cuda'],
+    ['a sidecar with no devices map', null, 'cuda'],
+    ['an AMD card (#6340)', { kokoro: 'cpu', coqui: 'rocm', qwen: 'rocm' }, 'rocm'],
+  ])('names the GPU line for %s', async (_name, devices, label) => {
+    probeSidecarHealth.mockResolvedValue({
+      status: 'reachable',
+      device: null,
+      vramReservedMb: 0,
+      vramTotalMb: 38633,
+      devices,
+    });
+
+    const s = await computeModelsStatus('/repo');
+
+    expect(s.info.gpu).toBe(`${label} · 0.0 / 37.7 GB reserved`);
+  });
+
   it('reports the installed and wanted profile, the rebuild reason and the running job (#433)', async () => {
     const job = { id: '1', status: 'bootstrapping', step: 'Installing', error: null };
     getRunningVenvBootstrapJob.mockReturnValue(job);
