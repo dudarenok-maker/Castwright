@@ -2,7 +2,7 @@
    (`hasWrappedLines`) and joining them (`joinWrappedLines`). Pure. Rule, limits and
    figures: plan 298, "Revision 2026-12-26: joining wrapped lines (#6301)". */
 
-import { AUDIO_TAGS } from '../parsers/audio-tags.js';
+import { stripAudioTagsKeepingLines } from '../parsers/audio-tags.js';
 import { isRealCloser, repairMisprintedClosers } from './dialogue-structure/parser.js';
 import {
   isPunctuatedCloser,
@@ -12,7 +12,6 @@ import {
 } from './dialogue-structure/straight-single.js';
 import type { LanguageConventions } from './dialogue-structure/types.js';
 
-const TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*`, 'gi');
 /* A line whose last mark ends a sentence or a quotation. */
 const ENDED_RE = /[.!?…"”'’»)\]][*_]*$/u;
 /* #6682 — `“` and `«` close German dialogue (`„…“`, `»…«`). In English `“` opens a
@@ -36,7 +35,7 @@ export function hasWrappedLines(body: string, language?: string): boolean {
   let previous = '';
   let blank = false;
   for (const raw of body.split('\n')) {
-    const line = raw.replace(TAG_RE, '').trim();
+    const line = stripAudioTagsKeepingLines(raw).trim();
     if (!line) {
       blank = true;
       continue;
@@ -102,7 +101,7 @@ function linesOf(body: string): Line[] {
     }
     out.push({
       text,
-      bare: text.replace(TAG_RE, '').replace(/\s+/g, ' '),
+      bare: stripAudioTagsKeepingLines(text).replace(/\s+/g, ' '),
       indent: raw.length - raw.trimStart().length,
       blankBefore,
     });
@@ -334,7 +333,7 @@ export function breaksAreWraps(body: string, language?: string): boolean {
 }
 
 /** The one text a chapter's dialogue structure is read from. Every offset taken from it
-    belongs to `body` here, never to the stored body.
+    belongs to `body` here, never to the stored body. It holds no voice tags (#6708).
 
     `wrapped` means that lines still break inside paragraphs. A quotation that runs over
     a line end has no closing mark on its line and is not found, so finding none does not
@@ -342,9 +341,10 @@ export function breaksAreWraps(body: string, language?: string): boolean {
     A chapter that is not joined counts as wrapped only when `breaksAreWraps` agrees, so
     that whole paragraphs keep every correction. */
 export function structureText(
-  body: string,
+  storedBody: string,
   conventions: LanguageConventions,
 ): { body: string; wrapped: boolean } {
+  const body = stripAudioTagsKeepingLines(storedBody);
   if (!hasWrappedLines(body, conventions.language)) return { body, wrapped: false };
   if (conventions.language === 'en') {
     const joined = joinWrappedLines(body, conventions);
