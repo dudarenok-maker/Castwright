@@ -6,17 +6,13 @@
 type Row = Record<string, unknown> & { id: string; name: string };
 
 /** What the window shows for a row, opened on Book One. `offered`: a voice already on disk;
-    `designed`: a new design; `held`: it would need a design, which waits for the tick; `kept`:
-    nothing to change; `cloned`: a clone of the other book. */
-export type Shown = 'offered' | 'designed' | 'held' | 'kept' | 'cloned';
+    `designed`: a new design; `kept`: nothing to change; `cloned`: a clone of the other book. */
+export type Shown = 'offered' | 'designed' | 'kept' | 'cloned';
 
 export interface RevoiceRow {
   book: 'one' | 'two';
   shown: Shown;
   ticked: boolean;
-  /** Designing or approving the row can change the other person, so nothing is sent for it
-      until the user ticks it. */
-  gated: boolean;
   /** The voice Approve sends for an offered row. */
   voice?: string;
   /** The books whose row the server writes for that request, the row's own first. */
@@ -31,10 +27,6 @@ export interface RevoiceState {
   two: Row;
   /** One row for both, or a row each. */
   same: boolean;
-  /** The server still writes the other row, though it is another person: an equal link id is
-      enough for it until #6597. The window says so, leaves the row unticked and designs nothing
-      for it. */
-  reachesOther: boolean;
   rows: RevoiceRow[];
 }
 
@@ -60,7 +52,7 @@ const kokoro = { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'bf_e
 export function revoiceStates(ids: { one: string; two: string }): RevoiceState[] {
   const mark = (bookId: string) => ({ notLinkedTo: [{ bookId, characterId: 'wren' }] });
   const wren = { id: 'wren', name: 'Wren' };
-  const kinds: Array<{ kind: string; one: Row; two: Row; same: boolean; reachesOther?: true }> = [
+  const kinds: Array<{ kind: string; one: Row; two: Row; same: boolean }> = [
     { kind: 'marked different by Book One', one: { ...wren, ...mark(ids.two) }, two: wren, same: false },
     { kind: 'marked different by Book Two', one: wren, two: { ...wren, ...mark(ids.one) }, same: false },
     { kind: '"Don\'t reuse"', one: wren, two: { ...wren, declinedVoiceFrom: [ids.one] }, same: false },
@@ -69,7 +61,6 @@ export function revoiceStates(ids: { one: string; two: string }): RevoiceState[]
       one: { ...wren, voiceId: 'bob' },
       two: { id: 'bob', name: 'Bob' },
       same: false,
-      reachesOther: true,
     },
     { kind: 'one name contains the other', one: wren, two: { id: 'wren-sparrow', name: 'Wren Sparrow' }, same: false },
     { kind: 'different Cyrillic names', one: { id: 'анна', name: 'Анна' }, two: { id: 'инна', name: 'Инна' }, same: false },
@@ -100,7 +91,7 @@ export function revoiceStates(ids: { one: string; two: string }): RevoiceState[]
   ];
 
   const out: RevoiceState[] = [];
-  for (const { kind, one, two, same, reachesOther = false } of kinds) {
+  for (const { kind, one, two, same } of kinds) {
     for (const place of PLACES) {
       for (const engine of ENGINES) {
         /* A clone is a voice, so the other book has one in any case. */
@@ -127,28 +118,23 @@ export function revoiceStates(ids: { one: string; two: string }): RevoiceState[]
                     overrideTtsVoices: { ...ownTwo.overrideTtsVoices, ...kokoro.overrideTtsVoices },
                   }
                 : kokoro;
-        /* The other row's clone is never written, so there is nothing to say. */
-        const gated = (book: 'one' | 'two') => reachesOther && !(book === 'one' && engine === 'a clone');
         const offer = (book: 'one' | 'two', voice: string): RevoiceRow => ({
           book,
           shown: 'offered',
-          ticked: !reachesOther,
-          gated: gated(book),
+          ticked: true,
           voice,
           refused: old && (book === 'one' ? oneHas : twoHas),
-          writes: same || reachesOther ? (book === 'one' ? ['one', 'two'] : ['two', 'one']) : [book],
+          writes: same ? (book === 'one' ? ['one', 'two'] : ['two', 'one']) : [book],
         });
         const design = (book: 'one' | 'two'): RevoiceRow => ({
           book,
-          shown: gated(book) ? 'held' : 'designed',
-          ticked: !gated(book),
-          gated: gated(book),
+          shown: 'designed',
+          ticked: true,
         });
         const stays = (book: 'one' | 'two', shown: 'kept' | 'cloned'): RevoiceRow => ({
           book,
           shown,
           ticked: false,
-          gated: gated(book),
         });
         const keep = (book: 'one' | 'two') => stays(book, 'kept');
 
@@ -174,7 +160,6 @@ export function revoiceStates(ids: { one: string; two: string }): RevoiceState[]
           one: { ...one, ...(oneHas ? ownOne : {}) },
           two: { ...two, ...voiceTwo },
           same,
-          reachesOther,
           rows,
         });
       }

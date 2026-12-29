@@ -43,6 +43,10 @@ export const declines = (row: Character, other: Character, otherBookId: string):
   (!!otherBookId && (row.declinedVoiceFrom ?? []).includes(otherBookId)) ||
   (!!other.voiceUuid && (row.declinedVoiceUuids ?? []).includes(other.voiceUuid));
 
+/* The same character of a book, also when it is another copy of the row. */
+const samePlace = (a: PersonSide, b: PersonSide): boolean =>
+  !!a.bookId && a.bookId === b.bookId && a.row.id === b.row.id;
+
 /* Rule 2, second half (owner decision 2026-12-29): the links of both lead to one and the same third
    character. A mark between any two rows this joins ends it, and so do a declined link and a
    narrator or "unknown" row. */
@@ -57,10 +61,10 @@ function linkedToOne<T extends PersonSide>(a: T, b: T, chainOf: (row: T) => T[])
     }
     return path;
   });
-  const meet = fromA.find((x) => fromB.includes(x));
-  if (!meet) return false;
-  const joined = [fromA, fromB].map((path) => path.slice(0, path.indexOf(meet)));
-  return !joined[0].some((x) => joined[1].some((y) => markedDifferent(x, y)));
+  const meetA = fromA.findIndex((x) => fromB.some((y) => samePlace(x, y)));
+  if (meetA < 0) return false;
+  const meetB = fromB.findIndex((y) => samePlace(fromA[meetA], y));
+  return !fromA.slice(0, meetA).some((x) => fromB.slice(0, meetB).some((y) => markedDifferent(x, y)));
 }
 
 /* On its link id's voice on purpose, or that character itself. */
@@ -76,7 +80,8 @@ export function samePerson<T extends PersonSide>(
 ): boolean {
   if (markedDifferent(a, b)) return false;
   if (sameName(a, b)) return true;
-  if (chainOf(a).includes(b) || chainOf(b).includes(a) || linkedToOne(a, b, chainOf)) return true;
+  if (chainOf(a).some((x) => samePlace(x, b)) || chainOf(b).some((x) => samePlace(x, a))) return true;
+  if (linkedToOne(a, b, chainOf)) return true;
   if (a.linkId !== b.linkId) return false;
   if (a.row.id === b.row.id) return true; // the same row in another book
   if (sharesOnPurpose(a) && sharesOnPurpose(b)) return true;

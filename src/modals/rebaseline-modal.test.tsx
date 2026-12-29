@@ -2625,7 +2625,6 @@ describe('RebaselineModal — the window offers what the server writes (#6604)',
   const LABEL = {
     offered: 'Ready',
     designed: 'Ready',
-    held: 'Not designed yet',
     kept: 'Already on Qwen — kept',
     cloned: 'No voice to offer',
   };
@@ -2683,17 +2682,12 @@ describe('RebaselineModal — the window offers what the server writes (#6604)',
     for (const r of state.rows) {
       expect(card(r).getByText(LABEL[r.shown])).toBeInTheDocument();
       const box = card(r).queryByRole('checkbox');
-      if (!r.gated && (r.shown === 'kept' || r.shown === 'cloned')) expect(box).toBeNull();
-      else if (r.ticked) expect(box).toBeChecked();
-      else {
-        /* Unticked, and it says who else the approve would change. */
-        expect(box).not.toBeChecked();
-        const other = r.book === 'one' ? two : one;
-        expect(card(r).getByTestId(/^rebaseline-also-/)).toHaveTextContent(other.name);
-      }
-      if (!r.gated) expect(card(r).queryByTestId(/^rebaseline-(also|design-changes|tick-first)-/)).toBeNull();
-      expect(card(r).getByRole<HTMLButtonElement>('button', { name: /Re-design/ }).disabled).toBe(r.gated);
-      expect(card(r).getByRole<HTMLButtonElement>('button', { name: /Regenerate/ }).disabled).toBe(r.gated);
+      if (r.ticked) expect(box).toBeChecked();
+      else expect(box).toBeNull();
+      /* No approve or design changes the voice of somebody on another row. */
+      expect(card(r).queryByTestId(/^rebaseline-(also|design-changes|tick-first)-/)).toBeNull();
+      expect(card(r).getByRole<HTMLButtonElement>('button', { name: /Re-design/ }).disabled).toBe(false);
+      expect(card(r).getByRole<HTMLButtonElement>('button', { name: /Regenerate/ }).disabled).toBe(false);
     }
     expect(designQwenVoice.mock.calls.map((c) => c.slice(0, 2))).toEqual(
       state.rows.filter((r) => r.shown === 'designed').map((r) => [BOOKS[r.book], state[r.book].id]),
@@ -2926,14 +2920,22 @@ describe('RebaselineModal — the texts of a proposal (#6604)', () => {
     );
   });
 
-  /* PR #6738 review pass 2 (B): two characters on one link id. The design itself can change the
-     other one, so nothing is sent for the row before the user ticks it. */
+  /* PR #6738 review pass 2 (B): Wren uses Bob's voice on purpose, and the Wren of Book Three is
+     marked as somebody else than Bob, so he has a row of his own. The design itself can change
+     him, so nothing is sent for her row before the user ticks it. */
   describe('a row whose design changes somebody else', () => {
-    const onBob = (over: Partial<Character> = {}) => wren({ voiceId: 'bob', ...over });
-    const bob = (over: Partial<Character> = {}) => inBook('two', { id: 'bob', name: 'Bob', ...over });
-    const both = [[onBob(designed('qwen-bob'))], [bob(designed('qwen-bob'))]] as const;
+    const onBob = (over: Partial<Character> = {}) => wren({ voiceId: 'bob', sharedVoiceId: 'bob', ...over });
+    const bob = (over: Partial<Character> = {}, wrenInThree: Partial<Character> = {}) => [
+      inBook('three', {
+        voiceStyle: undefined,
+        notLinkedTo: [{ bookId: 'book-2', characterId: 'bob' }],
+        ...wrenInThree,
+      }),
+      inBook('two', { id: 'bob', name: 'Bob', ...over }),
+    ];
+    const both = [[onBob(designed('qwen-bob'))], bob(designed('qwen-bob'), designed('qwen-bob'))] as const;
     const open = (one: Partial<Character> = {}, two: Partial<Character> = {}) =>
-      propose([onBob(one)], [bob(two)]);
+      propose([onBob(one)], bob(two));
     const box = () => row().getByRole<HTMLInputElement>('checkbox');
     const button = (name: RegExp) => row().getByRole<HTMLButtonElement>('button', { name });
     const click = (el: HTMLElement) =>
@@ -2990,7 +2992,7 @@ describe('RebaselineModal — the texts of a proposal (#6604)', () => {
     it('asks before it pauses a render to write a missing persona, at the tick and not at Propose', async () => {
       const store = makeStore([onBob({ voiceStyle: undefined })], []);
       seedSameCardPersona(store);
-      getSeriesCast.mockResolvedValue({ characters: [bob()] });
+      getSeriesCast.mockResolvedValue({ characters: bob() });
       render(
         <Provider store={store}>
           <RebaselineModalContainer bookId="book-1" />
@@ -3029,7 +3031,7 @@ describe('RebaselineModal — the texts of a proposal (#6604)', () => {
       designQwenVoice.mockResolvedValueOnce({
         voiceId: 'qwen-new',
         previewUrl: 'blob:x',
-        castVoices: [{ id: 'wren', voiceId: 'bob', voiceUuid: 'new', ...designed('qwen-new') }],
+        castVoices: [{ id: 'wren', voiceId: 'bob', sharedVoiceId: 'bob', voiceUuid: 'new', ...designed('qwen-new') }],
       } as never);
       const store = await propose([...both[0]], [...both[1]]);
       await click(box());
@@ -3056,7 +3058,7 @@ describe('RebaselineModal — the texts of a proposal (#6604)', () => {
       for (const end of ['untick', 'close'] as const) {
         designQwenVoice.mockClear();
         const land = slowDesign();
-        getSeriesCast.mockResolvedValue({ characters: [bob()] });
+        getSeriesCast.mockResolvedValue({ characters: bob() });
         const store = makeStore([zed, onBob()], []);
         const { unmount } = render(
           <Provider store={store}>
@@ -3132,7 +3134,7 @@ describe('RebaselineModal — the texts of a proposal (#6604)', () => {
 
     it('does not take a tick in the next window for one in the window it was closed in', async () => {
       const store = makeStore([wren({ id: 'zed', name: 'Zed', lines: 999 }), onBob()], []);
-      getSeriesCast.mockResolvedValue({ characters: [bob()] });
+      getSeriesCast.mockResolvedValue({ characters: bob() });
       const land = [slowDesign(), slowDesign()];
       render(
         <Provider store={store}>
@@ -3160,7 +3162,7 @@ describe('RebaselineModal — the texts of a proposal (#6604)', () => {
 
     it('stops asking for the tick once the others are approved', async () => {
       const store = makeStore([wren({ id: 'zed', name: 'Zed', lines: 999 }), onBob()], []);
-      getSeriesCast.mockResolvedValue({ characters: [bob()] });
+      getSeriesCast.mockResolvedValue({ characters: bob() });
       render(
         <Provider store={store}>
           <RebaselineModalContainer bookId="book-1" />
