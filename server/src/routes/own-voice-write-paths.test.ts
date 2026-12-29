@@ -2829,6 +2829,29 @@ describe('a book that cannot be read and a design (#6429)', () => {
     },
   );
 
+  it('the book she was separated from may be on her voice too, by a hand link: refused (#6702)', async () => {
+    start();
+    writePt('qwen-two-uuid', 'TWO-VOICE');
+    writeBook('Book One', 1, [row('wren', { name: 'Wren' })]);
+    writeBook('Book Two', 2, [
+      designed('wren', 'two-uuid', { name: 'Wren', declinedVoiceFrom: [bookId('Book One')], declinedVoiceUuids: ['wren-uuid'] }),
+    ]);
+    const { recordSeparatedVoice } = await import('../workspace/separated-voices.js');
+    await recordSeparatedVoice('two-uuid');
+    const link = await post('Book One', 'link-prior', {
+      sourceCharacterId: 'wren',
+      targetBookId: bookId('Book Two'),
+      targetCharacterId: 'wren',
+    });
+    expect([link.status, readRow('Book One', 'wren').voiceUuid]).toEqual([200, 'two-uuid']);
+    breakBook(bookDir('Book One'), ['cast.json']);
+    const res = await quietly(() =>
+      post('Book Two', 'wren/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'wren' }),
+    );
+    expect(res.text).toContain('could not be read, and it may use this voice');
+    expect(readPt('qwen-two-uuid')).toBe('TWO-VOICE');
+  });
+
   it('a voice first designed in a book not confirmed yet can be designed again: nobody else was given it', async () => {
     start();
     writeBook('Book One', 1, [designed('wren', 'wren-uuid')]);

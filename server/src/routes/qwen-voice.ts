@@ -919,7 +919,8 @@ async function followMovedHolder(from: { key: string; bookId: string }, row: Cas
 /* #6429, #6702 -- is `uuid` this book's own mint, in a book whose cast is still not confirmed?
    Later books are given a voice only from a confirmed book, so one that cannot be read is no
    reason to refuse a write to it. After Confirm it may be on the voice, and on a "Don't reuse"
-   one too, as the books that follow a character moved with it. */
+   one too: the books that follow a character moved with it, and a hand link can put the one she
+   was separated from on it. */
 async function ownsUnconfirmedUuid(bookDir: string, uuid: string | null | undefined): Promise<boolean> {
   if (!uuid || (await bookCastConfirmedOrRetry(bookDir))) return false;
   const stamp = await readBookOwnStamp(bookDir);
