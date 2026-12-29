@@ -13,7 +13,7 @@
    count, the persisted `auditionVoice` identity, and ch2's verdict rows. */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -53,7 +53,8 @@ vi.mock('./audition-centroid.js', async (importOriginal) => ({
 
 import { scoreBook } from './aggregate.js';
 import { writeEmbeddings, EMBEDDINGS_VERSION } from './embeddings-io.js';
-import { readCentroids } from './centroids-io.js';
+import { readCentroids, writeCentroids } from './centroids-io.js';
+import { qwenVoicesDir, qwenVoiceSidecarPath } from '../../workspace/paths.js';
 import { readVerdicts, deriveBookOutline } from './verdicts-io.js';
 import { buildAudioQaReport } from '../qa-report.js';
 import { castIdHistoryPath } from '../../store/cast-id-history.js';
@@ -1036,5 +1037,81 @@ describe("scoreBook — Resume auditions at the tier of the snapshot that suppli
 
     expect(auditionSpy).toHaveBeenCalledTimes(1);
     expect((auditionSpy.mock.calls[0] as unknown[])[0]).toMatchObject({ voiceName: 'qwen-hq', modelKey: 'qwen3-tts-1.7b' });
+  });
+});
+
+/* #6707 — a voice copied to a new name sounds as its source: a line rendered under the source
+   name BEFORE the copy is a line in the current voice; one rendered after it is not. */
+describe('scoreBook — lines rendered before the voice was copied (#6707)', () => {
+  const COPIED = '2026-02-01T00:00:00.000Z';
+
+  beforeEach(() => {
+    auditionSpy.mockClear();
+    audition.axis = 0;
+  });
+
+  /** One chapter rendered on qwen-src; the cast now names `qwen-<uuid>`, a copy of it. */
+  async function copiedBook(uuid: string, renderedAt?: string) {
+    const dir = mkdtempSync(join(tmpdir(), 'spk-copied-'));
+    writeCast(dir, uuid);
+    mkdirSync(qwenVoicesDir(), { recursive: true });
+    writeFileSync(
+      qwenVoiceSidecarPath(`qwen-${uuid}`),
+      JSON.stringify({ copiedFrom: ['qwen-src'], copiedAt: { 'qwen-src': COPIED } }),
+    );
+    await writeBulkChapter(dir, 'ch1', 1, 0, 'qwen-src', 'qwen-src');
+    if (renderedAt) {
+      const path = join(dir, 'audio', 'ch1.segments.json');
+      const file = JSON.parse(readFileSync(path, 'utf8'));
+      file.characterSnapshots.thurid.renderedAt = renderedAt;
+      writeFileSync(path, JSON.stringify(file));
+    }
+    return dir;
+  }
+
+  const MARKER = {
+    characterId: 'thurid', centroid: [], cleanMean: 0, pSevere: 0, pBand: 0,
+    referenceKind: 'too-short' as const, noCurrentVoiceReference: true as const,
+  };
+
+  const EARLIER = [
+    ['before the copy', '2026-01-01T00:00:00.000Z'],
+    ['by a render with no time (before any copy was made)', undefined],
+  ] as const;
+
+  it.each(EARLIER)('scores a source-name line rendered %s as the current voice', async (_when, renderedAt) => {
+    const dir = await copiedBook('copy-before', renderedAt);
+
+    await scoreBook(dir, CHAPTERS);
+
+    const row = (await readCentroids(dir))!['thurid'];
+    expect(row.noCurrentVoiceReference).toBeUndefined();
+    expect(row.referenceKind).toBe('in-book');
+    expect(row.inBookVoiceName).toBe('qwen-copy-before');
+    const ch1 = await readVerdicts(join(dir, 'audio', 'ch1.render-integrity.json'));
+    expect(ch1!.length).toBe(12);
+    expect(ch1!.filter((r) => r.verdict === 'inconclusive')).toEqual([]);
+  });
+
+  it.each(EARLIER)('the report counts a source-name line rendered %s too', async (_when, renderedAt) => {
+    const dir = await copiedBook('copy-before', renderedAt);
+
+    // A marker left by an earlier pass is stale: pending, never "needs a re-render".
+    await writeCentroids(dir, [MARKER]);
+    const report = await buildAudioQaReport(dir, CHAPTERS);
+    expect(report.voiceDrift.charactersNeedingRerender).toEqual([]);
+    expect(report.voiceDrift.charactersPending).toEqual(['thurid']);
+  });
+
+  it('does not count a source-name line rendered after the copy, in the scoring or the report', async () => {
+    const dir = await copiedBook('copy-after', '2026-03-01T00:00:00.000Z');
+
+    await scoreBook(dir, CHAPTERS);
+
+    expect((await readCentroids(dir))!['thurid'].noCurrentVoiceReference).toBe(true);
+    const ch1 = await readVerdicts(join(dir, 'audio', 'ch1.render-integrity.json'));
+    expect(ch1!.filter((r) => r.verdict !== 'inconclusive')).toEqual([]);
+    const report = await buildAudioQaReport(dir, CHAPTERS);
+    expect(report.voiceDrift.charactersNeedingRerender).toEqual(['thurid']);
   });
 });
