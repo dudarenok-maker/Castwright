@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="320" data-publish-id="a4606fe97e74"></div>
+  <div hidden data-published-as="321" data-publish-id="6c8e77e394a9"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -1309,7 +1309,7 @@
           <li>Repeat with an explicit <code>*_DEVICE=cuda:N</code> pin on at least one engine (for example <code>COQUI_DEVICE=cuda:0</code>). It admits onto that card rather than reporting permanent <code>noCapacity</code>.</li>
           <li>Fill the card with an idle-but-resident engine, then admit a different, heavier engine that needs the freed VRAM. The eviction ladder runs and frees it, rather than reporting <code>noCapacity</code> with an idle model sitting unused on the same card.</li>
         </ul>
-        <p><strong>Proven so far:</strong> On 2026-12-30 Qwen Base and VoiceDesign loaded, designed and spoke on the built-in Radeon 780M through the app, reported as <code>rocm</code> (<a href="https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-30/6340-radeon-780m.md">results</a>).</p>
+        <p><strong>Proven so far:</strong> On 2026-12-30 Qwen Base and VoiceDesign loaded, designed and spoke on the built-in Radeon 780M through the app (<a href="https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-30/6340-radeon-780m.md">results</a>).</p>
         <p><strong>Setup:</strong> Blocked on a ROCm card that can show these checks. This PC&#39;s only AMD chip is a built-in Radeon 780M, which uses system memory; whether it can show the pin and eviction checks is not known.</p>
         <p class="src"><a href="https://github.com/dudarenok-maker/Castwright/issues/2813">#2813</a> · branch <code>fix/sidecar-rocm-device-normalisation</code> · PR review passes 1–2</p>
       </div>

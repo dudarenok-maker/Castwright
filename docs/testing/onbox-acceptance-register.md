@@ -1187,7 +1187,7 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 - Repeat with an explicit `*_DEVICE=cuda:N` pin on at least one engine (for example `COQUI_DEVICE=cuda:0`). It admits onto that card rather than reporting permanent `noCapacity`.
 - Fill the card with an idle-but-resident engine, then admit a different, heavier engine that needs the freed VRAM. The eviction ladder runs and frees it, rather than reporting `noCapacity` with an idle model sitting unused on the same card.
 
-**Proven so far:** On 2026-12-30 Qwen Base and VoiceDesign loaded, designed and spoke on the built-in Radeon 780M through the app, reported as `rocm` ([results](onbox-2026-12-30/6340-radeon-780m.md)).
+**Proven so far:** On 2026-12-30 Qwen Base and VoiceDesign loaded, designed and spoke on the built-in Radeon 780M through the app ([results](onbox-2026-12-30/6340-radeon-780m.md)).
 
 **Setup:** Blocked on a ROCm card that can show these checks. This PC's only AMD chip is a built-in Radeon 780M, which uses system memory; whether it can show the pin and eviction checks is not known.
 
