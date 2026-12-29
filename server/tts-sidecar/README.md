@@ -41,8 +41,9 @@ ROCm build fails to install, the bootstrap degrades to a working CPU install
 working AMD runtime that fails before torch changes stops and leaves it as it was. A failure
 after the new torch is installed also keeps the runtime; update again to finish. AMD is
 an experimental preview: tried on Windows on a built-in Radeon 780M, not on a separate AMD
-card. The app installed, designed Qwen voices and rendered a short chapter there, at about 1.4
-times real time ([results](../../docs/testing/onbox-2026-12-30/6340-radeon-780m.md)).
+card. The app installed, designed Qwen voices and rendered a short chapter there, taking
+about 1.4 times as long as the audio lasts
+([results](https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-30/6340-radeon-780m.md)).
 Coqui has not been run on an AMD chip.
 
 | AMD install | torch | torchaudio | Source |

@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 # Same sys.path bootstrap as the other test modules so `import main` works
 # regardless of pytest's collection directory.
 SIDECAR_ROOT = Path(__file__).resolve().parent.parent
@@ -188,6 +190,26 @@ def test_health_loaded_coqui_overrides_prediction(monkeypatch) -> None:
     body = _health()
     assert body["devices"]["coqui"] == "cuda"   # actual beats prediction
     assert body["device"] == "cuda"             # legacy field still works
+
+
+@pytest.mark.parametrize("hip, family", [(True, "rocm"), (False, "cuda")])
+def test_health_loaded_torch_engines_name_the_card_vendor(monkeypatch, hip, family) -> None:
+    """#6340 — a HIP torch build resolves to 'cuda' device strings; the loaded
+    path must still report rocm, as the unloaded prediction does."""
+    monkeypatch.setitem(sys.modules, "torch", _StubTorch(cuda=True, hip=hip))
+    monkeypatch.setattr(
+        main, "_device_probe", {"kokoro": "cpu", "coqui": None, "qwen": None}
+    )
+    monkeypatch.setattr(main, "_device_probe_state", "ready")
+    coqui = main.ENGINES["coqui"]
+    monkeypatch.setattr(coqui, "_tts", object())
+    monkeypatch.setattr(coqui, "_resolved_device", "cuda")
+    qwen = main.ENGINES["qwen"]
+    monkeypatch.setattr(qwen, "_base", object())
+    monkeypatch.setattr(qwen, "_device", "cuda:0")
+    body = _health()
+    assert body["devices"]["coqui"] == family
+    assert body["devices"]["qwen"] == family
 
 
 def test_health_unloaded_coqui_falls_back_to_prediction(monkeypatch) -> None:

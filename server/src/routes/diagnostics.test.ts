@@ -166,6 +166,21 @@ describe('GET /api/diagnostics', () => {
     expect(byId(res.body.checks, 'gpu').detail).toBe('rocm · 0.0 / 37.7 GB reserved');
   });
 
+  it('names an AMD card rocm with only Qwen on it (#6340)', async () => {
+    probeSidecarHealth.mockResolvedValue({
+      status: 'reachable',
+      url: '',
+      proxy: 'sidecar',
+      device: 'cpu',
+      vramReservedMb: 0,
+      vramTotalMb: 38633,
+      qwenLoaded: true,
+      devices: { kokoro: 'cpu', coqui: 'cpu', qwen: 'rocm' },
+    });
+    const res = await request(makeApp()).get('/api/diagnostics');
+    expect(byId(res.body.checks, 'gpu').detail).toBe('rocm · 0.0 / 37.7 GB reserved');
+  });
+
   it('skips the Ollama analyzer check when the engine is Gemini', async () => {
     getResolvedAnalysisEngine.mockReturnValue('gemini');
     getResolvedGeminiApiKey.mockReturnValue('sk-key');

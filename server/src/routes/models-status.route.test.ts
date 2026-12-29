@@ -112,6 +112,7 @@ describe('computeModelsStatus', () => {
     ['an NVIDIA card', { kokoro: 'cuda', coqui: 'cuda', qwen: 'cuda' }, 'cuda'],
     ['a sidecar with no devices map', null, 'cuda'],
     ['an AMD card (#6340)', { kokoro: 'cpu', coqui: 'rocm', qwen: 'rocm' }, 'rocm'],
+    ['an AMD card with Coqui on cpu (#6340)', { kokoro: 'cpu', coqui: 'cpu', qwen: 'rocm' }, 'rocm'],
   ])('names the GPU line for %s', async (_name, devices, label) => {
     probeSidecarHealth.mockResolvedValue({
       status: 'reachable',
