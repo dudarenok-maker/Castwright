@@ -90,6 +90,7 @@ import { finalizeResultOf, prepareChapterAudio } from '../audio/finalize-chapter
 import { clearMismatchedDesignedVoices } from '../tts/verify-designed-voice-language.js';
 import {
   getCachedUserSettings,
+  getResolvedAutoStartSidecar,
   getLastKnownQwenInstallState,
   getResolvedSidecarUrl,
 } from '../workspace/user-settings.js';
@@ -2553,7 +2554,9 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
           if (!SIDECAR_ENGINES.has(nextEngine) || chapterSignal.aborted || recycledMidChapter) {
             return;
           }
-          if (!(await getSidecarRecyclePending())) return;
+          /* With auto-start off the supervisor starts nothing after exit 43: leave
+             the flag to the chapter boundary, so this chapter is finished first. */
+          if (!getResolvedAutoStartSidecar() || !(await getSidecarRecyclePending())) return;
           console.warn(
             `[generation] chapter ${chapter.id} (${chapter.slug}): the voice engine crossed its ` +
               'soft memory limit mid-chapter; restarting it between two batches (completed ' +
@@ -3267,10 +3270,10 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
     await processOneChapter(chapter);
     /* side-11 item 2 — at this chapter boundary, if the sidecar has crossed the
        SOFT committed threshold, trigger a CLEAN recycle now (drain → respawn)
-       instead of waiting for the hard watchdog to fire mid-chapter. Awaiting the
-       POST guarantees the sidecar's 503 fence is up before this job's SSE closes,
-       so the NEXT chapter's dispatcher POST only opens afterwards and its
-       `ensureSidecarEngineReady` gate polls cleanly through the respawn. Sidecar
+       instead of waiting for the hard watchdog to fire mid-chapter. The POST is
+       awaited so that, when the sidecar answers in time, its 503 fence is up
+       before this job's SSE closes; either way the NEXT chapter's
+       `ensureSidecarEngineReady` gate waits while `recycle_pending` is set. Sidecar
        engines only (cloud engines have nothing to recycle); skipped on abort. */
     if (!controller.signal.aborted && SIDECAR_ENGINES.has(engine)) {
       if (await getSidecarRecyclePending()) await triggerSidecarRecycle();

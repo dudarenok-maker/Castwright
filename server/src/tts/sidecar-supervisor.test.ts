@@ -1090,6 +1090,16 @@ describe('sidecar supervisor (srv-15)', () => {
         expect(spawn.fn).toHaveBeenCalledTimes(4);
       });
 
+      it('keeps the exits counted before it', async () => {
+        const { sup, exitAt } = await started();
+        await exitAt(35);
+        await exitAt(35);
+        await exitAt(35, true);
+        expect(sup.tripEvent()).toBeNull();
+        await exitAt(35);
+        expect(sup.tripEvent()).not.toBeNull();
+      });
+
       it('covers one exit only: the next three still trip', async () => {
         const { sup, exitAt } = await started();
         await exitAt(35, true);

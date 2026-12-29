@@ -315,6 +315,45 @@ describe('#6728 mid-chapter soft recycle', () => {
     expect(hitsDuringChapter).toBe(1);
   }, 10_000);
 
+  it('looks again at later gaps: a flag raised after the first one still restarts', async () => {
+    let afterFirst = -1;
+    let afterSecond = -1;
+    chapterScript(async (opts) => {
+      await between(opts);
+      afterFirst = recycleHits;
+      healthRecyclePending = true;
+      await between(opts);
+      afterSecond = recycleHits;
+    });
+
+    const body = await runChapter('qwen3-tts-0.6b');
+
+    expect(body).toContain('"type":"chapter_complete"');
+    expect([afterFirst, afterSecond]).toEqual([0, 1]);
+  }, 10_000);
+
+  /* Nothing would start the engine again after exit 43. */
+  it('does not restart mid-chapter when auto-start is off', async () => {
+    healthRecyclePending = true;
+    let hitsDuringChapter = -1;
+    chapterScript(async (opts) => {
+      await between(opts);
+      hitsDuringChapter = recycleHits;
+    });
+
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', '1');
+    let body: string;
+    try {
+      body = await runChapter('qwen3-tts-0.6b');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    expect(body).toContain('"type":"chapter_complete"');
+    expect(hitsDuringChapter).toBe(0);
+    expect(body).not.toContain('"type":"chapter_recovering"');
+  }, 10_000);
+
   it('does not recycle when recycle_pending is false', async () => {
     let hitsDuringChapter = -1;
     chapterScript(async (opts) => {

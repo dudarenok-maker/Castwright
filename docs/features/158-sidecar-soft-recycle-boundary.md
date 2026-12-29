@@ -69,17 +69,19 @@ owner: null
 - The boundary check in `generation.ts` runs only for `SIDECAR_ENGINES`
   (`{qwen,kokoro,coqui}`), is skipped on abort, and is best-effort (a failing
   `/health` read or `/recycle` POST never throws into the generation path).
-- Awaiting the `/recycle` POST before the chapter loop exits guarantees the 503
-  drain fence is up before the job's SSE closes → the next chapter's dispatcher
-  POST opens afterwards and its `ensureSidecarEngineReady` gate polls cleanly
-  through the respawn (no race, clean at the single-worker default).
+- The `/recycle` POST is awaited (3 s limit) before the chapter loop exits. When the
+  sidecar answers in time, the 503 drain fence is up before the job's SSE closes; either
+  way the next chapter's `ensureSidecarEngineReady` gate waits while `recycle_pending`
+  is set.
 
 5. Once the sidecar flags a soft recycle while a chapter renders, the server restarts it
    between two batches with nothing in flight, at most once per chapter, without spending
    the chapter's recovery budget; a later flag in the same chapter waits for the boundary.
    This replaces freeing an idle Qwen tier, which the tier rules of #6417 and the render
    lease of #4079 forbid (#6728). If `/recycle` is not accepted, the chapter carries on at
-   once; that still uses up the chapter's one attempt.
+   once; that still uses up the chapter's one attempt. With auto-start off there is no
+   mid-chapter restart, because the server would not start the engine again; the chapter
+   finishes and the boundary check runs as before.
 6. That mid-chapter restart stays off the supervisor's code-43 crash-loop streak
    (`setPlannedRecycle`, one-shot: cleared by any child exit or new spawn, withdrawn when
    the POST is not accepted). It cannot hide a restart storm: there is at most one uncounted
@@ -122,7 +124,8 @@ owner: null
   `recycle_pending` is false; no probe for a cloud engine; a failing `/health` neither
   recycles nor fails the chapter; the recovery budget is left whole. Also: only the
   mid-chapter restart is marked as planned; a refused request is not waited for; Stop
-  during the restart wait ends it.
+  during the restart wait ends it; a flag raised after the first gap still restarts; none
+  with auto-start off.
 - Vitest server (`server/src/tts/sidecar-supervisor.test.ts`, #6728) — a planned restart
   stays off the code-43 streak, once; a withdrawn, spent or outdated marker does not.
 
