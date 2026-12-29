@@ -972,6 +972,18 @@ def _cpu_has_fast_bf16(torch_module: Any) -> bool:
         return False
 
 
+def _codec_on_cpu(model: Any) -> Any:
+    """The codec (speech_tokenizer.model) when its weights are on the CPU,
+    else None."""
+    codec = getattr(_resolve_speech_tokenizer(model), "model", None)
+    if not hasattr(codec, "parameters"):
+        return None
+    weight = next(codec.parameters(), None)
+    if weight is None or weight.device.type != "cpu":
+        return None
+    return codec
+
+
 def _float32_codec_on_slow_bf16_cpu(model: Any, torch_module: Any) -> None:
     """Convert the codec (speech_tokenizer.model) to float32 when its weights
     are on a CPU without fast bfloat16 (#6703). Call it after the codec's
@@ -981,17 +993,32 @@ def _float32_codec_on_slow_bf16_cpu(model: Any, torch_module: Any) -> None:
     A failed conversion propagates and fails the load like any other load
     error: nn.Module.to() is not transactional, and some of the codec's buffers
     are float32 as loaded, so there is no exact way back."""
-    codec = getattr(_resolve_speech_tokenizer(model), "model", None)
-    if not hasattr(codec, "parameters"):
-        return
-    weight = next(codec.parameters(), None)
-    if weight is None or weight.device.type != "cpu" or _cpu_has_fast_bf16(torch_module):
+    codec = _codec_on_cpu(model)
+    if codec is None or _cpu_has_fast_bf16(torch_module):
         return
     codec.to(dtype=torch_module.float32)
     log.info(
         "Qwen codec runs in float32: it is on the CPU, and this CPU has no fast "
         "bfloat16 path."
     )
+
+
+def _disable_nnpack_for_mac_cpu_codec(model: Any, torch_module: Any) -> None:
+    """Turn PyTorch's NNPACK off on macOS when the codec is on the CPU (#6703).
+    PyTorch 2.14.1 selects NNPACK for CPU float32 convolutions from 16 batch
+    items up, and on an M5 Pro that made a chapter 7x slower (694 s vs 99 s).
+
+    The flag is process-wide, so every later CPU convolution in the sidecar
+    loses NNPACK too; that is accepted. A torch without the flag does not fail
+    the load."""
+    if sys.platform != "darwin" or _codec_on_cpu(model) is None:
+        return
+    try:
+        torch_module.backends.nnpack.set_flags(False)
+    except Exception as e:
+        log.warning("Could not turn NNPACK off for the Qwen codec (%s).", e)
+        return
+    log.info("NNPACK is off: the Qwen codec is on the CPU of a Mac.")
 
 
 def _read_int_env(var_name: str) -> Optional[int]:
@@ -8433,6 +8460,7 @@ class QwenEngine(Engine):
                 if codec_device is not None:
                     _move_codec_to_device(model, codec_device, torch)
                 _float32_codec_on_slow_bf16_cpu(model, torch)
+                _disable_nnpack_for_mac_cpu_codec(model, torch)
                 _apply_codec_chunk_size(
                     model,
                     _read_int_env("QWEN_CODEC_CHUNK_SIZE"),
@@ -10636,7 +10664,7 @@ class QwenEngine(Engine):
                 # FALLBACK for items that omit it.
                 #
                 # THIS is the path that matters for a book. Qwen chapter
-                # SENTENCES batch through here (QWEN_BATCH_SIZE defaults to 32);
+                # SENTENCES batch through here (QWEN_BATCH_SIZE defaults to 32, 4 on a Mac);
                 # the only single /synthesize in a chapter is the title beat. A
                 # fix applied to `synthesize` alone would ship a German title
                 # over an entirely English book.
