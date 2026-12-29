@@ -115,8 +115,11 @@ vi.mock('node:fs', async (importOriginal) => {
       Error.stackTraceLimit = 40;
       const stack = new Error().stack!;
       Error.stackTraceLimit = limit;
-      /* Only `from`'s own reads, not the library scans it asks for. */
-      const own = stack.includes(castFault.from) && !/planGroups|refuseIf|unmovable|scanVoiceHolders/.test(stack);
+      /* Only `from`'s own reads, not the library scans it asks for. planVoiceGroups is only
+         ever asked through planGroups. */
+      const scans =
+        castFault.from === 'planVoiceGroups' ? /refuseIf|unmovable|scanVoiceHolders/ : /planGroups|refuseIf|unmovable|scanVoiceHolders/;
+      const own = stack.includes(castFault.from) && !scans.test(stack);
       if (own && castFault.skip-- <= 0) {
         castFault.from = '';
         return false;
@@ -2093,6 +2096,26 @@ describe('a design while a holder’s cast.json is hidden for one look (#6665)',
   });
 });
 
+/* #6665 -- the row's cast.json hidden for one look must not skip the move off a My voices file. */
+describe('a design in an unconfirmed book while its cast.json is hidden for one look (#6665)', () => {
+  afterEach(() => {
+    rmSync(join(workspaceRoot, 'voice-library'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  it("the My voices entry whose uuid the row holds keeps its voice", async () => {
+    await libraryEntry();
+    writePt('qwen-lib-1', 'LIB-VOICE');
+    writeBook('Book Two', 2, [designed('wren', 'lib-1', { name: 'Wren' })]);
+    const state = join(bookDir('Book Two'), '.audiobook', 'state.json');
+    writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), castConfirmed: false }));
+    Object.assign(castFault, { from: 'readRowForDesign', book: 'Book Two', skip: 1 });
+    const res = await post('Book Two', 'wren/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'wren' });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(castFault.from).toBe(''); // the fault fired
+    expect(readPt('qwen-lib-1')).toBe('LIB-VOICE');
+  });
+});
+
 /* #6665 -- GET /api/voices reads the books' casts together, so their rechecks share one wait. */
 describe('the voice list over several books with a linked row with no file of its own (#6665)', () => {
   it('looks in all the books at once, and lists them in order', async () => {
@@ -3543,6 +3566,31 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
     expect(castFault.from).toBe(''); // the fault fired
     expect(ptOf(readRow('Book One', 'wren'))).toBe('WREN-VOICE');
   });
+
+  it('a design from a follower whose own cast.json is hidden for one look keeps Wren her voice (#6665)', async () => {
+    await start({ here: false, confirmed: true, marks: [], by: 'Three' });
+    Object.assign(castFault, { from: 'planVoiceGroups', book: 'Book Three', skip: 0 });
+    await routes['the JSON design']('Book Three', SPARROW);
+    expect(castFault.from).toBe(''); // the fault fired
+    expect(readPt(KEY)).toBe('WREN-VOICE');
+    expect(ptOf(readRow('Book One', 'wren'))).toBe('WREN-VOICE');
+  });
+
+  it.each([
+    ['writeMembers', 1, 'the JSON design', true, 'Three'],
+    ['isolateUnconfirmedRow', 0, 'the JSON design', false, 'Three'],
+    ['isolateForKeep', 0, 'Keep', false, 'Two'],
+  ] as const)(
+    "%s: a cast.json hidden for one look keeps Wren her voice (#6665)",
+    async (from, skip, route, confirmed, by) => {
+      await start({ here: false, confirmed, marks: [], by });
+      Object.assign(castFault, { from, book: '', skip });
+      await routes[route](`Book ${by}`, SPARROW);
+      expect(castFault.from).toBe(''); // the fault fired
+      expect(readPt(KEY)).toBe('WREN-VOICE');
+      expect(ptOf(readRow('Book One', 'wren'))).toBe('WREN-VOICE');
+    },
+  );
 
   it('a follower on the group copy of another marked row is not taken for a half-finished move', async () => {
     await start({ here: false, confirmed: true, marks: [], by: 'Two' });

@@ -827,7 +827,7 @@ export async function readRowForDesign(
   key?: string,
 ): Promise<CastCharacter | undefined> {
   const read = async () => {
-    const cast = await readJson<CastFile>(castJsonPath(bookDir));
+    const cast = await readCast(bookDir);
     const row = cast?.characters?.find((c) => c.id === characterId);
     if (row && key && qwenStorageKey(row, row.id) !== key) throw new DesignVoiceChangedError();
     const damagedClone = !!row && isDamagedClone(row);
@@ -980,14 +980,14 @@ const rescanOnce = <T>(run: () => Promise<T>): Promise<T> =>
     throw e;
   });
 
-/* #6665 -- no rows only when cast.json is missing at two looks: a row not found stops a move
+/* #6665 -- no cast only when cast.json is missing at two looks: a row not found stops a move
    that a later, rechecked look at its voice file would have called for. */
-const readRows = async (dir: string): Promise<CastCharacter[]> =>
-  (await onRecheck(() => readJson<CastFile>(castJsonPath(dir))))?.characters ?? [];
+const readCast = (dir: string) => onRecheck(() => readJson<CastFile>(castJsonPath(dir)));
+const readRows = async (dir: string): Promise<CastCharacter[]> => (await readCast(dir))?.characters ?? [];
 
 /* #6665 -- one read says both whether the book is there and whether it has the group's root row. */
 async function groupRootRow(root: VoiceGroup['members'][number]): Promise<CastCharacter | undefined> {
-  const cast = await onRecheck(() => readJson<CastFile>(castJsonPath(root.dir)));
+  const cast = await readCast(root.dir);
   if (!cast) throw new HolderBookGoneError();
   return (cast.characters ?? []).find((c) => c.id === root.characterId);
 }
@@ -1099,7 +1099,7 @@ async function writeMembers(
     const isRoot = m === members[0];
     const stepped = await withBookOp(m.bookId, async ({ bookDir }) =>
       withCastLock(bookDir, async () => {
-        const cast = await readJson<CastFile>(castJsonPath(bookDir));
+        const cast = await readCast(bookDir);
         const row = cast?.characters?.find((c) => c.id === m.characterId);
         if (!cast || !row || !moves(row, isRoot)) return;
         const next = to(row, isRoot);
@@ -1875,7 +1875,7 @@ async function separateDeclinedVoiceForDesign(
    book is written. The caller holds the design lock. `keepPreviewId` is a preview
    the caller carries to the new key. */
 async function isolateUnconfirmedRow(bookDir: string, characterId: string, keepPreviewId?: string): Promise<UuidStep> {
-  const row = (await readJson<CastFile>(castJsonPath(bookDir)))?.characters?.find((c) => c.id === characterId);
+  const row = (await readCast(bookDir))?.characters?.find((c) => c.id === characterId);
   if (!row) return { uuid: undefined, separated: false };
   const scan = await scanVoiceHolders(bookDir, row, voiceHeldBy(row));
   if (!(await mustIsolateUnconfirmed(row as MarkedCharacter, scan, bookDir))) return { uuid: row.voiceUuid ?? undefined, separated: false };
@@ -1904,8 +1904,8 @@ async function isolateForKeep(
 ): Promise<string | undefined> {
   const confirmed = await bookCastConfirmedOrRetry(bookDir);
   if (typeof body.sampleVoiceId !== 'string' || !body.sampleVoiceId.trim() || !isTtsModelKey(body.modelKey)) return undefined;
-  const readRow = async () => (await readJson<CastFile>(castJsonPath(bookDir)))?.characters?.find((c) => c.id === characterId);
-  const cast = await readJson<CastFile>(castJsonPath(bookDir));
+  const readRow = async () => (await readCast(bookDir))?.characters?.find((c) => c.id === characterId);
+  const cast = await readCast(bookDir);
   const row = cast?.characters?.find((c) => c.id === characterId);
   if (!cast || !row) return undefined;
   const staged = body.previewVoiceId;
@@ -2975,7 +2975,7 @@ async function landStagedDesign(
   /* The landing proper; the caller holds the row's book's cast lock (and those of
      `others`) and passes `writeCast` built inside it. */
   const land = async (others: BookHandle[], writeCast: CastWriter) => {
-    const cast = await readJson<CastFile>(castJsonPath(p.bookDir));
+    const cast = await readCast(p.bookDir);
     const row = cast?.characters?.find((c) => c.id === p.characterId);
     if (!row) throw new CharacterGoneError();
     const refusal = await refusalOf(row);
@@ -3029,7 +3029,7 @@ async function landStagedDesign(
   };
   /* #6429 -- the rows that left this voice move off it now, only when the design is about to land. */
   if (!p.preview && !newKey) {
-    const row = (await readJson<CastFile>(castJsonPath(p.bookDir)))?.characters?.find((c) => c.id === p.characterId);
+    const row = (await readCast(p.bookDir))?.characters?.find((c) => c.id === p.characterId);
     if (row && !(await refusalOf(row)) && (await exists(qwenVoicePtPath(staging)))) {
       await moveOwnVoiceHolders(p, watcher.key);
     }
@@ -3928,7 +3928,7 @@ qwenVoiceRouter.post(
       const writer = { bookId, bookDir: peeked.bookDir, characterId };
       /* The row's key, when the promote below would accept this Keep as the row now stands. */
       const keptKey = async (): Promise<string | undefined> => {
-        const kept = (await readJson<CastFile>(castJsonPath(peeked.bookDir)))?.characters?.find((c) => c.id === characterId);
+        const kept = (await readCast(peeked.bookDir))?.characters?.find((c) => c.id === characterId);
         const staged = typeof body.previewVoiceId === 'string' ? body.previewVoiceId.trim() : '';
         const key = kept ? qwenStorageKey(kept, characterId) : '';
         return kept &&
@@ -3946,7 +3946,7 @@ qwenVoiceRouter.post(
       const ownGroupFirst = async (): Promise<'refused' | undefined> => {
         const key = await keptKey();
         if (!key || !(await bookCastConfirmedOrRetry(peeked.bookDir))) return undefined;
-        const row = (await readJson<CastFile>(castJsonPath(peeked.bookDir)))?.characters?.find((c) => c.id === characterId);
+        const row = (await readCast(peeked.bookDir))?.characters?.find((c) => c.id === characterId);
         /* Keep separates nothing in a confirmed book, so a "Don't reuse" row moves its group too. */
         return row ? moveOwnGroup(writer, key, refuse) : undefined;
       };
