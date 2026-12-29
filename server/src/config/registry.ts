@@ -667,10 +667,11 @@ export const KNOBS: ConfigKnob[] = [
     env: 'QWEN_BATCH_SIZE',
     group: 'tts-batching',
     label: 'Qwen batch size',
-    help: 'Hard width cap: max sentences packed into one batched Qwen forward. Set to 1 to disable batching entirely (every Qwen sentence becomes its own call). Only affects Qwen — Coqui/Kokoro/Gemini always synth one-per-call. The default is 4 on a Mac, because larger batches are much slower there.',
+    help: 'Hard width cap: max sentences packed into one batched Qwen forward. Set to 1 to disable batching entirely (every Qwen sentence becomes its own call). Only affects Qwen — Coqui/Kokoro/Gemini always synth one-per-call. The default is 4 on a Mac: about as fast there as 32, with less memory.',
     type: 'integer', min: 1,
     default: 32, // shipped default; read per render by tts/synthesise-chapter.ts
     platformDefaults: { darwin: 4 }, // #6703 — the codec runs on the CPU on a Mac
+    formerDefaults: [32], // older .env.example files shipped an active 32, so Clean up offers it on a Mac
     apply: 'live', risk: 'medium', // read per render (each chapter start), not at import
   },
   {
@@ -688,10 +689,11 @@ export const KNOBS: ConfigKnob[] = [
     env: 'QWEN_BATCH_SIZE_17B',
     group: 'tts-batching',
     label: 'Qwen 1.7B batch size',
-    help: 'Hard width cap for the 1.7B Quality-tier specifically. Defaults to the same 32 as the 0.6B tier: once the 0.6B base is no longer co-resident (#1162 readiness-gate fix evicts the unused tier), a 1.7B render fits 32/3600 on an 8 GB card (measured peak ~5.7 GB, ~1.7 GB margin under the recycle line) at ~2× real-time. Lower this (and the budget below) on a smaller card if you hit a recycle storm. Only affects 1.7B groups. The default is 4 on a Mac, because larger batches are much slower there.',
+    help: 'Hard width cap for the 1.7B Quality-tier specifically. Defaults to the same 32 as the 0.6B tier: once the 0.6B base is no longer co-resident (#1162 readiness-gate fix evicts the unused tier), a 1.7B render fits 32/3600 on an 8 GB card (measured peak ~5.7 GB, ~1.7 GB margin under the recycle line) at ~2× real-time. Lower this (and the budget below) on a smaller card if you hit a recycle storm. Only affects 1.7B groups. The default is 4 on a Mac: about as fast there as 32, with less memory.',
     type: 'integer', min: 1,
     default: 32, // shipped default (matches the 0.6B tier post-#1162); read per render by tts/synthesise-chapter.ts
     platformDefaults: { darwin: 4 }, // #6703 — same codec as the 0.6B tier
+    formerDefaults: [32], // older .env.example files shipped an active 32, so Clean up offers it on a Mac
     apply: 'live', risk: 'medium', // read per render (each chapter start), not at import
   },
   {

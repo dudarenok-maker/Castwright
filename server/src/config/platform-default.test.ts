@@ -68,12 +68,14 @@ describe.each(KNOBS)('platform default of %s', (key, env) => {
     expect(configValue<number>(key)).toBe(16);
   });
 
-  it('"Clean up" offers only a line equal to the default of this platform', () => {
+  it('"Clean up" offers the platform default, and on a Mac the shipped 32 too', () => {
     const offered = (value: number) =>
       envCleanupCandidateKeysFromFileContent(`${env}=${value}\n`).includes(key);
     setPlatform('darwin');
-    expect(offered(32)).toBe(false);
+    // v1.7.0-v1.14.0 shipped an active 32 in .env.example: a leftover, not a choice.
+    expect(offered(32)).toBe(true);
     expect(offered(4)).toBe(true);
+    expect(offered(8)).toBe(false);
     setPlatform('linux');
     expect(offered(32)).toBe(true);
     expect(offered(4)).toBe(false);
