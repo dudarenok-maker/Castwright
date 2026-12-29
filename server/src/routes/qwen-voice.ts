@@ -2250,7 +2250,7 @@ export function requireDesignVoiceUuid(
 
 /* PR #4007 pass 11 — stamp `uuid` onto the designing row under its book's cast
    lock (re-read inside it); with `sameBookLinkId`, also onto the same book's
-   uuid-less rows on that link id. A row that gained a uuid meanwhile keeps it,
+   uuid-less rows on that link id that are the same person (#6597). A row that gained a uuid meanwhile keeps it,
    and a row that is gone answers undefined. */
 async function stampOwnRow(
   bookDir: string,
@@ -2258,10 +2258,10 @@ async function stampOwnRow(
   uuid: string,
   sameBookLinkId?: string,
   rekey?: { from: string; to: string; prints: Map<string, string | null>; copied: string[] },
-  /** A row on the link id that is somebody else, so is not stamped with this one. */
-  stranger?: ApartTest,
 ): Promise<string | undefined> {
   const apart = await apartFromOrigin({ bookDir, characterId }, true); // #6604
+  const stranger: ApartTest =
+    sameBookLinkId === undefined ? () => false : await strangerToOrigin({ bookDir, characterId });
   return withCastLock(bookDir, async () => {
     const fresh = await readJson<CastFile>(castJsonPath(bookDir));
     const idx = fresh?.characters?.findIndex((c) => c.id === characterId) ?? -1;
@@ -2272,7 +2272,7 @@ async function stampOwnRow(
     for (let i = 0; i < fresh.characters.length; i++) {
       const c = fresh.characters[i];
       if (c.voiceUuid || (i !== idx && (borrowsVoiceLink(c, before) || apart(c, bookDir)))) continue; // #6243
-      if (i !== idx && stranger?.(c, bookDir)) continue;
+      if (i !== idx && stranger(c, bookDir)) continue;
       if (i === idx || (sameBookLinkId !== undefined && (c.voiceId ?? c.id) === sameBookLinkId)) {
         const stamped = { ...c, voiceUuid: uuid };
         if (rekey) refreshVariantCopies(c, rekey.from, rekey.to, rekey.prints, rekey.copied);
@@ -2471,7 +2471,7 @@ async function mintSeriesVoiceUuid(
         to: `qwen-${uuid}`,
         prints,
         copied,
-      }, stranger);
+      });
       /* stampOwnRow wrote nothing (the row is gone, or already holds another uuid)
          and the walk stamped no book: no row names the copies. */
       if (!stampedFirst && stamped !== uuid) await removeFiles(copied);
@@ -2496,6 +2496,7 @@ async function mintBookVoiceUuid(bookDir: string, characterId: string, recordSep
      and re-derive the linked-sibling set from a FRESH cast, not the one
      captured above. */
   const apart = await apartFromOrigin({ bookDir, characterId }, true); // #6604
+  const stranger = await strangerToOrigin({ bookDir, characterId }); // #6597
   return withCastLock(bookDir, async () => {
     const freshCast = await readJson<CastFile>(castJsonPath(bookDir));
     const freshChar = freshCast?.characters?.find((c) => c.id === characterId);
@@ -2536,6 +2537,7 @@ async function mintBookVoiceUuid(bookDir: string, characterId: string, recordSep
       for (let i = 0; i < freshCast.characters.length; i++) {
         if (freshCast.characters[i].voiceUuid) continue;
         if (before[i].id !== characterId && (borrowsVoiceLink(before[i], before) || apart(before[i], bookDir))) continue; // #6243
+        if (stranger(before[i], bookDir)) continue;
         if ((freshCast.characters[i].voiceId ?? freshCast.characters[i].id) === linkId) {
           const stamped = { ...freshCast.characters[i], voiceUuid: uuid };
           freshCast.characters[i] = hasBase ? withRekeyedVariants(stamped, legacyKey, `qwen-${uuid}`) : stamped;
@@ -3017,7 +3019,7 @@ async function isOrdinarySeriesVoice(c: CastCharacter | undefined): Promise<bool
 /* Under the landing's locks, after its file landed: stamp `share.uuid` (and, for a
    design the caller persists, the slot) onto the rows still on the never-designed
    key in the row's own book and in `others` (each locked, in the series, its cast
-   confirmed), so the series keeps one shared voice. Nothing at all unless the
+   confirmed) that are the same person, so the series keeps one shared voice. Nothing at all unless the
    voice is an ordinary series voice (isOrdinarySeriesVoice: P12-1, pass 13); never a row that declined the
    designing book; never a row on another voice (a uuid, a cloned or library slot,
    a slot naming another key); nothing when the row has left the uuid or the
@@ -3044,8 +3046,12 @@ async function shareFirstDesign(
   /* #4948 -- nor with a row kept apart from this one, or one that borrows from such a row.
      The design has landed: if that cannot be told, nothing is shared. */
   let apart: ApartTest;
+  /* #6597 -- nor with somebody else on the link id (plan 317, decision 7): the next design of that
+     row would write this one's file. */
+  let stranger: ApartTest;
   try {
     apart = await apartFromOrigin({ bookDir: p.bookDir, characterId: landed.id });
+    stranger = await strangerToOrigin({ bookDir: p.bookDir, characterId: landed.id });
   } catch (e) {
     console.error('[qwen-voice] could not share a first design with a linked book', e);
     return;
@@ -3081,7 +3087,8 @@ async function shareFirstDesign(
       if (!cast?.characters) continue;
       let changed = false;
       const characters = cast.characters.map((c) => {
-        if (!takes(c as MarkedCharacter, otherBook) || borrowsVoiceLink(c, cast.characters) || apart(c, dir)) return c;
+        if (!takes(c as MarkedCharacter, otherBook) || borrowsVoiceLink(c, cast.characters)) return c;
+        if (apart(c, dir) || stranger(c, dir)) return c;
         changed = true;
         return stamp(c as MarkedCharacter);
       });

@@ -1585,12 +1585,67 @@ describe("a design's mint and a row tied only by the link id (#6776)", () => {
     expect(heard(ONE)).toBe('DESIGN-1');
   });
 
+  it('leaves Bob on his voice in a book whose cast is not confirmed', async () => {
+    writeVoice('qwen-choir', 'CHOIR-VOICE');
+    writeBook(ONE, [wren(shared), bob(shared), wren({ ...shared, id: 'wren-2' })], { castConfirmed: false });
+    const res = await design({ moveOffUnreadable: false });
+    expect([res.status, res.body.error]).toEqual([200, undefined]);
+    expect([heard(ONE), heard(ONE, 'bob')]).toEqual(['DESIGN-1', 'CHOIR-VOICE']);
+    /* The same person's other row in the book goes along. */
+    expect(readRow(ONE, 'wren-2').voiceUuid).toBe(readRow(ONE).voiceUuid);
+  });
+
   it('still takes the same character of another book along', async () => {
     writeVoice('qwen-choir', 'CHOIR-VOICE');
     writeBook(ONE, [wren(shared)]);
     writeBook(TWO, [wren(shared)]);
     expect((await design({ moveOffUnreadable: false })).status).toBe(200);
     expect(heard(TWO)).toBe('DESIGN-1');
+  });
+
+  it('still takes a character of another name along whose link leads to her', async () => {
+    writeVoice('qwen-choir', 'CHOIR-VOICE');
+    writeBook(ONE, [wren(shared)]);
+    writeBook(TWO, [bob({ ...shared, ...follows(ONE) })]);
+    expect((await design({ moveOffUnreadable: false })).status).toBe(200);
+    expect(heard(TWO, 'bob')).toBe('DESIGN-1');
+  });
+
+  /* Nobody has a voice yet: the landing of the first design shares it, not the mint. */
+  describe('the first design of a voice', () => {
+    const designOf = async (t: string, id: string) => {
+      const res = await post(t, `${id}/design-voice`, { modelKey: QWEN_KEY, sampleVoiceId: id });
+      expect([res.status, res.body.error]).toEqual([200, undefined]);
+      return res.body.voiceId as string;
+    };
+
+    it.each([
+      ['Wren first, Bob in another book', TWO, 'wren'],
+      ['Wren first, Bob in her book', ONE, 'wren'],
+      ['Bob first, in another book', TWO, 'bob'],
+      ['Bob first, in her book', ONE, 'bob'],
+    ])('leaves the other one without a voice, whose own design then keeps it: %s', async (_what, bobIn, first) => {
+      writeBook(ONE, [wren({ voiceId: 'bob' }), ...(bobIn === ONE ? [bob()] : [])]);
+      if (bobIn === TWO) writeBook(TWO, [bob()]);
+      const at = { wren: ONE, bob: bobIn };
+      const [mine, theirs] = first === 'wren' ? (['wren', 'bob'] as const) : (['bob', 'wren'] as const);
+
+      const key = await designOf(at[mine], mine);
+      expect(readPt(key)).toBe('DESIGN-1');
+      const other = await designOf(at[theirs], theirs);
+      expect([other === key, readPt(key), readPt(other)]).toEqual([false, 'DESIGN-1', 'DESIGN-2']);
+    });
+
+    it.each([
+      ['the same character', () => wren({ voiceId: 'bob' }), 'wren'],
+      ['one with her name as an alias', () => bob({ aliases: ['Wren'] }), 'bob'],
+      ['one whose link leads to her', () => bob(follows(ONE)), 'bob'],
+    ])('is still shared with %s in another book', async (_who, row, id) => {
+      writeBook(ONE, [wren({ voiceId: 'bob' })]);
+      writeBook(TWO, [row()]);
+      const key = await designOf(ONE, 'wren');
+      expect(`qwen-${readRow(TWO, id).voiceUuid}`).toBe(key);
+    });
   });
 });
 
