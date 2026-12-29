@@ -295,6 +295,20 @@ describe('#6708 a sentence saved whole, with the space before its closing quote'
   });
 });
 
+/* One case for each spelling `sentenceSearchText` tries: each matches by that one only. */
+describe('#6708 which side of a saved sentence loses its space', () => {
+  it.each([
+    ['the opening side', '“[hesitant] Well . . . ”', '“ Well . . . ”'],
+    ['the closing side', '“ . . . Well [sighs]”', '“ . . . Well ”'],
+    ['both, opening first', 'Tom said “[excited] Run [sighs]” now.', 'Tom said “ Run ” now.'],
+    ['both, closing first', '"[excited] Run [sighs]" said Tom.', '" Run " said Tom.'],
+  ])('matches %s', (_side, stored, saved) => {
+    const body = Array(4).fill(stored).join('\n\n');
+    const list = sentences(Array(4).fill(['narrator', saved] as [string, string]));
+    expect(run(body, list).alignment.alignedPct).toBe(100);
+  });
+});
+
 describe('#6708 a sentence saved as `“ Run!”`, where the chapter reads `“Run!”`', () => {
   const body = Array(5).fill('“[excited] Run!” said Tom.').join('\n\n');
   const saved = sentences(
