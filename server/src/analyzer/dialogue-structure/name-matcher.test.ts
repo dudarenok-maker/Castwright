@@ -123,7 +123,7 @@ describe('findSubjectName', () => {
     expect(subj('Boris waved. He said')).toBe(null);
   });
   it('a name before the verb with no pronoun between stays the subject', () => {
-    expect(subj('Anton looked at Boris and said')).toBe('boris');
+    expect(subj('Anton arrived before Boris said')).toBe('boris');
   });
   it('a pronoun ahead of the name does not count (#6679)', () => {
     expect(subj('he was tired, Anton said')).toBe('anton');
@@ -322,7 +322,7 @@ describe('findSubjectName — other languages', () => {
     expect(findSubjectName('sagte er zu Maerin', deIdx)).toBeNull();
   });
   it('de still takes a name before the verb across a pronoun (#6679, English only)', () => {
-    expect(findSubjectName('als Maerin bei Oduvan war, sie sagte', deIdx)?.id).toBe('oduvan');
+    expect(findSubjectName('als Oduvan kam, sie sagte', deIdx)?.id).toBe('oduvan');
   });
 
   const esIdx = buildNameIndex([{ id: 'boris', name: 'Boris' }, { id: 'ana', name: 'Ana' }], es);
@@ -595,5 +595,56 @@ describe('findSubjectName — a pronoun at its verb, before a name (#6718)', () 
   });
   it('keeps the pronoun where the name has a verb of another kind', () => {
     expect(findSubjectName('When he asked, Alice nodded.', idx)?.id).toBeNull();
+  });
+});
+
+describe('findSubjectName — the nearest name is not always the subject (#6713)', () => {
+  const who = (lang: string, text: string) =>
+    findSubjectName(
+      text,
+      buildNameIndex(
+        ['Tom', 'Alice', 'Anna', 'Queen'].map((name) => ({ id: name.toLowerCase(), name })),
+        conventionsFor(lang)!,
+      ),
+    )?.id ?? null;
+
+  it.each([
+    ['en', 'Tom, turning to Alice, said', 'tom'],
+    ['en', 'Tom, seeing Alice, said', 'tom'],
+    ['en', 'Tom looked at Alice and said', 'tom'],
+    ['en', 'Tom turned to the Queen and said', 'tom'],
+    ['en', 'Tom kissed Alice and said', 'tom'],
+    ['de', 'Anna sah Tom an und sagte', 'anna'],
+    ['de', 'Anna umarmte Tom und sagte', 'anna'],
+    ['de', 'Anna, mit einem Blick auf Tom, sagte', 'anna'],
+  ])('%s: takes the subject: %s', (lang, text, id) => {
+    expect(who(lang, text)).toBe(id);
+  });
+
+  it.each([
+    ['en', 'Tom looked up and Alice said', 'alice'],
+    ['en', 'Tom waited until Alice arrived and said', 'alice'],
+    ['en', 'Tom left. Turning to Alice and Anna said', 'anna'],
+    ['en', 'Tom sat down, and Alice said', 'alice'],
+    ['en', 'Tom looked at Alice, who said', 'alice'],
+    ['de', 'Anna sah zu Tom, der sagte', 'tom'],
+    ['de', 'als Anna bei Tom war, sagt Tom', 'tom'],
+    ['en', 'Tom, Alice said', 'alice'],
+    ['en', 'When Tom arrived, Alice, smiling, said', 'alice'],
+    ['en', 'Tom left. With a look to Alice and a wave said', 'alice'],
+    ['de', 'Tom kam und Anna sagte', 'anna'],
+  ])('%s: keeps the nearest name: %s', (lang, text, id) => {
+    expect(who(lang, text)).toBe(id);
+  });
+
+  it.each([
+    ['en', 'He turned to Alice and said', 'he'],
+    ['de', 'Er sah Anna an und sagte', 'er'],
+  ])('%s: takes the pronoun that is the subject: %s', (lang, text, pronoun) => {
+    const idx = buildNameIndex(
+      ['Alice', 'Anna'].map((name) => ({ id: name.toLowerCase(), name })),
+      conventionsFor(lang)!,
+    );
+    expect(findSubjectName(text, idx)).toEqual({ id: null, pronoun });
   });
 });

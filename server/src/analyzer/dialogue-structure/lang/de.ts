@@ -130,6 +130,8 @@ export const de: LanguageConventions = {
     female: /(^|[^\p{L}])sie([^\p{L}]|$)/iu,
   },
   addresseePrepositions: ['zu', 'an'],
+  relativePronouns: ['der', 'die', 'welcher', 'welche'],
+  phrasePrepositions: ['zu', 'an', 'mit', 'auf', 'bei', 'von', 'für', 'gegen', 'nach'],
   tagClauseConjunctions: ['und', 'aber'],
   abbreviations: ['Dr', 'Prof', 'Hr', 'Fr', 'Frl', 'St', 'Hl', 'Dipl', 'Ing', 'Mr', 'Mrs', 'Nr'],
   articles: ['der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einen', 'einem', 'einer', 'eines'],

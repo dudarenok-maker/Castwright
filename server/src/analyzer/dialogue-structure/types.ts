@@ -74,6 +74,11 @@ export interface LanguageConventions {
   /** #6718: words that open a subordinate clause, lowercase. In `When he asked, Alice
       said` the pronoun rule above leaves the line to the name. */
   subordinators?: string[];
+  /** #6713: words that open a phrase whose name is not the subject (`turning to Alice`,
+      `sah Tom an`). PRESENCE switches on `subjectBehind` in `name-matcher.ts`. */
+  phrasePrepositions?: string[];
+  /** #6713: relative pronouns. In `looked at Ben, who said` the name in the phrase speaks. */
+  relativePronouns?: string[];
   /** #6491, Chinese: words whose following name is the person ADDRESSED (`A对B道：`).
       PRESENCE switches on the colon-tag rule of `anchorSpansFromTags`, for a language
       that names the speaker before the speech.

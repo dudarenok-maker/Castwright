@@ -309,6 +309,70 @@ function isPronounToken(tok: string, index: NameIndex): boolean {
   return [p.firstPerson, p.male, p.female].some((re) => re != null && re.test(w));
 }
 
+/** #6713 — the subject of the verb, where the name nearest to it is not: that name stands in
+    a phrase (`turning to Alice`), between the commas behind the subject, or is the object of
+    an earlier verb (`sah Tom an und sagte`). The subject is the first name or subject pronoun
+    of that sentence. Null where the nearest name stands, or nothing tells otherwise. */
+function subjectBehind(
+  text: string,
+  toks: Array<{ tok: string; start: number }>,
+  names: Array<{ id: string; start: number }>,
+  nearest: { id: string; start: number },
+  verbIdx: number,
+  index: NameIndex,
+): SubjectHit | null {
+  const { phrasePrepositions, tagClauseConjunctions, articles, titles } = index.conventions;
+  if (!phrasePrepositions) return null;
+  const idAt = new Map(names.map((n) => [n.start, n.id]));
+  const at = toks.findIndex((t) => t.start === nearest.start);
+  /* Back over the rest of the name, and its title and article: `to the old Queen`. */
+  const opensPhrase = (i: number, id: string) => {
+    let j = i - 1;
+    while (j >= 0) {
+      const { tok, start } = toks[j];
+      if (idAt.get(start) !== id && !titles?.includes(tok) && !articles?.includes(tok)) break;
+      j--;
+    }
+    return j >= 0 && phrasePrepositions.includes(toks[j].tok);
+  };
+  const sentence = sentenceStarts(text, index).filter((s) => s <= nearest.start).at(-1) ?? 0;
+  const subjectAt = toks.findIndex(
+    (t, i) =>
+      t.start >= sentence &&
+      t.start < nearest.start &&
+      (idAt.has(t.start)
+        ? idAt.get(t.start) !== nearest.id && !opensPhrase(i, idAt.get(t.start)!)
+        : isPronounToken(t.tok, index) && !phrasePrepositions.includes(toks[i - 1]?.tok)),
+  );
+  if (subjectAt < 0) return null;
+  const subject = toks[subjectAt];
+  const id = idAt.get(subject.start);
+  const between = text.slice(subject.start + subject.tok.length, toks[verbIdx].start);
+  /* `Tom, seeing Alice, said` — not `Tom, Alice said`. */
+  const aside =
+    /^\p{L}*,\s*[^,]*,\s*$/u.test(between) &&
+    !/^\p{L}*,\s*$/u.test(text.slice(subject.start + subject.tok.length, nearest.start));
+  /* `… Tom und sagte`, `… Tom an und sagte`. */
+  const object =
+    tagClauseConjunctions?.includes(toks[verbIdx - 1]?.tok) &&
+    (at === verbIdx - 2 ||
+      (at === verbIdx - 3 && phrasePrepositions.includes(toks[verbIdx - 2].tok)));
+  if (!aside && !object && !opensPhrase(at, nearest.id)) return null;
+  /* `bei Tom war, sagt Tom`: a name right behind the verb is the subject. `at Ben, who
+     said`: the name in the phrase is. */
+  let behind = verbIdx + 1;
+  while (articles?.includes(toks[behind]?.tok) || titles?.includes(toks[behind]?.tok)) behind++;
+  const relative = toks
+    .slice(at + 1, verbIdx)
+    .some(
+      (t) =>
+        index.conventions.relativePronouns?.includes(t.tok) &&
+        /,\s*$/u.test(text.slice(0, t.start)),
+    );
+  if (relative || (behind < toks.length && rosterIdOf(toks[behind].tok, index))) return null;
+  return id ? { id, tokenStart: subject.start } : { id: null, pronoun: subject.tok };
+}
+
 /** A subject name, or the subject pronoun that stands where a name would be taken. */
 export type SubjectHit = { id: string; tokenStart: number } | { id: null; pronoun: string };
 
@@ -350,7 +414,12 @@ export function findSubjectName(text: string, index: NameIndex): SubjectHit | nu
         .at(-1);
       if (pronoun) return { id: null, pronoun: pronoun.tok };
     }
-    return { id: nearest.id, tokenStart: nearest.start };
+    return (
+      subjectBehind(text, toks, before, nearest, verbIdx, index) ?? {
+        id: nearest.id,
+        tokenStart: nearest.start,
+      }
+    );
   }
 
   const cand = nameHits.find((n) => n.start > verbStart);
