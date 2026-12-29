@@ -7,6 +7,8 @@ export type NameIndex = {
   /** #6680 — `alice sister` for `Alice's Sister`: whose name the owner and the owned word
       are; null where two characters are called so. */
   owned: Map<string, string | null>;
+  /** #6717 — the words of a character's names besides titles and articles. */
+  ownWords: Map<string, Set<string>>;
   conventions: LanguageConventions;
 };
 
@@ -51,6 +53,7 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
   const stems = new Map<string, string>();
   const ambiguous = new Set<string>();
   const owned = new Map<string, string | null>();
+  const ownWords = new Map<string, Set<string>>();
   /* Kept whatever the case or length of the owned word, and though two characters share it. */
   const addOwned = (toks: string[], id: string) => {
     for (let i = 0; i + 1 < toks.length; i++) {
@@ -72,6 +75,11 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
   for (const c of roster) {
     if (c.id === 'narrator') continue;
     const name = tokensOf(c.name);
+    const words = [c.name, ...(c.aliases ?? [])]
+      .flatMap(tokensOf)
+      .map((w) => straight(w.toLowerCase()).replace(/\.$|'s$/gu, ''))
+      .filter((w) => !conventions.titles?.includes(w) && !conventions.articles?.includes(w));
+    ownWords.set(c.id, new Set(words));
     addOwned(name, c.id);
     for (const tok of withoutOwnerWords(name)) add(tok, c.id, name.length); // name field: no case gate
     for (const alias of c.aliases ?? []) {
@@ -89,7 +97,7 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
     }
   }
   for (const s of ambiguous) stems.delete(s);
-  return { stems, owned, conventions };
+  return { stems, owned, ownWords, conventions };
 }
 
 /** Han/Kana script — signals CJK text with no inter-word spacing, where the
@@ -123,11 +131,9 @@ export function findRosterName(text: string, index: NameIndex): string | null {
     }
     return bestId;
   }
-  for (const { tok } of tokenizeWithOffsets(text, index)) {
-    const stem = index.conventions.nameStemmer(tok);
-    if (stem.length < index.conventions.minStemLength) continue;
-    const id = index.stems.get(stem);
-    if (id) return id;
+  for (const { tok, start } of tokenizeWithOffsets(text, index)) {
+    const id = rosterIdOf(tok, index);
+    if (id && !titlesSomebodyElse(tok, text, start + tok.length, id, index)) return id;
   }
   return null;
 }
@@ -204,14 +210,44 @@ function rosterIdOf(tok: string, index: NameIndex): string | null {
   return index.stems.get(stem) ?? null;
 }
 
+/* What stands behind a title: a capitalised word, behind a dot where the title is an
+   abbreviation (`Mrs. Hall`). */
+const AFTER_TITLE_RE = /(\.?)\s+(\p{Lu}[\p{L}'’]+)/uy;
+
+/** #6717 — whether `tok`, ending at `end`, is a title of `id` that stands here before
+    another surname. A holder known by no other word may be the person meant. */
+function titlesSomebodyElse(
+  tok: string,
+  text: string,
+  end: number,
+  id: string,
+  index: NameIndex,
+): boolean {
+  const { titles, abbreviations } = index.conventions;
+  const own = index.ownWords.get(id);
+  if (!titles?.includes(tok) || !own?.size) return false;
+  let title = tok;
+  for (;;) {
+    AFTER_TITLE_RE.lastIndex = end;
+    const next = AFTER_TITLE_RE.exec(text);
+    if (!next) return false;
+    if (next[1] && !abbreviations?.some((a) => a.toLowerCase() === title)) return false;
+    title = straight(next[2].toLowerCase()).replace(/'s$/u, '');
+    if (!titles.includes(title)) return !own.has(title);
+    end += next[0].length;
+  }
+}
+
 /* The word a name owns: behind `'s`, or behind a bare apostrophe after a final s. */
 const OWNED_WORD_RE = /(?:['’]s|(?<=s)['’])\s+(\p{L}+)/uy;
 
 /** The roster id the word at `end` of `lower` stands for, or null. #6680 — an owner stands
     for the character called by it and the word behind it (`said Alice's sister`), and for
     nobody where that word is another character's. */
-function subjectIdOf(tok: string, lower: string, end: number, index: NameIndex): string | null {
-  const id = rosterIdOf(tok, index);
+function subjectIdOf(tok: string, text: string, end: number, index: NameIndex): string | null {
+  const lower = straight(text.toLowerCase());
+  let id = rosterIdOf(tok, index);
+  if (id && titlesSomebodyElse(tok, text, end, id, index)) id = null;
   OWNED_WORD_RE.lastIndex = end;
   const word = OWNED_WORD_RE.exec(lower)?.[1];
   if (!word) return id;
@@ -248,7 +284,7 @@ export function findSubjectName(text: string, index: NameIndex): SubjectHit | nu
   const toks = tokenizeWithOffsets(text, index);
   const lower = straight(text.toLowerCase());
   const nameHits = toks
-    .map((t) => ({ start: t.start, id: subjectIdOf(t.tok, lower, t.start + t.tok.length, index) }))
+    .map((t) => ({ start: t.start, id: subjectIdOf(t.tok, text, t.start + t.tok.length, index) }))
     .filter((t): t is { start: number; id: string } => t.id !== null);
   if (nameHits.length === 0) return null;
 

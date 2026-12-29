@@ -82,6 +82,9 @@ export interface LanguageConventions {
   /** #6701: articles, lowercase. One is no name stem when it stands with other words of
       a name (`The Keeper`, `Der Müller`), or any tag saying "the man" would find them. */
   articles?: string[];
+  /** #6717: titles, lowercase. A title followed by a surname that is not the holder's
+      names somebody else (`said Captain Hall` with `Captain Dale` in the cast). */
+  titles?: string[];
 }
 
 export type DecisionBucket = 'confirmed' | 'corrected' | 'flagged' | 'unresolved' | 'lumped';

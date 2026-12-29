@@ -42,4 +42,10 @@ export const fr: LanguageConventions = {
   addresseePrepositions: ['à'],
   tagClauseConjunctions: ['et', 'mais'],
   articles: ['le', 'la', 'les', 'un', 'une'],
+  titles: [
+    'madame', 'mademoiselle', 'monsieur', 'maître', 'capitaine', 'colonel', 'général',
+    'commandant', 'lieutenant', 'sergent', 'docteur', 'professeur', 'comte', 'comtesse',
+    'baron', 'baronne', 'duc', 'duchesse', 'roi', 'reine', 'prince', 'princesse', 'père',
+    'mère', 'frère', 'sœur', 'oncle', 'tante', 'abbé',
+  ],
 };

@@ -132,4 +132,10 @@ export const de: LanguageConventions = {
   addresseePrepositions: ['zu', 'an'],
   tagClauseConjunctions: ['und', 'aber'],
   articles: ['der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einen', 'einem', 'einer', 'eines'],
+  titles: [
+    'herr', 'herrn', 'frau', 'fräulein', 'doktor', 'professor', 'kapitän', 'hauptmann',
+    'leutnant', 'oberst', 'general', 'major', 'graf', 'gräfin', 'baron', 'baronin', 'könig',
+    'königin', 'prinz', 'prinzessin', 'onkel', 'tante', 'pastor', 'pfarrer', 'vater', 'mutter',
+    'schwester', 'bruder', 'meister', 'kommissar', 'konsul', 'senator', 'direktor',
+  ],
 };

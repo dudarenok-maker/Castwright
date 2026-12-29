@@ -33,6 +33,14 @@ export const en: LanguageConventions = {
   tagClauseConjunctions: ['and', 'but'],
   pronounBeforeVerbIsSubject: true,
   articles: ['the', 'a', 'an'],
+  titles: [
+    'miss', 'mrs', 'mister', 'master', 'sir', 'lady', 'lord', 'captain', 'colonel', 'major',
+    'general', 'lieutenant', 'sergeant', 'corporal', 'admiral', 'commander', 'doctor',
+    'professor', 'reverend', 'pastor', 'bishop', 'deacon', 'father', 'mother', 'brother',
+    'sister', 'uncle', 'aunt', 'king', 'queen', 'prince', 'princess', 'count', 'countess',
+    'baron', 'duke', 'duchess', 'madame', 'monsieur', 'inspector', 'constable', 'detective',
+    'officer', 'judge', 'mayor', 'governor', 'senator', 'president', 'nurse',
+  ],
   abbreviations: [
     'Mr', 'Mrs', 'Ms', 'Dr', 'St', 'Prof', 'Sr', 'Jr', 'Capt', 'Lt', 'Col', 'Gen', 'Rev',
   ],

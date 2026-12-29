@@ -487,3 +487,42 @@ describe('an article in a cast name is no name (#6701)', () => {
     expect(findSubjectName('sagte Die', idx)?.id).toBe('die');
   });
 });
+
+describe('a title shared with somebody else (#6717)', () => {
+  const who = (lang: string, names: string[], text: string) =>
+    findSubjectName(
+      text,
+      buildNameIndex(names.map((name) => ({ id: name, name })), conventionsFor(lang)!),
+    )?.id ?? null;
+
+  it.each([
+    ['en', 'Miss Dale', 'said Miss Hall'],
+    ['en', 'Captain Dale', 'said Captain Hall'],
+    ['en', 'Mrs Dale', 'said Mrs. Hall'],
+    ['en', 'Captain Dale', 'Captain Hall said'],
+    ['de', 'Frau Stein', 'sagte Frau Holz'],
+    ['de', 'Herr Stein', 'sagte Herr Holz'],
+    ['de', 'Herr Stein', 'sagte Herr Doktor Holz'],
+    ['fr', 'Madame Roche', 'dit Madame Pierre'],
+    ['es', 'Capitán Dale', 'dijo el capitán Hall'],
+  ])('%s, %s: nobody for "%s"', (lang, name, text) => {
+    expect(who(lang, [name], text)).toBeNull();
+  });
+
+  it.each([
+    ['en', 'Miss Dale', 'said Miss Dale'],
+    ['en', 'Doctor Dale', 'said the doctor'],
+    ['en', 'Captain Dale', 'said the Captain.'],
+    ['en', 'Captain Dale', 'said the Captain. Hall left'],
+    ['en', 'The Captain', 'said Captain Hall'],
+    ['de', 'Frau Stein', 'sagte Frau Stein'],
+    ['de', 'Doktor Stein', 'sagte der Doktor'],
+  ])('%s, %s: still named by "%s"', (lang, name, text) => {
+    expect(who(lang, [name], text)).toBe(name);
+  });
+
+  it('names the other holder of the surname where the cast has one', () => {
+    expect(who('en', ['Miss Dale', 'Hall'], 'said Miss Hall')).toBe('Hall');
+    expect(who('de', ['Frau Stein', 'Holz'], 'sagte Frau Holz')).toBe('Holz');
+  });
+});
