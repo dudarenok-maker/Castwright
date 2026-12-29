@@ -77,10 +77,12 @@ import {
 } from '../tts/base-voices.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
+import type { BookStateJson } from '../workspace/scan.js';
 import { borrowsVoiceLink, voiceLinkId, hasSlot, withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { apartFromOrigin, type WriteOrigin } from '../workspace/series-voice-group.js';
 import { collectRenderedQwenVoiceNames } from '../audio/segments-io.js';
+import { readCopiedFrom } from '../workspace/variant-base-rev.js';
 import { listVoiceSampleFiles, sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
 import {
   CLONE_ENGINE_LIST,
@@ -328,10 +330,16 @@ async function aggregateVoices(
     for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
-        const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        /* One unreadable state.json or cast.json (empty, torn) must not fail the whole
+           library: skip that book and log it. */
+        let state: BookStateJson | null;
+        try {
+          state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        } catch (e) {
+          console.error(`[voices] skipping ${bookDir}: state.json unreadable`, e);
+          continue;
+        }
         if (!state || !state.castConfirmed) continue;
-        /* One unreadable cast.json (empty, torn) must not fail the whole library:
-           skip that book and log it. */
         let cast: CastJson | null;
         try {
           cast = await readJson<CastJson>(castJsonPath(bookDir));
@@ -366,6 +374,12 @@ async function aggregateVoices(
           engine === 'qwen'
             ? await collectRenderedQwenVoiceNames(bookDir, state.chapters)
             : new Set<string>();
+        /* #6396 -- a voice on a copied key sounds as the ones it was copied from, so
+           audio under one of those counts too. */
+        const hasRendered = async (key: string): Promise<boolean> =>
+          renderedQwenNames.has(key) ||
+          (renderedQwenNames.size > 0 &&
+            (await readCopiedFrom(key)).some((from) => renderedQwenNames.has(from)));
 
         for (const [i, rawC] of cast.characters.entries()) {
           /* Apply read-time migration so the rest of this loop never
@@ -447,7 +461,7 @@ async function aggregateVoices(
             if (
               !existing.generated &&
               existingStoreKey &&
-              renderedQwenNames.has(existingStoreKey)
+              (await hasRendered(existingStoreKey))
             ) {
               existing.generated = true;
             }
@@ -577,7 +591,7 @@ async function aggregateVoices(
                bearing voice (storage key = qwen-<uuid>) still matches the
                voice its rendered lines carry even though ttsVoice.name is now
                qwen-<voiceId>. */
-            generated: (qwenStoreKey ? renderedQwenNames.has(qwenStoreKey) : false) || undefined,
+            generated: (qwenStoreKey ? await hasRendered(qwenStoreKey) : false) || undefined,
             sampled: hasCachedQwenSample(sampleScope) || undefined,
             ttsVoice,
             overrideTtsVoices: overrideMap,

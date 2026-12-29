@@ -23,6 +23,15 @@ export function chaptersMatchForEvidence(a: readonly ChapterKey[], b: readonly C
   return a.length === b.length && a.every((c, i) => c.id === b[i]!.id && c.title === b[i]!.title);
 }
 
+/** Saved sentences, or an edits file whose content cannot be known. */
+export function editsMayHoldSentences(edits: EditsForCheck): boolean {
+  return (
+    edits.kind === 'corrupt' ||
+    edits.kind === 'unreadable' ||
+    (edits.kind === 'ok' && sentencesOf(edits.value).length > 0)
+  );
+}
+
 /** Whether a swap to `incoming` leaves `edits` keyed to an older chapter list or
     an older extraction. The saved sentences are keyed to the extractor version
     as well (#4217): the v1 and v2 bodies of the same chapters split into
@@ -34,11 +43,7 @@ export function swapLeavesStaleEvidence(
   incoming: Pick<BookStateJson, 'chapters' | 'manuscriptExtractorVersion'>,
   current: Pick<BookStateJson, 'chapters' | 'sentencesPredateChapters' | 'manuscriptExtractorVersion'> | null,
 ): boolean {
-  const editsMayHoldSentences =
-    edits.kind === 'corrupt' ||
-    edits.kind === 'unreadable' ||
-    (edits.kind === 'ok' && sentencesOf(edits.value).length > 0);
-  if (!editsMayHoldSentences) return false;
+  if (!editsMayHoldSentences(edits)) return false;
   if (current === null || current.sentencesPredateChapters === true) return true;
   if (extractorVersionOf(incoming) !== extractorVersionOf(current)) return true;
   return !chaptersMatchForEvidence(incoming.chapters, current.chapters);

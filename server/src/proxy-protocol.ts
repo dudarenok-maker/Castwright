@@ -15,6 +15,7 @@ import type { RequestListener } from 'node:http';
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
 import { isIPv4, isIPv6, type Server as NetServer, type Socket } from 'node:net';
 import { Duplex } from 'node:stream';
+import { REQUEST_TIMEOUT_MS } from './app-http-server.js';
 import type { Request } from './http.js';
 
 /** Longest v1 line the spec allows, including the terminating CRLF. */
@@ -254,7 +255,10 @@ export function createLanHttpsServer(
   app: RequestListener,
   opts: { preambleTimeoutMs?: number } = {},
 ): HttpsServer {
-  const server = createHttpsServer({ key: tls.key, cert: tls.cert }, app);
+  const server = createHttpsServer(
+    { key: tls.key, cert: tls.cert, requestTimeout: REQUEST_TIMEOUT_MS },
+    app,
+  );
   installProxyProtocolIntake(server, opts);
   return server;
 }

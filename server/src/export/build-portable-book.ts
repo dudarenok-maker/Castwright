@@ -3,17 +3,20 @@
    Walks a single book directory and bundles every artifact needed to
    re-create it on another machine into a single .zip:
 
-     portable-book/
-       state.json         (BookStateJson — workspace/state-migrate.ts shape)
-       manuscript.<ext>   (original ext preserved — txt/md/epub/pdf/mobi)
-       cover.<ext>        (optional — .jpg today, format-detected for forward-compat)
-       change-log.json    (optional — empty array if no events have been logged)
-       manuscript-hints.json (optional — restructured chapter bodies, #3703)
-       audio/
-         <chapter-slug>.mp3              (per-chapter audio; ext mirrors what's on disk)
-         <chapter-slug>.segments.json    (timing metadata + speaker manifest)
-         <chapter-slug>.peaks.json       (waveform peaks, when present)
-       MANIFEST.json      (envelope — see PortableBundleManifest below)
+     MANIFEST.json      (envelope — see PortableBundleManifest below)
+     state.json         (BookStateJson — workspace/state-migrate.ts shape)
+     manuscript.<ext>   (original ext preserved — txt/md/epub/pdf/mobi)
+     cover.jpg          (optional)
+     change-log.json    (optional — only when the book has one)
+     manuscript-hints.json (optional — restructured chapter bodies, #3703)
+     cast.json ... manuscript-edits.json (optional — the cast files and the
+                         text corrections, workspace/portable-files.ts, #6396)
+     audio/
+       <chapter-slug>.mp3              (per-chapter audio; ext mirrors what's on disk)
+       <chapter-slug>.segments.json    (timing metadata + speaker manifest)
+       <chapter-slug>.peaks.json       (waveform peaks, when present)
+
+   Entry names are relative to the root of the zip; there is no wrapper folder.
 
    Excluded from the bundle:
 
@@ -21,23 +24,27 @@
        not portable across machines. Intentionally never crosses the
        bundle boundary even when the file exists.
      - .audiobook/analysis-state.json   — in-flight analyzer scratch.
+     - .audiobook/revisions.json        — points at earlier takes that do not travel.
+     - .audiobook/script-review-pending.json, restructure-edits-journal.json
+     - listening stats.
      - .audiobook/state.json.bak.*      — rotating backups handled
        implicitly by writeJsonAtomic, no point re-shipping them.
-     - .audiobook/exports/              — staged export artifacts.
+     - exports/, .audiobook/exports/    — staged export artifacts.
      - .audiobook/dropped-quotes.json   — operator-audit only, large,
        not needed to re-create the book.
 
-   Uses yazl streaming write — chapter audio files are added via
-   addReadStream so a multi-hundred-MB book doesn't load every MP3 into
-   RAM before flushing.
+   Uses yazl. Chapter audio files are added via addReadStream, but the zip
+   output is collected into one Buffer, so the whole bundle, audio
+   included, is held in RAM.
 
    Entries are emitted in deterministic order: MANIFEST first (for early
    schema-version sniffs), then state.json, manuscript, cover (if any),
-   change-log (if any), manuscript-hints (if any), then audio/ in chapter-id order. Deterministic
+   change-log (if any), manuscript-hints (if any), the cast files and edits (if
+   any), then audio/ in chapter-id order. Deterministic
    ordering keeps round-trip checksum tests stable across runs. */
 
 import { createReadStream, existsSync, readFileSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { ZipFile } from 'yazl';
@@ -45,10 +52,17 @@ import {
   audioDir,
   changeLogJsonPath,
   coverImagePath,
+  dotAudiobook,
   manuscriptHintsJsonPath,
 } from '../workspace/paths.js';
 import type { BookStateJson } from '../workspace/scan.js';
-import { findBookByBookId } from '../workspace/scan.js';
+import {
+  PORTABLE_CAST_FILES,
+  PORTABLE_EDITS_FILE,
+  checkPortableCast,
+  checkPortableEdits,
+  isPortableJson,
+} from '../workspace/portable-files.js';
 import { liveTakeParts } from '../workspace/chapter-take.js';
 
 /** Bundle MANIFEST schema version. Bump on incompatible shape changes; the
@@ -127,9 +141,10 @@ function sha256Hex(buf: Buffer): string {
   return createHash('sha256').update(buf).digest('hex');
 }
 
-/** Resolve the cover file extension from the path on disk. Today we only
-    write `.jpg` (OpenLibrary serves JPEGs) and `.png` (user uploads),
-    so the helper accepts both and falls back to `.jpg` for safety. */
+/** Resolve the cover file extension from the path on disk. The only path
+    passed in is `coverImagePath`, always `.audiobook/cover.jpg` (user
+    uploads are re-encoded to JPEG and stored there too), so this returns
+    `jpg`, which is also the fallback for a path without an extension. */
 function coverExtFromPath(path: string): string {
   const m = path.toLowerCase().match(/\.([a-z0-9]+)$/);
   return m ? m[1] : 'jpg';
@@ -157,23 +172,69 @@ function listAudioAssets(root: string, slug: string): string[] {
     .sort();
 }
 
-/** Convenience overload — accept a bookId and look the book up. */
-export async function buildPortableBundleByBookId(
-  bookId: string,
-): Promise<BuildPortableBundleResult> {
-  const located = await findBookByBookId(bookId);
-  if (!located) throw new Error(`book_not_found: ${bookId}`);
-  return buildPortableBundle(located.bookDir, located.state);
+/** The files that are edited while a book is in use. The export route reads
+    them in one `book-op` span, so they are all from the same moment. */
+export interface PortableSnapshot {
+  changeLog: Buffer | null;
+  manuscriptHints: Buffer | null;
+  /** Cast files in list order, then the edits; only the ones on disk. */
+  portableFiles: Array<{ name: string; buf: Buffer }>;
+}
+
+async function readIfPresent(path: string): Promise<Buffer | null> {
+  try {
+    return await readFile(path);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+/** Throws when `cast.json` or the edits fail their check: a backup never drops
+    them silently and never contains what the import would refuse. The other
+    files ship as they are. */
+export async function readPortableSnapshot(bookDir: string): Promise<PortableSnapshot> {
+  const portableFiles: PortableSnapshot['portableFiles'] = [];
+  for (const name of [...PORTABLE_CAST_FILES, PORTABLE_EDITS_FILE]) {
+    const buf = await readIfPresent(join(dotAudiobook(bookDir), name));
+    if (!buf) continue;
+    const check =
+      name === 'cast.json'
+        ? checkPortableCast
+        : name === PORTABLE_EDITS_FILE
+          ? checkPortableEdits
+          : null;
+    const problem = check?.(buf);
+    if (problem) throw new Error(`portable_export_failed: ${name} ${problem}`);
+    portableFiles.push({ name, buf });
+  }
+  const changeLog = await readIfPresent(changeLogJsonPath(bookDir));
+  const manuscriptHints = await readIfPresent(manuscriptHintsJsonPath(bookDir));
+  for (const file of [
+    ...portableFiles,
+    { name: 'change-log.json', buf: changeLog },
+    { name: 'manuscript-hints.json', buf: manuscriptHints },
+  ]) {
+    if (file.buf && !isPortableJson(file.buf)) {
+      console.warn(`[portable-export] ${file.name} is not valid JSON; packed as it is`);
+    }
+  }
+  return { changeLog, manuscriptHints, portableFiles };
 }
 
 /** Build the bundle for the book rooted at `bookDir`. Caller already has
     the state.json in hand (e.g. from `findBookByBookId`), so we don't
     re-read it here — that also guarantees the bytes hashed into the
-    MANIFEST match what we just packed. */
+    MANIFEST match what we just packed. Without a `snapshot` the editable
+    files are read here, unlocked. */
 export async function buildPortableBundle(
   bookDir: string,
   state: BookStateJson,
+  snapshot?: PortableSnapshot,
 ): Promise<BuildPortableBundleResult> {
+  const { changeLog, manuscriptHints, portableFiles } =
+    snapshot ?? (await readPortableSnapshot(bookDir));
+
   /* Serialise state.json deterministically (sorted-output not needed — JSON
      object key order is preserved in modern Node and the round-trip test
      hashes the exact bytes we write). */
@@ -189,9 +250,8 @@ export async function buildPortableBundle(
   const manuscriptBuf = readFileSync(manuscriptPath);
   const manuscriptHash = sha256Hex(manuscriptBuf);
 
-  /* Cover — optional. We accept the workspace's canonical .jpg path AND
-     a sibling .png (some upload paths produced PNG before plan 40 settled
-     on JPEG). When the bytes are missing the bundle simply omits cover.*. */
+  /* Cover — optional. Only the workspace's canonical cover.jpg is read. When
+     the bytes are missing the bundle simply omits cover.*. */
   let coverEntry: { name: string; buf: Buffer; hash: string } | null = null;
   const coverJpg = coverImagePath(bookDir);
   if (existsSync(coverJpg)) {
@@ -200,24 +260,15 @@ export async function buildPortableBundle(
   }
 
   /* Change-log — optional but very small when present. */
-  let changeLogEntry: { name: string; buf: Buffer } | null = null;
-  const changeLogPath = changeLogJsonPath(bookDir);
-  if (existsSync(changeLogPath)) {
-    changeLogEntry = { name: 'change-log.json', buf: readFileSync(changeLogPath) };
-  }
+  const changeLogEntry = changeLog ? { name: 'change-log.json', buf: changeLog } : null;
 
   /* Restructured chapter bodies (#3703) — optional. Without it the imported
      book hydrates from a fresh parse, misaligned with the restructured
      state.json. Still valid after import: the key is the manuscript's sha256
      plus state.json's chapter uuid sequence, and both travel verbatim. */
-  let manuscriptHintsEntry: { name: string; buf: Buffer } | null = null;
-  const manuscriptHintsPath = manuscriptHintsJsonPath(bookDir);
-  if (existsSync(manuscriptHintsPath)) {
-    manuscriptHintsEntry = {
-      name: 'manuscript-hints.json',
-      buf: readFileSync(manuscriptHintsPath),
-    };
-  }
+  const manuscriptHintsEntry = manuscriptHints
+    ? { name: 'manuscript-hints.json', buf: manuscriptHints }
+    : null;
 
   /* Audio assets — enumerated in chapter-id order. Excluded chapters are
      skipped (no audio on disk) but we DO ship excluded-but-rendered audio
@@ -250,6 +301,7 @@ export async function buildPortableBundle(
     (coverEntry?.buf.length ?? 0) +
     (changeLogEntry?.buf.length ?? 0) +
     (manuscriptHintsEntry?.buf.length ?? 0);
+  for (const f of portableFiles) totalSizeBytes += f.buf.length;
   for (const a of audioFilesByEntry) totalSizeBytes += a.size;
 
   const manifest: PortableBundleManifest = {
@@ -352,6 +404,7 @@ export async function buildPortableBundle(
   if (coverEntry) addBuffer(coverEntry.name, coverEntry.buf);
   if (changeLogEntry) addBuffer(changeLogEntry.name, changeLogEntry.buf);
   if (manuscriptHintsEntry) addBuffer(manuscriptHintsEntry.name, manuscriptHintsEntry.buf);
+  for (const f of portableFiles) addBuffer(f.name, f.buf);
 
   for (const a of audioFilesByEntry) {
     const readStream = createReadStream(a.diskPath);

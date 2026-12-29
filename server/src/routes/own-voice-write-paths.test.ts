@@ -2786,10 +2786,190 @@ describe('a book that cannot be read and a design (#6429)', () => {
   });
 });
 
+/* #6601 -- the re-voice window asks a design to move off the key a broken book may be on, not to
+   refuse. The broken book's voice file is never written. */
+describe('a design from the re-voice window beside a broken book (#6601)', () => {
+  const OLD = 'qwen-wren-uuid';
+  let renders = 0;
+  /* Each render writes its own bytes, so a file says which design it holds. */
+  const numberedRenders = () => {
+    renders = 0;
+    fetchMock.mockImplementation(async (url: unknown, init?: { body?: string }) => {
+      const staged = /design-voice/.test(String(url)) ? JSON.parse(init?.body ?? '{}').voiceId : undefined;
+      if (staged) writePt(staged, `DESIGN-${++renders}`);
+      return okAudio();
+    });
+  };
+  const design = (extra: Row = {}) =>
+    post('Book One', 'wren/design-voice', {
+      modelKey: QWEN_KEY,
+      sampleVoiceId: 'wren',
+      moveOffUnreadable: true,
+      ...extra,
+    });
+  const approve = (name: string) =>
+    post('Book One', 'wren/voice-override-linked', { override: { engine: 'qwen', name } });
+  const breakThree = (file: string) =>
+    writeFileSync(join(bookDir('Book Three'), '.audiobook', file), '{ not json');
+  const wrenIn = (t: string) => readRow(t, 'wren');
+  const speaks = (t: string) => readPt(wrenIn(t).overrideTtsVoices.qwen.name);
+
+  const wren = (extra: Row = {}) => row('wren', { name: 'Wren', ttsEngine: 'qwen', ...extra });
+  const follows = () => ({ matchedFrom: { bookId: bookId('Book One'), characterId: 'wren' } });
+
+  function series(one: Row, rest: Row = one) {
+    writePt(OLD, 'WREN-VOICE');
+    writeBook('Book One', 1, [one]);
+    writeBook('Book Two', 2, [{ ...rest, ...follows() }]);
+    writeBook('Book Three', 3, [{ ...rest, ...follows() }]);
+  }
+  const slotted = () => wren({ voiceUuid: 'wren-uuid', overrideTtsVoices: { qwen: { name: OLD } } });
+
+  beforeEach(() => {
+    numberedRenders();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const rowsOfOne: Array<[string, () => void]> = [
+    ['a Re-design of a series voice', () => series(slotted())],
+    ['a Propose after an earlier one left a file and no slot', () => series(wren({ voiceUuid: 'wren-uuid' }), slotted())],
+    [
+      'a Re-design of a row with a voice of its own and its followers',
+      () => series({ ...slotted(), voiceId: 'wren', ownVoiceId: 'wren' }, { ...slotted(), voiceId: 'wren' }),
+    ],
+  ];
+
+  describe.each(['cast.json', 'state.json'])('with a broken %s', (file) => {
+    it.each(rowsOfOne)('%s is saved to another key, and Approve follows', async (_name, make) => {
+      make();
+      breakThree(file);
+      const first = await design();
+      expect(first.body.error).toBeUndefined();
+      expect(first.status).toBe(200);
+      expect(first.body.voiceId).not.toBe(OLD);
+      expect(readPt(OLD)).toBe('WREN-VOICE');
+
+      /* Regenerate. */
+      const second = await design();
+      expect(second.body.error).toBeUndefined();
+      expect(readPt(second.body.voiceId)).toBe('DESIGN-2');
+      expect(readPt(OLD)).toBe('WREN-VOICE');
+
+      const res = await approve(second.body.voiceId);
+      expect(res.body.failed).toEqual([]);
+      expect(res.body.unreadableBooks).toEqual(['Book Three']);
+      expect(speaks('Book One')).toBe('DESIGN-2');
+      expect(speaks('Book Two')).toBe('DESIGN-2');
+      expect(readPt(OLD)).toBe('WREN-VOICE');
+    });
+
+    it('a new character can be proposed, regenerated and approved', async () => {
+      series(wren());
+      rmSync(qwenVoicePtPath(OLD));
+      breakThree(file);
+      const first = await design();
+      expect(first.body.error).toBeUndefined();
+      const second = await design();
+      expect(second.body.error).toBeUndefined();
+      /* A book whose cast is broken may be on any key of the series, the first proposal's too. */
+      if (file === 'cast.json') expect(readPt(first.body.voiceId)).toBe('DESIGN-1');
+
+      const res = await approve(second.body.voiceId);
+      expect(res.body.failed).toEqual([]);
+      expect(speaks('Book One')).toBe('DESIGN-2');
+      expect(speaks('Book Two')).toBe('DESIGN-2');
+    });
+
+    it('a row still on the never-designed key leaves its file alone', async () => {
+      writePt('qwen-wren', 'LEGACY-VOICE');
+      writeBook('Book One', 1, [wren()]);
+      writeBook('Book Three', 3, [wren()]);
+      breakThree(file);
+      const res = await design();
+      expect(res.body.error).toBeUndefined();
+      expect(res.body.voiceId).not.toBe('qwen-wren');
+      expect(readPt('qwen-wren')).toBe('LEGACY-VOICE');
+      expect(readPt(res.body.voiceId)).toBe('DESIGN-1');
+    });
+  });
+
+  it('a follower in this series moves with the row', async () => {
+    series(slotted());
+    breakThree('cast.json');
+    const res = await design();
+    expect(res.body.error).toBeUndefined();
+    expect(wrenIn('Book Two').voiceUuid).toBe(wrenIn('Book One').voiceUuid);
+    expect(wrenIn('Book Two').voiceUuid).not.toBe('wren-uuid');
+  });
+
+  it('never copies a cloned My voices entry to move off its key', async () => {
+    await writeEntry({
+      voiceUuid: 'lib-clone',
+      name: 'Aunt Wren',
+      provenance: 'cloned',
+      tags: [],
+      pinned: false,
+      engines: { qwen: { status: 'ready' } },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      consent: {
+        personName: 'Della',
+        relationship: 'self',
+        permittedUse: 'personal',
+        attestedAt: new Date().toISOString(),
+        attestedBy: 'Della',
+      },
+    });
+    writePt('qwen-lib-clone', 'CLONE-VOICE');
+    writeBook('Book One', 1, [designed('wren', 'lib-clone', { name: 'Wren' })]);
+    writeBook('Book Three', 3, [wren()]);
+    breakThree('cast.json');
+    const res = await design();
+    expect(res.status).toBe(500);
+    expect(res.body.error).toContain('cannot be copied');
+    expect(wrenIn('Book One').voiceUuid).toBe('lib-clone');
+    const voices = readdirSync(dirname(qwenVoicePtPath('qwen-lib-clone'))).filter((f) => f.endsWith('.pt'));
+    expect(voices).toEqual(['qwen-lib-clone.pt']);
+  });
+
+  it('writes in place when every book reads', async () => {
+    series(slotted());
+    const res = await design();
+    expect(res.body.voiceId).toBe(OLD);
+    expect(readPt(OLD)).toBe('DESIGN-1');
+  });
+
+  it.each([
+    ['a design from anywhere else', { moveOffUnreadable: undefined }],
+    ['a variant', { emotion: 'angry' }],
+    ['a preview', { preview: true }],
+  ] as const)('%s is still refused', async (_name, extra) => {
+    series(slotted());
+    writePt(`${OLD}__angry`, 'WREN-ANGRY');
+    breakThree('cast.json');
+    const res = await design(extra);
+    expect(res.status).toBe(500);
+    expect(res.body.error).toContain('"Book Three"');
+    expect(renders).toBe(0);
+  });
+
+  it('a render that fails moves nothing', async () => {
+    series(slotted());
+    breakThree('cast.json');
+    fetchMock.mockResolvedValue({ ok: false, status: 500, statusText: 'no', text: async () => 'no' });
+    const res = await design();
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(wrenIn('Book One').voiceUuid).toBe('wren-uuid');
+    expect(wrenIn('Book Two').voiceUuid).toBe('wren-uuid');
+  });
+});
+
 describe('drift after a row is moved onto a copy (#6429)', () => {
   const chapters = [1, 2, 3].map((id) => ({ id, slug: `0${id}-ch`, title: `Chapter ${id}` }));
   const SPARROW = 'wren-sparrow';
-  function renderedIn(voice: string, synthesizedAt = new Date().toISOString()) {
+  function renderedIn(voice: string, synthesizedAt = new Date().toISOString(), renderedAt?: string) {
     const state = join(bookDir('Book Two'), '.audiobook', 'state.json');
     writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), chapters }));
     const audio = join(bookDir('Book Two'), 'audio');
@@ -2804,7 +2984,9 @@ describe('drift after a row is moved onto a copy (#6429)', () => {
           durationSec: 1,
           synthesizedAt,
           segments: [{ characterId: SPARROW, baseVoiceName: voice, voiceName: voice }],
-          characterSnapshots: { [SPARROW]: { voiceEngine: 'qwen', resolvedVoiceName: voice } },
+          characterSnapshots: {
+            [SPARROW]: { voiceEngine: 'qwen', resolvedVoiceName: voice, renderedAt },
+          },
         }),
       );
     }
@@ -2881,7 +3063,10 @@ describe('drift after a row is moved onto a copy (#6429)', () => {
   it('a chapter finished after the copy, under the old key, is reported', async () => {
     start();
     expect((await wrenDesign()).status).toBe(200);
-    renderedIn(KEY, new Date(Date.now() + 60_000).toISOString());
+    /* A full render records its time as `renderedAt` (since v1.15.0), and that is what the
+       check reads: `synthesizedAt` alone also moves on a partial write. */
+    const later = new Date(Date.now() + 60_000).toISOString();
+    renderedIn(KEY, later, later);
     expect(await voiceEvents()).toHaveLength(3);
   });
 

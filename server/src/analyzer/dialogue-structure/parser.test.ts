@@ -266,6 +266,68 @@ describe('applyTag — addressee/bystander gate (opt-in languages)', () => {
     expect(sp?.speaker).toEqual({ characterId: 'sanguine', source: 'tag-name' });
   });
 
+  it('a pronoun between a name and the verb keeps the name from anchoring (#6679)', () => {
+    const idx = buildNameIndex(
+      [
+        { id: 'rabbit', name: 'Rabbit' },
+        { id: 'alice', name: 'Alice' },
+      ],
+      en,
+    );
+    const sp = speech('When the Rabbit came near her, she said, "If you please."', idx);
+    expect(sp?.speaker).toBeUndefined();
+    expect((sp as any)?.pendingPronoun).toBe('female');
+  });
+
+  it.each([
+    'He turned to Alice, and she said, “Sit down.”',
+    'I looked at Alice, and she said, “Sit down.”',
+    'When he passed Alice, she said, “Sit down.”',
+  ])('the pending pronoun is the one that stopped the name (#6679): %s', (body) => {
+    const idx = buildNameIndex(
+      [
+        { id: 'alice', name: 'Alice' },
+        { id: 'me', name: 'Watson', aliases: ['I'] },
+      ],
+      en,
+    );
+    const sp = speech(body, idx);
+    expect(sp?.speaker).toBeUndefined();
+    expect((sp as any)?.pendingPronoun).toBe('female');
+  });
+
+  it.each([
+    '"Come in," he said. Alice opened the window.',
+    '"Come in," he said. The rain went on. Later Alice opened the window.',
+    '"Come in," he asked Alice.',
+  ])('a pronoun right before the speech verb is the subject, names behind it or not (#6679): %s', (body) => {
+    const sp = speech(body, buildNameIndex([{ id: 'alice', name: 'Alice' }], en));
+    expect(sp?.speaker).toBeUndefined();
+    expect((sp as any)?.pendingPronoun).toBe('male');
+  });
+
+  it.each([
+    'He took Alice’s hand, and she said, “Sit down.”',
+    'When he saw Alice’s face, she said, “Sit down.”',
+    'He was at Alice’s side when she said, “Sit down.”',
+    'When Alice saw he was late, she said, “Sit.”',
+  ])('takes the pronoun nearest the verb, behind a possessive too (#6679): %s', (body) => {
+    const sp = speech(body, buildNameIndex([{ id: 'alice', name: 'Alice' }], en));
+    expect(sp?.speaker).toBeUndefined();
+    expect((sp as any)?.pendingPronoun).toBe('female');
+  });
+
+  it.each([
+    ['en', '"Come in." He smiled as Alice said nothing more. "Sit."'],
+    ['de', '„Komm rein“, er sagt Alice.'],
+  ])('keeps the name behind the verb elsewhere (%s): %s', (lang, body) => {
+    const idx = buildNameIndex([{ id: 'alice', name: 'Alice' }], conventionsFor(lang)!);
+    const speakers = spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId);
+    expect(speakers).toContain('alice');
+  });
+
   it('opt-in gate: a convention lacking addresseePrepositions stays on the legacy findRosterName route (byte-identical for unsupported languages)', () => {
     const stub = { ...en, addresseePrepositions: undefined, tagClauseConjunctions: undefined };
     const idx = buildNameIndex(
@@ -2270,5 +2332,223 @@ describe('parser — a Chinese tag ending in a colon introduces the next speech 
   it('leaves a trailing English tag on the speech before it', () => {
     const en = buildNameIndex([{ id: 'tom', name: 'Tom' }], conventionsFor('en')!);
     expect(speakersIn('“Stop,” said Tom.', en)).toEqual(['tom']);
+  });
+});
+
+describe('parser — a speech verb counts only at the start of a word (#6681)', () => {
+  const speakersIn = (lang: string, body: string, name: string) =>
+    spansOf(
+      parseChapterStructure(body, buildNameIndex([{ id: 'x', name }], conventionsFor(lang)!)),
+    )
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId);
+
+  it('does not read "ask" in basket or "add" in ladder as a speech verb', () => {
+    const gap = (g: string) => speakersIn('en', `"Come in." ${g} "It is cold."`, 'Alice');
+    expect(gap('The basket and the ladder stood by Alice.')).toEqual([undefined, undefined]);
+    expect(gap('Alice asked.')).toContain('x');
+  });
+
+  it('does not read 知道 as 道, and keeps the rest of the gap', () => {
+    const gap = (g: string) => speakersIn('zh', `“进来。”${g}“很冷。”`, '王明');
+    expect(gap('王明知道。')).toEqual([undefined, undefined]);
+    expect(gap('王明说道。')).toContain('x');
+    expect(gap('王明知道了，问。')).toContain('x');
+  });
+
+  it('does not name anybody from an accidental hit inside a word (es, de)', () => {
+    expect(speakersIn('es', '«Entra». Ana encontró la llave. «Hace frío».', 'Ana')).toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(speakersIn('de', '„Komm rein.“ Anna versagte. „Es ist kalt.“', 'Anna')).toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(speakersIn('de', '„Komm rein“, hatte Anna gesagt.', 'Anna')).toEqual(['x']);
+  });
+
+  it('still reads "s\u2019écria", where the accent stands before "cri" (fr)', () => {
+    expect(speakersIn('fr', '«Le voleur!» s’écria Paul.', 'Paul')).toEqual(['x']);
+    expect(speakersIn('fr', '«Le voleur!» s’écrièrent les amis de Paul.', 'Paul')).toEqual(['x']);
+  });
+
+  it.each([
+    ['林小小说：“进来。”', '林小小'],
+    ['“进来。”林小小说。', '林小小'],
+    ['顾行知道：“进来。”', '顾行知'],
+  ])('does not cut a word across the end of a cast name (zh): %s', (body, name) => {
+    const idx = buildNameIndex([{ id: 'x', name }], conventionsFor('zh')!);
+    const speakers = spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId);
+    expect(speakers).toEqual(['x']);
+  });
+
+  it.each([
+    ['林小小知道。', '林小小'],
+    ['顾行知看着小说。', '顾行知'],
+  ])('still cuts the word where it stands behind the name (zh): %s', (gap, name) => {
+    const idx = buildNameIndex([{ id: 'x', name }], conventionsFor('zh')!);
+    const speakers = spansOf(parseChapterStructure(`“进来。”${gap}“很冷。”`, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker);
+    expect(speakers).toEqual([undefined, undefined]);
+  });
+
+  it('cuts 小说 at the start of a text, though a longer cast name starts with it (zh)', () => {
+    const idx = buildNameIndex([{ id: 'x', name: '小说家' }], conventionsFor('zh')!);
+    const speakers = spansOf(parseChapterStructure('“进来。”小说家走了。', idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker);
+    expect(speakers).toEqual([undefined]);
+  });
+
+  it('leaves the Russian substring test alone, where verbs take a prefix', () => {
+    expect(speakersIn('ru', '«Войди», — проговорил Антон. «Холодно».', 'Антон')).toEqual(['x', 'x']);
+  });
+
+  it.each(['—asked Alice.', '”asked Alice.', '’asked Alice.'])(
+    'counts a verb directly behind a mark: %s',
+    (tag) => {
+      expect(speakersIn('en', `"Come in." ${tag} "It is cold."`, 'Alice')).toContain('x');
+    },
+  );
+});
+
+describe('parser — verbs that hold a stem later in the word (#6681)', () => {
+  const speech = (lang: string, body: string, name: string) =>
+    spansOf(
+      parseChapterStructure(body, buildNameIndex([{ id: 'x', name }], conventionsFor(lang)!)),
+    ).filter((s) => s.kind === 'speech');
+  const rows = (lang: string, forms: string) => forms.split(' ').map((form) => [lang, form]);
+  const BODY: Record<string, [name: string, body: (form: string) => string]> = {
+    en: ['Alice', (form) => `"Come in," Alice ${form}.`],
+    de: ['Anna', (form) => `„Komm rein“, wie Anna ${form}.`],
+    es: ['Ana', (form) => `«¡Entra!» ${form} Ana.`],
+    fr: ['Paul', (form) => `«Entre !» ${form} Paul.`],
+  };
+
+  it.each([
+    ...rows('en', 'recalled disagreed disagrees forewarned gainsaid gainsays decried'),
+    ...rows(
+      'de',
+      'geantwortet beantwortete geflüstert zuflüsterte zugeflüstert einflüsterte eingeflüstert ' +
+        'zurückflüsterte zurückgeflüstert gemurmelt zumurmelte zugemurmelt gestammelt gemeint ' +
+        'geäußert gequietscht gegrollt geheult aufheulte zusagte zugesagt absagte abgesagt untersagte ' +
+        'nachfragte nachgefragt anfragte angefragt befragte zurückfragte zurückgefragt weiterfragte ' +
+        'dazwischenfragte zurief ausrief anrief entgegenrief dazwischenrief nachrief hinterherrief ' +
+        'hinzurief zurückrief herbeirief widerrief aufrief zuruft ausruft anruft entgegenruft ' +
+        'dazwischenruft nachruft hinterherruft hinzuruft zurückruft herbeiruft widerruft aufruft',
+    ),
+    ...rows(
+      'de',
+      'genickt zunickte zugenickt gelächelt anlächelte angelächelt zulächelte zugelächelt ' +
+        'zurücklächelte geseufzt aufseufzte aufgeseufzt gerunzelt gelacht auflachte aufgelacht ' +
+        'loslachte losgelacht anlachte angelacht auslachte ausgelacht gezuckt achselzuckte schulterzuckte',
+    ),
+    ...rows(
+      'es',
+      'maldijo predijo bendijo contradijo repreguntó reafirmó lamentó lamentaba lamentaron ' +
+        'argumentó argumentaba argumentaron sonríe sonrío',
+    ),
+    ...rows('fr', 'redit contredit prédit rajouta relança redemanda récria réaffirma rassura'),
+    ...rows(
+      'de',
+      'gsagt gmeint gfragt hinaufrief hinüberrief hineinrief herausrief heraufrief zusammenrief ' +
+        'ansagte aussagte weissagte wahrsagte voraussagte nachsagte vorsagte hersagte aufsagte ' +
+        'hinsagte ausgesagt nachgesagt vorausgesagt geweissagt wahrgesagt hergesagt hingesagt ' +
+        'aufgesagt vorgesagt ausfragte abgefragt herumgefragt erfragte hineinflüsterte ' +
+        'hineingeflüstert umflüsterte hineinmurmelte nachmurmelte heraussagte vorhersagte besagt',
+    ),
+    ...rows(
+      'es',
+      'diría juraría rogaría negaría explicaría confesaría aconsejaría protestaría prometería ' +
+        'llamaría hablaría refería profería sugería inquiría complementó desmentir desmentía ' +
+        'lamenta lamentan lamentar lamentes lamentando lamentándose lamentase lamentaría ' +
+        'argumenta argumentan argumentar argumentando lamentado reiría sonreiría',
+    ),
+    ...rows(
+      'fr',
+      'escria respondit repondit prétendit renchérit surenchérit enchérit rassurait rassure',
+    ),
+  ])('%s: %s names the speaker', (lang, form) => {
+    const [name, body] = BODY[lang];
+    expect(speech(lang, body(form), name).map((s) => s.speaker?.characterId)).toEqual(['x']);
+  });
+
+  it.each([
+    ['es', '—¿Qué quieres? —argumentó Ana. —Nada.', 'Ana'],
+    ['fr', '— Que veux-tu ? — rajouta Paul. — Rien.', 'Paul'],
+    ['es', '—¿Vamos? —sugería Ana. —No.', 'Ana'],
+    ['fr', '— C’est vrai ! — renchérit Paul. — Et alors ?', 'Paul'],
+  ])('cuts a line around the tag again (%s)', (lang, body, name) => {
+    expect(speech(lang, body, name).map((s) => s.speaker?.characterId)).toEqual(['x', 'x']);
+  });
+
+  it('does not count "gemein" or Gemeinde for "gemeint" (de)', () => {
+    const body = '„Komm rein.“ Anna und die Gemeinde waren gemein. „Es ist kalt.“';
+    expect(speech('de', body, 'Anna').map((s) => s.speaker)).toEqual([undefined, undefined]);
+  });
+
+  it.each(['Una escena lamentable para Ana.', 'El argumento de Ana.'])(
+    'does not count an ordinary word that a whole-word stem opens (es): %s',
+    (gap) => {
+      const body = `«¡Entra!» ${gap} «Hace frío.»`;
+      expect(speech('es', body, 'Ana').map((s) => s.speaker)).toEqual([undefined, undefined]);
+    },
+  );
+
+  it('does not count "rassurant" for "rassura" (fr)', () => {
+    const body = '«Entre !» Paul eut un sourire rassurant. «Il fait froid.»';
+    expect(speech('fr', body, 'Paul').map((s) => s.speaker)).toEqual([undefined, undefined]);
+  });
+
+  it('does not name anybody from "perdit", which holds "dit" (fr)', () => {
+    const body = '«Entre». Anne perdit la clé. «Il fait froid».';
+    expect(speech('fr', body, 'Anne').map((s) => s.speaker)).toEqual([undefined, undefined]);
+  });
+});
+
+describe('parser — a German verb added for the start of a word takes the first name (#6681)', () => {
+  const speakers = (lang: string, body: string, names: string[]) =>
+    spansOf(
+      parseChapterStructure(
+        body,
+        buildNameIndex(
+          names.map((n) => ({ id: n.toLowerCase(), name: n })),
+          conventionsFor(lang)!,
+        ),
+      ),
+    )
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId);
+
+  it.each([
+    ['„Komm rein“, hatte Anna zu Tom gesagt.', 'anna'],
+    ['Anna hatte Tom gefragt: „Kommst du?“', 'anna'],
+    ['„Kommst du?“, hatte Tom Anna gefragt.', 'tom'],
+    ['Als Anna Tom zurief: „Lauf!“', 'anna'],
+    ['„Komm“, hatte Anna Tom zugeflüstert.', 'anna'],
+    ['„Komm“, hatte Anna mit einem Blick auf Tom gemeint.', 'anna'],
+    ['Anna hatte Tom angelächelt. „Komm.“', 'anna'],
+  ])('de: %s', (body, id) => {
+    expect(speakers('de', body, ['Anna', 'Tom'])).toEqual([id]);
+  });
+
+  it('keeps the nearest name for a verb that was listed before', () => {
+    expect(speakers('de', '„Komm“, als Anna bei Tom war, sagt Tom.', ['Anna', 'Tom'])).toEqual([
+      'tom',
+    ]);
+    expect(speakers('de', '„Komm“, Anna und Tom sagt.', ['Anna', 'Tom'])).toEqual(['tom']);
+  });
+
+  it.each([
+    '«Entra.» Nadie diría que Ana estaba triste.',
+    '«Entra.» Ana se refería a Luis.',
+  ])('es: a conditional or -ría form is a weak tag, as before: %s', (body) => {
+    const idx = buildNameIndex([{ id: 'ana', name: 'Ana' }], conventionsFor('es')!);
+    const [speech] = spansOf(parseChapterStructure(body, idx)).filter((s) => s.kind === 'speech');
+    expect(speech.speaker).toMatchObject({ characterId: 'ana', strength: 'weak' });
   });
 });

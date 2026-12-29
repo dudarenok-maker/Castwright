@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **A book backup now brings back your cast, voice choices and text corrections.** Large backups, up to 4 GB, can now be imported. Backups made before v1.19.0 do not have the cast, so make a new one. Designed and cloned voices are not in a backup. (#6396, #6462)
 - **Coqui now works on a computer without a graphics card Castwright can use.** It runs on the processor, so it is slow, and the Coqui card in the Model Manager says so. On a Mac, a voice model that is already loaded is no longer asked for room a second time. We have not tried either change on a Mac. (#6605)
 - **A half-analysed book now carries on after an update.** Analysis progress is now kept in your library folder, and an in-app update brings your current progress with it. (#6599)
 - **When a voice model needs room on your graphics card, Castwright now frees Kokoro if it is sitting idle.** (#6417)
@@ -31,7 +32,8 @@
 - **Spanish and French lines with a tag in the middle are handled better.** When "said Ana" sits between two halves of what she says, French books now give those words to the narrator more often. In Spanish books, words that follow a question's tag stay with the speaker; who reads the tag itself rarely changes yet. Your cast list no longer gains a second, broken entry with a dash stuck to a name. Analyse a book again to get this. (#6493)
 - **Amber notes are readable again in dark mode.** Several warning boxes, on screens such as Cast and Generate, showed light text on a pale cream background. They now have a dark background. Faded amber text on other notes and install panels is brighter, and amber buttons stay readable when you point at them. The previous and next issue buttons on the player bar now show up in dark mode too. (#6443)
 - **Macs move to newer voice engine software (PyTorch 2.14.1), which includes a security fix.** A Mac now needs macOS 14 or newer. On an older Mac, updating from inside the app stops before it changes anything, and your old version keeps working. In Pinokio, if your Mac is older than macOS 14 or has an Intel processor, don't press **Update** or **Reset**: stay on 1.18.0. One tester has run it on an M5 Pro: Qwen and Kokoro both spoke correctly. Coqui, and updating from inside the app, have not been tried on a Mac. (#6562)
-- **Qwen is very slow on a Mac for now, so use Kokoro there.** On an M5 Pro, Qwen took about 25 times as long as the audio it made, and a long chapter may stop with a time-out. Kokoro made the same chapter in 3.3 seconds. We are looking for the cause. (#6703)
+- **Qwen is very slow on a Mac for now, so use Kokoro there.** On an M5 Pro, Qwen took about 25 times as long as the audio it made, and a long chapter may stop with a time-out. Kokoro made the same chapter in 3.3 seconds. This version includes a change meant to speed Qwen up, but nobody has measured it on a Mac yet. (#6703)
+- **Qwen should also be much faster on PCs whose processor lacks fast support for the number format Qwen uses.** We have timed only the last step, which turns Qwen's output into sound, not a whole chapter. (#6703)
 - **Intel Macs cannot run the voice engine.** Our guides and the app said they could, on the processor. That was wrong. (#6563)
 - **Pinokio's Reset now checks your computer before it removes anything.** (#6562)
 - **NVIDIA graphics cards move to newer software.** You need NVIDIA driver 580 or newer, and a GTX 16 series, RTX 20 series or newer card. With an older driver the voice engine is left as it is. On an older card Kokoro runs on the processor. The first update downloads about 3.5 GB; keep at least 15 GB free. If the update stops, update again. If the voice engine doesn't start before then, free some disk space first. (#6319)
@@ -80,8 +82,12 @@
 - **Re-design in the Rebaseline window now replaces a voice from My voices.** It reported success, but the books went on using the old voice. (#6456)
 - **In Pinokio, Start is no longer offered while an Install, Update or Reset is still running,** so none of them can be broken by starting the app half-way. (#6460)
 - **Quoted passages in Markdown books no longer keep their `>` marks.** The mark showed on screen and went to the voice with the words. This covers pasted text too. Import a book again to get this. (#6537)
+- **One damaged book in your library no longer stops you from re-voicing a series,** and Castwright tells you when it can't read a book of that series, or when a change fails. (#6601)
 - **Links on the release notes page are now links you can tap.** They showed as brackets and a long address, which could make the page wider than a phone screen. The What's new banner shows just the link's words. (#6660)
 - **Keeping a voice preview no longer pauses for several seconds when its optional files are missing.** (#6656)
+- **In English books, more spoken lines get the right speaker when the text says “he said” or “she said” and names somebody else nearby.** Analyse a book again to get this. (#6679)
+- **A character is recognised again in “said Alice” when the book also has “Alice’s sister”.** Analyse a book again to get this. (#6680)
+- **A character who is only mentioned beside a spoken line is given that line less often.** Analyse a book again to get this. (#6681)
 - **In German books, more lines are read by the right voice.** This helps when the text has one paragraph per line, or lines broken in mid-sentence. Analyse a book again to get this. (#6682)
 
 # Castwright 1.18.0
