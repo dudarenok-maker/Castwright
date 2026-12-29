@@ -58,7 +58,7 @@ export const UNNAMED_OWN_STAMP = { ownStamp: true } as const;
 
 export async function recordSeparatedVoice(
   voiceUuid: string,
-  own?: (OwnStamp | typeof UNNAMED_OWN_STAMP) & { declined?: true },
+  own?: ((OwnStamp | typeof UNNAMED_OWN_STAMP) & { declined?: true }) | { declined: true; splitFrom: string[] },
 ): Promise<void> {
   const p = separatedVoicePath(voiceUuid);
   await mkdir(dirname(p), { recursive: true });
@@ -109,8 +109,9 @@ export function isSeparatedVoiceSync(voiceUuid: string): boolean {
    isOwnSeparatedVoice still reads it. Anything else (already a "Don't reuse" record, or
    one that cannot be read, which already reads as one) is left alone. Returns the undo
    for a failed write after it, or undefined when nothing changed.
-   `splitFrom` (#6712), for a copy just made: the keys of the voice it left to a book of the
-   series that could not be read (read back by splitChainTest, series-voice-group.ts). */
+   `splitFrom` (#6712), for a copy just made: the keys the other rows of the character are left
+   on, as a book of the series could not be read (read back by splitChainTest,
+   series-voice-group.ts). Only a split the app makes writes it, never a voice the user gives. */
 export async function markDeclineSeparatedVoice(
   voiceUuid: string,
   splitFrom?: string[],

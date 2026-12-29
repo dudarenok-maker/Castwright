@@ -110,7 +110,7 @@ function intersects(a: Set<string>, b: Set<string>): boolean {
   return false;
 }
 
-function notLinkedToPair(c: GroupRow, otherBookId: string, otherCharacterId: string): boolean {
+export function notLinkedToPair(c: Pick<GroupRow, 'notLinkedTo'>, otherBookId: string, otherCharacterId: string): boolean {
   return (c.notLinkedTo ?? []).some((p) => p.bookId === otherBookId && p.characterId === otherCharacterId);
 }
 
@@ -178,15 +178,23 @@ export type SplitTest = (cand: ChainRow, candBookId: string) => boolean;
    separated the two halves, so the next rebaseline joins them. All of this must hold:
    - the source is on a "Don't reuse" voice: any other may be shared with the very character the
      other half was separated from;
-   - the copy record ties the two voices;
+   - the record of one of the two voices the rows are on now names the other one. A voice the user
+     gave a row has no record and is named by none, so it never matches;
+   - neither row declined a voice of the other half, but for one the app itself moved its own half off;
    - the two rows' `matchedFrom` chains meet, neither following a link into a declined book, and
      no row on them declines, or is marked as somebody else than, another one on them.
-   A voice that was never split has no such record, so nothing changes for it. */
+   A library that cannot be read whole joins nobody. */
 export async function splitChainTest(source: GroupSource<ChainRow>): Promise<SplitTest> {
   const { row, bookId } = source;
   const uuid = row.voiceUuid;
   if (!uuid || !(row.declinedVoiceFrom?.length || isDeclineSeparatedVoiceSync(uuid, false))) return () => false;
-  const step = await linkStepper(await snapshotBooks());
+  let step: Awaited<ReturnType<typeof linkStepper>>;
+  try {
+    step = await linkStepper(await snapshotBooks());
+  } catch (e) {
+    console.warn('[series-voice-group] the library could not be read, so no split voice is joined', e);
+    return () => false;
+  }
 
   interface Node {
     bookId: string;
@@ -211,21 +219,29 @@ export async function splitChainTest(source: GroupSource<ChainRow>): Promise<Spl
   const parts = (a: Node, b: Node): boolean =>
     !!a.row?.declinedVoiceFrom?.includes(b.bookId) || (!!a.row && notLinkedToPair(a.row, b.bookId, b.characterId));
 
-  /* The keys a row is or was on. A separation leaves the legacy key without recording it. */
-  const keysOf = (c: ChainRow): string[] => [
-    qwenStorageKey(c, c.id),
-    ...readSplitFromSync(c.voiceUuid),
-    ...(c.declinedVoiceUuids ?? []).map((u) => `qwen-${u}`),
-    ...(c.declinedVoiceFrom?.length ? [qwenStorageKey({ ...c, voiceUuid: undefined }, c.id)] : []),
-  ];
-  const sourceKeys = keysOf(row);
+  interface Half {
+    key: string;
+    split: string[];
+    declined: string[];
+  }
+  const halfOf = (c: ChainRow): Half => ({
+    key: qwenStorageKey(c, c.id),
+    split: readSplitFromSync(c.voiceUuid),
+    declined: (c.declinedVoiceUuids ?? []).map((u) => `qwen-${u}`),
+  });
+  const leadsTo = (a: Half, b: Half): boolean => a.split.includes(b.key);
+  const refuses = (a: Half, b: Half): boolean =>
+    a.declined.some((k) => !a.split.includes(k) && (k === b.key || b.split.includes(k)));
+  const mine = halfOf(row);
   const sourcePath = pathOf(row, bookId);
 
   return (cand, candBookId) => {
-    if (cand.voiceUuid === uuid || declinesVoice(cand, { bookId, voiceUuid: uuid })) return false;
-    const candKeys = keysOf(cand);
-    const split = [...readSplitFromSync(uuid), ...readSplitFromSync(cand.voiceUuid)];
-    if (!split.some((k) => sourceKeys.includes(k) && candKeys.includes(k))) return false;
+    /* A My voice its slot plays was given to it, whatever voice it was on. */
+    const playing = (cand as { overrideTtsVoices?: { qwen?: { libraryUuid?: string } } }).overrideTtsVoices?.qwen?.libraryUuid;
+    if (playing && playing !== cand.voiceUuid) return false;
+    const theirs = halfOf(cand);
+    if (!leadsTo(mine, theirs) && !leadsTo(theirs, mine)) return false;
+    if (refuses(mine, theirs) || refuses(theirs, mine)) return false;
     const path = pathOf(cand, candBookId);
     if (!path.some((a) => sourcePath.some((b) => same(a, b)))) return false;
     const all = [...sourcePath, ...path];
