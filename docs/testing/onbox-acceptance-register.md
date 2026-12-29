@@ -65,7 +65,7 @@ A row another lane published to the live view has to be carried by every later p
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 13 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 13 |
+| — | **Blocked** (hardware absent) | 12 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
 **62 owed.** Oldest: **2026-06-01** (plan 161, row A11).
@@ -779,19 +779,17 @@ The capacity rule, the two new eviction steps and the Qwen tier rule are unit-te
 
 **Criteria:** The bullets above; the owner's decision comment on [#6417](https://github.com/dudarenok-maker/Castwright/issues/6417).
 
-### A160 · A complete book backup restores a large real book, and a copy beside its original has its own voices ([#6396](https://github.com/dudarenok-maker/Castwright/issues/6396), [#6462](https://github.com/dudarenok-maker/Castwright/issues/6462), plan [316](../features/316-complete-book-backup.md)) · **the GPU box, a real Qwen sidecar, a large real book, a second workspace**
+### A160 · A complete book backup restores a large real book, and a copy beside its original has its own voices ([#6396](https://github.com/dudarenok-maker/Castwright/issues/6396), [#6462](https://github.com/dudarenok-maker/Castwright/issues/6462), plan [316](../features/316-complete-book-backup.md)) · **the GPU box, a real Qwen sidecar, a real book with designed voices**
 
-The automated tests use small synthetic books and a mocked sidecar, so no real book of backup size has made the round trip and nobody has heard a voice designed in a copy.
+The automated tests use small synthetic books and a mocked sidecar, and nobody has heard a voice designed in a copy.
 
 **Owed:**
 
-- **A large book in a second workspace.** Export the largest book in the library (about 600 MB of audio) and import it in a second workspace. The cast page, a corrected sentence and the audio match the original.
-- **A copy beside its original.** Import the same backup again beside the original. Before anything is designed, the copy shows no changed voices.
-- **A new voice in the copy.** Design a new voice for one character in the copy. The original's character sounds as before, by ear.
+- **A new voice in the copy.** Import a backup of a book rendered in Castwright beside its original, and check that no voice-change warning shows. Then design a new voice for one character in the copy. The original's character sounds as before, by ear.
 
-**Proven so far:** Not yet run.
+**Proven so far:** On 2026-12-29 (tester in [#6399](https://github.com/dudarenok-maker/Castwright/issues/6399), a Mac) a 533 MB backup of 7 h 23 min came back in an empty library with the cast, edits and audio matching byte for byte, and a copy beside its original opened with no voice-change warning ([results](onbox-2026-12-28/6399-mac-tester.md)).
 
-**Setup:** The GPU box with a real Qwen sidecar, a rendered book with designed voices and at least one corrected sentence, a second empty workspace, and free disk of about twice the backup's size.
+**Setup:** The GPU box with a real Qwen sidecar, a rendered book with designed voices.
 
 **Criteria:** The bullets above; plan 316, "Manual acceptance walkthrough".
 
@@ -1367,39 +1365,18 @@ These cards are dropped, and none has been tried.
 
 **Criteria:** Plan 313, "Manual acceptance walkthrough", "Blocked here"; issue [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319).
 
-### BLK116 · PyTorch 2.14.1 runs on a Mac ([#6562](https://github.com/dudarenok-maker/Castwright/issues/6562)) · **a Mac**
-
-A Mac moves to torch 2.14.1 and torchaudio 2.11.1. One tester has run part of this on an M5 Pro. This row also covers Coqui on Transformers 5.
-
-**Owed:** On an Apple Silicon Mac with macOS 14 or newer:
-
-- **Update.** An in-app update from v1.18.0 ends with torch 2.14.1 and torchaudio 2.11.1 and a clean `pip check`.
-- **Qwen by ear.** Somebody listens to a Qwen chapter made on the Mac.
-- **Coqui.** Coqui renders a chapter.
-- **Comparison.** Time and sound are compared with v1.18.0 or an earlier `main` on the same Mac.
-- **Qwen's speed.** On a build with [#6703](https://github.com/dudarenok-maker/Castwright/issues/6703)'s fix and no `QWEN_CODEC_DEVICE` set, the log says the codec runs in float32; record the time for a chapter and its length, and whether it sounds right.
-
-Nothing is owed for `TORCH_DISABLE_NATIVE_JIT=1` (plan 313, decision 8): in the Windows build of torch 2.14.1 these kernels exist for CUDA and XPU only, so on a Mac the flag should have nothing to switch off.
-
-**Proven so far:** On 2026-12-28 at `c3333604e` (tester in #6399, M5 Pro, macOS 27): a new environment installed the pair with a clean `pip check`, Qwen designed a voice and rendered a short chapter on `mps:0` with the right words, and Kokoro rendered the same chapter ([results](onbox-2026-12-28/6399-mac-tester.md)). Qwen was about 25 times slower than real time. The refusals have unit tests only.
-
-**Setup:** Blocked: no Mac here; ask the tester in [#6399](https://github.com/dudarenok-maker/Castwright/issues/6399).
-
-**Criteria:** Issue [#6562](https://github.com/dudarenok-maker/Castwright/issues/6562).
-
 ### BLK117 · Coqui on the processor, and loaded voice models, on an Apple Silicon Mac ([#6605](https://github.com/dudarenok-maker/Castwright/issues/6605)) · **an Apple Silicon Mac**
 
-Coqui is now allowed on the processor, and a model already loaded on Apple's graphics is no longer asked for again. The automated tests use a fake device probe, and neither has run on a Mac. Run it with BLK116, whose renders this row does not repeat. It does not hold the release.
+Coqui is now allowed on the processor, and a model already loaded on Apple's graphics is no longer asked for again. The automated tests use a fake device probe. It does not hold the release, and the owner is not asking the tester for the rest (2026-12-29).
 
 **Owed:**
 
-- **Coqui's device under defaults.** In BLK116's Coqui chapter the log shows `mps`, and the words are the right ones, not garbled.
+- **The finished Qwen fix.** On a build with the Mac default of 4 ([#6703](https://github.com/dudarenok-maker/Castwright/issues/6703)) and no batch size set, the log says NNPACK is turned off and shows batches of at most 4 sentences. The 51-line chapter takes about as long as the tester's 104 s.
 - **`COQUI_DEVICE=cpu`.** Set it in `server/.env`, restart and generate a few lines. The log shows `cpu`, the audio is right, and the Model Manager's Coqui card says it is slow. Record the time per line.
-- **No refusal with a model loaded.** No later line is refused for lack of room, with Coqui and with Qwen. Record the Mac's memory size. Run it on a build with [#6703](https://github.com/dudarenok-maker/Castwright/issues/6703)'s change: Qwen's sound stage takes about 340 MB more there, and the memory check does not count it.
-- **Low free memory.** With other programs open until little memory is free, but a first Coqui line still renders: the next three lines render, and after Stop the model loads again without a sidecar restart. Note the free memory Activity Monitor shows before the load, after each line and after Stop, any pause before a line starts, and any swapping.
+- **Low free memory.** With other programs open until little memory is free, but a first Coqui line still renders: the next three lines render, and after Stop the model loads again without a sidecar restart. Note the free memory Activity Monitor shows before the load, after each line and after Stop, any pause before a line starts, and any swapping. Do the same with Qwen: [#6703](https://github.com/dudarenok-maker/Castwright/issues/6703)'s change makes its sound stage take about 340 MB more, and the memory check does not count it.
 - **Both Qwen sizes.** With the 0.6B loaded, render a chapter that needs the 1.7B. It renders.
 
-**Proven so far:** Nothing on macOS. `server/tts-sidecar/tests/test_coqui_cpu_admission.py` and `test_mps_resident_credit.py` prove the admission rules with a fake probe.
+**Proven so far:** On 2026-12-29 (tester in [#6399](https://github.com/dudarenok-maker/Castwright/issues/6399), M5 Pro, 64 GB) Coqui chose `mps` by default, and Coqui and Qwen each rendered a 51-line chapter with no line refused ([results](onbox-2026-12-28/6399-mac-tester.md)). `server/tts-sidecar/tests/test_coqui_cpu_admission.py` and `test_mps_resident_credit.py` prove the admission rules with a fake probe.
 
 **Setup:** Blocked: no Mac available.
 

@@ -24,6 +24,9 @@ export interface ConfigKnob {
   type: KnobType;
   /** The shipped default — MUST equal the current code default. */
   default: number | boolean | string;
+  /** Platforms whose shipped default differs from `default`. Read a knob's default through
+      `knobDefault` (registry.ts), never `.default`, wherever it means "what applies here". */
+  platformDefaults?: Partial<Record<NodeJS.Platform, number | boolean | string>>;
   /** Values that were the shipped default before. "Clean up" still offers an env line holding one. */
   formerDefaults?: (number | boolean | string)[];
   min?: number;

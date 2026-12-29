@@ -13,7 +13,7 @@
    would have needed to register through). */
 
 import { configValue, resolveKnob } from './resolver.js';
-import { getKnob } from './registry.js';
+import { getKnob, knobDefault } from './registry.js';
 import { getCachedDefaultAnalysisModelIfSet, getResolvedAnalysisEngine } from '../workspace/user-settings.js';
 import { inferEngineFromModelId, type AnalysisEngine } from '../analyzer/model-id.js';
 import { canonicalOllamaModel } from '../analyzer/ollama-tag.js';
@@ -59,7 +59,7 @@ export function getAutomaticOllamaModel(): string {
      pattern in select-analyzer.ts, an explicit check is the defensive guard. */
   if (!knob) throw new Error('unknown config key analyzer.ollama.model');
   const resolved = String(resolveKnob(knob).effective);
-  if (inferEngineFromModelId(resolved) === 'openai') return String(knob.default);
+  if (inferEngineFromModelId(resolved) === 'openai') return String(knobDefault(knob));
   return canonicalOllamaModel(resolved);
 }
 
