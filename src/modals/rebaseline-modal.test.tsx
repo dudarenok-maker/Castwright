@@ -1491,7 +1491,7 @@ describe('RebaselineModal — approve honours a server refusal (fs-38 wave3c tas
               {
                 bookId,
                 bookTitle: 'Book One',
-                error: `Character "Clara" — refusing to write "qwen-r0" as its qwen voice: it doesn't match this character's own consented voice.`,
+                error: `"Clara" was not changed: the chosen voice is not one this character has in any book of the series. Design a voice for the character and try once more.`,
               },
             ]
           : [],
