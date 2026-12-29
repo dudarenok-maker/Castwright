@@ -221,6 +221,8 @@ describe('splice re-record render stamps (#6724)', () => {
     const after = readSegments();
     expect(after[1].textHash).toBe(stale.textHashForStale(NEW[1]));
     expect(stale.isChapterTextEditedSinceRender(hashes(after), sentences(edited))).toBe(false);
+    /* The open app re-reads the speaker map from these after a splice. */
+    expect(after.map((s) => s.characterId)).toEqual(['amy', 'castor', 'castor']);
     expect(await captions(after, edited)).toEqual(edited);
     for (const s of after.slice(1)) {
       expect(s.instructHash).toBeUndefined();

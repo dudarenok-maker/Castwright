@@ -2,7 +2,7 @@
 
 **What's new in 1.19.0**
 
-- **Re-recording a line you edited now clears the “edited” mark, and captions can be exported again.** The mark updates without reloading, and comes back if you reject the new take. If you split a line, re-recording one part leaves the chapter marked until you generate it again, because the other part has no audio yet. A chapter you fixed this way before this version stays marked; re-record the line or generate the chapter again. (#6724)
+- **Re-recording a line you edited now clears the “edited” mark, and captions can be exported again.** The mark, and the “reassigned” one, update without reloading, and come back if you reject the new take. If you split a line, re-recording one part leaves the chapter marked until you generate it again, because the other part has no audio yet. A chapter you fixed this way before this version stays marked; re-record the line or generate the chapter again. (#6724)
 - **A book backup now brings back your cast, voice choices and text corrections.** Large backups, up to 4 GB, can now be imported. Backups made before v1.19.0 do not have the cast, so make a new one. Designed and cloned voices are not in a backup. (#6396, #6462)
 - **The voice check now counts lines made before a voice was copied.** When a character gets its own copy of a voice inside a book, Castwright no longer treats the lines made before as a different voice. (#6707)
 - **Coqui now works on a computer without a graphics card Castwright can use.** It runs on the processor, so it is slow, and the Coqui card in the Model Manager says so. On a Mac, a voice model that is already loaded is no longer asked for room a second time. We have not tried either change on a Mac. (#6605)

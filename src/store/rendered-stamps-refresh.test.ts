@@ -20,9 +20,11 @@ import { manuscriptActions } from './manuscript-slice';
 import { uiSlice } from './ui-slice';
 import { renderedStampsRefreshMiddleware } from './rendered-stamps-refresh';
 import { rejectRevisionOp } from './revisions-thunks';
+import { isChapterReassignedSinceRender } from '../lib/stale-chapters';
 import { restoreUnrecordedPreview } from './preview-thunks';
 
-const maps = (hash: string) => ({
+const maps = (hash: string, speaker = 'amy') => ({
+  renderedSpeakersByChapter: { 1: { 1: speaker }, 2: { 1: speaker } },
   renderedTextByChapter: { 1: { 1: hash }, 2: { 1: `${hash}-2` } },
   renderedInstructByChapter: { 1: { 1: `${hash}-i` } },
 });
@@ -40,7 +42,12 @@ function makeStore() {
   return store;
 }
 
-function hold(store: { dispatch: (a: never) => unknown }, bookId: string, hash: string) {
+function hold(
+  store: { dispatch: (a: never) => unknown },
+  bookId: string,
+  hash: string,
+  speaker?: string,
+) {
   const dispatch = store.dispatch as (a: unknown) => unknown;
   dispatch(manuscriptActions.resetForBook(bookId));
   dispatch(
@@ -49,7 +56,7 @@ function hold(store: { dispatch: (a: never) => unknown }, bookId: string, hash: 
       chapters: [],
       completedSlugs: [],
       characters: [],
-      ...maps(hash),
+      ...maps(hash, speaker),
     }),
   );
 }
@@ -166,6 +173,48 @@ describe('rendered stamps refresh (#6724)', () => {
     await flush();
 
     expect(chapterOne(store)).toEqual([{ 1: 'new' }, { 1: 'new-i' }]);
+  });
+
+  /* The manuscript now gives sentence 1 to castor; the audio was rendered as amy. */
+  const reassigned = (store: ReturnType<typeof makeStore>) =>
+    isChapterReassignedSinceRender(store.getState().chapters.renderedSpeakersByChapter[1], [
+      { id: 1, characterId: 'castor' },
+    ]);
+
+  it('clears the reassigned mark once a generation renders the new speaker', async () => {
+    getBookState.mockResolvedValue(maps('new', 'castor'));
+    const store = makeStore();
+    expect(reassigned(store)).toBe(true);
+    store.dispatch(
+      chaptersActions.applyGenerationTick({ type: 'chapter_complete', chapterId: 1 } as never),
+    );
+    await flush();
+
+    expect(reassigned(store)).toBe(false);
+    expect(store.getState().chapters.renderedSpeakersByChapter[1]).toEqual({ 1: 'castor' });
+    expect(store.getState().chapters.renderedSpeakersByChapter[2]).toEqual({ 1: 'amy' });
+  });
+
+  /* A re-record refuses or skips a reassigned line, so its segment keeps the
+     old speaker and the read answers the same map. */
+  it('keeps the reassigned mark after a re-record or repair', async () => {
+    const store = makeStore();
+    store.dispatch(audioUpdated(1));
+    await flush();
+
+    expect(reassigned(store)).toBe(true);
+  });
+
+  it('brings the reassigned mark back when Reject restores the old speaker', async () => {
+    const store = makeStore();
+    hold(store, 'book-a', 'old', 'castor');
+    expect(reassigned(store)).toBe(false);
+    await store.dispatch(
+      rejectRevisionOp({ bookId: 'book-a', revisionId: 'r1', chapterId: 1 }) as never,
+    );
+    await flush();
+
+    expect(reassigned(store)).toBe(true);
   });
 
   it('does not read for a book whose rows are not held', async () => {

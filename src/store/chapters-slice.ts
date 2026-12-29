@@ -258,12 +258,16 @@ export const chaptersSlice = createSlice({
       s,
       a: PayloadAction<{
         chapterIds: number[];
+        renderedSpeakersByChapter?: Record<number, Record<number, string>>;
         renderedTextByChapter?: Record<number, Record<number, string>>;
         renderedInstructByChapter?: Record<number, Record<number, string>>;
       }>,
     ) => {
       s.renderedInstructByChapter ??= {};
       for (const id of a.payload.chapterIds) {
+        const speakers = a.payload.renderedSpeakersByChapter?.[id];
+        if (speakers) s.renderedSpeakersByChapter[id] = speakers;
+        else delete s.renderedSpeakersByChapter[id];
         const text = a.payload.renderedTextByChapter?.[id];
         if (text) s.renderedTextByChapter[id] = text;
         else delete s.renderedTextByChapter[id];
