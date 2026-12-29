@@ -5744,11 +5744,11 @@ _DRIVER_MEM = _DriverMemReader()
 
 
 def _admission_model_label(engine: str, model: Optional[str]) -> str:
-    """The model name an admission warning prints."""
+    """The ` model=...` part of an admission warning, or "" with no name to print."""
+    if model:
+        return f" model={model}"
     # The 0.6B is requested with no model name (#6729).
-    if engine == "qwen" and not model:
-        return "0.6b"
-    return str(model)
+    return " model=0.6b" if engine == "qwen" else ""
 
 
 class PlacementController:
@@ -6620,7 +6620,7 @@ class PlacementController:
                 soft = self.ledger.soft_capacity(total_mb)
                 if soft is not None:
                     log.warning(
-                        "admission (%s): loading model=%s over the soft recycle threshold on %s: "
+                        "admission (%s): loading%s over the soft recycle threshold on %s: "
                         "needs %d MiB, soft capacity %d MiB; admitted anyway",
                         engine, _admission_model_label(engine, model), held[0], max(peak - credit_mb, 0), soft,
                     )
@@ -6653,25 +6653,23 @@ class PlacementController:
                 ):
                     held = self.ledger.hold(card, peak, engine)
                     _, free_mb, total_mb = rows[0]
-                    # #6729 — the remainder is often this process's own CUDA context
-                    # and cache, so only NVML can say whether to name other programs.
+                    # #6729 — say only what NVML showed. It lists compute processes
+                    # only, can come back empty (WSL2) and has no answer on a Mac.
                     foreign = self._foreign_pid_holds_device(card)
                     if foreign is False:
                         remainder_owner = (
-                            "by this sidecar itself (its CUDA context, allocator cache "
-                            "and any other model it holds)"
+                            "no other compute program is listed on the card, so probably this "
+                            "sidecar's own CUDA context, cache and other models; display programs "
+                            "and unlisted ones cannot be ruled out"
                         )
                     elif foreign is True:
-                        remainder_owner = "(this sidecar's CUDA context and cache, and other programs such as the analyzer)"
+                        remainder_owner = "this sidecar's CUDA context and cache, and other programs such as the analyzer"
                     else:
-                        remainder_owner = (
-                            "(this sidecar's CUDA context and cache, and possibly other programs; "
-                            "could not tell which)"
-                        )
+                        remainder_owner = "could be this sidecar itself or other programs"
                     log.warning(
-                        "admission (%s): %s model=%s over the soft recycle threshold on %s: needs %d MiB "
+                        "admission (%s): %s%s over the soft recycle threshold on %s: needs %d MiB "
                         "beside the loaded Qwen %s model (~%d MiB), which is never unloaded for it, and "
-                        "~%d MiB more in use on the card %s; admitted anyway",
+                        "~%d MiB more in use on the card (%s); admitted anyway",
                         engine, "loading" if load else "running", _admission_model_label(engine, model), card,
                         max(peak - credit_mb, 0),
                         other, other_mb, max(total_mb - free_mb - own_mb - other_mb, 0), remainder_owner,
@@ -14405,26 +14403,34 @@ async def adopt_parent(req: Request) -> JSONResponse:
     return JSONResponse({"armed": armed})
 
 
+def _recycle_thresholds_label(soft_mb: float, hard_mb: float) -> str:
+    """The thresholds beside one reading in the `/recycle` log line. 0 or less is
+    off, in the start-up line's word. The soft figure is named only when a soft
+    threshold was crossed (`_recycle_pending`)."""
+    soft, hard = (f"{mb:.0f}MB" if mb > 0 else "DISABLED" for mb in (soft_mb, hard_mb))
+    return f"(soft threshold {soft}, hard ceiling {hard})" if _recycle_pending else f"(hard ceiling {hard})"
+
+
 def _planned_recycle_message(commit_mb: float) -> str:
-    """The log line for the server-requested soft recycle (#6729). Unlike
-    `_schedule_restart_exit`'s breach line, nothing tripped a hard ceiling, so it
-    says so and prints the real soft/hard figures beside the current reading. The
-    VRAM part is left out when there is no reading."""
+    """The log line for a server-requested recycle (#6729). Unlike
+    `_schedule_restart_exit`'s breach line, nothing here says a hard ceiling
+    tripped: it prints the thresholds beside the current reading. The VRAM part
+    is left out when there is no reading."""
     vram_part = ""
     try:
         _alloc, reserved, total = _cuda_vram_mb()
         if reserved is not None:
-            vram_part = (
-                f"; reserved VRAM {reserved:.0f}MB (soft threshold "
-                f"{_vram_recycle_soft_threshold_mb(total):.0f}MB, hard ceiling "
-                f"{_vram_restart_threshold_mb(total):.0f}MB)"
+            thresholds = _recycle_thresholds_label(
+                _vram_recycle_soft_threshold_mb(total), _vram_restart_threshold_mb(total)
             )
+            vram_part = f"; reserved VRAM {reserved:.0f}MB {thresholds}"
     except Exception:
         vram_part = ""
+    crossed = " after a soft recycle threshold was crossed" if _recycle_pending else ""
+    committed = _recycle_thresholds_label(_mem_recycle_soft_threshold_mb(), _mem_restart_threshold_mb())
     return (
-        "sidecar planned recycle at a chapter boundary, asked for by the server after "
-        f"the soft recycle threshold was crossed: committed {commit_mb:.0f}MB (soft threshold "
-        f"{_mem_recycle_soft_threshold_mb():.0f}MB, hard ceiling {_mem_restart_threshold_mb():.0f}MB)"
+        f"sidecar planned recycle, asked for by the server{crossed}: "
+        f"committed {commit_mb:.0f}MB {committed}"
         f"{vram_part} — draining {_inflight_synth} in-flight synth (grace {_drain_grace_ms()}ms) "
         f"then self-exiting (code {_RESTART_EXIT_CODE}) so the server respawns a fresh process."
     )
@@ -14435,7 +14441,9 @@ async def recycle() -> JSONResponse:
     """Server-triggered CLEAN recycle (side-11 item 2). The generation worker
     POSTs this at a chapter boundary after seeing `recycle_pending` in /health,
     so the leak-forced recycle lands BETWEEN chapters rather than mid-chapter at
-    the hard ceiling. Reuses the hard watchdog's drain->exit path:
+    the hard ceiling. The server's supervisor also POSTs it, on a timer, to an
+    adopted sidecar that reports `recycle_pending` or is over its committed-memory
+    adopt ceiling, so the route cannot assume either. Reuses the hard watchdog's drain->exit path:
     `_schedule_recycle_exit` flips `_restart_pending` (new synth fast-fails 503),
     drains `_inflight_synth` bounded by SIDECAR_DRAIN_GRACE_MS, then os._exit(43)
     so srv-15 respawns a fresh process; the server's readiness gate rides out the
@@ -15693,7 +15701,7 @@ async def synthesize_batch(req: Request) -> Response:
             ) as adm:
                 if "noCapacity" in adm:
                     log.warning(
-                        "admission (qwen): loading model=%s over the soft recycle threshold: "
+                        "admission (qwen): loading%s over the soft recycle threshold: "
                         "needs %d MiB and does not fit %s; loading anyway",
                         _admission_model_label("qwen", model), adm["noCapacity"]["neededMb"],
                         adm["noCapacity"]["deviceKey"],

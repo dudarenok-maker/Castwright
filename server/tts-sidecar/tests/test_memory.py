@@ -998,18 +998,32 @@ def test_recycle_endpoint_drains_inflight_before_exit(monkeypatch, drain):
 # --- #6729: a planned soft recycle must not log as a memory breach ---
 
 
-def _recycle_and_get_warning(monkeypatch, caplog, vram=(5900.0, 6100.0, 8188.0)) -> str:
+_THRESHOLD_VARS = (
+    "SIDECAR_RECYCLE_SOFT_MB",
+    "SIDECAR_RESTART_MB",
+    "SIDECAR_VRAM_RECYCLE_SOFT_MB",
+    "SIDECAR_VRAM_RESTART_MB",
+)
+
+
+def _recycle_and_get_warning(monkeypatch, caplog, vram=(5900.0, 6100.0, 8188.0), pending=True) -> str:
     """POST /recycle with fixed, distinct readings and return the one warning
     line that announces the recycle."""
-    monkeypatch.setattr(main, "_restart_scheduled", False)
-    monkeypatch.setattr(main, "_restart_pending", False)
-    monkeypatch.setattr(main, "_inflight_synth", 0)
-    monkeypatch.setattr(main, "_process_commit_mb", lambda: 28598.0)
     monkeypatch.setattr(main, "_mem_recycle_soft_threshold_mb", lambda: 24000.0)
     monkeypatch.setattr(main, "_mem_restart_threshold_mb", lambda: 32000.0)
-    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: vram)
     monkeypatch.setenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", "7000")
     monkeypatch.setenv("SIDECAR_VRAM_RESTART_MB", "7800")
+    return _post_recycle(monkeypatch, caplog, vram, pending)
+
+
+def _post_recycle(monkeypatch, caplog, vram, pending) -> str:
+    """The same, leaving the four thresholds as the caller set them."""
+    monkeypatch.setattr(main, "_restart_scheduled", False)
+    monkeypatch.setattr(main, "_restart_pending", False)
+    monkeypatch.setattr(main, "_recycle_pending", pending)
+    monkeypatch.setattr(main, "_inflight_synth", 0)
+    monkeypatch.setattr(main, "_process_commit_mb", lambda: 28598.0)
+    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: vram)
 
     caplog.clear()
     with caplog.at_level("WARNING"):
@@ -1022,16 +1036,43 @@ def _recycle_and_get_warning(monkeypatch, caplog, vram=(5900.0, 6100.0, 8188.0))
 
 def test_recycle_logs_a_planned_recycle_not_a_breach(monkeypatch, caplog, drain):
     line = _recycle_and_get_warning(monkeypatch, caplog)
-    assert "planned recycle" in line
-    assert "soft recycle threshold" in line
+    assert "planned recycle, asked for by the server after a soft recycle threshold was crossed:" in line
     assert "breached" not in line
+    assert "chapter boundary" not in line
+
+
+def test_recycle_with_nothing_pending_claims_no_soft_threshold(monkeypatch, caplog, drain):
+    """The supervisor also posts /recycle, on a timer, to an adopted sidecar."""
+    line = _recycle_and_get_warning(monkeypatch, caplog, pending=False)
+    assert "planned recycle, asked for by the server: committed 28598MB (hard ceiling 32000MB)" in line
+    assert "reserved VRAM 6100MB (hard ceiling 7800MB)" in line
+    assert "soft" not in line
+    assert "chapter boundary" not in line
 
 
 def test_recycle_log_prints_the_real_thresholds(monkeypatch, caplog, drain):
     line = _recycle_and_get_warning(monkeypatch, caplog)
-    assert "24000MB" in line
-    assert "32000MB" in line
+    assert "committed 28598MB (soft threshold 24000MB, hard ceiling 32000MB)" in line
     assert line.count("28598MB") == 1
+
+
+def test_recycle_log_with_no_threshold_variables_set(monkeypatch, caplog, drain):
+    for var in _THRESHOLD_VARS:
+        monkeypatch.delenv(var, raising=False)
+    line = _post_recycle(monkeypatch, caplog, (3000.0, 7827.0, 8188.0), True)
+    hard = f"{main._mem_restart_threshold_mb():.0f}MB"
+    assert f"committed 28598MB (soft threshold DISABLED, hard ceiling {hard})" in line
+    soft = f"{main._vram_recycle_soft_threshold_mb(8188.0):.0f}MB"
+    ceiling = f"{main._vram_restart_threshold_mb(8188.0):.0f}MB"
+    assert f"reserved VRAM 7827MB (soft threshold {soft}, hard ceiling {ceiling})" in line
+
+
+def test_recycle_log_prints_every_zero_threshold_as_disabled(monkeypatch, caplog, drain):
+    for var in _THRESHOLD_VARS:
+        monkeypatch.setenv(var, "0")
+    line = _post_recycle(monkeypatch, caplog, (3000.0, 7827.0, 8188.0), True)
+    assert "committed 28598MB (soft threshold DISABLED, hard ceiling DISABLED)" in line
+    assert "reserved VRAM 7827MB (soft threshold DISABLED, hard ceiling DISABLED)" in line
 
 
 def test_recycle_log_names_reserved_vram_when_there_is_a_reading(monkeypatch, caplog, drain):

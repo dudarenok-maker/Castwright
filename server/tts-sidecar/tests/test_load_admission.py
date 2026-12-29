@@ -483,6 +483,8 @@ def test_batch_flag_off_takes_no_reservation(monkeypatch, batch_client):
 # memory follows which tiers are resident.
 
 _CTX_MB, _BASE_MB, _BASE17_MB = 400, 1800, 4200
+# Taken before the fixture stubs it, for the one test that wants the real helper.
+_REAL_FOREIGN_PID = main.PlacementController._foreign_pid_holds_device
 
 
 class _TierQwen(_FakeLoadQwen):
@@ -615,8 +617,14 @@ def test_a_17b_load_beside_the_06b_still_names_17b(monkeypatch, tier_client, cap
 
 @pytest.mark.parametrize(
     "engine,model,label",
-    [("qwen", None, "0.6b"), ("qwen", "", "0.6b"), ("qwen", "1.7b", "1.7b"), ("kokoro", None, str(None))],
-    ids=["qwen-none", "qwen-empty", "qwen-17b", "kokoro"],
+    [
+        ("qwen", None, " model=0.6b"),
+        ("qwen", "", " model=0.6b"),
+        ("qwen", "1.7b", " model=1.7b"),
+        ("coqui", None, ""),
+        ("kokoro", "v1", " model=v1"),
+    ],
+    ids=["qwen-none", "qwen-empty", "qwen-17b", "coqui", "named"],
 )
 def test_admission_model_label(engine, model, label):
     assert main._admission_model_label(engine, model) == label
@@ -1145,22 +1153,51 @@ def _stub_foreign_pid(monkeypatch, answer) -> None:
 def test_own_overhead_is_not_blamed_on_other_programs(monkeypatch, tier_client, caplog, route):
     _stub_foreign_pid(monkeypatch, False)
     line = _retry_beside_the_17b(monkeypatch, tier_client, caplog, route)
-    assert "by this sidecar itself" in line
-    assert "other programs" not in line
+    assert "no other compute program is listed on the card" in line
+    assert "probably this sidecar's own CUDA context, cache and other models" in line
+    assert "display programs and unlisted ones cannot be ruled out" in line
 
 
 @pytest.mark.parametrize("route", ["load", "synthesize"])
 def test_a_foreign_process_is_still_named(monkeypatch, tier_client, caplog, route):
     _stub_foreign_pid(monkeypatch, True)
     line = _retry_beside_the_17b(monkeypatch, tier_client, caplog, route)
-    assert "other programs such as the analyzer" in line
+    assert "this sidecar's CUDA context and cache, and other programs such as the analyzer" in line
 
 
 @pytest.mark.parametrize("route", ["load", "synthesize"])
 def test_unknown_attribution_says_so(monkeypatch, tier_client, caplog, route):
     _stub_foreign_pid(monkeypatch, None)
     line = _retry_beside_the_17b(monkeypatch, tier_client, caplog, route)
-    assert "possibly other programs" in line
+    assert "(could be this sidecar itself or other programs)" in line
+    assert "CUDA" not in line
+
+
+def test_a_mac_makes_no_cuda_claim(monkeypatch, tier_client, caplog):
+    """The mps row counts the whole machine's memory, and NVML has no answer."""
+    fake = tier_client.fake_qwen
+    fake._device = "mps"
+    # The fake is not a QwenEngine, so name its card as a real one on mps would.
+    monkeypatch.setattr(main, "_own_qwen_card", lambda qwen: "mps:0")
+    monkeypatch.setattr(main.PlacementController, "_foreign_pid_holds_device", staticmethod(_REAL_FOREIGN_PID))
+    monkeypatch.setattr(main, "_load_pynvml", lambda: pytest.fail("NVML asked about an mps card"))
+
+    def probe():
+        free = 16384 - 10500
+        free -= _BASE_MB if fake._base is not None else 0
+        free -= _BASE17_MB if fake._base17 is not None else 0
+        return [{"kind": "mps", "index": 0, "label": "apple-mps", "totalMb": 16384, "freeMb": max(free, 0)}]
+
+    monkeypatch.setattr(main._placement, "probe", probe)
+    fake._ensure_base17_loaded()
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        _post_qwen(tier_client, "load", "0.6b")
+        assert _post_qwen_retry(tier_client, "load", "0.6b").status_code == 200
+
+    [line] = [m for m in caplog.messages if "beside the loaded Qwen 1.7B model" in m]
+    assert "on mps:0" in line
+    assert "more in use on the card (could be this sidecar itself or other programs)" in line
+    assert "CUDA" not in line
 
 
 @pytest.mark.parametrize("route", ["load", "synthesize"])
