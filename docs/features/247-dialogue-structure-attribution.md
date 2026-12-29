@@ -233,6 +233,17 @@ full commit history):
    `noAnchor` tag does not end the reach of an earlier tag. Both the structure engine and the
    stage-2 unit builder read these spans.
 
+7. **The engine reads the chapter without its voice tags (#6708).** The importer writes
+   `AUDIO_TAGS` (`[emphatic]`, `[excited]`, ...) into the stored text and a reply mostly drops
+   them, so tagged sentences did not align and a tag-heavy chapter fell below the floor.
+   `stripAudioTagsKeepingLines` (`parsers/audio-tags.ts`) removes them on both sides:
+   `structureText` (engine, script-review evidence, quoted-speech check), the health measure's
+   chapter body, and the sentence text in `alignSentences` and the dash-marker test. A line that
+   holds only tags goes with its line break; no other line break changes. **Every span offset,
+   escalation snippet and `narratorSpoken` text belongs to that tag-free text, never to the stored
+   body.** The stored text, the model prompts for stage 2 and the text sent to the voice engine
+   keep their tags. Bracketed words that are not in `AUDIO_TAGS` stay.
+
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
 | Key | Env var | Type | Default | Help |

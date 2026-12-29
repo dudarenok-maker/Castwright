@@ -11,6 +11,7 @@ import {
   tagHesitantDialog as hesitantAt,
   tagMarkdownEmphasis,
   tagHtmlEmphasis as htmlEmphasisAt,
+  stripAudioTagsKeepingLines,
 } from './audio-tags.js';
 import { stripHtml } from './html-utils.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
@@ -27,8 +28,8 @@ const tagHtmlEmphasis = (t: string) => htmlEmphasisAt(t, V);
 describe('AUDIO_TAGS (cross-package drift guard)', () => {
   it('matches the frontend mirror literal (src/lib/audio-tags.ts)', () => {
     /* The staleness diff strips these tags on BOTH sides before hashing
-       (server: synthesise-chapter stamps textHashForStale(stripAudioTags(group.text));
-       frontend: isChapterTextEditedSinceRender hashes stripAudioTags(liveText)). If a
+       (server: synthesise-chapter stamps textHashForStale(stripAudioTagsKeepingLines(group.text));
+       frontend: isChapterTextEditedSinceRender hashes stripAudioTagsKeepingLines(liveText)). If a
        tag is added here but not mirrored to src/lib/audio-tags.ts, the frontend stops
        stripping it and the "Sentences reassigned" false positive resurfaces for the new
        tag — silently, since each side pins only its own list. Pinning BOTH lists to the
@@ -773,5 +774,25 @@ describe('emotion tags on speech in straight single marks (#6321)', () => {
 
   it('is the current extraction', () => {
     expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(12);
+  });
+});
+
+describe('stripAudioTagsKeepingLines (#6708)', () => {
+  it('removes a tag and the space behind it, never a line break of the text', () => {
+    expect(stripAudioTagsKeepingLines('"[shouting]Stop!" [emphatic] now [sighs]\n\n[Laughs] Next.')).toBe(
+      '"Stop!" now \n\nNext.',
+    );
+  });
+
+  it('takes a line of tags away whole, so that no paragraph break appears', () => {
+    expect(stripAudioTagsKeepingLines('one\r\n[emphatic] \r\ntwo\n  [sighs] [laughs]\nthree')).toBe(
+      'one\r\ntwo\nthree',
+    );
+  });
+
+  it('keeps bracketed text that is not one of the tags', () => {
+    expect(stripAudioTagsKeepingLines('Read the [sic] [note] [whisper].')).toBe(
+      'Read the [sic] [note] [whisper].',
+    );
   });
 });

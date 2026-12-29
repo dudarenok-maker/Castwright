@@ -19,6 +19,18 @@ export const AUDIO_TAGS = [
 ] as const;
 export type AudioTag = (typeof AUDIO_TAGS)[number];
 
+const ANY_TAG = `\\[(?:${AUDIO_TAGS.join('|')})\\]`;
+const TAG_ONLY_LINE_RE = new RegExp(`^(?:[^\\S\\n]*${ANY_TAG})+[^\\S\\n]*(?:\\n|$)`, 'gim');
+const TAG_RE = new RegExp(`${ANY_TAG}[^\\S\\n]*`, 'gi');
+
+/* #6708 — `text` without the tags, for code that compares it with a model's reply.
+   A line holding only tags goes with its line break, so that removing them never
+   adds a paragraph break, and no other line break is touched. Not the TTS
+   `stripAudioTags` (tts/text-normalize.ts), which collapses all whitespace. */
+export function stripAudioTagsKeepingLines(text: string): string {
+  return text.replace(TAG_ONLY_LINE_RE, '').replace(TAG_RE, '');
+}
+
 /* Dialogue-wrapping quotes across English + Latin-script + Cyrillic + CJK
    books. A monolingual manuscript contains only its own pair, so the union
    is safe.

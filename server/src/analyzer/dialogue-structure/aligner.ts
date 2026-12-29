@@ -1,5 +1,6 @@
 import type { ParagraphEvidence, SpanEvidence } from './types.js';
 import type { SentenceOutput } from '../../handoff/schemas.js';
+import { stripAudioTagsKeepingLines } from '../../parsers/audio-tags.js';
 
 /* Task 6. Maps the model's stage-2 `SentenceOutput[]` onto the parser's
    `ParagraphEvidence[]` span evidence. Pure: no I/O, no model calls.
@@ -581,7 +582,10 @@ export function alignSentences(
   // needle locates. `buildNeedle` decides, per sentence, whether the search may
   // prefer a dash-prefixed occurrence; when the gate is off every needle is the
   // plain normalized text, matching pristine pre-#2537 `main` behavior.
-  const needles = sentences.map((s) => buildNeedle(normalize(s.text), dashIsDialogueMarker));
+  // #6708 — a model may keep a voice tag that `body` (tag-free) does not hold.
+  const needles = sentences.map((s) =>
+    buildNeedle(normalize(stripAudioTagsKeepingLines(s.text)), dashIsDialogueMarker),
+  );
   const located = locateNeedles(needles, normBody, true, dashAdjacencyFor(body, rawStart));
 
   const aligned: AlignedSentence[] = sentences.map((sentence, i) => {
