@@ -3,7 +3,7 @@
    row and from the bytes of the file it would render, after the write and after a design of Wren.
    STATES is one table for every series write: the rebaseline and "All books" of a My voice. */
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
@@ -424,6 +424,18 @@ describe('"All books" of a My voice and Bob', () => {
       seriesDigest: asked.body.seriesDigest,
     });
   const assignAll = async (wrenIn: string) => answer(wrenIn, await ask(wrenIn));
+
+  it('two characters linked to a third whose book waits for its analysis both get it, as in a re-voice', async () => {
+    linkedToOneThird();
+    const saved = join(bookDir('Book One'), '.audiobook');
+    renameSync(join(saved, 'cast.json'), join(saved, 'cast-reuse-carryover.json'));
+
+    const asked = await ask('Book Two');
+    expect(asked.body.seriesBooks.map((b: Row) => b.bookId)).toEqual([bookId('Book Three')]);
+    expect((await answer('Book Two', asked)).status).toBe(200);
+
+    expect(readRow('Book Three', 'sparrow').overrideTtsVoices.qwen.libraryUuid).toBe('lib-new');
+  });
 
   it.each(STATES)('row $row: $title', async (s) => {
     s.world();

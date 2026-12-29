@@ -400,8 +400,14 @@ export async function apartFromOrigin(
 }
 
 /* #4948 — who is the same person as the row Assign was made on. `books` holds that
-   row's series, its own book (`pickedDir`, resolved like every `dir`) included. */
-export async function assignGroup(books: GroupBook[], pickedDir: string, pickedId: string) {
+   row's series, its own book (`pickedDir`, resolved like every `dir`) included. `chainOf`: the
+   rebaseline's link walk (`sourceChain`), which also reads a book that waits to be analysed again. */
+export async function assignGroup(
+  books: GroupBook[],
+  pickedDir: string,
+  pickedId: string,
+  chainOf: ChainOf,
+) {
   const home = books.find((b) => b.dir === pickedDir);
   const picked = home?.rows.find((r) => r.id === pickedId);
   if (!home?.bookId || !picked) throw new Error('The picked character is not among the books of its series.');
@@ -414,7 +420,6 @@ export async function assignGroup(books: GroupBook[], pickedDir: string, pickedI
   const linkIdOf = (row: ChainRow, rows: ChainRow[]): string => voiceLinkId(asRejoining(row), rows);
   const pickedKey = linkIdOf(picked, home.rows);
   const step = await linkStepper(books);
-  const chainOf = chainWalker(step);
 
   return {
     /** `no`: somebody else (`samePerson`, as for the rebaseline). `apart`: the same person, kept

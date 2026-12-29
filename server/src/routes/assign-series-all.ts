@@ -78,7 +78,7 @@ export async function sharedIdentity(a: {
   const picked = a.rows.find((r) => r.id === a.characterId)!;
   const rows = a.rows as ChainRow[];
   const chain = await sourceChain({ row: picked as ChainRow, bookId: a.bookId, bookDir: a.bookDir, rows });
-  const person = await assignGroup(chain.seriesBooks, resolve(a.bookDir), a.characterId);
+  const person = await assignGroup(chain.seriesBooks, resolve(a.bookDir), a.characterId, chain.chainOf);
 
   /* The rows "all" writes: inside the group, also one the picked row's own "Don't reuse" mark
      calls `apart`, as the write drops that mark. */
