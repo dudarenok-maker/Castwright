@@ -229,7 +229,7 @@ export async function buildAudioQaReport(
   const idBySlug = new Map(chapters.map((c) => [c.slug, c.id]));
   if (markedIds.length > 0) {
     const { castResolver, bookLanguage } = await loadCastContext(bookDir);
-    const { currentVoiceFor } = createCurrentVoiceFacts({
+    const { currentVoiceFor, isCurrentVoiceLine } = await createCurrentVoiceFacts({
       chapterData: voiceChapters,
       configuredEngineByChar,
       castResolver,
@@ -237,7 +237,7 @@ export async function buildAudioQaReport(
       // Resume passes none (no run model key), so this is the pass the report predicts.
       justFinalized: new Set<string>(),
     });
-    const withCurrentLine = charsWithCurrentVoiceLine(voiceChapters, stochasticCharacterIds, currentVoiceFor);
+    const withCurrentLine = charsWithCurrentVoiceLine(voiceChapters, stochasticCharacterIds, isCurrentVoiceLine);
     for (const id of markedIds) {
       if (currentVoiceFor(id) === undefined || withCurrentLine.has(id)) {
         staleMarkerIds.add(id);

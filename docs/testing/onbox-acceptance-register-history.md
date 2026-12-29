@@ -4,6 +4,24 @@ This is the register's change log up to 2026-11-28, moved out of [the register](
 
 From 2026-12-11 each on-box run's discharges are recorded in a section below, newest first; nothing else is logged here. A discharge's full observations stay in the run sheet, the results folder or the issue, and the pull request carries the rest.
 
+## Rows discharged on 2026-12-29
+
+### E129, the published Docker image runs on a native Linux host with an NVIDIA GPU (#433) (since removed from the register)
+
+Discharged on 2026-12-29 by the repo owner's decision, recorded by Claude. **It was not run on a native Linux host.** The owner has no Linux host to test on, and accepted the row as satisfied by the Docker runs: "assume this is fine as long as it works for docker". The owner's grounds: the app has supported Linux from the start, and CI runs on Linux. The Docker runs were on Docker Desktop on Windows, which reaches the GPU another way. Group E 14 → 13, owed 64 → 63.
+
+Left unproven:
+
+- the entrypoint keeping the group of a `/dev/nvidia*` device that is closed to others, for an app user with a `PUID` other than 0;
+- `docker compose up -d` pulling the published image on a native Linux host;
+- a phone pairing and playing over `docker-compose.lan.yml`.
+
+The row's other checks (first load from empty volumes, a Qwen chapter, file ownership and persistence) were not run on a native Linux host either.
+
+### A158, a voice file that cannot load fails its chapter at once (#6423) (since removed from the register)
+
+Run on 2026-12-29 by Claude on the owner's box (RTX 4070 8 GB, `main` at `c3333604e`, torch 2.11.0+cu128). Both bullets passed. Group A 41 → 40, owed 65 → 64. Observations: [`onbox-2026-12-29/A158-A159.md`](onbox-2026-12-29/A158-A159.md).
+
 ## Rows discharged by the 2026-12-27 evening golden-audio runs
 
 Recorded on 2026-12-27 by Claude (Opus 5.5), runs on the owner's box with the owner's go-ahead. Group A 37 → 35, owed 59 → 57. Evidence (local): `C:\Claude\Projects\castwright-workspace-onbox-1227\_evidence\A20\rerun-idle-2026-12-27\` (`bless-console.txt` and its clean copy, `a145-nonbless-console.txt`, `load.log`, `baselines.diff`, `versions.txt`).

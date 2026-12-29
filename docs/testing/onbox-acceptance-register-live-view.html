@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="305" data-publish-id="6f7212a367c2"></div>
+  <div hidden data-published-as="306" data-publish-id="679bcf4bfc26"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,7 +201,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">65</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">63</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">13</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -214,11 +214,11 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->41<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->40<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->8<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->14<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->13<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -230,7 +230,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">41 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">40 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -901,37 +901,17 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A158</span><span class="iname">A voice file that cannot load fails its chapter at once</span><span class="risk">the GPU box with Qwen</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>A voice file that cannot load now fails its chapter at once and names the voice. The automated tests raise the load error themselves, so no real sidecar and no real voice file has run this path. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6423">#6423</a>)</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li><strong>A truncated designed voice fails at once.</strong> On a real sidecar, truncate a designed Qwen voice&#39;s <code>.pt</code> (keep a copy) and generate a chapter that uses it. It fails within one synth attempt with <code>voice-load-failed</code>, the reason names the character, the sidecar does not restart and the queue is not paused.</li>
-          <li><strong>A cloned voice does the same, and the restored file renders.</strong> Repeat once with a cloned voice, then restore the file: the chapter renders.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> Not yet run.</p>
-        <p><strong>Setup:</strong> The GPU box with Qwen.</p>
-        <p><strong>Criteria:</strong> This row; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6423">#6423</a>.</p>
-      </div>
-    </details>
-    <details class="item">
       <summary><span class="num">A159</span><span class="iname">Idle voice models are freed before a load would cross the soft recycle threshold</span><span class="risk">single 8 GB card</span><span class="chev">›</span></summary>
       <div class="body">
         <p>The capacity rule, the two new eviction steps and the Qwen tier rule are unit-tested with fake cards; only a real card shows whether the sidecar stays under its limits. Related rows: A13 (idle Coqui reclaim, whose mixed render failed on this issue) and A132 (0.6B and 1.7B-Base do not fit together). (<a href="https://github.com/dudarenok-maker/Castwright/issues/6417">#6417</a>)</p>
         <p><strong>Owed:</strong></p>
         <ul>
-          <li><strong>Coqui chapter, then Qwen chapter.</strong> Render a chapter whose whole cast is on Coqui, then at once a Qwen chapter. Coqui counts as idle only 30 seconds after its last use (<code>COQUI_IDLE_TTL</code>), and admission does not wait for that. Record the time from Coqui&#39;s last use to the Qwen load, whether <code>evicted step coqui</code> appears, whether reserved memory stays under the soft threshold (7727 MB on an 8 GB card), and whether a restart follows. A load inside the 30 seconds leaves Coqui resident.</li>
-          <li><strong>Standard and Quality characters in one Qwen chapter, with one Kokoro fallback line.</strong> The two Qwen tiers never evict each other: the log shows no <code>Qwen 0.6B Base unloaded (evicted for admission)</code> and no <code>Qwen 1.7B-Base unloaded (evicted for admission)</code> line during the chapter, and each tier loads once. An idle Kokoro may be freed (<code>evicted step kokoro</code>) before a Qwen load. Record reserved memory with both tiers resident and whether a soft or hard restart follows.</li>
-          <li><strong>Two Coqui chapters in a row.</strong> XTTS loads once, not once per chapter.</li>
-          <li><strong>The over-threshold warning.</strong> Record every <code>over the soft recycle threshold</code> line: the engine, model, needed MiB and soft capacity, what was resident at that moment, and whether a soft or hard recycle followed. It should appear only when no model idle by its own idle time was left to free, the other Qwen tier excepted.</li>
-          <li><strong>No new failure.</strong> No chapter fails with a no-capacity error that rendered before. Record any <code>noCapacity</code> line, and the sidecar&#39;s peak committed memory.</li>
+          <li><strong>Standard and Quality characters in one Qwen chapter, with one Kokoro fallback line.</strong> The two Qwen tiers never evict each other: the log shows no <code>Qwen 0.6B Base unloaded (evicted for admission)</code> and no <code>Qwen 1.7B-Base unloaded (evicted for admission)</code> line during the chapter, and each tier loads once. An idle Kokoro may be freed (<code>evicted step kokoro</code>) before a Qwen load. Record reserved memory with both tiers resident and whether a soft or hard restart follows. <strong>Failed on 2026-12-29:</strong> the sidecar crossed the hard limit mid-chapter (8856 MB reserved), drained for 3 minutes and restarted; the chapter still finished. <a href="https://github.com/dudarenok-maker/Castwright/issues/6728">#6728</a> must be fixed before this is re-run.</li>
           <li><strong>The smallest card at hand.</strong> If a 4 GB or 6 GB card is available, load Coqui on it, then render a Quality (1.7B) line: both must still load, with the warning if over the threshold, and no <code>noCapacity</code> from the batch route.</li>
           <li><strong>Two cards.</strong> On the 2-card boot (not pinned to one card), render a chapter that opens on a Quality voice and then uses a Standard one. Both tiers load on the same card (<code>beside</code> warnings and <code>GET /api/sidecar/health</code> name one Qwen device), and neither moves during the chapter.</li>
-          <li><strong>A single Quality line with both Qwen tiers resident.</strong> On the 8 GB card, a single-line 1.7B synth (a render&#39;s title beat) books the cold 6144 MiB seed. With both tiers loaded and the allocator cache high (late in a long chapter), the sidecar refuses it first and admits Node&#39;s retry (<code>X-Capacity-Retry</code>), so the line renders about 2 s later and the render does not fail with <code>noCapacity</code>. Record reserved memory at that moment and each <code>noCapacity</code> or <code>beside the loaded Qwen</code> line.</li>
-          <li><strong>The analyzer frees first.</strong> With the analyzer model loaded on the 8 GB card and the 1.7B resident, press Load on the Standard (0.6B) Qwen model. Node must unload the analyzer before the 0.6B is admitted beside the 1.7B. Record whether the analyzer was unloaded, whether a <code>beside the loaded Qwen</code> warning appeared, and the MiB it names as in use besides the other tier.</li>
         </ul>
-        <p><strong>Proven so far:</strong> Not yet run.</p>
-        <p><strong>Setup:</strong> The 8 GB card pinned with <code>CUDA_VISIBLE_DEVICES=0</code>, no other program using it. A book with Coqui chapters and Qwen chapters, with at least one character set to Quality and one line that falls back to Kokoro. Run the server from an isolated worktree, not under <code>tsx watch</code> in a checkout other sessions use.</p>
+        <p><strong>Proven so far:</strong> On 2026-12-29 the 8 GB card passed six checks: Coqui then Qwen (a load inside the 30 seconds was not exercisable, because the QA check spaces chapters further apart), two Coqui chapters in a row, the over-threshold warning, no new <code>noCapacity</code> failure, a single Quality line beside both tiers (it booked a learned 2466 MiB, not the cold 6144 MiB seed) and the analyzer freed first. The run used torch 2.11.0+cu128, older than the 2.14.1 that <code>main</code> pins (<code>docs/testing/onbox-2026-12-29/A158-A159.md</code>). Not run: the smallest card and two cards.</p>
+        <p><strong>Setup:</strong> The 8 GB card pinned with <code>CUDA_VISIBLE_DEVICES=0</code>, no other program using it. A book with Coqui chapters and Qwen chapters, with at least one character set to Quality and one line that falls back to Kokoro. Run the server from an isolated worktree, not under <code>tsx watch</code> in a checkout other sessions use. A private Ollama for this row needs <code>OLLAMA_VULKAN=0</code> as well as <code>CUDA_VISIBLE_DEVICES=0</code>: Ollama&#39;s Vulkan backend otherwise sees and uses the other card. Two log problems to expect: the idle watchdog can free a 1.7B seconds after Load (<a href="https://github.com/dudarenok-maker/Castwright/issues/6727">#6727</a>), and some VRAM log lines mislead (<a href="https://github.com/dudarenok-maker/Castwright/issues/6729">#6729</a>).</p>
         <p><strong>Criteria:</strong> The bullets above; the owner&#39;s decision comment on <a href="https://github.com/dudarenok-maker/Castwright/issues/6417">#6417</a>.</p>
       </div>
     </details>
@@ -1128,7 +1108,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">14 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">13 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -1305,25 +1285,6 @@
         <p><strong>Proven so far:</strong> Not yet run. The 10 to 11 Android storage compatibility is argued from both packages&#39; source in <code>docs/testing/android-secure-storage-10-to-11.md</code>, and a unit test pins the pairing store&#39;s keys and JSON shape (chain <a href="https://github.com/dudarenok-maker/Castwright/issues/5919">#5919</a>); neither exercises a real install-over.</p>
         <p><strong>Setup:</strong> The companion keystore files (<code>apps/android/android/key.properties</code> and the upload keystore, present only on the operator&#39;s box), <code>adb</code>, a paired LAN HTTPS server, a phone or the Android emulator, and the APK versions before and after; no GPU.</p>
         <p><strong>Criteria:</strong> The bullets above; evidence doc <code>docs/testing/android-secure-storage-10-to-11.md</code>; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/4726">#4726</a>.</p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">E129</span><span class="iname">The published Docker image runs on a native Linux host with an NVIDIA GPU</span><span class="risk">a native Linux host with an NVIDIA GPU, Docker Engine 28+, Docker Compose 2.24.4+ and the NVIDIA Container Toolkit; a phone</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>The plan&#39;s checks ran on Docker Desktop on Windows, which reaches the GPU another way. They do not show what a native Linux host gives the app&#39;s user, the published image, or a phone on the LAN file. The image holds no voice engine runtime, ffmpeg, voice or analysis model: the setup wizard downloads them. (<a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>)</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-        <li><strong>Start.</strong> With the compose files downloaded from the release, and <code>PUID</code>, <code>PGID</code> (<code>PUID</code> other than 0) and <code>COMPOSE_PROFILES=ollama</code> in <code>.env</code> before the first start, <code>docker compose up -d</code> pulls the published image, both services come up and the setup wizard is served.</li>
-        <li><strong>First load.</strong> From empty volumes, the wizard alone installs the NVIDIA runtime, ffmpeg, a voice and an analysis model, with no restart, and every required check passes.</li>
-        <li><strong>GPU devices.</strong> Record the output of <code>ls -l /dev/nvidia*</code>. Where a device belongs to a group other than 0 and is closed to others, the app&#39;s user still opens it, because the entrypoint keeps that group.</li>
-        <li><strong>Qwen.</strong> Qwen installed through the app reports the GPU, and a chapter of the sample book renders.</li>
-        <li><strong>Ownership.</strong> The files in the workspace folder belong to <code>PUID</code>.</li>
-        <li><strong>Persistence.</strong> After <code>docker compose down</code>, then <code>up -d</code>, the runtime, ffmpeg and models are still there and nothing is downloaded again.</li>
-        <li><strong>Phone.</strong> With <code>docker-compose.lan.yml</code>, a phone pairs and plays.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> Not yet run on a native Linux host.</p>
-        <p><strong>Setup:</strong> A native Linux host with an NVIDIA GPU, the NVIDIA Container Toolkit and about 16 GB free for the runtime install, the image published by the first release that carries it, and a phone on the same network.</p>
-        <p><strong>Criteria:</strong> The bullets above; plan 307, section &quot;Task 14 - Acceptance register&quot;; plan 306, section &quot;Task 9 - Acceptance register&quot;; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/433">#433</a>.</p>
       </div>
     </details>
     <details class="item">
