@@ -35,7 +35,9 @@ export function hasStem(text: string, stems: string[], index: NameIndex): boolea
   /* What a storyteller opens on: a cast name, or the day or the reader. Anything else is
      taken for the words themselves (`话说出口`, `话说重了`), which no list can close. */
   const told = openers.length
-    ? `(?:[那这這]?(?:${[...index.stems.keys(), '当下', '當下', '当日', '當日', '看官'].join('|')}))`
+    ? `(?:[那这這]?(?:${[...index.stems.keys(), '当下', '當下', '当日', '當日', '看官']
+        .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) // `王明 (父亲)` is split
+        .join('|')}))`
     : '';
   for (const opener of openers) {
     lower = lower.replace(

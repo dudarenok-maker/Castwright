@@ -1160,13 +1160,13 @@ function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageCon
 
 /* What shows a short quoted piece to be a term: `「报仇」两个大字`, `「芦洲」号`, `匾“…”`. */
 const TERM_BEHIND_RE =
-  /^(?:[这這那]?[一二两兩三四五六七八九十几幾数數]?[个個]?大?字|[号號](?![哭啕叫])|之(?:文|义|義|语|語|词|詞)|的(?:封条|封條|告示))/u;
+  /^(?:[这這那]?[一二两兩三四五六七八九十几幾数數]?[个個]?大?字|[号號](?![哭啕叫])|之(?:文|义|義)|的(?:封条|封條|告示))/u;
 const TERM_AHEAD_RE = /(?:名曰|匾[额額]?|上[写寫]|[写寫][着著])$/u;
 /* A `…字` can as well be said (`发出“救命”两个字`), by more verbs than a list can hold: it
    is a term only where a word of writing or reading stands right in front of it (or `匾`,
    or `字样`, the wording of a paper). */
 const WRITTEN_RE =
-  /(?:(?:[写寫书書刻题題贴貼印绣繡看盯]|认[得识]|認[得識])[着著了过過见見到下上]?|上(?:只?有|是))(?:[这這那]?[一二两兩三四五六七八九十几幾数數]*[个個]?大?)?$/u;
+  /(?:(?:[写寫书書刻题題贴貼印绣繡看盯]|认[得识]|認[得識])[着著了过過见見到下上]?)(?:[这這那]?[一二两兩三四五六七八九十几幾数數]*[个個]?大?)?$/u;
 
 /** #6720 — a term quoted inside narration. It takes a positive sign of one: the narrator
     reads a term, and a spoken line taken for a term overrules a model that had it right,

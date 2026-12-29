@@ -254,7 +254,15 @@ function titlesSomebodyElse(
     if (next[2] && !own.has(next[2])) return false;
     title = straight(next[3].toLowerCase()).replace(/'s$/u, '');
     /* `Frau Steins Stimme`: the genitive of the holder's own name. */
-    if (!titles.includes(title)) return !own.has(title) && !own.has(title.replace(/s$/u, ''));
+    if (!titles.includes(title)) {
+      /* German puts the person spoken to right behind the speaker (`rief der Kommissar Anna
+         zu`), so there another character's name ends the title only where the clause ends
+         behind it (`sagte Frau Holz.`). */
+      const other = index.conventions.language === 'de' ? rosterIdOf(title, index) : null;
+      const rest = text.slice(end + next[0].length);
+      if (other && other !== id && !/^\s*(?:[^\s\p{L}]|$)/u.test(rest)) return false;
+      return !own.has(title) && !own.has(title.replace(/s$/u, ''));
+    }
     end += next[0].length;
   }
 }
@@ -388,6 +396,10 @@ function subjectBehind(
      Tom auf und sagte` the name is the subject of its own clause. */
   const object =
     !/[,;:]/u.test(text.slice(subject.start, nearest.start)) &&
+    /* `when in walked Tom and said`: a new clause, comma or no. */
+    !toks
+      .slice(subjectAt + 1, at)
+      .some((t) => t.tok === 'then' || index.conventions.subordinators?.includes(t.tok)) &&
     tagClauseConjunctions?.includes(toks[verbIdx - 1]?.tok) &&
     (at === verbIdx - 2 ||
       (at === verbIdx - 3 && phrasePrepositions.includes(toks[verbIdx - 2].tok)));
@@ -414,6 +426,41 @@ function subjectBehind(
   const nameBehind = after !== undefined && rosterIdOf(after, index) !== null;
   if (relative || participle || pronounBehind || nameBehind) return null;
   return id ? { id, tokenStart: subject.start } : { id: null, pronoun: subject.tok };
+}
+
+/** #6713, German — `Anna sah Tom an und sagte`: the one who looks speaks. Only this shape,
+    the subject opening its sentence: no labelled German text shows that more of the rule
+    above gains anything there. */
+function lookerBehind(
+  text: string,
+  toks: Array<{ tok: string; start: number }>,
+  names: Array<{ id: string; start: number }>,
+  nearest: { id: string; start: number },
+  verbIdx: number,
+  index: NameIndex,
+): SubjectHit | null {
+  const { lookerVerbs, titles } = index.conventions;
+  const at = verbIdx - 3;
+  if (
+    !lookerVerbs?.includes(toks[at - 1]?.tok) ||
+    toks[at]?.start !== nearest.start ||
+    toks[verbIdx - 2].tok !== 'an' ||
+    toks[verbIdx - 1].tok !== 'und'
+  )
+    return null;
+  const sentence = sentenceStarts(text, index).filter((s) => s <= nearest.start).at(-1) ?? 0;
+  const before = toks.slice(0, at - 1).filter((t) => t.start >= sentence);
+  if (before.length === 1 && isPronounToken(before[0].tok, index))
+    return { id: null, pronoun: before[0].tok };
+  const subject = names.find((n) => n.start >= sentence && n.start < toks[at - 1].start);
+  if (!subject || subject.id === nearest.id) return null;
+  const named = before.every(
+    (t) =>
+      names.some((n) => n.start === t.start && n.id === subject.id) ||
+      titles?.includes(t.tok) ||
+      index.ownWords.get(subject.id)?.has(t.tok),
+  );
+  return named ? { id: subject.id, tokenStart: subject.start } : null;
 }
 
 /** A subject name, or the subject pronoun that stands where a name would be taken. */
@@ -458,7 +505,8 @@ export function findSubjectName(text: string, index: NameIndex): SubjectHit | nu
       if (pronoun) return { id: null, pronoun: pronoun.tok };
     }
     return (
-      subjectBehind(text, toks, before, nearest, verbIdx, index) ?? {
+      subjectBehind(text, toks, before, nearest, verbIdx, index) ??
+      lookerBehind(text, toks, before, nearest, verbIdx, index) ?? {
         id: nearest.id,
         tokenStart: nearest.start,
       }

@@ -52,10 +52,4 @@ export const es: LanguageConventions = {
   addresseePrepositions: ['a'],
   tagClauseConjunctions: ['y', 'pero'],
   articles: ['el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas'],
-  titles: [
-    'señor', 'señora', 'señorita', 'don', 'doña', 'capitán', 'coronel', 'general', 'teniente',
-    'sargento', 'doctor', 'doctora', 'profesor', 'profesora', 'conde', 'condesa', 'marqués',
-    'marquesa', 'duque', 'duquesa', 'rey', 'reina', 'príncipe', 'princesa', 'padre', 'madre',
-    'hermano', 'hermana', 'tío', 'tía', 'fray', 'sor',
-  ],
 };

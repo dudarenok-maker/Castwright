@@ -83,6 +83,9 @@ export interface LanguageConventions {
   phrasePrepositions?: string[];
   /** #6713: relative pronouns. In `looked at Ben, who said` the name in the phrase speaks. */
   relativePronouns?: string[];
+  /** #6713, German: the verbs of `Anna sah Tom an und sagte`, the one shape in which German
+      takes a name other than the nearest (`lookerBehind` in `name-matcher.ts`). */
+  lookerVerbs?: string[];
   /** #6491, Chinese: words whose following name is the person ADDRESSED (`A对B道：`).
       PRESENCE switches on the colon-tag rule of `anchorSpansFromTags`, for a language
       that names the speaker before the speech.
