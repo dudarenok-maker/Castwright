@@ -32,7 +32,9 @@
 //   node server/tts-sidecar/scripts/bootstrap-venv.mjs py -3.12
 
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn as nodeSpawn, spawnSync } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
+import { stripVTControlCharacters } from 'node:util';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -126,10 +128,87 @@ function readBuiltVersion() {
   }
 }
 
+/** The argument that makes this script run one command through relayPip. */
+const RELAY_FLAG = '--pip-relay';
+
+/** Text that Pinokio's stop patterns (`error:`, `errno `) no longer match, as
+    harmless() in pinokio-scripts/lib/run-step.js writes it. */
+const harmless = (text) =>
+  stripVTControlCharacters(text)
+    .replace(/(error):/gi, '$1 -')
+    .replace(/(errno) /gi, '$1=');
+
+/**
+ * Run a command and pass its output on, made harmless, one finished line at a time,
+ * while it runs. Pinokio stops a script on pip's `ERROR:` lines although a retry or
+ * the CPU fallback follows (#6340). Resolves with the exit code; 1 when the command
+ * cannot start or is killed. `spawn`, `out` and `err` are injectable for tests.
+ */
+export function relayPip(
+  command,
+  args,
+  {
+    spawn = (...a) => {
+      // #3712: same call-time rule as installForProfile's default runPip.
+      if (process.env.VITEST) {
+        throw new Error('relayPip: real spawn refused under vitest (#3712); inject spawn');
+      }
+      return nodeSpawn(a[0], a[1], { ...a[2], windowsHide: true });
+    },
+    out = (text) => process.stdout.write(text),
+    err = (text) => process.stderr.write(text),
+  } = {},
+) {
+  return new Promise((done) => {
+    const child = spawn(command, args, {
+      // A piped Python buffers its output, and pip would seem to hang.
+      stdio: ['inherit', 'pipe', 'pipe'],
+      env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' },
+      windowsHide: true,
+    });
+    const flushes = [
+      [child.stdout, out],
+      [child.stderr, err],
+    ].map(([stream, write]) => {
+      const decoder = new StringDecoder('utf8');
+      let line = '';
+      stream.on('data', (chunk) => {
+        line += decoder.write(chunk);
+        // Keep the unfinished line back: a match may be split between two chunks.
+        const end = Math.max(line.lastIndexOf('\n'), line.lastIndexOf('\r')) + 1;
+        if (end === 0) return;
+        write(harmless(line.slice(0, end)));
+        line = line.slice(end);
+      });
+      return () => {
+        const rest = line + decoder.end();
+        line = '';
+        if (rest) write(harmless(rest));
+      };
+    });
+    child.on('error', (error) => {
+      err(harmless(`[bootstrap-venv] pip could not start: ${error.message}\n`));
+      done(1);
+    });
+    child.on('close', (code) => {
+      for (const flush of flushes) flush();
+      done(code ?? 1);
+    });
+  });
+}
+
 /** Run `pip <args>` in the venv; returns true on success (status 0). Non-fatal —
-    the caller decides what a failure means (the amd path falls back to CPU). */
-function pipOk(venvPy, pipArgs) {
-  return spawnSync(venvPy, ['-m', 'pip', ...pipArgs], { stdio: 'inherit', windowsHide: true }).status === 0;
+    the caller decides what a failure means (the amd path falls back to CPU).
+    With `relay`, a second copy of this script runs pip and rewrites its output:
+    this one is synchronous, and spawnSync would hold the output back and stop pip
+    at 1 MB. */
+function pipOk(venvPy, pipArgs, relay) {
+  const args = ['-m', 'pip', ...pipArgs];
+  const options = { stdio: 'inherit', windowsHide: true };
+  const r = relay
+    ? spawnSync(process.execPath, [fileURLToPath(import.meta.url), RELAY_FLAG, venvPy, ...args], options)
+    : spawnSync(venvPy, args, options);
+  return r.status === 0;
 }
 
 /** Absolute path of the requirements overlay for a profile. */
@@ -323,7 +402,8 @@ function fallBackFromAmd(runPip, platform, venvDir, reason, options) {
  * apple install their overlay directly (a failure there is fatal → throws). A
  * failed nvidia ORT swap leaves Kokoro on the CPU and is fatal only when no ONNX
  * Runtime loads (#6170). The torch/ort steps use the same pure planners as the
- * standalone install scripts. `runPip`, `ortLoads`, `longPathProbe` (see
+ * standalone install scripts. The pip calls of an AMD attempt pass `{ relay: true }`
+ * to `runPip` (see relayPip); the CPU fallback's do not. `runPip`, `ortLoads`, `longPathProbe` (see
  * windowsLongPathsOn), `runPython` (the card check) and `wait` (the pause before
  * a torch retry) are injectable for tests.
  * @returns {string} the effective profile ('amd', or 'cpu' on an amd→cpu fallback)
@@ -331,13 +411,13 @@ function fallBackFromAmd(runPip, platform, venvDir, reason, options) {
 export function installForProfile(
   venvPy,
   profile,
-  runPip = (a) => {
+  runPip = (a, { relay = false } = {}) => {
     // #3712: plain-node script, so it cannot import server's refuseUnderVitest
     // (.ts); same call-time rule, inlined. A test must inject runPip.
     if (process.env.VITEST) {
       throw new Error('installForProfile: real pip install refused under vitest (#3712); inject runPip');
     }
-    return pipOk(venvPy, a);
+    return pipOk(venvPy, a, relay);
   },
   platform = process.platform,
   venvDir = null,
@@ -368,6 +448,8 @@ export function installForProfile(
   if (venvDir) marker.del(venvDir, plan);
 
   if (profile === 'amd') {
+    // A retry or the CPU fallback follows a failure here, so Pinokio must not stop on it.
+    const attemptPip = (a) => runPip(a, { relay: true });
     // Asked before the planner, which would throw for the same folder.
     if (amdPathProblem({ profile, platform, venvDir, longPathProbe })) {
       log(
@@ -381,13 +463,13 @@ export function installForProfile(
     let ok = true;
     if (torch.action === 'install') {
       log('pre-installing ROCm torch and torchaudio for the amd profile');
-      ok = installAmdTorch(runPip, venvDir, torch.wheels, wait);
+      ok = installAmdTorch(attemptPip, venvDir, torch.wheels, wait);
     } else if (torch.action === 'install-index') {
       log(`pre-installing torch from the amd index (${torch.url})`);
       const args = indexPreinstallArgs(torch, 'amd');
       // The wheels list carries its own --timeout; the index call gets the same.
       if (args) {
-        ok = installAmdTorch(runPip, venvDir, [...args.slice(1), '--timeout', '120'], wait);
+        ok = installAmdTorch(attemptPip, venvDir, [...args.slice(1), '--timeout', '120'], wait);
       }
     }
     // Only a torch this step brought is tested; where there is no step, none is.
@@ -405,13 +487,13 @@ export function installForProfile(
     }
     if (ok) {
       log('installing requirements (amd-rocm overlay; this can take several minutes)');
-      ok = runPip(['install', '-r', overlayPath('amd')]);
+      ok = attemptPip(['install', '-r', overlayPath('amd')]);
     }
     if (ok) {
       const ort = planOrtSwap('amd', platform);
       if (ort.action === 'swap') {
         for (const step of ort.steps) {
-          if (!runPip(step)) {
+          if (!attemptPip(step)) {
             ok = false;
             break;
           }
@@ -764,5 +846,15 @@ function runInstall(venvPy, profile, venvDir, runPip, ortLoads, options) {
 // See scripts/lib/is-main-module.mjs — an un-realpathed comparison misses
 // whenever the invocation path crosses a symlink/junction (#2291).
 if (isDirectlyInvoked(import.meta.url)) {
-  main();
+  if (process.argv[2] === RELAY_FLAG) {
+    // A reader that goes away must not fail the install.
+    process.stdout.on('error', () => {});
+    process.stderr.on('error', () => {});
+    // exitCode, not exit(): the last lines must still be written.
+    relayPip(process.argv[3], process.argv.slice(4)).then((code) => {
+      process.exitCode = code;
+    });
+  } else {
+    main();
+  }
 }

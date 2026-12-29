@@ -13,6 +13,7 @@ import {
   installForProfile,
   main,
   AMD_CARD_CHECK,
+  relayPip,
   // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
 } from '../../tts-sidecar/scripts/bootstrap-venv.mjs';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
@@ -24,6 +25,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fakeOrtVenv } from './test-support/fake-ort-venv.js';
 import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 
 // main() probes the GPU and creates the venv through these; neither may run for real.
 vi.mock('node:child_process', async (importOriginal) => ({
@@ -1328,3 +1330,140 @@ describe('AMD installs: path check, retry and clean-up (#6340)', () => {
     expect(runPython).not.toHaveBeenCalled();
   });
 });
+
+describe('AMD pip output must not stop Pinokio (#6340)', () => {
+  // Pinokio stops a script on output that matches one of these.
+  const PINOKIO_STOPS = /error:|errno /i;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  /** A pip process that the test drives by hand. */
+  function fakeChild() {
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+    });
+    const spawn = vi.fn(() => child);
+    let out = '';
+    let err = '';
+    const done = relayPip('/py', ['-m', 'pip', 'install', 'x'], {
+      spawn,
+      out: (text: string) => {
+        out += text;
+      },
+      err: (text: string) => {
+        err += text;
+      },
+    });
+    return { child, spawn, done, out: () => out, err: () => err };
+  }
+
+  it("writes pip's error lines so that Pinokio does not match them", async () => {
+    const p = fakeChild();
+    p.child.stderr.emit('data', Buffer.from('ERROR: Could not install\n[Errno 28] No space; errno 28\n'));
+    p.child.stdout.emit('data', Buffer.from('error: subprocess-exited-with-error\n'));
+    p.child.emit('close', 1);
+    await expect(p.done).resolves.toBe(1);
+    expect(p.err()).toBe('ERROR - Could not install\n[Errno=28] No space; errno=28\n');
+    expect(p.out()).toBe('error - subprocess-exited-with-error\n');
+    expect(p.out() + p.err()).not.toMatch(PINOKIO_STOPS);
+  });
+
+  it('rewrites a match split between two chunks or hidden by colour codes', async () => {
+    const p = fakeChild();
+    p.child.stderr.emit('data', Buffer.from('ERR'));
+    p.child.stderr.emit('data', Buffer.from('OR: one\n\u001b[31mERROR\u001b[0m: two'));
+    p.child.emit('close', 0);
+    await p.done;
+    expect(p.err()).toBe('ERROR - one\nERROR - two');
+  });
+
+  it('passes each finished line on while pip still runs, also a line ended by CR', () => {
+    const p = fakeChild();
+    p.child.stdout.emit('data', Buffer.from('Downloading torch\n 10%\r 20'));
+    expect(p.out()).toBe('Downloading torch\n 10%\r');
+  });
+
+  it('runs pip hidden, unbuffered, with its output piped', () => {
+    const p = fakeChild();
+    expect(p.spawn).toHaveBeenCalledWith('/py', ['-m', 'pip', 'install', 'x'], {
+      stdio: ['inherit', 'pipe', 'pipe'],
+      env: expect.objectContaining({ PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' }),
+      windowsHide: true,
+    });
+  });
+
+  it('fails when pip cannot start or is killed', async () => {
+    const a = fakeChild();
+    a.child.emit('error', new Error('spawn ENOENT'));
+    await expect(a.done).resolves.toBe(1);
+    expect(a.err()).toContain('spawn ENOENT');
+    const b = fakeChild();
+    b.child.emit('close', null);
+    await expect(b.done).resolves.toBe(1);
+  });
+
+  /** Which of the pip calls of one install are marked for the relay. */
+  function marked(profile: string, failOn: string[] = []) {
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const calls: { args: string; relay: boolean }[] = [];
+    const runPip = (args: string[], options?: { relay?: boolean }) => {
+      calls.push({ args: args.join(' '), relay: options?.relay === true });
+      return !failOn.some((f) => args.join(' ').includes(f));
+    };
+    installForProfile('/py', profile, runPip, 'win32', null, undefined, loads, {
+      runPython: () => ({ status: 0 }),
+      wait: () => {},
+    });
+    return calls;
+  }
+
+  it('relays every AMD torch try and amd-rocm.txt, not the CPU fallback', () => {
+    const torch = marked('amd', ['rocm7.14.1']);
+    expect(torch.filter((c) => c.relay).map((c) => c.args.includes('rocm7.14.1'))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(torch.filter((c) => !c.relay).length).toBeGreaterThan(0);
+    const overlay = marked('amd', ['amd-rocm.txt']);
+    expect(overlay.find((c) => c.args.includes('amd-rocm.txt'))?.relay).toBe(true);
+    expect(overlay.find((c) => c.args.includes('cpu.txt'))?.relay).toBe(false);
+  });
+
+  it.each(['nvidia', 'cpu', 'apple'])('leaves the %s pip calls as they are', (profile) => {
+    const calls = marked(profile);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((c) => !c.relay)).toBe(true);
+  });
+
+  it('the default runPip sends only the marked calls through the relay', () => {
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    // spawnSync is mocked for this whole file, so nothing real runs.
+    vi.stubEnv('VITEST', '');
+    vi.mocked(spawnSync).mockClear();
+    installForProfile('/py', 'amd', undefined, 'win32', null, undefined, loads, {
+      runPython: () => ({ status: 0 }),
+    });
+    installForProfile('/py', 'cpu', undefined, 'win32', null, undefined, loads);
+    const calls = vi.mocked(spawnSync).mock.calls as unknown as [string, string[], object][];
+    const relayed = calls.filter(([, args]) => args.includes('--pip-relay'));
+    expect(relayed.length).toBe(2);
+    expect(relayed[0][0]).toBe(process.execPath);
+    expect(relayed[0][1].slice(0, 5)).toEqual([
+      expect.stringContaining('bootstrap-venv.mjs'),
+      '--pip-relay',
+      '/py',
+      '-m',
+      'pip',
+    ]);
+    expect(relayed[0][2]).toEqual({ stdio: 'inherit', windowsHide: true });
+    const direct = calls.filter(([, args]) => !args.includes('--pip-relay'));
+    expect(direct.length).toBeGreaterThan(0);
+    expect(direct.every(([command]) => command === '/py')).toBe(true);
+  });
+});
+
