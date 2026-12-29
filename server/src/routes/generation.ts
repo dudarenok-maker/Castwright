@@ -2339,6 +2339,50 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
          render path, so it's the one call site where a dropped `rejected`
          mattered most. */
       const castIdHistory = await loadCastIdHistory(bookDir);
+      /* Waits out a sidecar respawn on the readiness gate. Shared by the
+         mid-synth recovery and the planned between-batches recycle below.
+
+         C2 (Wave 3) — the readiness wait can take up to ~210 s
+         (READINESS_TIMEOUT_MS); without a tick the SSE goes silent and the
+         client's 30 s "Worker has gone quiet" stall banner fires for what is
+         actually a healthy respawn ride-out. Emit a chapter_recovering tick
+         immediately + on a 10 s heartbeat so BOTH watchdogs stay fed: the
+         server no-progress guard (bumpProgress) and the client stall detector
+         (< 30 s). 0.9 progress + the last currentLine keep the bar where
+         synthesis left it. Mirrors emitVerifying (srv-31). */
+      const rideOutRespawn = async (respawnEngine: TtsEngine): Promise<void> => {
+        const emitRecovering = () => {
+          bumpProgress();
+          broadcast(job, {
+            type: 'chapter_recovering',
+            chapterId: chapter.id,
+            characterId: null,
+            /* Hold the bar where synthesis left it rather than snapping to a
+               fixed 0.9 — a recycle can fire at any group position, so a hard
+               0.9 would visibly REGRESS the bar (e.g. 0.95 → 0.9) for the
+               ride-out, then jump forward. Reuse the last real tick's progress
+               (same idiom as currentLine below); 0.9 is only the pre-first-tick
+               seed. */
+            progress: job.lastProgressTick?.progress ?? 0.9,
+            currentLine: job.lastProgressTick?.currentLine ?? 0,
+            totalLines,
+          });
+        };
+        emitRecovering();
+        const beat = setInterval(emitRecovering, 10_000);
+        beat.unref?.();
+        /* Polls through the supervisor respawn (srv-17b, 120 s budget); throws
+           AbortError if the run is paused/displaced mid-wait → propagates out
+           of synthesiseChapter as a clean stop (the outer catch returns on
+           AbortError). */
+        try {
+          await ensureSidecarEngineReady(respawnEngine, chapterSignal);
+        } finally {
+          clearInterval(beat);
+        }
+      };
+      /* #6728 — at most one planned recycle between batches per chapter. */
+      let recycledMidChapter = false;
       const result = await synthesiseChapter({
         sentences,
         cast: cast.characters,
@@ -2494,49 +2538,31 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
            to chapter_failed (Task 3 names it). AbortError, poison, and every
            other fatal classifier error still re-throw unchanged. */
         maxRecycleRecoveries: MAX_RECYCLE_RECOVERIES,
+        /* #6728 — the sidecar flagged a soft recycle mid-chapter: waiting for
+           the chapter boundary can run a long chapter into the hard limit, so
+           recycle here, with nothing in flight. A planned recycle does not count
+           against the recovery budget; a second flag waits for the boundary. */
+        betweenBatches: async ({ nextEngine }) => {
+          if (!SIDECAR_ENGINES.has(nextEngine) || chapterSignal.aborted || recycledMidChapter) {
+            return;
+          }
+          if (!(await getSidecarRecyclePending())) return;
+          console.warn(
+            `[generation] chapter ${chapter.id} (${chapter.slug}): the voice engine crossed its ` +
+              'soft memory limit mid-chapter; restarting it between two batches (completed ' +
+              'lines are kept).',
+          );
+          recycledMidChapter = true;
+          await triggerSidecarRecycle();
+          await rideOutRespawn(nextEngine);
+        },
         onRecoverRecycle: async ({ engine: recEngine, attempt }) => {
           console.warn(
             `[generation] chapter ${chapter.id} (${chapter.slug}): sidecar unavailable ` +
               `mid-synth (recycle/respawn) — riding out the respawn, re-attempt ` +
               `${attempt}/${MAX_RECYCLE_RECOVERIES} (preserving completed groups).`,
           );
-          /* C2 (Wave 3) — the readiness wait below can take up to ~210 s
-             (READINESS_TIMEOUT_MS); without a tick the SSE goes silent and the
-             client's 30 s "Worker has gone quiet" stall banner fires for what is
-             actually a healthy respawn ride-out. Emit a chapter_recovering tick
-             immediately + on a 10 s heartbeat so BOTH watchdogs stay fed: the
-             server no-progress guard (bumpProgress) and the client stall detector
-             (< 30 s). 0.9 progress + the last currentLine keep the bar where
-             synthesis left it. Mirrors emitVerifying (srv-31). */
-          const emitRecovering = () => {
-            bumpProgress();
-            broadcast(job, {
-              type: 'chapter_recovering',
-              chapterId: chapter.id,
-              characterId: null,
-              /* Hold the bar where synthesis left it rather than snapping to a
-                 fixed 0.9 — a recycle can fire at any group position, so a hard
-                 0.9 would visibly REGRESS the bar (e.g. 0.95 → 0.9) for the
-                 ride-out, then jump forward. Reuse the last real tick's progress
-                 (same idiom as currentLine below); 0.9 is only the pre-first-tick
-                 seed. */
-              progress: job.lastProgressTick?.progress ?? 0.9,
-              currentLine: job.lastProgressTick?.currentLine ?? 0,
-              totalLines,
-            });
-          };
-          emitRecovering();
-          const beat = setInterval(emitRecovering, 10_000);
-          beat.unref?.();
-          /* Polls through the supervisor respawn (srv-17b, 120 s budget); throws
-             AbortError if the run is paused/displaced mid-wait → propagates out
-             of synthesiseChapter as a clean stop (the outer catch returns on
-             AbortError). */
-          try {
-            await ensureSidecarEngineReady(recEngine, chapterSignal);
-          } finally {
-            clearInterval(beat);
-          }
+          await rideOutRespawn(recEngine);
         },
       });
 
