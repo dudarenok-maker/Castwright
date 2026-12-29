@@ -12,7 +12,7 @@ import { findBookByManuscriptId, type BookStateJson } from '../workspace/scan.js
 import { parseManuscript } from '../parsers/index.js';
 import { extractorVersionOf } from '../parsers/version.js';
 import { hintsFromPersisted, readManuscriptHints, sha256Hex } from '../workspace/manuscript-hints.js';
-import { isLikelyFrontMatterTitle } from '../parsers/front-matter.js';
+import { isLikelyFrontMatterChapter } from '../parsers/front-matter.js';
 
 export type ManuscriptFormat = 'markdown' | 'plaintext' | 'epub' | 'pdf' | 'mobi';
 
@@ -38,6 +38,12 @@ export interface ChapterHint {
       exclude, rename and refresh-titles; dropped by merge and split, whose
       bodies have no single origin. Absent on a hint of unknown origin. */
   parseIndex?: number;
+  /** `true` when the parser dropped this chapter's title label and the label
+      reads as front matter ("Contents", a long "Copyright ..." line) (#6733,
+      legacy MOBI from extractor version 13), so it is still treated as front
+      matter. Absent otherwise. Server-only and in memory only: not sent to the
+      client or written to the book. */
+  frontMatterLabel?: boolean;
 }
 
 /** Hints born from a parse, each stamped with the parse index it came from. */
@@ -278,7 +284,7 @@ function hintsFromParse(
        Acknowledgments/Copyright/CONTENTS to the queue (plan 148). The default
        reads the PARSE title: a chapter the user renamed to "Introduction" and
        kept included must not come back excluded after a restart. */
-    const excluded = excludedById.get(p.id) || isLikelyFrontMatterTitle(p.title) || undefined;
+    const excluded = excludedById.get(p.id) || isLikelyFrontMatterChapter(p) || undefined;
     const sc = aligned ? stateById.get(p.id) : undefined;
     if (!sc) return { ...p, excluded };
     const { titleSynthesized: _drop, ...rest } = p;
