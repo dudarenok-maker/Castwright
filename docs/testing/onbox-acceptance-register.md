@@ -58,17 +58,17 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 39 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 38 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 12 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 11 |
+| — | **Blocked** (hardware absent) | 8 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**57 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -273,20 +273,6 @@ Record each verdict on #3374, plus the line of `onbox-batch-results/a31.md` it s
 **Setup:** No GPU run is needed. All 23 files in `onbox-batch-results/a31-audio/` are tracked and were checked as openable on 2026-09-23. Issue [#3374](https://github.com/dudarenok-maker/Castwright/issues/3374) (open) tracks both listens; [#2056](https://github.com/dudarenok-maker/Castwright/issues/2056) (open, upstream-blocked) is the `-ее` defect.
 
 **Criteria:** [`fs38-wave3-onbox-acceptance.md`](fs38-wave3-onbox-acceptance.md), section `#2026 — additional acceptance criteria: Russian XTTS quality`. Issue [#2026](https://github.com/dudarenok-maker/Castwright/issues/2026) (closed), PR [#2050](https://github.com/dudarenok-maker/Castwright/pull/2050).
-
-### A162 · AMD's Windows files install in a long folder when Windows long paths are on ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340)) · **this PC, with Windows long paths turned on with the owner's agreement; no GPU work**
-
-The path check lets the AMD install go ahead in a folder longer than 76 characters when `LongPathsEnabled` is 1. The documents say that long paths should lift the limit, because no install has tried it.
-
-**Owed:**
-
-- **Install at 100 characters.** With long paths on, `ACCELERATOR=amd` and `HIP_VISIBLE_DEVICES=-1`, run `bootstrap-venv.mjs` with `SIDECAR_VENV_DIR` at 100 characters. It ends with the stamp `amd`, and `import torch` works.
-
-**Proven so far:** Not yet run. The two installs at the path limit on 2026-12-29 ran with long paths off ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340)).
-
-**Setup:** This PC, about 20 GB free, and the owner's agreement to turn on long paths. The Radeon stays hidden.
-
-**Criteria:** The bullets above; plan [314, "Task 8"](../features/314-amd-rocm-torch.md); issue [#6340](https://github.com/dudarenok-maker/Castwright/issues/6340).
 
 ---
 
@@ -1148,11 +1134,7 @@ Not a hardware prerequisite: the blocker is a real-book fixture this repo's corp
 
 ## Blocked — hardware not available
 
-<!-- next-id: BLK119 -->
-
-### BLK101 · AMD GPU support Phase 2 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335))
-
-Waves A–G were built and merged **dormant**. On 2026-12-30 the app ran on an AMD chip with `ACCELERATOR=amd` set ([results](onbox-2026-12-30/6340-radeon-780m.md)). This PC has a built-in Radeon 780M beside its NVIDIA cards, and the app picks an NVIDIA card first. What stays in this row is the app detecting an AMD card by itself, with `ACCELERATOR` unset, which needs a machine with an AMD card and no NVIDIA one. A separate card on Windows is BLK118, and Linux in the container is BLK109.
+<!-- next-id: BLK120 -->
 
 ### BLK103 · CPU-only `RAM_HEAVY_MODELS` clamp (plan 263, B2 step 7)
 
@@ -1177,22 +1159,6 @@ The cross-build half of the ops-36 design is dormant: whether the hard assertion
 
 **Criteria:** [`onbox-wave3-results/step-7-e7-e8.md`](onbox-wave3-results/step-7-e7-e8.md). Issue [#1880](https://github.com/dudarenok-maker/Castwright/issues/1880) (closed), plan [272](../features/272-golden-assembly-comparison.md).
 
-### BLK106 · ROCm/AMD admitted device-key normalisation — real GPU engine load, pinned/resident, and idle-eviction ([#2813](https://github.com/dudarenok-maker/Castwright/issues/2813), branch `fix/sidecar-rocm-device-normalisation`, PR review passes 1–2)
-
-On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`) hands engines a device key like `"rocm:N"`, but a ROCm/HIP torch build only understands `"cuda:N"`, and CTranslate2 and speechbrain have no `"rocm"` device. `server/tts-sidecar/main.py` now converts the key forward to `"cuda:N"` at every device call (`_normalise_rocm_device_key`), re-tags a pinned or resident engine's device back to `"rocm:N"` before `admit()` compares it (`_report_rocm_device_key`), and normalises both sides in `_same_card` so the idle-eviction ladder works. The unit tests (`test_qwen_device.py`, `test_coqui_device.py`, `test_device_parse.py`, `test_devices.py`, `test_placement.py`, `test_transcribe_embed_admission.py`) prove each conversion against stubbed `torch` and `_cuda_is_rocm`. They do not prove that a real ROCm/HIP torch build, CTranslate2 and speechbrain accept the converted values, load real models onto a real AMD card, and evict an idle one to make room.
-
-**Owed:** With `SEG_CAPACITY_ADMISSION` on (the default), on ROCm/AMD hardware:
-
-- Trigger a GPU engine load on each of the other three engines the admission layer places on a ROCm card (Whisper `/transcribe`, the SPK `/embed` speaker embed, and Kokoro if it ever gains a GPU placement; Qwen Base and Coqui are proven). Each succeeds (model resident, synth, transcribe or embed completes) rather than crashing on an unconverted `"rocm:N"`.
-- Repeat with an explicit `*_DEVICE=cuda:N` pin on at least one engine (for example `COQUI_DEVICE=cuda:0`). It admits onto that card rather than reporting permanent `noCapacity`.
-- Fill the card with an idle-but-resident engine, then admit a different, heavier engine that needs the freed VRAM. The eviction ladder runs and frees it, rather than reporting `noCapacity` with an idle model sitting unused on the same card.
-
-**Proven so far:** On 2026-12-30 Qwen Base and VoiceDesign loaded, designed and spoke on the built-in Radeon 780M through the app, and Coqui loaded and spoke on it through the voice engine ([results](onbox-2026-12-30/6340-radeon-780m.md)).
-
-**Setup:** Blocked on a ROCm card that can show these checks. This PC's only AMD chip is a built-in Radeon 780M, which uses system memory; whether it can show the pin and eviction checks is not known.
-
-**Criteria:** Issue [#2813](https://github.com/dudarenok-maker/Castwright/issues/2813) (closed) and this row.
-
 ### BLK108 · Analyzer GPU-split warning fires (and stays silent) correctly on real nvidia-smi output ([#2367](https://github.com/dudarenok-maker/Castwright/issues/2367)) · **two NVIDIA GPUs of different sizes, on a driver that reports per-process memory** · PR #2753
 
 `detectOllamaGpuSplit()` (`server/src/gpu/ollama-gpu-split.ts`) shells out to real `nvidia-smi --query-compute-apps` and `--query-gpu`. Every automated test mocks `execFile`, so the parse and threshold logic has never run against genuine multi-GPU `nvidia-smi` output.
@@ -1210,24 +1176,6 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 **Setup:** Blocked on a driver and OS combination where `nvidia-smi` reports numeric per-process `used_memory` (for example a non-WDDM or Linux box, or a future driver). Not attemptable from this box: the Windows WDDM driver here reports per-process GPU memory as `[N/A]`, so the `nvidia-smi` input the warning needs cannot be produced. Also needs two NVIDIA GPUs of different sizes and a local Ollama daemon.
 
 **Criteria:** Castwright#2734 checklist item 6 (closed) and the four task briefs under [#2367](https://github.com/dudarenok-maker/Castwright/issues/2367) (closed). PR [#2753](https://github.com/dudarenok-maker/Castwright/pull/2753) (merged).
-
-### BLK109 · The Docker image installs ROCm on an AMD card on Linux, and Qwen and Ollama use the card ([#433](https://github.com/dudarenok-maker/Castwright/issues/433)) · **a native Linux host with a ROCm-supported AMD card**
-
-`docker-compose.amd.yml` is marked experimental: the image has never run on an AMD card, so neither detection nor speech on the card is known to work.
-
-**Owed:**
-
-- **Detection.** With `docker-compose.amd.yml` and `ACCELERATOR` unset, the setup wizard detects the AMD card.
-- **ROCm install.** The runtime install ends with the stamp `amd` and torch `2.14.1+rocm7.14` with torchaudio `2.11.1+rocm7.14`. A `cpu` stamp is a failure, not a pass.
-- **Device access.** Record the output of `ls -l /dev/kfd /dev/dri`. The app's user opens the card's devices.
-- **Qwen.** Qwen installed through the app speaks on the GPU, seen in `rocm-smi`.
-- **Ollama.** With `COMPOSE_PROFILES=ollama`, an analysis run on the `ollama/ollama:rocm` service uses the card.
-
-**Proven so far:** With no AMD card, the ROCm runtime installs and imports in a Linux container (plan 314, "Measured"); it has not run on an AMD card.
-
-**Setup:** Blocked on a native Linux host with a ROCm-supported AMD card. This PC's only AMD chip is a built-in Radeon 780M, under Windows. Needs Docker Engine 28+, Docker Compose 2.24.4+, about 38 GB free for the runtime install and the published image.
-
-**Criteria:** The bullets above; plan [307, sections "Task 14 - Acceptance register" and "Verify"](../features/307-docker-lean-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
 
 ### BLK110 · Kokoro uses the card on Linux on ARM with an NVIDIA GPU ([#6170](https://github.com/dudarenok-maker/Castwright/issues/6170), [#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a Linux ARM machine with an NVIDIA GPU**
 
@@ -1287,21 +1235,15 @@ Coqui is now allowed on the processor, and a model already loaded on Apple's gra
 
 **Criteria:** The bullets above; issue [#6605](https://github.com/dudarenok-maker/Castwright/issues/6605).
 
-### BLK118 · A separate Radeon card on Windows installs the new AMD runtime and speaks ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340)) · **a Radeon RX 7000 or 9000 card on Windows 11**
+### BLK119 · AMD on hardware we don't have ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335)) · **a separate Radeon card, a PC with no NVIDIA card, or native Linux with an AMD card**
 
-This PC's only AMD chip is the Radeon 780M built into its processor. Nothing has run on a separate AMD card.
+**Owed:** A Radeon RX 7000 or 9000 card on Windows 11, and an AMD card on native Linux (`docker-compose.amd.yml`), install the AMD runtime with `ACCELERATOR` unset (stamp `amd`) and speak with Qwen. On Linux, Ollama uses the card too.
 
-**Owed:**
+**Proven so far:** On 2026-12-30 setup, voice design, a Qwen chapter and Coqui ran on the built-in Radeon 780M with `ACCELERATOR=amd` ([results](onbox-2026-12-30/6340-radeon-780m.md)).
 
-- **Install.** On Windows 11 with a Radeon RX 7000 or 9000, setup ends with the stamp `amd`.
-- **Speech.** Qwen speaks on the card.
-- **Voice design.** A VoiceDesign voice can be made.
+**Setup:** Blocked: we don't have this hardware. A report from an AMD user would settle it.
 
-**Proven so far:** Not yet run on a separate card.
-
-**Setup:** Blocked: no separate AMD card.
-
-**Criteria:** The bullets above; plan [314](../features/314-amd-rocm-torch.md); issue [#6340](https://github.com/dudarenok-maker/Castwright/issues/6340).
+**Criteria:** This row; issue [#1335](https://github.com/dudarenok-maker/Castwright/issues/1335).
 
 ---
 
