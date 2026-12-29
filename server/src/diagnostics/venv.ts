@@ -53,7 +53,7 @@ export const COQUI_EXTRAS_MARKER = '.coqui-extras-check-failed.json';
 export const REQ_HASH_FILE = '.req-hash';
 
 /* What may sit directly in a folder we delete: what `python -m venv` and pip
-   create, and the dot files bootstrap-venv.mjs and the server write there. */
+   create, and the dot files and folders bootstrap-venv.mjs and the server write there. */
 const RUNTIME_ENTRIES = new Set([
   'bin',
   'Scripts',
@@ -63,8 +63,12 @@ const RUNTIME_ENTRIES = new Set([
   'Lib',
   'lib64',
   'share',
+  // bootstrap-venv.mjs's download cache, left behind when an AMD install is killed.
+  '.pip-cache',
   '.venv-stamp.json',
   '.accelerator-fallback.json',
+  // bootstrap-venv.mjs's record of an AMD card check still to be run.
+  '.amd-card-check-owed',
   COQUI_EXTRAS_MARKER,
   REQ_HASH_FILE,
 ]);

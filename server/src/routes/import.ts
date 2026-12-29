@@ -23,7 +23,7 @@ import { existsSync } from 'node:fs';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseManuscript, UnsupportedFormatError, UnusableMediaError, DrmProtectedError } from '../parsers/index.js';
-import { isLikelyFrontMatterTitle, FRONT_MATTER_WORD_THRESHOLD, countWords } from '../parsers/front-matter.js';
+import { isLikelyFrontMatterChapter, FRONT_MATTER_WORD_THRESHOLD, countWords } from '../parsers/front-matter.js';
 import { putManuscript, withParseOrigin, type ManuscriptRecord, type ChapterHint } from '../store/manuscripts.js';
 import { isParagraphDegraded } from '../analyzer/dialogue-structure/legibility.js';
 import { getStaging, putStaging, dropStaging, type StagedImport } from '../store/import-staging.js';
@@ -175,7 +175,7 @@ importRouter.post('/import', upload.single('file'), async (req: Request, res: Re
                pre-tick front/back-matter chapters without a client-side
                regex mirror. Title union (language-aware) OR short body. */
             isLikelyFrontMatter:
-              isLikelyFrontMatterTitle(c.title) ||
+              isLikelyFrontMatterChapter(c) ||
               (wordCount > 0 && wordCount <= FRONT_MATTER_WORD_THRESHOLD),
             /* #2254 — present (true) only when the detected language is a
                notice language and this chapter's imported body is degraded;
@@ -499,7 +499,7 @@ importRouter.post('/books', async (req: Request, res: Response) => {
          carry no narratable prose — left in, they queue pointlessly and can
          hang synthesis on degenerate input (plan 148). The user can always
          re-include one via the per-chapter exclude toggle. */
-      const isExcluded = excludedSet.has(slugStr) || isLikelyFrontMatterTitle(c.title);
+      const isExcluded = excludedSet.has(slugStr) || isLikelyFrontMatterChapter(c);
       return {
         id: c.id,
         title: c.title,
@@ -507,6 +507,7 @@ importRouter.post('/books', async (req: Request, res: Response) => {
         body: c.body,
         excluded: isExcluded || undefined,
         titleSynthesized: c.titleSynthesized || undefined,
+        frontMatterLabel: c.frontMatterLabel,
       };
     });
     /* #3711 — the path claim covers "is this Author/Series/Title path free ->
@@ -604,6 +605,7 @@ importRouter.post('/books', async (req: Request, res: Response) => {
         excluded: c.excluded,
         titleSynthesized: c.titleSynthesized,
         parseIndex: c.parseIndex,
+        ...(c.frontMatterLabel ? { frontMatterLabel: true } : {}),
       })) as ChapterHint[],
       sourceSha256: sha256Hex(entry.originalBuffer),
       bookId,

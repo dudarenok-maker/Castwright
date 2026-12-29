@@ -181,6 +181,8 @@ describe('removeRuntimeDir', () => {
       ['lib/x', '.coqui-extras-check-failed.json'],
     ],
     ['a cut-off removal holding the upgrade requirements hash', ['lib/x', '.req-hash']],
+    ['an AMD install killed while downloading', ['lib/x', '.pip-cache/http/finished']],
+    ['an AMD update ended before its card check', ['lib/x', '.amd-card-check-owed']],
     ['one with pyvenv.cfg plus a foreign file', ['pyvenv.cfg', 'notes.txt']],
   ])('removes %s', async (_name, files) => {
     const root = makeRoot();
