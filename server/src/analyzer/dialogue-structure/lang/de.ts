@@ -99,6 +99,13 @@ export const de: LanguageConventions = {
     'hinzurief', 'zurückrief', 'herbeirief', 'widerrief', 'aufrief', 'zuruft', 'ausruft', 'anruft',
     'entgegenruft', 'dazwischenruft', 'nachruft', 'hinterherruft', 'hinzuruft', 'zurückruft',
     'herbeiruft', 'widerruft', 'aufruft',
+    'gsagt', 'gmeint', 'gfragt', 'hinaufrief', 'hinüberrief', 'hineinrief', 'herausrief',
+    'heraufrief', 'zusammenrief', 'ansagt', 'aussagt', 'weissagt', 'wahrsagt', 'voraussagt',
+    'nachsagt', 'vorsagt', 'hersagt', 'aufsagt', 'hinsagt', 'ausgesagt', 'nachgesagt',
+    'vorausgesagt', 'geweissagt', 'wahrgesagt', 'hergesagt', 'hingesagt', 'aufgesagt', 'vorgesagt',
+    'ausfragt', 'abgefragt', 'herumgefragt', 'erfragt', 'hineinflüstert', 'hineingeflüstert',
+    'umflüstert', 'hineinmurmelt', 'nachmurmelt',
+    'heraussagt', 'vorhersagt', 'besagt$',
   ],
   beatVerbStems: [
     'nickt', 'lächelt', 'seufzt', 'runzelt', 'lacht', 'zuckt',

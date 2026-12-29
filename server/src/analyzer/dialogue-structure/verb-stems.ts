@@ -12,7 +12,8 @@ const WORD_START_STEM_LANGUAGES = new Set(['en', 'de', 'es', 'fr']);
 function nameEndsInside(text: string, at: number, length: number, index: NameIndex): boolean {
   for (const name of index.stems.keys()) {
     for (let end = at + 1; end < at + length; end++) {
-      if (name.length > end - at && text.startsWith(name, end - name.length)) return true;
+      const start = end - name.length;
+      if (start >= 0 && start < at && text.startsWith(name, start)) return true;
     }
   }
   return false;
@@ -28,7 +29,9 @@ export function hasStem(text: string, stems: string[], index: NameIndex): boolea
     );
   }
   const wordStart = WORD_START_STEM_LANGUAGES.has(conv.language);
-  return stems.some((s) =>
-    wordStart ? new RegExp(`(?<!\\p{L})${s}`, 'u').test(lower) : lower.includes(s),
-  );
+  return stems.some((s) => {
+    if (!wordStart) return lower.includes(s);
+    const stem = s.endsWith('$') ? `${s.slice(0, -1)}(?!\\p{L})` : s;
+    return new RegExp(`(?<!\\p{L})${stem}`, 'u').test(lower);
+  });
 }

@@ -307,6 +307,17 @@ describe('applyTag — addressee/bystander gate (opt-in languages)', () => {
   });
 
   it.each([
+    'He took Alice’s hand, and she said, “Sit down.”',
+    'When he saw Alice’s face, she said, “Sit down.”',
+    'He was at Alice’s side when she said, “Sit down.”',
+    'When Alice saw he was late, she said, “Sit.”',
+  ])('takes the pronoun nearest the verb, behind a possessive too (#6679): %s', (body) => {
+    const sp = speech(body, buildNameIndex([{ id: 'alice', name: 'Alice' }], en));
+    expect(sp?.speaker).toBeUndefined();
+    expect((sp as any)?.pendingPronoun).toBe('female');
+  });
+
+  it.each([
     ['en', '"Come in." He smiled as Alice said nothing more. "Sit."'],
     ['de', '„Komm rein“, er sagt Alice.'],
   ])('keeps the name behind the verb elsewhere (%s): %s', (lang, body) => {
@@ -2385,6 +2396,14 @@ describe('parser — a speech verb counts only at the start of a word (#6681)', 
     expect(speakers).toEqual([undefined, undefined]);
   });
 
+  it('cuts 小说 at the start of a text, though a longer cast name starts with it (zh)', () => {
+    const idx = buildNameIndex([{ id: 'x', name: '小说家' }], conventionsFor('zh')!);
+    const speakers = spansOf(parseChapterStructure('“进来。”小说家走了。', idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker);
+    expect(speakers).toEqual([undefined]);
+  });
+
   it('leaves the Russian substring test alone, where verbs take a prefix', () => {
     expect(speakersIn('ru', '«Войди», — проговорил Антон. «Холодно».', 'Антон')).toEqual(['x', 'x']);
   });
@@ -2434,6 +2453,25 @@ describe('parser — verbs that hold a stem later in the word (#6681)', () => {
         'argumentó argumentaba argumentaron sonríe sonrío',
     ),
     ...rows('fr', 'redit contredit prédit rajouta relança redemanda récria réaffirma rassura'),
+    ...rows(
+      'de',
+      'gsagt gmeint gfragt hinaufrief hinüberrief hineinrief herausrief heraufrief zusammenrief ' +
+        'ansagte aussagte weissagte wahrsagte voraussagte nachsagte vorsagte hersagte aufsagte ' +
+        'hinsagte ausgesagt nachgesagt vorausgesagt geweissagt wahrgesagt hergesagt hingesagt ' +
+        'aufgesagt vorgesagt ausfragte abgefragt herumgefragt erfragte hineinflüsterte ' +
+        'hineingeflüstert umflüsterte hineinmurmelte nachmurmelte heraussagte vorhersagte besagt',
+    ),
+    ...rows(
+      'es',
+      'diría juraría rogaría negaría explicaría confesaría aconsejaría protestaría prometería ' +
+        'llamaría hablaría refería profería sugería inquiría complementó desmentir desmentía ' +
+        'lamenta lamentan lamentar lamentes lamentando lamentándose lamentase lamentaría ' +
+        'argumenta argumentan argumentar argumentando lamentado reiría sonreiría',
+    ),
+    ...rows(
+      'fr',
+      'escria respondit repondit prétendit renchérit surenchérit enchérit rassurait rassure',
+    ),
   ])('%s: %s names the speaker', (lang, form) => {
     const [name, body] = BODY[lang];
     expect(speech(lang, body(form), name).map((s) => s.speaker?.characterId)).toEqual(['x']);
@@ -2442,6 +2480,8 @@ describe('parser — verbs that hold a stem later in the word (#6681)', () => {
   it.each([
     ['es', '—¿Qué quieres? —argumentó Ana. —Nada.', 'Ana'],
     ['fr', '— Que veux-tu ? — rajouta Paul. — Rien.', 'Paul'],
+    ['es', '—¿Vamos? —sugería Ana. —No.', 'Ana'],
+    ['fr', '— C’est vrai ! — renchérit Paul. — Et alors ?', 'Paul'],
   ])('cuts a line around the tag again (%s)', (lang, body, name) => {
     expect(speech(lang, body, name).map((s) => s.speaker?.characterId)).toEqual(['x', 'x']);
   });
@@ -2449,6 +2489,19 @@ describe('parser — verbs that hold a stem later in the word (#6681)', () => {
   it('does not count "gemein" or Gemeinde for "gemeint" (de)', () => {
     const body = '„Komm rein.“ Anna und die Gemeinde waren gemein. „Es ist kalt.“';
     expect(speech('de', body, 'Anna').map((s) => s.speaker)).toEqual([undefined, undefined]);
+  });
+
+  it.each(['Una escena lamentable para Ana.', 'El argumento de Ana.'])(
+    'does not count an ordinary word that a whole-word stem opens (es): %s',
+    (gap) => {
+      const body = `«¡Entra!» ${gap} «Hace frío.»`;
+      expect(speech('es', body, 'Ana').map((s) => s.speaker)).toEqual([undefined, undefined]);
+    },
+  );
+
+  it('does not count "rassurant" for "rassura" (fr)', () => {
+    const body = '«Entre !» Paul eut un sourire rassurant. «Il fait froid.»';
+    expect(speech('fr', body, 'Paul').map((s) => s.speaker)).toEqual([undefined, undefined]);
   });
 
   it('does not name anybody from "perdit", which holds "dit" (fr)', () => {

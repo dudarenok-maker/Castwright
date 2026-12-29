@@ -28,7 +28,8 @@ export const fr: LanguageConventions = {
        forms, not `écri`, which `écrit` also opens with. */
     'écria', 'écrie', 'écrié', 'écriè',
     'redit', 'contredit', 'prédit', 'rajout', 'relanç', 'redemand', 'récria', 'récrie', 'récrié',
-    'réaffirm', 'rassura',
+    'réaffirm', 'rassura$', 'rassurai', 'rassurèrent', 'rassure',
+    'escria', 'respondit', 'repondit', 'prétendit', 'renchérit', 'surenchérit', 'enchérit',
   ],
   beatVerbStems: ['hocha', 'sourit', 'soupira', 'fronça', 'rit', 'haussa'],
   nameStemmer: (t) => t,

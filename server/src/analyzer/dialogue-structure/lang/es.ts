@@ -28,8 +28,13 @@ export const es: LanguageConventions = {
        `argumento`. */
     'maldijo', 'predijo', 'bendijo', 'contradijo', 'repregunt', 'reafirm', 'lamentó', 'lamentaba',
     'lamentaron', 'argumentó', 'argumentaba', 'argumentaron',
+    'diría', 'juraría', 'rogaría', 'negaría', 'explicaría', 'confesaría', 'aconsejaría',
+    'protestaría', 'prometería', 'llamaría', 'hablaría', 'refería', 'profería', 'sugerí', 'inquirí',
+    'complementó', 'desmentir', 'desmentí', 'lamenta$', 'lamentan$', 'lamentar$', 'lamentes',
+    'lamentando', 'lamentándo', 'lamentase', 'lamentaría', 'argumenta$', 'argumentan$',
+    'argumentar$', 'argumentando', 'lamentado$',
   ],
-  beatVerbStems: ['asint', 'sonri', 'suspi', 'frunc', 'rí', 'encogi', 'sonrí'],
+  beatVerbStems: ['asint', 'sonri', 'suspi', 'frunc', 'rí', 'encogi', 'sonrí', 'reirí', 'sonreirí'],
   nameStemmer: (t) => t,
   minStemLength: 3,
   pronouns: {
