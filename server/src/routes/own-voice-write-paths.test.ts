@@ -103,7 +103,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 });
 
 /* #6665 -- the Nth look at `book`'s cast.json made directly by `from` finds nothing. */
-const castFault = vi.hoisted(() => ({ from: '', book: '', skip: 0 }));
+const castFault = vi.hoisted(() => ({ from: '', book: '', skip: 0, inScans: false }));
 /* #6665 -- the Nth look that would find a My voices entry's folder finds nothing. */
 const entryFault = vi.hoisted(() => ({ uuid: '', skip: 0 }));
 vi.mock('node:fs', async (importOriginal) => {
@@ -115,11 +115,10 @@ vi.mock('node:fs', async (importOriginal) => {
       Error.stackTraceLimit = 40;
       const stack = new Error().stack!;
       Error.stackTraceLimit = limit;
-      /* Only `from`'s own reads, not the library scans it asks for. planVoiceGroups is only
-         ever asked through planGroups. */
-      const scans =
-        castFault.from === 'planVoiceGroups' ? /refuseIf|unmovable|scanVoiceHolders/ : /planGroups|refuseIf|unmovable|scanVoiceHolders/;
-      const own = stack.includes(castFault.from) && !scans.test(stack);
+      /* Only `from`'s own reads, not the library scans it asks for; `inScans` for a read that
+         is only ever made under one. */
+      const own =
+        stack.includes(castFault.from) && (castFault.inScans || !/planGroups|refuseIf|unmovable|scanVoiceHolders/.test(stack));
       if (own && castFault.skip-- <= 0) {
         castFault.from = '';
         return false;
@@ -131,6 +130,23 @@ vi.mock('node:fs', async (importOriginal) => {
     return false;
   };
   return { ...actual, default: { ...actual, existsSync }, existsSync };
+});
+
+/* #6665 -- at the Nth state.json read of `book`: run `run`, or with none find nothing. */
+const stateHook = vi.hoisted(() => ({ book: '', skip: 0, run: undefined as undefined | (() => void) }));
+vi.mock('../workspace/state-migrate.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/state-migrate.js')>();
+  return {
+    ...actual,
+    readStateJsonWithRecovery: (path: string) => {
+      if (stateHook.book && path.includes(stateHook.book) && stateHook.skip-- <= 0) {
+        stateHook.book = '';
+        if (!stateHook.run) return Promise.resolve(null);
+        stateHook.run();
+      }
+      return actual.readStateJsonWithRecovery(path);
+    },
+  };
 });
 
 /* Lets one test hold a file open against its rename. */
@@ -239,6 +255,14 @@ function writePt(name: string, bytes: string) {
   writeFileSync(qwenVoicePtPath(name), bytes);
 }
 
+/* A book nobody has analysed: a state.json, no cast.json. */
+function unanalysed() {
+  writeBook('Book Nine', 9, []);
+  const state = join(bookDir('Book Nine'), '.audiobook', 'state.json');
+  writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), series: 'Another Series' }));
+  rmSync(join(bookDir('Book Nine'), '.audiobook', 'cast.json'));
+}
+
 const row = (id: string, extra: Row = {}): Row => ({
   id,
   name: id,
@@ -312,6 +336,8 @@ const okAudio = () => ({
 });
 
 beforeEach(() => {
+  Object.assign(castFault, { from: '', inScans: false });
+  stateHook.book = '';
   rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   fetchMock.mockReset();
@@ -2116,6 +2142,58 @@ describe('a design in an unconfirmed book while its cast.json is hidden for one 
   });
 });
 
+/* #6665 -- a scan reads each book's cast.json and state.json: neither a folder renamed between
+   the two nor a state.json hidden for one look may drop a holder of the voice. */
+describe('a design while a holder’s state.json or folder goes missing mid-scan (#6665)', () => {
+  const MOVED = 'Book Two moved';
+  async function run(route: 'design' | 'Keep', skip: number, how: 'hidden' | 'renamed') {
+    world({ linked: false, mark: 'ownVoiceId', slot: true, here: false });
+    unanalysed();
+    const wrenPost = (path: string, body: Row) =>
+      post('Book One', `wren/${path}`, { modelKey: QWEN_KEY, sampleVoiceId: 'wren', ...body });
+    const previewVoiceId =
+      route === 'Keep' ? (await wrenPost('design-voice', { preview: true })).body.voiceId : undefined;
+    const rename = () => renameSync(bookDir('Book Two'), bookDir(MOVED));
+    Object.assign(stateHook, { book: 'Book Two', skip, run: how === 'renamed' ? rename : undefined });
+    const res =
+      route === 'Keep'
+        ? await wrenPost('promote-voice', { previewVoiceId })
+        : await wrenPost('design-voice', {});
+    expect(stateHook.book).toBe(''); // the hook fired
+    const sparrow = readRow(how === 'renamed' ? MOVED : 'Book Two', 'wren-sparrow');
+    expect(readPt(sparrow.overrideTtsVoices.qwen.name)).toBe('WREN-VOICE');
+    return res;
+  }
+
+  it.each([
+    ['design', 2],
+    ['Keep', 0],
+  ] as const)('%s: renamed after its cast is read, the request is refused', async (route, skip) => {
+    const res = await run(route, skip, 'renamed');
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body.code).toBe('scan_blind');
+  });
+
+  it.each([
+    ['design', 4],
+    ['Keep', 2],
+  ] as const)(
+    '%s: renamed as the unnamed-holder check reads it, the answer says to try again',
+    async (route, skip) => {
+      const res = await run(route, skip, 'renamed');
+      expect(res.status, JSON.stringify(res.body)).toBe(409);
+      expect(res.body.code).toBe('scan_blind');
+    },
+  );
+
+  it.each([
+    ['design', 2],
+    ['Keep', 0],
+  ] as const)('%s: state.json hidden for one look costs nobody a voice', async (route, skip) => {
+    await run(route, skip, 'hidden');
+  });
+});
+
 /* #6665 -- GET /api/voices reads the books' casts together, so their rechecks share one wait. */
 describe('the voice list over several books with a linked row with no file of its own (#6665)', () => {
   it('looks in all the books at once, and lists them in order', async () => {
@@ -3569,7 +3647,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
 
   it('a design from a follower whose own cast.json is hidden for one look keeps Wren her voice (#6665)', async () => {
     await start({ here: false, confirmed: true, marks: [], by: 'Three' });
-    Object.assign(castFault, { from: 'planVoiceGroups', book: 'Book Three', skip: 0 });
+    Object.assign(castFault, { from: 'planVoiceGroups', book: 'Book Three', skip: 0, inScans: true });
     await routes['the JSON design']('Book Three', SPARROW);
     expect(castFault.from).toBe(''); // the fault fired
     expect(readPt(KEY)).toBe('WREN-VOICE');
@@ -3589,6 +3667,41 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       expect(castFault.from).toBe(''); // the fault fired
       expect(readPt(KEY)).toBe('WREN-VOICE');
       expect(ptOf(readRow('Book One', 'wren'))).toBe('WREN-VOICE');
+    },
+  );
+
+  /* Each look, undone, loses a voice: the recheck there is what keeps it. */
+  it.each([
+    ['readOtherBookCast', 1, 'the JSON design', 'Two'],
+    ['landStagedDesign', 0, 'the JSON design', 'Wren'],
+    ['keptKey', 2, 'Keep', 'Wren'],
+    /* chainFollowers reads the followed book's rows for a link to a retired id. */
+    ['selfRows', 0, 'the JSON design', 'Three'],
+    ['selfRows', 0, 'Keep', 'Wren'],
+  ] as const)(
+    '%s (look %i), %s by %s: a cast.json hidden for one look costs nobody a voice (#6665)',
+    async (from, skip, route, by) => {
+      await start({ here: false, confirmed: true, marks: [], by: 'Two' });
+      if (from === 'selfRows') {
+        patch('Book Three', SPARROW, {
+          matchedFrom: { ...readRow('Book Three', SPARROW).matchedFrom, characterId: 'old-sparrow' },
+        });
+        writeFileSync(
+          join(bookDir('Book Two'), '.audiobook', 'cast-id-history.json'),
+          JSON.stringify({ schema: 1, supersededBy: { 'old-sparrow': SPARROW } }),
+        );
+      }
+      const followers = () => ['Book Two', 'Book Three', 'Book Four'].map((t) => ptOf(readRow(t, SPARROW)));
+      const before = followers();
+      const book = from === 'selfRows' ? 'Book Two' : '';
+      Object.assign(castFault, { from, book, skip, inScans: true });
+      await routes[route](...at(by, false));
+      expect(castFault.from).toBe(''); // the fault fired
+      if (by === 'Wren') expect(followers()).toEqual(before);
+      else {
+        expect(readPt(KEY)).toBe('WREN-VOICE');
+        expect(ptOf(readRow('Book One', 'wren'))).toBe('WREN-VOICE');
+      }
     },
   );
 

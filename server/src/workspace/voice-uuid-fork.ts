@@ -93,7 +93,11 @@ async function readOtherBookCast<T>(dir: string): Promise<T | null | typeof UNRE
 export async function readBookId(dir: string): Promise<string | undefined> {
   return (await readBookIdentity(dir)).bookId;
 }
-const readBookState = (dir: string) => readStateJsonWithRecovery(stateJsonPath(dir));
+/* #6665 -- no state only when state.json is missing at two looks. */
+const readBookState = (dir: string) => onRecheck(() => readStateJsonWithRecovery(stateJsonPath(dir)));
+type BookIdentity = Awaited<ReturnType<typeof readBookIdentity>>;
+/* One book of a scan, as loadOtherBooks read it; `error`: why its state.json did not read. */
+type BookRead = { cast: CastFile | null | typeof UNREADABLE; identity?: BookIdentity; error?: unknown };
 async function readBookIdentity(
   dir: string,
 ): Promise<{ bookId?: string; series?: { author: string; series: string }; castConfirmed: boolean; editEpoch: string }> {
@@ -177,34 +181,44 @@ async function loadOtherBooks(
       }
     }
   }
-  /* #6665 -- read together: a book with no cast.json waits for its second look. */
-  const casts = await Promise.all(dirs.map((dir) => readOtherBookCast<CastFile>(dir)));
+  /* #6665 -- read together: a book with no cast.json waits for its second look. Each book's
+     state.json is read straight after its own cast.json, so the gap does not grow with the
+     library. */
+  const reads = await Promise.all(
+    dirs.map(async (dir): Promise<BookRead> => {
+      const cast = await readOtherBookCast<CastFile>(dir);
+      if (cast !== UNREADABLE && !cast?.characters?.length) return { cast };
+      try {
+        return { cast, identity: await readBookIdentity(dir) };
+      } catch (error) {
+        return { cast, error };
+      }
+    }),
+  );
   for (const [i, dir] of dirs.entries()) {
-    const cast = casts[i];
+    const { cast, identity, error } = reads[i];
     /* A book folder renamed or pruned since its series was listed reads as no
        cast: blind, not "no characters" (fail-closed scan only). */
     if (failClosed && !(cast === UNREADABLE) && !cast?.characters?.length) assertBookDirStillThere(dir);
     if (cast === UNREADABLE) {
       unreadableDirs.push(resolve(dir));
       /* F1 — its state.json may still say which book and series it is. */
-      try {
-        const id = await readBookIdentity(dir);
-        unreadable.push({ dir: resolve(dir), known: true, bookId: id.bookId, series: id.series });
-      } catch {
-        unreadable.push({ dir: resolve(dir), known: false });
-      }
+      unreadable.push(
+        identity
+          ? { dir: resolve(dir), known: true, bookId: identity.bookId, series: identity.series }
+          : { dir: resolve(dir), known: false },
+      );
       continue;
     }
     if (!cast?.characters?.length) continue;
-    let identity: Awaited<ReturnType<typeof readBookIdentity>>;
-    try {
-      identity = await readBookIdentity(dir);
-    } catch (e) {
-      console.warn(`[voice-uuid-fork] skipping unreadable state.json in ${dir}: ${(e as Error).message}`);
+    if (!identity) {
+      console.warn(`[voice-uuid-fork] skipping unreadable state.json in ${dir}: ${(error as Error).message}`);
       unreadableDirs.push(resolve(dir));
       unreadable.push({ dir: resolve(dir), known: false, rows: cast.characters });
       continue;
     }
+    /* #6665 -- no id may be a folder renamed between the two reads. */
+    if (failClosed && !identity.bookId) assertBookDirStillThere(dir);
     out.push({ dir, bookId: identity.bookId, series: identity.series, rows: cast.characters });
   }
   return { books: out, unreadableDirs, unreadable };
@@ -274,7 +288,7 @@ async function chainFollowers(
   const names = async (z: Node, characterId: string): Promise<boolean> =>
     characterId === z.id || (await resolverFor(z.dir, z.rows)).resolve(characterId)?.character.id === z.id;
 
-  const selfRows = async () => (await readJson<CastFile>(castJsonPath(selfDir)))?.characters ?? [];
+  const selfRows = async () => (await onRecheck(() => readJson<CastFile>(castJsonPath(selfDir))))?.characters ?? []; // #6665
   const queue: Node[] = [{ dir: selfDir, bookId: selfBookId, id: character.id, rows: selfRows }];
   const visited = new Set([rowKey(selfDir, character.id)]);
   const followers: LinkFollower[] = [];
@@ -570,6 +584,8 @@ export async function unmovableHolderBook(bookDir: string, holds: VoiceHolds): P
   const { books } = await loadOtherBooks(resolve(bookDir));
   const book = books.find((b) => !b.bookId && b.rows.some((r) => hasOwnMark(r) && holds(r)));
   if (!book) return null;
+  /* #6665 -- renamed mid-scan, it only looked unnamed: refuse as a scan that could not see it. */
+  assertBookDirStillThere(book.dir);
   return bookLabel(book.dir, (await readBookState(book.dir))?.title);
 }
 
