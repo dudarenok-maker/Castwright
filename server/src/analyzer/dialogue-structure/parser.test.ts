@@ -42,7 +42,7 @@ describe('parser — ru dash-dialogue', () => {
     const paras = parseChapterStructure('— Сумрак — это не место, а состояние.', idx);
     expect(spansOf(paras).map((s) => s.kind)).toEqual(['speech']);
   });
-  it('dash-dialogue: candidate tag clause with NO verb match → remainder unanchored, never split', () => {
+  it('dash-dialogue: candidate tag clause with NO verb match names nobody', () => {
     const paras = parseChapterStructure('— Привет, — Ольга насмешливо посмотрела в окно.', idx);
     const speech = spansOf(paras).filter((s) => s.kind === 'speech');
     expect(speech[0].speaker?.source ?? 'unanchored').toBe('unanchored');
@@ -51,11 +51,10 @@ describe('parser — ru dash-dialogue', () => {
     const paras = parseChapterStructure('— Да, — кивнула Ольга.', idx);
     expect(spansOf(paras)[0].speaker).toEqual({ characterId: 'olga', source: 'tag-name' });
   });
-  it('dash-dialogue: TAG_OPEN fires (lowercase after dash) but clause has no speech/beat verb → downgrade to one unanchored span', () => {
+  it('dash-dialogue: a tag whose verb no list holds is cut, and names nobody (#6593)', () => {
     const paras = parseChapterStructure('— Привет, — тихо посмотрела Ольга в окно.', idx);
     const spans = spansOf(paras);
-    expect(spans).toHaveLength(1);
-    expect(spans[0].kind).toBe('speech');
+    expect(spans.map((s) => s.kind)).toEqual(['speech', 'tag']);
     expect(spans[0].speaker).toBeUndefined();
   });
   it('dash-dialogue: pronoun-only tag sets pendingPronoun, not speaker ("— Привет, — ответила она.")', () => {
@@ -1696,10 +1695,11 @@ describe('parser — #6028 a quoted fragment embedded in narration is not speech
     const body = '— Мы плывём на «Ласточке», — сказал Антон.\nОн купил лодку, которую все звали «Ласточка», и вышел в море.';
     expect(speech(body, 'ru')).toEqual(['Мы плывём на «Ласточке»,']);
   });
-  it('(d) a dash paragraph is never touched by the rule (parseDashParagraph is unchanged)', () => {
+  it('(d) a dash paragraph is never touched by the rule: the quoted fragment stays in its speech', () => {
     expect(kinds('— Мы плывём, — сказал Антон, — на «Ласточке» к берегу.', 'ru')).toEqual([
       ['speech', 'Мы плывём,'],
-      ['tag', ' — сказал Антон, — на «Ласточке» к берегу.'],
+      ['tag', ' — сказал Антон,'],
+      ['speech', ' — на «Ласточке» к берегу.'],
     ]);
   });
   it('(e) en, the same shape, is unchanged: a quote is a run there', () => {

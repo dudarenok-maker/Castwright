@@ -1,0 +1,237 @@
+import type { NameIndex } from './name-matcher.js';
+import { hasStem } from './verb-stems.js';
+
+/* #6593 — where speech and the author's words meet inside a Russian line. A dash behind
+   a punctuation mark mostly switches between the two; one behind a bare word never does.
+   Which words the author uses is an open set (hundreds of verbs), so a piece is read by
+   its grammar: a finite verb, mostly past tense, near its start. In doubt it stays
+   speech. Pure. */
+
+export interface RuPiece {
+  kind: 'speech' | 'tag';
+  start: number;
+  end: number;
+  /** On a tag: `listed` holds a verb of the language table behind the classic opening, and
+      names its speaker as it always did. `subject` is any other verb with a cast name as
+      its subject right behind it. `describes` names nobody. */
+  names?: 'listed' | 'subject' | 'describes';
+}
+
+/* A mark, closing quotes behind it, then a dash. */
+const SEAM_RE = /([,;:.!?…])([»"”’)\]]*)\s*(?:&mdash;|&ndash;|—|–|(?<=\s)--?|--?(?=\s))\s*/gu;
+
+/* The marks a tag that names its speaker opens behind. */
+const CLASSIC_MARK_RE = /(?:[,!?…]|\.{3})[»"”’)\]]*$/u;
+
+const words = (list: string): Set<string> => new Set(list.split(' '));
+
+/* Words that end like a past form (-л, -ла, -ло, -ли) and are none. */
+const NOT_PAST = words(
+  'или если ли нежели вдали издали мысли земли цели роли соли боли пули нули рули капли петли туфли рубли корабли недели постели модели отели щели ели ' +
+    'сила школа скала игла мгла смола дела тела стола угла посла козла осла орла узла пола зала бала вала котла ствола стекла кресла масла числа журнала сигнала металла канала материала подвала вокзала генерала стрела акула пчела могила кобыла кукла метла формула жила юла хула ' +
+    'дело тело зеркало начало мыло масло стекло горло одеяло число кресло весло крыло жало сало мало немало около тепло светло зло весело кисло уныло вяло смело умело мило ' +
+    'стол пол угол посол осёл козёл козел котёл котел орёл орел узел журнал сигнал металл канал материал подвал вокзал генерал капитал идеал скандал финал интервал провал обвал привал зал бал вал шквал кинжал трибунал персонал футбол протокол ствол укол раскол чехол символ престол дьявол нахал отдел предел удел пробел обстрел прицел тыл мел',
+);
+/* Past forms without -л. */
+const PAST_NO_L_RE =
+  /^(?:(?:при|про|пре|по|у|вы|за|от|до|раз|рас|под|с|в|пере|из|на|об|о|воз){0,2}(?:нёс|нес|скрёб|скреб|грёб|греб|вёз|вез|полз|лез|тёк|влёк|влек|мог|лёг|лег|мер|молк|рёк|рек|жёг|жег|тер|тёр|пер|пёр)|(?:за|при|у)тих|(?:воз|про|по|при|с)ник|исчез|(?:при|от)вык|погиб|(?:до|на|за|по)стиг|(?:о)?(?:слеп|глох|сип|хрип)|замёрз|замерз|промок)$/u;
+const PLURAL_NOUN_RE = /[ияа]тели$/u;
+const BE = words('был была было были');
+
+function isPast(word: string): boolean {
+  if (/(?:л[аои]сь|лся|[бгзкрсх]ся)$/u.test(word)) return true;
+  if (NOT_PAST.has(word) || PLURAL_NOUN_RE.test(word) || word.length < 3) return false;
+  return /[аяоуыиеё]л$|л[аои]$/u.test(word) || PAST_NO_L_RE.test(word);
+}
+
+/* A present form counts only with its subject right behind it: nouns end alike. */
+const PRESENT_3RD_RE = /(?:[её]т|ит|[уюая]т)(?:ся)?$/u;
+const PRESENT_1ST_RE = /[ую](?:сь)?$/u;
+
+/* What opens a clause of the speech itself. The loose ones also open an adverb phrase of
+   the author's (`как можно тише спросил он`). */
+const LOOSE_OPENERS = words('как так все всё словно будто');
+const SPEECH_OPENERS = words(
+  'а но да или либо что чтобы кто это этот эта эти то тот та те так такой такая такие как словно будто если раз потому поэтому значит ведь вот ну все всё вся весь там где куда когда пока хотя хоть даже нет можно надо нужно который которая которое которые иначе лучше зато',
+);
+const RELATIVE_RE = /^\s*(?:(?:в|во|о|об|на|с|со|из|от|к|ко|за|у|по|для|до|над|под)\s+)?(?:что|чего|чему|чем|кто|кого|кому|кем|ком|котор\p{L}+|где|куда|откуда|когда|пока|как|сколько|чей|чья|чьё|чьи|если)(?!\p{L})/iu;
+const TO_THE_LISTENER = words(
+  'ты тебя тебе тобой тобою вы вас вам вами твой твоя твоё твое твои твоего твоей твоих твоим твою ваш ваша ваше ваши вашего вашей ваших вашим вашу',
+);
+const PRONOUN_SUBJECTS = words('он она они я');
+
+/* A neuter form behind a comma is mostly a predicate of the speech (`, — утонуло`); of these
+   the speech itself is the subject. */
+const HEARD = words('вырвалось раздалось послышалось прозвучало донеслось слышалось');
+
+/** Whether the speech so far is a subject with a relative clause and no predicate (`Тот,
+    кто это придумал,`), so that a verb behind the dash is its own. */
+function awaitsPredicate(speech: string): boolean {
+  const clauses = /[^.!?…]*$/u.exec(speech)![0].split(/[,;:—–]/u);
+  const head = clauses.slice(0, -1).join(' ').toLowerCase().match(/\p{L}+/gu) ?? [];
+  if (!head.length || !RELATIVE_RE.test(clauses.at(-1)!)) return false;
+  return !head.some(
+    (w) => isPast(w) || /^(?:я|ты|мы|вы|он|она|они)$/u.test(w) || /(?:ю|[её]шь|ишь|[её]т|ит|[ую]т|[ая]т|те)$/u.test(w),
+  );
+}
+
+interface Word {
+  text: string;
+  lower: string;
+  start: number;
+  end: number;
+}
+const wordsOf = (text: string): Word[] =>
+  [...text.matchAll(/\p{L}+(?:-\p{L}+)*/gu)].map((m) => ({
+    text: m[0],
+    lower: m[0].toLowerCase(),
+    start: m.index,
+    end: m.index + m[0].length,
+  }));
+const isCapital = (w: Word | undefined): boolean => w !== undefined && /^\p{Lu}/u.test(w.text);
+
+/* How far behind the dash the author's verb may stand. */
+const VERB_REACH = 9;
+
+/* Adverb phrases made of words that open a clause elsewhere. */
+const ADVERB_PHRASE_RE =
+  /^(?:как ни в ч[её]м не бывало|то и дело|то ли|как бы|так же|тут же|вс[её] (?:ещё|еще|так же|тем же|с тем же|с той же))(?!\p{L})/u;
+
+/** The index of the author's verb among the words of a piece that opens in lower case.
+    Behind `!` or `?` only the first word can show the piece to be speech that goes on. */
+function verbAt(piece: string, toks: Word[], loud: boolean, listed: (word: string) => boolean): number {
+  const phrase = ADVERB_PHRASE_RE.exec(piece)?.[0].length ?? 0;
+  for (let i = 0; i < Math.min(toks.length, VERB_REACH); i++) {
+    const { lower } = toks[i];
+    if (isCapital(toks[i])) continue;
+    if (SPEECH_OPENERS.has(lower) && toks[i].start >= phrase && (i === 0 || !loud)) return -1;
+    if ((isPast(lower) && !BE.has(lower)) || listed(lower)) return i;
+    const next = toks[i + 1];
+    if (PRESENT_3RD_RE.test(lower) && next && /^(?:он|она|они)$/u.test(next.lower)) return i;
+    if (PRESENT_1ST_RE.test(lower) && next?.lower === 'я') return i;
+  }
+  return -1;
+}
+
+export function ruDialoguePieces(
+  text: string,
+  openLen: number,
+  index: NameIndex,
+  /** Whether a word is a verb of saying, in any form (`спрашивает`). */
+  isTagVerb: (word: string) => boolean,
+): RuPiece[] {
+  const { speechVerbStems, beatVerbStems } = index.conventions;
+  const listedStems = [...speechVerbStems, ...beatVerbStems];
+  const seams = [...text.matchAll(SEAM_RE)]
+    .filter((m) => m.index >= openLen)
+    .map((m) => ({
+      mark: m[1],
+      sentenceEnd: /[.!?…]/u.test(m[1]),
+      at: m.index + m[1].length + m[2].length,
+      from: m.index + m[0].length,
+    }));
+
+  /** What the piece behind seam `i` is, read as the author's words; null keeps it speech. */
+  const authorPiece = (i: number, capitals: boolean): RuPiece['names'] | null => {
+    const seam = seams[i];
+    const next = seams[i + 1];
+    const piece = text.slice(seam.from, next?.at ?? text.length);
+    const toks = wordsOf(piece);
+    if (!toks.length || seam.mark === ':') return null;
+    const introduces = next?.mark === ':';
+    const sentence = /^[^.!?…]*/u.exec(piece)![0];
+    if (isCapital(toks[0]) && /^\p{Lu}/u.test(piece)) {
+      if (toks.some((w) => TO_THE_LISTENER.has(w.lower))) return null;
+      if ((seam.sentenceEnd && !capitals) || /[?!][»"”’)\]]*\s*$/u.test(piece)) return null;
+      const verb = toks.some(
+        (w, k) =>
+          (k === 0 || !isCapital(w)) && isPast(w.lower) && (seam.sentenceEnd || w.start < sentence.length),
+      );
+      return verb ? 'describes' : null;
+    }
+
+    if (toks.some((w) => w.start < sentence.length && TO_THE_LISTENER.has(w.lower))) return null;
+    /* The opening that has always named a speaker, wherever the piece holds its verb. */
+    const listed = CLASSIC_MARK_RE.test(text.slice(0, seam.at)) && hasStem(piece, listedStems, index);
+    const first = toks[0].lower;
+    const opensSpeech = SPEECH_OPENERS.has(first) && !(seam.sentenceEnd && LOOSE_OPENERS.has(first));
+    if (listed && !opensSpeech && hasStem(sentence, listedStems, index)) return 'listed';
+    if (introduces && toks.some((w) => isPast(w.lower) || isTagVerb(w.lower)))
+      return listed ? 'listed' : 'describes';
+    const verb = verbAt(piece, toks, /[!?]/u.test(seam.mark), isTagVerb);
+    if (verb < 0 || first === 'и') return null;
+    if (!seam.sentenceEnd) {
+      const closed = next?.mark === ',';
+      const neuter = /ло(?:сь)?$/u.test(toks[verb].lower) && !HEARD.has(toks[verb].lower);
+      const after = toks[verb + 1];
+      const subject = after && (PRONOUN_SUBJECTS.has(after.lower) || isCapital(after));
+      if (!subject && !isTagVerb(toks[verb].lower) && awaitsPredicate(text.slice(openLen, seam.at - 1)))
+        return null;
+      /* `Это наш лесник, — он приехал вчера` is as well one speech. */
+      const pronoun = toks.slice(0, verb).some((w) => PRONOUN_SUBJECTS.has(w.lower));
+      if (!closed && (neuter || pronoun)) return null;
+    }
+    if (listed) return 'listed';
+    return namesItsSubject(piece, toks, verb, index) ? 'subject' : 'describes';
+  };
+
+  const read = (capitals: boolean): { pieces: RuPiece[]; undecided: number } => {
+    const pieces: RuPiece[] = [];
+    let undecided = 0;
+    let state: RuPiece['kind'] = 'speech';
+    let names: RuPiece['names'];
+    let start = openLen;
+    let insideSentence = false;
+    const push = (end: number) => {
+      if (end > start) pieces.push({ kind: state, start, end, ...(names ? { names } : {}) });
+      start = end;
+    };
+    seams.forEach((seam, i) => {
+      if (state === 'tag') {
+        /* A comma closes only what opened inside a sentence (`, — сказал он, — а потом`). */
+        if (!seam.sentenceEnd && seam.mark !== ':' && !insideSentence) return;
+        push(seam.at);
+        state = 'speech';
+        names = undefined;
+        return;
+      }
+      const found = authorPiece(i, capitals);
+      if (!found) {
+        if (seam.sentenceEnd) undecided++;
+        return;
+      }
+      push(seam.at);
+      state = 'tag';
+      names = found;
+      insideSentence = !seam.sentenceEnd || !/^\p{Lu}/u.test(text.slice(seam.from));
+    });
+    push(text.length);
+    return { pieces, undecided };
+  };
+
+  const whole = read(true);
+  /* Turns run together in one line (a damaged book): `— Он уехал.` is then as well an
+     answer, and only the pieces in lower case are the author's for sure. */
+  return whole.undecided > 1 ? read(false).pieces : whole.pieces;
+}
+
+/* What may follow the subject: nothing that could be the subject itself, with the name
+   its object (`обнял Элли лесник`). */
+const AFTER_SUBJECT_RE =
+  /^(?:\s*$|\s*[,.;:!?…]|\s+(?:и|с|со|в|во|на|из|от|к|ко|не|за|под|над|по|у|без|при|через|перед|после|так)(?!\p{L}))/u;
+
+/** `обрадовалась Надя`: the verb opens the piece and a cast name in the nominative stands
+    right behind it. A name that does not decline (`Элли`) reads as the object as well,
+    so there the verb must be a reflexive one, which takes none. */
+function namesItsSubject(piece: string, toks: Word[], verb: number, index: NameIndex): boolean {
+  const name = toks[verb + 1];
+  if (verb !== 0 || !isCapital(name)) return false;
+  if (!/^\s+$/u.test(piece.slice(toks[verb].end, name.start))) return false;
+  const id = index.stems.get(index.conventions.nameStemmer(name.lower));
+  if (!id || !index.ownWords.get(id)?.has(name.lower)) return false;
+  const reflexive = /(?:ся|сь)$/u.test(toks[verb].lower);
+  const feminineVerb = /ла$/u.test(toks[verb].lower);
+  const declines = /[ая]$/u.test(name.lower) || (/[^аеёиоуыэюя]$/u.test(name.lower) && !feminineVerb);
+  if (!reflexive && !declines) return false;
+  return AFTER_SUBJECT_RE.test(piece.slice(name.end));
+}
