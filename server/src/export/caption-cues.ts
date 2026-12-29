@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import type { CaptionCue } from './caption-format.js';
 import { textHashForStale } from '../audio/segments-io.js';
 import { stripAudioTags } from '../tts/text-normalize.js';
-import { cutTags } from '../analyzer/stage2-compact.js';
+import { stripAudioTagsKeepingLines } from '../parsers/audio-tags.js';
 import { decodeAudioToPcm } from '../tts/mp3.js';
 import { transcribeSegment } from '../tts/transcribe-client.js';
 
@@ -40,9 +40,9 @@ export const LINE_MAX_CHARS = 200;
     actually joined onto stored timing. Absent `textHash` (pre-#1105
     renders) skips the check — "can't tell" stays permissive, matching how
     the frontend's own stale-chapter indicator treats the same absence. */
-function assertNotStale(id: number, currentText: string, segment: SegmentInput): void {
+function assertNotStale(id: number, currentForms: string[], segment: SegmentInput): void {
   if (!segment.textHash) return;
-  if (textHashForStale(currentText) !== segment.textHash) {
+  if (!currentForms.some((form) => textHashForStale(form) === segment.textHash)) {
     throw new Error(
       `Sentence ${id}'s manuscript text no longer matches what this chapter's audio was ` +
         `rendered from — the chapter was edited after it last rendered. Regenerate this ` +
@@ -59,11 +59,13 @@ function sentenceText(
     .map((id) => {
       const t = text[id];
       if (t === undefined) throw new Error(`No manuscript text found for sentence ${id}.`);
-      /* #6722 — the render hashes the text without its voice tags, so the check
-         does too. The caption cuts each tag with its trailing space first, so
-         `"[excited] Run` reads `"Run`, not `" Run`. */
-      assertNotStale(id, stripAudioTags(t), segment);
-      return stripAudioTags(cutTags(t));
+      /* #6722 — the caption cuts each tag by the #6708 rule, so `"[excited] Run`
+         reads `"Run`. The render hashes what `stripAudioTags` makes of its text,
+         `" Run` for that line: the current text is unedited if either form matches,
+         as the render may have read it with the tag or without. */
+      const caption = stripAudioTags(stripAudioTagsKeepingLines(t));
+      assertNotStale(id, [stripAudioTags(t), caption], segment);
+      return caption;
     })
     .join(' ');
 }

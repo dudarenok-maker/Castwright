@@ -10,6 +10,7 @@ import {
   type SegmentInput,
 } from './caption-cues.js';
 import { synthesiseChapter } from '../tts/synthesise-chapter.js';
+import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
 import { transcribeSegment } from '../tts/transcribe-client.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -327,6 +328,9 @@ describe('captions for sentences with voice tags', () => {
     ['inside German quotes', '„[excited] Raus hier!“ rief er.', '„Raus hier!“ rief er.'],
     ['at sentence start', '[sighs] He sat down.', 'He sat down.'],
     ['between sentences', TAGGED, 'He ran. Then he stopped.'],
+    ['before a straight closing quote', '"Get out! [shouting]" he cried.', '"Get out!" he cried.'],
+    ['before a curly closing quote', '“Get out! [shouting]” he cried.', '“Get out!” he cried.'],
+    ['beside the text’s own space', 'He was[emphatic]  very tired.', 'He was very tired.'],
   ])('leaves no stray space for a tag %s', async (_where, raw, expected) => {
     expect(await captionOf(raw)).toBe(expected);
   });
@@ -338,5 +342,38 @@ describe('captions for sentences with voice tags', () => {
     ['a trailing space', 'He ran. Then he stopped. '],
   ])('exports an unedited sentence with %s', async (_what, raw) => {
     expect(await captionOf(raw)).toBe('He ran. Then he stopped.');
+  });
+
+  /** The captions of a chapter rendered from `rendered` whose text now reads `current`. */
+  async function exportAfter(rendered: string, current: string) {
+    const segments = await renderSegments([
+      { id: 1, chapterId: 1, characterId: 'narrator', text: rendered },
+    ]);
+    return buildSentenceCues(segments, { 1: current }, SPEAKERS, 'Chapter One');
+  }
+
+  const QUOTED = '“[excited] Run!” he said.';
+
+  it.each([
+    ['rendered tagged, then saved', QUOTED, extractInlineEmotion(QUOTED).text],
+    ['saved, then rendered', extractInlineEmotion(QUOTED).text, extractInlineEmotion(QUOTED).text],
+    ['saved, then tagged by hand', extractInlineEmotion(QUOTED).text, QUOTED],
+    ['a tag added inside a quote', '“Run!” he said.', QUOTED],
+    ['a tag added before a closing quote', '“Run!” he said.', '“Run! [shouting]” he said.'],
+    ['a tag added between words', 'He ran. Then he stopped.', TAGGED],
+    ['a tag removed between words', TAGGED, 'He ran. Then he stopped.'],
+    ['a tag beside two spaces, then cut', 'He was[emphatic]  very tired.', 'He was very tired.'],
+  ])('does not refuse a tag-only difference: %s', async (_what, rendered, current) => {
+    await expect(exportAfter(rendered, current)).resolves.toHaveLength(1);
+  });
+
+  it.each([
+    ['inside a tagged quote', QUOTED, '“[excited] Hide!” he said.'],
+    ['where the tag was also removed', QUOTED, '“Hide!” he said.'],
+    ['where a tag was also added', '“Run!” he said.', '“[excited] Hide!” he said.'],
+    ['joining two words', 'He was very tired.', 'He wasvery tired.'],
+    ['in bracketed text that is not a tag', BRACKETED, 'The note read [sigh] in the margin.'],
+  ])('refuses words changed %s', async (_what, rendered, current) => {
+    await expect(exportAfter(rendered, current)).rejects.toThrow(/no longer matches/);
   });
 });
