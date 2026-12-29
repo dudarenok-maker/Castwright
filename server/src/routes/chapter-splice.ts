@@ -66,6 +66,7 @@ import {
   buildSynthReplacements,
   isRerecordableSegment,
   findDivergentSentences,
+  renderStamps,
 } from '../audio/build-synth-replacement.js';
 import type { SentenceOutput } from '../handoff/schemas.js';
 import { prepareChapterAudio } from '../audio/finalize-chapter-write.js';
@@ -549,6 +550,7 @@ chapterSpliceRouter.post(
               // replaces (or clears) the prior render's instead of keeping it.
               renderedFallbackEngine: s?.renderedFallbackEngine,
               renderedFallbackCharacterId: s?.renderedFallbackCharacterId,
+              stamps: renderStamps(r.segments),
               /* fs-51 follow-up — the signal-QA gate only actually evaluates a
                  verdict when `maxSegmentRerecords > 0` (synthesiseChapter's own
                  gate); ASR only runs when `asrOn`. Without these flags,

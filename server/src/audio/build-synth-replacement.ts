@@ -26,6 +26,26 @@ export function isRerecordableSegment(seg: ChapterSegment): boolean {
   return seg.kind !== 'title' && seg.sentenceIds.length > 0;
 }
 
+/** #6724 — the per-segment stamps that describe a render's audio and text. All
+    keys are required: `undefined` means "the new take has none", which removes
+    the old one. */
+export type RenderStamps = {
+  [K in 'textHash' | 'instructHash' | 'decodeCapHit' | 'quarantined']: ChapterSegment[K];
+};
+
+/** The stamps of a fresh one-segment render. Hashes are per group (one
+    sentence), so a re-record that rendered several groups (a legacy
+    multi-sentence segment) has no single hash and takes none. */
+export function renderStamps(segments: readonly ChapterSegment[] | undefined): RenderStamps {
+  const only = segments?.length === 1 ? segments[0] : undefined;
+  return {
+    textHash: only?.textHash,
+    instructHash: only?.instructHash,
+    decodeCapHit: segments?.some((s) => s.decodeCapHit) || undefined,
+    quarantined: segments?.some((s) => s.quarantined) || undefined,
+  };
+}
+
 export interface SynthOutput {
   pcm: Buffer;
   sampleRate: number;
@@ -87,6 +107,9 @@ export interface SynthOutput {
       render", never "not wired through". */
   renderedFallbackEngine: ChapterSegment['renderedFallbackEngine'];
   renderedFallbackCharacterId: ChapterSegment['renderedFallbackCharacterId'];
+  /** #6724 — this take's render stamps (`renderStamps`). Required, like
+      `voiceSubstitutedFrom`. */
+  stamps: RenderStamps;
 }
 
 export interface BuildSynthReplacementsOpts {
@@ -149,6 +172,8 @@ export async function buildSynthReplacements(
       // take), and a fallback take must stamp its own.
       renderedFallbackEngine: out.renderedFallbackEngine,
       renderedFallbackCharacterId: out.renderedFallbackCharacterId,
+      // #6724 — UNCONDITIONAL too: the old hashes describe the old words.
+      ...out.stamps,
     };
     replacements.push({
       startSegmentIndex: i,

@@ -37,6 +37,7 @@ Chapter audio is loudness-normalised to a fixed integrated target (−16 LUFS) o
 5. Gain is sample-count-preserving (`applyGainToPcm`), so a remix never shifts downstream timings or changes duration.
 6. A splice and a full regen of the same chapter mutually displace each other (`chapter-job-coordination.ts` + `abortInFlightChapterJob`) — they must never both write the chapter's files.
 7. The splice and audio-QA repair routes MUST call `assertDecodedBaseMatchesSegments` right after decoding the base, so a decode shorter than its segments is refused before any offset is applied (#5593). In the splice route that is also before `abortInFlightChapterJob`: a refusal advising "generate the chapter again" must not first kill the running render that would fix it (M2).
+8. A re-recorded segment takes the new take's `textHash`, `instructHash`, `decodeCapHit` and `quarantined` (`renderStamps`), and one the take does not set is removed; a remix and every untouched segment keep theirs. The hashes are never recomputed outside `synthesiseChapter` (#6724). Pinned by `server/src/routes/chapter-splice-rerecord-stamps.test.ts`.
 
 ## Test plan
 
