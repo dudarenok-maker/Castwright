@@ -333,7 +333,7 @@ const VOICE_WORD_RE = /^(?:voice|stimme)$/u;
 
 /** #6713 — the subject of the verb, where the name nearest to it is not: that name stands in
     a phrase (`turning to Alice`), between the commas behind the subject, or is the object of
-    an earlier verb (`sah Tom an und sagte`). The subject is the first name or subject pronoun
+    an earlier verb (`kissed Tom and said`). The subject is the first name or subject pronoun
     of that sentence. Null where the nearest name stands, or nothing tells otherwise. */
 function subjectBehind(
   text: string,
@@ -392,8 +392,8 @@ function subjectBehind(
   const aside =
     /^\p{L}*,\s*[^,]*,\s*$/u.test(between) &&
     !/^\p{L}*,\s*$/u.test(text.slice(subject.start + subject.tok.length, nearest.start));
-  /* `… Tom und sagte`, `… Tom an und sagte`. Not behind a comma: in `Als Anna ging, stand
-     Tom auf und sagte` the name is the subject of its own clause. */
+  /* `… Tom and said`, `… to Tom and said`. Not behind a comma: in `As Anna left, up stood
+     Tom and said` the name is the subject of its own clause. */
   const object =
     !/[,;:]/u.test(text.slice(subject.start, nearest.start)) &&
     /* `when in walked Tom and said`: a new clause, comma or no. */
@@ -404,7 +404,7 @@ function subjectBehind(
     (at === verbIdx - 2 ||
       (at === verbIdx - 3 && phrasePrepositions.includes(toks[verbIdx - 2].tok)));
   if (!aside && !object && !opensPhrase(at, nearest.id)) return null;
-  /* `bei Tom war, sagt Tom`: a name or pronoun right behind the verb is the subject. `at
+  /* `with Tom, said Ben`: a name or pronoun right behind the verb is the subject. `at
      Ben, who said` (`who` and `whose` need no comma): the name in the phrase is. So is it
      in `listened to Tom saying`. */
   let behind = verbIdx + 1;
@@ -421,7 +421,7 @@ function subjectBehind(
     toks[verbIdx].tok.endsWith('ing') &&
     !text.slice(nearest.start, toks[verbIdx].start).includes(',');
   const after = toks[behind]?.tok;
-  /* `Als er an Modei vorüberging, sagte er`: there the pronoun is the subject found. */
+  /* Where the subject found is a pronoun, one behind the verb only repeats it. */
   const pronounBehind = id !== undefined && after !== undefined && isPronounToken(after, index);
   const nameBehind = after !== undefined && rosterIdOf(after, index) !== null;
   if (relative || participle || pronounBehind || nameBehind) return null;
