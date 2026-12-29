@@ -326,3 +326,67 @@ test('renormalizeRequirementsCrlf restores all missing files when multiple are u
 
   fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
+
+// #6548 — Pinokio reads no exit code, so every failure of the command line has to print
+// `Error:`. Each runs offline: a local `origin`, and a preload that answers for the API.
+const { spawnSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
+
+/**
+ * Run resolve-release.js in a scratch clone.
+ * @param {{origin?: boolean, tag?: string, api: string}} setup `api` is the body of fetch().
+ */
+async function cli(t, { origin = true, tag, api }) {
+  const { scrubGitEnv } = await import(
+    pathToFileURL(path.join(__dirname, '..', '..', 'scripts', 'git-env.mjs')).href
+  );
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cw-resolve-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = scrubGitEnv();
+  const git = (cwd, ...args) => {
+    const done = spawnSync('git', args, { cwd, env, encoding: 'utf8', windowsHide: true });
+    assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`);
+  };
+  const clone = path.join(dir, 'app');
+  fs.mkdirSync(clone);
+  git(clone, 'init', '-q');
+  git(clone, 'remote', 'add', 'origin', path.join(dir, 'origin.git'));
+  if (origin) {
+    git(dir, 'init', '-q', '--bare', 'origin.git');
+    if (tag) {
+      const identity = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid'];
+      const quiet = ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=no-hooks'];
+      git(clone, ...identity, ...quiet, 'commit', '-q', '--allow-empty', '-m', 'release');
+      git(clone, 'tag', tag);
+    }
+  }
+  const preload = path.join(dir, 'api.js');
+  fs.writeFileSync(preload, `globalThis.fetch = async () => { ${api} };\n`);
+  return spawnSync(
+    process.execPath,
+    ['--require', preload, path.join(__dirname, 'resolve-release.js')],
+    { cwd: clone, env, encoding: 'utf8', windowsHide: true },
+  );
+}
+
+const published = (tag) => `return { status: 200, json: async () => ({ tag_name: '${tag}' }) };`;
+
+for (const [title, setup, status, message] of [
+  ['the fetch fails', { origin: false, api: published('v1.0.0') }, 1, /Command failed: git fetch/],
+  ['no release is published', { api: 'return { status: 404 };' }, 2, /No published Castwright/],
+  ['the API is down and there is no tag', { api: "throw new Error('offline');" }, 3, /unreachable/],
+  [
+    'the release predates Pinokio support',
+    { tag: 'v1.0.0', api: published('v1.0.0') },
+    4,
+    /release v1\.0\.0 predates Pinokio support/,
+  ],
+]) {
+  test(`${title}: the command line prints the line Pinokio stops on`, async (t) => {
+    const result = await cli(t, setup);
+    assert.equal(result.status, status, result.stderr);
+    const line = result.stderr.split('\n').find((l) => l.startsWith('Error: '));
+    assert.ok(line, `no "Error:" line in:\n${result.stderr}`);
+    assert.match(line, message);
+  });
+}

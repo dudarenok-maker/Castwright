@@ -166,6 +166,8 @@ module.exports = {
     //    exits 0 even if mkcert is unavailable (server falls back to loopback HTTP).
     //    conda: CONDA puts the step-1 mkcert on PATH. Each device still installs the
     //    mkcert root CA once (the pairing QR carries the CA fingerprint to pin).
+    //    mkcert prints `ERROR:` when it fails, which would stop Install although the
+    //    script exits 0: run-step.js holds this step's output and rewrites it.
     {
       when: `{{${HAS_STEP_HELPER}}}`,
       method: 'shell.run',

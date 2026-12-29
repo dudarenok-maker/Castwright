@@ -77,7 +77,7 @@ async function resolveTag() {
   if (decision.kind === 'tag') return decision.tag;
   if (decision.kind === 'none') {
     process.stderr.write(
-      'No published Castwright release found yet. A Pinokio install requires at least ' +
+      'Error: No published Castwright release found yet. A Pinokio install requires at least ' +
         'one published GitHub release. Please try again once a release is available.\n',
     );
     process.exit(2);
@@ -94,7 +94,7 @@ async function resolveTag() {
   const best = highestSemverTag(tags);
   if (!best) {
     process.stderr.write(
-      'GitHub Releases API unreachable and no local vX.Y.Z tag to fall back to.\n',
+      'Error: GitHub Releases API unreachable and no local vX.Y.Z tag to fall back to.\n',
     );
     process.exit(3);
   }
@@ -259,7 +259,7 @@ async function main() {
   // tag would DELETE pinokio-scripts/ from the tree, breaking Start/Stop/Update.
   if (!existsSync('pinokio-scripts/start.js')) {
     process.stderr.write(
-      `[resolve-release] release ${tag} predates Pinokio support (pinokio-scripts/ scripts absent ` +
+      `Error: [resolve-release] release ${tag} predates Pinokio support (pinokio-scripts/ scripts absent ` +
         `after checkout). Update Pinokio or wait for the next release that includes them.\n`,
     );
     process.exit(4);
@@ -269,7 +269,8 @@ async function main() {
 
 if (require.main === module) {
   main().catch((e) => {
-    process.stderr.write(`[resolve-release] ${e.message}\n`);
+    // Pinokio reads no exit code: `Error:` is what stops the script (#6548).
+    process.stderr.write(`Error: [resolve-release] ${e.message}\n`);
     process.exit(1);
   });
 }
