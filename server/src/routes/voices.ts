@@ -77,6 +77,7 @@ import {
 } from '../tts/base-voices.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
+import type { BookStateJson } from '../workspace/scan.js';
 import { borrowsVoiceLink, voiceLinkId, hasSlot, withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { apartFromOrigin, type WriteOrigin } from '../workspace/series-voice-group.js';
@@ -329,10 +330,16 @@ async function aggregateVoices(
     for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
-        const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        /* One unreadable state.json or cast.json (empty, torn) must not fail the whole
+           library: skip that book and log it. */
+        let state: BookStateJson | null;
+        try {
+          state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        } catch (e) {
+          console.error(`[voices] skipping ${bookDir}: state.json unreadable`, e);
+          continue;
+        }
         if (!state || !state.castConfirmed) continue;
-        /* One unreadable cast.json (empty, torn) must not fail the whole library:
-           skip that book and log it. */
         let cast: CastJson | null;
         try {
           cast = await readJson<CastJson>(castJsonPath(bookDir));
