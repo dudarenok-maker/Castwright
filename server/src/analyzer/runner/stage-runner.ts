@@ -31,10 +31,14 @@ export interface StageSpec<T> {
   validationSchema: z.ZodType<T>;
   /** #6490 — reads a reply that does not parse or validate, before another is asked for. */
   salvage?: (raw: string) => T | null;
+  /** #6658 — the short stage-2 reply, which an engine may send in another structured-output mode. */
+  shortReply?: true;
 }
 
 export interface EngineRequestSettings {
   structuredOutput: StructuredOutputMode;
+  /** #6658 — the mode for a `shortReply` stage; omitted = `structuredOutput`. */
+  shortReplyStructuredOutput?: StructuredOutputMode;
   maxOutputTokens: number | undefined;
   /** #3084 wave 5 — omitted/undefined = the pre-W5 wire. */
   reasoning?: ReasoningLevel;
@@ -76,7 +80,8 @@ export class StageRunner {
        below. maxOutputTokens stays read inside send(), after prepare() warms
        the catalog Auto max-output resolution depends on (wave 2b). */
     const settings = this.settings();
-    const structuredOutput = this.structuredOutput(key, spec.grammarSchema, settings);
+    const mode = (spec.shortReply && settings.shortReplyStructuredOutput) || settings.structuredOutput;
+    const structuredOutput = this.structuredOutput(key, spec.grammarSchema, mode);
     const read = (text: string) => {
       const parsed = parseAndValidate(text, spec.validationSchema);
       const salvaged = parsed.ok ? null : spec.salvage?.(text);
@@ -149,7 +154,7 @@ export class StageRunner {
         model,
         key,
         `${secondAttempt.kind} — ${summariseDetail(secondAttempt.detail)}`,
-        settings.structuredOutput,
+        mode,
       );
     } finally {
       if (tick) clearInterval(tick);
@@ -170,7 +175,7 @@ export class StageRunner {
     const model = this.transport.model;
     await writeInbox(spec.manuscriptId, spec.key, spec.promptMd);
     const settings = this.settings();
-    const structuredOutput = this.structuredOutput(spec.key, spec.grammarSchema, settings);
+    const structuredOutput = this.structuredOutput(spec.key, spec.grammarSchema, settings.structuredOutput);
 
     let text: string;
     try {
@@ -251,9 +256,8 @@ export class StageRunner {
   private structuredOutput(
     key: HandoffKey,
     grammarSchema: z.ZodType<unknown>,
-    settings: EngineRequestSettings,
+    mode: StructuredOutputMode,
   ): StructuredOutputRequest {
-    const mode = settings.structuredOutput;
     if (mode !== 'schema') return { mode };
     const draft07 = z.toJSONSchema(grammarSchema, { target: 'draft-07', reused: 'inline' }) as Record<string, unknown>;
     const adapted = this.adaptSchema(draft07);

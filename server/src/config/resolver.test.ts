@@ -416,6 +416,10 @@ describe('envCleanupCandidateKeysFromFileContent — ambient-shadowing fix (#219
     }
   });
 
+  it('#6658 - keeps an explicit Gemini structured-output line at the default: removing it changes short replies', () => {
+    expect(envCleanupCandidateKeysFromFileContent('ANALYZER_GEMINI_STRUCTURED_OUTPUT=json\n')).toEqual([]);
+  });
+
   it('marks as candidate when file value equals default', () => {
     const fileContent = 'STAGE2_MIN_COVERAGE=0.6\n';
     const candidates = envCleanupCandidateKeysFromFileContent(fileContent);

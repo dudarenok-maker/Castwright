@@ -15,7 +15,8 @@ import {
   AnalyzerReasoningUnavailableError,
 } from './errors.js';
 import { estimateInputTokens } from './runner/prompt.js';
-import { configValue } from '../config/resolver.js';
+import { configValue, resolveKnob } from '../config/resolver.js';
+import { getKnob } from '../config/registry.js';
 /* #3192 moved the Ollama URL resolver into this leaf (not user-settings.ts). */
 import { getResolvedOllamaUrl } from '../config/ollama-resolved.js';
 import { resolveEndpointApiKey, type AnalyzerEndpoint } from '../workspace/analyzer-endpoints.js';
@@ -262,6 +263,19 @@ export function assertConfiguredCapabilitiesAllowed(
       verdictTestedAtFor(record, { setting: 'structuredOutput', structuredOutput: configured.structuredOutput, reasoning: configured.reasoning }),
     );
   }
+}
+
+/** #6658 — the mode a short stage-2 reply is sent in on the Gemini API: `schema` on a `gemini-`
+    model, unless the owner chose a mode (env value or saved override) or a Test recorded `schema`
+    rejected at this reasoning level. Gemma keeps the configured mode: strict mode is unproven there.
+    The pre-run check needs no second look: it covers the configured mode, and this never picks a
+    mode that is recorded rejected. */
+export function geminiShortReplyMode(settings: UserSettings, modelId: string, reasoning: string): StructuredOutputMode {
+  const chosen = resolveKnob(getKnob('analyzer.gemini.structuredOutput')!);
+  const configured = chosen.effective as StructuredOutputMode;
+  if (chosen.source !== 'default' || !modelId.startsWith('gemini-')) return configured;
+  const record = capabilityRecordFor(settings, modelId, 'gemini');
+  return record?.control.ok && record.structuredOutput.schema?.[reasoning] === 'rejected' ? configured : 'schema';
 }
 
 /** #3084 — one target's pre-run checks (3c.10), shared by runAnalyzerPreflight and a fallback

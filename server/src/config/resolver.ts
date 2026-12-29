@@ -158,7 +158,7 @@ export function envCleanupCandidateKeysFromFileContent(fileContent: string): str
   const fileValues = parseEnvFileLines(fileContent);
 
   for (const k of allKnobs()) {
-    if (k.isPrompt || !k.env) continue;
+    if (k.isPrompt || !k.env || k.explicitDefaultMatters) continue;
 
     // Get the value from the .env file itself
     const fileValue = fileValues.get(k.env);

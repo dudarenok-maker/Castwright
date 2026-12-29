@@ -29,6 +29,8 @@ export interface ConfigKnob {
   platformDefaults?: Partial<Record<NodeJS.Platform, number | boolean | string>>;
   /** Values that were the shipped default before. "Clean up" still offers an env line holding one. */
   formerDefaults?: (number | boolean | string)[];
+  /** An env line holding the default still changes behaviour, so "Clean up" must not offer it. */
+  explicitDefaultMatters?: true;
   min?: number;
   max?: number;
   step?: number;

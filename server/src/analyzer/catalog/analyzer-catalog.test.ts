@@ -277,6 +277,18 @@ describe('buildAnalyzerCatalog', () => {
     expect(other.capability).toBeUndefined();
   });
 
+  it('#6658 - a gemini- entry label says short replies use schema, only while no mode is chosen', async () => {
+    const labels = async () => {
+      _resetCatalogCacheForTest();
+      const d = deps({ geminiApiKey: () => 'k', listGemini: vi.fn(async () => [{ id: 'gemini-3.6-flash' }, { id: 'gemma-4-31b-it' }]) });
+      return (await buildAnalyzerCatalog({ refresh: true }, d)).groups[1].models.map((m) => m.structuredOutput.label);
+    };
+    expect(await labels()).toEqual(['json (short replies: schema)', 'json']);
+    vi.stubEnv('ANALYZER_GEMINI_STRUCTURED_OUTPUT', 'json');
+    expect(await labels()).toEqual(['json', 'json']);
+    vi.unstubAllEnvs();
+  });
+
   it('A3 — drops an Ollama Test record once the installed digest differs, and keeps it while it matches', async () => {
     const rec = {
       serverUrl: 'http://localhost:11434',

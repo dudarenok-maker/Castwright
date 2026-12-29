@@ -48,6 +48,31 @@ The format follows the engine in use when a chapter starts. A local or endpoint 
 
 On English, the short format took about 22% of the time of the full one on the local model and about 21% on Gemini. Gemini results of the test (score of the short format against the full one): Spanish +1.38 (short took 42% of the time of the full one), French -0.26 (40%), German +1.99, English -0.58 over all 119 passages (+0.77 on the first 60, where the test stopped). Joining wrapped lines (#6301) stays English only, so a wrapped chapter in another language runs full text.
 
+## Decision 2026-12-30: strict mode for Gemini's short replies (#6658)
+
+The owner decided that the short stage-2 reply is sent to the Gemini API in structured-output mode `schema`, although `analyzer.gemini.structuredOutput` still defaults to `json`.
+
+The rule:
+
+- Only the short stage-2 call. Stage 1, the long stage 2 (a fallback included), emotion, script review, escalation and persona keep the setting's mode.
+- Only model ids that start with `gemini-`. Gemma models on the same API keep the setting's mode: strict mode is not proven there.
+- Only while no mode is chosen. An env value (`ANALYZER_GEMINI_STRUCTURED_OUTPUT`) or a saved override applies to the short call too, an explicit `json` included. Because of that, "Clean up" no longer offers to remove an env line that holds the default.
+- If a model Test recorded `schema` as rejected at the reasoning level in use, the short call uses `json`. The pre-run check still covers the configured mode, which the other calls use.
+- Ollama and OpenAI-compatible endpoints are unchanged.
+
+An invalid-output error names the mode the call used. The model label of a `gemini-` model reads `json (short replies: schema)`, and the format matrix records `json, units schema` in its result header.
+
+What was measured:
+
+| Figure | `schema` | `json` |
+|---|---|---|
+| Malformed short replies | 0 of 62 | 6 of 39 |
+| English speaker accuracy (35 passages, `gemini-3.5-flash-lite`) | -0.24 points against `json`, 95% interval -1.23 to +0.46 | |
+| Time (24 passages, `gemini-3.1-flash-lite`) | 1.06x of `json`, 10% more output tokens | |
+| Japanese rejected replies | 5 of 36 | 14 of 37 |
+
+Speaker accuracy in Japanese in strict mode is not measured yet.
+
 ## Revision 2026-12-26: cast order, and the text before the numbered lines (#6294)
 
 Where this section and an older one disagree, this section wins.
@@ -907,7 +932,7 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 - **Word-free paragraphs** (an empty `""`, a dash-only line, `* * *`, Coalfall's closing `---`) yield no unit and no stored sentence. They hold no word, so nothing is lost to the coverage guard, and scene-break flags are computed from the body (task 9); a full-text reply that kept such a line as a sentence would differ there.
 - **Prompt cost.** The units prompt carries the body twice; measured on 2026-12-26 it reads 23% more input tokens than the long format's. Chunk budgets stay sized for the full-text shape, because a fallback re-runs the same span in full text.
 - **Pretty-printing.** The skill asks for one minified line, and no grammar forces it. A model that indents its reply spends about twice the tokens (pretty-printed tuples measured 0.41 to 0.45 of a minified full-text reply, though only 0.28 to 0.30 of today's raw replies, which are pretty-printed too) and can miss the 0.40 bar; the bar reads emitted tokens, so this shows up rather than hiding.
-- **Gemini JSON mode with no schema** (its default) relies on the prompt alone for the shape; the runner's one validation retry applies.
+- **Gemini JSON mode with no schema** (a Gemma model, a chosen `json`, or a recorded `schema` rejection; see "Decision 2026-12-30") relies on the prompt alone for the shape; the runner's one validation retry applies.
 - **Other readers of stage-2 files.** The attribution-eval harness calls `attributeChapterStage2` directly and passes `outputShapeOverride: 'full'`, so it never takes the units path. `scripts/diff-analysis-ab.mjs` and `readHandoffCalls` do not see `stagec2` or `stagef2` files.
 - **Structure engine off** (`analyzer.structure.enabled`): units are skipped for the run, so the saving is lost there.
 - **Wrapped chapters** the join rule refuses, and those in other languages than English, run full text, so the saving is lost there (#6301).

@@ -92,9 +92,10 @@ export const KNOBS: ConfigKnob[] = [
     env: 'ANALYZER_GEMINI_STRUCTURED_OUTPUT',
     group: 'analyzer-sampling',
     label: 'Gemini structured output',
-    help: '"json" (default) sets responseMimeType application/json only — today\'s request. "schema" also sends the stage schema as responseJsonSchema, reduced to the keywords Gemini documents (length, pattern and non-integer exclusive-minimum constraints are dropped and listed in the debug log). "off" sends neither. Every reply is still validated against the full schema and retried once in every mode. The default moves to "schema" only after on-box measurement.',
+    help: '"json" (default) sets responseMimeType application/json only — today\'s request. "schema" also sends the stage schema as responseJsonSchema, reduced to the keywords Gemini documents (length, pattern and non-integer exclusive-minimum constraints are dropped and listed in the debug log). "off" sends neither. Every reply is still validated against the full schema and retried once in every mode. One exception: while no mode is set (no environment value and no saved setting), the short stage-2 reply on a gemini- model is sent as "schema", unless a model Test recorded "schema" as rejected. A mode you set applies to that reply too, "json" included.',
     type: 'enum', options: ['schema', 'json', 'off'],
     default: 'json', // ← today's Gemini request: responseMimeType only (gemini.ts:729 on 46e62a34)
+    explicitDefaultMatters: true,
     apply: 'live', risk: 'medium',
   },
   {

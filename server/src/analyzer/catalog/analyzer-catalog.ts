@@ -20,6 +20,7 @@ import {
   ALL_STRUCTURED_OUTPUT_MODES,
   STAGE_GRAMMAR_SCHEMAS,
   capabilityRecordFor,
+  geminiShortReplyMode,
   draft07,
   plannedTestRequestCount,
   type ModelCapabilityRecord,
@@ -343,7 +344,11 @@ function toEntry(
     structuredOutput: {
       mode: ctx.mode,
       dropped,
-      label: structuredOutputLabel(ctx.mode, dropped, capability, level),
+      label:
+        /* #6658 — the mode above is not the short stage-2 reply's while no mode is chosen. */
+        ctx.kind === 'gemini' && geminiShortReplyMode(ctx.settings, raw.id, level) !== ctx.mode
+          ? `${ctx.mode} (short replies: schema)`
+          : structuredOutputLabel(ctx.mode, dropped, capability, level),
       ...(outcome ? { outcome } : {}),
       ...(outcomeTestedAt ? { outcomeTestedAt } : {}),
     },

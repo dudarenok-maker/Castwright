@@ -21,6 +21,8 @@ vi.mock('@google/genai', async (importOriginal) => {
 const { OllamaAnalyzer } = await import('./ollama.js');
 const { GeminiAnalyzer } = await import('./gemini.js');
 const { geminiRateLimiter } = await import('./rate-limit.js');
+const { _setUserSettingsCacheForTest, _resetUserSettingsCache } = await import('../workspace/user-settings.js');
+const { AnalyzerInvalidOutputError } = await import('./errors.js');
 
 const HANDOFF_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'handoff');
 const ID = 'm_structured_output_settings';
@@ -33,6 +35,7 @@ const VALID = JSON.stringify({
 let server: Server;
 let url = '';
 let bodies: Array<Record<string, unknown>> = [];
+let ollamaReply = VALID;
 
 beforeAll(async () => {
   process.env.CASTWRIGHT_VRAM_SAMPLE = '0';
@@ -50,7 +53,7 @@ beforeAll(async () => {
       }
       bodies.push(JSON.parse(raw) as Record<string, unknown>);
       res.writeHead(200, { 'content-type': 'application/x-ndjson' });
-      res.write(JSON.stringify({ message: { role: 'assistant', content: VALID }, done: false }) + '\n');
+      res.write(JSON.stringify({ message: { role: 'assistant', content: ollamaReply }, done: false }) + '\n');
       res.end(JSON.stringify({ message: { role: 'assistant', content: '' }, done: true, done_reason: 'stop' }) + '\n');
     });
   });
@@ -72,6 +75,8 @@ afterAll(async () => {
 
 beforeEach(() => {
   bodies = [];
+  ollamaReply = VALID;
+  _setUserSettingsCacheForTest({});
   generateContentStream.mockReset();
   geminiRateLimiter._reset();
 });
@@ -79,6 +84,7 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.ANALYZER_OLLAMA_STRUCTURED_OUTPUT;
   delete process.env.ANALYZER_GEMINI_STRUCTURED_OUTPUT;
+  _resetUserSettingsCache();
 });
 
 describe('analyzer.ollama.structuredOutput reaches the /api/chat body', () => {
@@ -129,5 +135,102 @@ describe('analyzer.gemini.structuredOutput reaches generateContentStream config'
     await new GeminiAnalyzer({ apiKey: 'k', model: 'gemini-3.5-flash-lite' }).runStage1Chapter(ID, 1, '# p', {});
     expect(config()).not.toHaveProperty('responseMimeType');
     expect(config()).not.toHaveProperty('responseJsonSchema');
+  });
+});
+
+/* #6658 - the short stage-2 reply on a Gemini model goes out in schema mode unless a mode was chosen. */
+describe('short stage-2 replies on Gemini (#6658)', () => {
+  const UNITS = JSON.stringify({ u: [[1, 'Leave', 'oduvan']] });
+  const FULL = JSON.stringify({ sentences: [{ id: 1, chapterId: 1, characterId: 'narrator', text: 'Leave.' }] });
+  const MODEL = 'gemini-3.5-flash-lite';
+  const reply = (text: string) =>
+    generateContentStream.mockImplementation(async () =>
+      (async function* () {
+        yield {
+          text,
+          candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }],
+          usageMetadata: { promptTokenCount: 10 },
+        };
+      })(),
+    );
+  const config = () => (generateContentStream.mock.calls[0][0] as { config: Record<string, unknown> }).config;
+  const units = async (model = MODEL) => {
+    reply(UNITS);
+    await new GeminiAnalyzer({ apiKey: 'k', model }).runStage2ChapterUnits(ID, 1, '# p', {});
+    return config();
+  };
+  const rejected = (level: string) => ({
+    analyzerCapabilitiesByModel: {
+      [MODEL]: {
+        serverUrl: 'gemini',
+        testedAt: '2026-09-11T10:00:00.000Z',
+        control: { ok: true as const },
+        structuredOutput: { schema: { [level]: 'rejected' as const } },
+        reasoning: {},
+      },
+    },
+  });
+
+  it('sends the adapted schema by default', async () => {
+    const sent = await units();
+    expect(sent.responseMimeType).toBe('application/json');
+    expect(sent.responseJsonSchema).toMatchObject({ type: 'object', properties: { u: { type: 'array' } } });
+    expect(sent.responseJsonSchema).not.toHaveProperty('$schema');
+  });
+
+  it('leaves the long stage-2 call in json', async () => {
+    reply(FULL);
+    await new GeminiAnalyzer({ apiKey: 'k', model: MODEL }).runStage2Chapter(ID, 1, '# p', {});
+    expect(config().responseMimeType).toBe('application/json');
+    expect(config()).not.toHaveProperty('responseJsonSchema');
+  });
+
+  it('leaves a Gemma model in json', async () => {
+    const sent = await units('gemma-4-31b-it');
+    expect(sent.responseMimeType).toBe('application/json');
+    expect(sent).not.toHaveProperty('responseJsonSchema');
+  });
+
+  it.each(['json', 'off'])('honours %s set in the environment', async (mode) => {
+    process.env.ANALYZER_GEMINI_STRUCTURED_OUTPUT = mode;
+    const sent = await units();
+    expect(sent).not.toHaveProperty('responseJsonSchema');
+    expect(sent.responseMimeType).toBe(mode === 'json' ? 'application/json' : undefined);
+  });
+
+  it.each(['json', 'off'])('honours %s saved as an override', async (mode) => {
+    _setUserSettingsCacheForTest({ configOverrides: { 'analyzer.gemini.structuredOutput': mode } });
+    const sent = await units();
+    expect(sent).not.toHaveProperty('responseJsonSchema');
+    expect(sent.responseMimeType).toBe(mode === 'json' ? 'application/json' : undefined);
+  });
+
+  it('falls back to json when schema was recorded rejected at the level in use', async () => {
+    _setUserSettingsCacheForTest(rejected('model-default'));
+    const sent = await units();
+    expect(sent.responseMimeType).toBe('application/json');
+    expect(sent).not.toHaveProperty('responseJsonSchema');
+  });
+
+  it('keeps schema when the rejection was recorded at another level', async () => {
+    _setUserSettingsCacheForTest(rejected('high'));
+    expect(await units()).toHaveProperty('responseJsonSchema');
+  });
+
+  it('names schema in the invalid-output error of a short call, json in a long one', async () => {
+    reply('not json');
+    const analyzer = new GeminiAnalyzer({ apiKey: 'k', model: MODEL });
+    const short = await analyzer.runStage2ChapterUnits(ID, 1, '# p', {}).catch((e: unknown) => e);
+    expect(short).toBeInstanceOf(AnalyzerInvalidOutputError);
+    expect(short).toMatchObject({ structuredOutputMode: 'schema' });
+    const long = await analyzer.runStage2Chapter(ID, 1, '# p', {}).catch((e: unknown) => e);
+    expect(long).toMatchObject({ structuredOutputMode: 'json' });
+  });
+
+  it("does not change Ollama's short call", async () => {
+    process.env.ANALYZER_OLLAMA_STRUCTURED_OUTPUT = 'json';
+    ollamaReply = UNITS;
+    await new OllamaAnalyzer({ url, model: 'qwen3.5:4b' }).runStage2ChapterUnits(ID, 1, '# p', {});
+    expect(bodies[0].format).toBe('json');
   });
 });

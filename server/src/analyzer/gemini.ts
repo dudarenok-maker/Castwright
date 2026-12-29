@@ -14,6 +14,7 @@ import { configValue } from '../config/resolver.js';
 import { resolveGeminiMaxOutputTokens } from './capacity.js';
 import { getCachedUserSettings } from '../workspace/user-settings.js';
 import { resolveReasoningSetting } from './reasoning.js';
+import { geminiShortReplyMode } from './capabilities.js';
 import { requestMaxOutputTokens, resolveExtraParamsSetting } from './runner/extra-params.js';
 
 /* Re-exports for backward compatibility — callers and tests that imported
@@ -45,11 +46,13 @@ export class GeminiAnalyzer extends TransportAnalyzer {
            maxOutputTokens reads the catalog the transport's prepare() warmed. */
         settings: () => {
           const extraParams = resolveExtraParamsSetting(getCachedUserSettings(), { engine: 'gemini' });
+          const reasoning = resolveReasoningSetting(getCachedUserSettings(), { engine: 'gemini', model: opts.model });
           return {
             structuredOutput: configValue<StructuredOutputMode>('analyzer.gemini.structuredOutput'),
+            shortReplyStructuredOutput: geminiShortReplyMode(getCachedUserSettings(), opts.model, reasoning),
             /* P19 — the model's output limit, or the payload's own cap. */
             maxOutputTokens: requestMaxOutputTokens('gemini', extraParams, () => resolveGeminiMaxOutputTokens(opts.model)),
-            reasoning: resolveReasoningSetting(getCachedUserSettings(), { engine: 'gemini', model: opts.model }),
+            reasoning,
             extraParams,
           };
         },

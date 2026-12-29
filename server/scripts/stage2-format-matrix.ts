@@ -270,7 +270,7 @@ async function run(offline = false): Promise<number> {
     return 1;
   }
 
-  const [{ configValue }, capacityModule, settings, reasoning, prompt, numCtx, reuse] =
+  const [{ configValue }, capacityModule, settings, reasoning, prompt, numCtx, reuse, capabilities] =
     await Promise.all([
       import('../src/config/resolver.js'),
       import('../src/analyzer/capacity.js'),
@@ -279,6 +279,7 @@ async function run(offline = false): Promise<number> {
       import('../src/analyzer/runner/prompt.js'),
       import('../src/analyzer/ollama-settings.js'),
       import('../src/analyzer/attribution-eval/format-matrix/reuse.js'),
+      import('../src/analyzer/capabilities.js'),
     ]);
 
   let model: string;
@@ -326,17 +327,21 @@ async function run(offline = false): Promise<number> {
     console.error(`[format-matrix] no saved result of ${model} gives its context size`);
     return 1;
   }
+  const level = reasoning.resolveReasoningSetting(settings.getCachedUserSettings(), { engine, model });
+  const mode = configValue<string>(
+    engine === 'local' ? 'analyzer.ollama.structuredOutput' : 'analyzer.gemini.structuredOutput',
+  );
+  /* #6658 — the short arm of a Gemini run can go out in another mode than the full one. */
+  const unitsMode =
+    engine === 'gemini'
+      ? capabilities.geminiShortReplyMode(settings.getCachedUserSettings(), model, level)
+      : mode;
   const header = {
     build: BUILD,
     model,
     contextSize,
-    reasoning: reasoning.resolveReasoningSetting(settings.getCachedUserSettings(), {
-      engine,
-      model,
-    }),
-    structuredOutput: configValue<string>(
-      engine === 'local' ? 'analyzer.ollama.structuredOutput' : 'analyzer.gemini.structuredOutput',
-    ),
+    reasoning: level,
+    structuredOutput: unitsMode === mode ? mode : `${mode}, units ${unitsMode}`,
   };
   console.log(`[format-matrix] ${engine} ${group}: ${JSON.stringify(header)}`);
 
