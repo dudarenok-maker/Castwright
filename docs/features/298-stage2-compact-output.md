@@ -16,9 +16,9 @@ owner: null
 
 Stage 2 asks the model for one JSON entry per sentence **including the sentence's full text**, so annotating a book means regenerating it. On the one measured call (issue #2366, local `qwen36-cw-iq4-32k`, *Ночной дозор*) the model wrote 13,720 output tokens against 7,910 input, and generation was 99.1% of the call.
 
-This plan adds a second output shape, on by default, for the languages `UNIT_LANGUAGES` lists for the analyzer engine in use when the chapter starts (`en` for `local` and `openai`, none for `gemini` since 2026-12-25), used only while the structure engine is on, and only for chapters without line breaks inside their paragraphs or, since #6301, chapters of any book format whose broken lines can be joined (see "Wrapped text"). The server splits each stage-2 call's body into numbered **units** (the dialogue-structure parser's speech/tag/narration spans, then sentences inside each span), shows them to the model as numbered lines, and the model answers one positional tuple per unit, in unit order: `[n, w, who]` (`n` is the line's number; `w` echoes the unit's first word, to catch a shifted reply), plus an optional third element of extras (emotion, confidence, and a `split` for a unit that holds two speakers). The server rebuilds `SentenceOutput[]` from its own body slices, so nothing downstream changes. A reply that fails any check is discarded whole and that one call is repeated in today's full-text shape. Every other language, every wrapped chapter that is not joined, and every call while the knob is `full`, is today's full-text call, byte-identical.
+This plan adds a second output shape, on by default, for the languages `UNIT_LANGUAGES` lists for the analyzer engine in use when the chapter starts (`en`, `de`, `es`, `fr`, `ja`, `zh` for `local`, `en`, `de`, `es`, `fr` for `gemini`, `en` for `openai`; see "Decision 2026-12-29"), used only while the structure engine is on, and only for chapters without line breaks inside their paragraphs or, since #6301, chapters of any book format whose broken lines can be joined (see "Wrapped text"). The server splits each stage-2 call's body into numbered **units** (the dialogue-structure parser's speech/tag/narration spans, then sentences inside each span), shows them to the model as numbered lines, and the model answers one positional tuple per unit, in unit order: `[n, w, who]` (`n` is the line's number; `w` echoes the unit's first word, to catch a shifted reply), plus an optional third element of extras (emotion, confidence, and a `split` for a unit that holds two speakers). The server rebuilds `SentenceOutput[]` from its own body slices, so nothing downstream changes. A reply that fails any check is discarded whole and that one call is repeated in today's full-text shape. Every other language, every wrapped chapter that is not joined, and every call while the knob is `full`, is today's full-text call, byte-identical.
 
-The default is `compact` (English only, and not on Gemini, through `UNIT_LANGUAGES`); `full` is the opt-out.
+The default is `compact`, for the languages `UNIT_LANGUAGES` lists for the engine; `full` is the opt-out.
 
 ## Decision 2026-12-24: on by default
 
@@ -35,6 +35,18 @@ What is known at this point:
 The owner decided on 2026-12-25 that the units shape is not used on the Gemini analyzer engine, until the full format test (#6180) says otherwise. In the #6180 pilot, Gemini's short replies for both English passages were rejected and redone in full text (9 of 12 passages over six languages had a rejection); one English passage went from 14 s to 27 s, the other from 92 s to 57 s. `UNIT_LANGUAGES.gemini` is empty, so `compact` and `shadow` both run full text on Gemini. The knob's values and default are unchanged, and `local` and `openai` keep `en`.
 
 The format follows the engine in use when a chapter starts. A local or endpoint run that falls back to Gemini asks for full text from then on, whether phase 0 or phase 1 made the switch; a chapter already running at that moment may finish in the format it started with. A Gemini run has no fallback.
+
+## Decision 2026-12-29: languages set from the #6180 test
+
+`UNIT_LANGUAGES` is set from the measurements of the format test (#6180, [plan 308](308-stage2-format-matrix.md)). It replaces the empty `gemini` list of "Decision 2026-12-25". The format still follows the engine in use when a chapter starts, so after a fallback a chapter gets the short format only if its language is on the new engine's list.
+
+| Engine | Languages | Note |
+|---|---|---|
+| `local` | `en`, `de`, `es`, `fr`, `ja`, `zh` | |
+| `gemini` | `en`, `de`, `es`, `fr` | Japanese and Chinese stay on the full format: `ja` had too many rejected replies, `zh` is still being measured |
+| `openai` | `en` | not measured; `en` by the owner's decision |
+
+On English, the short format took about 22% of the time of the full one on the local model and about 21% on Gemini. Gemini results of the test (score of the short format against the full one): Spanish +1.38 (short took 42% of the time of the full one), French -0.26 (40%), German +1.99, English +0.77. Joining wrapped lines (#6301) stays English only, so a wrapped chapter in another language runs full text.
 
 ## Revision 2026-12-26: cast order, and the text before the numbered lines (#6294)
 
@@ -521,8 +533,8 @@ The limit, the two-consecutive-neighbours rule and EV-RUN are unchanged. `length
 3. **Local `shadow` sample** to 100 calls and 200,000 characters, about 10 hours. It is not stopped early on rejects, because it is the only source for bars 2, 3 and 5. It stops early only when bar 3 or bar 5 has failed.
 4. Endpoint and `compact` legs. The three gate legs passed on 2026-12-23/24 and are rerun only if the gate code changes.
 5. **Read the speech units that differ** between units and fullA after the run: up to 50, picked by script, with the two answers shown in random order. This is the only check of which format is right. It does not decide the row; the result goes to the owner.
-6. Gemini (E125) only after every local bar holds. Since 2026-12-25 the app does not use the shape on Gemini, so E125 is settled by the #6180 test, which forces it. Numbering does not explain its bar 2 miss (1.7 and 4.4 points over the control), so it may well fail again.
-7. Superseded on 2026-12-24: the default is `compact` already (see "Decision 2026-12-24: on by default"), and since 2026-12-25 it has no effect on Gemini.
+6. Gemini (E125) only after every local bar holds. E125 is settled by the #6180 test, which forces the shape; the app uses it on Gemini again since 2026-12-29, for English, German, Spanish and French. Numbering does not explain its bar 2 miss (1.7 and 4.4 points over the control), so it may well fail again.
+7. Superseded on 2026-12-24: the default is `compact` already (see "Decision 2026-12-24: on by default"), and on Gemini it applies to English, German, Spanish and French ("Decision 2026-12-29").
 
 ## History
 
@@ -559,7 +571,7 @@ Recorded on [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366).
 
 **Settled in the design without an owner choice** (the owner may overrule any):
 
-- **Only English is switched on.** `UNIT_LANGUAGES` is a constant in code, one language list per analyzer engine (#6180): `local` and `openai` list `en`, `gemini` lists none since 2026-12-25. The evidence covers English only; a table existing does not show its splitter is good enough. zh and ja have their own sentence splitter and two-character echo (plan 308), which only the measurement override reaches. Each other language joins by a later PR that cites its own measurement.
+- **A language is switched on only from its own measurement.** `UNIT_LANGUAGES` is a constant in code, one language list per analyzer engine (#6180); the lists are in "Decision 2026-12-29". A table existing does not show its splitter is good enough. zh and ja have their own sentence splitter and two-character echo (plan 308). Each further language or engine joins by a later PR that cites its measurement.
 - **Russian waits** for a parser fix and a larger check (see "Follow-ups"). On the one Russian book, 2.8% of units held two speakers and 1.0% of words would be mis-voiced; the parser caught only 40% of Russian quote/tag seams.
 - **No per-language knob.** `UNIT_LANGUAGES` plus the one output-shape knob are the only gates, so the settings surface stays one row.
 - **Glyph ownership is positional** (revised after review: an open/close classification cannot tell a straight `"` apart, and Coalfall uses straight quotes): a glyph outside every span that touches a speech span's start joins that span's first unit, one that touches its end joins its last unit; any other word-free piece follows the precedence in "Units" (own span first, then previous unit, else next). This keeps `“Leave it,”` whole.
@@ -597,7 +609,7 @@ Recorded on [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366).
 
 ### Left to the implementer (the design leaves these open)
 
-The exact abbreviation list (seed below), how `splitUnitSentences` handles zh/ja (no engine's `UNIT_LANGUAGES` list has them; only the measurement override `outputShapeOverride: 'units'`, which no app caller passes, reaches the splitter; for zh and ja it splits after `。！？…`, plan 308), and prompt wording inside the rewritten skill sections. The shift check's rule and run length are no longer left open: they are set from the calibration.
+The exact abbreviation list (seed below), how `splitUnitSentences` handles zh/ja (for zh and ja it splits after `。！？…`, plan 308; the `local` list has both since 2026-12-29), and prompt wording inside the rewritten skill sections. The shift check's rule and run length are no longer left open: they are set from the calibration.
 
 ## Findings from reading the code
 
@@ -773,7 +785,7 @@ The units path applies to a call only when all hold:
 
 1. the knob `analyzer.stage2.outputShape` is `compact` or `shadow`;
 2. `conventionsFor(stageCall.language)` returns a table (`lang/index.ts:14-17`);
-3. that language's base code (`'en-GB'` → `'en'`) is in the list in `UNIT_LANGUAGES` for the engine in use when the chapter starts (exported from `stage2-units.ts`, value `{ local: ['en'], gemini: [], openai: ['en'] }`);
+3. that language's base code (`'en-GB'` → `'en'`) is in the list in `UNIT_LANGUAGES` for the engine in use when the chapter starts (exported from `stage2-units.ts`, value `{ local: ['en', 'de', 'es', 'fr', 'ja', 'zh'], gemini: ['en', 'de', 'es', 'fr'], openai: ['en'] }`);
 4. `analyzer.structure.enabled` is on (`server/src/config/registry.ts:1317`; see "Decisions": with the engine off, the narrator default demotes interior quote sentences);
 5. `prompt.sentenceAttribution` is not forked (decision 3);
 6. the chapter body has no line breaks inside its paragraphs (`hasWrappedLines`, "Wrapped text" below), or it is English and its lines can be joined, whatever the book format (#6301, "Which sources are joined"). In the second case every later step of the chapter reads the joined text.

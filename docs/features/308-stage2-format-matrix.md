@@ -1,6 +1,6 @@
 # 308 — Test the short stage-2 format across styles, languages and engines
 
-> Status: draft
+> Status: active. 2026-12-29: the defaults are set (see "How the default is stored"); Gemini `zh` is still being measured.
 > Issue: [#6180](https://github.com/dudarenok-maker/Castwright/issues/6180). Builds on plan [298](298-stage2-compact-output.md) (#2366).
 > URL: none (measurement tooling, then a default change).
 > Revised 2026-12-24 after an adversarial review that ran the real code on the sources: see "What the review changed".
@@ -10,6 +10,8 @@
 Decide, for each engine and language, whether the short stage-2 reply format (`compact`) should be the default, by comparing it with the full-text format (`full`) on a real model. Then set the defaults to what was measured.
 
 PR #6179 turns `compact` on for English on every engine, by owner decision, ahead of this measurement. So this plan can switch English **off**, and other languages **on**.
+
+2026-12-29: main has since moved on. It took Gemini off altogether (plan 298, "Decision 2026-12-25"), so on Gemini **undecided** meant off, and "for English, undecided means the short format stays on" held for the local model only.
 
 "End to end" here means import to stored attribution, in two parts: a scored comparison of stage 2 on many books, and an app leg through the real server and browser. Script review and audio rendering read the stored result, which has the same shape in both formats, and are not tested.
 
@@ -210,7 +212,9 @@ A later build's card sets are drawn after the earlier ones, so that cards alread
 
 ## How the default is stored
 
-`UNIT_LANGUAGES` becomes a table: `Record<'local' | 'gemini' | 'openai', readonly string[]>`, starting as `['en']` for all three, so nothing changes until the outcome is applied. `openai` (any OpenAI-compatible endpoint) keeps `['en']` as set by the owner's decision and is marked "not measured". The engine is the one configured for the job; a call that moves to the fallback engine keeps the format already chosen, as today.
+`UNIT_LANGUAGES` is a table: `Record<'local' | 'gemini' | 'openai', readonly string[]>`. Since 2026-12-29: `local` has `en`, `de`, `es`, `fr`, `ja`, `zh`; `gemini` has `en`, `de`, `es`, `fr` (Japanese and Chinese stay on the full format: `ja` had too many rejected replies, `zh` is still being measured); `openai` (any OpenAI-compatible endpoint) keeps `['en']` as set by the owner's decision and is marked "not measured". The engine is the one in use when a chapter starts, so a chapter after a fallback follows the new engine's list.
+
+Gemini results of the test (score of the short format against the full one): Spanish +1.38 (short took 42% of the time of the full one), French -0.26 (40%), German +1.99, English +0.77.
 
 The knob keeps its three values. `compact` means "short where the table allows it". If no engine keeps any language, the knob's default returns to `full`.
 
@@ -268,7 +272,7 @@ It ran the real parser and splitter on the sources and simulated the rule. The f
 - PDNC labels quotations only. Narration wrongly given to a character is reported, not gated.
 - The readers are models, tested in English and German only.
 - The result holds for the models measured.
-- Chapters with line breaks inside their paragraphs (most PDFs, hard-wrapped text files) always use `full`, whatever this test decides. The sample is unwrapped first, so it says nothing about them.
+- Chapters with line breaks inside their paragraphs (most PDFs, hard-wrapped text files) use `full` outside English, whatever this test decides; English ones are joined first where that is safe (#6301). The sample is unwrapped first, so it says nothing about them.
 
 ## Out of scope
 
