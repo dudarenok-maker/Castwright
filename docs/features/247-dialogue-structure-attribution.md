@@ -292,11 +292,13 @@ a pronoun, its gender matches the labelled speaker in 27, differs in 6 and canno
     dash-marker test. `AUDIO_TAG_CUT_RE` is the one definition of what goes with a tag: the one
     space behind it (the importer adds exactly one, so the text's own spaces stay), the whole line
     where a line holds only tags, and the space in front where a tag is typed before a closing
-    quote. No other line break changes. The short format's `cutTags` and the saving of sentences
-    (`extractInlineEmotion`, mirrored in `scripts/migrate-emotion-from-tags.mjs`) use the same
-    rule, so `was[emphatic]  very` is saved and spoken as `was very` and `“[excited] Run!”` as
-    `“Run!”`. Sentences saved before that read `“ Run!”`; the aligner takes the space out only
-    where the chapter does not hold the sentence as saved and does hold it without. **Every span offset,
+    quote. No other line break changes. The short format's `cutTags` uses the same rule, so
+    `was[emphatic]  very` is saved and spoken as `was very`. Saving sentences
+    (`extractInlineEmotion`) is different on purpose: a tag becomes a space, so `“[excited] Run!”`
+    is saved as `“ Run!”`, which is what the Generate view hashes for the tagged text kept in
+    `manuscript-edits.json`; changing it alone would mark every such chapter edited after every
+    render. The aligner takes that space out only where the chapter does not hold the sentence as
+    saved and does hold it without. **Every span offset,
     escalation snippet and `narratorSpoken` text belongs to that tag-free text, never to the stored
     body** (`scripts/paragraph-degradation-ab.mts` slices with them too). The stored text, the model prompts for stage 2 and the text sent to the voice engine
     keep their tags. Bracketed words that are not in `AUDIO_TAGS` stay. `annotateSceneBreaks`

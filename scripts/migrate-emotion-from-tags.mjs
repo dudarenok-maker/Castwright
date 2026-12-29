@@ -52,16 +52,7 @@ const EMOTION_FROM_TAG = {
   sighs: null,
   hesitant: null,
 };
-// Mirrors AUDIO_TAG_CUT_RE (server/src/parsers/audio-tags.ts).
-const ANY_TAG = `\\[(?:${AUDIO_TAGS.join('|')})\\]`;
-const ALL_TAGS_RE = new RegExp(
-  [
-    `^(?:[^\\S\\n]*${ANY_TAG})+[^\\S\\n]*(?:\\n|$)`,
-    `(?<=\\S)[^\\S\\r\\n]+${ANY_TAG}(?=["”»“」』'’](?![\\p{L}\\p{N}]))`,
-    `${ANY_TAG}[^\\S\\r\\n]?`,
-  ].join('|'),
-  'gimu',
-);
+const ALL_TAGS_RE = new RegExp(`\\s*\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*`, 'gi');
 const TAG_TOKEN_RE = new RegExp(`\\[(${AUDIO_TAGS.join('|')})\\]`, 'gi');
 
 function extractInlineEmotion(text, currentEmotion) {
@@ -75,7 +66,7 @@ function extractInlineEmotion(text, currentEmotion) {
       }
     }
   }
-  const cleaned = text.replace(ALL_TAGS_RE, '').replace(/\s+/g, ' ').trim();
+  const cleaned = text.replace(ALL_TAGS_RE, ' ').replace(/\s+/g, ' ').trim();
   return { text: cleaned, emotion };
 }
 

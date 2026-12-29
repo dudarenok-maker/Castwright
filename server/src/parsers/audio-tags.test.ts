@@ -805,6 +805,10 @@ describe('stripAudioTagsKeepingLines — the space a tag takes with it (#6708)',
     ['so [sighs] [laughs] it goes', 'so it goes'],
     ['“I know [sighs]” said Tom.', '“I know” said Tom.'],
     ['said. [sighs]"Then we wait."', 'said. "Then we wait."'],
+    ['Tom said [hesitant]“…well, no.”', 'Tom said “…well, no.”'],
+    ['Tom said [hesitant]"...well, no."', 'Tom said "...well, no."'],
+    ['“I know [sighs]”, said Tom.', '“I know”, said Tom.'],
+    ['“I know [sighs]”. “Run [sighs]”—and go.', '“I know”. “Run”—and go.'],
   ])('reads %j as %j', (stored, read) => {
     expect(stripAudioTagsKeepingLines(stored)).toBe(read);
   });

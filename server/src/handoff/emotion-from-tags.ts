@@ -17,7 +17,7 @@
    Non-emotion paralinguistic cues (emphatic/laughs/sighs/hesitant) have no
    emotion equivalent — they map to null and are simply stripped. */
 
-import { AUDIO_TAGS, stripAudioTagsKeepingLines, type AudioTag } from '../parsers/audio-tags.js';
+import { AUDIO_TAGS, type AudioTag } from '../parsers/audio-tags.js';
 import type { Emotion } from './schemas.js';
 
 /** Map the legacy audio-tag vocabulary onto the fs-25 emotion enum. Only the
@@ -33,6 +33,7 @@ export const EMOTION_FROM_TAG: Record<AudioTag, Emotion | null> = {
   hesitant: null,
 };
 
+const ALL_TAGS_RE = new RegExp(`\\s*\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*`, 'gi');
 const TAG_TOKEN_RE = new RegExp(`\\[(${AUDIO_TAGS.join('|')})\\]`, 'gi');
 
 /** Strip every known inline audio tag from `text`, and — only when
@@ -54,6 +55,6 @@ export function extractInlineEmotion(
       }
     }
   }
-  const cleaned = stripAudioTagsKeepingLines(text).replace(/\s+/g, ' ').trim();
+  const cleaned = text.replace(ALL_TAGS_RE, ' ').replace(/\s+/g, ' ').trim();
   return { text: cleaned, emotion };
 }

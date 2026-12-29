@@ -244,7 +244,58 @@ describe('#6708 a tag with the source’s own space beside it', () => {
   });
 });
 
-describe('#6708 a sentence saved as `“ Run!”`, from before a tag was cut with its space', () => {
+describe('#6708 a sentence saved with a space where its tag stood, inside any quote marks', () => {
+  const OPENING: Array<[string, string]> = [
+    ['«', '»'],
+    ['‘', '’'],
+    ["'", "'"],
+    ['»', '«'],
+    ['"', '"'],
+  ];
+  it.each(OPENING)('matches %s Run!%s', (open, close) => {
+    const body = Array(4).fill(`${open}[excited] Run!${close} said Tom.`).join('\n\n');
+    const saved = sentences(
+      Array.from({ length: 4 }).flatMap((): Array<[string, string]> => [
+        ['mara', `${open} Run!${close}`],
+        ['narrator', 'said Tom.'],
+      ]),
+    );
+    expect(run(body, saved).alignment.alignedPct).toBe(100);
+  });
+
+  const CLOSING: Array<[string, string]> = [
+    ['“', '”'],
+    ['"', '"'],
+    ['‘', '’'],
+    ["'", "'"],
+    ['«', '»'],
+    ['»', '«'],
+    ['„', '“'],
+  ];
+  it.each(CLOSING)('matches %sI know %s', (open, close) => {
+    const body = Array(4).fill(`${open}I know [sighs]${close} said Tom.`).join('\n\n');
+    const saved = sentences(
+      Array.from({ length: 4 }).flatMap((): Array<[string, string]> => [
+        ['mara', `${open}I know ${close}`],
+        ['narrator', 'said Tom.'],
+      ]),
+    );
+    expect(run(body, saved).alignment.alignedPct).toBe(100);
+  });
+});
+
+describe('#6708 a sentence saved whole, with the space before its closing quote', () => {
+  it.each(['"', '“'])('matches %sI know " said Tom.', (open) => {
+    const close = open === '"' ? '"' : '”';
+    const body = Array(4).fill(`${open}I know [sighs]${close} said Tom.`).join('\n\n');
+    const saved = sentences(
+      Array(4).fill(['narrator', `${open}I know ${close} said Tom.`] as [string, string]),
+    );
+    expect(run(body, saved).alignment.alignedPct).toBe(100);
+  });
+});
+
+describe('#6708 a sentence saved as `“ Run!”`, where the chapter reads `“Run!”`', () => {
   const body = Array(5).fill('“[excited] Run!” said Tom.').join('\n\n');
   const saved = sentences(
     Array.from({ length: 5 }).flatMap((): Array<[string, string]> => [

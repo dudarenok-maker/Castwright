@@ -167,22 +167,29 @@ function normalize(s: string): string {
   return buildNormalizedMap(s).text;
 }
 
-/* #6708 — sentences saved before a tag was cut with its own space read `“ Run!”`, or
-   `know ”`, where the chapter reads `“Run!”`. */
-const SPACE_INSIDE_OPENER_RE = /(^|[\s([{—–-])(["“„「『])[^\S\r\n]+(?=\S)/g;
-const SPACE_INSIDE_CLOSER_RE = /(\S)[^\S\r\n]+(["”」』])(?=$|[\s.,;:!?)])/g;
+/* #6708 — a saved sentence has a space where its tag stood (`extractInlineEmotion`), so it
+   reads `“ Run!”`, or `know ”`, where the chapter reads `“Run!”`. */
+const SPACE_INSIDE_OPENER_RE = /(^|[\s([{—–-])(["'«»„“‘「『])[^\S\r\n]+(?=\S)/g;
+const SPACE_INSIDE_CLOSER_RE = /(\S)[^\S\r\n]+(["'«»“”‘’」』])(?=$|[\s.,;:!?)])/g;
 
 /** A sentence's normalized search text: without voice tags, which the body does not
-    hold, and without the saved spaces above only where the body has it so. */
+    hold, and without the saved spaces above only where the body has it so. A mark that
+    both opens and closes reads either way, so each side is tried alone and together. */
 function sentenceSearchText(sentence: string, normBody: string): string {
   const bare = stripAudioTagsKeepingLines(sentence);
   const asSaved = normalize(bare);
-  const unspaced = bare
-    .replace(SPACE_INSIDE_OPENER_RE, '$1$2')
-    .replace(SPACE_INSIDE_CLOSER_RE, '$1$2');
-  if (unspaced === bare || normBody.includes(asSaved)) return asSaved;
-  const repaired = normalize(unspaced);
-  return normBody.includes(repaired) ? repaired : asSaved;
+  if (normBody.includes(asSaved)) return asSaved;
+  const opened = bare.replace(SPACE_INSIDE_OPENER_RE, '$1$2');
+  const closed = bare.replace(SPACE_INSIDE_CLOSER_RE, '$1$2');
+  const repaired = [
+    opened,
+    closed,
+    opened.replace(SPACE_INSIDE_CLOSER_RE, '$1$2'),
+    closed.replace(SPACE_INSIDE_OPENER_RE, '$1$2'),
+  ]
+    .map(normalize)
+    .find((candidate) => normBody.includes(candidate));
+  return repaired ?? asSaved;
 }
 
 /** The search term for one cached sentence.
