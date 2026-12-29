@@ -71,7 +71,11 @@ What was measured:
 | Time (24 passages, `gemini-3.1-flash-lite`) | 1.06x of `json`, 10% more output tokens | |
 | Japanese rejected replies | 5 of 36 | 14 of 37 |
 
-Speaker accuracy in Japanese in strict mode is not measured yet.
+Japanese and Chinese stay on the full format on Gemini, so the rule does not touch them today. Speaker accuracy in Japanese in strict mode is not measured; it has to be before Japanese gets the short format there.
+
+German, Spanish and French, 8 passages each, both modes side by side on `gemini-3.1-flash-lite`: no short reply was rejected in either mode. The typical passage took 0.98x, 0.83x and 1.03x as long in `schema`. The two modes gave a different speaker to 0.1%, 0.3% and 1.4% of the text; which one was right was not read. In one French passage, from a novel told in the first person, `schema` gave about six more short lines to the narrator in 3 of 3 runs. That crossed the 60% limit of the dialogue-collapse check, so the calls were repeated and the passage took 6 or 7 calls instead of 2.
+
+`gemini-3.6-flash`, `gemini-3.5-flash` and `gemini-3-flash-preview` accepted the schema in a single small request each. `gemini-3.8-flash` did not answer in time, twice. If a model refuses the schema during a run, the run stops with the "analyzer rejected the request" error, as for any mode; setting the mode to `json` avoids it.
 
 ## Revision 2026-12-26: cast order, and the text before the numbered lines (#6294)
 
