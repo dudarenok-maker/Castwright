@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="315" data-publish-id="b5c13543979b"></div>
+  <div hidden data-published-as="316" data-publish-id="b95672cf4d0d"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -921,7 +921,7 @@
         <p>The capacity rule, the two new eviction steps and the Qwen tier rule are unit-tested with fake cards; only a real card shows whether the sidecar stays under its limits. Related rows: A13 (idle Coqui reclaim, whose mixed render failed on this issue) and A132 (0.6B and 1.7B-Base do not fit together). (<a href="https://github.com/dudarenok-maker/Castwright/issues/6417">#6417</a>)</p>
         <p><strong>Owed:</strong></p>
         <ul>
-          <li><strong>Standard and Quality characters in one Qwen chapter, with one Kokoro fallback line.</strong> The two Qwen tiers never evict each other: the log shows no <code>Qwen 0.6B Base unloaded (evicted for admission)</code> and no <code>Qwen 1.7B-Base unloaded (evicted for admission)</code> line during the chapter, and each tier loads once. An idle Kokoro may be freed (<code>evicted step kokoro</code>) before a Qwen load. Record reserved memory with both tiers resident and whether a soft or hard restart follows. <strong>Failed on 2026-12-29:</strong> the sidecar crossed the hard limit mid-chapter (8856 MB reserved), drained for 3 minutes and restarted; the chapter still finished. <a href="https://github.com/dudarenok-maker/Castwright/issues/6728">#6728</a> must be fixed before this is re-run.</li>
+          <li><strong>Standard and Quality characters in one Qwen chapter, with one Kokoro fallback line.</strong> Within one sidecar process the two tiers never evict each other (no <code>... unloaded (evicted for admission)</code> line for either Qwen tier) and each loads once. An idle Kokoro may be freed (<code>evicted step kokoro</code>) before a Qwen load; a Kokoro load that finds no room logs the new <code>on the processor</code> line. Record reserved memory with both tiers resident. <strong>Pass:</strong> no hard-limit line (<code>breached the restart limit</code>) and no <code>drain grace ... expired</code> line; if the soft threshold is crossed mid-chapter, the server log shows the mid-chapter restart line from #6754 once, the sidecar restarts between two batches, and the chapter finishes with the lines made before the restart kept. <strong>Failed on 2026-12-29:</strong> the sidecar crossed the hard limit mid-chapter (8856 MB reserved), drained for 3 minutes and restarted; the chapter still finished. Fixed by <a href="https://github.com/dudarenok-maker/Castwright/issues/6728">#6728</a>; re-run on the same card and book.</li>
           <li><strong>The smallest card at hand.</strong> If a 4 GB or 6 GB card is available, load Coqui on it, then render a Quality (1.7B) line: both must still load, with the warning if over the threshold, and no <code>noCapacity</code> from the batch route.</li>
           <li><strong>Two cards.</strong> On the 2-card boot (not pinned to one card), render a chapter that opens on a Quality voice and then uses a Standard one. Both tiers load on the same card (<code>beside</code> warnings and <code>GET /api/sidecar/health</code> name one Qwen device), and neither moves during the chapter.</li>
         </ul>
