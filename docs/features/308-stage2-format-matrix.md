@@ -1,6 +1,6 @@
 # 308 — Test the short stage-2 format across styles, languages and engines
 
-> Status: active. 2026-12-29: the defaults are set (see "How the default is stored"). Results: [6180-stage2-format-matrix.md](../testing/6180-stage2-format-matrix.md). Left: the app leg on the local model.
+> Status: active. 2026-12-29: the defaults are set (see "How the default is stored"). Results: [6180-stage2-format-matrix.md](../testing/6180-stage2-format-matrix.md). The app leg passed on the local model and on Gemini (see "App leg").
 > Issue: [#6180](https://github.com/dudarenok-maker/Castwright/issues/6180). Builds on plan [298](298-stage2-compact-output.md) (#2366).
 > URL: none (measurement tooling, then a default change).
 > Revised 2026-12-24 after an adversarial review that ran the real code on the sources: see "What the review changed".
@@ -229,6 +229,23 @@ After the table is set, on a scratch workspace and the local model: *The Coalfal
 The fallback rate is reported only: a short book makes about six calls, too few to judge it.
 
 A failure of 1 to 3 on a language takes that language out of the table, corrects the report and tests of task 16, and is filed as a bug.
+
+**Result, 2026-12-29.** One short book per language with default settings. The matching `full` runs were not made, so "same chapter count in both runs" was not checked.
+
+| Engine | Language | Short calls | Rejected short replies | Source text stored once, in order |
+|---|---|--:|--:|---|
+| local | en | 4 | 0 | yes |
+| local | de | 2 | 1 (`echo-mismatch`) | yes |
+| local | es | 3 | 0 | yes |
+| local | fr | 4 | 0 | yes |
+| local | ja | 3 | 0 | yes |
+| local | zh | 3 | 0 | yes |
+| gemini | en | 4 | 0 | yes |
+| gemini | de | 2 | 1 | no: the full-format rerun dropped a `~` and misspelled a word |
+| gemini | es | 3 | 0 | yes |
+| gemini | fr | 4 | 0 | yes |
+
+The local runs used build `57997501d`; the last splitter fixes came after it. Gemini Spanish and French ran again on the final splitter (`de6a866ea`). The progress counter was read from the server's event stream, not from the screen. It ended at the total, except in an English chapter of two sentences, where the last figure sent was 1 of 2. In German it went back once on each engine, when the rejected chunk was sent again in the full format. It was not recorded for Chinese, because the test script stopped on an extra heading after the analysis had finished; the Chinese text was compared afterwards.
 
 ## Tasks
 
