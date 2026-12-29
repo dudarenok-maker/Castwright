@@ -6,7 +6,7 @@ owner: null
 
 # 318: Russian dash lines are cut where speech and narration meet (#6593)
 
-> Status: active. The parser part is built and measured. Still to come: the short-format comparison for Russian.
+> Status: active. The parser part is built and measured. Still to come: an analysis of a real Russian book (on-box row B115) and the short-format comparison for Russian.
 > Issue: [#6593](https://github.com/dudarenok-maker/Castwright/issues/6593). Follow-up of plans [298](298-stage2-compact-output.md) and [308](308-stage2-format-matrix.md). Engine: plan [247](247-dialogue-structure-attribution.md).
 > Key files, all under `server/src/`: `analyzer/dialogue-structure/ru-dash-seams.ts` (new), `parser.ts`, `paragraph-recovery.ts` and `legibility.ts` in the same folder, `parsers/audio-tags.ts`, `analyzer/stage2-coverage.ts`
 > URL surface: none (book analysis)
@@ -30,17 +30,26 @@ A Russian line of dialogue puts speech and narration in one paragraph, with only
 4. A capitalised piece is narration when it has a past-tense verb and no second-person word, and does not end in `?` or `!`.
 5. A piece that ends in a colon and dash, with a past-tense verb or a verb of saying, is narration that introduces speech.
 6. In narration, a dash behind a sentence end or a colon goes back to speech. Behind a comma it does so only if the narration opened inside a sentence.
-7. When two or more dashes behind a sentence end stay undecided in one line, several turns have run together. Capitalised pieces behind a full stop are then not cut.
+7. A lower-case piece that is one sentence and ends in `?` or `!` stays speech (`— Как? — уже ушли?`), unless it holds a listed verb of saying or a colon.
+8. Speech that pauses at a dash can look like narration: `— Я… — забыла, — сказала Элли.` When the next piece opens in lower case with a verb of saying, the piece before it was speech after all, and the line's tag stays a tag. This holds when
+   - the piece before it is a single word, or
+   - a cast name stands behind the verb, or a pronoun does and the piece before it names no cast member as its subject.
+
+   A piece that has a listed verb of saying itself gives way only when it is a single word, or to a cast name when it has no pronoun or name of its own. Otherwise the dash goes back to speech, as in `— Вчера, — сказал Игнат, — говорила Вера другое.`
+9. When two or more dashes behind a sentence end stay undecided in one line, several turns have run together. Capitalised pieces behind a full stop are then not cut.
 
 **Who speaks:**
 
-8. A listed verb of saying names the speaker, as before. A verb directly followed by a cast name in the nominative names the speaker weakly, and only in a line with no listed tag. Every other narration piece names nobody.
-9. The speech of one line is one turn, unless its listed tags point at different people.
+10. A listed verb of saying names the speaker, as before. A verb directly followed by a cast name in the nominative names the speaker weakly, and only in a line with no listed tag. Every other narration piece names nobody.
+11. The speech of one line is one turn, unless its listed tags point at different people.
 
 **Around it:**
 
-10. A voice cue that the importer put in front of the dash (`[emphatic] – Привет`) no longer hides the line. This also covers Spanish and French.
-11. A Russian turn inside a paragraph is recovered when its speech ends in `!`, `?`, `…`, `?..` or `!..`, not only in a comma: `Дверь скрипнула. — Снег! — сказала Вера.` It still needs a tag that names a cast member or the first-person narrator.
+12. A voice cue that the importer put beside a dash no longer hides anything.
+    - In front of the dash that opens the line (`[emphatic] – Привет`): every reader of such a line accepts it, in Russian, Spanish and French.
+    - Behind that dash: the coverage check (`classifyDialogueLine`) and the count of merged turns (`TURN_IN_PARAGRAPH`) accept it too.
+    - Beside a dash inside a Russian line, on either side (`— Стой! [emphatic] — сказала Вера.`): the line is cut as if the cue were not there. The analysis itself takes the cues out before it reads the lines, so this matters only to code that calls the parser directly.
+13. A Russian turn inside a paragraph is recovered when its speech ends in `!`, `?`, `…`, `?..` or `!..`, not only in a comma: `Дверь скрипнула. — Снег! — сказала Вера.` It still needs a tag that names a cast member or the first-person narrator.
 
 ## Measurements
 
@@ -53,6 +62,8 @@ The rules were written on 10 books. The other books were set aside before that a
 | Seams found | 186 of 380 (48.9%) | 364 of 380 (95.8%) | 181 of 446 (40.6%) | 431 of 446 (96.6%) |
 | Wrong cuts | 0 | 0 | 0 | 8 |
 | Words on the wrong side | 17.6% | 1.9% | 16.8% | 1.9% |
+
+**Rules 7 and 8**, and rule 12 inside a line, were added after the review of the pull request, so the figures for the set-aside books do not include them. The tuning score did not change. Of the 15,971 dash lines in the 10 tuning books, 2 are cut differently: one better, one neither better nor worse (it is wrong both ways).
 
 Seven of the 8 wrong cuts are in one paragraph, where a character retells a dialogue.
 
@@ -71,18 +82,21 @@ A second check on the set-aside books: 336 cuts that the old rule did not make, 
 | 440 | 19 of 39 | 39 of 39 | 29% | 0% |
 | 555 | 16 of 27 | 25 of 27 | 8% | 1% |
 
-**Rule 11** was added after the set-aside books were first scored. Both scores were run again on the final code and did not change; they use no cast, so they do not test this rule. Over the whole text of the 10 tuning books, with a stand-in cast taken from their tags, it recovers 153 more turns. All 153 are in book 22, which has many turns run together. About 45 of them were read, and all were real turns.
+**Rule 13** was added after the set-aside books were first scored. Both scores were run again on the final code and did not change; they use no cast, so they do not test this rule. Over the whole text of the 10 tuning books, with a stand-in cast taken from their tags, it recovers 153 more turns. All 153 are in book 22, which has many turns run together. About 45 of them were read, and all were real turns.
 
 ## Invariants to preserve
 
-- `parseDialogueSpans` (`parser.ts`) leaves for `parseRuDialogueSpans` only when the language is `ru`. Output for every other language is unchanged, except rule 10 for Spanish and French.
-- `splitEvidencedInteriorTurns` (`paragraph-recovery.ts`) keeps the length of the text, so no offset moves. Rule 11 applies to `ru` only.
-- A cast member the model named is not replaced by a newly cut piece.
+- `parseDialogueSpans` (`parser.ts`) leaves for `parseRuDialogueSpans` only when the language is `ru`. Output for every other language is unchanged, except rule 12 for Spanish and French.
+- `splitEvidencedInteriorTurns` (`paragraph-recovery.ts`) keeps the length of the text, so no offset moves. Rule 13 applies to `ru` only.
+- A cast member the model named for a piece of speech is not replaced because of a new cut. For a piece of narration, the narrator takes the place of that cast member only when the model's sentence has no dash in front (see the first known limit).
+- `narrator`, given by the model to narration inside a line, is not overwritten with the speaker of the line.
 - `AUDIO_TAG_RUN` (`parsers/audio-tags.ts`) is the one pattern for voice cues beside a dash. The mock import in `src/lib/api.ts` builds its own copy of the merged-paragraph test from `AUDIO_TAGS` and must match `TURN_IN_PARAGRAPH` in `legibility.ts`.
 - No text from the measured books goes into the repository.
 
 ## Known limits
 
+- **Narration that the model gave to a character stays with the character when its sentence keeps the dash.** In `— Снег. — Вера распахнула окно. — Бегом!`, with the middle sentence given to Вера as `— Вера распахнула окно.`, `cross-examine.ts` still takes it for a line of dialogue and marks it for review (`dash-line-keep-flag`). The prompt asks for the text word for word, dashes included, so this is a normal answer. The old parser did no better. How often it happens is what on-box row B115 measures.
+- Rule 8 needs a verb of saying in the tag. In `— Я… — забыла, — просияла Элли.` the tag is still read as speech. So is a tag whose speaker is not in the cast, when the pause before it has more than one word (`— Я… — забыла весло, — сказала соседка.`).
 - A narration piece without a finite verb is read as speech, and the pieces after it can then go wrong too.
 - A `чтобы` or `не` clause before the verb, behind a comma, stays speech.
 - A piece with a pronoun subject behind a comma stays speech when no comma and dash close it.
@@ -91,13 +105,13 @@ A second check on the set-aside books: 336 cuts that the old rule did not make, 
 - A female name that does not decline and ends in a consonant (`Элис`), as the object of a masculine verb, can be taken for the speaker, but only weakly.
 - Narration that goes on behind a comma and dash after other narration can be read as speech, and a quoted thought around a tag as narration.
 - Where a book has many turns run together in one paragraph, the parser holds back.
-- By the code, rule 11's gap also exists in Spanish and French ([#6804](https://github.com/dudarenok-maker/Castwright/issues/6804)).
+- By the code, rule 13's gap also exists in Spanish and French ([#6804](https://github.com/dudarenok-maker/Castwright/issues/6804)).
 
 ## Test plan
 
 ### Automated coverage
 
-- `server/src/analyzer/dialogue-structure/ru-dash-seams.test.ts`: where narration starts, where speech resumes, what stays speech, who speaks, turn-taking.
+- `server/src/analyzer/dialogue-structure/ru-dash-seams.test.ts`: where narration starts, where speech resumes, what stays speech, the tag behind a pause, voice cues inside a line, who speaks, turn-taking, and what the structure engine makes of the model's answers.
 - `server/src/analyzer/dialogue-structure/tagged-dash-lines.test.ts`: voice cues beside the dash in ru, es and fr, for every reader of such a line.
 - `server/src/analyzer/dialogue-structure/paragraph-recovery.test.ts`: turns ending in `!`, `?`, `…` and `?..`, and lines that must stay whole.
 - `server/src/analyzer/dialogue-structure/parser.test.ts`: the older Russian cases. Two of them changed their expected spans.
@@ -108,7 +122,16 @@ All test sentences are invented.
 ### Manual acceptance walkthrough
 
 1. Analyse a Russian book with dash dialogue again.
-2. On the Manuscript page, look at lines such as `— …, — сказал он и сел. — …` → the middle part is on the narrator, and both outer parts are on the same character.
+2. On the Manuscript page, look at lines such as `— …, — сказал он и сел. — …` → both outer parts are on the same character. The middle part is on the narrator, unless the model gave it to a character and kept its dash (the first known limit); then it is on that character, marked for review.
+
+### Real-book acceptance (on-box row B115)
+
+1. On a scratch copy of the workspace, with the structure engine on and `allowCloudFallback` off, analyse at least 3 chapters of a present-day Russian novel with dash dialogue. Record the model, the build and the number of chapters. Never write down the title, author or path.
+2. Take all dash lines in which the parser finds narration, or 100 at random when there are more. For each, look at the stored sentences and count:
+   - narration pieces on the narrator, and on a character; of the second, how many keep their dash;
+   - lines whose speech pieces are all on one character, and lines where they are not;
+   - lines with a tag that names a cast member, and how many of these are on another character.
+3. **Expected:** a tag such as `— сказала Вера.` is on the narrator, the speech around it on the character it names, and no speech is on the narrator because of a cut. For narration on a character with its dash kept, record the share: it decides whether that known limit needs work.
 
 ## Out of scope
 

@@ -59,7 +59,7 @@ A row another lane published to the live view has to be carried by every later p
 | Group | Setup | Rows |
 |---|---|---|
 | **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 39 |
-| **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
+| **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 12 |
@@ -68,7 +68,7 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 11 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -790,7 +790,7 @@ The automated tests use small synthetic books and a mocked sidecar, and nobody h
 
 ## Group B — local Ollama analyzer only
 
-<!-- next-id: B115 -->
+<!-- next-id: B116 -->
 
 A real Ollama daemon and a long (about 110,000 characters) chapter. No TTS engine resident. B1 has a CPU-only sub-case, the only check here that wants the analyzer off the GPU.
 
@@ -871,6 +871,20 @@ The dialogue parser no longer emits a quoted fragment inside a narration sentenc
 **Setup:** A local Ollama analyzer (model recorded), structure engine on, `allowCloudFallback` off, no TTS. Work on a scratch copy of the workspace; never write to the owner's library, and never name the book, its author or its path in a comment, a commit or a doc.
 
 **Criteria:** Issue [#6028](https://github.com/dudarenok-maker/Castwright/issues/6028) and its replay write-up in `docs/testing/6028-embedded-quote-calibration.md` ("Replay"); the before figures are in `docs/testing/5982-ch7-ch8-narrator-spoken.md`.
+
+### B115 · A real stage 2 analysis of a Russian book puts the narration inside dialogue lines on the narrator ([#6593](https://github.com/dudarenok-maker/Castwright/issues/6593), PR [#6805](https://github.com/dudarenok-maker/Castwright/pull/6805)) · **a real local Ollama analyzer; a Russian book with dash dialogue on a scratch copy of the workspace; no TTS**
+
+The dialogue parser now cuts a Russian dash line where speech and narration meet. That was measured on labelled lines without a model. Only a real analysis shows what is stored in the end, because the model decides how it splits a line, whether it keeps the dashes, and who it names.
+
+**Owed:**
+
+- Narration between a character's lines is on the narrator: count the narration pieces on the narrator and on a character, and of the second how many keep their dash.
+- The outer parts of a line are on one character: count the lines where they are and where they are not.
+- A tag that names a cast member still decides the speaker: count the lines with such a tag whose speech is on somebody else.
+
+**Setup:** A local Ollama analyzer (model recorded), structure engine on, `allowCloudFallback` off, no TTS, on a build that has PR #6805. Use a present-day Russian novel with dash dialogue, at least 3 chapters. Work on a scratch copy of the workspace; never write to the owner's library, and never name the book, its author or its path in a comment, a commit or a doc.
+
+**Criteria:** Plan [318](../features/318-russian-dash-seams.md), "Real-book acceptance".
 
 ---
 
