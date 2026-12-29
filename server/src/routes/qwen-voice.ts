@@ -1079,7 +1079,7 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
       root,
       (row, isRoot, m) =>
         qwenStorageKey(row, row.id) === group.key &&
-        (isRoot ? hasOwnMark(row) : m.unlinked ? !hasOwnMark(row) : !!(row as BorrowableRow).matchedFrom?.bookId),
+        (isRoot ? hasOwnMark(row) : m.unlinked || !!(row as BorrowableRow).matchedFrom?.bookId),
       (row, isRoot) => movedMember(row, copy, root && { id: root.characterId, isRoot, borrowedId: rootRow!.voiceId }),
       (next) => {
         written = true;
@@ -1652,7 +1652,7 @@ async function ownBookPlan(
 /* #6597 -- the other rows of an unconfirmed book on `row`'s file that do not change with her: they
    stay on it when she is isolated, and no file is copied for them. Somebody else, a row marked
    "Not the same character", and one of a group with a voice of its own. When she herself has such a
-   voice, only the rows of her group and those on her link id go with her. Told by who the rows are
+   voice, only the rows on her link id go with her. Told by who the rows are
    and not by who left whom: the isolation itself leaves her source on another file. */
 async function staysOnFile(row: MarkedCharacter, scan: VoiceScan, bookDir: string): Promise<Set<string>> {
   const key = qwenStorageKey(row, row.id);
@@ -1661,18 +1661,13 @@ async function staysOnFile(row: MarkedCharacter, scan: VoiceScan, bookDir: strin
   const origin = { bookDir, characterId: row.id };
   const [apart, stranger] = [await apartFromOrigin(origin, true), await strangerToOrigin(origin)];
   const books = [...scan.books, ...scan.waiting];
-  const plan = (leaving: boolean) =>
-    planVoiceGroups(bookDir, row.id, books, readCopyRecord, leaving, scan.unreadableBookIds);
-  const { holders } = await plan(true);
+  const { holders } = await planVoiceGroups(bookDir, row.id, books, readCopyRecord, true, scan.unreadableBookIds);
   const kept = holders.filter((g) => !g.departed).flatMap((g) => g.members);
-  const hers = hasOwnMark(row) ? ((await plan(false)).own?.members ?? []) : undefined;
-  const among = (members: GroupMember[], id: string) =>
-    members.some((m) => m.characterId === id && resolve(m.dir) === resolve(bookDir));
-  const follows = (c: CastCharacter) =>
-    !hers || (c.voiceId ?? c.id) === (row.voiceId ?? row.id) || among(hers, c.id);
+  const isKept = (id: string) => kept.some((m) => m.characterId === id && resolve(m.dir) === resolve(bookDir));
+  const leftHer = (c: CastCharacter) => hasOwnMark(row) && (c.voiceId ?? c.id) !== (row.voiceId ?? row.id);
   return new Set(
     others
-      .filter((c) => apart(c, bookDir) || stranger(c, bookDir) || among(kept, c.id) || !follows(c))
+      .filter((c) => apart(c, bookDir) || stranger(c, bookDir) || isKept(c.id) || leftHer(c))
       .map((c) => c.id),
   );
 }

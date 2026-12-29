@@ -760,7 +760,7 @@ async function leftGroupsOn(
     /* One who shares on purpose keeps the row that her own link names too. */
     if (x.linkedTo && onFile(x.linkedTo.row)) join(atKey(x), atKey(x.linkedTo));
     /* Who she is, is asked for the topmost row: the rows below change as she does. */
-    if (strays(i) || (atKey(x) !== atKey(x.end.holder) && !sharers.has(atKey(x)))) return;
+    if (strays(i) || atKey(x) !== atKey(x.end.holder)) return;
     rows.forEach((y, j) => {
       if (i === j || strays(j) || find(atKey(x)) === find(atKey(y)) || !inSeries(x.book, y.book)) return;
       /* Beside a row that was left by somebody who still exists, an equal id proves nothing. */

@@ -1893,6 +1893,29 @@ describe('rows that share a file (#6597)', () => {
       expect(readRow('Book Three', 'wrenna').sharedVoiceId).toBe('wren');
     });
 
+    it('of two rows with the shared id and no link to either, the one nobody left counts', async () => {
+      writeBook('Book One', 1, [on('wren', 'a', { voiceId: 'wren' })]);
+      /* "Three" is read before "Two". */
+      writeBook('Book Three', 2, [on('wren', 'k', { name: 'Miss Lark', voiceId: 'lark', ...link('Book One', 'wren') })]);
+      writeBook('Book Two', 3, [on('wren', 'k', { name: 'Old Wren', voiceId: 'wren' })]);
+      writeBook('Book Four', 4, [on('wrenna', 'k', { voiceId: 'wren', sharedVoiceId: 'wren' })]);
+      writeBook('Book Zed', 5, [on('zed', 'k')]);
+
+      expect((await ask('Book Zed', 'zed')).status).toBe(200);
+
+      expect(sound(readRow('Book Four', 'wrenna'))).toBe('STAGED-BY-SIDECAR');
+      expect(sound(readRow('Book Three', 'wren'))).toBe('K-VOICE');
+    });
+
+    it('a mark that names her own id is no share: she was left behind', async () => {
+      writeBook('Book One', 1, [on('wren', 'a', { voiceId: 'wren' }), on('zed', 'k')]);
+      writeBook('Book Two', 2, [on('wren', 'k', { voiceId: 'wren', sharedVoiceId: 'wren', ...link('Book One', 'wren') })]);
+
+      expect((await ask('Book One', 'zed')).status).toBe(200);
+
+      expect(sound(readRow('Book Two', 'wren'))).toBe('K-VOICE');
+    });
+
     it('a Wren who left the share with a voice of her own does not count', async () => {
       writeBook('Book Zed', 0, [on('zed', 'k')]);
       writeBook('Book One', 1, [on('wren', 'a', { voiceId: 'wren' })]);
@@ -1953,9 +1976,13 @@ describe('rows that share a file (#6597)', () => {
         for (const [t, id] of [['Book Three', 'wren'], ['Book Four', 'w4']]) expect(sound(readRow(t, id))).toBe('K-VOICE');
       });
 
-      it('her link names somebody with a voice of her own: she stays with that one', async () => {
+      it.each([
+        ['', 'Book One'],
+        [', through a row with no voice', 'Book Four'],
+      ])('her link names somebody with a voice of her own%s: she stays with that one', async (_what, to) => {
         writeBook('Book One', 1, [on('zed', 'k', { voiceId: 'zed', ownVoiceId: 'zed' })]);
-        sharing(link('Book One', 'zed'));
+        writeBook('Book Four', 4, [row('zed', { name: 'Zed', ...link('Book One', 'zed') })]);
+        sharing(link(to, 'zed'));
 
         expect((await ask('Book Three', 'wren')).status).toBe(200);
 
@@ -2009,6 +2036,126 @@ describe('rows that share a file (#6597)', () => {
       );
       expect(now.map(([b]) => b)).toEqual(changed);
       expect(file('Book Three', 'zed')).toBe(file('Book One', 'zed'));
+    });
+  });
+
+  it('and no file is copied for the two when nobody else is on theirs', async () => {
+    writeBook('Book One', 1, [on('zed', 'k', { voiceId: 'zed', ownVoiceId: 'zed' })]);
+    writeBook('Book Two', 2, [row('zed', { name: 'Zed', ...link('Book One', 'zed') })]);
+    writeBook('Book Three', 3, [on('zed', 'k', link('Book Two', 'zed'))]);
+    const files = voiceFiles();
+
+    expect((await ask('Book Three', 'zed')).status).toBe(200);
+
+    expect(voiceFiles()).toEqual(files);
+    expect(sound(readRow('Book One', 'zed'))).toBe('STAGED-BY-SIDECAR');
+  });
+
+  describe('who is in the group of a left-behind row', () => {
+    const books = (cast: Record<string, Row>) =>
+      Object.entries(cast).forEach(([t, r], i) => writeBook(t, i, [r]));
+    const voiceId = 'wren';
+
+    it('two who were left by one character change together, also when one of them was joined by a third', async () => {
+      books({
+        'Book A': on('anna', 'a', { name: 'Anna' }),
+        'Book B': on('bella', 'a', { name: 'Bella' }),
+        'Book One': on('wren', 'k', { voiceId, ...link('Book A', 'anna') }),
+        'Book Two': on('wren', 'k', { voiceId, ...link('Book B', 'bella') }),
+        'Book Three': on('gwen', 'k', { name: 'Gwen', ...link('Book B', 'bella') }),
+        'Book Zed': on('zed', 'k'),
+      });
+
+      expect((await ask('Book Two', 'wren')).status).toBe(200);
+
+      expect(sound(readRow('Book Three', 'gwen'))).toBe('STAGED-BY-SIDECAR');
+      expect(file('Book Three', 'gwen')).toBe(file('Book One', 'wren'));
+      expect(sound(readRow('Book Zed', 'zed'))).toBe('K-VOICE');
+    });
+
+    it('one who follows the same person by link comes along under another name', async () => {
+      books({
+        'Book A': on('wren', 'a', { voiceId }),
+        'Book One': on('wren', 'k', { voiceId }),
+        'Book Two': on('gwen', 'k', { name: 'Gwen', ...link('Book One', 'wren') }),
+        'Book Three': on('wren', 'k', { voiceId, ...link('Book A', 'wren') }),
+        'Book Zed': on('zed', 'k'),
+      });
+
+      expect((await ask('Book Three', 'wren')).status).toBe(200);
+
+      expect(sound(readRow('Book Two', 'gwen'))).toBe('STAGED-BY-SIDECAR');
+      expect(file('Book Two', 'gwen')).toBe(file('Book One', 'wren'));
+      expect(sound(readRow('Book Zed', 'zed'))).toBe('K-VOICE');
+    });
+
+    it('a source who is linked back to the row she left did not leave the file herself', async () => {
+      books({
+        'Book One': on('wren', 'a', { voiceId, ...link('Book Two', 'wren') }),
+        'Book Two': on('wren', 'k', { voiceId, ...link('Book One', 'wren') }),
+        'Book Three': on('wren', 'k', { voiceId }),
+      });
+
+      expect((await ask('Book Two', 'wren')).status).toBe(200);
+
+      expect(sound(readRow('Book Three', 'wren'))).toBe('STAGED-BY-SIDECAR');
+      expect(file('Book Three', 'wren')).toBe(file('Book Two', 'wren'));
+    });
+
+    it.each([
+      ['name', {}],
+      ['id and link id', { name: 'Miss Lark' }],
+    ])('with her source gone, nobody is left behind while a row of the same %s is on the file', async (_what, extra) => {
+      books({
+        'Book One': on('wren', 'k', { voiceId, ...extra }),
+        'Book Two': on('wren', 'k', { voiceId, ...link('Book Gone', 'wren') }),
+        'Book Zed': on('zed', 'k'),
+      });
+
+      expect((await ask('Book Zed', 'zed')).status).toBe(200);
+
+      for (const t of ['Book One', 'Book Two']) expect(file(t, 'wren')).toBe('qwen-k');
+      expect(file('Book Zed', 'zed')).toBe('qwen-k');
+    });
+
+    /* Puts the row on a copy of K that was made for the group left by `root`. */
+    const putOnCopy = async (t: string, id: string, root: string) => {
+      const copy = await mintVoiceCopy('qwen-k', true, true, root);
+      const { characters } = JSON.parse(readFileSync(castPath(t), 'utf8'));
+      const at = characters.find((c: Row) => c.id === id);
+      at.voiceUuid = copy.voiceUuid;
+      at.overrideTtsVoices = { qwen: { name: copy.key } };
+      writeFileSync(castPath(t), JSON.stringify({ characters }));
+      return copy.key;
+    };
+
+    it('a move that stopped half way, and then the source was deleted: they end on the one copy', async () => {
+      books({
+        'Book Two': on('wren', 'k', { voiceId, ...link('Book One', 'wren') }),
+        'Book Three': on('wren', 'k', { voiceId }),
+        'Book Zed': on('zed', 'k'),
+      });
+      const copy = await putOnCopy('Book Three', 'wren', `${bookId('Book One')}|wren`);
+
+      expect((await ask('Book Zed', 'zed')).status).toBe(200);
+
+      for (const t of ['Book Two', 'Book Three']) expect(file(t, 'wren')).toBe(copy);
+    });
+
+    it('a copy that was made for another group is a voice of its own', async () => {
+      books({
+        'Book One': on('wren', 'a', { voiceId }),
+        'Book Two': on('wren', 'k', { voiceId, ...link('Book One', 'wren') }),
+        'Book Three': on('wren', 'k', { voiceId }),
+        'Book Zed': on('zed', 'k'),
+      });
+      const copy = await putOnCopy('Book Three', 'wren', `${bookId('Book Other')}|wren`);
+
+      expect((await ask('Book Two', 'wren')).status).toBe(200);
+
+      expect(sound(readRow('Book Two', 'wren'))).toBe('STAGED-BY-SIDECAR');
+      expect(file('Book Three', 'wren')).toBe(copy);
+      expect(sound(readRow('Book Three', 'wren'))).toBe('K-VOICE');
     });
   });
 
@@ -2075,6 +2222,23 @@ describe('rows that share a file (#6597)', () => {
       expect(file('Book Three', 'wren')).toBe(file('Book Two', 'wren'));
       expect(file('Book Zed', 'zed')).not.toBe(file('Book Two', 'wren'));
       expect(sound(readRow(id === 'zed' ? 'Book Two' : 'Book Zed', id === 'zed' ? 'wren' : 'zed'))).toBe('K-VOICE');
+    });
+
+    it.each(['Book Two', 'Book Three'])('a move that stopped after %s ends on one copy', async (moved) => {
+      writeBook('Book Zed', 0, [on('zed', 'k')]);
+      writeBook('Book One', 1, [on('wren', 'a', { voiceId: 'wren' })]);
+      writeBook('Book Two', 2, [on('wren', 'k', { voiceId: 'wren', ...link('Book One', 'wren') })]);
+      three();
+      const copy = await mintVoiceCopy('qwen-k', true, true, `${bookId('Book One')}|wren`);
+      const { characters } = JSON.parse(readFileSync(castPath(moved), 'utf8'));
+      characters[0].voiceUuid = copy.voiceUuid;
+      characters[0].overrideTtsVoices = { qwen: { name: copy.key } };
+      writeFileSync(castPath(moved), JSON.stringify({ characters }));
+
+      expect((await ask('Book Zed', 'zed')).status).toBe(200);
+
+      for (const t of ['Book Two', 'Book Three']) expect(file(t, 'wren')).toBe(copy.key);
+      expect(readPt(copy.key)).toBe('K-VOICE');
     });
 
     it('a row whose source is gone changes with both', async () => {
