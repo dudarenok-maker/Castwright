@@ -109,6 +109,13 @@ function chosenVoice(c: Character, projectEngine: TtsEngine): string | undefined
   return engine === 'qwen' ? qwenVoiceName(c) : c.overrideTtsVoices?.[engine]?.name;
 }
 
+/* `characterId` is a row key. `tied`: the design changes somebody else (`changesOthers`). */
+interface DesignJob {
+  characterId: string;
+  persona: string;
+  tied: boolean;
+}
+
 /* What Propose does with a row, see runPropose. */
 type Plan =
   | { kind: 'offer'; voice: string; include?: boolean }
@@ -304,7 +311,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
      call hits the sidecar at a time. Re-design/Regenerate therefore JOIN the
      queue (the row shows "Queued…") instead of firing a competing request that
      contends for the GPU and times out. */
-  const designQueueRef = useRef<Array<{ characterId: string; persona: string; tied: boolean }>>([]);
+  const designQueueRef = useRef<DesignJob[]>([]);
   const drainingRef = useRef(false);
   const settleAfterDrainRef = useRef(false);
 
@@ -373,9 +380,14 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     [lineCountById, charById],
   );
 
+  /* #6604 — asked again before each design of a row that changes somebody else, in the queue and
+     after the persona: the user may have unticked the row, or closed the window. */
+  const stillTicked = (rowKey: string) =>
+    shownBookRef.current === bookId && !!store.getState().rebaseline.proposals[rowKey]?.include;
+
   /* Design one character's bespoke voice: generate a persona if we don't
      have one, then design + cache the Qwen voice. Tolerates failure. */
-  async function designOne(rowKey: string, seedPersona: string): Promise<void> {
+  async function designOne({ characterId: rowKey, persona: seedPersona, tied }: DesignJob): Promise<void> {
     dispatchToRun(rebaselineActions.proposalDesigning({ characterId: rowKey }));
     /* #6604 — the row's own book: one that is only in a later book is unknown to the anchor. */
     const character = charById.get(rowKey);
@@ -391,6 +403,10 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
            book's row and its next autosave would PUT it into that cast.json. The
            server already persisted it. */
         if (homeBookId === loadedBookNow()) dispatch(castActions.setVoiceStyle({ characterId, voiceStyle: persona }));
+        if (tied && !stillTicked(rowKey)) {
+          dispatchToRun(rebaselineActions.proposalHeld({ characterId: rowKey, persona }));
+          return;
+        }
       }
       /* Cache the audition under the same identity playCurrent / the cast row
          use, so the proposed preview doubles as the character's 12s sample. */
@@ -444,15 +460,11 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     drainingRef.current = true;
     while (designQueueRef.current.length > 0) {
       const job = designQueueRef.current.shift()!;
-      /* #6604 — asked again here: the user may have unticked the row, or closed the window. */
-      const ticked =
-        shownBookRef.current === bookId &&
-        store.getState().rebaseline.proposals[job.characterId]?.include;
-      if (job.tied && !ticked) {
+      if (job.tied && !stillTicked(job.characterId)) {
         dispatchToRun(rebaselineActions.proposalHeld({ characterId: job.characterId }));
         continue;
       }
-      await designOne(job.characterId, job.persona);
+      await designOne(job);
     }
     drainingRef.current = false;
     if (settleAfterDrainRef.current) {

@@ -2,8 +2,8 @@
    series re-voice, so the re-voice window shows one row for what one request writes. An equal
    link id alone is not enough: two characters can name one voice id and be nothing to each other.
 
-   "Don't reuse" is not part of the rule. It keeps the same person's voices apart, and
-   `mergeSeriesCast` asks it separately. */
+   "Don't reuse" keeps the same person's voices apart, and `mergeSeriesCast` asks it separately.
+   Here it only stops a link from tying two rows to one third character. */
 
 import type { Character } from './types';
 /* No imports of its own, so it is safe in the browser: the same name key as the server's. */
@@ -38,20 +38,43 @@ export function markedDifferent(a: PersonSide, b: PersonSide): boolean {
   return marks(a, b) || marks(b, a);
 }
 
+/** Did `row` decline the voice of `other` ("Don't reuse")? */
+export const declines = (row: Character, other: Character, otherBookId: string): boolean =>
+  (!!otherBookId && (row.declinedVoiceFrom ?? []).includes(otherBookId)) ||
+  (!!other.voiceUuid && (row.declinedVoiceUuids ?? []).includes(other.voiceUuid));
+
+/* Rule 2, second half (owner decision 2026-12-29): the links of both lead to one and the same third
+   character. A mark between any two rows this joins ends it, and so does a declined link. */
+function linkedToOne<T extends PersonSide>(a: T, b: T, chainOf: (row: T) => T[]): boolean {
+  if (BUCKET_IDS.has(a.row.id) || BUCKET_IDS.has(b.row.id)) return false;
+  const [fromA, fromB] = [a, b].map((start) => {
+    const path = [start];
+    for (const next of chainOf(start)) {
+      if (path.some((p) => markedDifferent(p, next) || declines(p.row, next.row, next.bookId))) break;
+      path.push(next);
+    }
+    return path;
+  });
+  const meet = fromA.find((x) => fromB.includes(x) && !BUCKET_IDS.has(x.row.id));
+  if (!meet) return false;
+  const joined = [fromA, fromB].map((path) => path.slice(0, path.indexOf(meet)));
+  return !joined[0].some((x) => joined[1].some((y) => markedDifferent(x, y)));
+}
+
 /* On its link id's voice on purpose, or that character itself. */
 const sharesOnPurpose = ({ row, linkId }: PersonSide): boolean =>
   (!!row.sharedVoiceId && row.sharedVoiceId === row.voiceId) || row.id === linkId;
 
-/** `a` is the row a request starts at, `b` the other row. `leadsTo(from, to)`: does the
-    `matchedFrom` chain of `from` reach `to`? Not symmetric, because of the last rule. */
+/** `a` is the row a request starts at, `b` the other row. `chainOf`: the rows up a row's
+    `matchedFrom` chain, nearest first. Not symmetric, because of the last rule. */
 export function samePerson<T extends PersonSide>(
   a: T,
   b: T,
-  leadsTo: (from: T, to: T) => boolean,
+  chainOf: (row: T) => T[],
 ): boolean {
   if (markedDifferent(a, b)) return false;
   if (sameName(a, b)) return true;
-  if (leadsTo(a, b) || leadsTo(b, a)) return true;
+  if (chainOf(a).includes(b) || chainOf(b).includes(a) || linkedToOne(a, b, chainOf)) return true;
   if (a.linkId !== b.linkId) return false;
   if (a.row.id === b.row.id) return true; // the same row in another book
   if (sharesOnPurpose(a) && sharesOnPurpose(b)) return true;

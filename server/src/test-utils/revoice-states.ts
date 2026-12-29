@@ -182,3 +182,89 @@ export function revoiceStates(ids: { one: string; two: string }): RevoiceState[]
   }
   return out;
 }
+
+export interface LinkedSeries {
+  name: string;
+  /** The cast of each book, none with a voice. */
+  casts: Row[][];
+  /** The window's rows, by the book it is opened on: the characters of a row, its own first, and
+      those of other rows that the row also changes. A character is `<book number>:<id>`. */
+  opened: Array<Array<{ members: string[]; also?: string[] }>>;
+}
+
+/** PR #6738 review pass 3 -- characters who are only linked to one and the same other character.
+    `ids`: the book ids of the four books. */
+export function linkedSeries(ids: string[]): LinkedSeries[] {
+  const to = (book: number, characterId: string, voiceId = characterId) => ({
+    voiceId,
+    matchedFrom: { bookId: ids[book - 1], characterId, bookTitle: `Book ${book}`, confidence: 1 },
+  });
+  const not = (book: number, characterId: string) => ({ notLinkedTo: [{ bookId: ids[book - 1], characterId }] });
+  const wren = { id: 'wren', name: 'Wren Sparrow' };
+  const sparrow = { id: 'wren-sparrow', name: 'Wren Sparrow', ...to(1, 'wren') };
+  const short = { id: 'wren', name: 'Wren', ...to(1, 'wren') };
+  return [
+    {
+      name: 'Wren and Wren Sparrow, linked to Book One',
+      casts: [[wren], [sparrow], [short], [sparrow]],
+      opened: [
+        [{ members: ['1:wren', '2:wren-sparrow', '3:wren', '4:wren-sparrow'] }],
+        [{ members: ['2:wren-sparrow', '1:wren', '3:wren', '4:wren-sparrow'] }],
+        [{ members: ['3:wren', '1:wren', '2:wren-sparrow', '4:wren-sparrow'] }],
+        [{ members: ['4:wren-sparrow', '1:wren', '2:wren-sparrow', '3:wren'] }],
+      ],
+    },
+    {
+      /* The marked one still speaks through her link to Book One, which the others change. */
+      name: 'the same, those of Books Two and Three marked different',
+      casts: [[wren], [{ ...sparrow, ...not(3, 'wren') }], [{ ...short, ...not(2, 'wren-sparrow') }], [sparrow]],
+      opened: [
+        [
+          { members: ['1:wren', '2:wren-sparrow', '4:wren-sparrow'], also: ['3:wren'] },
+          { members: ['3:wren'], also: ['1:wren', '2:wren-sparrow', '4:wren-sparrow'] },
+        ],
+        [
+          { members: ['2:wren-sparrow', '1:wren', '4:wren-sparrow'], also: ['3:wren'] },
+          { members: ['3:wren'], also: ['2:wren-sparrow', '1:wren', '4:wren-sparrow'] },
+        ],
+        [
+          { members: ['3:wren', '1:wren', '4:wren-sparrow'], also: ['2:wren-sparrow'] },
+          { members: ['2:wren-sparrow'], also: ['3:wren', '1:wren', '4:wren-sparrow'] },
+        ],
+        [
+          { members: ['4:wren-sparrow', '1:wren', '2:wren-sparrow'], also: ['3:wren'] },
+          { members: ['3:wren'], also: ['4:wren-sparrow', '1:wren', '2:wren-sparrow'] },
+        ],
+      ],
+    },
+    {
+      name: 'two characters of one book',
+      casts: [
+        [{ id: 'olga', name: 'Olga' }],
+        [
+          { id: 'olga-petrovna', name: 'Olga Petrovna', ...to(1, 'olga') },
+          { id: 'olya', name: 'Olya', ...to(1, 'olga') },
+        ],
+      ],
+      opened: [
+        [{ members: ['1:olga', '2:olga-petrovna', '2:olya'] }],
+        [{ members: ['2:olga-petrovna', '2:olya', '1:olga'] }],
+      ],
+    },
+    {
+      name: 'links that meet further back',
+      casts: [
+        [wren],
+        [{ id: 'bird', name: 'Bird', ...to(1, 'wren') }],
+        [{ id: 'finder', name: 'The Finder', ...to(2, 'bird', 'wren') }],
+        [{ id: 'sparrow', name: 'Sparrow', ...to(1, 'wren') }],
+      ],
+      opened: [
+        [{ members: ['1:wren', '2:bird', '3:finder', '4:sparrow'] }],
+        [{ members: ['2:bird', '1:wren', '3:finder', '4:sparrow'] }],
+        [{ members: ['3:finder', '1:wren', '2:bird', '4:sparrow'] }],
+        [{ members: ['4:sparrow', '1:wren', '2:bird', '3:finder'] }],
+      ],
+    },
+  ];
+}

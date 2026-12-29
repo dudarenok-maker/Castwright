@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
-import { revoiceStates, type RevoiceRow, type RevoiceState } from '../test-utils/revoice-states.js';
+import { linkedSeries, revoiceStates, type RevoiceRow, type RevoiceState } from '../test-utils/revoice-states.js';
 
 vi.mock('undici', async (importOriginal) => {
   const actual = await importOriginal<typeof import('undici')>();
@@ -629,6 +629,43 @@ describe('what the re-voice window offers, sent for real (#6604)', () => {
       expect(new Set(bytes).size).toBe(bytes.length);
     },
   );
+});
+
+/* PR #6738 review pass 3 (owner decision): two characters linked to the same third one are one
+   person. The window's half is in src/lib/merge-series-cast.test.ts. */
+describe('characters linked to one and the same other character, sent for real (#6604)', () => {
+  const titles = [ONE, TWO, THREE, 'Book Four'];
+  const cases = linkedSeries(['1', '2', '3', '4']).flatMap((s) =>
+    s.opened.flatMap((rows, i) => rows.map((r) => [s.name, titles[i], r.members[0], r] as const)),
+  );
+  const sounds = async (casts: Row[][]) => {
+    const { castAsRendered } = await import('../tts/cast-as-rendered.js');
+    const out: Record<string, string> = {};
+    for (const i of casts.keys()) {
+      for (const r of (await castAsRendered(readRows(titles[i]) as never)) as Row[]) {
+        const key = keyPlayed(r);
+        out[`${i + 1}:${r.id}`] = key && existsSync(qwenVoicePtPath(key)) ? readPt(key) : '';
+      }
+    }
+    return out;
+  };
+
+  it.each(cases)('%s, opened on %s: the design of %s reaches its row and whom it names, nobody else', async (name, _opened, own, { members, also = [] }) => {
+    designsDiffer();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { casts } = linkedSeries(titles.map((t) => bookId(t))).find((s) => s.name === name)!;
+    casts.forEach((rows, i) => writeBook(titles[i], i + 1, rows.map((r) => row(r.id, r))));
+    const [book, id] = own.split(':');
+    const title = titles[Number(book) - 1];
+
+    const res = await windowDesign(title, id);
+    expect(res.status).toBe(200);
+    expect((await windowApprove(title, id, res.body.voiceId)).status).toBe(200);
+
+    const after = await sounds(casts);
+    expect(Object.keys(after).filter((k) => after[k] === 'DESIGN-1').sort()).toEqual([...members, ...also].sort());
+    expect(Object.values(after).filter((v) => v && v !== 'DESIGN-1')).toEqual([]);
+  });
 });
 
 /* PR #6738 review pass 2: the design itself, which Propose sends before anything is approved. */

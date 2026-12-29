@@ -271,7 +271,7 @@ Two rows are the **same person** when neither is marked "Not the same character"
 | | |
 |---|---|
 | 1 | a common name or alias (never for the narrator and the two "unknown" rows), as today |
-| 2 | one is in the other's link chain (`matchedFrom` with a book and a character id) |
+| 2 | one is in the other's link chain (`matchedFrom` with a book and a character id), or their chains meet: both lead to the same third character (owner decision, 2026-12-29, PR #6738). For the second half, neither the two nor the third is the narrator or an "unknown" row, no two of the rows it joins are marked "Not the same character", and a link to a book or voice a row declined with "Don't reuse" does not count |
 | 3 | equal link ids **and** the same character id: the same row in another book |
 | 4 | equal link ids, and they share on purpose: each of the two has `sharedVoiceId` equal to `voiceId`, or is the character with that id |
 | 5 | equal link ids, and the other row has the own-voice mark and its link id is the re-voiced character's **own id**: Sparrow once left a share with Wren (#6283), and a rebaseline puts her back |

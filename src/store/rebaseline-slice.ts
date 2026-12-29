@@ -155,10 +155,12 @@ export const rebaselineSlice = createSlice({
       }
     },
     /* #6604 — nothing is designed for the row until the user ticks it. One that was unticked
-       in the queue goes back to what it was. */
-    proposalHeld: (s, a: PayloadAction<{ characterId: string }>) => {
+       in the queue, or while its persona was written, goes back to what it was; one with nothing
+       to go back to keeps that `persona`. */
+    proposalHeld: (s, a: PayloadAction<{ characterId: string; persona?: string }>) => {
       const p = s.proposals[a.payload.characterId];
       if (!p) return;
+      p.persona ||= a.payload.persona ?? '';
       p.status = p.fallback ?? 'held';
       p.include = false;
       delete p.fallback;

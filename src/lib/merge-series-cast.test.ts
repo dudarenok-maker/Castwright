@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { mergeSeriesCast } from './merge-series-cast';
 import type { Character } from './types';
+import { linkedSeries } from '../../server/src/test-utils/revoice-states';
 
 const char = (over: Partial<Character> & { id: string }): Character =>
   ({ name: over.id, role: 'role', color: 'narrator', lines: 0, ...over }) as Character;
@@ -805,5 +806,25 @@ describe('mergeSeriesCast — one row is what one approve writes (#6604)', () =>
       'b1',
     );
     expect(marks(out[0])).toEqual({ ...none, clone: true });
+  });
+});
+
+/* PR #6738 review pass 3 (owner decision). The server's half, over the same series, is in
+   server/src/routes/voice-override-linked.voiceless-source.test.ts. */
+describe('mergeSeriesCast — characters linked to one and the same other character (#6604)', () => {
+  const BOOKS = ['b1', 'b2', 'b3', 'b4'];
+  const cases = linkedSeries(BOOKS).flatMap((s) => s.opened.map((rows, i) => [s.name, i + 1, s.casts, rows] as const));
+
+  it.each(cases)('%s, opened on Book %i', (_name, opened, casts, rows) => {
+    const cast = (i: number) => casts[i].map((c) => char(c as Partial<Character> & { id: string }));
+    const siblings = casts.flatMap((_c, i) =>
+      i === opened - 1 ? [] : cast(i).map((c) => ({ ...c, sourceBookId: BOOKS[i] })),
+    );
+    const out = mergeSeriesCast(cast(opened - 1), siblings, BOOKS[opened - 1]);
+    const keys = (list: Character[] | undefined) =>
+      list?.map((c) => `${BOOKS.indexOf(c.sourceBookId ?? BOOKS[opened - 1]) + 1}:${c.id}`);
+    expect(out.map((c) => ({ members: keys(c.members), also: keys(c.alsoReaches) }))).toEqual(
+      rows.map(({ members, also }) => ({ members, also })),
+    );
   });
 });

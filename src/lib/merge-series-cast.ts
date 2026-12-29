@@ -40,7 +40,7 @@
    the window tells rows apart by the key; requests still use the `id`. */
 
 import type { Character } from './types';
-import { markedDifferent, nameKeysOf, samePerson, type PersonSide } from './same-person';
+import { declines, markedDifferent, nameKeysOf, samePerson, type PersonSide } from './same-person';
 import { asRejoining, borrowsVoiceLink, hasSlot } from './voice-status';
 import { withoutBorrowedVoice } from './saved-voices';
 
@@ -178,9 +178,6 @@ export function mergeSeriesCast(
         .map((x) => x[as].voiceUuid as string),
     );
   const declinerUuids = { c: declinerUuidsOf('c'), row: declinerUuidsOf('row') };
-  const declines = (row: Character, other: Character, otherBookId: string) =>
-    (!!otherBookId && (row.declinedVoiceFrom ?? []).includes(otherBookId)) ||
-    (!!other.voiceUuid && (row.declinedVoiceUuids ?? []).includes(other.voiceUuid));
   const declineApart = (a: Node, b: Node, as: 'c' | 'row') =>
     declines(a[as], b[as], b.bookId) ||
     declines(b[as], a[as], a.bookId) ||
@@ -205,7 +202,7 @@ export function mergeSeriesCast(
   };
   const chains = new Map(nodes.map((n) => [n, chainUp(n)]));
   const chainOf = (n: Node) => chains.get(n)!;
-  const same = (a: Node, b: Node) => samePerson(a, b, (from, to) => chainOf(from).includes(to));
+  const same = (a: Node, b: Node) => samePerson(a, b, chainOf);
   /* A row speaks through a voice of its own, or through a link that leads to one. */
   const hasVoice = (n: Node) => hasSlot(n.c) || chainOf(n).some((x) => hasSlot(x.c));
 

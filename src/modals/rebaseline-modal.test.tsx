@@ -29,7 +29,7 @@ import { configSlice } from '../store/config-slice';
 import { haltActiveGeneration } from '../store/queue-thunks';
 import { seedSameCardPersona } from '../test/seed-same-card-persona';
 import type { Character, Voice } from '../lib/types';
-import { revoiceStates, type RevoiceRow } from '../../server/src/test-utils/revoice-states';
+import { linkedSeries, revoiceStates, type RevoiceRow } from '../../server/src/test-utils/revoice-states';
 
 /* The guard's Confirm dispatches haltActiveGeneration; stub it to a plain action so the test asserts the call. */
 vi.mock('../store/queue-thunks', async (importOriginal) => ({
@@ -2721,6 +2721,38 @@ describe('RebaselineModal — the window offers what the server writes (#6604)',
   });
 });
 
+/* PR #6738 review pass 3 (owner decision): linked to one character, they are one person. */
+describe('RebaselineModal — a character whose books are linked to one another (#6604)', () => {
+  const BOOKS = ['book-1', 'book-2', 'book-3', 'book-4'];
+  const { casts } = linkedSeries(BOOKS)[0];
+
+  it.each([0, 1, 2, 3])('is one row with one design and one approve, opened on the book at %i', async (opened) => {
+    const cast = casts.map(([c]) => ({ role: 'role', color: 'narrator', lines: 50, voiceStyle: 'p', ...c }) as Character);
+    getSeriesCast.mockResolvedValue({
+      characters: cast.flatMap((c, i) => (i === opened ? [] : [{ ...c, sourceBookId: BOOKS[i], sourceBookTitle: BOOKS[i] }])),
+    });
+    const { id } = cast[opened];
+    const store = makeStore([cast[opened]], [], { openBookId: BOOKS[opened] });
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId={BOOKS[opened]} />
+      </Provider>,
+    );
+    await waitForReady();
+    expect(screen.getAllByTestId(/^rebaseline-row-/)).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await waitFor(() => expect(store.getState().rebaseline.status).toBe('proposed'));
+    expect(designQwenVoice.mock.calls.map((c) => c.slice(0, 2))).toEqual([[BOOKS[opened], id]]);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-approve'));
+    });
+    await waitFor(() => expect(store.getState().rebaseline.status).toBe('done'));
+    expect(setVoiceOverrideLinked.mock.calls).toEqual([[BOOKS[opened], id, { engine: 'qwen', name: `qwen-${id}` }]]);
+  });
+});
+
 /* #6604 — whose voice a row offers, and what the approve replaces. */
 describe('RebaselineModal — the texts of a proposal (#6604)', () => {
   const wren = (over: Partial<Character> = {}): Character =>
@@ -3046,6 +3078,56 @@ describe('RebaselineModal — the texts of a proposal (#6604)', () => {
         }
         unmount();
       }
+    });
+
+    /* PR #6738 review pass 3: the wait can also be for the persona, after the design began. */
+    describe('while its persona is being written', () => {
+      /** The window up to that wait; `write` lets the persona arrive. */
+      const openWaiting = async () => {
+        let write = () => {};
+        generateVoiceStyle.mockImplementationOnce(
+          () => new Promise((resolve) => (write = () => resolve({ voiceStyle: 'a wary voice' }))),
+        );
+        const store = await open({ voiceStyle: undefined });
+        await click(box());
+        expect(status(store)).toBe('designing');
+        expect(generateVoiceStyle).toHaveBeenCalledTimes(1);
+        return { store, write: () => act(async () => write()) };
+      };
+
+      it('designs nothing once it is unticked, and designs it once when it is ticked again', async () => {
+        const { store, write } = await openWaiting();
+        await click(box());
+        await write();
+        expect(designQwenVoice).not.toHaveBeenCalled();
+        expect(status(store)).toBe('held');
+        expect(box()).not.toBeChecked();
+        expect(text('tick-first')).toHaveTextContent('Tick the row to design a new voice.');
+
+        await click(box());
+        await waitFor(() => expect(status(store)).toBe('ready'));
+        expect(designQwenVoice.mock.calls).toEqual([
+          ['book-1', 'wren', expect.objectContaining({ persona: 'a wary voice' })],
+        ]);
+        /* The persona was kept, so it is not written twice. */
+        expect(generateVoiceStyle).toHaveBeenCalledTimes(1);
+      });
+
+      it('designs it once when it is unticked and ticked again before the persona arrives', async () => {
+        const { store, write } = await openWaiting();
+        await click(box());
+        await click(box());
+        await write();
+        await waitFor(() => expect(status(store)).toBe('ready'));
+        expect(designQwenVoice).toHaveBeenCalledTimes(1);
+      });
+
+      it('designs nothing once the window is closed', async () => {
+        const { write } = await openWaiting();
+        await click(screen.getByLabelText('Close'));
+        await write();
+        expect(designQwenVoice).not.toHaveBeenCalled();
+      });
     });
 
     it('does not take a tick in the next window for one in the window it was closed in', async () => {
