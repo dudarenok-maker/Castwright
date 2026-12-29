@@ -860,3 +860,48 @@ describe('plan 286 — preview completion', () => {
     expect(types.some((t) => t.type === 'revisions/markRevisionPlayable')).toBe(false);
   });
 });
+
+/* #6724 — the replayed finished chapters that open every stream are marked, so
+   nothing re-reads the book for them. */
+describe('generation-stream-runner — replayed chapter_complete (#6724)', () => {
+  it('marks the replay of an already-done row, and only that', () => {
+    const store = makeStore();
+    const dispatched: unknown[] = [];
+    const runner = createStreamRunner({
+      getState: store.getState,
+      dispatch: ((a: Parameters<typeof store.dispatch>[0]) => {
+        dispatched.push(a);
+        return store.dispatch(a);
+      }) as typeof store.dispatch,
+    });
+    holdChapterRows(store, 'b1');
+    store.dispatch(
+      chaptersSlice.actions.setChapters([
+        ch(1, { state: 'done', progress: 1 }),
+        ch(2, { state: 'in_progress', progress: 0.5 }),
+        ch(3, { state: 'queued' }),
+      ]),
+    );
+    runner.open('b1', 'kokoro-v1', { chapterIds: [3], force: true }, { chapterId: 3 });
+    const tick = onTickFor('b1', 3);
+    tick({ type: 'resume_from', resumeFromCompletedChapterIds: [1, 2] } as never);
+    /* 1 was done here already; 2 finished while no stream of ours heard it. */
+    tick({ type: 'chapter_complete', chapterId: 1 } as never);
+    tick({ type: 'chapter_complete', chapterId: 2 } as never);
+    tick({ type: 'chapter_complete', chapterId: 3 } as never);
+    /* A later completion of a replayed chapter (another job re-rendered it). */
+    tick({ type: 'chapter_complete', chapterId: 1 } as never);
+
+    const completes = dispatched
+      .filter(chaptersSlice.actions.applyGenerationTick.match)
+      .map((a) => a.payload)
+      .filter((p) => p.type === 'chapter_complete')
+      .map((p) => [p.chapterId, !!p.replayed]);
+    expect(completes).toEqual([
+      [1, true],
+      [2, false],
+      [3, false],
+      [1, false],
+    ]);
+  });
+});

@@ -75,6 +75,7 @@ import { queueDispatcherMiddleware } from './queue-dispatcher-middleware';
 import { spliceRunnerMiddleware } from './splice-runner-middleware';
 import { revisionPlayerMiddleware } from './revision-player-middleware';
 import { qaRepairRunnerMiddleware } from './qa-repair-runner-middleware';
+import { renderedStampsRefreshMiddleware } from './rendered-stamps-refresh';
 import { exportPollMiddleware } from './exports-middleware';
 import { exportPillMiddleware } from './export-pill-middleware';
 import { createStreamRunner, type StreamRunner } from './generation-stream-runner';
@@ -257,6 +258,7 @@ export const store = configureStore({
       queueDispatcherMiddleware(getStreamRunner),
       spliceRunnerMiddleware(),
       qaRepairRunnerMiddleware(),
+      renderedStampsRefreshMiddleware,
       exportPollMiddleware,
       exportPillMiddleware,
     ),

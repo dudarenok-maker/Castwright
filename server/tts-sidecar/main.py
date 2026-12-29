@@ -2083,20 +2083,62 @@ def _local_xtts_dir(tts_class: Any, model_id: str) -> Optional[str]:
         return None
 
 
+# The marks XTTS's tokenizer reads as words (`_symbols_multilingual`).
+_XTTS_SPOKEN_SYMBOLS = frozenset("&@%#$£°")
+
+
+def _drop_unspeakable_chunks(chunks: list[str]) -> list[str]:
+    """Drop the chunks with no letter, digit or spoken symbol, unless that would
+    leave none."""
+    return [
+        c for c in chunks if any(ch.isalnum() or ch in _XTTS_SPOKEN_SYMBOLS for ch in c)
+    ] or chunks
+
+
+def _speakable_only(split: Any) -> Any:
+    """`split`, wrapped once to drop the chunks with nothing to say."""
+    if getattr(split, "speakable_only", False):
+        return split
+
+    def wrapped(*args: Any, **kwargs: Any) -> list[str]:
+        return _drop_unspeakable_chunks(split(*args, **kwargs))
+
+    wrapped.speakable_only = True  # type: ignore[attr-defined]
+    return wrapped
+
+
+def _skip_unspeakable_sentences(tts: Any) -> Any:
+    """A closing quote can come out of a splitter as a chunk of its own, and
+    XTTS speaks it (#6758). Two splitters: coqui-tts's, which gets a quote
+    opened in an earlier line wrong (stock voices), and XTTS's own, which wraps
+    a spaced `»` off an over-long sentence (cloned voices too)."""
+    synthesizer = getattr(tts, "synthesizer", None)
+    xtts = sys.modules.get("TTS.tts.models.xtts")
+    for owner, name in ((synthesizer, "split_into_sentences"), (xtts, "split_sentence")):
+        split = getattr(owner, name, None)
+        if split is not None:
+            setattr(owner, name, _speakable_only(split))
+        elif owner is not None:
+            log.warning(
+                "coqui-tts has no `%s`; Coqui may speak stray punctuation (#6758).", name
+            )
+    return tts
+
+
 def _load_coqui_tts(tts_class: Any, model_id: str) -> Any:
     """`TTS(model_id)`, without the network when the model is complete on disk:
     by name, XTTS compares its config.json with the online copy at each load,
     which stalls on a connection that hangs (#6342)."""
     folder = _local_xtts_dir(tts_class, model_id)
     if folder is None:
-        return tts_class(model_id)
+        return _skip_unspeakable_sentences(tts_class(model_id))
     from TTS.utils.synthesizer import Synthesizer  # type: ignore
 
     # The two things `TTS(model_id)` sets for a model that loads from a folder.
     tts = tts_class()
     tts.synthesizer = Synthesizer(model_dir=folder)
     tts.model_name = model_id
-    return tts
+    return _skip_unspeakable_sentences(tts)
 
 
 class CoquiEngine(Engine):
