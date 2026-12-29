@@ -310,11 +310,16 @@ a pronoun, its gender matches the labelled speaker in 27, differs in 6 and canno
 
 11. **Words that are not speech tags (#6720).** A possessive or demonstrative that opens a
     name of two or more words is no name stem (`determiners`). Chinese storyteller openers
-    (`却说`, `话说`, `且说`) at the start of a sentence or clause are no verb, unless the text
-    ends in a colon (speech follows, whatever its verb). Words such as `左右` between an
-    addressee marker and a name do not hide the marker. A short piece in the primary marks,
-    set straight into a sentence with no speech or beat verb, is a term and stays narration;
-    `口稱` and `唱` in front of it keep it speech. English `yell` is matched as whole words.
+    (`却说`, `话说`, `且说`) are no verb at a line start or after `。！？!?…`, unless one of
+    `完到得不道` or a mark follows, or the text ends in a colon. Words such as `左右` between an
+    addressee marker and a name do not hide the marker. A short piece in the primary marks is
+    a term, and stays narration, only with a sign of one: `字`, `号`, `之语` or `的告示` behind
+    it, or `名曰`, `匾`, `上写` or `写着` in front; with a speech or beat verb in its sentence,
+    or in front of `字` a verb that gives words out (`吐出`), it stays speech. In doubt it is
+    speech: the narrator reads a term, so a wrong one overrules a model that had the speaker.
+    English `yell` is matched as whole words. In a tag, a preposition that is a word of the
+    name (`Duke of Marlow`) opens no phrase, and `l'homme` is the cast's `Homme` where there
+    is one.
     On the same novels as item 10: wrong names from tags 861 → 830, right ones 8667 → 8671.
 
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)

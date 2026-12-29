@@ -33,7 +33,7 @@ export const en: LanguageConventions = {
     female: /(^|[^a-z])she([^a-z]|$)/iu,
   },
   addresseePrepositions: ['to', 'at', 'toward', 'towards', 'for'],
-  relativePronouns: ['who', 'which'],
+  relativePronouns: ['who', 'which', 'whose'],
   phrasePrepositions: ['to', 'at', 'toward', 'towards', 'with', 'of', 'upon'],
   tagClauseConjunctions: ['and', 'but'],
   pronounBeforeVerbIsSubject: true,

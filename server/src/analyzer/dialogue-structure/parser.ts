@@ -1158,9 +1158,16 @@ function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageCon
   return true;
 }
 
-/** #6720 — a term quoted inside narration: short, no punctuation inside, a word running
-    straight into the opening mark and out of the closing one, and no speech or beat verb
-    in the rest of its sentence. */
+/* What shows a short quoted piece to be a term: `「报仇」两个大字`, `「芦洲」号`, `匾“…”`. */
+const TERM_BEHIND_RE =
+  /^(?:[这這那]?[一二两兩三四五六七八九十几幾数數]?[个個]?大?字|[号號](?![哭啕叫])|之(?:文|义|義|语|語|词|詞)|的(?:封条|封條|告示))/u;
+const TERM_AHEAD_RE = /(?:名曰|匾[额額]?|上[写寫]|[写寫][着著])$/u;
+/* Verbs that give out a `…字` as speech (`吐出“滚”字`), which no stem list holds. */
+const UTTERING_RE = /[吐挤擠蹦迸回应應骂罵吼喝嚷答冒丢丟扔甩哼啐呼念唸口憋撂嘣崩飙飆]/u;
+
+/** #6720 — a term quoted inside narration. It takes a positive sign of one: the narrator
+    reads a term, and a spoken line taken for a term overrules a model that had it right,
+    so whatever shows no sign stays speech. */
 function isQuotedTerm(line: string, run: QuoteRun, index: NameIndex): boolean {
   const conv = index.conventions;
   const interior = line.slice(run.start + run.openLen, run.end - run.closeLen);
@@ -1171,8 +1178,13 @@ function isQuotedTerm(line: string, run: QuoteRun, index: NameIndex): boolean {
   const left = line.slice(0, run.start);
   const right = line.slice(run.end);
   if (!/\p{L}$/u.test(left) || !/^[\p{L}。、]/u.test(right)) return false;
-  if (/(?:口[称稱]|唱)$/u.test(left)) return false; // `口稱「娘娘」`, `贊唱「謝恩」` are called out
-  const rest = `${/[^。！？!?；;\n」』”]*$/u.exec(left)![0]} ${/^[^。！？!?；;\n「『“]*/u.exec(right)![0]}`;
+  const sign = TERM_BEHIND_RE.exec(right)?.[0];
+  if (!sign && !TERM_AHEAD_RE.test(left)) return false;
+  const before = /[^。！？!?；;\n」』”]*$/u.exec(left)![0];
+  const behind = /^[^。！？!?；;\n「『“]*/u.exec(right)![0];
+  if (sign?.endsWith('字') && UTTERING_RE.test(before + behind)) return false;
+  /* The opening mark stays in, so `却说“…”` is not read as a storyteller's opener. */
+  const rest = `${before}${line.slice(run.start, run.start + run.openLen)} ${behind}`;
   return !hasStem(rest, [...conv.speechVerbStems, ...conv.beatVerbStems], index);
 }
 

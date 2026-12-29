@@ -50,6 +50,6 @@ export const fr: LanguageConventions = {
     'madame', 'mademoiselle', 'monsieur', 'maître', 'capitaine', 'colonel', 'général',
     'commandant', 'lieutenant', 'sergent', 'docteur', 'professeur', 'comte', 'comtesse',
     'baron', 'baronne', 'duc', 'duchesse', 'roi', 'reine', 'prince', 'princesse', 'père',
-    'mère', 'frère', 'sœur', 'oncle', 'tante', 'abbé',
+    'mère', 'frère', 'sœur', 'oncle', 'tante', 'abbé', 'mme', 'mlle',
   ],
 };

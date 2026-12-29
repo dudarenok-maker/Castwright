@@ -33,7 +33,7 @@ export function hasStem(text: string, stems: string[], index: NameIndex): boolea
      stem list holds): leave it alone. */
   for (const opener of /[：:]\s*$/u.test(lower) ? [] : (conv.storyOpeners ?? [])) {
     lower = lower.replace(
-      new RegExp(`(^\\s*|[。！？!?…；;，,\\n」』”]\\s*)${opener}(?![道：:，,「『“])`, 'gu'),
+      new RegExp(`(^\\s*|[。！？!?…\\n]\\s*)${opener}(?![完到得不道：:，,「『“])`, 'gu'),
       '$1 ',
     );
   }

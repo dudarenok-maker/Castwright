@@ -2631,3 +2631,109 @@ describe('parser — a tag ending in a colon keeps its speaker beside a storytel
     expect(s.speaker?.characterId).toBe('xun');
   });
 });
+
+describe('parser — review pass 1 of #6720', () => {
+  const read = (lang: string, cast: string[], body: string) =>
+    spansOf(
+      parseChapterStructure(
+        body,
+        buildNameIndex(cast.map((c) => ({ id: c, name: c })), conventionsFor(lang)!),
+      ),
+    ).filter((s) => s.kind === 'speech');
+
+  it.each([
+    ['en', ['Tom', 'Duke of Marlow'], 'Tom looked up, and the Duke of Marlow said, “Go.”', 'Duke of Marlow'],
+    ['en', ['Tom', 'Joan of Arden'], 'Tom sat down and Joan of Arden said, “Go.”', 'Joan of Arden'],
+    ['de', ['Anna', 'Herr von Stein', 'Botho von Rheden'], 'Anna setzte sich, und Herr von Stein sagte: „Komm.“', 'Herr von Stein'],
+    ['zh', ['王明'], '“我……”王明张了张嘴，却说不出话来。', '王明'],
+    ['zh', ['王明'], '“你先走。”话说完，王明转过身去。', '王明'],
+    ['zh', ['王明'], '“走吧。”王明声音很低，话说得很慢。', '王明'],
+    ['zh', ['王明'], '王明低头，却说“不必”。', '王明'],
+    ['fr', ['L’abbé Faro'], '« Non », dit l’abbé Pierre.', 'nobody'],
+    ['fr', ['L\'oncle Jean'], '« Non », dit l’oncle Pierre.', 'nobody'],
+    ['fr', ['L\'homme au chapeau', 'Homme'], '« Non », dit l’homme.', 'Homme'],
+    ['fr', ['L’abbé Faro'], '« Non », dit l’abbé.', 'L’abbé Faro'],
+    ['en', ['Alice', 'Tom'], 'Alice looked at Tom who said, “Go.”', 'Tom'],
+    ['en', ['Alice', 'Tom'], 'Alice looked at Tom, whose voice said, “Go.”', 'Tom'],
+    ['en', ['Alice', 'Tom'], 'Alice listened to Tom saying, “Go.”', 'Tom'],
+    ['en', ['Alice', 'Tom'], 'As Alice watched, the voice of Tom said, “Go.”', 'Tom'],
+    ['de', ['Anna', 'Tom'], 'Als Anna zu Tom kam, sagte er: „Komm.“', 'Tom'],
+    ['de', ['Anna', 'Tom'], 'Als Tom an Anna vorbeiging, sagte sie: „Komm.“', 'Anna'],
+    ['fr', ['Madame Roche'], '« Non », dit Mme Pierre.', 'nobody'],
+    ['fr', ['Madame Roche'], '« Non », dit Mlle Pierre.', 'nobody'],
+    ['de', ['Frau Stein'], '„Nein“, sagte Frau von Holz.', 'nobody'],
+    ['en', ['Duke of Marlow'], '“No,” said the Duke of Dale.', 'nobody'],
+    ['en', ['Duke of Marlow'], '“No,” said the Duke of Marlow.', 'Duke of Marlow'],
+    ['de', ['Frau Stein'], 'Frau Steins Stimme sagte: „Komm.“', 'Frau Stein'],
+    ['zh', ['王明'], '刚才提问的王明说：「好。」', '王明'],
+    ['zh', ['王明'], '站在那个方向的王明道：「好。」', '王明'],
+  ])('%s %j %s', (lang, cast, body, want) => {
+    const got = read(lang, cast, body).map((s) => s.speaker?.characterId ?? 'nobody');
+    expect(got).toEqual([want]);
+  });
+
+  it.each([
+    '王明应了声“是”。',
+    '王明骂了句“混蛋”。',
+    '王明回了句“不用了”。',
+    '王明大吼“快跑”就冲了出去。',
+    '王明“嗯”了一声，转身走了。',
+    '王明應了聲“是”。',
+    '王明罵了一句“混蛋”。',
+    '王明喝了声“站住”。',
+    '王明嚷着“我不去”跑开了。',
+    '他嘀咕了一句“麻烦”。',
+    '王明嘟囔着“又来了”。',
+    '李华惊呼一声“小心”。',
+    '王明哼了声“无聊”。',
+    '王明啐了一口“呸”。',
+    '李华脱口而出“不行”。',
+    '王明憋出一句“对不起”。',
+    '他丢下一句“走了”。',
+    '王明甩下一个“滚”字。',
+    '王明只回了个“哦”字。',
+    '王明从牙缝里挤出一个“好”字。',
+    '他吐出两个字“没门”。',
+    '王明蹦出个“不”字。',
+    '大家齐声叫好“再来”。',
+    '王明轻轻唤了声“妈”。',
+    '李华冷笑一声“随你”。',
+    '王明插嘴“我也去”。',
+    '他小声嘀咕“真的吗”。',
+    '王明扯着嗓子喊“救命”。',
+    '王明点了点头“行”。',
+    '李华摆摆手“算了”。',
+    '他只是“呵呵”两声。',
+    '王明连连称“是”。',
+    '王明直呼“过瘾”。',
+    '电话那头传来一声“喂”。',
+    '王明张口就是“没钱”。',
+    '李华低声道了句“谢谢”。',
+    '王明抢着说“我来”。',
+    '他头也不回地扔出一句“随便”。',
+    '王明拍着胸脯保证“没事”。',
+    '妈妈催他“快点”。',
+    '王明打招呼“早啊”。',
+    '王明恭恭敬敬地叫了一声“师父”。',
+    '王明忍不住“啊”了一声。',
+    '他摇着头连说“不不不”。',
+    '王明朝她使劲喊了几声“回来”。',
+    '王明脱口一个“不”字。',
+    '王明半天憋出个“行”字。',
+    '王明撂下个“滚”字就走。',
+  ])('a short quoted piece stays speech: %s', (body) => {
+    expect(read('zh', ['王明', '李华'], body)).toHaveLength(1);
+  });
+
+  it.each([
+    '王明看着「报仇」两个大字。',
+    '他盯着那个“忍”字看了很久。',
+    '墙上贴着一个“福”字。',
+    '王明上了公司船“芦洲”号。',
+    '门口挂着一块匾“积善堂”。',
+    '手机屏幕上写着“没电”。',
+    '大家管他名曰“老狐狸”。',
+  ])('a term stays narration: %s', (body) => {
+    expect(read('zh', ['王明'], body)).toHaveLength(0);
+  });
+});

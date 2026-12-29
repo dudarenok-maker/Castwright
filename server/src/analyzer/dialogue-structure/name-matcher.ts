@@ -56,6 +56,8 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
   const owned = new Map<string, string | null>();
   const ownWords = new Map<string, Set<string>>();
   const starts: string[] = [];
+  /* `l'homme` out of `L'homme au chapeau`: an elided article and a word. */
+  const elided: string[] = [];
   /* Kept whatever the case or length of the owned words, and though two characters share
      them. */
   const addOwned = (toks: string[], id: string) => {
@@ -77,6 +79,7 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
     if (words > 1 && first && conventions.determiners?.includes(tok.toLowerCase())) return; // #6720
     const stem = conventions.nameStemmer(straight(tok.toLowerCase()));
     if (stem.length < conventions.minStemLength) return;
+    if (words > 1 && stem.startsWith("l'")) elided.push(stem);
     const prev = stems.get(stem);
     if (prev && prev !== id) ambiguous.add(stem);
     else stems.set(stem, id);
@@ -106,6 +109,8 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
     }
   }
   for (const s of ambiguous) stems.delete(s);
+  /* The word on its own is somebody's name: that one is meant. */
+  for (const s of elided) if (stems.has(s.slice(2))) stems.delete(s);
   for (const key of starts) if (!owned.has(key)) owned.set(key, null);
   return { stems, owned, ownWords, conventions };
 }
@@ -225,7 +230,7 @@ function rosterIdOf(tok: string, index: NameIndex): string | null {
 
 /* What stands behind a title: a capitalised word, behind a dot where the title is an
    abbreviation (`Mrs. Hall`). */
-const AFTER_TITLE_RE = /(\.?)\s+(\p{Lu}[\p{L}'’]+)/uy;
+const AFTER_TITLE_RE = /(\.?)\s+(?:(?:von|van|zu|of|de|du|del)\s+)?(\p{Lu}[\p{L}'’]+)/uy;
 
 /** #6717 — whether `tok`, ending at `end`, is a title of `id` that stands here before
     another surname. A holder known by no other word may be the person meant. */
@@ -238,15 +243,16 @@ function titlesSomebodyElse(
 ): boolean {
   const { titles, abbreviations } = index.conventions;
   const own = index.ownWords.get(id);
-  if (!titles?.includes(tok) || !own?.size) return false;
-  let title = tok;
+  let title = tok.replace(/^l'/u, ''); // `l'abbé Pierre`
+  if (!titles?.includes(title) || !own?.size) return false;
   for (;;) {
     AFTER_TITLE_RE.lastIndex = end;
     const next = AFTER_TITLE_RE.exec(text);
     if (!next) return false;
     if (next[1] && !abbreviations?.some((a) => a.toLowerCase() === title)) return false;
     title = straight(next[2].toLowerCase()).replace(/'s$/u, '');
-    if (!titles.includes(title)) return !own.has(title);
+    /* `Frau Steins Stimme`: the genitive of the holder's own name. */
+    if (!titles.includes(title)) return !own.has(title) && !own.has(title.replace(/s$/u, ''));
     end += next[0].length;
   }
 }
@@ -313,6 +319,8 @@ function isPronounToken(tok: string, index: NameIndex): boolean {
   return [p.firstPerson, p.male, p.female].some((re) => re != null && re.test(w));
 }
 
+const VOICE_WORD_RE = /^(?:voice|stimme)$/u;
+
 /** #6713 — the subject of the verb, where the name nearest to it is not: that name stands in
     a phrase (`turning to Alice`), between the commas behind the subject, or is the object of
     an earlier verb (`sah Tom an und sagte`). The subject is the first name or subject pronoun
@@ -329,15 +337,20 @@ function subjectBehind(
   if (!phrasePrepositions) return null;
   const idAt = new Map(names.map((n) => [n.start, n.id]));
   const at = toks.findIndex((t) => t.start === nearest.start);
-  /* Back over the rest of the name, and its title and article: `to the old Queen`. */
+  /* Back over the rest of the name, and its title and article: `to the old Queen`. A
+     preposition that is a word of that name (`Duke of Marlow`) opens nothing, nor does the
+     one in `the voice of Tom`. */
   const opensPhrase = (i: number, id: string) => {
     let j = i - 1;
     while (j >= 0) {
       const { tok, start } = toks[j];
-      if (idAt.get(start) !== id && !titles?.includes(tok) && !articles?.includes(tok)) break;
+      const partOfName =
+        idAt.get(start) === id || titles?.includes(tok) || index.ownWords.get(id)?.has(tok);
+      if (!partOfName && !articles?.includes(tok)) break;
       j--;
     }
-    return j >= 0 && phrasePrepositions.includes(toks[j].tok);
+    if (j < 0 || VOICE_WORD_RE.test(toks[j - 1]?.tok ?? '')) return false;
+    return phrasePrepositions.includes(toks[j].tok);
   };
   const sentence = sentenceStarts(text, index).filter((s) => s <= nearest.start).at(-1) ?? 0;
   const subjectAt = toks.findIndex(
@@ -362,8 +375,9 @@ function subjectBehind(
     (at === verbIdx - 2 ||
       (at === verbIdx - 3 && phrasePrepositions.includes(toks[verbIdx - 2].tok)));
   if (!aside && !object && !opensPhrase(at, nearest.id)) return null;
-  /* `bei Tom war, sagt Tom`: a name right behind the verb is the subject. `at Ben, who
-     said`: the name in the phrase is. */
+  /* `bei Tom war, sagt Tom`: a name or pronoun right behind the verb is the subject. `at
+     Ben, who said` (`who` and `whose` need no comma): the name in the phrase is. So is it
+     in `listened to Tom saying`. */
   let behind = verbIdx + 1;
   while (articles?.includes(toks[behind]?.tok) || titles?.includes(toks[behind]?.tok)) behind++;
   const relative = toks
@@ -371,9 +385,17 @@ function subjectBehind(
     .some(
       (t) =>
         index.conventions.relativePronouns?.includes(t.tok) &&
-        /,\s*$/u.test(text.slice(0, t.start)),
+        (t.tok === 'who' || t.tok === 'whose' || /,\s*$/u.test(text.slice(0, t.start))),
     );
-  if (relative || (behind < toks.length && rosterIdOf(toks[behind].tok, index))) return null;
+  const participle =
+    at === verbIdx - 1 &&
+    toks[verbIdx].tok.endsWith('ing') &&
+    !text.slice(nearest.start, toks[verbIdx].start).includes(',');
+  const after = toks[behind]?.tok;
+  /* `Als er an Modei vorüberging, sagte er`: there the pronoun is the subject found. */
+  const pronounBehind = id !== undefined && after !== undefined && isPronounToken(after, index);
+  const nameBehind = after !== undefined && rosterIdOf(after, index) !== null;
+  if (relative || participle || pronounBehind || nameBehind) return null;
   return id ? { id, tokenStart: subject.start } : { id: null, pronoun: subject.tok };
 }
 
