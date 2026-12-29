@@ -86,8 +86,8 @@ export interface CharacterCentroid {
    *  from one that did, so ALL legacy audition rows fail closed until scoreBook rebuilds them. */
   auditionAnchorModelKey?: string;
   /** #3524 — marker on a 'too-short' row written for a character that has a current cast voice
-   *  but NO rendered line in it yet (reassigned before any re-render, or rendered only on a
-   *  fallback engine). It is a conclusive "nothing to check yet", not a reference: it takes the
+   *  and measured lines (#6716) but NO rendered line in it yet (reassigned before any
+   *  re-render, or rendered only on a fallback engine). It is a conclusive "nothing to check yet", not a reference: it takes the
    *  character off the qa-report's `charactersPending`, is never reused as a reference, and the
    *  next pass that finds a current-voice line rebuilds a real one over it. */
   noCurrentVoiceReference?: true;
