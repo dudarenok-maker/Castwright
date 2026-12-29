@@ -1134,7 +1134,7 @@ def test_outside_usage_refuses_first_then_the_retry_names_it(monkeypatch, tier_c
 
 
 def _retry_beside_the_17b(monkeypatch, client, caplog, route) -> str:
-    """Pass 3's case again; returns the over-threshold warning of the retry."""
+    """Pass 3's case again; returns the "beside the loaded Qwen" warning of the retry."""
     _tier_card(monkeypatch, client.fake_qwen, total_mb=8188, outside_mb=2000)
     client.fake_qwen._ensure_base17_loaded()
     _post_qwen(client, route, "0.6b")
@@ -1178,8 +1178,56 @@ def test_the_kept_tier_warning_names_no_soft_threshold_that_is_off(monkeypatch, 
     monkeypatch.setenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", "0")
     _stub_foreign_pid(monkeypatch, None)
     line = _retry_beside_the_17b(monkeypatch, tier_client, caplog, "load")
-    assert "loading model=0.6b does not fit on cuda:0: needs 3072 MiB beside the loaded Qwen 1.7B model" in line
+    assert "loading model=0.6b is over the usual booking limit on cuda:0: needs 3072 MiB beside the loaded" in line
     assert "soft" not in line
+
+
+def test_a_loaded_06b_needs_only_what_it_has_not_loaded(monkeypatch, tier_client, caplog):
+    """A159's figures on a 10 GB card: 3563 MiB free, both tiers loaded."""
+    fake = tier_client.fake_qwen
+    fake._ensure_base_loaded()
+    fake._ensure_base17_loaded()
+    fake._base_weights_mb, fake._base17_weights_mb = 1744, 3678
+    card = {"kind": "cuda", "index": 0, "label": "g0", "totalMb": 10240, "freeMb": 3563}
+    monkeypatch.setattr(main._placement, "probe", lambda: [dict(card)])
+    _stub_foreign_pid(monkeypatch, None)
+
+    assert _post_qwen(tier_client, "synthesize", "0.6b").status_code == 503
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = _post_qwen_retry(tier_client, "synthesize", "0.6b")
+
+    assert r.status_code == 200
+    [line] = [m for m in caplog.messages if "beside the loaded Qwen" in m]
+    assert (
+        "running model=0.6b is over the usual booking limit on cuda:0: needs 1328 MiB beside the loaded "
+        "Qwen 1.7B model (~3678 MiB)" in line
+    )
+    assert "~1255 MiB more in use" in line
+
+
+def test_the_batch_warning_names_the_card_it_does_not_fit(monkeypatch, batch_client, caplog):
+    _fake_card(monkeypatch, free_mb=_NO_ROOM_MB, total_mb=8000)
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = _post_batch(batch_client)
+
+    assert r.status_code == 200
+    [line] = [m for m in caplog.messages if "loading anyway" in m]
+    assert "needs 3072 MiB and does not fit cuda:0; loading anyway" in line
+
+
+def test_the_batch_warning_with_no_graphics_card_names_none(monkeypatch, batch_client, caplog):
+    _fake_card(monkeypatch, free_mb=_NO_ROOM_MB)
+    host = {"kind": "cpu", "index": 0, "label": "cpu", "totalMb": 32000, "freeMb": 16000}
+    monkeypatch.setattr(main._placement, "probe", lambda: [dict(host)])
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = _post_batch(batch_client)
+
+    assert r.status_code == 200
+    [line] = [m for m in caplog.messages if "loading anyway" in m]
+    assert "needs 3072 MiB and no graphics card is listed; loading anyway" in line
+    assert "None" not in line
 
 
 def test_the_batch_warning_names_no_soft_threshold_that_is_off(monkeypatch, batch_client, caplog):

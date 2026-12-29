@@ -6739,12 +6739,15 @@ class PlacementController:
                         )
                     else:
                         remainder_owner = "could be this sidecar itself or other programs"
+                    # The fit rule asks a loaded 0.6B for its full peak, so it can
+                    # refuse an op that has room: name the rule, not the room. The
+                    # need leaves out what this op already has loaded.
                     log.warning(
-                        "admission (%s): %s%s does not fit on %s: needs %d MiB "
+                        "admission (%s): %s%s is over the usual booking limit on %s: needs %d MiB "
                         "beside the loaded Qwen %s model (~%d MiB), which is never unloaded for it, and "
                         "~%d MiB more in use on the card (%s); admitted anyway",
                         engine, "loading" if load else "running", _admission_model_label(engine, model), card,
-                        max(peak - credit_mb, 0),
+                        max(peak - credit_mb - own_warm_mb, 0),
                         other, other_mb, max(total_mb - free_mb - own_mb - other_mb, 0), remainder_owner,
                     )
 
@@ -15774,11 +15777,11 @@ async def synthesize_batch(req: Request) -> Response:
                 retry=True,
             ) as adm:
                 if "noCapacity" in adm:
+                    card = adm["noCapacity"]["deviceKey"]  # None: the probe lists no card
                     log.warning(
-                        "admission (qwen): loading%s: "
-                        "needs %d MiB and does not fit %s; loading anyway",
+                        "admission (qwen): loading%s: needs %d MiB and %s; loading anyway",
                         _admission_model_label("qwen", model), adm["noCapacity"]["neededMb"],
-                        adm["noCapacity"]["deviceKey"],
+                        f"does not fit {card}" if card else "no graphics card is listed",
                     )
                 # A refusal carries no "device": the engine's own pref then applies.
                 result = await asyncio.to_thread(
