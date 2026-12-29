@@ -530,7 +530,8 @@ $resp.Headers['X-Sample-Rate']
   with nothing booked there and no Qwen batch running, before a request is
   refused. When this is `auto` or `mps`, or `QWEN_DEVICE` is `auto` or names
   `mps`, the sidecar sets `PYTORCH_ENABLE_MPS_FALLBACK=1`, so an operation
-  Metal lacks runs on the processor. Coqui has not been tested on a Mac.
+  Metal lacks runs on the processor. One tester has run
+  Coqui on a Mac, an M5 Pro, on `mps` (#6399).
 - `COQUI_HALF` (default: on when device=cuda, forced off on cpu) — fp16
   weight cast. ~30–50% faster on GPU, no audible quality loss in practice.
   Set `COQUI_HALF=0` to fall back to fp32 if a specific voice degrades.
