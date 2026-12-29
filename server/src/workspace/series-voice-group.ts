@@ -10,13 +10,12 @@ import { declinesVoice } from '../store/declined-voice.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { asRejoining, hasSlot, voiceLinkId, type BorrowableRow } from './borrowed-voice-link.js';
 import { loadCastIdHistory } from '../store/cast-id-history.js';
-import { BOOKS_ROOT, castJsonPath, stateJsonPath } from './paths.js';
+import { BOOKS_ROOT, castJsonPath } from './paths.js';
 import { listDirsStrict } from './scan-blind.js';
 import { samePerson } from './same-person.js';
 import { isDeclineSeparatedVoiceSync } from './separated-voices.js';
 import { readJson } from './state-io.js';
-import { readStateJsonWithRecovery } from './state-migrate.js';
-import { readBookId, readHeldCast } from './voice-uuid-fork.js';
+import { readBookId, readBookState, readHeldCast } from './voice-uuid-fork.js';
 
 /** The fields the group decision reads. */
 export type GroupRow = Pick<CharacterOutput, 'id' | 'name' | 'aliases'> & {
@@ -192,7 +191,7 @@ async function readableBooks(): Promise<Array<GroupBook & { series?: { author: s
         try {
           const { cast } = await readHeldCast<{ characters?: ChainRow[] }>(dir);
           if (!cast?.characters?.length) continue;
-          const state = await readStateJsonWithRecovery(stateJsonPath(dir));
+          const state = await readBookState(dir);
           if (!state?.bookId) continue;
           out.push({
             dir: resolve(dir),

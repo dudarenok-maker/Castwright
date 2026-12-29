@@ -95,7 +95,7 @@ async function readOtherBookCast<T>(dir: string): Promise<T | null | typeof UNRE
 export async function readBookId(dir: string): Promise<string | undefined> {
   return (await readBookIdentity(dir)).bookId;
 }
-const readBookState = (dir: string) => readStateJsonWithRecovery(stateJsonPath(dir));
+export const readBookState = (dir: string) => readStateJsonWithRecovery(stateJsonPath(dir));
 async function readBookIdentity(
   dir: string,
 ): Promise<{ bookId?: string; series?: { author: string; series: string }; castConfirmed: boolean; editEpoch: string }> {

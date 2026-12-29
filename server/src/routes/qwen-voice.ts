@@ -506,10 +506,26 @@ export class CharacterGoneError extends Error {
    behind, and the landing then discards the render instead of following it onto
    another book's voice. `separated` (#4067) is set when a separation moved the
    watcher, so the landing reports a separation some other writer performed
-   mid-render, not only the design's own uuid step. */
-type DesignWatcher = { key: string; linkId: string; separated?: boolean; variant?: boolean };
+   mid-render, not only the design's own uuid step. `mintedTo` (#4072): the key a series mint of
+   another book's design gave this row, which the design follows. */
+type DesignWatcher = {
+  key: string;
+  linkId: string;
+  separated?: boolean;
+  variant?: boolean;
+  dir: string;
+  mintedTo?: string;
+};
 const designWatchers = new Map<string, DesignWatcher>();
 const watchTag = (bookId: string, characterId: string): string => `${bookId}|${characterId}`;
+
+/* #4072 -- a series mint is about to stamp this row from `from` to `to`: a base design of it in
+   flight follows (a variant is left to be discarded, as when a row moves). */
+function noteMintedKey(dir: string, characterId: string, from: string, to: string): void {
+  for (const [tag, w] of designWatchers) {
+    if (tag.endsWith(`|${characterId}`) && w.dir === resolve(dir) && !w.variant && w.key === from) w.mintedTo = to;
+  }
+}
 
 /* PR #4007 pass 11, P11-2 (owner decision: refuse only mid-save) — the voice keys
    whose base family a landing, a promote or a series mint is writing right now
@@ -2089,6 +2105,7 @@ async function mintSeriesVoiceUuid(
       if (c.voiceUuid || apart(c, dir)) return c;
       refreshVariantCopies(c, legacyKey, `qwen-${uuid}`, prints, copied);
       stampedInBook = true;
+      noteMintedKey(dir, c.id, legacyKey, `qwen-${uuid}`);
       return withRekeyedVariants({ ...c, voiceUuid: uuid }, legacyKey, `qwen-${uuid}`);
     };
     try {
@@ -2975,7 +2992,12 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
         const start = (await readJson<CastFile>(castJsonPath(p.bookDir)))?.characters?.find((c) => c.id === p.characterId);
         if (!start) throw new CharacterGoneError();
         baseVoiceId = qwenStorageKey(start, p.characterId);
-        const w: DesignWatcher = { key: baseVoiceId, linkId: start.voiceId ?? start.id, variant: !!p.emotion };
+        const w: DesignWatcher = {
+          key: baseVoiceId,
+          linkId: start.voiceId ?? start.id,
+          variant: !!p.emotion,
+          dir: resolve(p.bookDir),
+        };
         designWatchers.set(tag, w);
         markRowDesigning(p.bookId, p.characterId); // #6304
         return w;
@@ -3007,6 +3029,8 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       const rows = (await readJson<CastFile>(castJsonPath(p.bookDir)))?.characters ?? [];
       const now = rows.find((c) => c.id === p.characterId);
       if (!now) throw new CharacterGoneError();
+      /* #4072 -- another book's design of this link minted and stamped the row mid-render. */
+      if (qwenStorageKey(now, p.characterId) === watcher.mintedTo) watcher.key = watcher.mintedTo;
       if (qwenStorageKey(now, p.characterId) !== watcher.key) throw new DesignVoiceChangedError();
       /* F8 (owner decision: "not until confirmed") — in a book whose cast is not
          confirmed, a link may be a wrong auto-proposed match: a design there (base

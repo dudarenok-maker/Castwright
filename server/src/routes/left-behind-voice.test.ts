@@ -600,6 +600,22 @@ describe('a linked row whose source has another voice (#6597)', () => {
     expect(voiceFileCount()).toBe(files);
   });
 
+  /* Read from cast.json alone, the waiting book breaks the chain: Y2 would count as left behind
+     and keep K while X moved to a copy. */
+  it('row 60: a marked X reaches the follower behind a book that waits', async () => {
+    writeBook('Book One', 1, [wrenOn('k', undefined, { ownVoiceId: 'wren' })]);
+    writeBook('Book Two', 2, [wrenOn('k', 'Book One')]);
+    writeBook('Book Three', 3, [wrenOn('k', 'Book Two')]);
+    await reparse('Book Two');
+    const files = voiceFileCount();
+
+    await designOk('Book One', 'wren');
+
+    expect(wren('Book Three').voiceUuid).toBe('k');
+    expect(sound(wren('Book Three'))).not.toBe('K-VOICE');
+    expect(voiceFileCount()).toBe(files);
+  });
+
   it('a source that waits on another file has left her behind', async () => {
     zedBook();
     writeBook('Book Two', 2, [wrenOn('a')]);
@@ -750,6 +766,17 @@ describe('a linked row whose source has another voice (#6597)', () => {
 
     expect(sound(wren('Book Two'))).toBe('K-VOICE');
     expect(sound(wren('Book Three'))).toBe('K-VOICE');
+  });
+
+  it('a row whose shared character is no longer on the file keeps her voice', async () => {
+    const shared = { id: 'wren-later', sharedVoiceId: 'wren' };
+    zedBook();
+    writeBook('Book One', 1, [wrenOn('a')]);
+    writeBook('Book Two', 2, [wrenOn('k', 'Book One', shared)]);
+
+    await designOk('Book Zed', 'zed');
+
+    expect(sound(readRow('Book Two', 'wren-later'))).toBe('K-VOICE');
   });
 
   it('a row that shares with Z on purpose changes with Z', async () => {
@@ -1064,6 +1091,7 @@ describe('a linked row whose source has another voice (#6597)', () => {
           series: 'Another Series',
           isStandalone: false,
           castConfirmed: true,
+          language: 'en',
           chapters: [],
         }),
       );
@@ -1316,6 +1344,32 @@ describe('a linked row whose source has another voice (#6597)', () => {
       writeBook('Book Three', 3, [y()]);
 
       await twoAtOnce();
+
+      /* The mint gave the uuid: a group move would have recorded its copy as separated. */
+      const { isSeparatedVoice } = await import('../workspace/separated-voices.js');
+      expect(await isSeparatedVoice(wren('Book Two').voiceUuid)).toBe(false);
+    });
+
+    /* #4072 -- the order the two tests above reach only by timing: the other book's design mints,
+       stamps this row and lands while this row's design is still rendering. */
+    it.each([
+      ['nobody protects', () => old('wren')],
+      ['left behind', () => y()],
+    ])('#4072: a whole design of the link during the render, rows %s, ends on one uuid', async (_what, make) => {
+      x();
+      writeBook('Book Two', 2, [make()]);
+      writeBook('Book Three', 3, [make()]);
+      let other: number | undefined;
+      fetchMock.mockImplementationOnce(async () => {
+        other = (await design('Book Three', 'wren')).status;
+        return okAudio();
+      });
+
+      const res = await design('Book Two', 'wren');
+
+      expect([res.status, other], JSON.stringify(res.body)).toEqual([200, 200]);
+      expect(wren('Book Two').voiceUuid).toBeTruthy();
+      expect(wren('Book Three').voiceUuid).toBe(wren('Book Two').voiceUuid);
     });
 
     it('a series book that turns unreadable during the render does not refuse the landing', async () => {
