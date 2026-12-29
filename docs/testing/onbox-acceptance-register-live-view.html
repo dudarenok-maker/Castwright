@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="308" data-publish-id="1a1496213bff"></div>
+  <div hidden data-published-as="309" data-publish-id="b41627ef9a08"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -1477,6 +1477,7 @@
         <p>Coqui is now allowed on the processor, and a model already loaded on Apple&#39;s graphics is no longer asked for again. The automated tests use a fake device probe. It does not hold the release, and the owner is not asking the tester for the rest (2026-12-29). (<a href="https://github.com/dudarenok-maker/Castwright/issues/6605">#6605</a>)</p>
         <p><strong>Owed:</strong></p>
         <ul>
+          <li><strong>The finished Qwen fix.</strong> On a build with the Mac default of 4 (<a href="https://github.com/dudarenok-maker/Castwright/issues/6703">#6703</a>) and no batch size set, the log says NNPACK is turned off and shows batches of at most 4 sentences. The 51-line chapter takes about as long as the tester&#39;s 104 s.</li>
           <li><strong><code>COQUI_DEVICE=cpu</code>.</strong> Set it in <code>server/.env</code>, restart and generate a few lines. The log shows <code>cpu</code>, the audio is right, and the Model Manager&#39;s Coqui card says it is slow. Record the time per line.</li>
           <li><strong>Low free memory.</strong> With other programs open until little memory is free, but a first Coqui line still renders: the next three lines render, and after Stop the model loads again without a sidecar restart. Note the free memory Activity Monitor shows before the load, after each line and after Stop, any pause before a line starts, and any swapping. Do the same with Qwen: <a href="https://github.com/dudarenok-maker/Castwright/issues/6703">#6703</a>&#39;s change makes its sound stage take about 340 MB more, and the memory check does not count it.</li>
           <li><strong>Both Qwen sizes.</strong> With the 0.6B loaded, render a chapter that needs the 1.7B. It renders.</li>

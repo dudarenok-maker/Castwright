@@ -1371,6 +1371,7 @@ Coqui is now allowed on the processor, and a model already loaded on Apple's gra
 
 **Owed:**
 
+- **The finished Qwen fix.** On a build with the Mac default of 4 ([#6703](https://github.com/dudarenok-maker/Castwright/issues/6703)) and no batch size set, the log says NNPACK is turned off and shows batches of at most 4 sentences. The 51-line chapter takes about as long as the tester's 104 s.
 - **`COQUI_DEVICE=cpu`.** Set it in `server/.env`, restart and generate a few lines. The log shows `cpu`, the audio is right, and the Model Manager's Coqui card says it is slow. Record the time per line.
 - **Low free memory.** With other programs open until little memory is free, but a first Coqui line still renders: the next three lines render, and after Stop the model loads again without a sidecar restart. Note the free memory Activity Monitor shows before the load, after each line and after Stop, any pause before a line starts, and any swapping. Do the same with Qwen: [#6703](https://github.com/dudarenok-maker/Castwright/issues/6703)'s change makes its sound stage take about 340 MB more, and the memory check does not count it.
 - **Both Qwen sizes.** With the 0.6B loaded, render a chapter that needs the 1.7B. It renders.
