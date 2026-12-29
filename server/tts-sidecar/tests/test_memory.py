@@ -995,6 +995,83 @@ def test_recycle_endpoint_drains_inflight_before_exit(monkeypatch, drain):
     assert drain.polls == [(0.5, False), (0.5, False)], "must keep draining, without exiting, while synth is in flight"
 
 
+# --- #6729: a planned soft recycle must not log as a memory breach ---
+
+
+def _recycle_and_get_warning(monkeypatch, caplog, vram=(5900.0, 6100.0, 8188.0)) -> str:
+    """POST /recycle with fixed, distinct readings and return the one warning
+    line that announces the recycle."""
+    monkeypatch.setattr(main, "_restart_scheduled", False)
+    monkeypatch.setattr(main, "_restart_pending", False)
+    monkeypatch.setattr(main, "_inflight_synth", 0)
+    monkeypatch.setattr(main, "_process_commit_mb", lambda: 28598.0)
+    monkeypatch.setattr(main, "_mem_recycle_soft_threshold_mb", lambda: 24000.0)
+    monkeypatch.setattr(main, "_mem_restart_threshold_mb", lambda: 32000.0)
+    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: vram)
+    monkeypatch.setenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", "7000")
+    monkeypatch.setenv("SIDECAR_VRAM_RESTART_MB", "7800")
+
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        asyncio.run(main.recycle())
+
+    lines = [r.getMessage() for r in caplog.records if "self-exiting" in r.getMessage()]
+    assert len(lines) == 1
+    return lines[0]
+
+
+def test_recycle_logs_a_planned_recycle_not_a_breach(monkeypatch, caplog, drain):
+    line = _recycle_and_get_warning(monkeypatch, caplog)
+    assert "planned recycle" in line
+    assert "soft recycle threshold" in line
+    assert "breached" not in line
+
+
+def test_recycle_log_prints_the_real_thresholds(monkeypatch, caplog, drain):
+    line = _recycle_and_get_warning(monkeypatch, caplog)
+    assert "24000MB" in line
+    assert "32000MB" in line
+    assert line.count("28598MB") == 1
+
+
+def test_recycle_log_names_reserved_vram_when_there_is_a_reading(monkeypatch, caplog, drain):
+    line = _recycle_and_get_warning(monkeypatch, caplog)
+    assert "reserved VRAM 6100MB (soft threshold 7000MB, hard ceiling 7800MB)" in line
+    drain.finish()
+
+    line = _recycle_and_get_warning(monkeypatch, caplog, vram=(None, None, None))
+    assert "VRAM" not in line
+    assert drain.finish() == [main._RESTART_EXIT_CODE] * 2
+
+
+def test_recycle_log_omits_vram_when_reading_it_raises(monkeypatch, caplog, drain):
+    def boom(_total):
+        raise RuntimeError("no card")
+
+    monkeypatch.setattr(main, "_vram_recycle_soft_threshold_mb", boom)
+    line = _recycle_and_get_warning(monkeypatch, caplog)
+    assert "VRAM" not in line
+    assert drain.finish() == [main._RESTART_EXIT_CODE]
+
+
+def test_recycle_keeps_the_committed_memory_breadcrumb(monkeypatch, caplog, drain):
+    written: list = []
+    monkeypatch.setattr(main, "_write_restart_breadcrumb", lambda card, reason: written.append((card, reason)))
+    _recycle_and_get_warning(monkeypatch, caplog)
+    assert written == [(None, "committed memory")]
+
+
+def test_hard_ceiling_trip_still_says_breached(monkeypatch, caplog, drain):
+    monkeypatch.setattr(main, "_restart_scheduled", False)
+    monkeypatch.setattr(main, "_restart_pending", False)
+    monkeypatch.setattr(main, "_inflight_synth", 0)
+
+    with caplog.at_level("WARNING"):
+        main._schedule_restart_exit(50000, 45000)
+
+    assert "breached the restart limit 45000MB" in caplog.text
+
+
 # --- plan 161: VRAM-keyed recycle + non-leaky reload ---
 
 

@@ -14371,20 +14371,45 @@ async def adopt_parent(req: Request) -> JSONResponse:
     return JSONResponse({"armed": armed})
 
 
+def _planned_recycle_message(commit_mb: float) -> str:
+    """The log line for the server-requested soft recycle (#6729). Unlike
+    `_schedule_restart_exit`'s breach line, nothing tripped a hard ceiling, so it
+    says so and prints the real soft/hard figures beside the current reading. The
+    VRAM part is left out when there is no reading."""
+    vram_part = ""
+    try:
+        _alloc, reserved, total = _cuda_vram_mb()
+        if reserved is not None:
+            vram_part = (
+                f"; reserved VRAM {reserved:.0f}MB (soft threshold "
+                f"{_vram_recycle_soft_threshold_mb(total):.0f}MB, hard ceiling "
+                f"{_vram_restart_threshold_mb(total):.0f}MB)"
+            )
+    except Exception:
+        vram_part = ""
+    return (
+        "sidecar planned recycle at a chapter boundary, asked for by the server after "
+        f"the soft recycle threshold was crossed: committed {commit_mb:.0f}MB (soft threshold "
+        f"{_mem_recycle_soft_threshold_mb():.0f}MB, hard ceiling {_mem_restart_threshold_mb():.0f}MB)"
+        f"{vram_part} — draining {_inflight_synth} in-flight synth (grace {_drain_grace_ms()}ms) "
+        f"then self-exiting (code {_RESTART_EXIT_CODE}) so the server respawns a fresh process."
+    )
+
+
 @app.post("/recycle")
 async def recycle() -> JSONResponse:
     """Server-triggered CLEAN recycle (side-11 item 2). The generation worker
     POSTs this at a chapter boundary after seeing `recycle_pending` in /health,
     so the leak-forced recycle lands BETWEEN chapters rather than mid-chapter at
-    the hard ceiling. Reuses the hard watchdog's drain->exit path verbatim:
-    `_schedule_restart_exit` flips `_restart_pending` (new synth fast-fails 503),
+    the hard ceiling. Reuses the hard watchdog's drain->exit path:
+    `_schedule_recycle_exit` flips `_restart_pending` (new synth fast-fails 503),
     drains `_inflight_synth` bounded by SIDECAR_DRAIN_GRACE_MS, then os._exit(43)
     so srv-15 respawns a fresh process; the server's readiness gate rides out the
     respawn. Idempotent — a second call (or a concurrent hard tick) is a no-op via
     the `_restart_scheduled` guard. Returns 202 immediately; the drain runs on a
     daemon thread."""
     commit = _process_commit_mb() or 0.0
-    _schedule_restart_exit(commit, commit)
+    _schedule_recycle_exit(_RESTART_EXIT_CODE, _planned_recycle_message(commit), "committed memory", card=None)
     return JSONResponse({"status": "recycling", "committed_mb": commit}, status_code=202)
 
 
