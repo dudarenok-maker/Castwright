@@ -2061,6 +2061,14 @@ describe('adopting at startup uses the engine\'s own RAM limit (#6793)', () => {
     expect(handle).toBeNull();
   });
 
+  it('reuses one whose card reports no free-memory floor when this server configures one', async () => {
+    vi.stubEnv('SIDECAR_VRAM_FREE_FLOOR_MB', '1024');
+    const { handle, onAdoptExisting } = await startOver({ committed_mb: 9000, gpus: [{ idx: 0 }] });
+
+    expect(onAdoptExisting).toHaveBeenCalledTimes(1);
+    expect(handle).toBeNull();
+  });
+
   it.each([
     { name: 'an older engine with no field, 46000 configured', configured: '46000', body: { committed_mb: 9000 } },
     { name: 'limit off, -1 configured', configured: '-1', body: { committed_mb: 60000, mem_restart_mb: null } },
