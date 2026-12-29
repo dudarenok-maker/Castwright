@@ -2304,8 +2304,8 @@ export interface paths {
          * Write (or clear) a voice override across a character's linked series group
          * @description Name/alias-aware series voice write used by the rebaseline approve
          *     (plan 122). Writes the override to every member book of the
-         *     character's group. 207 when any book failed; the other books' writes
-         *     stand. A book with a consented cloned voice on a targeted row is
+         *     character's group. 207 when any book failed, or a book that is or may
+         *     be in the series cannot be read; the other books' writes stand. A book with a consented cloned voice on a targeted row is
          *     refused whole and reported with `reason: clone_protected`.
          */
         post: operations["setVoiceOverrideLinked"];
@@ -6346,6 +6346,8 @@ export interface components {
         };
         LinkedVoiceOverrideResponse: {
             canonicalVoiceId: string;
+            /** @description Titles of books that are, or may be, in the series and were not changed because they cannot be read. */
+            unreadableBooks?: string[];
             updated: {
                 bookId: string;
                 bookTitle: string;
@@ -11623,6 +11625,14 @@ export interface operations {
                     modelKey: string;
                     preview?: boolean;
                     emotion?: string;
+                    /**
+                     * @description #6601 -- sent by the series re-voice window. When a book of the series cannot
+                     *     be read and may use the voice this base design would overwrite, the character
+                     *     (with the rows that follow it) first moves to a copy, so that book's voice file
+                     *     is left as it is. Without it such a design answers 500 and names the book
+                     *     (#6429). No effect on a variant or a preview.
+                     */
+                    moveOffUnreadable?: boolean;
                 };
             };
         };
@@ -12995,7 +13005,7 @@ export interface operations {
                     "application/json": components["schemas"]["LinkedVoiceOverrideResponse"];
                 };
             };
-            /** @description At least one book failed; see the failed entries */
+            /** @description At least one book failed (see failed) or could not be read (see unreadableBooks) */
             207: {
                 headers: {
                     [name: string]: unknown;
@@ -13018,7 +13028,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Source book has no cast yet, or a repaired book needs a reload (book_repaired_reload) */
+            /** @description Source book has no cast yet or its cast cannot be read, or a repaired book needs a reload (book_repaired_reload) */
             409: {
                 headers: {
                     [name: string]: unknown;
