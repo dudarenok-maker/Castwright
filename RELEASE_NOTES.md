@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **Fewer lines go to the wrong character.** Castwright reads "he said" tags better, in English most of all: names with apostrophes, shared titles and "Tom, turning to Alice, said" are handled, and traditional Chinese tags are now read. More quoted Chinese terms stay with the narrator. Analyse a book again to get this. (#6700, #6701, #6705, #6713, #6717, #6718, #6720)
 - **A book backup now brings back your cast, voice choices and text corrections.** Large backups, up to 4 GB, can now be imported. Backups made before v1.19.0 do not have the cast, so make a new one. Designed and cloned voices are not in a backup. (#6396, #6462)
 - **The voice check now counts lines made before a voice was copied.** When a character gets its own copy of a voice inside a book, Castwright no longer treats the lines made before as a different voice. (#6707)
 - **The quality report no longer asks you to re-record a character it never checked.** A restored backup does not bring the voice check's measurements with it. Chapters from a backup stay unchecked until you generate them again. (#6716)

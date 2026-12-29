@@ -238,8 +238,10 @@ full commit history):
    `"Come in," he said. Alice opened the window.` neither is the name behind the verb (the pronoun
    must stand directly before a speech verb, with no name in front). `findSubjectName` returns the
    pronoun that stopped the name, and the line's pending pronoun is that one, not the first one in
-   the tag (`He turned to Alice, and she said` is female). The window then settles it. A name with a
-   speech verb directly behind it keeps the line (`When he asked, Alice said`). Opt-in
+   the tag (`He turned to Alice, and she said` is female). The window then settles it. Where the
+   pronoun closes a clause opened by a subordinator, the name behind that clause's comma keeps the
+   line if a speech verb follows it in the sentence (`When he asked, Alice quietly said`, #6718;
+   `subordinators`). A second sentence does not (`he asked. Alice said`). Opt-in
    (`pronounBeforeVerbIsSubject`, set in `lang/en.ts` alone). German, tried with the first half of
    the rule, lost more right names than it removed wrong ones, mostly because the pronoun refers to
    the dropped name; French also matched a pronoun behind a preposition (`vers elle`). German,
@@ -249,9 +251,10 @@ full commit history):
    `'s` or `’s` (any case), or in `s'` or `s’`, that is not the last word is left out of
    `buildNameIndex` (`Alice's Sister`, `James' Wife`). Indexed, `alice` belonged to two characters
    and was dropped for both. A one-word name such as `Fagin's` is its own last word and stays. In
-   a tag, `findSubjectName` passes over an owner only where the very next word belongs to another
+   a tag, `findSubjectName` passes over an owner only where the next word belongs to another
    character's name or alias (`said Alice's sister` goes to the sister). `buildNameIndex` stores
-   every owner and owned word of a name or alias as a pair (`owned`), looked up first, so this
+   every owner and owned phrase of a name or alias (`owned`), looked up first, and the start of a
+   longer phrase names nobody (`Alice's old friend` beside `Alice's old nurse`, #6718), so this
    holds where the owned word is shared (`Tom's Sister` beside `Alice's Sister`), lowercase in an
    alias, or under three letters (`Alice's Pa`), and where the owner is not in the cast (`The
    Neighbours' Servant`). Two characters called by the same pair leave the owner unnamed. Every
@@ -304,6 +307,51 @@ a pronoun, its gender matches the labelled speaker in 27, differs in 6 and canno
     keep their tags. Bracketed words that are not in `AUDIO_TAGS` stay. `annotateSceneBreaks`
     (`analyzer/scene-breaks.ts`, #1679) does the same for the scene-break flags; its offsets
     never leave it.
+11. **Names in a tag (#6700, #6701, #6705, #6717, #6718, #6713).**
+    - Chinese lists traditional verb forms beside the simplified ones.
+    - A cast name holding an apostrophe (`O'Shea`, `d'Artagnan`), straight or curly, is one word;
+      any other apostrophe still ends a word.
+    - An article (`articles`; en, de, es, fr) is no name stem when the name has other words.
+    - A title (`titles`) standing before a capitalised word that is none of its holder's names
+      names nobody (`said Captain Hall` beside `Captain Dale`). A holder with no other name word
+      may be the person meant, and a title alone names as before. `of`, `von`, `de` and the
+      like are read past only where the holder's name has that particle (`the King of Spain`
+      can be King Philip). In German, another cast member's name behind the title ends the
+      title only where the clause ends there (`sagte Frau Holz.`, not `rief der Kommissar
+      Anna zu`). Spanish lists no titles.
+    - A German sentence does not end at the dot of an abbreviation, initial or number, or before
+      a lowercase word. Where the verb's sentence names nobody, the first name of the last
+      sentence that does is taken. The German `abbreviations` list is also read by the stage-2
+      unit builder and the wrapped-line test.
+    - In English (`phrasePrepositions`), where the nearest name before the verb stands in a
+      phrase, between the commas behind the subject, or is the object in `… X and said`, the
+      first name or subject pronoun of the sentence is taken. A phrase ends at punctuation,
+      and the object rule does not reach past a comma, `then` or a subordinator. Not after a
+      relative pronoun (`at Ben, who said`), nor where a name stands directly behind the verb.
+    - German knows one shape of this (`lookerVerbs`): `Anna sah Tom an und sagte`. No labelled
+      German text shows that more of the English rule gains anything. Spanish and French are
+      unchanged.
+
+    On 18 labelled English novels (31,734 spoken lines), tag only: right 8639 → 8667, wrong
+    915 → 861; after turn-taking: right 9257 → 9324, wrong 1532 → 1477. On the labelled English
+    passages: right 999 → 1002, wrong 83 → 74.
+
+12. **Words that are not speech tags (#6720).** A possessive or demonstrative that opens a
+    name of two or more words is no name stem (`determiners`). Chinese storyteller openers
+    (`却说`, `话说`, `且说`) are no verb at a line start or after `。！？!?…` where a cast name
+    (perhaps behind `那` or `这`), `当下`, `当日` or `看官` follows and the text ends in no
+    colon; anything else (`话说出口`) keeps the verb. Words such as `左右` between an
+    addressee marker and a name do not hide the marker. A short piece in the primary marks is
+    a term, and stays narration, only with a sign of one: `号`, `之文`, `之义` or `的告示` behind it,
+    or `名曰`, `匾`, `上写` or `写着` in front. A piece counted with `字` needs a word of
+    writing or reading right in front (`写下`, `刻着`, `看着`, `盯着那个`), or `匾`,
+    or `字样` behind. With a speech or beat verb in its sentence it stays speech. In doubt it
+    is speech: the narrator reads a term, so a wrong one overrules a model that had the
+    speaker.
+    English `yell` is matched as whole words. In a tag, a preposition that is a word of the
+    name (`Duke of Marlow`) opens no phrase, and `l'homme` is the cast's `Homme` where there
+    is one.
+    On the same novels as item 11: wrong names from tags 861 → 830, right ones 8667 → 8671.
 
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
