@@ -510,6 +510,8 @@ class _TierQwen(_FakeLoadQwen):
 def tier_client(monkeypatch):
     monkeypatch.delenv("QWEN_DEVICE", raising=False)
     monkeypatch.delenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", raising=False)
+    # NVML ignores CUDA_VISIBLE_DEVICES, so an unstubbed call reads the real card.
+    monkeypatch.setattr(main.PlacementController, "_foreign_pid_holds_device", staticmethod(lambda key: None))
     fake = _TierQwen()
     fake._device = "cuda:0"
     monkeypatch.setitem(main.ENGINES, "qwen", fake)
@@ -1121,6 +1123,63 @@ def test_outside_usage_refuses_first_then_the_retry_names_it(monkeypatch, tier_c
     [line] = [m for m in caplog.messages if "beside the loaded Qwen 1.7B model" in m]
     assert "~4200 MiB" in line and "~2400 MiB" in line
     assert _live_reservations() == []
+
+
+def _retry_beside_the_17b(monkeypatch, client, caplog, route) -> str:
+    """Pass 3's case again; returns the over-threshold warning of the retry."""
+    _tier_card(monkeypatch, client.fake_qwen, total_mb=8188, outside_mb=2000)
+    client.fake_qwen._ensure_base17_loaded()
+    _post_qwen(client, route, "0.6b")
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        assert _post_qwen_retry(client, route, "0.6b").status_code == 200
+    [line] = [m for m in caplog.messages if "beside the loaded Qwen 1.7B model" in m]
+    assert "~4200 MiB" in line and "~2400 MiB" in line
+    return line
+
+
+def _stub_foreign_pid(monkeypatch, answer) -> None:
+    monkeypatch.setattr(main.PlacementController, "_foreign_pid_holds_device", staticmethod(lambda key: answer))
+
+
+@pytest.mark.parametrize("route", ["load", "synthesize"])
+def test_own_overhead_is_not_blamed_on_other_programs(monkeypatch, tier_client, caplog, route):
+    _stub_foreign_pid(monkeypatch, False)
+    line = _retry_beside_the_17b(monkeypatch, tier_client, caplog, route)
+    assert "by this sidecar itself" in line
+    assert "other programs" not in line
+
+
+@pytest.mark.parametrize("route", ["load", "synthesize"])
+def test_a_foreign_process_is_still_named(monkeypatch, tier_client, caplog, route):
+    _stub_foreign_pid(monkeypatch, True)
+    line = _retry_beside_the_17b(monkeypatch, tier_client, caplog, route)
+    assert "other programs such as the analyzer" in line
+
+
+@pytest.mark.parametrize("route", ["load", "synthesize"])
+def test_unknown_attribution_says_so(monkeypatch, tier_client, caplog, route):
+    _stub_foreign_pid(monkeypatch, None)
+    line = _retry_beside_the_17b(monkeypatch, tier_client, caplog, route)
+    assert "possibly other programs" in line
+
+
+@pytest.mark.parametrize("route", ["load", "synthesize"])
+def test_attribution_is_asked_for_the_admitted_card(monkeypatch, tier_client, caplog, route):
+    asked: list = []
+    seen_at_warning: list = []
+    real_warning = main.log.warning
+
+    def spy_warning(msg, *args, **kwargs):
+        # Later callers ask too; only what was asked by the time of the line counts.
+        if "beside the loaded Qwen" in msg:
+            seen_at_warning.append(list(asked))
+        real_warning(msg, *args, **kwargs)
+
+    monkeypatch.setattr(main.PlacementController, "_foreign_pid_holds_device", staticmethod(asked.append))
+    monkeypatch.setattr(main.log, "warning", spy_warning)
+    _retry_beside_the_17b(monkeypatch, tier_client, caplog, route)
+
+    assert seen_at_warning == [["cuda:0"]]
 
 
 def test_a_batch_is_admitted_beside_the_other_tier_at_once(monkeypatch, tier_client, caplog):

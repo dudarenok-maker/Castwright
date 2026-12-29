@@ -6653,14 +6653,28 @@ class PlacementController:
                 ):
                     held = self.ledger.hold(card, peak, engine)
                     _, free_mb, total_mb = rows[0]
+                    # #6729 — the remainder is often this process's own CUDA context
+                    # and cache, so only NVML can say whether to name other programs.
+                    foreign = self._foreign_pid_holds_device(card)
+                    if foreign is False:
+                        remainder_owner = (
+                            "by this sidecar itself (its CUDA context, allocator cache "
+                            "and any other model it holds)"
+                        )
+                    elif foreign is True:
+                        remainder_owner = "(this sidecar's CUDA context and cache, and other programs such as the analyzer)"
+                    else:
+                        remainder_owner = (
+                            "(this sidecar's CUDA context and cache, and possibly other programs; "
+                            "could not tell which)"
+                        )
                     log.warning(
                         "admission (%s): %s model=%s over the soft recycle threshold on %s: needs %d MiB "
                         "beside the loaded Qwen %s model (~%d MiB), which is never unloaded for it, and "
-                        "~%d MiB more in use on the card (other programs, the analyzer, other models); "
-                        "admitted anyway",
+                        "~%d MiB more in use on the card %s; admitted anyway",
                         engine, "loading" if load else "running", _admission_model_label(engine, model), card,
                         max(peak - credit_mb, 0),
-                        other, other_mb, max(total_mb - free_mb - own_mb - other_mb, 0),
+                        other, other_mb, max(total_mb - free_mb - own_mb - other_mb, 0), remainder_owner,
                     )
 
         mem_before_mb: Optional[int] = None
