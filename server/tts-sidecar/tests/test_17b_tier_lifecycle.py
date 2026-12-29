@@ -782,6 +782,85 @@ def test_base17_weights_are_measured_at_load(monkeypatch):
     assert q._base17_weights_mb == 3900
 
 
+def _wire_cold_load(monkeypatch, q):
+    """Let `q._ensure_base17_loaded()` run its cold path with no torch or model.
+    Returns the object the stubbed loader hands back."""
+    import types
+
+    loaded = object()
+    q._cold_load_lock = threading.Lock()
+    q._device_pref = "cuda:0"
+    q._ensure_device_resolved = lambda: None
+    monkeypatch.setitem(sys.modules, "torch", types.ModuleType("torch"))
+    monkeypatch.setattr(q, "_load_qwen_model", lambda name: loaded, raising=False)
+    monkeypatch.setattr(main, "_install_codec_timing", lambda m: None)
+    monkeypatch.setattr(main, "_maybe_compile_codec", lambda m, t: None)
+    monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: None)
+    return loaded
+
+
+def test_a_load_after_a_long_idle_survives_the_next_idle_check(monkeypatch):
+    q = _fake_qwen(resident=False)
+    loaded = _wire_cold_load(monkeypatch, q)
+    q._base17_last_used = 0.0
+    q._ensure_base17_loaded()
+    assert q.maybe_free_idle_base17(120.0) is False
+    assert q._base17 is loaded
+
+
+def test_a_load_after_a_long_idle_survives_a_watchdog_tick(monkeypatch):
+    main._render_leases.clear()
+    q = _fake_qwen(resident=False)
+    loaded = _wire_cold_load(monkeypatch, q)
+    q._ensure_base17_loaded()
+    q.maybe_free_idle_design = lambda ttl: False
+    _run_one_watchdog_tick(monkeypatch, q)
+    assert q._base17 is loaded
+
+
+def test_a_freshly_loaded_base17_is_still_freed_once_it_idles_past_the_ttl(monkeypatch):
+    q = _fake_qwen(resident=False)
+    _wire_cold_load(monkeypatch, q)
+    q._ensure_base17_loaded()
+    q._base17_last_used -= 121.0
+    assert q.maybe_free_idle_base17(120.0) is True
+    assert q._base17 is None
+
+
+def test_the_stamp_is_written_before_the_model_is_published(monkeypatch):
+    seen = []
+
+    class Spy(main.QwenEngine):
+        def __setattr__(self, name, value):
+            if name == "_base17" and value is not None:
+                seen.append(self._base17_last_used)
+            object.__setattr__(self, name, value)
+
+    q = object.__new__(Spy)
+    q.__dict__.update(_fake_qwen(resident=False).__dict__)
+    _wire_cold_load(monkeypatch, q)
+    before = main.time.monotonic()
+    q._ensure_base17_loaded()
+    assert len(seen) == 1
+    assert seen[0] >= before
+
+
+def test_the_ttl_counts_from_the_end_of_a_slow_load(monkeypatch):
+    q = _fake_qwen(resident=False)
+    loaded = _wire_cold_load(monkeypatch, q)
+    clock = [1000.0]
+    monkeypatch.setattr(main.time, "monotonic", lambda: clock[0])
+
+    def slow_load(_name):
+        clock[0] += 300.0  # a first load can outlast the 120 s TTL
+        return loaded
+
+    monkeypatch.setattr(q, "_load_qwen_model", slow_load, raising=False)
+    q._ensure_base17_loaded()
+    assert q.maybe_free_idle_base17(120.0) is False
+    assert q._base17 is loaded
+
+
 def test_unreadable_model_measures_zero_and_falls_back_to_the_constant(monkeypatch):
     assert main._module_weights_mb(object()) == 0
     monkeypatch.setitem(main.ENGINES, "qwen", _fake_qwen(True, weights_mb=0))

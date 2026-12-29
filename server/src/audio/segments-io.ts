@@ -87,8 +87,8 @@ export interface SegmentsFile {
       reads this to exclude individual fallback lines from anchor-eligible set;
       do NOT use `characterSnapshots[id].renderedFallbackEngine` for this — that
       is a per-CHARACTER collapse that over-excludes).
-      `textHash` (#1105) is the djb2-base36 hash of the segment's RAW rendered
-      sentence text, stamped at synthesis time. The frontend diffs it against the
+      `textHash` (#1105) is the djb2-base36 hash of the segment's sentence text
+      with its voice tags stripped, stamped at synthesis time. The frontend diffs it against the
       live manuscript text to flag a chapter whose text was edited after it
       rendered (the text sibling of the speaker-map diff). Absent on pre-#1105
       renders. */
@@ -193,10 +193,11 @@ export interface OrphanedCharacterFallback {
   rejectedAgainst?: string[];
 }
 
-/* #1105 — djb2 base-36 hash of a sentence's RAW text. Byte-identical to
+/* #1105 — djb2 base-36 hash of the string given. Byte-identical to
    src/lib/stale-chapters.ts textHashForStale (the cross-package staleness
    contract is pinned by a shared vector in both test files). Stamped into each
-   segment at render time and compared client-side against the live text. */
+   segment at render time (`textHash` over the tag-stripped text, `instructHash`
+   over the raw instruct) and compared client-side against the live values. */
 export function textHashForStale(s: string): string {
   let h = 5381;
   for (let i = 0; i < s.length; i += 1) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
