@@ -788,7 +788,7 @@ describe('boot and auto-start (#433)', () => {
     expect(log).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['card', null] as const)('does not park for needsRebuild %s', (needs) => {
+  it.each(['card', 'torch', null] as const)('does not park for needsRebuild %s', (needs) => {
     vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
     const park = vi.fn();
     bootParkForPythonRebuild({ park }, needs, () => {});

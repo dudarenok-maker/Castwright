@@ -62,6 +62,8 @@ def _wire(monkeypatch, qwen, devices_fn, steps=None):
     monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: None)
     monkeypatch.setattr(main, "SPK", object())
     monkeypatch.setattr(main, "ASR", object())
+    # NVML ignores CUDA_VISIBLE_DEVICES, so this would read the box's real card.
+    monkeypatch.setattr(main.PlacementController, "_foreign_pid_holds_device", staticmethod(lambda key: None))
     # The PRODUCTION controller (real own_resident_tier hook, real ladder, real
     # _is_resident, which is blind to _base17); only the probe/footprints/ledger
     # are swapped. This is what makes the tests red on `main` by eviction, and
@@ -456,6 +458,8 @@ def test_m5_a_plain_1_7b_synth_does_not_receive_the_0_6b_credit(monkeypatch, cap
     warning that names the need without the 0.6B credit."""
     qwen = _fake_qwen(weights_mb=3900, base_mb=BASE_MB)
     pc = _tight_wire(monkeypatch, qwen)
+    nvml_loads: list = []
+    monkeypatch.setattr(main, "_load_pynvml", lambda: nvml_loads.append("load"))
 
     async def body():
         async with pc.reservation("qwen", "1.7b", {}, cpu_capable=False, heavy=True, retry=True) as adm:
@@ -466,6 +470,7 @@ def test_m5_a_plain_1_7b_synth_does_not_receive_the_0_6b_credit(monkeypatch, cap
     assert adm == {"device": "cuda:0"}
     assert [m for m in caplog.messages if f"needs {6144 - 3900} MiB" in m]
     assert qwen._base17 is not None
+    assert nvml_loads == [], "the test reached the real NVML, which ignores CUDA_VISIBLE_DEVICES"
 
 
 def test_m6_a_mint_after_design_full_cast_is_admitted_evicts_voicedesign_and_keeps_the_0_6b(monkeypatch):

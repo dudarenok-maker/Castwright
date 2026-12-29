@@ -26,6 +26,10 @@ Run on 2026-12-29 by Claude on the owner's box (RTX 4070 8 GB, `main` at `c33336
 
 Run on 2026-12-29 by Claude on the owner's box, in the NVIDIA container (`main` at `c3333604e`, Docker Desktop, RTX 4070). Both bullets passed. The Qwen weights download stalled and the host's model folders were copied in, so that download is not proven in the container; the row did not require it. Group A 40 → 39, owed 63 → 62. Observations: [`onbox-2026-12-29/A156-E126.md`](onbox-2026-12-29/A156-E126.md).
 
+### BLK102, the ORT marker on an AMD install (#2192) (since removed from the register)
+
+Run on 2026-12-29 on the owner's box, in the Linux container (image built from `1e7c1084d`, `ACCELERATOR=amd`, no GPU), with `bootstrap-venv.mjs` run directly and not through the app's API. Passed: with the ROCm index unreachable and a stale ORT marker planted, three torch tries failed and the CPU fallback finished, the marker was deleted before the fallback's first pip call, `onnxruntime` 1.32.0 installed as a normal pip package and no new marker was written. BLK102 was a Blocked row, so the owed count did not move; the same change added BLK118, so the Blocked count did not change: 14 in the register both before and after commit `661bbef94`, and 12 both on `main` and on this branch after the later merges from `main`. Observations: [`ort-marker-onbox-acceptance.md`](ort-marker-onbox-acceptance.md) §7.2 and plan [314](../features/314-amd-rocm-torch.md), "Measured".
+
 ## Rows discharged by the 2026-12-27 evening golden-audio runs
 
 Recorded on 2026-12-27 by Claude (Opus 5.5), runs on the owner's box with the owner's go-ahead. Group A 37 → 35, owed 59 → 57. Evidence (local): `C:\Claude\Projects\castwright-workspace-onbox-1227\_evidence\A20\rerun-idle-2026-12-27\` (`bless-console.txt` and its clean copy, `a145-nonbless-console.txt`, `load.log`, `baselines.diff`, `versions.txt`).

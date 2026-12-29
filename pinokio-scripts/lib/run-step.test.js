@@ -231,6 +231,14 @@ test('Install leaves a folder with a foreign entry and no pyvenv.cfg alone', asy
   assert.deepEqual(lines, []);
 });
 
+test('Install removes an unfinished AMD runtime that holds the pip download cache', async (t) => {
+  // No pyvenv.cfg, so only the entry list can say this folder is a runtime (#6340).
+  const app = appWith(t, { '.pip-cache/http-v2/half': '', 'Lib/site-packages/torch/half': '' });
+  const { spawn } = fakeSpawn();
+  await install(app, { spawn });
+  assert.equal(fs.existsSync(app.venvDir), false);
+});
+
 test("the runtime entries are the same list as the app's own removal rule", () => {
   const source = fs.readFileSync(
     path.join(__dirname, '..', '..', 'server', 'src', 'diagnostics', 'venv.ts'),
@@ -239,6 +247,7 @@ test("the runtime entries are the same list as the app's own removal rule", () =
   const list = source.match(/const RUNTIME_ENTRIES = new Set\(\[([^\]]*)\]\)/);
   assert.ok(list, 'venv.ts: no RUNTIME_ENTRIES list');
   const names = list[1]
+    .replace(/\/\/.*$/gm, '')
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean)
