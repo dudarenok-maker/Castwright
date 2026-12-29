@@ -35,15 +35,17 @@ keeps non-narration content out of the pipeline entirely.
 
 ### Layer A — auto-exclude back-matter at import / re-parse (prevention)
 
-Apply the existing `isLikelyFrontMatterTitle` heuristic at the two sites where a
+Apply the existing `isLikelyFrontMatterTitle` heuristic (since #6733 through
+`isLikelyFrontMatterChapter`, which also reads a MOBI Contents label the parser
+dropped) at the two sites where a
 chapter's `excluded` flag is finalised into book state, so detected front/back-
 matter defaults to excluded (the user can always re-include a chapter via the
 existing per-chapter exclude toggle — their choice wins):
 
 - `server/src/routes/import.ts` (initial import): `isExcluded =
-  excludedSet.has(slug) || isLikelyFrontMatterTitle(title)`.
+  excludedSet.has(slug) || isLikelyFrontMatterChapter(c)`.
 - `server/src/store/manuscripts.ts` (re-parse / re-hydrate): `excluded =
-  userExcluded(id) || isLikelyFrontMatterTitle(title) || undefined` — the user's
+  userExcluded(id) || isLikelyFrontMatterChapter(p) || undefined` — the user's
   prior exclusions still win, and re-parse no longer silently re-admits
   Acknowledgments/Copyright/CONTENTS to the queue.
 
