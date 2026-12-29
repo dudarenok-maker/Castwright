@@ -176,8 +176,8 @@ interface SidecarHealthBody {
   asr_load_failed_model?: string | null;
   device?: string | null;
   /* side-14 — per-engine device ground-truth. Sidecar values are normalised
-     families ('cuda' | 'mps' | 'cpu') or null while unknowable; devices_state
-     tracks the startup probe ('pending' until torch is imported in the
+     families ('cuda' | 'rocm' | 'directml' | 'mps' | 'cpu') or null while
+     unknowable; devices_state tracks the startup probe ('pending' until torch is imported in the
      background, 'ready', or 'error' when torch is missing/broken). Absent on an
      older sidecar → null. */
   devices?: Record<string, string | null>;
