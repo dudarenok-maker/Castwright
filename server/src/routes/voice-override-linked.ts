@@ -239,13 +239,18 @@ voiceOverrideLinkedRouter.post(
         ...sourceCast.characters,
         ...siblings.map((r) => r.character as PersistedCharacter),
       ]);
+      /* #6712 -- a book whose cast is not confirmed neither joins the halves of a split voice nor
+         records a split. */
+      const { castConfirmed } = sourceLocated.state;
       const groupSource = {
         row: source,
         bookId,
         canonicalVoiceId,
         linkIdOf: (row: PersistedCharacter, rows: PersistedCharacter[]) => voiceLinkId(asRejoining(row), rows),
         declinerUuids,
-        splitChain: await splitChainTest({ row: source as ChainRow, bookId, declinerUuids }),
+        splitChain: castConfirmed
+          ? await splitChainTest({ row: source as ChainRow, bookId, declinerUuids })
+          : undefined,
       };
 
       /* PR #4109 review passes 4 (🟠2) and 5 (🟠1) -- the scan above is lock-free, and a decline
@@ -321,7 +326,8 @@ voiceOverrideLinkedRouter.post(
             if (copy && from && isDeclineSeparatedVoiceSync(from, groupSource.declinerUuids.has(from))) {
               /* #6712 -- a book that cannot be read stays on the voice left here. */
               const earlier = readSplitFromSync(from);
-              const split = earlier.length || unreadable.length || unconfirmed.length ? [fromKey, ...earlier] : undefined;
+              const splits = castConfirmed && (earlier.length || unreadable.length || unconfirmed.length);
+              const split = splits ? [fromKey, ...earlier] : undefined;
               await markDeclineSeparatedVoice(copy.voiceUuid, split);
             }
             left = { fromKey, fromUuid: source.voiceUuid, copy };

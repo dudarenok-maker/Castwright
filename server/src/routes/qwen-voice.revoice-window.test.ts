@@ -797,6 +797,16 @@ describe('a repaired book and the next re-voice (#6712)', () => {
     expect(heard(THREE)).toBe(words);
   });
 
+  it('a "Don\'t reuse" pressed in the repaired book leaves her on the voice only she is on now', async () => {
+    await reuse();
+    const repair = repairable(THREE);
+    await revoice(ONE);
+    repair();
+    const { voiceUuid } = readRow(THREE);
+    expect((await post(THREE, 'wren/decline-voice-link', { fromBookId: bookId(ONE) })).status).toBe(200);
+    expect(readRow(THREE).voiceUuid).toBe(voiceUuid);
+  });
+
   it.each([
     ['the voice Book One is on now', (): string => readRow(ONE).voiceUuid],
     ['a voice only Book One was on before', (): string => separated.readSplitFromSync(readRow(ONE).voiceUuid)[0].replace('qwen-', '')],
@@ -869,6 +879,140 @@ describe('a repaired book and the next re-voice (#6712)', () => {
     expect([heard(ONE), heard(THREE)]).toEqual(['DESIGN-1', 'SEPARATE-VOICE']);
   });
 
+  /* A book whose cast is not confirmed: what is designed there stays there, before and after
+     Confirm, whatever is wrong with another book. `control`: the same with every book readable. */
+  describe('a book whose cast is not confirmed yet', () => {
+    const eight = damage.map(([label]) => label);
+    const control = 'nothing broken';
+    const breaks = (t: string, way: string): (() => void) => {
+      const files = ['cast.json', 'state.json'].map((name) => [name, readFileSync(file(t, name))] as const);
+      if (way !== control) ways[way](t);
+      return () => files.forEach(([name, bytes]) => writeFileSync(file(t, name), bytes));
+    };
+    const confirmed = (t: string, castConfirmed: boolean) => writeBook(t, [readRow(t)], { castConfirmed });
+    /* The books a re-voice from `from` updates, and what each book then plays. */
+    const revoiced = async (from: string) => {
+      const { res, words } = await revoice(from);
+      return { updated: updatedBooks(res).filter((t) => t !== ZERO).sort(), words };
+    };
+    const panel = async (t: string, extra: Row = {}) => {
+      const res = await design({ moveOffUnreadable: undefined, ...extra }, t);
+      expect([res.status, res.body.error]).toEqual([200, undefined]);
+      return res;
+    };
+
+    it.each([control, ...eight])('re-voiced from it, with Book Two: %s, then from Book One', async (way) => {
+      await reuse();
+      confirmed(THREE, false);
+      const repair = breaks(TWO, way);
+      const hers = await revoiced(THREE);
+      expect(hers.updated).toEqual([THREE]);
+      expect([heard(ONE), heard(THREE)]).toEqual(['SEPARATE-VOICE', hers.words]);
+      /* The book she was separated from: reached when every book is readable or a cast.json does
+         not parse, and no other way must add to that. */
+      if (![control, eight[0]].includes(way)) expect(heard(ZERO)).toBe('WREN-VOICE');
+      repair();
+      confirmed(THREE, true);
+      const { updated, words } = await revoiced(ONE);
+      expect(updated).toEqual([ONE, TWO]);
+      expect(sounds()).toEqual([words, words, hers.words]);
+    });
+
+    it.each([control, ...eight])('designed from its window only, with Book Two: %s', async (way) => {
+      await reuse();
+      confirmed(THREE, false);
+      const repair = breaks(TWO, way);
+      expect((await design({}, THREE)).status).toBe(200);
+      repair();
+      confirmed(THREE, true);
+      expect(sounds()).toEqual(['SEPARATE-VOICE', 'SEPARATE-VOICE', 'DESIGN-1']);
+      const { updated, words } = await revoiced(ONE);
+      expect(updated).toEqual([ONE, TWO]);
+      expect(sounds()).toEqual([words, words, 'DESIGN-1']);
+    });
+
+    it.each([control, ...eight])('designed from her panel after a re-voice that passed it over: %s', async (way) => {
+      await reuse();
+      confirmed(THREE, false);
+      const repair = breaks(THREE, way);
+      const first = await revoiced(ONE);
+      expect(first.updated).toEqual([ONE, TWO]);
+      repair();
+      await panel(THREE);
+      expect(sounds()).toEqual([first.words, first.words, 'DESIGN-2']);
+      confirmed(THREE, true);
+      const { updated, words } = await revoiced(ONE);
+      expect(updated).toEqual([ONE, TWO]);
+      expect(sounds()).toEqual([words, words, 'DESIGN-2']);
+    });
+
+    it('a design kept from Design & compare is hers alone too', async () => {
+      await reuse();
+      confirmed(THREE, false);
+      const repair = breaks(THREE, eight[0]);
+      await revoice(ONE);
+      repair();
+      const { body } = await panel(THREE, { preview: true });
+      const kept = await post(THREE, 'wren/promote-voice', { previewVoiceId: body.voiceId, sampleVoiceId: 'wren', modelKey: QWEN_KEY });
+      expect([kept.status, kept.body.error]).toEqual([200, undefined]);
+      confirmed(THREE, true);
+      expect((await revoiced(ONE)).updated).toEqual([ONE, TWO]);
+      expect(heard(THREE)).toBe('DESIGN-2');
+    });
+
+    /* Only Books One and Three, so no other readable row tells that the voice was split. */
+    it.each([control, 'a broken cast.json', 'a broken state.json', 'a missing state.json'])('designed from her panel while the book that left her voice is: %s', async (way) => {
+      await reuse();
+      rmSync(bookDir(TWO), { recursive: true, maxRetries: 5, retryDelay: 100 });
+      confirmed(THREE, false);
+      const repairThree = breaks(THREE, eight[0]);
+      await revoice(ONE);
+      repairThree();
+      const repair = breaks(ONE, way);
+      await panel(THREE);
+      repair();
+      confirmed(THREE, true);
+      expect((await revoiced(ONE)).updated).toEqual([ONE]);
+      expect(heard(THREE)).toBe('DESIGN-2');
+    });
+
+    it('parsed again after it left the voice, alone on the copy: a design there is hers alone', async () => {
+      await reuse();
+      rmSync(bookDir(TWO), { recursive: true, maxRetries: 5, retryDelay: 100 });
+      const repair = breaks(THREE, eight[0]);
+      await revoice(ONE);
+      repair();
+      writeBook(ONE, [readRow(ONE)], { castConfirmed: false, editEpoch: 'e2' });
+      await panel(ONE);
+      writeBook(ONE, [readRow(ONE)], { editEpoch: 'e2' });
+      expect((await revoiced(THREE)).updated).toEqual([THREE]);
+      expect(heard(ONE)).toBe('DESIGN-2');
+    });
+
+    it('an Approve there with no new design gives nobody the old voice back', async () => {
+      await reuse();
+      confirmed(THREE, false);
+      const repair = breaks(THREE, eight[0]);
+      const { words } = await revoiced(ONE);
+      repair();
+      const res = await approve(`qwen-${readRow(THREE).voiceUuid}`, THREE);
+      expect(res.body.failed).toEqual([]);
+      expect(sounds()).toEqual([words, words, 'SEPARATE-VOICE']);
+    });
+
+    it('an Approve there with no new design, beside a broken book, records no split', async () => {
+      await reuse();
+      confirmed(THREE, false);
+      const was = readRow(THREE).voiceUuid;
+      breaks(TWO, eight[0]);
+      await approve(`qwen-${was}`, THREE);
+      const { voiceUuid } = readRow(THREE);
+      expect(voiceUuid).not.toBe(was);
+      expect(separated.isDeclineSeparatedVoiceSync(voiceUuid, false)).toBe(true);
+      expect(separated.readSplitFromSync(voiceUuid)).toEqual([]);
+    });
+  });
+
   /* No book was ever unreadable: a "Don't reuse" voice is shared with nobody new. */
   it('with every book readable, a "Don\'t reuse" character stays apart from both sides', async () => {
     await reuse();
@@ -937,7 +1081,7 @@ describe('a broken book whose series name is spelled differently (#6712)', () =>
 
   it('it lies in another folder: nobody of this series was given its voices', async () => {
     series(on('u1'));
-    rmSync(bookDir(THREE), { recursive: true });
+    rmSync(bookDir(THREE), { recursive: true, maxRetries: 5, retryDelay: 100 });
     folders.set(THREE, 'Elsewhere');
     writeBook(THREE, [wren(on('u1'))]);
     respell('The hollow tide');

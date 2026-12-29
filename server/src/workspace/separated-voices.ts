@@ -111,7 +111,8 @@ export function isSeparatedVoiceSync(voiceUuid: string): boolean {
    for a failed write after it, or undefined when nothing changed.
    `splitFrom` (#6712), for a copy just made: the keys the other rows of the character are left
    on, as a book of the series could not be read (read back by splitChainTest,
-   series-voice-group.ts). Only a split the app makes writes it, never a voice the user gives. */
+   series-voice-group.ts). Only a split the app makes in a book whose cast is confirmed writes it,
+   never a voice the user gives. */
 export async function markDeclineSeparatedVoice(
   voiceUuid: string,
   splitFrom?: string[],
