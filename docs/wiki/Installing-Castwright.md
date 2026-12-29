@@ -165,6 +165,12 @@ npm run start:prod
 > **Apple Silicon TTS device**: no configuration needed — the sidecar auto-detects
 > the GPU (`mps`) and falls back to CPU. To force a specific device, set
 > `QWEN_DEVICE=cpu` (or `mps`) in `server/.env`.
+>
+> **Qwen is very slow on a Mac for now.** On an M5 Pro with 64 GB it took about 25
+> times as long as the audio it made: 445 seconds for 17.6 seconds. A long chapter may
+> stop with a time-out. Use Kokoro on a Mac until this is fixed; on the same Mac it made
+> the same chapter in 3.3 seconds. See
+> [#6703](https://github.com/dudarenok-maker/Castwright/issues/6703).
 
 Open `http://localhost:8080` in your browser. If you have `mkcert` installed (see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)), Castwright uses `https://localhost:8443` instead. The `[READY]` line in the terminal shows which one.
 
