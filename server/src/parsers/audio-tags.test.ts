@@ -773,7 +773,7 @@ describe('emotion tags on speech in straight single marks (#6321)', () => {
   );
 
   it('is the current extraction', () => {
-    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(12);
+    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(13);
   });
 });
 
