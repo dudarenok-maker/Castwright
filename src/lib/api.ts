@@ -456,6 +456,8 @@ export interface SeriesRosterResponse {
    Each character also carries `sourceBookId`/`sourceBookTitle` provenance. */
 export interface SeriesCastResponse {
   characters: import('./types').Character[];
+  /* Titles of the series' books that cannot be read (#6601). An older server does not send it. */
+  unreadableBooks?: string[];
 }
 /* POST /api/books/:bookId/cast/add-from-roster — add a new local
    character pulled from a prior series-mate's cast. Used by the
@@ -603,6 +605,9 @@ export interface DesignQwenVoiceArgs {
       `<base>__<emotion>` with an emotion-augmented instruct; the server records
       it on `overrideTtsVoices.qwen.variants[emotion]`. Omit for the base voice. */
   emotion?: Emotion;
+  /** #6601 -- the series re-voice window: a book of the series that cannot be read does not
+      refuse the design; the character moves to a voice that book cannot be on. */
+  moveOffUnreadable?: boolean;
 }
 
 export interface DesignQwenVoiceResponse {
@@ -2505,10 +2510,15 @@ async function realSetVoiceOverrideLinked(
       body: JSON.stringify({ override }),
     },
   );
-  if (!res.ok)
-    throw new Error(
-      `Linked voice override failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+  if (!res.ok) {
+    let detail = '';
+    try {
+      detail = ((await res.json()) as { error?: string }).error ?? '';
+    } catch {
+      /* not json */
+    }
+    throw new Error(detail || `The voice could not be saved (${res.status}).`);
+  }
   return res.json();
 }
 
@@ -2517,7 +2527,7 @@ async function realDesignQwenVoice(
   characterId: string,
   args: DesignQwenVoiceArgs,
 ): Promise<DesignQwenVoiceResponse> {
-  const { persona, sampleVoiceId, modelKey, preview, emotion } = args;
+  const { persona, sampleVoiceId, modelKey, preview, emotion, moveOffUnreadable } = args;
   const res = await fetch(
     `/api/books/${encodeURIComponent(bookId)}/cast/${encodeURIComponent(characterId)}/design-voice`,
     {
@@ -2529,6 +2539,7 @@ async function realDesignQwenVoice(
         modelKey,
         ...(preview ? { preview: true } : {}),
         ...(emotion ? { emotion } : {}),
+        ...(moveOffUnreadable ? { moveOffUnreadable: true } : {}),
       }),
     },
   );
