@@ -16,8 +16,11 @@ export const zh: LanguageConventions = {
   // web-converted texts that lost their curly glyphs. Secondary tier (#2288
   // M2): only fills gaps between primary runs.
   secondaryQuotePairs: [['‘', '’'], ['"', '"']],
-  speechVerbStems: ['说', '道', '问', '答', '喊', '叫', '回答', '说道', '问道', '喃喃', '低语'],
-  beatVerbStems: ['点头', '笑', '皱眉', '叹'],
+  speechVerbStems: [
+    '说', '道', '问', '答', '喊', '叫', '回答', '说道', '问道', '喃喃', '低语',
+    '說', '問', '說道', '問道', '低語', // #6700 — traditional
+  ],
+  beatVerbStems: ['点头', '笑', '皱眉', '叹', '點頭', '皺眉', '嘆', '歎'],
   nonSpeechWords: [
     '知道', '难道', '難道', '道路', '街道', '味道', '道理', '小说', '小說', '问题', '問題', '笑话', '笑話',
   ],

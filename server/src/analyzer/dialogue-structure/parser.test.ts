@@ -2552,3 +2552,25 @@ describe('parser — a German verb added for the start of a word takes the first
     expect(speech.speaker).toMatchObject({ characterId: 'ana', strength: 'weak' });
   });
 });
+
+describe('parser — traditional Chinese speech and beat verbs (#6700)', () => {
+  const idx = buildNameIndex([{ id: 'wang', name: '王明' }], conventionsFor('zh')!);
+  const speakers = (body: string) =>
+    spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId);
+  const VERBS = ['說', '問', '回答說', '說道', '問道', '低語', '點頭', '皺眉', '嘆', '歎'];
+
+  it.each(VERBS.flatMap((v) => [
+    `王明${v}：「進來。」`,
+    `王明${v}：“進來。”`,
+    `王明${v}："進來。"`,
+    `「進來。」王明${v}。`,
+  ]))('names the speaker: %s', (body) => {
+    expect(speakers(body)).toEqual(['wang']);
+  });
+
+  it.each(['小說', '难道', '難道', '小说'])('%s is no speech verb', (word) => {
+    expect(speakers(`「進來。」王明的${word}。`)).toEqual([undefined]);
+  });
+});
