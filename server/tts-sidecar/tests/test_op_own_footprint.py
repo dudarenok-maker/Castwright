@@ -268,6 +268,10 @@ def test_o8_cold_asr_never_calls_the_predicate(monkeypatch):
         raise AssertionError("any_model_resident must not be called for asr")
 
     monkeypatch.setattr(main.PlacementController, "_device_free_mb", staticmethod(lambda device_key: 77))
+    # NVML ignores CUDA_VISIBLE_DEVICES, so this would read the box's real card.
+    monkeypatch.setattr(main.PlacementController, "_foreign_pid_holds_device", staticmethod(lambda key: None))
+    nvml_loads: list = []
+    monkeypatch.setattr(main, "_load_pynvml", lambda: nvml_loads.append("load"))
     pc, fp = make_pc(boom)
 
     async def body():
@@ -276,3 +280,4 @@ def test_o8_cold_asr_never_calls_the_predicate(monkeypatch):
         return _RAN
 
     run_case(body())
+    assert nvml_loads == [], "the test reached the real NVML, which ignores CUDA_VISIBLE_DEVICES"
