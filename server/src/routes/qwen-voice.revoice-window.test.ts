@@ -1141,7 +1141,7 @@ describe('a repaired book and the next re-voice (#6712)', () => {
             await alone();
             mkdirSync(recordPath('u-bob'), { recursive: true });
           },
-          then: () => rmSync(recordPath('u-bob'), { recursive: true }),
+          then: () => rmSync(recordPath('u-bob'), { recursive: true, maxRetries: 5, retryDelay: 100 }),
         },
         'another book joins her voice just before it is written': {
           make: async () => {
@@ -1199,7 +1199,7 @@ describe('a repaired book and the next re-voice (#6712)', () => {
           expect(readFileSync(path)).toEqual(record);
           chmodSync(path, 0o666);
         } else {
-          rmSync(path, { recursive: true });
+          rmSync(path, { recursive: true, maxRetries: 5, retryDelay: 100 });
           writeFileSync(path, record);
         }
         await panel(ONE);
