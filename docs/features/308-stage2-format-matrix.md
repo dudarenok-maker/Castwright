@@ -249,7 +249,7 @@ All on branch `feat/server-6180-format-matrix`. Code in `server/src/analyzer/att
 13. **Local, other languages and contemporary English:** eight tickets, of the first half.
 14. **Gemini:** three tickets, of the first half, spread between the local ones about four apart, so that each falls on its own quota day.
 15. **Blind reading:** three tickets (de and es; fr and contemporary English; zh and ja).
-16. **Halfway check and outcome.** The simulation of both checks, cards for each half and the `halfway` command; the rest is run and read only for what is undecided. Then run `decide()`, commit the report (`docs/testing/6180-stage2-format-matrix.md`), set the table and knob default with tests that pin them. Update plan 298, `INDEX.md`, both release notes, and rows B112 and E125 on all three surfaces: settle what this proves, keep what it does not (such as llama-swap).
+16. **Halfway check and outcome.** The simulation of both checks, cards for each half and the `halfway` command; the rest is run and read only for what is undecided. Then run `decide()`, commit the report (`docs/testing/6180-stage2-format-matrix.md`), set the table and knob default with tests that pin them. Update plan 298, `INDEX.md`, both release notes, and rows B112 (discharged 2026-12-29, removed from the register) and E125 (discharged 2026-12-29, removed from the register) on all three surfaces: settle what this proves, keep what it does not (such as llama-swap).
 17. **App leg.**
 18. **Verify and open the PR.**
 
