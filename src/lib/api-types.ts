@@ -2816,26 +2816,35 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Stream the portable book bundle (plan 75)
-         * @description Plan 75 — returns a single `.zip` containing every artifact needed
-         *     to re-create the book on another machine: `state.json` +
-         *     manuscript file + every chapter's audio + cover image +
-         *     change-log + a `MANIFEST.json` envelope with schemaVersion +
-         *     hashes. Excludes the private `listen-progress.json` and any
+         * Download the portable book bundle (plan 75)
+         * @description Plan 75 — returns a single `.zip` backup of one book:
+         *     `state.json`, the manuscript file, each chapter's audio with its
+         *     segments and peaks, the cover, the change log, the restructured
+         *     chapter bodies (`manuscript-hints.json`), the cast files, the
+         *     text corrections (`manuscript-edits.json`) and a `MANIFEST.json`
+         *     envelope with schemaVersion and sha256 hashes of `state.json`,
+         *     the manuscript and the cover. Voice files and voice samples are
+         *     not in it. Excludes the private `listen-progress.json` and any
          *     `.previous.*` rollback files.
          *
-         *     Internal layout:
+         *     Internal layout (entry names are relative to the root of the zip):
          *     ```
-         *     portable-book/
-         *       MANIFEST.json
-         *       state.json
-         *       manuscript.<ext>
-         *       cover.<ext>           (optional)
-         *       change-log.json       (optional)
-         *       audio/
-         *         <slug>.mp3
-         *         <slug>.peaks.json
-         *         <slug>.segments.json
+         *     MANIFEST.json
+         *     state.json
+         *     manuscript.<ext>
+         *     cover.jpg             (optional)
+         *     change-log.json       (optional)
+         *     manuscript-hints.json (optional)
+         *     cast.json             (optional)
+         *     cast-id-history.json  (optional)
+         *     cast-merges.json      (optional)
+         *     cast-merge-suggestions.json (optional)
+         *     cast-reuse-carryover.json   (optional)
+         *     manuscript-edits.json (optional — the text corrections)
+         *     audio/
+         *       <chapter-slug>.mp3         (or .m4a / .ogg, mirroring disk)
+         *       <chapter-slug>.segments.json
+         *       <chapter-slug>.peaks.json  (when present)
          *     ```
          *
          *     Response `Content-Disposition` carries an `attachment` filename
@@ -2867,7 +2876,9 @@ export interface paths {
          *     field carrying a `.zip` bundle produced by
          *     `GET /api/books/:bookId/export/portable`. The MANIFEST.json
          *     envelope must declare a `schemaVersion` this server understands
-         *     (currently 1).
+         *     (currently 1). The upload limit is 4 GB (413 above it); the file
+         *     is held on disk, not in memory, and the server allows one hour
+         *     for a request to arrive.
          *
          *     Conflict handling (when a book directory already exists at the
          *     author/series/title path the bundle's state.json declares):
@@ -2878,13 +2889,29 @@ export interface paths {
          *                             imported bundle's state.json is rewritten
          *                             with the new title and bookId so the
          *                             library scan picks up a distinct entry.
-         *     - `overwrite` — writes into the existing directory, preserving
-         *                     files not in the bundle (e.g. the user's
-         *                     listen-progress.json).
-         *     - `fail`      — returns 409 without touching disk.
+         *     - `overwrite` — writes into the existing directory, which keeps
+         *                     its bookId, replacing files by path. Each chapter the
+         *                     bundle carries audio for has its take replaced whole.
+         *                     Other files not in the bundle are left in place (the
+         *                     user's listen-progress.json survives), with these
+         *                     exceptions. A local manuscript-hints.json the bundle
+         *                     does not carry is deleted. A bundle with cast.json or
+         *                     cast-reuse-carryover.json replaces the cast files as a
+         *                     set, removing the ones it does not carry. A bundle
+         *                     with a cast or text corrections removes the local
+         *                     pending script review, clears the analysis cache, and
+         *                     removes local text corrections it does not carry.
+         *                     Returns 409 (`book_busy`) while a long job runs on
+         *                     the book.
+         *     - `fail`      — returns 409 and imports nothing; the existing
+         *                     book is not changed.
          *
-         *     Per-file atomic write: each entry lands in a `.tmp-<pid>-<ts>`
-         *     sibling before being renamed over its final path.
+         *     Every file the import keeps is first written under
+         *     `<workspace>/.staging/`. A new book is put in place by one folder
+         *     rename. An overwrite renames the staged files over the live ones
+         *     one by one and installs each chapter's audio take through the
+         *     take module, so it is not atomic as a whole: after a crash
+         *     part-way, import again with `onConflict=overwrite`.
          */
         post: operations["importPortableBook"];
         delete?: never;
@@ -14265,6 +14292,19 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description An interrupted chapter change of this book could not be finished first. No bundle was built; try again in a moment. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "restructure_pending";
+                        message: string;
+                    };
+                };
+            };
             /** @description Build failed (manuscript missing, etc.) */
             500: {
                 headers: {
@@ -14314,6 +14354,11 @@ export interface operations {
                             strategy?: "rename" | "overwrite" | "fail";
                             renamedTo?: string;
                         };
+                        /**
+                         * @description How complete the restore is. `no-cast`: the book's cast was confirmed but the bundle has no cast.json. `not-confirmed`: the cast was not confirmed, so the book is analysed again.
+                         * @enum {string}
+                         */
+                        restored: "complete" | "no-cast" | "not-confirmed";
                     };
                 };
             };
@@ -14342,6 +14387,10 @@ export interface operations {
              *     files that cannot be moved into place. A fixed, path-free sentence;
              *     nothing was replaced. Close any program using the book's folder,
              *     check free disk space and the folder's permissions, and retry.
+             *     Also `{ error: import_retry, message }` (#6396) when the bundle is
+             *     imported as a copy of a book in the library and one of the voices it
+             *     needs a copy of is being saved, or the library changed twice during
+             *     the import. Nothing was imported.
              */
             409: {
                 headers: {
@@ -14353,6 +14402,19 @@ export interface operations {
                         /** @enum {string} */
                         code?: "book_busy" | "take_repair_pending";
                         message?: string;
+                    };
+                };
+            };
+            /** @description The bundle is larger than 4 GB. Nothing was imported. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "bundle_too_large";
+                        message: string;
                     };
                 };
             };

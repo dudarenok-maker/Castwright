@@ -61,6 +61,7 @@ const putBookStateMock = vi.fn();
 const getBookStateMock = vi.fn();
 const getWorkspaceInfoMock = vi.fn();
 const completeSetupMock = vi.fn();
+const importPortableMock = vi.fn();
 const setChapterExcludedMock = vi.fn();
 const runAnalysisForChaptersMock = vi.fn();
 let analyseResult: unknown = undefined;
@@ -106,6 +107,7 @@ vi.mock('../views/advanced', () => ({
 vi.mock('../lib/api', () => ({
   api: {
     completeSetup: () => completeSetupMock(),
+    importPortable: (file: File) => importPortableMock(file),
     setChapterExcluded: (...a: unknown[]) => setChapterExcludedMock(...a),
     /* #3774 — the Generate view's Include gate reads which jobs hold the book. */
     getBookBusy: () => Promise.resolve([]),
@@ -2691,5 +2693,63 @@ describe('SetupRoute — re-reads readiness while the voice engine is starting (
     await tick(1);
     expect(read).toHaveBeenCalledTimes(3);
     expect(shown()).toBe('pass / pass');
+  });
+});
+
+describe('BooksRoute — the message after a portable import (#6396)', () => {
+  async function importAndReadToast(restored: string | undefined, listed = true) {
+    importPortableMock.mockReset();
+    importPortableMock.mockResolvedValue({
+      bookId: 'b1',
+      targetPath: 'x',
+      importedFiles: 5,
+      ...(restored ? { restored } : {}),
+    });
+    const book = makeBook({ title: 'Solway Bay' });
+    getLibraryMock.mockResolvedValue({
+      authors: listed
+        ? [{ name: 'Della Renwick', series: [{ name: 'Standalones', books: [book] }] }]
+        : [],
+    });
+    getWorkspaceInfoMock.mockResolvedValue({ root: '/tmp/audiobooks', source: 'env' });
+    const pushToast = vi.fn();
+    const ctx = { showInfo: vi.fn(), showError: vi.fn(), pushToast } as unknown as LayoutContext;
+    render(
+      <Provider store={makeStore()}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route element={<Outlet context={ctx} />}>
+              <Route path="/" element={<BooksRoute />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+    fireEvent.change(screen.getByTestId('library-import-portable-input'), {
+      target: { files: [new File(['zip'], 'solway.portable.zip')] },
+    });
+    await waitFor(() => expect(pushToast).toHaveBeenCalledTimes(1));
+    return (pushToast.mock.calls[0][0] as { message: string }).message;
+  }
+
+  it.each([
+    ['complete', 'Imported: Solway Bay'],
+    [undefined, 'Imported: Solway Bay'],
+    [
+      'no-cast',
+      'Imported: Solway Bay. This backup has no cast, so voice choices and text corrections may be missing.',
+    ],
+    [
+      'not-confirmed',
+      "Imported: Solway Bay. Its cast wasn't confirmed yet, so the book needs to be analysed again.",
+    ],
+  ])('restored %s', async (restored, message) => {
+    expect(await importAndReadToast(restored)).toBe(message);
+  });
+
+  it('still says what is missing when the refreshed library does not list the book', async () => {
+    expect(await importAndReadToast('no-cast', false)).toBe(
+      'Bundle imported. This backup has no cast, so voice choices and text corrections may be missing.',
+    );
   });
 });
