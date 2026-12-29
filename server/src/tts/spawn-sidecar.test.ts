@@ -1979,6 +1979,7 @@ describe('adopting at startup uses the engine\'s own RAM limit (#6793)', () => {
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
     vi.stubEnv('SIDECAR_ADOPT_MAX_COMMITTED_MB', undefined);
     vi.stubEnv('SIDECAR_RESTART_MB', undefined);
+    vi.stubEnv('SIDECAR_VRAM_RESTART_MB', undefined);
   });
 
   afterEach(() => {
@@ -2032,6 +2033,32 @@ describe('adopting at startup uses the engine\'s own RAM limit (#6793)', () => {
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('committed-RAM recycle ceiling off != configured 46000MB'),
     );
+  });
+
+  it.each([
+    { name: 'a small engine', body: { committed_mb: 9000, vram_restart_mb: null } },
+    { name: 'under its RAM limit', body: { committed_mb: 25000, mem_restart_mb: 32000, vram_restart_mb: null } },
+  ])('replaces one with its VRAM limit off when 7000 is configured: $name', async ({ body }) => {
+    vi.stubEnv('SIDECAR_VRAM_RESTART_MB', '7000');
+    const { handle, onAdoptExisting, warn } = await startOver(body);
+
+    expect(onAdoptExisting).not.toHaveBeenCalled();
+    expect(handle).not.toBeNull();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('reserved-VRAM recycle ceiling off != configured 7000MB'),
+    );
+  });
+
+  it.each([
+    { name: 'an older engine with no field, 7000 configured', configured: '7000', body: { committed_mb: 9000 } },
+    { name: 'limit off, -1 configured', configured: '-1', body: { committed_mb: 9000, vram_restart_mb: null } },
+    { name: 'limit off, nothing configured', configured: undefined, body: { committed_mb: 9000, vram_restart_mb: null } },
+  ])('reuses, VRAM: $name', async ({ configured, body }) => {
+    vi.stubEnv('SIDECAR_VRAM_RESTART_MB', configured);
+    const { handle, onAdoptExisting } = await startOver(body);
+
+    expect(onAdoptExisting).toHaveBeenCalledTimes(1);
+    expect(handle).toBeNull();
   });
 
   it.each([

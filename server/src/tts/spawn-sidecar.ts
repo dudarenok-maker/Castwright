@@ -194,27 +194,28 @@ export function expectedFreeFloorMb(): number | null {
    a missing field (older sidecar) or an auto/default config is never a
    mismatch, so the guard can't false-fire. An 'off' expectation is met by a
    missing or null ceiling, which is what a sidecar spawned with -1 reports.
-   For committed RAM only, a reported null (limit off) is a value too: it is a
-   mismatch when this server configures a number (#6793). */
+   For the committed-RAM and reserved-VRAM ceilings, a reported null (limit off)
+   is a value too: it is a mismatch when this server configures a number
+   (#6793). */
 export function sidecarCeilingMismatch(health: SidecarHealthProbe): string | null {
   const expected = expectedSidecarCeilings();
   const off = (exp: number | 'off' | null, got: number | null | undefined): boolean => {
-    if (exp === null || typeof got !== 'number') return false;
+    if (exp === null || got === undefined) return false;
+    if (got === null) return exp !== 'off';
     return exp === 'off' ? got > 0 : Math.abs(got - exp) > 1;
   };
+  const reported = (got: number | null): string => (got === null ? 'off' : `${Math.round(got)}MB`);
   const shown = (exp: number | 'off' | null): string => (exp === 'off' ? 'off' : `${exp}MB`);
-  if (typeof expected.memRestartMb === 'number' && health.memRestartMb === null) {
-    return `committed-RAM recycle ceiling off != configured ${shown(expected.memRestartMb)}`;
-  }
   if (off(expected.memRestartMb, health.memRestartMb)) {
-    return `committed-RAM recycle ceiling ${Math.round(health.memRestartMb!)}MB != configured ${shown(expected.memRestartMb)}`;
+    return `committed-RAM recycle ceiling ${reported(health.memRestartMb ?? null)} != configured ${shown(expected.memRestartMb)}`;
   }
   if (off(expected.vramRestartMb, health.vramRestartMb)) {
-    return `reserved-VRAM recycle ceiling ${Math.round(health.vramRestartMb!)}MB != configured ${shown(expected.vramRestartMb)}`;
+    return `reserved-VRAM recycle ceiling ${reported(health.vramRestartMb ?? null)} != configured ${shown(expected.vramRestartMb)}`;
   }
   const expectedFloor = expectedFreeFloorMb();
   for (const g of health.gpus ?? []) {
-    if (off(expectedFloor, g.freeFloorMb)) {
+    /* A null floor here means the field was missing: no verdict. */
+    if (off(expectedFloor, g.freeFloorMb ?? undefined)) {
       return `card ${g.idx} free-VRAM floor ${g.freeFloorMb}MB != configured ${expectedFloor}MB`;
     }
   }
@@ -254,8 +255,8 @@ export interface SidecarHealthProbe {
   /** The sidecar's EFFECTIVE hard recycle ceilings (committed RAM / reserved
       VRAM, MB) — what it will actually self-exit at, after resolving its env +
       auto defaults. null = that ceiling is off. Optional: an older sidecar omits
-      them; for `memRestartMb` that stays undefined, which is not the same as
-      null (#6793). The adopt gate compares these against the server's
+      them; that stays undefined, which is not the same as null (#6793). The
+      adopt gate compares these against the server's
       configured ceilings to detect a sidecar started under a DIFFERENT config
       (e.g. a dev launch with no .env → auto ceiling) that must not silently
       serve this server, and judges committed RAM against `memRestartMb`. */
@@ -327,13 +328,11 @@ export async function probeSidecarHealth(
       typeof body.protocol_version === 'number' ? body.protocol_version : null;
     const committedMb = typeof body.committed_mb === 'number' ? body.committed_mb : null;
     const recyclePending = body.recycle_pending === true;
-    const memRestartMb =
-      typeof body.mem_restart_mb === 'number'
-        ? body.mem_restart_mb
-        : body.mem_restart_mb === null
-          ? null
-          : undefined;
-    const vramRestartMb = typeof body.vram_restart_mb === 'number' ? body.vram_restart_mb : null;
+    /* A number, null (limit off) or undefined (not reported). */
+    const limit = (v: unknown): number | null | undefined =>
+      typeof v === 'number' ? v : v === null ? null : undefined;
+    const memRestartMb = limit(body.mem_restart_mb);
+    const vramRestartMb = limit(body.vram_restart_mb);
     const gpusRaw = Array.isArray(body.gpus) ? body.gpus : [];
     const gpus = gpusRaw
       .filter((g): g is Record<string, unknown> => typeof g === 'object' && g !== null)
