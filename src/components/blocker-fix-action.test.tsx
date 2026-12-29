@@ -353,7 +353,7 @@ describe('BlockerFixAction voice engine runtime actions (#433)', () => {
     render(<BlockerFixAction diagnosis={REBUILD} onDone={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'Rebuild the voice engine runtime' }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent('about 16 GB');
+    expect(dialog).toHaveTextContent('up to about 19 GB');
     /* AMD brings Qwen with the runtime, so only Coqui is named. */
     expect(dialog).toHaveTextContent('Coqui must be installed again');
     expect(dialog).not.toHaveTextContent('Qwen');

@@ -4,10 +4,12 @@
    background and detected once per process. */
 
 import { exec } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 // @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
 import { detectVendor, resolveProfile } from '../../tts-sidecar/scripts/accelerator-profile.mjs';
+// @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
+import { sitePackagesDir } from '../../tts-sidecar/scripts/install-ort.mjs';
 import {
   classifyVenvState,
   readStamp,
@@ -18,7 +20,7 @@ import { resolveKnob } from '../config/resolver.js';
 import { resolveSidecarVenvDir, runtimeState } from '../diagnostics/venv.js';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 
-export type NeedsRebuild = 'python' | 'card' | null;
+export type NeedsRebuild = 'python' | 'card' | 'torch' | null;
 export type AcceleratorProfile = 'nvidia' | 'amd' | 'apple' | 'cpu';
 
 export interface RuntimeRebuildInfo {
@@ -182,6 +184,24 @@ function pythonNeedsRebuild(repoRoot: string, venvDir: string, stampTag: unknown
   }
 }
 
+/** #6340 — true when the installed torch is older than 2.10, which has a known
+    security hole. False for a missing or unreadable version. Never throws. */
+function torchIsOutdated(venvDir: string): boolean {
+  try {
+    const sitePackages = sitePackagesDir(venvDir) as string | null;
+    if (sitePackages === null) return false;
+    for (const name of readdirSync(sitePackages)) {
+      const version = /^torch-(\d+)\.(\d+).*\.dist-info$/.exec(name);
+      if (!version) continue;
+      const [major, minor] = [Number(version[1]), Number(version[2])];
+      return major < 2 || (major === 2 && minor < 10);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /** The `python` answer of readRuntimeRebuildInfo, without the card detection,
     which spawns: boot asks this before the server is up. */
 export function needsPythonRebuild(repoRoot: string): boolean {
@@ -214,6 +234,13 @@ export async function readRuntimeRebuildInfo(
   if (complete) {
     if (pythonNeedsRebuild(repoRoot, venvDir, stamp?.pythonTag)) needsRebuild = 'python';
     else if (
+      (deps.platform ?? process.platform) === 'win32' &&
+      profile === 'amd' &&
+      torchIsOutdated(venvDir)
+    ) {
+      /* Only Windows AMD installs could be left on an old torch (#6340). */
+      needsRebuild = 'torch';
+    } else if (
       detected !== null &&
       /* A card rebuild after a fallback to CPU would fail the same way. */
       fallback?.wanted !== wantedProfile &&

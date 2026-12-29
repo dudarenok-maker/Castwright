@@ -1,8 +1,18 @@
 /* accelerator-profile.mjs is side-effect-guarded (runs only when invoked
    directly), so importing it here is inert. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { execSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { parseVendorFromProbe, detectVendor, resolveProfile, resolveInstallProfile, runtimeBackend, ortProviders, installRecipe, describeResolved } from '../../tts-sidecar/scripts/accelerator-profile.mjs';
+import { parseVendorFromProbe, detectVendor, resolveProfile, resolveInstallProfile, runtimeBackend, ortProviders, installRecipe, describeResolved, windowsLongPathsOn, amdPathProblem, AMD_WIN_LONGEST_FILE, AMD_WIN_MAX_VENV_DIR, ROCM_PACKAGES } from '../../tts-sidecar/scripts/accelerator-profile.mjs';
+
+// The default long-path probe runs `reg query`; it must never run for real.
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:child_process')>()),
+  execSync: vi.fn(() => ''),
+}));
 
 describe('parseVendorFromProbe', () => {
   it('detects NVIDIA from a Windows controller list', () => {
@@ -75,6 +85,14 @@ describe('resolveInstallProfile (venv build/upgrade precedence: env → stamp ca
   const amdExec = () => 'AMD Radeon RX 7900 XTX';
   const nvExec = () => 'NVIDIA GeForce RTX 4070';
 
+  // `venvDir` defaults to this; the machine running the test may have it set.
+  beforeEach(() => {
+    vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('ACCELERATOR env override wins over the stamp AND detection', () => {
     expect(
       resolveInstallProfile({ envOverride: 'amd', stampProfile: 'nvidia', platform: 'win32', probe: nvExec }),
@@ -111,6 +129,62 @@ describe('resolveInstallProfile (venv build/upgrade precedence: env → stamp ca
     expect(
       resolveInstallProfile({ envOverride: 'banana', stampProfile: 'cpu', platform: 'win32', probe: nvExec }),
     ).toBe('cpu');
+  });
+
+  describe('a card that already fell back to the CPU (#6340)', () => {
+    const marker = JSON.stringify({ requested: 'amd', effective: 'cpu', reason: 'card-unsupported' });
+    let venvDir: string;
+    const writeMarker = (text: string) =>
+      writeFileSync(join(venvDir, '.accelerator-fallback.json'), text);
+    const resolve = (over: Record<string, unknown> = {}) =>
+      resolveInstallProfile({
+        envOverride: 'amd',
+        stampProfile: 'cpu',
+        platform: 'win32',
+        probe: amdExec,
+        venvDir,
+        ...over,
+      });
+
+    beforeEach(() => {
+      venvDir = mkdtempSync(join(tmpdir(), 'accel-fallback-'));
+    });
+    afterEach(() => {
+      rmSync(venvDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    });
+
+    it('keeps the stamp when the marker names the card the setting asks for', () => {
+      writeMarker(marker);
+      expect(resolve()).toBe('cpu');
+    });
+
+    it('finds the runtime folder in SIDECAR_VENV_DIR, as an older release passes none', () => {
+      writeMarker(marker);
+      vi.stubEnv('SIDECAR_VENV_DIR', venvDir);
+      expect(resolve({ venvDir: undefined })).toBe('cpu');
+    });
+
+    it.each([
+      ['there is no marker', null],
+      ['the marker cannot be read', '{ not json'],
+      ['the marker is not an object', 'null'],
+      ['the marker is for another card', JSON.stringify({ requested: 'nvidia', reason: 'x' })],
+    ])('keeps the setting when %s', (_name, text) => {
+      if (text !== null) writeMarker(text);
+      expect(resolve()).toBe('amd');
+    });
+
+    it('keeps the setting when there is no stamp', () => {
+      writeMarker(marker);
+      // Detection answers another card, so only the setting can give 'amd'.
+      expect(resolve({ stampProfile: null, probe: nvExec })).toBe('amd');
+    });
+
+    it('changes nothing without a setting', () => {
+      writeMarker(marker);
+      expect(resolve({ envOverride: null, stampProfile: 'nvidia' })).toBe('nvidia');
+      expect(resolve({ envOverride: null, stampProfile: null })).toBe('amd');
+    });
   });
 });
 
@@ -177,21 +251,44 @@ describe('installRecipe', () => {
       expect(r.ortPackage).toBe('onnxruntime-gpu');
     },
   );
-  // S0.2 desk-pass-verified ROCm-Windows preview wheels (alpha; ROCm 6.4.4, cp312).
-  // Import-ability + synthesis are OWED on real AMD hardware (Wave H2).
-  // coqui-tts is used WITHOUT [codec] (no torchcodec). ORT is plain onnxruntime (NOT directml):
+  // AMD's ROCm 7.14.1 multi-arch index (#6340). `device-all` installs the per-card
+  // packages; plain `torch` names none of them. A `wheels` list, which v1.17 and
+  // v1.18 updaters hand to pip as it is. ORT is plain onnxruntime (NOT directml):
   // S0.1 found DirectML can't run the Kokoro model, so Kokoro stays on the CPU EP.
-  it('amd torchPreinstall = the pinned ROCm 6.4.4 cp312 wheels (win); plain onnxruntime (no directml)', () => {
+  it('amd torchPreinstall = the pinned ROCm 7.14.1 specs and their index (win); plain onnxruntime (no directml)', () => {
     const r = installRecipe('amd', 'win32');
-    expect(r.torchPreinstall.wheels).toEqual([
-      'https://repo.radeon.com/rocm/windows/rocm-rel-6.4.4/torch-2.8.0a0+gitfc14c65-cp312-cp312-win_amd64.whl',
-      'https://repo.radeon.com/rocm/windows/rocm-rel-6.4.4/torchaudio-2.6.0a0+1a8f621-cp312-cp312-win_amd64.whl',
-    ]);
+    expect(r.torchPreinstall).toEqual({
+      wheels: [
+        'torch[device-all]==2.11.0+rocm7.14.1',
+        'torchaudio==2.11.0+rocm7.14.1',
+        '--index-url',
+        'https://repo.amd.com/rocm/whl-multi-arch',
+        '--timeout',
+        '120',
+      ],
+    });
     expect(r.ortPackage).toBe('onnxruntime');
-    // Linux ROCm wheels are resolved in Wave H; the win-only list is empty there.
+    // Native Linux has no ROCm install; the list is empty there.
     const l = installRecipe('amd', 'linux');
     expect(l.torchPreinstall.wheels).toEqual([]);
     expect(l.ortPackage).toBe('onnxruntime');
+  });
+  // An existing runtime only updates when the text of its requirements file
+  // changes, so the overlay names the versions the recipe installs.
+  it('amd-rocm.txt names every torch version the amd recipes pin', () => {
+    vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
+    const specs: string[] = [
+      ...installRecipe('amd', 'win32').torchPreinstall.wheels,
+      ...installRecipe('amd', 'linux').torchPreinstall.specs,
+    ];
+    vi.unstubAllEnvs();
+    const versions = specs.filter((x) => x.includes('==')).map((x) => x.split('==')[1]);
+    expect(versions).toHaveLength(4);
+    const overlay = readFileSync(
+      new URL('../../tts-sidecar/requirements/amd-rocm.txt', import.meta.url),
+      'utf8',
+    );
+    for (const v of versions) expect(overlay).toContain(v);
   });
   it('cpu on linux → the cpu index (PyPI default torch is CUDA there); win32 and apple from the overlay', () => {
     expect(installRecipe('cpu', 'linux').torchPreinstall).toEqual({
@@ -269,8 +366,8 @@ describe('installRecipe per container', () => {
   afterEach(() => vi.unstubAllEnvs());
   const ROCM_RECIPE = {
     source: 'index',
-    url: 'https://download.pytorch.org/whl/rocm7.2',
-    specs: ['torch==2.11.0+rocm7.2', 'torchaudio==2.11.0+rocm7.2'],
+    url: 'https://download.pytorch.org/whl/rocm7.14',
+    specs: ['torch==2.14.1+rocm7.14', 'torchaudio==2.11.1+rocm7.14'],
   };
 
   it('amd + linux in a container → the ROCm index with its own specs', () => {
@@ -299,5 +396,102 @@ describe('installRecipe per container', () => {
     vi.stubEnv('CASTWRIGHT_CONTAINER', '1');
     expect(table.map(([p, os]) => installRecipe(p, os))).toEqual(native);
     expect(installRecipe('cpu', 'darwin').torchPreinstall).toBeNull();
+  });
+});
+
+/* #6340: AMD's Windows files have very long paths. */
+describe('the AMD folder path check on Windows', () => {
+  const folder = (length: number) => `C:\\${'a'.repeat(length - 3)}`;
+  const sentence = (n: number) =>
+    `The folder of the voice engine runtime has a path of ${n} characters. AMD's files need 76 or fewer. ` +
+    'Move Castwright to a folder with a shorter path, or turn on long paths in Windows, then try again. ' +
+    'The voice engine was not changed.';
+  const answers = (value: string) =>
+    vi.fn(() => `\r\n    LongPathsEnabled    REG_DWORD    ${value}\r\n`);
+  const fails = () =>
+    vi.fn((): string => {
+      throw new Error('reg: access denied');
+    });
+  const ask = (length: number, longPathProbe: (cmd: string) => string) =>
+    amdPathProblem({ profile: 'amd', platform: 'win32', venvDir: folder(length), longPathProbe });
+
+  beforeEach(() => vi.mocked(execSync).mockClear());
+
+  it('the limit is what is left of 259 characters', () => {
+    expect(AMD_WIN_LONGEST_FILE).toBe(164);
+    expect(AMD_WIN_MAX_VENV_DIR).toBe(76);
+    expect(AMD_WIN_MAX_VENV_DIR).toBe(259 - '\\Lib\\site-packages\\'.length - AMD_WIN_LONGEST_FILE);
+  });
+
+  it('76 characters fit, and the registry is not asked', () => {
+    const probe = answers('0x0');
+    expect(folder(76)).toHaveLength(76);
+    expect(ask(76, probe)).toBeNull();
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('77 characters with long paths off → the sentence, without the folder', () => {
+    const problem = ask(77, answers('0x0'));
+    expect(problem).toBe(sentence(77));
+    expect(problem).not.toContain('C:\\');
+  });
+
+  it('77 characters with long paths on → no problem', () => {
+    expect(ask(77, answers('0x1'))).toBeNull();
+  });
+
+  it('a registry that cannot be read counts as long paths off', () => {
+    expect(ask(77, fails())).toBe(sentence(77));
+    expect(windowsLongPathsOn(fails())).toBe(false);
+  });
+
+  it('only amd on win32, with a folder, is checked', () => {
+    const probe = answers('0x0');
+    for (const [profile, platform] of [['nvidia', 'win32'], ['cpu', 'win32'], ['amd', 'linux']]) {
+      expect(amdPathProblem({ profile, platform, venvDir: folder(200), longPathProbe: probe })).toBeNull();
+    }
+    for (const venvDir of [null, '']) {
+      expect(amdPathProblem({ profile: 'amd', platform: 'win32', venvDir, longPathProbe: probe })).toBeNull();
+    }
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('the default probe asks the registry', () => {
+    expect(ask(77, undefined as unknown as (cmd: string) => string)).toBe(sentence(77));
+    expect(execSync).toHaveBeenCalledWith(
+      'reg query HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem /v LongPathsEnabled',
+      expect.objectContaining({ windowsHide: true, timeout: 5000 }),
+    );
+  });
+
+  /* execSync passes the child's stderr to the terminal unless stdio says otherwise, and
+     `reg` prints "ERROR: ..." for a value that is not there: Pinokio stops on it. */
+  it('the default probe does not pass the stderr of reg through', () => {
+    ask(77, undefined as unknown as (cmd: string) => string);
+    expect(execSync).toHaveBeenCalledWith(
+      expect.stringContaining('reg query'),
+      expect.objectContaining({ stdio: ['ignore', 'pipe', 'pipe'] }),
+    );
+  });
+
+  it('ROCM_PACKAGES names every package the AMD installs can leave behind', () => {
+    const ids = (
+      'gfx908 gfx90a gfx942 gfx950 gfx1010 gfx1011 gfx1012 gfx1030 gfx1031 gfx1032 gfx1033 gfx1034 ' +
+      'gfx1035 gfx1036 gfx1100 gfx1101 gfx1102 gfx1103 gfx1150 gfx1151 gfx1152 gfx1153 gfx1200 gfx1201 gfx1250'
+    ).split(' ');
+    const expected = [
+      'triton-rocm',
+      'rocm',
+      'rocm-bootstrap',
+      'rocm-sdk-core',
+      'rocm-sdk-libraries',
+      ...ids.map((id) => `rocm-sdk-device-${id}`),
+      ...ids.map((id) => `amd-torch-device-${id}`),
+      'amd-torch-device-gfx11',
+      'amd-torch-device-gfx110x',
+      'amd-torch-device-gfx115x',
+      'amd-torch-device-gfx12-0',
+    ];
+    expect([...ROCM_PACKAGES].sort()).toEqual([...expected].sort());
   });
 });
