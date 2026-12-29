@@ -1454,7 +1454,7 @@ Coqui is now allowed on the processor, and a model already loaded on Apple's gra
 
 - **Coqui's device under defaults.** In BLK116's Coqui chapter the log shows `mps`, and the words are the right ones, not garbled.
 - **`COQUI_DEVICE=cpu`.** Set it in `server/.env`, restart and generate a few lines. The log shows `cpu`, the audio is right, and the Model Manager's Coqui card says it is slow. Record the time per line.
-- **No refusal with a model loaded.** No later line is refused for lack of room, with Coqui and with Qwen. Record the Mac's memory size.
+- **No refusal with a model loaded.** No later line is refused for lack of room, with Coqui and with Qwen. Record the Mac's memory size. Run it on a build with [#6703](https://github.com/dudarenok-maker/Castwright/issues/6703)'s change: Qwen's sound stage takes about 340 MB more there, and the memory check does not count it.
 - **Low free memory.** With other programs open until little memory is free, but a first Coqui line still renders: the next three lines render, and after Stop the model loads again without a sidecar restart. Note the free memory Activity Monitor shows before the load, after each line and after Stop, any pause before a line starts, and any swapping.
 - **Both Qwen sizes.** With the 0.6B loaded, render a chapter that needs the 1.7B. It renders.
 

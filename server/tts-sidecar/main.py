@@ -950,17 +950,23 @@ def _move_codec_to_device(model: Any, device: str, torch_module: Any) -> None:
 
 
 def _cpu_has_fast_bf16(torch_module: Any) -> bool:
-    """True when a bfloat16 convolution on this CPU goes to oneDNN. Mirrors the
-    test PyTorch's own convolution dispatch makes (ATen `use_mkldnn`): oneDNN
-    built in, not switched off (SIDECAR_DISABLE_MKLDNN), and a CPU with bf16
-    support. Anything else falls to the generic loop, ~190x slower than float32.
-    A missing or raising probe counts as no: float32 is always correct."""
+    """True only when oneDNN will run the codec's bfloat16 convolutions on
+    native bfloat16 instructions. Asks for all of: oneDNN built in, not switched
+    off (SIDECAR_DISABLE_MKLDNN), PyTorch's own convolution dispatch accepting
+    bf16 for it, and AVX512_BF16 on the CPU.
+
+    The last one is needed because oneDNN also says yes where bf16 is slow: it
+    emulates it on AVX-512 without bf16, and on ARM Linux the codec's strided
+    ConvTranspose1d layers fall to the reference loop. So a CPU whose only bf16
+    support is AVX2 gets float32 too, which is fine. A missing or raising probe
+    counts as no: float32 is always correct."""
     try:
         mkldnn = torch_module.backends.mkldnn
         return bool(
             mkldnn.is_available()
             and mkldnn.enabled
             and torch_module.ops.mkldnn._is_mkldnn_bf16_supported()
+            and torch_module.cpu._is_avx512_bf16_supported()
         )
     except Exception:
         return False
@@ -972,24 +978,16 @@ def _float32_codec_on_slow_bf16_cpu(model: Any, torch_module: Any) -> None:
     device is settled. The language model stays bfloat16: only token ids and
     float32 audio pass between the two.
 
-    As in `_move_codec_to_device`, nn.Module.to() is not transactional, so a
-    failed conversion is rolled back to bfloat16 (exact: every value came from
-    bfloat16), and a failed rollback propagates and fails the load."""
+    A failed conversion propagates and fails the load like any other load
+    error: nn.Module.to() is not transactional, and some of the codec's buffers
+    are float32 as loaded, so there is no exact way back."""
     codec = getattr(_resolve_speech_tokenizer(model), "model", None)
     if not hasattr(codec, "parameters"):
         return
     weight = next(codec.parameters(), None)
     if weight is None or weight.device.type != "cpu" or _cpu_has_fast_bf16(torch_module):
         return
-    try:
-        codec.to(dtype=torch_module.float32)
-    except Exception as e:
-        log.warning(
-            "Could not convert Qwen codec to float32 (%s) -- rolling back to bfloat16.",
-            e,
-        )
-        codec.to(dtype=torch_module.bfloat16)
-        return
+    codec.to(dtype=torch_module.float32)
     log.info(
         "Qwen codec runs in float32: it is on the CPU, and this CPU has no fast "
         "bfloat16 path."

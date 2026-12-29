@@ -1596,10 +1596,13 @@ def test_load_propagates_when_codec_rollback_also_fails(fake_qwen_runtime, monke
 # CPU-capability probe is faked, so both kinds of CPU are covered on any box.
 
 
-def _torch_with_probe(torch: Any, *, built: bool = True, enabled: bool = True, bf16: Any = False) -> Any:
-    """Real torch dtypes around a fake oneDNN probe. `bf16` is the answer of
+def _torch_with_probe(
+    torch: Any, *, built: bool = True, enabled: bool = True, bf16: Any = False, native: Any = True
+) -> Any:
+    """Real torch dtypes around a fake CPU probe. `bf16` is the answer of
     `_is_mkldnn_bf16_supported`, an exception to raise, or None for a build
-    that does not register the op."""
+    that does not register the op. `native` is the answer of
+    `_is_avx512_bf16_supported`, or None for a torch without it."""
 
     def supported() -> bool:
         if isinstance(bf16, Exception):
@@ -1607,7 +1610,11 @@ def _torch_with_probe(torch: Any, *, built: bool = True, enabled: bool = True, b
         return bf16
 
     ops = types.SimpleNamespace() if bf16 is None else types.SimpleNamespace(_is_mkldnn_bf16_supported=supported)
+    cpu = types.SimpleNamespace()
+    if native is not None:
+        cpu._is_avx512_bf16_supported = lambda: native
     return types.SimpleNamespace(
+        cpu=cpu,
         float32=torch.float32,
         bfloat16=torch.bfloat16,
         device=torch.device,
@@ -1641,8 +1648,18 @@ def _real_codec_model(torch: Any, cls: Any = None) -> Any:
         {"bf16": True, "enabled": False},
         {"bf16": None},
         {"bf16": RuntimeError("probe failed")},
+        {"bf16": True, "native": False},
+        {"bf16": True, "native": None},
     ],
-    ids=["cpu-lacks-bf16", "no-onednn", "onednn-switched-off", "probe-missing", "probe-raises"],
+    ids=[
+        "cpu-lacks-bf16",
+        "no-onednn",
+        "onednn-switched-off",
+        "probe-missing",
+        "probe-raises",
+        "bf16-emulated-or-arm",
+        "native-probe-missing",
+    ],
 )
 def test_slow_bf16_cpu_codec_becomes_float32(probe: dict, caplog) -> None:
     torch = pytest.importorskip("torch")
@@ -1716,52 +1733,30 @@ def test_codec_whose_move_was_rolled_back_becomes_float32() -> None:
     assert {p.dtype for p in codec.parameters()} == {torch.float32}
 
 
-def _fails_converting_to(torch: Any, dtypes: set) -> Any:
-    """A codec class whose .to(dtype=d) converts only the conv, then raises,
-    for each d in `dtypes` -- nn.Module.to() is not transactional."""
+def test_failed_float32_conversion_propagates() -> None:
+    """nn.Module.to() is not transactional, so a half-converted codec must
+    fail the load rather than be handed back."""
+    torch = pytest.importorskip("torch")
 
-    def wrap(base: Any) -> Any:
+    def failing(base: Any) -> Any:
         class Failing(base):
             def to(self, *args: Any, **kwargs: Any) -> Any:
-                dtype = kwargs.get("dtype")
-                if dtype in dtypes:
-                    self.conv.to(dtype=dtype)
-                    raise MemoryError(f"no memory for {dtype}")
+                if kwargs.get("dtype") == torch.float32:
+                    raise MemoryError("no memory for float32")
                 return super().to(*args, **kwargs)
 
         return Failing
 
-    return wrap
+    model = _real_codec_model(torch, failing)
 
-
-def test_failed_float32_conversion_rolls_back_to_bfloat16(caplog) -> None:
-    torch = pytest.importorskip("torch")
-    model = _real_codec_model(torch, _fails_converting_to(torch, {torch.float32}))
-
-    with caplog.at_level("INFO"):
-        main._float32_codec_on_slow_bf16_cpu(model, _torch_with_probe(torch))
-
-    codec = model.model.speech_tokenizer.model
-    assert {p.dtype for p in codec.parameters()} == {torch.bfloat16}
-    messages = [r.getMessage() for r in caplog.records]
-    assert any("rolling back" in m for m in messages)
-    assert not any("runs in float32" in m for m in messages)
-
-
-def test_failed_float32_rollback_propagates() -> None:
-    torch = pytest.importorskip("torch")
-    model = _real_codec_model(
-        torch, _fails_converting_to(torch, {torch.float32, torch.bfloat16})
-    )
-    # _real_codec_model's own initial .to(torch.bfloat16) is positional, so it
-    # does not trip the fake.
-    with pytest.raises(MemoryError, match="bfloat16"):
+    with pytest.raises(MemoryError, match="float32"):
         main._float32_codec_on_slow_bf16_cpu(model, _torch_with_probe(torch))
 
 
 @pytest.mark.parametrize("pin", [None, "cuda:0", "cuda:5"], ids=["default", "moved", "invalid-pin"])
+@pytest.mark.parametrize("tier", ["BASE_MODEL", "BASE17_MODEL", "VOICEDESIGN_MODEL"])
 def test_load_checks_the_codec_dtype_after_its_device_is_settled(
-    fake_qwen_runtime, monkeypatch, pin
+    fake_qwen_runtime, monkeypatch, pin, tier
 ) -> None:
     engine = fake_qwen_runtime["engine"]
     engine._device = "cuda:0"
@@ -1780,7 +1775,7 @@ def test_load_checks_the_codec_dtype_after_its_device_is_settled(
 
     monkeypatch.setattr(main, "_float32_codec_on_slow_bf16_cpu", spy)
 
-    model = engine._load_qwen_model(engine.BASE_MODEL)
+    model = engine._load_qwen_model(getattr(engine, tier))
 
     assert seen == [(model, fake_torch, ["cuda:0"] if pin == "cuda:0" else [])]
 
