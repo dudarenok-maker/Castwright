@@ -79,7 +79,7 @@ Run the legs in this order: 4.1, 4.2, 4.3, 4.4, 4.6. Gemini (section 5) comes on
 3. For each, read that chapter's `stagec2` inbox file, its outbox file and its `.shadow.json`, from that engine's `probe-<engine>/` copy. It passes when the request was accepted with `stage2UnitsGrammarSchema`, the reply parsed under `stage2UnitsSchema` with entry numbers exactly 1..N (each once), each entry carrying an echo, and the reply was minified (one line). Use the server's own grammar and prompt.
 4. An engine that fails is recorded and left out of the later runs.
 
-Result: 2026-12-29: the llama-swap schema leg ran in the app with 0 fallbacks. A probe as written here (inbox, outbox and shadow record per engine, Ollama included) is not recorded.
+Result: 2026-12-29, build `c3333604e`: the endpoint `compact` legs (section 4.4) ran in the app with structured output `schema` and off, 0 fallbacks each. A `shadow` probe as written here (inbox, outbox and shadow record per engine) was not run.
 
 ### 4.2 Reject screen (`compact`)
 
@@ -107,14 +107,14 @@ Result: not run. The shadow go bars were not re-run; quality rests on the #6180 
 
 **Endpoint:** `shadow`, then `compact`, on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.
 
-Result: 2026-12-29: the llama-swap schema leg passed with 0 fallbacks. `shadow` on the endpoint was not run, and a structured-output-off run is not recorded.
+Result: 2026-12-29, build `c3333604e`, model `openai:llamaswap::qwen38-gsqrco-iq3-96k`: `compact` legs passed with structured output `schema` (116 s, 1 units call, 0 fallbacks) and off (94 s, 1 units call, 0 fallbacks). `shadow` on the endpoint was not run.
 
 **`compact`:** on the local analyzer, set the knob back to `compact` (the default) and rerun the chapters of 4.3:
 
 1. Record wall clock per chapter, the count of `fallback` lines in the log, and the narrator share against a run with the knob at `full`.
 2. Run the plan's walkthrough steps 2 to 4: the "Attributed ~N" counter moves; no sentence shows a `[tag]`; setting the knob back to `full` and re-analysing one chapter logs no `stage2-units` line.
 
-Result: 2026-12-29, run in the app on the RTX 5070 Ti, `qwen38-cw-iq3-80k:latest`, build `b86e9cb49`: the on-screen counter climbed through 246 distinct counts with 0 page errors; one real fallback (unknown speaker) was handled. Wall clock, short against full: *The Coalfall Commission* 205 s against 493 s; a 7-chapter book 776 s against 2207 s. The narrator-share comparison is not recorded.
+Result: 2026-12-29, run in the app on the RTX 5070 Ti, `qwen38-cw-iq3-80k:latest`, build `c3333604e`: the on-screen counter climbed through 246 distinct counts with 0 page errors; one real fallback (unknown speaker) was handled. `compact` against `full`: *The Coalfall Commission* 205 s against 493 s, narrator share 0.665 against 0.667, 3 units calls, 0 fallbacks; a 7-chapter English book 776 s against 2207 s, narrator share 0.611 against 0.608, 12 units calls, 0 fallbacks.
 
 ### 4.5 Gate legs (clear the handoff directory before each; section 3.7)
 
@@ -126,7 +126,7 @@ Legs 1 to 3 passed in Run 1. The gate code has changed since build `0fc681f8` (l
 4. Knob at `compact`, one prose chapter of an English PDF: `joined wrapped lines ch=<id>` is logged once for it, a `stagec2-ch*` file is written, and the sentences shown for it are whole. This leg is new since Run 1.
 5. Knob at `compact`, one prose chapter of an English hard-wrapped `.txt` with blank lines between its paragraphs (a Project Gutenberg file): `joined wrapped lines ch=<id>` is logged once and a `stagec2-ch*` file is written. Read the chapter in the manuscript view: every sentence is whole, none is cut at a line end of the file, and none has a stray hyphen. This leg is new since Run 1 (#6301).
 
-Result: 2026-12-29: the gate legs passed, as part of the run's 18 of 18 checks (build `b86e9cb49`). This record does not break them down leg by leg.
+Result: 2026-12-29, build `c3333604e`: all five legs passed. Russian (leg 1), forked prompt (leg 2) and structure engine off (leg 3) made 0 units calls. The wrapped PDF (leg 4) and wrapped `.txt` (leg 5) legs each made 2 units calls with 0 fallbacks.
 
 ### 4.6 Read the speech units that differ
 
