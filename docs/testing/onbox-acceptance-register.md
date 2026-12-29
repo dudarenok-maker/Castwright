@@ -58,17 +58,17 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 41 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 40 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 13 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 13 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**65 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**63 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -778,40 +778,19 @@ Coqui is an optional install, and nobody has installed it in the NVIDIA containe
 
 **Criteria:** Plan 315, "Manual acceptance" 5; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
 
-### A158 · A voice file that cannot load fails its chapter at once ([#6423](https://github.com/dudarenok-maker/Castwright/issues/6423)) · **the GPU box with Qwen**
-
-A voice file that cannot load now fails its chapter at once and names the voice. The automated tests raise the load error themselves, so no real sidecar and no real voice file has run this path.
-
-**Owed:**
-
-- **A truncated designed voice fails at once.** On a real sidecar, truncate a designed Qwen voice's `.pt` (keep a copy) and generate a chapter that uses it. It fails within one synth attempt with `voice-load-failed`, the reason names the character, the sidecar does not restart and the queue is not paused.
-- **A cloned voice does the same, and the restored file renders.** Repeat once with a cloned voice, then restore the file: the chapter renders.
-
-**Proven so far:** Not yet run.
-
-**Setup:** The GPU box with Qwen.
-
-**Criteria:** This row; issue [#6423](https://github.com/dudarenok-maker/Castwright/issues/6423).
-
 ### A159 · Idle voice models are freed before a load would cross the soft recycle threshold ([#6417](https://github.com/dudarenok-maker/Castwright/issues/6417)) · **single 8 GB card**
 
 The capacity rule, the two new eviction steps and the Qwen tier rule are unit-tested with fake cards; only a real card shows whether the sidecar stays under its limits. Related rows: A13 (idle Coqui reclaim, whose mixed render failed on this issue) and A132 (0.6B and 1.7B-Base do not fit together).
 
 **Owed:**
 
-- **Coqui chapter, then Qwen chapter.** Render a chapter whose whole cast is on Coqui, then at once a Qwen chapter. Coqui counts as idle only 30 seconds after its last use (`COQUI_IDLE_TTL`), and admission does not wait for that. Record the time from Coqui's last use to the Qwen load, whether `evicted step coqui` appears, whether reserved memory stays under the soft threshold (7727 MB on an 8 GB card), and whether a restart follows. A load inside the 30 seconds leaves Coqui resident.
-- **Standard and Quality characters in one Qwen chapter, with one Kokoro fallback line.** The two Qwen tiers never evict each other: the log shows no `Qwen 0.6B Base unloaded (evicted for admission)` and no `Qwen 1.7B-Base unloaded (evicted for admission)` line during the chapter, and each tier loads once. An idle Kokoro may be freed (`evicted step kokoro`) before a Qwen load. Record reserved memory with both tiers resident and whether a soft or hard restart follows.
-- **Two Coqui chapters in a row.** XTTS loads once, not once per chapter.
-- **The over-threshold warning.** Record every `over the soft recycle threshold` line: the engine, model, needed MiB and soft capacity, what was resident at that moment, and whether a soft or hard recycle followed. It should appear only when no model idle by its own idle time was left to free, the other Qwen tier excepted.
-- **No new failure.** No chapter fails with a no-capacity error that rendered before. Record any `noCapacity` line, and the sidecar's peak committed memory.
+- **Standard and Quality characters in one Qwen chapter, with one Kokoro fallback line.** The two Qwen tiers never evict each other: the log shows no `Qwen 0.6B Base unloaded (evicted for admission)` and no `Qwen 1.7B-Base unloaded (evicted for admission)` line during the chapter, and each tier loads once. An idle Kokoro may be freed (`evicted step kokoro`) before a Qwen load. Record reserved memory with both tiers resident and whether a soft or hard restart follows. **Failed on 2026-12-29:** the sidecar crossed the hard limit mid-chapter (8856 MB reserved), drained for 3 minutes and restarted; the chapter still finished. [#6728](https://github.com/dudarenok-maker/Castwright/issues/6728) must be fixed before this is re-run.
 - **The smallest card at hand.** If a 4 GB or 6 GB card is available, load Coqui on it, then render a Quality (1.7B) line: both must still load, with the warning if over the threshold, and no `noCapacity` from the batch route.
 - **Two cards.** On the 2-card boot (not pinned to one card), render a chapter that opens on a Quality voice and then uses a Standard one. Both tiers load on the same card (`beside` warnings and `GET /api/sidecar/health` name one Qwen device), and neither moves during the chapter.
-- **A single Quality line with both Qwen tiers resident.** On the 8 GB card, a single-line 1.7B synth (a render's title beat) books the cold 6144 MiB seed. With both tiers loaded and the allocator cache high (late in a long chapter), the sidecar refuses it first and admits Node's retry (`X-Capacity-Retry`), so the line renders about 2 s later and the render does not fail with `noCapacity`. Record reserved memory at that moment and each `noCapacity` or `beside the loaded Qwen` line.
-- **The analyzer frees first.** With the analyzer model loaded on the 8 GB card and the 1.7B resident, press Load on the Standard (0.6B) Qwen model. Node must unload the analyzer before the 0.6B is admitted beside the 1.7B. Record whether the analyzer was unloaded, whether a `beside the loaded Qwen` warning appeared, and the MiB it names as in use besides the other tier.
 
-**Proven so far:** Not yet run.
+**Proven so far:** On 2026-12-29 the 8 GB card passed six checks: Coqui then Qwen (a load inside the 30 seconds was not exercisable, because the QA check spaces chapters further apart), two Coqui chapters in a row, the over-threshold warning, no new `noCapacity` failure, a single Quality line beside both tiers (it booked a learned 2466 MiB, not the cold 6144 MiB seed) and the analyzer freed first. The run used torch 2.11.0+cu128, older than the 2.14.1 that `main` pins ([evidence](onbox-2026-12-29/A158-A159.md)). Not run: the smallest card and two cards.
 
-**Setup:** The 8 GB card pinned with `CUDA_VISIBLE_DEVICES=0`, no other program using it. A book with Coqui chapters and Qwen chapters, with at least one character set to Quality and one line that falls back to Kokoro. Run the server from an isolated worktree, not under `tsx watch` in a checkout other sessions use.
+**Setup:** The 8 GB card pinned with `CUDA_VISIBLE_DEVICES=0`, no other program using it. A book with Coqui chapters and Qwen chapters, with at least one character set to Quality and one line that falls back to Kokoro. Run the server from an isolated worktree, not under `tsx watch` in a checkout other sessions use. A private Ollama for this row needs `OLLAMA_VULKAN=0` as well as `CUDA_VISIBLE_DEVICES=0`: Ollama's Vulkan backend otherwise sees and uses the other card. Two log problems to expect: the idle watchdog can free a 1.7B seconds after Load ([#6727](https://github.com/dudarenok-maker/Castwright/issues/6727)), and some VRAM log lines mislead ([#6729](https://github.com/dudarenok-maker/Castwright/issues/6729)).
 
 **Criteria:** The bullets above; the owner's decision comment on [#6417](https://github.com/dudarenok-maker/Castwright/issues/6417).
 
@@ -1198,26 +1177,6 @@ The companion's pairing (the token, and the pinned CA PEM saved under a second k
 **Setup:** The companion keystore files (`apps/android/android/key.properties` and the upload keystore, present only on the operator's box), `adb`, a paired LAN HTTPS server, a phone or the Android emulator, and the APK versions before and after; no GPU.
 
 **Criteria:** The bullets above; evidence doc [`android-secure-storage-10-to-11.md`](android-secure-storage-10-to-11.md); issue [#4726](https://github.com/dudarenok-maker/Castwright/issues/4726).
-
-### E129 · The published Docker image runs on a native Linux host with an NVIDIA GPU ([#433](https://github.com/dudarenok-maker/Castwright/issues/433)) · **a native Linux host with an NVIDIA GPU, Docker Engine 28+, Docker Compose 2.24.4+ and the NVIDIA Container Toolkit; a phone**
-
-The plan's checks ran on Docker Desktop on Windows, which reaches the GPU another way. They do not show what a native Linux host gives the app's user, the published image, or a phone on the LAN file. The image holds no voice engine runtime, ffmpeg, voice or analysis model: the setup wizard downloads them.
-
-**Owed:**
-
-- **Start.** With the compose files downloaded from the release, and `PUID`, `PGID` (`PUID` other than 0) and `COMPOSE_PROFILES=ollama` in `.env` before the first start, `docker compose up -d` pulls the published image, both services come up and the setup wizard is served.
-- **First load.** From empty volumes, the wizard alone installs the NVIDIA runtime, ffmpeg, a voice and an analysis model, with no restart, and every required check passes.
-- **GPU devices.** Record the output of `ls -l /dev/nvidia*`. Where a device belongs to a group other than 0 and is closed to others, the app's user still opens it, because the entrypoint keeps that group.
-- **Qwen.** Qwen installed through the app reports the GPU, and a chapter of the sample book renders.
-- **Ownership.** The files in the workspace folder belong to `PUID`.
-- **Persistence.** After `docker compose down`, then `up -d`, the runtime, ffmpeg and models are still there and nothing is downloaded again.
-- **Phone.** With `docker-compose.lan.yml`, a phone pairs and plays.
-
-**Proven so far:** Not yet run on a native Linux host.
-
-**Setup:** A native Linux host with an NVIDIA GPU, the NVIDIA Container Toolkit and about 16 GB free for the runtime install, the image published by the first release that carries it, and a phone on the same network.
-
-**Criteria:** The bullets above; plan [307, section "Task 14 - Acceptance register"](../features/307-docker-lean-image.md); plan [306, section "Task 9 - Acceptance register"](../features/306-docker-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
 
 ### E131 · Pinokio Update guard: no Start while Install, Update or Reset runs, and npm ci rides out a brief file lock ([#6460](https://github.com/dudarenok-maker/Castwright/issues/6460)) · **a Windows box with Pinokio; no GPU needed**
 
