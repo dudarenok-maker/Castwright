@@ -78,6 +78,8 @@ import {
   voiceLinkId,
   withoutVoiceLink,
 } from '../workspace/borrowed-voice-link.js';
+import { castAsRendered } from '../tts/cast-as-rendered.js';
+import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { scanSeriesFullCharactersForBookId } from '../workspace/series-full-cast-scan.js';
 import type { CharacterOutput } from '../handoff/schemas.js';
 import {
@@ -158,13 +160,11 @@ function findHolder(asked: string, candidates: Holder[]): Holder | undefined {
   });
 }
 
-/* #6792 -- does the row speak with a voice it was given? Not with an automatic one, nor with a
-   Qwen voice whose file is gone. */
+/* #6792 -- was the row given a voice, on any engine? `row` is as the render sees it: a linked
+   voice and the old single pick count. A Qwen voice whose file is gone does not. */
 async function hasVoiceToLose(row: PersistedCharacter): Promise<boolean> {
-  const engine = row.ttsEngine;
-  const others = Object.entries(row.overrideTtsVoices ?? {}).filter(([e]) => e !== 'qwen');
-  if (others.some(([e, v]) => v?.name && (!engine || engine === e))) return true;
-  if (!hasSlot(row) || (engine && engine !== 'qwen')) return false;
+  if (Object.entries(row.overrideTtsVoices ?? {}).some(([e, v]) => e !== 'qwen' && v?.name)) return true;
+  if (!hasSlot(row)) return false;
   const lib = row.overrideTtsVoices?.qwen?.libraryUuid;
   return !(await voiceFileGone(lib ? `qwen-${lib}` : qwenStorageKey(row, row.id)));
 }
@@ -339,10 +339,12 @@ voiceOverrideLinkedRouter.post(
 
       /* #6604 -- a source with no Qwen voice may name one the same person has in the group. The
          rows on disk prove the name, never the request: the source's book first, then the others.
-         The source's own key is looked for too: with no uuid it can be the other row's key. */
+         The source's own key is looked for too: with no uuid it can be the other row's key.
+         #6792 -- a source on a My voice hands that on itself, as another book's row would. */
       let holder: Holder | undefined;
       const wanted = override?.engine === 'qwen' ? override.name.toLowerCase() : undefined;
-      if (wanted && !hasSlot(source)) {
+      const ownLibrary = !!source.overrideTtsVoices?.qwen?.libraryUuid;
+      if (wanted && (!hasSlot(source) || ownLibrary)) {
         holder = findHolder(wanted, [
           ...sourceCast.characters
             .filter((c) => sourceIds.includes(c.id))
@@ -354,7 +356,7 @@ voiceOverrideLinkedRouter.post(
               bookDir: rec.bookDir,
               rows: bookRows.get(rec.bookId) ?? [],
             })),
-        ]);
+        ].filter(({ row }) => !ownLibrary || row === source));
       }
       let handOn: HandedSlot | undefined;
       const held = holder?.row.overrideTtsVoices?.qwen;
@@ -374,7 +376,7 @@ voiceOverrideLinkedRouter.post(
          so does one whose old voice the request names (#6792), unless its file is gone. A
          clone is refused below. A holder's voice (#6604) is judged in the source's place; one
          with no uuid, or with a My voices entry's, always needs another. A handed-on My voice
-         stamps no uuid at all. */
+         stamps no uuid, unless the source that has it must leave a shared one (#6792). */
       const voice = holder ?? { row: source, bookDir: sourceLocated.bookDir, rows: sourceCast.characters };
       let uuid = handOn ? undefined : holder ? holder.row.voiceUuid : canonicalVoiceUuid;
       let name = override?.name;
@@ -389,19 +391,25 @@ voiceOverrideLinkedRouter.post(
           (canonicalVoiceId !== (source.voiceId ?? source.id) ||
             (wanted === sourceKey.toLowerCase() && !(await voiceFileGone(sourceKey))));
       /* #6792 -- nor is a gone file a voice to stamp on the group, whatever the request calls it,
-         when a written row has a voice to lose for it. A My voice the slot plays stays. */
+         when a written row has a voice to lose for it. A My voice that is not handed on stays. */
+      const given = handOn
+        ? `qwen-${handOn.libraryUuid}`
+        : moves
+          ? qwenStorageKey(voice.row, voice.row.id)
+          : qwenStorageKey({ voiceUuid: uuid, voiceId: canonicalVoiceId }, source.id);
       if (
         wanted &&
-        !handOn &&
-        (uuid || moves) &&
-        !characterHasClonedSlot(voice.row) &&
-        !(slot?.libraryUuid && name === `qwen-${slot.libraryUuid}`) &&
-        (await voiceFileGone(qwenStorageKey(voice.row, voice.row.id)))
+        (handOn || !(slot?.libraryUuid && name === `qwen-${slot.libraryUuid}`)) &&
+        (await voiceFileGone(given))
       ) {
-        const written = [
-          ...sourceCast.characters.filter((c) => sourceIds.includes(c.id)),
-          ...[...byBook].flatMap(([id, b]) => (bookRows.get(id) ?? []).filter((c) => b.ids.includes(c.id))),
-        ];
+        const written: PersistedCharacter[] = [];
+        for (const [ids, rows] of [
+          [sourceIds, sourceCast.characters] as const,
+          ...[...byBook].map(([id, b]) => [b.ids, bookRows.get(id) ?? []] as const),
+        ]) {
+          const shown = (await castAsRendered(rows as CastCharacter[])) as PersistedCharacter[];
+          written.push(...shown.filter((c) => ids.includes(c.id)));
+        }
         if ((await Promise.all(written.map(hasVoiceToLose))).includes(true)) {
           for (const [id, title] of [
             [bookId, sourceLocated.state.title],
@@ -412,7 +420,7 @@ voiceOverrideLinkedRouter.post(
           return res.status(207).json({ canonicalVoiceId, updated, failed, unreadableBooks });
         }
       }
-      if (!handOn && (uuid || moves) && !characterHasClonedSlot(voice.row)) {
+      if ((handOn ? ownLibrary && source.voiceUuid : uuid || moves) && !characterHasClonedSlot(voice.row)) {
         try {
           const writes = new Map([...byBook].map(([id, b]) => [id, b.ids]));
           writes.set(bookId, sourceIds);
@@ -433,9 +441,13 @@ voiceOverrideLinkedRouter.post(
               sourceCast.characters.some((c) => sourceIds.includes(c.id) && hasSlot(c)) ||
               [...byBook].some(([id, b]) => bookRows.get(id)?.some((c) => b.ids.includes(c.id) && hasSlot(c)));
             const copy = override ? await voiceToLeaveWith(voice.row, fromKey, played, ownFile) : undefined;
-            /* A "Don't reuse" voice stays one on the uuid it moves to. */
+            /* A "Don't reuse" voice stays one on the uuid it moves to. #6792 -- with no uuid there is
+               no record to ask, only the row's own mark (as mustSeparateOnDesign has it). */
             const from = voice.row.voiceUuid;
-            if (copy && from && isDeclineSeparatedVoiceSync(from, groupSource.declinerUuids.has(from))) {
+            const declined = from
+              ? isDeclineSeparatedVoiceSync(from, groupSource.declinerUuids.has(from))
+              : !!voice.row.declinedVoiceFrom?.length;
+            if (copy && declined) {
               /* #6712 -- a book that cannot be read stays on the voice left here. */
               const earlier = readSplitFromSync(from);
               const splits = castConfirmed && (earlier.length || unreadable.length || unconfirmed.length);
