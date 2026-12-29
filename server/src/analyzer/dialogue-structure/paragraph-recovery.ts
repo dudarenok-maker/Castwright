@@ -1,6 +1,6 @@
-import type { LanguageConventions } from './types.js';
 import type { NameIndex } from './name-matcher.js';
 import { findRosterName } from './name-matcher.js';
+import { hasStem } from './verb-stems.js';
 
 /* Conservative recovery for DEGRADED manuscripts — where a source
    conversion (most commonly a Calibre TXT→EPUB) collapsed many dialogue turns
@@ -58,10 +58,9 @@ const TAG_OPEN = new RegExp(String.raw`([,!?…]|\.{3})\s*${DASH}\s*(?=\p{Ll})`,
 /** Terminal punctuation that ends a clause/segment (a tag runs to the next one). */
 const CLAUSE_END = /[.!?…]\s*/u;
 
-function hasSpeechOrBeatVerb(text: string, conv: LanguageConventions): boolean {
-  const lower = text.toLowerCase();
-  const verbs = [...conv.speechVerbStems, ...conv.beatVerbStems];
-  return verbs.some((s) => lower.includes(s));
+function hasSpeechOrBeatVerb(text: string, index: NameIndex): boolean {
+  const conv = index.conventions;
+  return hasStem(text, [...conv.speechVerbStems, ...conv.beatVerbStems], index);
 }
 
 /** true when `segment` (a candidate turn, starting after its leading dash) is a
@@ -77,7 +76,7 @@ function hasTurnEvidence(segment: string, index: NameIndex): boolean {
     const tail = segment.slice(tagStart);
     const end = tail.search(CLAUSE_END);
     const tagText = (end === -1 ? tail : tail.slice(0, end)).trim();
-    if (!hasSpeechOrBeatVerb(tagText, conv)) continue;
+    if (!hasSpeechOrBeatVerb(tagText, index)) continue;
     // evidence must anchor a speaker: a roster name OR first-person pronoun.
     // Third-person pronouns are NOT evidence (он/она appear in narration beats).
     if (findRosterName(tagText, index)) return true;

@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="303" data-publish-id="265948f9174b"></div>
+  <div hidden data-published-as="305" data-publish-id="6f7212a367c2"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -1539,6 +1539,7 @@
           <li><strong>Qwen by ear.</strong> Somebody listens to a Qwen chapter made on the Mac.</li>
           <li><strong>Coqui.</strong> Coqui renders a chapter.</li>
           <li><strong>Comparison.</strong> Time and sound are compared with v1.18.0 or an earlier <code>main</code> on the same Mac.</li>
+          <li><strong>Qwen&#39;s speed.</strong> On a build with <a href="https://github.com/dudarenok-maker/Castwright/issues/6703">#6703</a>&#39;s fix and no <code>QWEN_CODEC_DEVICE</code> set, the log says the codec runs in float32; record the time for a chapter and its length, and whether it sounds right.</li>
         </ul>
         <p>Nothing is owed for <code>TORCH_DISABLE_NATIVE_JIT=1</code> (plan 313, decision 8): in the Windows build of torch 2.14.1 these kernels exist for CUDA and XPU only, so on a Mac the flag should have nothing to switch off.</p>
         <p><strong>Proven so far:</strong> On 2026-12-28 at <code>c3333604e</code> (tester in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>, M5 Pro, macOS 27): a new environment installed the pair with a clean <code>pip check</code>, Qwen designed a voice and rendered a short chapter on <code>mps:0</code> with the right words, and Kokoro rendered the same chapter (<a href="https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-28/6399-mac-tester.md">results</a>). Qwen was about 25 times slower than real time. The refusals have unit tests only.</p>
@@ -1554,7 +1555,7 @@
         <ul>
           <li><strong>Coqui&#39;s device under defaults.</strong> In BLK116&#39;s Coqui chapter the log shows <code>mps</code>, and the words are the right ones, not garbled.</li>
           <li><strong><code>COQUI_DEVICE=cpu</code>.</strong> Set it in <code>server/.env</code>, restart and generate a few lines. The log shows <code>cpu</code>, the audio is right, and the Model Manager&#39;s Coqui card says it is slow. Record the time per line.</li>
-          <li><strong>No refusal with a model loaded.</strong> No later line is refused for lack of room, with Coqui and with Qwen. Record the Mac&#39;s memory size.</li>
+          <li><strong>No refusal with a model loaded.</strong> No later line is refused for lack of room, with Coqui and with Qwen. Record the Mac&#39;s memory size. Run it on a build with <a href="https://github.com/dudarenok-maker/Castwright/issues/6703">#6703</a>&#39;s change: Qwen&#39;s sound stage takes about 340 MB more there, and the memory check does not count it.</li>
           <li><strong>Low free memory.</strong> With other programs open until little memory is free, but a first Coqui line still renders: the next three lines render, and after Stop the model loads again without a sidecar restart. Note the free memory Activity Monitor shows before the load, after each line and after Stop, any pause before a line starts, and any swapping.</li>
           <li><strong>Both Qwen sizes.</strong> With the 0.6B loaded, render a chapter that needs the 1.7B. It renders.</li>
         </ul>
