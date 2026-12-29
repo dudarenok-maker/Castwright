@@ -31,6 +31,15 @@ const DRIVER_STOP =
   'file of this app (Settings, then Edit file, on its page in Pinokio), then press Reset again. ' +
   'Everything then runs on the CPU.';
 
+const PATH =
+  'The folder of the voice engine runtime has a path of 77 characters. ' +
+  "AMD's files need 76 or fewer. Move Castwright to a folder with a shorter path, or turn on " +
+  'long paths in Windows, then try again. The voice engine was not changed.';
+const PATH_STOP =
+  `${PATH} To use the CPU instead, add the line ACCELERATOR=cpu to the ENVIRONMENT file of ` +
+  'this app (Settings, then Edit file, on its page in Pinokio), then press Reset again. ' +
+  'Everything then runs on the CPU.';
+
 const refused = (sentence) => ({ status: 1, stdout: '', stderr: `[bootstrap-venv] ${sentence}\n` });
 
 /** Run the guard against one faked `--check` result, with or without a runtime folder. */
@@ -98,6 +107,13 @@ test('refuses on an old NVIDIA driver while a runtime folder exists', () => {
   assert.deepEqual(run.looks, [path.join(ROOT, 'server', 'tts-sidecar', '.venv')]);
 });
 
+// `--check` sends this one only while there is a runtime to lose (#6340).
+test("refuses on a runtime folder path too long for AMD's files", () => {
+  const run = guard(refused(PATH));
+  assert.equal(run.code, 1);
+  assert.equal(run.terminal, `Error: Reset stopped, nothing was removed. ${PATH_STOP}\n`);
+});
+
 test('finds the refusal among other lines, with Windows line ends', () => {
   const run = guard({
     status: 1,
@@ -162,7 +178,16 @@ test('refuses on the sentences the setup scripts really write', async () => {
     () => assertNvidiaDriver({ probe: () => '100.00\n' }),
     (refusal) => sentences.push(refusal.message) > 0,
   );
-  assert.equal(sentences.length, 3);
+  const { amdPathProblem } = await import(`${scripts}/accelerator-profile.mjs`);
+  sentences.push(
+    amdPathProblem({
+      profile: 'amd',
+      platform: 'win32',
+      venvDir: `C:\\${'x'.repeat(74)}`,
+      longPathProbe: () => '',
+    }),
+  );
+  assert.equal(sentences.length, 4);
   for (const sentence of sentences) {
     assert.equal(guard(refused(sentence)).code, 1, sentence);
   }

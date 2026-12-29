@@ -1758,7 +1758,10 @@ export function ProfileDrawer({
                   }
                   try {
                     if (bookId) {
-                      await dispatch(saveVoiceOverride(voiceIdForApi, next, { bookId }));
+                      /* #6604 — another row of the book can be on that voice id: name this one. */
+                      await dispatch(
+                        saveVoiceOverride(voiceIdForApi, next, { bookId, characterId: character.id }),
+                      );
                       void dispatch(refreshVoiceCards(bookId, ttsEngine));
                     } else {
                       await api.setVoiceOverride(voiceIdForApi, next);
@@ -2435,7 +2438,7 @@ export function ProfileDrawer({
                   .setVoiceOverride(
                     ownRowOnly ? character.id : (voice?.id ?? character.voiceId ?? character.id),
                     { engine: 'qwen', name: qwenVoiceId },
-                    { scope: ownRowOnly ? 'book' : 'series', bookId },
+                    ownRowOnly ? { scope: 'book', bookId } : { scope: 'series', bookId, characterId: character.id },
                   )
                   .catch((err: unknown) => {
                     if (ownRowOnly) {

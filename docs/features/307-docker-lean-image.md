@@ -20,7 +20,7 @@ This plan changes the branch of PR #6153 before it merges. It **replaces decisio
 | First start, empty volumes | Healthy; the wizard is served; all four required checks fail, as they should. |
 | NVIDIA runtime through `POST /api/setup/venv/bootstrap` | 952 s; 8.2 GB (9.1 GB with Coqui); torch 2.11.0+cu128 sees the GPU. |
 | CPU runtime, torch from `whl/cpu` | 147 s; 1.7 GB; `pip check` clean. Speech not tried. |
-| AMD runtime as task 1 words it, with the version list (L3) | 578 s; 16 GB; stays at `2.11.0+rocm7.2`; `pip check` clean; imports. Running it again downloads nothing. No AMD card here, so no speech. |
+| AMD runtime as task 1 words it, with the version list (L3) | 578 s; 16 GB; stays at `2.11.0+rocm7.2` (the version of that day; [plan 314](314-amd-rocm-torch.md) moved it to `2.14.1+rocm7.14`); `pip check` clean; imports. Running it again downloads nothing. No AMD card here, so no speech. |
 | AMD fallback as task 1 words it | Ends with `2.11.0+cpu`, 2.1 GB, `pip check` clean. |
 | NVIDIA runtime with the version list, then the Coqui, Qwen and Whisper packages | 616 s for the runtime; 9.0 GB in all; torch still `+cu128` and sees the GPU; every version equals the list; all import. |
 | Kokoro, Qwen, Coqui through the app | All install. Kokoro speaks. Qwen reports `ready`; Coqui installs. Those two have not spoken in this layout yet. |
@@ -37,7 +37,7 @@ This plan changes the branch of PR #6153 before it merges. It **replaces decisio
 
 | # | Decision | Why |
 |---|---|---|
-| L1 | **The image has no ffmpeg and no Python environment.** Runtime packages: `ca-certificates curl libgomp1 lsof mkcert procps python3.12 python3.12-venv tini xz-utils`. The build stage deletes `*.map`, `*.d.ts`, `*.d.mts`, `*.d.cts` under `/app` and `*.test.*` under `/app/server/dist`. | ffmpeg's Ubuntu package brings LLVM and graphics drivers. Python stays because it builds the runtime. |
+| L1 | **The image has no ffmpeg and no Python environment.** Runtime packages: `ca-certificates curl libatomic1 libgomp1 lsof mkcert procps python3.12 python3.12-venv tini xz-utils`. The build stage deletes `*.map`, `*.d.ts`, `*.d.mts`, `*.d.cts` under `/app` and `*.test.*` under `/app/server/dist`. | ffmpeg's Ubuntu package brings LLVM and graphics drivers. Python stays because it builds the runtime. AMD's torch needs `libatomic1` to load (#6340). |
 | L2 | **The runtime lives in `/data/venv`, ffmpeg in `/data/ffmpeg` with launchers in `/data/bin`.** Image `ENV`: `SIDECAR_VENV_DIR=/data/venv`, `PIP_NO_CACHE_DIR=1`, `PIP_CONSTRAINT=/app/docker/constraints.txt`. `/data/bin` is first on the app's `PATH` only, added by the entrypoint after it drops privileges: the app user owns `/data`, so nothing there may be run or read by root (the health check uses `curl -q`, the entrypoint makes folders as the app user, and `HOME=/data` is set by the entrypoint for the app's commands only, not in the image `ENV`). | Every installer and the launcher already honour `SIDECAR_VENV_DIR`, and all ffmpeg calls use `PATH`. |
 | L3 | **A tested list of exact package versions ships in the image** as `docker/constraints.txt`. It leaves out torch, torchaudio, triton, `nvidia-*` and `cuda-*`, which differ per card and are pinned by the overlays, the planners or torch itself. It counts as a requirement: a changed list triggers L7. | The requirements are ranges. A baked image froze the tested set; without this, two users of one image get different sets over time. |
 | L4 | **The runtime is `absent`, `unfinished` or `complete`.** Unfinished: the folder exists without `.venv-stamp.json`. It counts as missing, and the next install removes the folder first. Outside a container the rule also needs the core package (`fastapi`) to be missing, because old installs have no stamp. | The stamp is written last. This cures defect 2 without touching a working old install. |
@@ -69,9 +69,9 @@ ffmpeg's publisher keeps month-end builds for about two years. If the file is go
 - `accelerator-profile.mjs`:
   - `detectVendor`: in a container apply L5 through injectable seams (the existing `probe` for `nvidia-smi -L`, a new optional `exists` for `/dev/kfd`). Otherwise unchanged.
   - `installRecipe('cpu', 'linux')`: `torchPreinstall: { source: 'index', url: 'https://download.pytorch.org/whl/cpu' }`. Darwin, win32 and `apple` unchanged.
-  - `installRecipe('amd', 'linux')` **in a container only**: `{ source: 'index', url: 'https://download.pytorch.org/whl/rocm7.2', specs: ['torch==2.11.0+rocm7.2', 'torchaudio==2.11.0+rocm7.2'] }`. The index is needed, not wheel URLs: `triton-rocm` 3.6.0 is only there, not on PyPI. Native Linux keeps the empty list and still plans `skip`.
+  - `installRecipe('amd', 'linux')` **in a container only**: `{ source: 'index', url: 'https://download.pytorch.org/whl/rocm7.14', specs: ['torch==2.14.1+rocm7.14', 'torchaudio==2.11.1+rocm7.14'] }` (versions since [plan 314](314-amd-rocm-torch.md)). The index is needed, not wheel URLs: AMD's `triton-rocm` is only there, not on PyPI. Native Linux keeps the empty list and still plans `skip`.
 - `planTorchPreinstall` passes `specs` through when present. `installForProfile` handles `install-index` on the amd path too, taking `specs` from the plan or else from the overlay. The standalone `install-torch.mjs` CLI must not crash on `install-index` (today it reads `plan.wheels.length`).
-- AMD fallback to CPU: first `pip uninstall -y torch torchaudio triton-rocm`, then the CPU recipe's preinstall, then the CPU overlay. Without the uninstall, `2.11.0+rocm7.2` satisfies `==2.11.0` and 16 GB stay behind under a `cpu` stamp.
+- AMD fallback to CPU: first `pip uninstall -y torch torchaudio` plus every name in `ROCM_PACKAGES` ([plan 314](314-amd-rocm-torch.md)), then the CPU recipe's preinstall, then the CPU overlay. Without the uninstall, `2.14.1+rocm7.14` satisfies `==2.14.1` and the ROCm packages stay behind under a `cpu` stamp.
 - `resolveRequired` also hashes the file named by `PIP_CONSTRAINT`, when that is set. Unset, the hash is byte-for-byte what it was.
 - Correct the comments these changes make false, in these files and in `amd-rocm.txt` and `cpu.txt`.
 - **Tests:** detection in a container for the three cards and for "nvidia-smi fails, no kfd"; outside a container `lspci` as before; recipes per profile, platform and container; the AMD install's and the fallback's pip calls in order; the hash with, without and with a changed list. `server/src/tts/accelerator-profile.test.ts` and `install-torch-helpers.test.ts` pin the old Linux recipes and are updated here.
@@ -222,7 +222,7 @@ Everything in the briefs, and on this machine with the GPU:
 - Kokoro, Qwen and Coqui speak; a chapter renders and exports with the new ffmpeg;
 - a cut-off install; a card change from cpu to nvidia with Rebuild; a new container; an update by changed list;
 - an Ollama on the host; the profile set in `.env` and on the command line, and `docker compose down` in both cases;
-- the AMD install with `ACCELERATOR=amd`: it must end with the stamp `amd` and torch `2.11.0+rocm7.2`. A `cpu` stamp is a failure, not a pass;
+- the AMD install with `ACCELERATOR=amd`: it must end with the stamp `amd` and torch `2.14.1+rocm7.14`. A `cpu` stamp is a failure, not a pass;
 - `docker logs` hold no token or pairing code;
 - a native Windows install still starts, and its Model Manager shows no new prompt.
 
