@@ -20,12 +20,14 @@ export const renderedStampsRefreshMiddleware: Middleware = (store) => {
   /* A book has an entry while its reads run. A chapter asked for meanwhile
      waits for the next read, so reads never overlap or land out of order, and
      a burst (the finished chapters replayed on a stream open) costs two. */
-  const queued = new Map<string, Set<number>>();
+  /* Each chapter carries whether its render time may move back: true for
+     Reject, Accept and restore. The latest request for a chapter decides. */
+  const queued = new Map<string, Map<number, boolean>>();
   /* Chapters a failed read still owes; the next read that lands applies them. */
-  const owed = new Map<string, Set<number>>();
+  const owed = new Map<string, Map<number, boolean>>();
   const held = (bookId: string) => selectHoldsChapterRows(store.getState() as never, bookId);
 
-  const drain = async (bookId: string, ids: Set<number>) => {
+  const drain = async (bookId: string, ids: Map<number, boolean>) => {
     while (ids.size > 0 && held(bookId)) {
       const asked = [...ids];
       ids.clear();
@@ -40,11 +42,13 @@ export const renderedStampsRefreshMiddleware: Middleware = (store) => {
         if (!res) throw new Error('no book state');
         /* Asked after the read: chapter ids repeat across books. */
         if (!held(bookId)) continue;
-        const chapterIds = [...new Set([...(owed.get(bookId) ?? []), ...asked])];
+        const applied = new Map([...(owed.get(bookId) ?? []), ...asked]);
+        const chapterIds = [...applied.keys()];
         owed.delete(bookId);
         store.dispatch(
           chaptersActions.setChapterRenderedStamps({
             chapterIds,
+            mayGoBack: chapterIds.filter((id) => applied.get(id)),
             renderedSpeakersByChapter: res.renderedSpeakersByChapter,
             renderedTextByChapter: res.renderedTextByChapter,
             renderedInstructByChapter: res.renderedInstructByChapter,
@@ -55,20 +59,20 @@ export const renderedStampsRefreshMiddleware: Middleware = (store) => {
         );
       } catch {
         /* non-fatal — see the header */
-        owed.set(bookId, new Set([...(owed.get(bookId) ?? []), ...asked]));
+        owed.set(bookId, new Map([...(owed.get(bookId) ?? []), ...asked]));
       }
     }
     queued.delete(bookId);
   };
 
-  const refresh = (bookId: string | null, chapterId: number) => {
+  const refresh = (bookId: string | null, chapterId: number, mayGoBack = false) => {
     if (!bookId || !held(bookId)) return;
     const running = queued.get(bookId);
     if (running) {
-      running.add(chapterId);
+      running.set(chapterId, mayGoBack);
       return;
     }
-    const ids = new Set([chapterId]);
+    const ids = new Map([[chapterId, mayGoBack]]);
     queued.set(bookId, ids);
     void drain(bookId, ids);
   };
@@ -77,7 +81,7 @@ export const renderedStampsRefreshMiddleware: Middleware = (store) => {
     const result = next(action);
     const rowsBookId = () => selectChapterRowsBookId(store.getState() as never);
     if (renderedStampsStale.match(action)) {
-      refresh(action.payload.bookId, action.payload.chapterId);
+      refresh(action.payload.bookId, action.payload.chapterId, true);
     } else if (chaptersActions.markChapterAudioUpdated.match(action)) {
       refresh(rowsBookId(), action.payload.chapterId);
     } else if (

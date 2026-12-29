@@ -257,3 +257,103 @@ describe('rendered stamps refresh (#6724)', () => {
     expect(getBookState).not.toHaveBeenCalled();
   });
 });
+
+/* #6724 — only Reject, Accept and restore move a chapter's render time back.
+   Elsewhere the row may already hold the client's later stamp: the server's is
+   behind it by the delivery delay, or still the old one ("take details
+   pending"). */
+describe('rendered stamps refresh — the render time (#6724)', () => {
+  const OLD = '2026-01-01T00:00:00.000Z';
+  const SERVER = '2026-03-01T00:00:00.000Z';
+  const CLIENT = '2026-03-01T00:00:00.250Z';
+
+  const serverAt = (at: string) => ({
+    ...maps('new'),
+    state: {
+      chapters: [
+        { id: 1, audioRenderedAt: at },
+        { id: 2, audioRenderedAt: at },
+      ],
+    },
+  });
+
+  function renderedStore() {
+    const store = makeStore();
+    store.dispatch(
+      chaptersActions.setChapters([1, 2].map((id) => ({ id, characters: {}, audioRenderedAt: OLD }) as never)),
+    );
+    return store;
+  }
+  const renderedAt = (store: ReturnType<typeof makeStore>, id = 1) =>
+    store.getState().chapters.chapters.find((c) => c.id === id)?.audioRenderedAt;
+  const stamped = (chapterId: number) =>
+    chaptersActions.markChapterAudioUpdated({ chapterId, renderedAt: CLIENT });
+  const reject = (store: ReturnType<typeof makeStore>) =>
+    store.dispatch(
+      rejectRevisionOp({ bookId: 'book-a', revisionId: 'r1', chapterId: 1 }) as never,
+    ) as unknown as Promise<unknown>;
+
+  it('keeps the new time when the server still answers the old one (take details pending)', async () => {
+    getBookState.mockResolvedValue(serverAt(OLD));
+    const store = renderedStore();
+    store.dispatch(stamped(1));
+    await flush();
+
+    expect(chapterOne(store)).toEqual([{ 1: 'new' }, { 1: 'new-i' }]);
+    expect(renderedAt(store)).toBe(CLIENT);
+  });
+
+  it('changes the time only once for a re-record or repair', async () => {
+    getBookState.mockResolvedValue(serverAt(SERVER));
+    const store = renderedStore();
+    const seen = [renderedAt(store)];
+    store.subscribe(() => {
+      if (renderedAt(store) !== seen[seen.length - 1]) seen.push(renderedAt(store));
+    });
+    store.dispatch(stamped(1));
+    await flush();
+
+    expect(seen).toEqual([OLD, CLIENT]);
+  });
+
+  it('takes a newer server time after a generation', async () => {
+    getBookState.mockResolvedValue(serverAt(SERVER));
+    const store = renderedStore();
+    store.dispatch(
+      chaptersActions.applyGenerationTick({ type: 'chapter_complete', chapterId: 1 } as never),
+    );
+    await flush();
+
+    expect(renderedAt(store)).toBe(SERVER);
+  });
+
+  it('goes back to the older time after Reject', async () => {
+    getBookState.mockResolvedValue(serverAt(OLD));
+    const store = renderedStore();
+    store.dispatch(stamped(1));
+    await flush();
+    await reject(store);
+    await flush();
+
+    expect(renderedAt(store)).toBe(OLD);
+  });
+
+  it('remembers which owed chapter may go back when a failed read is made up', async () => {
+    const store = renderedStore();
+    getBookState.mockResolvedValue(serverAt(OLD));
+    store.dispatch(stamped(1));
+    store.dispatch(stamped(2));
+    await flush();
+
+    getBookState.mockRejectedValueOnce(new Error('offline'));
+    await reject(store);
+    await flush();
+    expect(renderedAt(store)).toBe(CLIENT);
+
+    store.dispatch(stamped(2));
+    await flush();
+
+    expect(renderedAt(store, 1)).toBe(OLD);
+    expect(renderedAt(store, 2)).toBe(CLIENT);
+  });
+});
