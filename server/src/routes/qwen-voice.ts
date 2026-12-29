@@ -92,7 +92,12 @@ import {
 import { PREVIEW_SUFFIX, previewTag, previewVoiceIdFor } from '../tts/preview-voice-id.js';
 import { buildHintFromCast, toVoiceLike, type CastCharacter } from '../tts/synthesise-chapter.js';
 import { forEachMatchingCastCharacter, hasClonedSlotAmongMatches, normaliseCastCharacter } from './voices.js';
-import { apartFromOrigin, declinerUuidsOf, type ApartTest } from '../workspace/series-voice-group.js';
+import {
+  apartFromOrigin,
+  declinerUuidsOf,
+  strangerToOrigin,
+  type ApartTest,
+} from '../workspace/series-voice-group.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
 import {
@@ -2139,6 +2144,8 @@ async function stampOwnRow(
   uuid: string,
   sameBookLinkId?: string,
   rekey?: { from: string; to: string; prints: Map<string, string | null>; copied: string[] },
+  /** A row on the link id that is somebody else, so is not stamped with this one. */
+  stranger?: ApartTest,
 ): Promise<string | undefined> {
   return withCastLock(bookDir, async () => {
     const fresh = await readJson<CastFile>(castJsonPath(bookDir));
@@ -2150,6 +2157,7 @@ async function stampOwnRow(
     for (let i = 0; i < fresh.characters.length; i++) {
       const c = fresh.characters[i];
       if (c.voiceUuid || (i !== idx && borrowsVoiceLink(c, before))) continue; // #6243
+      if (i !== idx && stranger?.(c, bookDir)) continue;
       if (i === idx || (sameBookLinkId !== undefined && (c.voiceId ?? c.id) === sameBookLinkId)) {
         const stamped = { ...c, voiceUuid: uuid };
         if (rekey) refreshVariantCopies(c, rekey.from, rekey.to, rekey.prints, rekey.copied);
@@ -2306,8 +2314,10 @@ async function mintSeriesVoiceUuid(
     /* #4948 -- and a row kept apart from the designing one (or borrowing from such a row)
        is on another voice. */
     const apart = await apartFromOrigin({ bookDir, characterId });
+    /* #6597 -- an equal link id alone ties nobody to the designing row (plan 317, rows 51 to 57). */
+    const stranger = await strangerToOrigin({ bookDir, characterId });
     const stamp = (c: CastCharacter, dir: string): CastCharacter => {
-      if (c.voiceUuid || apart(c, dir)) return c;
+      if (c.voiceUuid || apart(c, dir) || stranger(c, dir)) return c;
       refreshVariantCopies(c, legacyKey, `qwen-${uuid}`, prints, copied);
       stampedInBook = true;
       noteMintedKey(dir, c.id, legacyKey, `qwen-${uuid}`);
@@ -2337,7 +2347,7 @@ async function mintSeriesVoiceUuid(
         to: `qwen-${uuid}`,
         prints,
         copied,
-      });
+      }, stranger);
       /* stampOwnRow wrote nothing (the row is gone, or already holds another uuid)
          and the walk stamped no book: no row names the copies. */
       if (!stampedFirst && stamped !== uuid) await removeFiles(copied);

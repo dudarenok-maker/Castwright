@@ -285,6 +285,8 @@ Equal link ids alone are not enough any more. That is decision 7. "Don't reuse" 
 
 **A file that a row outside the group renders** is not shared with the group. (The check reads the rows in `cast.json`; a row that waits for its analysis is not seen.) The rebaseline takes a copy first (#6592's way). "All books" (`sharedIdentity`, `assign-series-all.ts`) keeps the picked row's uuid only when the picked row does not borrow it, it is not a "Don't reuse" or My voices uuid, and no row the write leaves alone renders its file; otherwise the group gets a new uuid. On a new uuid, a row that already plays the library voice and keeps a designed Qwen slot gets a copy of her file (`copyKeptDesigns`): one file per uuid.
 
+**The mint of a first uuid follows the same rule (#6776).** It stamps another row on the link id only when that row is the same person (`strangerToOrigin`).
+
 **A design does not give her voice to Bob either.** Wren carries `voiceId: bob`, and Bob in another book has no voice. Two places write him: the save after the design (`single-design.ts:189-199`, `cast-design.ts:804`, by `voiceId ?? id`) and the sharing of a first design (`shareFirstDesign`, `qwen-voice.ts:2652`, by link id). When the link id names somebody who is not the same person, the save writes her row only, by her own id, and `shareFirstDesign` passes over rows that are not the same person.
 
 **Same character again.** `takeFromLink` as for any target: lent values become that character's present ones, own values stay. The way back from a voice of her own is Auto.

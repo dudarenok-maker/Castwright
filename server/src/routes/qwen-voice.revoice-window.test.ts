@@ -723,3 +723,30 @@ describe('a follower the window moved along with a character on a My voice (#659
     expect(existsSync(file(TWO, 'cast.json'))).toBe(false);
   });
 });
+
+/* Plan 317 rows 51 to 57, at the design route's own mint: an equal link id ties nobody. */
+describe("a design's mint and a row tied only by the link id (#6776)", () => {
+  const shared = { voiceId: 'choir', overrideTtsVoices: { qwen: { name: 'qwen-choir' } } };
+
+  it.each([
+    ['another book', TWO],
+    ['her own book', ONE],
+  ])('leaves Bob in %s on his voice', async (_where, book) => {
+    writeVoice('qwen-choir', 'CHOIR-VOICE');
+    writeBook(ONE, [wren(shared), ...(book === ONE ? [bob(shared)] : [])]);
+    if (book === TWO) writeBook(TWO, [bob(shared)]);
+    const res = await design({ moveOffUnreadable: false });
+    expect([res.status, res.body.error]).toEqual([200, undefined]);
+    expect(readRow(book, 'bob').voiceUuid).toBeUndefined();
+    expect(heard(book, 'bob')).toBe('CHOIR-VOICE');
+    expect(heard(ONE)).toBe('DESIGN-1');
+  });
+
+  it('still takes the same character of another book along', async () => {
+    writeVoice('qwen-choir', 'CHOIR-VOICE');
+    writeBook(ONE, [wren(shared)]);
+    writeBook(TWO, [wren(shared)]);
+    expect((await design({ moveOffUnreadable: false })).status).toBe(200);
+    expect(heard(TWO)).toBe('DESIGN-1');
+  });
+});

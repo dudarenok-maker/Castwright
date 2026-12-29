@@ -360,3 +360,29 @@ export async function assignGroup(books: GroupBook[], pickedDir: string, pickedI
     },
   };
 }
+
+/* #6597 -- the test a design's mint applies beside `apartFromOrigin`: is this row (as just read,
+   in `bookDir`) somebody else than the designing one (`samePerson`)? As there, everything async
+   is read here. */
+export async function strangerToOrigin(origin: WriteOrigin): Promise<ApartTest> {
+  const originDir = resolve(origin.bookDir);
+  const rows = (await readJson<{ characters?: ChainRow[] }>(castJsonPath(originDir)))?.characters ?? [];
+  const row = rows.find((c) => c.id === origin.characterId);
+  const bookId = row ? await readBookId(originDir) : undefined;
+  if (!row || !bookId) return () => false;
+  const chain = await sourceChain({ row, bookId, bookDir: originDir, rows });
+  const books = new Map(chain.seriesBooks.map((b) => [b.dir, b]));
+  const linkIdOf = (c: ChainRow, among: ChainRow[]): string => voiceLinkId(asRejoining(c), among);
+  return (candidate, bookDir) => {
+    const c = candidate as ChainRow;
+    const dir = resolve(bookDir);
+    if (dir === originDir && c.id === row.id) return false;
+    const book = books.get(dir);
+    const candBookId = book?.bookId ?? '';
+    return !samePerson(
+      { row, bookId, linkId: linkIdOf(row, rows) },
+      { row: c, bookId: candBookId, linkId: linkIdOf(c, book?.rows ?? [c]) },
+      (from, to) => chain.leadsTo(from, to === c ? candBookId : bookId, to.id),
+    );
+  };
+}
