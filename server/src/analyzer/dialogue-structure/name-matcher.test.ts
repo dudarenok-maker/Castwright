@@ -413,3 +413,46 @@ describe('findSubjectName — a name with its own speech verb (#6679)', () => {
     expect(findSubjectName('he said. Alice opened the window.', idx)?.id).toBeNull();
   });
 });
+
+describe('a name that holds an apostrophe (#6705)', () => {
+  const idx = buildNameIndex(
+    [
+      { id: 'oshea', name: "O'Shea" },
+      { id: 'darcy', name: 'D’Arcy' },
+      { id: 'porthos', name: 'Porthos', aliases: ["Baron d'Artagnan"] },
+      { id: 'mary', name: 'Mary', aliases: ["O'Shea's sister"] },
+    ],
+    en,
+  );
+
+  it.each([
+    ["said O'Shea.", 'oshea'],
+    ['said O’Shea.', 'oshea'],
+    ['O’Shea said', 'oshea'],
+    ["said D'Arcy.", 'darcy'],
+    ['said D’Arcy.', 'darcy'],
+    ['said d’Artagnan.', 'porthos'],
+    ["said O'Shea's sister", 'mary'],
+    ['said O’Shea’s sister', 'mary'],
+    ["O'Shea's sister said", 'mary'],
+  ])('finds it: %s', (text, id) => {
+    expect(findSubjectName(text, idx)?.id).toBe(id);
+    expect(findRosterName(text.replace(/['’]s sister/u, ''), idx)).not.toBeNull();
+  });
+
+  it('passes over an owner of another character’s name', () => {
+    const two = buildNameIndex(
+      [
+        { id: 'oshea', name: "O'Shea" },
+        { id: 'wife', name: 'The Cook', aliases: ['Wife'] },
+      ],
+      en,
+    );
+    expect(findSubjectName('said O’Shea’s Wife', two)?.id).toBe('wife');
+  });
+
+  it('still finds a name behind an elided word (fr)', () => {
+    const french = buildNameIndex([{ id: 'art', name: 'Artagnan' }], fr);
+    expect(findSubjectName('s’écria d’Artagnan', french)?.id).toBe('art');
+  });
+});

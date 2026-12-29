@@ -21,7 +21,12 @@ function tokensOf(s: string): string[] {
 const OWNER_RE = /(?:['’]s|(?<=s)['’])$/iu;
 
 function ownedKey(owner: string, word: string): string {
-  return `${owner.toLowerCase().replace(OWNER_RE, '')} ${word.toLowerCase()}`;
+  return `${straight(owner.toLowerCase()).replace(OWNER_RE, '')} ${word.toLowerCase()}`;
+}
+
+/** #6705 — `O’Shea` and `O'Shea` are one name. Same length, so offsets hold. */
+function straight(s: string): string {
+  return s.replace(/’/gu, "'");
 }
 
 /** #6680 — `Alice's` in `Alice's Sister` names the owner, not this character, and indexing
@@ -32,9 +37,10 @@ function withoutOwnerWords(toks: string[]): string[] {
 }
 
 /** A cased-lowercase leading char marks a determiner/common word, not a
-    proper-name part. Caseless scripts (Han/Kana) have no case
+    proper-name part (`d'Artagnan` is one, #6705). Caseless scripts (Han/Kana) have no case
     (`toUpperCase() === toLowerCase()`), so their tokens are never gated. */
 function isLowercaseWord(tok: string): boolean {
+  if (/^\p{Ll}['’]\p{Lu}/u.test(tok)) return false;
   const c = tok[0] ?? '';
   return c.toLowerCase() === c && c.toUpperCase() !== c;
 }
@@ -56,7 +62,7 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
     }
   };
   const add = (tok: string, id: string) => {
-    const stem = conventions.nameStemmer(tok.toLowerCase());
+    const stem = conventions.nameStemmer(straight(tok.toLowerCase()));
     if (stem.length < conventions.minStemLength) return;
     const prev = stems.get(stem);
     if (prev && prev !== id) ambiguous.add(stem);
@@ -113,8 +119,7 @@ export function findRosterName(text: string, index: NameIndex): string | null {
     }
     return bestId;
   }
-  for (const tok of text.toLowerCase().split(/[^\p{L}]+/u)) {
-    if (!tok) continue;
+  for (const { tok } of tokenizeWithOffsets(text, index)) {
     const stem = index.conventions.nameStemmer(tok);
     if (stem.length < index.conventions.minStemLength) continue;
     const id = index.stems.get(stem);
@@ -146,12 +151,27 @@ export function findIntroducerName(clause: string, index: NameIndex, markers: st
   return null;
 }
 
-/** Lowercased word tokens with their start offsets in `text`. */
-function tokenizeWithOffsets(text: string): Array<{ tok: string; start: number }> {
-  const out: Array<{ tok: string; start: number }> = [];
+/** Lowercased word tokens with their start offsets in `text`. An apostrophe ends a word
+    (`don't`, `s’écria`), except inside a cast name (#6705, `O'Shea`); the `s` of a
+    possessive stays a word of its own. */
+function tokenizeWithOffsets(text: string, index: NameIndex): Array<{ tok: string; start: number }> {
+  const words: Array<{ tok: string; start: number }> = [];
   const re = /\p{L}+/gu;
-  const lower = text.toLowerCase();
-  for (let m = re.exec(lower); m; m = re.exec(lower)) out.push({ tok: m[0], start: m.index });
+  const lower = straight(text.toLowerCase());
+  for (let m = re.exec(lower); m; m = re.exec(lower)) words.push({ tok: m[0], start: m.index });
+  const out: typeof words = [];
+  for (let i = 0; i < words.length; i++) {
+    const { start } = words[i];
+    let { tok } = words[i];
+    let end = start + tok.length;
+    let joined = tok;
+    for (let j = i + 1; j < words.length && words[j].start === end + 1 && lower[end] === "'"; j++) {
+      end = words[j].start + words[j].tok.length;
+      joined = lower.slice(start, end);
+      if (words[j].tok !== 's' && rosterIdOf(joined, index) !== null) [tok, i] = [joined, j];
+    }
+    out.push({ tok, start });
+  }
   return out;
 }
 
@@ -221,8 +241,8 @@ export type SubjectHit = { id: string; tokenStart: number } | { id: null; pronou
     Language-general: keyed on per-language markers + the shared pronouns.
     Non-CJK opt-in path. */
 export function findSubjectName(text: string, index: NameIndex): SubjectHit | null {
-  const toks = tokenizeWithOffsets(text);
-  const lower = text.toLowerCase();
+  const toks = tokenizeWithOffsets(text, index);
+  const lower = straight(text.toLowerCase());
   const nameHits = toks
     .map((t) => ({ start: t.start, id: subjectIdOf(t.tok, lower, t.start + t.tok.length, index) }))
     .filter((t): t is { start: number; id: string } => t.id !== null);
