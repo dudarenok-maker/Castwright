@@ -2509,3 +2509,46 @@ describe('parser — verbs that hold a stem later in the word (#6681)', () => {
     expect(speech('fr', body, 'Anne').map((s) => s.speaker)).toEqual([undefined, undefined]);
   });
 });
+
+describe('parser — a German verb added for the start of a word takes the first name (#6681)', () => {
+  const speakers = (lang: string, body: string, names: string[]) =>
+    spansOf(
+      parseChapterStructure(
+        body,
+        buildNameIndex(
+          names.map((n) => ({ id: n.toLowerCase(), name: n })),
+          conventionsFor(lang)!,
+        ),
+      ),
+    )
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId);
+
+  it.each([
+    ['„Komm rein“, hatte Anna zu Tom gesagt.', 'anna'],
+    ['Anna hatte Tom gefragt: „Kommst du?“', 'anna'],
+    ['„Kommst du?“, hatte Tom Anna gefragt.', 'tom'],
+    ['Als Anna Tom zurief: „Lauf!“', 'anna'],
+    ['„Komm“, hatte Anna Tom zugeflüstert.', 'anna'],
+    ['„Komm“, hatte Anna mit einem Blick auf Tom gemeint.', 'anna'],
+    ['Anna hatte Tom angelächelt. „Komm.“', 'anna'],
+  ])('de: %s', (body, id) => {
+    expect(speakers('de', body, ['Anna', 'Tom'])).toEqual([id]);
+  });
+
+  it('keeps the nearest name for a verb that was listed before', () => {
+    expect(speakers('de', '„Komm“, als Anna bei Tom war, sagt Tom.', ['Anna', 'Tom'])).toEqual([
+      'tom',
+    ]);
+    expect(speakers('de', '„Komm“, Anna und Tom sagt.', ['Anna', 'Tom'])).toEqual(['tom']);
+  });
+
+  it.each([
+    '«Entra.» Nadie diría que Ana estaba triste.',
+    '«Entra.» Ana se refería a Luis.',
+  ])('es: a conditional or -ría form is a weak tag, as before: %s', (body) => {
+    const idx = buildNameIndex([{ id: 'ana', name: 'Ana' }], conventionsFor('es')!);
+    const [speech] = spansOf(parseChapterStructure(body, idx)).filter((s) => s.kind === 'speech');
+    expect(speech.speaker).toMatchObject({ characterId: 'ana', strength: 'weak' });
+  });
+});

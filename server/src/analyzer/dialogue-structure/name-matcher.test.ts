@@ -280,6 +280,20 @@ describe('findSubjectName — a name that owns the subject (#6680)', () => {
   });
 });
 
+describe('findSubjectName — a German verb added for the start of a word (#6681)', () => {
+  const idx = buildNameIndex(
+    [
+      { id: 'anna', name: 'Anna' },
+      { id: 'tom', name: 'Tom' },
+    ],
+    de,
+  );
+
+  it('does not reach back into an earlier sentence for the first name', () => {
+    expect(findSubjectName('Tom ging. Dann hat Anna leise gemeint', idx)?.id).toBe('anna');
+  });
+});
+
 describe('findSubjectName — other languages', () => {
   const ruIdx = buildNameIndex(
     [{ id: 'anton', name: 'Антон' }, { id: 'valeri', name: 'Валери' }, { id: 'olga', name: 'Ольга' }],
@@ -327,5 +341,75 @@ describe('findSubjectName — other languages', () => {
   });
   it('fr still takes a name before the verb across a pronoun (#6679, English only)', () => {
     expect(findSubjectName('quand Paul arriva, elle dit', frIdx)?.id).toBe('paul');
+  });
+});
+
+describe('findSubjectName — an owned word the index cannot hold alone (#6680)', () => {
+  type Other = { id: string; name: string; aliases?: string[] };
+  const who = (others: Other[], text: string) =>
+    findSubjectName(
+      text,
+      buildNameIndex([{ id: 'alice', name: 'Alice' }, { id: 'tom', name: 'Tom' }, ...others], en),
+    )?.id ?? null;
+  const lorina = [{ id: 'lorina', name: 'Lorina', aliases: ["Alice's sister"] }];
+  const sisters = [
+    { id: 'alices', name: "Alice's Sister" },
+    { id: 'toms', name: 'Tom’s Sister' },
+  ];
+  const mothers = [
+    { id: 'alicem', name: 'Alice’s Mother' },
+    { id: 'tomm', name: "Tom's Mother" },
+  ];
+
+  it.each([
+    ['a lowercase alias word', lorina, "said Alice's sister", 'lorina'],
+    ['a lowercase alias word, curly', lorina, 'said Alice’s sister', 'lorina'],
+    ['a word two characters share', sisters, "said Tom's sister", 'toms'],
+    ['a word two characters share, curly', sisters, 'said Alice’s sister', 'alices'],
+    ['a shared word before the verb', mothers, "Tom's mother said", 'tomm'],
+    ['a shared word before the verb, curly', mothers, 'Alice’s mother said', 'alicem'],
+    ['a two-letter word', [{ id: 'pa', name: "Alice's Pa" }], "said Alice's pa", 'pa'],
+    ['a two-letter word, curly', [{ id: 'pa', name: 'Alice’s Pa' }], 'said Alice’s pa', 'pa'],
+  ])('goes to the owned name: %s', (_case, others, text, id) => {
+    expect(who(others, text)).toBe(id);
+  });
+
+  it.each(["said The Neighbours' Servant", 'said The Neighbours’ Servant'])(
+    'names the character whose owner is not in the cast: %s',
+    (text) => {
+      const others = [
+        { id: 'servant', name: "The Neighbours' Servant" },
+        { id: 'other', name: "Alice's Servant" },
+        { id: 'cook', name: 'The Cook' },
+      ];
+      expect(who(others, text)).toBe('servant');
+    },
+  );
+
+  it('names nobody where two characters are called by the same owner and word', () => {
+    const others = [
+      { id: 'a', name: "Alice's Sister" },
+      { id: 'b', name: "Alice's Sister" },
+    ];
+    expect(who(others, "said Alice's sister")).toBeNull();
+  });
+});
+
+describe('findSubjectName — a name with its own speech verb (#6679)', () => {
+  const idx = buildNameIndex(
+    [{ id: 'alice', name: 'Alice' }, { id: 'tom', name: 'Tom Sawyer' }],
+    en,
+  );
+  it.each([
+    ['When he asked, Alice said', 'alice'],
+    ['After he answered, Alice asked', 'alice'],
+    ['She called his name. Tom answered', 'tom'],
+    ['She called his name. Tom Sawyer answered', 'tom'],
+    ['he asked. Alice said', 'alice'],
+  ])('takes the name: %s', (tag, id) => {
+    expect(findSubjectName(tag, idx)?.id).toBe(id);
+  });
+  it('still takes the pronoun where the name has a verb of another kind', () => {
+    expect(findSubjectName('he said. Alice opened the window.', idx)?.id).toBeNull();
   });
 });

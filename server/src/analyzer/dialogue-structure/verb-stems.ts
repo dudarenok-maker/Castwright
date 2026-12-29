@@ -1,4 +1,5 @@
 import type { NameIndex } from './name-matcher.js';
+import { wordStartRe } from './stem-match.js';
 
 /* The verb test the parser and paragraph recovery share. */
 
@@ -29,9 +30,5 @@ export function hasStem(text: string, stems: string[], index: NameIndex): boolea
     );
   }
   const wordStart = WORD_START_STEM_LANGUAGES.has(conv.language);
-  return stems.some((s) => {
-    if (!wordStart) return lower.includes(s);
-    const stem = s.endsWith('$') ? `${s.slice(0, -1)}(?!\\p{L})` : s;
-    return new RegExp(`(?<!\\p{L})${stem}`, 'u').test(lower);
-  });
+  return stems.some((s) => (wordStart ? wordStartRe(s).test(lower) : lower.includes(s)));
 }

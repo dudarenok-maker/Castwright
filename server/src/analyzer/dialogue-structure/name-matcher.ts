@@ -1,7 +1,14 @@
 import type { LanguageConventions } from './types.js';
+import { tokenHasStem } from './stem-match.js';
 
 export interface RosterEntry { id: string; name: string; aliases?: string[] }
-export type NameIndex = { stems: Map<string, string>; conventions: LanguageConventions };
+export type NameIndex = {
+  stems: Map<string, string>;
+  /** #6680 — `alice sister` for `Alice's Sister`: whose name the owner and the owned word
+      are; null where two characters are called so. */
+  owned: Map<string, string | null>;
+  conventions: LanguageConventions;
+};
 
 /** Whitespace/hyphen tokens of a roster string, empties dropped. */
 function tokensOf(s: string): string[] {
@@ -10,11 +17,18 @@ function tokensOf(s: string): string[] {
     .filter(Boolean);
 }
 
+/* A word that names an owner: `Alice's`, or `James'` behind a final s. */
+const OWNER_RE = /(?:['’]s|(?<=s)['’])$/iu;
+
+function ownedKey(owner: string, word: string): string {
+  return `${owner.toLowerCase().replace(OWNER_RE, '')} ${word.toLowerCase()}`;
+}
+
 /** #6680 — `Alice's` in `Alice's Sister` names the owner, not this character, and indexing
     it made `alice` ambiguous. So does `James'` in `James' Wife`. The last word always
     stays (`Fagin's`). */
 function withoutOwnerWords(toks: string[]): string[] {
-  return toks.filter((tok, i) => i === toks.length - 1 || !/(?:['’]s|s['’])$/iu.test(tok));
+  return toks.filter((tok, i) => i === toks.length - 1 || !OWNER_RE.test(tok));
 }
 
 /** A cased-lowercase leading char marks a determiner/common word, not a
@@ -30,6 +44,17 @@ function isLowercaseWord(tok: string): boolean {
 export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConventions): NameIndex {
   const stems = new Map<string, string>();
   const ambiguous = new Set<string>();
+  const owned = new Map<string, string | null>();
+  /* Kept whatever the case or length of the owned word, and though two characters share it. */
+  const addOwned = (toks: string[], id: string) => {
+    for (let i = 0; i + 1 < toks.length; i++) {
+      const word = /^\p{L}+/u.exec(toks[i + 1])?.[0];
+      if (!word || !OWNER_RE.test(toks[i])) continue;
+      const key = ownedKey(toks[i], word);
+      const prev = owned.get(key);
+      owned.set(key, prev === undefined || prev === id ? id : null);
+    }
+  };
   const add = (tok: string, id: string) => {
     const stem = conventions.nameStemmer(tok.toLowerCase());
     if (stem.length < conventions.minStemLength) return;
@@ -39,6 +64,7 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
   };
   for (const c of roster) {
     if (c.id === 'narrator') continue;
+    addOwned(tokensOf(c.name), c.id);
     for (const tok of withoutOwnerWords(tokensOf(c.name))) add(tok, c.id); // name field: no case gate
     for (const alias of c.aliases ?? []) {
       // #1774 — a MULTI-word alias is often a relational descriptor
@@ -48,11 +74,12 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
       // cause: "her" tokenized out of "her mother"). A single-word alias stays
       // unconditional so a lowercase epithet ("шеф") still anchors.
       const toks = tokensOf(alias);
+      addOwned(toks, c.id);
       for (const tok of withoutOwnerWords(toks)) if (toks.length === 1 || !isLowercaseWord(tok)) add(tok, c.id);
     }
   }
   for (const s of ambiguous) stems.delete(s);
-  return { stems, conventions };
+  return { stems, owned, conventions };
 }
 
 /** Han/Kana script — signals CJK text with no inter-word spacing, where the
@@ -128,11 +155,6 @@ function tokenizeWithOffsets(text: string): Array<{ tok: string; start: number }
   return out;
 }
 
-/** A stem ending in `$` is the whole word (`rassura$` is not "rassurant"). */
-export function tokenHasStem(tok: string, stem: string): boolean {
-  return stem.endsWith('$') ? tok === stem.slice(0, -1) : tok.startsWith(stem);
-}
-
 /** A token is a speech/beat verb when a convention stem is its PREFIX (stems are
     word-initial). Prefix, not substring — `essay`.startsWith('say') is false.
     Known limitation: a roster NAME sharing a verb-stem prefix (`Addison`⊃`add`,
@@ -141,6 +163,15 @@ export function tokenHasStem(tok: string, stem: string): boolean {
 function isVerbToken(tok: string, index: NameIndex): boolean {
   const { speechVerbStems, beatVerbStems } = index.conventions;
   return [...speechVerbStems, ...beatVerbStems].some((s) => tokenHasStem(tok, s));
+}
+
+/** #6681 — whether only stems of `firstNameVerbStems` make `tok` a verb. */
+function isFirstNameVerb(tok: string, index: NameIndex): boolean {
+  const { speechVerbStems, beatVerbStems, firstNameVerbStems } = index.conventions;
+  if (!firstNameVerbStems) return false;
+  return [...speechVerbStems, ...beatVerbStems]
+    .filter((s) => tokenHasStem(tok, s))
+    .every((s) => firstNameVerbStems.includes(s));
 }
 
 function rosterIdOf(tok: string, index: NameIndex): string | null {
@@ -152,13 +183,18 @@ function rosterIdOf(tok: string, index: NameIndex): string | null {
 /* The word a name owns: behind `'s`, or behind a bare apostrophe after a final s. */
 const OWNED_WORD_RE = /(?:['’]s|(?<=s)['’])\s+(\p{L}+)/uy;
 
-/** #6680 — `said Alice's sister` with `Alice's Sister` in the cast: the word behind the
-    possessive is another character's, so the owner is not the one meant. */
-function ownsAnothersName(lower: string, end: number, id: string, index: NameIndex): boolean {
+/** The roster id the word at `end` of `lower` stands for, or null. #6680 — an owner stands
+    for the character called by it and the word behind it (`said Alice's sister`), and for
+    nobody where that word is another character's. */
+function subjectIdOf(tok: string, lower: string, end: number, index: NameIndex): string | null {
+  const id = rosterIdOf(tok, index);
   OWNED_WORD_RE.lastIndex = end;
-  const owned = OWNED_WORD_RE.exec(lower)?.[1];
-  const other = owned ? rosterIdOf(owned, index) : null;
-  return other !== null && other !== id;
+  const word = OWNED_WORD_RE.exec(lower)?.[1];
+  if (!word) return id;
+  const called = index.owned.get(ownedKey(tok, word));
+  if (called !== undefined) return called;
+  const other = rosterIdOf(word, index);
+  return other !== null && other !== id ? null : id;
 }
 
 /** A subject pronoun (per the language's `pronouns` regexes) — used to detect
@@ -180,17 +216,16 @@ export type SubjectHit = { id: string; tokenStart: number } | { id: null; pronou
     pronoun), a bystander (after a clause conjunction), or, with
     `pronounBeforeVerbIsSubject` (English only), a name before the verb with a
     subject pronoun between the two (the pronoun is the subject, and it is what
-    comes back). A name that owns another character's name (`Alice's sister`) is
-    passed over.
+    comes back). An owner of another character's name (`Alice's sister`) is read as
+    that character, or passed over.
     Language-general: keyed on per-language markers + the shared pronouns.
     Non-CJK opt-in path. */
 export function findSubjectName(text: string, index: NameIndex): SubjectHit | null {
   const toks = tokenizeWithOffsets(text);
   const lower = text.toLowerCase();
   const nameHits = toks
-    .map((t) => ({ start: t.start, end: t.start + t.tok.length, id: rosterIdOf(t.tok, index) }))
-    .filter((t): t is { start: number; end: number; id: string } => t.id !== null)
-    .filter((t) => !ownsAnothersName(lower, t.end, t.id, index));
+    .map((t) => ({ start: t.start, id: subjectIdOf(t.tok, lower, t.start + t.tok.length, index) }))
+    .filter((t): t is { start: number; id: string } => t.id !== null);
   if (nameHits.length === 0) return null;
 
   const verbIdx = toks.findIndex((t) => isVerbToken(t.tok, index));
@@ -199,7 +234,14 @@ export function findSubjectName(text: string, index: NameIndex): SubjectHit | nu
 
   const before = nameHits.filter((n) => n.start < verbStart);
   if (before.length) {
-    const nearest = before[before.length - 1]; // token order → last before the verb
+    let nearest = before[before.length - 1]; // token order → last before the verb
+    /* #6681 — such a verb stands at the end of a German clause, so the nearest name is
+       often the person spoken to: the first name of the verb's sentence is taken. */
+    if (isFirstNameVerb(toks[verbIdx].tok, index)) {
+      const ends = [...lower.slice(0, verbStart).matchAll(/[.!?…]["“”«»)]*\s/gu)];
+      const sentence = ends.length ? ends[ends.length - 1].index : 0;
+      nearest = before.find((n) => n.start >= sentence) ?? nearest;
+    }
     // #6679 — a subject pronoun between that name and the verb is the subject.
     if (index.conventions.pronounBeforeVerbIsSubject) {
       const pronoun = toks
@@ -215,11 +257,17 @@ export function findSubjectName(text: string, index: NameIndex): SubjectHit | nu
   /* #6679 — `he said. Alice …`: the pronoun right before a speech verb is the subject,
      and a name behind the verb is somebody else. */
   const { pronounBeforeVerbIsSubject, speechVerbStems } = index.conventions;
+  const isSpeechVerb = (t?: { tok: string }) =>
+    t !== undefined && speechVerbStems.some((s) => tokenHasStem(t.tok, s));
+  /* Not where the name has a speech verb of its own (`When he asked, Alice said`). */
+  let behindName = toks.findIndex((t) => t.start === cand.start) + 1;
+  while (nameHits.some((n) => n.id === cand.id && n.start === toks[behindName]?.start)) behindName++;
   if (
     pronounBeforeVerbIsSubject &&
     verbIdx > 0 &&
     isPronounToken(toks[verbIdx - 1].tok, index) &&
-    speechVerbStems.some((s) => tokenHasStem(toks[verbIdx].tok, s))
+    isSpeechVerb(toks[verbIdx]) &&
+    !isSpeechVerb(toks[behindName])
   ) {
     return { id: null, pronoun: toks[verbIdx - 1].tok };
   }

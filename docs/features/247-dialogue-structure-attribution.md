@@ -238,7 +238,8 @@ full commit history):
    `"Come in," he said. Alice opened the window.` neither is the name behind the verb (the pronoun
    must stand directly before a speech verb, with no name in front). `findSubjectName` returns the
    pronoun that stopped the name, and the line's pending pronoun is that one, not the first one in
-   the tag (`He turned to Alice, and she said` is female). The window then settles it. Opt-in
+   the tag (`He turned to Alice, and she said` is female). The window then settles it. A name with a
+   speech verb directly behind it keeps the line (`When he asked, Alice said`). Opt-in
    (`pronounBeforeVerbIsSubject`, set in `lang/en.ts` alone). German, tried with the first half of
    the rule, lost more right names than it removed wrong ones, mostly because the pronoun refers to
    the dropped name; French also matched a pronoun behind a preposition (`vers elle`). German,
@@ -249,9 +250,13 @@ full commit history):
    `buildNameIndex` (`Alice's Sister`, `James' Wife`). Indexed, `alice` belonged to two characters
    and was dropped for both. A one-word name such as `Fagin's` is its own last word and stays. In
    a tag, `findSubjectName` passes over an owner only where the very next word belongs to another
-   character's name or alias (`said Alice's sister` goes to the sister). Every other possessive is
-   read as before, so `Tom's shout startled Alice` stays Tom's line, and so does a longer phrase
-   (`Alice's elder sister`).
+   character's name or alias (`said Alice's sister` goes to the sister). `buildNameIndex` stores
+   every owner and owned word of a name or alias as a pair (`owned`), looked up first, so this
+   holds where the owned word is shared (`Tom's Sister` beside `Alice's Sister`), lowercase in an
+   alias, or under three letters (`Alice's Pa`), and where the owner is not in the cast (`The
+   Neighbours' Servant`). Two characters called by the same pair leave the owner unnamed. Every
+   other possessive is read as before, so `Tom's shout startled Alice` stays Tom's line, and so does
+   a longer phrase (`Alice's elder sister`).
 
 9. **A speech or beat verb counts only at the start of a word (#6681).** `hasStem` in
    `verb-stems.ts`, shared by the parser and paragraph recovery, was a substring test, so `ask`
@@ -263,7 +268,12 @@ full commit history):
    word, for forms that open an ordinary word (`rassura$` beside `rassurant`, `lamenta$` beside
    `lamentable`). The de, es and fr lists were filled from the word forms that the substring test
    found in the public-domain books of those languages. They are not exhaustive: a missing form
-   names nobody, and in a dash line the tag then stays inside one unsplit piece of speech. French
+   names nobody, and in a dash line the tag then stays inside one unsplit piece of speech.
+   German puts a participle or separable verb at the end of its clause, where the nearest name is
+   often the person spoken to (`hatte Anna zu Tom gesagt`), so a verb that only an added German
+   stem matches takes the first name of its sentence (`firstNameVerbStems`). French does not set
+   it: the one book line it moved got worse. The Spanish `-ría` forms are beat verbs, as weak a
+   sign as the `rí` that found them before. French
    writing verbs (`écrivait`, `écrivit`) are not listed, though `cri` was found inside them. Chinese has no word spaces, so the words in `nonSpeechWords`
    (知道, 道路, 问题 and others, set in `lang/zh.ts`) are taken out of the text before the search,
    except where a cast name ends inside the word (`林小小说`). Russian builds speech verbs with a
