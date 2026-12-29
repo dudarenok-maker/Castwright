@@ -77,6 +77,9 @@ export type MatchFactor = components['schemas']['MatchFactor'];
    `FailureCode` enum. */
 export type GenerationTick = Omit<components['schemas']['GenerationTick'], 'errorCode'> & {
   errorCode?: components['schemas']['FailureCode'] | 'book-busy';
+  /** #6724 — set by the stream runner, not the server: a finished chapter
+      replayed as the stream opened, which this tab already showed as done. */
+  replayed?: boolean;
 };
 export type ChapterAudio = components['schemas']['ChapterAudio'];
 export type UploadResponse = components['schemas']['UploadResponse'];
