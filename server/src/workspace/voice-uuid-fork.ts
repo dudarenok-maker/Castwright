@@ -482,6 +482,17 @@ export const hasOwnMark = (row: CastRow): boolean =>
 /* What a group's copy is recorded for: its marked row. */
 export const groupRootId = (bookId: string, characterId: string): string => `${bookId}|${characterId}`;
 
+/* #3992 — the character vanished (deleted, merged away) between an early read and
+   the locked write of its separation. There is no uuid to design under, and
+   falling back to the one read before would write the earlier book's
+   `qwen-<uuid>.pt`, so the request fails instead. Routes answer 404. */
+export class CharacterGoneError extends Error {
+  constructor(message = 'Character no longer exists.') {
+    super(message);
+    this.name = 'CharacterGoneError';
+  }
+}
+
 /* The groups a write to the writer's key has to reckon with. `others` is scanVoiceHolders'
    read of the library; `copyRecord` answers the record a move leaves on its copy, which is
    how a follower moved before its group's move stopped is still found. Only a copy made for
@@ -501,7 +512,9 @@ export async function planVoiceGroups(
   const self: OtherBook = { dir: selfDir, bookId: writerBookId ?? (await readBookId(selfDir)), rows: selfRows };
   const books = [self, ...others].filter((b) => !!b.bookId);
   const writer = selfRows.find((c) => c.id === writerId);
-  if (!writer || !self.bookId) return { holders: [] };
+  /* #6665 -- not there is not "nothing to move": a later read may find it and write. */
+  if (!writer) throw new CharacterGoneError();
+  if (!self.bookId) return { holders: [] };
   const keyOf = (row: CastRow): string => qwenStorageKey(row, row.id);
   const records = new Map<string, { from: string[]; groupRoot?: string }>();
   for (const row of [writer, ...books.flatMap((b) => b.rows.filter((c) => !!c.matchedFrom))]) {
@@ -607,11 +620,14 @@ export async function unmovableHolderBook(bookDir: string, holds: VoiceHolds, se
 }
 
 /* #6665 -- a book beside `bookDir` that a scan read with rows but no id, one of them `holds` the
-   voice: its state.json did not read, so no group or follower of it was found. Its label. */
-export function halfReadBook(bookDir: string, books: OtherBook[], holds: VoiceHolds): string | undefined {
+   voice: its state.json did not read, so no group or follower of it was found. Its label.
+   None for a standalone writer (plan 310): standalones share a folder and are not a series.
+   Only a state.json that says standalone counts, not one that did not read. */
+export async function halfReadBook(bookDir: string, books: OtherBook[], holds: VoiceHolds): Promise<string | undefined> {
   const folder = dirname(resolve(bookDir));
   const book = books.find((b) => !b.bookId && dirname(resolve(b.dir)) === folder && b.rows.some(holds));
-  return book && bookLabel(book.dir, undefined);
+  if (!book || (await readBookState(resolve(bookDir)))?.isStandalone === true) return undefined;
+  return bookLabel(book.dir, undefined);
 }
 
 /* #6429 -- a book of this book's series that cannot be read may hold a voice this book is

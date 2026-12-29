@@ -3101,6 +3101,64 @@ describe('a book that cannot be read and a design (#6429)', () => {
     expect((await quietly(() => wrenDesign({ emotion: 'angry' }))).status).toBe(200);
   });
 
+  /* #6665, plan 310 -- standalones share one folder: another one that reads with rows but no
+     bookId is not a book of this book's series, so it refuses nothing. */
+  describe('another book in the folder with rows and no id (#6665)', () => {
+    /* Answers the damage to Book Two, for the caller to do when it wants it. */
+    function linkedPair(isStandalone: boolean, damage: 'no state.json' | 'no bookId') {
+      writePt(KEY, 'WREN-VOICE');
+      const voice = { ttsEngine: 'qwen', voiceUuid: 'wren-uuid', overrideTtsVoices: { qwen: { name: KEY } } };
+      writeBook('Book One', 1, [row('wren', { name: 'Wren', ...voice })]);
+      writeBook('Book Two', 2, [
+        row('wren-sparrow', {
+          name: 'Wren Sparrow',
+          ...voice,
+          voiceState: 'reused',
+          matchedFrom: { bookId: bookId('Book One'), characterId: 'wren', bookTitle: 'Book One' },
+        }),
+      ]);
+      const two = join(bookDir('Book Two'), '.audiobook', 'state.json');
+      for (const file of [join(bookDir('Book One'), '.audiobook', 'state.json'), two]) {
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), isStandalone }));
+      }
+      const { bookId: _id, ...rest } = JSON.parse(readFileSync(two, 'utf8'));
+      return () => (damage === 'no state.json' ? rmSync(two) : writeFileSync(two, JSON.stringify(rest)));
+    }
+    const write = async (way: 'a design' | 'a re-voice' | 'Keep', breakTwo: () => void) => {
+      if (way !== 'Keep') {
+        breakTwo();
+        return wrenDesign(way === 'a re-voice' ? { moveOffUnreadable: true } : {});
+      }
+      const preview = await wrenDesign({ preview: true });
+      expect(preview.status).toBe(200);
+      breakTwo();
+      return post('Book One', 'wren/promote-voice', {
+        modelKey: QWEN_KEY,
+        sampleVoiceId: 'wren',
+        previewVoiceId: preview.body.voiceId,
+      });
+    };
+    const cases = (['a design', 'a re-voice', 'Keep'] as const).flatMap((way) =>
+      (['no state.json', 'no bookId'] as const).map((damage) => [way, damage] as const),
+    );
+
+    it.each(cases)('%s in a standalone is not refused for one with %s', async (way, damage) => {
+      const breakTwo = linkedPair(true, damage);
+      const res = await quietly(() => write(way, breakTwo));
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+    });
+
+    it.each(cases.filter(([way]) => way !== 'a re-voice'))(
+      '%s in a series book is refused beside one with %s',
+      async (way, damage) => {
+        const breakTwo = linkedPair(false, damage);
+        const res = await quietly(() => write(way, breakTwo));
+        expect(res.status, JSON.stringify(res.body)).toBeGreaterThanOrEqual(400);
+        expect(readPt(KEY)).toBe('WREN-VOICE');
+      },
+    );
+  });
+
   /* A book that breaks during the render, past the clone gate (which reads the whole series and
      refuses on any broken book, as before #6429). What fails after the landing is not this rule. */
   it.each([
@@ -4035,6 +4093,39 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
     expect(await readCopyRecord(key)).toEqual({ from: [KEY] });
     await routes['the JSON design']('Book Two', SPARROW);
     expect(await readCopyRecord(key)).toEqual({ from: [] });
+  });
+
+  /* #6665 -- the writer's OWN cast.json is missing for the early looks and back for the later
+     ones: a row that was not there is not "nothing to move", and nothing is written. */
+  it.each([
+    ['Keep', 'Two', 'keptKey', 4, {}],
+    ['Keep', 'Three', 'keptKey', 4, {}],
+    ['Keep', 'Two', 'isolateForKeep', 2, {}],
+    ['the JSON design', 'Wren', 'moveOwnGroup', 2, {}],
+    ['the JSON design', 'Wren', 'planVoiceGroups', 2, {}],
+    ['the JSON design', 'Two', 'moveOwnGroup', 2, {}],
+    ['the JSON design', 'Wren', 'landStagedDesign', 2, {}],
+    ['the JSON design', 'Wren', 'planGroups', 2, {}],
+    ['Keep', 'Two', 'moveOwnVoiceHolders', 2, {}],
+    ['the JSON design', 'Wren', 'leaveUnreadableKey', 2, { body: { moveOffUnreadable: true } }],
+    ['Keep', 'Two', 'readRow (', 2, { confirmed: false }],
+    ['Keep', 'Two', 'isolateUnconfirmedRow', 2, { confirmed: false }],
+    ['the JSON design', 'Two', 'isolateUnconfirmedRow', 2, { confirmed: false }],
+  ] as const)('%s by %s: its own row missing under %s writes nothing (#6665)', async (route, writer, from, looks, more) => {
+    const { confirmed = true, body = {} } = more as { confirmed?: boolean; body?: Row };
+    await start({ here: false, confirmed, marks: [], by: writer });
+    const [t, id] = at(writer, false);
+    const own = (path: string, body: Row) => post(t, `${id}/${path}`, { modelKey: QWEN_KEY, sampleVoiceId: id, ...body });
+    const previewVoiceId = route === 'Keep' ? (await own('design-voice', { preview: true })).body.voiceId : undefined;
+    Object.assign(hide, { file: join(t, '.audiobook', 'cast.json'), from, looks });
+    const res = route === 'Keep' ? await own('promote-voice', { previewVoiceId }) : await own('design-voice', body);
+    expect(hide.looks).toBeLessThanOrEqual(looks - 2); // missing at both looks of one read
+    hide.file = '';
+    expect(res.status, JSON.stringify(res.body)).toBe(404);
+    for (const who of ['Wren', 'Two', 'Three', 'Four'] as const) {
+      const [book, rowId] = at(who, false);
+      expect(ptOf(readRow(book, rowId)), who).toBe('WREN-VOICE');
+    }
   });
 
   describe('after a finished move, the copy is each row\'s own (#6429)', () => {
