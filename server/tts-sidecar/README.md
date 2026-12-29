@@ -38,7 +38,8 @@ profile** knob (a change rebuilds the venv).
 see `side-16` / #819). A new AMD install is **best-effort with a CPU fallback** — if the
 ROCm build fails to install, the bootstrap degrades to a working CPU install
 (writes `.accelerator-fallback.json`, stamps `cpu`) rather than failing. An update of a
-working AMD runtime that fails before torch changes stops and leaves it as it was. AMD is
+working AMD runtime that fails before torch changes stops and leaves it as it was. A failure
+after the new torch is installed also keeps the runtime; update again to finish. AMD is
 an experimental preview: tried on a built-in Radeon 780M, not on a separate AMD card. Only
 the Qwen speech model was tried, run directly, with the same PyTorch version that Windows now
 installs but before the move to Transformers 5. The app has not been run on an AMD chip.

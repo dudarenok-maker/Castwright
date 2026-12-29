@@ -56,7 +56,7 @@ After install you'll have a single command (`npm run start:prod`) that brings up
 >
 > **Disk space on Windows.** The AMD voice engine runtime takes about 11 GB. While it installs, a temporary cache holds a second copy of every download, so keep at least 20 GB free.
 >
-> **If the install fails.** A new install is **best-effort with an automatic CPU fallback** — if any AMD step fails, the bootstrap completes a working **CPU** install instead of erroring (it records `.accelerator-fallback.json` and the app reports it's running on CPU). When the setup script, a Pinokio update or the container's own update changes a working AMD runtime and fails before PyTorch changes, it stops and leaves the runtime as it was.
+> **If the install fails.** A new install is **best-effort with an automatic CPU fallback** — if any AMD step fails, the bootstrap completes a working **CPU** install instead of erroring (it records `.accelerator-fallback.json` and the app reports it's running on CPU). When the setup script, a Pinokio update or the container's own update changes a working AMD runtime and fails before PyTorch changes, it stops and leaves the runtime as it was. A failure after the new PyTorch is installed also keeps the runtime; update again to finish.
 
 > **Upgrading an existing install?** A venv is bound to its Python, so a pre-3.12 (e.g. 3.11) venv can't be upgraded in place — the app detects the mismatch and asks you to reinstall fresh. Delete the old venv (`server/tts-sidecar/.venv`) and re-bootstrap; **your books and designed voices are safe** (they live in your library folder, not in the venv). By default that folder is inside the Castwright folder, so don't delete the Castwright folder.
 
