@@ -9029,8 +9029,9 @@ components:
             chapters keep flowing. See plan `docs/features/archive/102-global-queue-modal.md`.
             `scoring_started` / `scoring_progress` / `scoring_complete` (srv-36
             hardening) surface the voice-match background scoring pass:
-            `scoring_started` fires once when a scoreBook run begins, carrying
-            `charactersOnRoster`; `scoring_progress` fires once per character
+            `scoring_started` fires at most once per scoreBook run, before any
+            character is scored (not at all when there is nobody to score),
+            carrying `charactersOnRoster`; `scoring_progress` fires once per character
             resolved, carrying `characterId` (reusing the existing field above)
             plus updated `charactersChecked`/`charactersOnRoster`;
             `scoring_complete` fires once at the end, carrying final
@@ -12032,8 +12033,9 @@ components:
                 chapter, but a plain re-render with the check off does not;
                 the attempted marker is what flags such a chapter as
                 couldn't-be-embedded. Unlike
-                charactersChecked (the roster minus too-short verdicts, so a
-                never-scored book reports it whole) and charactersPending
+                charactersChecked (the roster characters with a measured line,
+                minus too-short verdicts, so a never-scored book can report it
+                whole; #6716) and charactersPending
                 (read from the book-level centroids file, which outlives a
                 restructure). #4454.
             charactersOnRoster: { type: integer }
@@ -12051,6 +12053,8 @@ components:
                 "charactersChecked < charactersOnRoster", which also stays
                 true forever for a terminally too-short character (nothing
                 left to resume for those). Frozen snapshot keys.
+                A character with no measured line (no usable embedding row in
+                any chapter) is never listed (#6716).
             charactersNeedingRerender:
               type: array
               items: { type: string }
@@ -12063,6 +12067,8 @@ components:
                 marker the cast no longer supports is in charactersPending
                 instead. The marker is per key, so a merged character's other
                 keys can be healthy. See #3680.
+                A key with no measured line is never listed, whatever marker it
+                holds (#6716).
             charactersNeedingRerenderChapters:
               type: object
               additionalProperties:
