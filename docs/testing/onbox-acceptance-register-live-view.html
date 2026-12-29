@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="307" data-publish-id="dfcad027d491"></div>
+  <div hidden data-published-as="311" data-publish-id="713a41e82871"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -203,7 +203,7 @@
     <!-- BEGIN GENERATED:strip -->
     <div class="stat"><div class="n owed">62</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
-    <div class="stat"><div class="n blk">13</div><div class="l">Blocked</div></div>
+    <div class="stat"><div class="n blk">12</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
     <div class="stat"><div class="n">6</div><div class="l">Still owed in A1 (of 60)</div></div>
     <div class="stat"><div class="n">06-01</div><div class="l">Oldest debt</div></div>
@@ -897,22 +897,20 @@
           <li><strong>Two cards.</strong> On the 2-card boot (not pinned to one card), render a chapter that opens on a Quality voice and then uses a Standard one. Both tiers load on the same card (<code>beside</code> warnings and <code>GET /api/sidecar/health</code> name one Qwen device), and neither moves during the chapter.</li>
         </ul>
         <p><strong>Proven so far:</strong> On 2026-12-29 the 8 GB card passed six checks: Coqui then Qwen (a load inside the 30 seconds was not exercisable, because the QA check spaces chapters further apart), two Coqui chapters in a row, the over-threshold warning, no new <code>noCapacity</code> failure, a single Quality line beside both tiers (it booked a learned 2466 MiB, not the cold 6144 MiB seed) and the analyzer freed first. The run used torch 2.11.0+cu128, older than the 2.14.1 that <code>main</code> pins (<code>docs/testing/onbox-2026-12-29/A158-A159.md</code>). Not run: the smallest card and two cards.</p>
-        <p><strong>Setup:</strong> The 8 GB card pinned with <code>CUDA_VISIBLE_DEVICES=0</code>, no other program using it. A book with Coqui chapters and Qwen chapters, with at least one character set to Quality and one line that falls back to Kokoro. Run the server from an isolated worktree, not under <code>tsx watch</code> in a checkout other sessions use. A private Ollama for this row needs <code>OLLAMA_VULKAN=0</code> as well as <code>CUDA_VISIBLE_DEVICES=0</code>: Ollama&#39;s Vulkan backend otherwise sees and uses the other card. Two log problems to expect: the idle watchdog can free a 1.7B seconds after Load (<a href="https://github.com/dudarenok-maker/Castwright/issues/6727">#6727</a>), and some VRAM log lines mislead (<a href="https://github.com/dudarenok-maker/Castwright/issues/6729">#6729</a>).</p>
+        <p><strong>Setup:</strong> The 8 GB card pinned with <code>CUDA_VISIBLE_DEVICES=0</code>, no other program using it. A book with Coqui chapters and Qwen chapters, with at least one character set to Quality and one line that falls back to Kokoro. Run the server from an isolated worktree, not under <code>tsx watch</code> in a checkout other sessions use. A private Ollama for this row needs <code>OLLAMA_VULKAN=0</code> as well as <code>CUDA_VISIBLE_DEVICES=0</code>: Ollama&#39;s Vulkan backend otherwise sees and uses the other card. One log problem to expect: some VRAM log lines mislead (<a href="https://github.com/dudarenok-maker/Castwright/issues/6729">#6729</a>).</p>
         <p><strong>Criteria:</strong> The bullets above; the owner&#39;s decision comment on <a href="https://github.com/dudarenok-maker/Castwright/issues/6417">#6417</a>.</p>
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A160</span><span class="iname">A complete book backup restores a large real book, and a copy beside its original has its own voices</span><span class="risk">the GPU box, a real Qwen sidecar, a large real book, a second workspace</span><span class="chev">›</span></summary>
+      <summary><span class="num">A160</span><span class="iname">A complete book backup restores a large real book, and a copy beside its original has its own voices</span><span class="risk">the GPU box, a real Qwen sidecar, a real book with designed voices</span><span class="chev">›</span></summary>
       <div class="body">
-        <p>The automated tests use small synthetic books and a mocked sidecar, so no real book of backup size has made the round trip and nobody has heard a voice designed in a copy. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6396">#6396</a>, <a href="https://github.com/dudarenok-maker/Castwright/issues/6462">#6462</a>)</p>
+        <p>The automated tests use small synthetic books and a mocked sidecar, and nobody has heard a voice designed in a copy. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6396">#6396</a>, <a href="https://github.com/dudarenok-maker/Castwright/issues/6462">#6462</a>)</p>
         <p><strong>Owed:</strong></p>
         <ul>
-          <li><strong>A large book in a second workspace.</strong> Export the largest book in the library (about 600 MB of audio) and import it in a second workspace. The cast page, a corrected sentence and the audio match the original.</li>
-          <li><strong>A copy beside its original.</strong> Import the same backup again beside the original. Before anything is designed, the copy shows no changed voices.</li>
-          <li><strong>A new voice in the copy.</strong> Design a new voice for one character in the copy. The original&#39;s character sounds as before, by ear.</li>
+          <li><strong>A new voice in the copy.</strong> Import a backup of a book rendered in Castwright beside its original, and check that no voice-change warning shows. Then design a new voice for one character in the copy. The original&#39;s character sounds as before, by ear.</li>
         </ul>
-        <p><strong>Proven so far:</strong> Not yet run.</p>
-        <p><strong>Setup:</strong> The GPU box with a real Qwen sidecar, a rendered book with designed voices and at least one corrected sentence, a second empty workspace, and free disk of about twice the backup&#39;s size.</p>
+        <p><strong>Proven so far:</strong> On 2026-12-29 (tester in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>, a Mac) a 533 MB backup of 7 h 23 min came back in an empty library with the cast, edits and audio matching byte for byte, and a copy beside its original opened with no voice-change warning (<a href="https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-28/6399-mac-tester.md">results</a>).</p>
+        <p><strong>Setup:</strong> The GPU box with a real Qwen sidecar, a rendered book with designed voices.</p>
         <p><strong>Criteria:</strong> The bullets above; plan 316, &quot;Manual acceptance walkthrough&quot;.</p>
       </div>
     </details>
@@ -1285,11 +1283,15 @@
         <li><strong>The marker after a fresh Install.</strong> When Install finishes, <code>&lt;app&gt;\.castwright-installed</code> and <code>&lt;app&gt;\.castwright-install-started</code> exist, <code>git -C &lt;app&gt; status --short</code> lists neither once a release carrying #6538 is checked out, and the menu shows Start, Update and Reset.</li>
         <li><strong>A failed Reset-Install.</strong> On a release carrying #6538, press Reset. Reset deletes <code>node_modules</code>, so make the hold after its deletes, while Install is still on the conda or resolve-release step: create the folder if it is missing (<code>New-Item -ItemType Directory -Force &#39;&lt;app&gt;\node_modules&#39;</code>), then create <code>&lt;app&gt;\node_modules\hold.txt</code> and hold it open in PowerShell with <code>$h = [IO.File]::Open(&#39;&lt;app&gt;\node_modules\hold.txt&#39;,&#39;OpenOrCreate&#39;,&#39;ReadWrite&#39;,&#39;None&#39;)</code>, so that <code>npm ci</code> fails on every attempt. While it runs and after it stops, <code>.castwright-installed</code> is absent, and the menu afterwards shows Install, not Start. Release the file with <code>$h.Close()</code>, run Install: the marker is back and Start is offered.</li>
         <li><strong>An upgraded pre-change install.</strong> Update an install made before #6538 (neither file present) to a release carrying it: the menu still shows Start, Update and Reset, <code>.castwright-installed</code> now exists and <code>.castwright-install-started</code> does not.</li>
+        <li><strong>A forced build failure stops Install.</strong> On a release carrying #6548, add the file <code>&lt;app&gt;\server\src\zz-forced-failure.ts</code> containing <code>const forced: number = &#39;no&#39;;</code> before an Install (or before a Reset, which ends in Install; the file is untracked, so the release checkout keeps it), then run it. The server build fails with <code>error TS2322:</code>, which Pinokio&#39;s <code>/error:/i</code> does not match. The terminal shows the TypeScript error, then <code>Error: The app build failed (exit N). Check the messages above, then run Install again.</code>; no later step runs; <code>&lt;app&gt;\.castwright-installed</code> does not exist; the menu shows Install. Delete the file, run Install again: it completes.</li>
+        <li><strong>A cut-off Install is finished by pressing Install again (#6548).</strong> On a release carrying #6548, during a fresh Install stop it while the voice engine packages are downloading (close Pinokio, or turn the network off), leaving <code>&lt;app&gt;\server\tts-sidecar\.venv</code> without <code>.venv-stamp.json</code>. Press Install again: the terminal shows &quot;Removing the unfinished voice engine runtime&quot;, setup runs from the start and Install completes.</li>
+        <li><strong>A failed certificate does not stop Install (#6548).</strong> On a release carrying #6548, set <code>CAROOT</code> in the app&#39;s <code>ENVIRONMENT</code> file to a path under an ordinary file, then Install: the terminal shows mkcert&#39;s failure as &quot;ERROR - &quot;, Install completes and the menu shows Start.</li>
+        <li><strong>A forced build failure stops Update.</strong> Same file, on an install already on a release carrying #6548, press Update: it stops with <code>Error: The app build failed (exit N). Check the messages above, then run Update again.</code>, and the voice engine setup step does not run.</li>
         <li><strong>Reset stops on a refused computer (#6562).</strong> On a box whose NVIDIA driver is older than 580, or in a scratch install with the minimum driver version raised above the box&#39;s own, press Reset. The terminal shows &quot;Error: Reset stopped, nothing was removed.&quot; with the driver sentence, the script stops, and <code>server\tts-sidecar\.venv</code> and <code>node_modules</code> are still there. Add <code>ACCELERATOR=cpu</code> to the app&#39;s <code>ENVIRONMENT</code> file (Settings, then Edit file) and press Reset again: it goes through and the voice engine runs on the CPU.</li>
         </ul>
         <p><strong>Proven so far:</strong> Not yet run.</p>
         <p><strong>Setup:</strong> A Windows box with Pinokio and Castwright installed; no GPU. The retry lives in <code>update.js</code>, and Pinokio runs the <code>update.js</code> of the release being updated FROM, so the retry bullets need an install already on a release carrying #6460 (update once to get there, then test on the next Update).</p>
-        <p><strong>Criteria:</strong> The bullets above; issues <a href="https://github.com/dudarenok-maker/Castwright/issues/6460">#6460</a> and <a href="https://github.com/dudarenok-maker/Castwright/issues/6538">#6538</a>, and <a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a> for the Reset check.</p>
+        <p><strong>Criteria:</strong> The bullets above; issues <a href="https://github.com/dudarenok-maker/Castwright/issues/6460">#6460</a>, <a href="https://github.com/dudarenok-maker/Castwright/issues/6538">#6538</a> and <a href="https://github.com/dudarenok-maker/Castwright/issues/6548">#6548</a>, and <a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a> for the Reset check.</p>
       </div>
     </details>
   </section>
@@ -1333,7 +1335,7 @@
 
   <section class="group is-blocked" id="blocked">
     <header>
-      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">13 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">BLK</span> Blocked — hardware not available <span class="gcount">12 rows</span></h3>
     </header>
     <details class="item">
       <summary><span class="num">BLK101</span><span class="iname">AMD GPU support Phase 2</span><span class="risk">Dormant, not broken</span><span class="chev">›</span></summary>
@@ -1474,36 +1476,17 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">BLK116</span><span class="iname">PyTorch 2.14.1 runs on a Mac</span><span class="risk">a Mac</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>A Mac moves to torch 2.14.1 and torchaudio 2.11.1. One tester has run part of this on an M5 Pro. This row also covers Coqui on Transformers 5. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a>)</p>
-        <p><strong>Owed:</strong> On an Apple Silicon Mac with macOS 14 or newer:</p>
-        <ul>
-          <li><strong>Update.</strong> An in-app update from v1.18.0 ends with torch 2.14.1 and torchaudio 2.11.1 and a clean <code>pip check</code>.</li>
-          <li><strong>Qwen by ear.</strong> Somebody listens to a Qwen chapter made on the Mac.</li>
-          <li><strong>Coqui.</strong> Coqui renders a chapter.</li>
-          <li><strong>Comparison.</strong> Time and sound are compared with v1.18.0 or an earlier <code>main</code> on the same Mac.</li>
-          <li><strong>Qwen&#39;s speed.</strong> On a build with <a href="https://github.com/dudarenok-maker/Castwright/issues/6703">#6703</a>&#39;s fix and no <code>QWEN_CODEC_DEVICE</code> set, the log says the codec runs in float32; record the time for a chapter and its length, and whether it sounds right.</li>
-        </ul>
-        <p>Nothing is owed for <code>TORCH_DISABLE_NATIVE_JIT=1</code> (plan 313, decision 8): in the Windows build of torch 2.14.1 these kernels exist for CUDA and XPU only, so on a Mac the flag should have nothing to switch off.</p>
-        <p><strong>Proven so far:</strong> On 2026-12-28 at <code>c3333604e</code> (tester in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>, M5 Pro, macOS 27): a new environment installed the pair with a clean <code>pip check</code>, Qwen designed a voice and rendered a short chapter on <code>mps:0</code> with the right words, and Kokoro rendered the same chapter (<a href="https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-28/6399-mac-tester.md">results</a>). Qwen was about 25 times slower than real time. The refusals have unit tests only.</p>
-        <p><strong>Setup:</strong> Blocked: no Mac here; ask the tester in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>.</p>
-        <p><strong>Criteria:</strong> Issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6562">#6562</a>.</p>
-      </div>
-    </details>
-    <details class="item">
       <summary><span class="num">BLK117</span><span class="iname">Coqui on the processor, and loaded voice models, on an Apple Silicon Mac</span><span class="risk">an Apple Silicon Mac</span><span class="chev">›</span></summary>
       <div class="body">
-        <p>Coqui is now allowed on the processor, and a model already loaded on Apple&#39;s graphics is no longer asked for again. The automated tests use a fake device probe, and neither has run on a Mac. Run it with BLK116, whose renders this row does not repeat. It does not hold the release. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6605">#6605</a>)</p>
+        <p>Coqui is now allowed on the processor, and a model already loaded on Apple&#39;s graphics is no longer asked for again. The automated tests use a fake device probe. It does not hold the release, and the owner is not asking the tester for the rest (2026-12-29). (<a href="https://github.com/dudarenok-maker/Castwright/issues/6605">#6605</a>)</p>
         <p><strong>Owed:</strong></p>
         <ul>
-          <li><strong>Coqui&#39;s device under defaults.</strong> In BLK116&#39;s Coqui chapter the log shows <code>mps</code>, and the words are the right ones, not garbled.</li>
+          <li><strong>The finished Qwen fix.</strong> On a build with the Mac default of 4 (<a href="https://github.com/dudarenok-maker/Castwright/issues/6703">#6703</a>) and no batch size set, the log says NNPACK is turned off and shows batches of at most 4 sentences. The 51-line chapter takes about as long as the tester&#39;s 104 s.</li>
           <li><strong><code>COQUI_DEVICE=cpu</code>.</strong> Set it in <code>server/.env</code>, restart and generate a few lines. The log shows <code>cpu</code>, the audio is right, and the Model Manager&#39;s Coqui card says it is slow. Record the time per line.</li>
-          <li><strong>No refusal with a model loaded.</strong> No later line is refused for lack of room, with Coqui and with Qwen. Record the Mac&#39;s memory size. Run it on a build with <a href="https://github.com/dudarenok-maker/Castwright/issues/6703">#6703</a>&#39;s change: Qwen&#39;s sound stage takes about 340 MB more there, and the memory check does not count it.</li>
-          <li><strong>Low free memory.</strong> With other programs open until little memory is free, but a first Coqui line still renders: the next three lines render, and after Stop the model loads again without a sidecar restart. Note the free memory Activity Monitor shows before the load, after each line and after Stop, any pause before a line starts, and any swapping.</li>
+          <li><strong>Low free memory.</strong> With other programs open until little memory is free, but a first Coqui line still renders: the next three lines render, and after Stop the model loads again without a sidecar restart. Note the free memory Activity Monitor shows before the load, after each line and after Stop, any pause before a line starts, and any swapping. Do the same with Qwen: <a href="https://github.com/dudarenok-maker/Castwright/issues/6703">#6703</a>&#39;s change makes its sound stage take about 340 MB more, and the memory check does not count it.</li>
           <li><strong>Both Qwen sizes.</strong> With the 0.6B loaded, render a chapter that needs the 1.7B. It renders.</li>
         </ul>
-        <p><strong>Proven so far:</strong> Nothing on macOS. <code>server/tts-sidecar/tests/test_coqui_cpu_admission.py</code> and <code>test_mps_resident_credit.py</code> prove the admission rules with a fake probe.</p>
+        <p><strong>Proven so far:</strong> On 2026-12-29 (tester in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>, M5 Pro, 64 GB) Coqui chose <code>mps</code> by default, and Coqui and Qwen each rendered a 51-line chapter with no line refused (<a href="https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-28/6399-mac-tester.md">results</a>). <code>server/tts-sidecar/tests/test_coqui_cpu_admission.py</code> and <code>test_mps_resident_credit.py</code> prove the admission rules with a fake probe.</p>
         <p><strong>Setup:</strong> Blocked: no Mac available.</p>
         <p><strong>Criteria:</strong> The bullets above; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/6605">#6605</a>.</p>
       </div>

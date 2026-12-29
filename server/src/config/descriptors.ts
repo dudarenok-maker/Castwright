@@ -6,7 +6,7 @@
    hand-copying it (#2259). */
 
 import type { ConfigKnob } from './types.js';
-import { allKnobs } from './registry.js';
+import { allKnobs, knobDefault } from './registry.js';
 
 export function toKnobDescriptor(k: ConfigKnob) {
   return {
@@ -22,7 +22,7 @@ export function toKnobDescriptor(k: ConfigKnob) {
     apply: k.apply,
     risk: k.risk,
     isPrompt: k.isPrompt ?? false,
-    default: k.default,
+    default: knobDefault(k),
   };
 }
 

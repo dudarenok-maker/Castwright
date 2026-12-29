@@ -87,8 +87,8 @@ export function classifyVoiceMatch(report: BookQaReport): VoiceMatchClassificati
      checked. The evidence that something WAS checked is `chaptersWithVerdicts` (the current
      eligible chapters holding a voice-match verdict row), or a standing mismatch / inconclusive
      count: a past result, shown as `checkedSoFar` (the pending row's wording, no Resume).
-     Not `charactersChecked` (the server counts the roster minus too-short verdicts, so a
-     never-scored book reports it whole) and not `charactersPending` (it reads the book-level
+     Not `charactersChecked` (the server counts characters with a measured line minus too-short
+     verdicts, so a never-scored book can report the whole roster) and not `charactersPending` (it reads the book-level
      centroids file, which a chapter restructure leaves behind). Past results with chapters
      counted (`embedShortfall` / `scored`) below stay, pending characters or not. Strict
      `=== false` via isSpeakerCheckOff — an absent field keeps today's behaviour. */

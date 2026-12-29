@@ -3,7 +3,7 @@
    of the SOURCE's clear spoken text a reply gave to `narrator`. The spoken spans
    come from the dialogue-structure parser. Pure: no I/O, no model calls. */
 
-import { AUDIO_TAGS } from '../parsers/audio-tags.js';
+import { stripAudioTagsKeepingLines } from '../parsers/audio-tags.js';
 import { NARRATOR_CHARACTER_IDS } from './narrator-identity.js';
 import { locateSentenceRanges } from './dialogue-structure/aligner.js';
 import { buildNameIndex } from './dialogue-structure/name-matcher.js';
@@ -27,7 +27,6 @@ export interface NarratedQuotesShare {
   pct: number;
 }
 
-const TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*`, 'gi');
 const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
 /* Punctuation inside the marks: what a spoken line ends in, and a quoted term does
    not. No comma: American typography puts one after a quoted title too. */
@@ -62,12 +61,12 @@ export function narratedQuotesShare(
   conventions: LanguageConventions,
 ): NarratedQuotesShare {
   /* With wrapped lines joined, so that speech running over a line end is found (#6303). */
-  const text = structureText(body, conventions).body.replace(TAG_RE, '');
+  const text = structureText(body, conventions).body;
   const spoken = clearSpokenSpans(text, conventions);
   const speaker = new Array<string | undefined>(text.length);
   if (spoken.length) {
     locateSentenceRanges(
-      sentences.map((s) => ({ text: s.text.replace(TAG_RE, '') })),
+      sentences.map((s) => ({ text: stripAudioTagsKeepingLines(s.text) })),
       text,
     ).forEach((range, i) => {
       if (range) speaker.fill(sentences[i].characterId, range.start, range.end);

@@ -5937,8 +5937,9 @@ export interface components {
              *     chapters keep flowing. See plan `docs/features/archive/102-global-queue-modal.md`.
              *     `scoring_started` / `scoring_progress` / `scoring_complete` (srv-36
              *     hardening) surface the voice-match background scoring pass:
-             *     `scoring_started` fires once when a scoreBook run begins, carrying
-             *     `charactersOnRoster`; `scoring_progress` fires once per character
+             *     `scoring_started` fires at most once per scoreBook run, before any
+             *     character is scored (not at all when there is nobody to score),
+             *     carrying `charactersOnRoster`; `scoring_progress` fires once per character
              *     resolved, carrying `characterId` (reusing the existing field above)
              *     plus updated `charactersChecked`/`charactersOnRoster`;
              *     `scoring_complete` fires once at the end, carrying final
@@ -8206,13 +8207,13 @@ export interface components {
                 chaptersScored: number;
                 /** @description Eligible chapters the voice-drift gate attempted but never produced a verdict for (an embedding failure). Nonzero for both an isolated failure (some chapters scored, this one didn't) and a fleet-wide failure (every eligible chapter was attempted but ALL of them failed, so chaptersScored is also 0) — the two are otherwise indistinguishable from chaptersScored alone. Stays 0 only when the gate was never attempted on any eligible chapter ("gate off"). */
                 chaptersEmbedFailed: number;
-                /** @description How many eligible chapters have a verdict file (at the chapter's current slug) holding at least one voice-match verdict row. A chapter restructure deletes that file with the chapter, but a plain re-render with the check off does not; the attempted marker is what flags such a chapter as couldn't-be-embedded. Unlike charactersChecked (the roster minus too-short verdicts, so a never-scored book reports it whole) and charactersPending (read from the book-level centroids file, which outlives a restructure). #4454. */
+                /** @description How many eligible chapters have a verdict file (at the chapter's current slug) holding at least one voice-match verdict row. A chapter restructure deletes that file with the chapter, but a plain re-render with the check off does not; the attempted marker is what flags such a chapter as couldn't-be-embedded. Unlike charactersChecked (the roster characters with a measured line, minus too-short verdicts, so a never-scored book can report it whole; #6716) and charactersPending (read from the book-level centroids file, which outlives a restructure). #4454. */
                 chaptersWithVerdicts: number;
                 charactersOnRoster: number;
                 charactersChecked: number;
-                /** @description srv-36 hardening — stochastic characters with no row in centroids.json yet (never attempted, or mid-retry-cycle under the transient-failure cap), plus those whose row is a STALE no-current-voice marker (#3680: the cast no longer supports it, so a score-only pass clears it). Drives the frontend's Resume-scoring affordance — narrower than "charactersChecked < charactersOnRoster", which also stays true forever for a terminally too-short character (nothing left to resume for those). Frozen snapshot keys. */
+                /** @description srv-36 hardening — stochastic characters with no row in centroids.json yet (never attempted, or mid-retry-cycle under the transient-failure cap), plus those whose row is a STALE no-current-voice marker (#3680: the cast no longer supports it, so a score-only pass clears it). Drives the frontend's Resume-scoring affordance — narrower than "charactersChecked < charactersOnRoster", which also stays true forever for a terminally too-short character (nothing left to resume for those). Frozen snapshot keys. A character with no measured line (no usable embedding row in any chapter) is never listed (#6716). */
                 charactersPending: string[];
-                /** @description CAST ids (resolved through the cast of record; a merged character is listed once) with a no-current-voice marker (#3524) on one of their render keys and no rendered line in that key's current cast voice. Re-checked at read time against the cast, not trusted from the last scoring pass; a marker the cast no longer supports is in charactersPending instead. The marker is per key, so a merged character's other keys can be healthy. See #3680. */
+                /** @description CAST ids (resolved through the cast of record; a merged character is listed once) with a no-current-voice marker (#3524) on one of their render keys and no rendered line in that key's current cast voice. Re-checked at read time against the cast, not trusted from the last scoring pass; a marker the cast no longer supports is in charactersPending instead. The marker is per key, so a merged character's other keys can be healthy. See #3680. A key with no measured line is never listed, whatever marker it holds (#6716). */
                 charactersNeedingRerender: string[];
                 /** @description Per id in charactersNeedingRerender, the chapter ids holding lines under the marked key(s), ascending. A re-render keys its fresh lines under the canonical id, so each re-rendered chapter drops off the list. */
                 charactersNeedingRerenderChapters?: {
