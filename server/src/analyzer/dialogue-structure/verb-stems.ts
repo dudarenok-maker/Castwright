@@ -29,6 +29,22 @@ export function hasStem(text: string, stems: string[], index: NameIndex): boolea
       nameEndsInside(whole, at, found.length, index) ? found : ' ',
     );
   }
+  /* A text that ends in a colon introduces speech, whatever its verb (`曰`, `來報`, which no
+     stem list holds): leave it alone. */
+  const openers = /[：:]\s*$/u.test(lower) ? [] : (conv.storyOpeners ?? []);
+  /* What a storyteller opens on: a cast name, or the day or the reader. Anything else is
+     taken for the words themselves (`话说出口`, `话说重了`), which no list can close. */
+  const told = openers.length
+    ? `(?:[那这這]?(?:${[...index.stems.keys(), '当下', '當下', '当日', '當日', '看官']
+        .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) // `王明 (父亲)` is split
+        .join('|')}))`
+    : '';
+  for (const opener of openers) {
+    lower = lower.replace(
+      new RegExp(`(^\\s*|[。！？!?…\\n]\\s*)${opener}(?=${told})`, 'gu'),
+      '$1 ',
+    );
+  }
   const wordStart = WORD_START_STEM_LANGUAGES.has(conv.language);
   return stems.some((s) => (wordStart ? wordStartRe(s).test(lower) : lower.includes(s)));
 }
