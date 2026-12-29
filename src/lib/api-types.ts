@@ -5937,8 +5937,9 @@ export interface components {
              *     chapters keep flowing. See plan `docs/features/archive/102-global-queue-modal.md`.
              *     `scoring_started` / `scoring_progress` / `scoring_complete` (srv-36
              *     hardening) surface the voice-match background scoring pass:
-             *     `scoring_started` fires once when a scoreBook run begins, carrying
-             *     `charactersOnRoster`; `scoring_progress` fires once per character
+             *     `scoring_started` fires at most once per scoreBook run, before any
+             *     character is scored (not at all when there is nobody to score),
+             *     carrying `charactersOnRoster`; `scoring_progress` fires once per character
              *     resolved, carrying `characterId` (reusing the existing field above)
              *     plus updated `charactersChecked`/`charactersOnRoster`;
              *     `scoring_complete` fires once at the end, carrying final

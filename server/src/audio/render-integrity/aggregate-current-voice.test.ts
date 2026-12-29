@@ -58,6 +58,7 @@ import { qwenVoicesDir, qwenVoiceSidecarPath } from '../../workspace/paths.js';
 import { readVerdicts, deriveBookOutline } from './verdicts-io.js';
 import { buildAudioQaReport } from '../qa-report.js';
 import { castIdHistoryPath } from '../../store/cast-id-history.js';
+import { withBookOpAtDir } from '../../workspace/book-op-lock.js';
 
 const CHAPTERS = [
   { id: 1, slug: 'ch1' },
@@ -1199,6 +1200,30 @@ describe('scoreBook — a character with no measured line (#6716)', () => {
     expect((await readCentroids(dir))!['thurid']).toBeUndefined();
     // Nothing to compare, so no "0 to verify" is announced.
     expect(onRosterKnown).not.toHaveBeenCalled();
+  });
+
+  it('still reports a chapter whose take changed during a pass with nobody to score', async () => {
+    const dir = await restoredBook();
+    await writeEmbeddings(join(dir, 'audio', 'ch2.embeddings.json'), [], EMBEDDINGS_VERSION);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const segments = join(dir, 'audio', 'ch1.segments.json');
+    let calls = 0;
+
+    /* Call 1 is the pre-read span, call 2 the attempted-marker span. ch1 is refused there; ch2
+       stays in the pass, which then finds nobody to score. */
+    const result = await scoreBook(dir, CHAPTERS, ['ch1', 'ch2'], {
+      commit: (fn) => {
+        calls++;
+        if (calls === 2) {
+          const body = JSON.parse(readFileSync(segments, 'utf8'));
+          writeFileSync(segments, JSON.stringify({ ...body, takeId: 'cccccccccccccccc' }));
+        }
+        return withBookOpAtDir(dir, fn);
+      },
+    });
+    vi.restoreAllMocks();
+
+    expect(result.casMismatchedSlugs).toEqual(['ch1']);
   });
 
   it('keeps the saved marker of a character with measured lines while it removes others', async () => {

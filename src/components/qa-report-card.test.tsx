@@ -186,7 +186,7 @@ describe('VoiceMatchRow — srv-36 hardening states', () => {
         chaptersEmbedFailed: 0,
         chaptersWithVerdicts: 0,
         charactersOnRoster: 2,
-        charactersChecked: 2,
+        charactersChecked: 0,
         charactersPending: [],
         mismatches: [],
         inconclusiveCount: 0,

@@ -791,9 +791,9 @@ export async function scoreBook(
   chapters: { id: number; slug: string }[],
   justFinalizedSlugs?: Iterable<string>,
   opts?: {
-    /** Fires exactly once, before the per-character loop starts, with the
-        final roster size — independent of whether any character actually
-        resolves this run (round-2 plan-review fix: firing "started" lazily
+    /** Fires at most once (not at all when there is nobody to score), before
+        the per-character loop starts, with the final roster size — independent
+        of whether any character actually resolves this run (round-2 plan-review fix: firing "started" lazily
         inside the first onCharacterScored callback meant a run where every
         character hit a transient failure — the exact "book is stuck, please
         resume" scenario this feature targets — never announced itself as

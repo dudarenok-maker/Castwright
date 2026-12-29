@@ -424,16 +424,23 @@ describe('qa-report — srv-36 hardening: embeddings-sourced roster + characters
     await writeJsonAtomic(join(audioDir(dir), 'ch1.segments.json'), {
       bookId: 'b1', chapterId: 1, chapterTitle: 'One', durationSec: 10, sampleRate: 24000,
       modelKey: 'qwen3-tts-0.6b', synthesizedAt: new Date(0).toISOString(),
-      segments: [seg({ characterId: 'narrator' }), seg({ characterId: 'ren' })],
-      characterSnapshots: { narrator: { voiceEngine: 'qwen' }, ren: { voiceEngine: 'qwen' } },
+      segments: [seg({ characterId: 'narrator' }), seg({ characterId: 'ren' }), seg({ characterId: 'pell' })],
+      characterSnapshots: {
+        narrator: { voiceEngine: 'qwen' }, ren: { voiceEngine: 'qwen' }, pell: { voiceEngine: 'qwen' },
+      },
     });
     // ren's only line is under the duration floor: no embedding row.
     await writeEmbeddings(join(audioDir(dir), 'ch1.embeddings.json'), [
       { characterId: 'narrator', sentenceIds: [1], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) },
+      { characterId: 'pell', sentenceIds: [1], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) },
     ], EMBEDDINGS_VERSION);
+    // pell's line is measured, but its only verdict is too-short.
+    await writeVerdicts(join(audioDir(dir), 'ch1.render-integrity.json'), [
+      { characterId: 'pell', sentenceIds: [1], verdict: 'inconclusive', cosine: 0, severity: null, fixable: false, expectedEngine: 'qwen', renderedEngine: 'qwen', referenceKind: 'too-short', windowed: false, chapterId: 1 },
+    ]);
 
     const report = await buildAudioQaReport(dir, [{ id: 1, slug: 'ch1' }]);
-    expect(report.voiceDrift.charactersOnRoster).toBe(2);
+    expect(report.voiceDrift.charactersOnRoster).toBe(3);
     expect(report.voiceDrift.charactersChecked).toBe(1);
   });
 
