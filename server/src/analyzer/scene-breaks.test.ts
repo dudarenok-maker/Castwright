@@ -178,3 +178,35 @@ describe('annotateSceneBreaks — locateSentenceOffsets gate wiring (#2601 rewor
     expect(mocked.mock.calls[0][2]).toBe(false);
   });
 });
+
+describe('annotateSceneBreaks — voice tags (#6708)', () => {
+  const PLAIN = 'He looked up.\n\n“Run!” he cried.\n\n* * *\n\nMorning came.';
+  const TAGGED = PLAIN.replace('“Run', '“[excited] Run');
+  const TEXTS = ['He looked up.', '“Run!” he cried.', '* * *', 'Morning came.'];
+  const KEPT = TEXTS.map((t) => t.replace('“Run', '“[excited] Run'));
+
+  const flagged = (body: string, texts: string[] = TEXTS) => {
+    const s = sents(...texts);
+    annotateSceneBreaks(s, body);
+    return s.filter((x) => x.sceneBreakBefore).map((x) => x.text);
+  };
+
+  it('flags the same sentence with no tag, a tag in the body only, or on both sides', () => {
+    expect(flagged(PLAIN)).toEqual(['Morning came.']);
+    expect(flagged(TAGGED)).toEqual(['Morning came.']);
+    expect(flagged(TAGGED, KEPT)).toEqual(['Morning came.']);
+  });
+
+  it('leaves the sentence texts as they are', () => {
+    const s = sents(...KEPT);
+    annotateSceneBreaks(s, TAGGED);
+    expect(s.map((x) => x.text)).toEqual(KEPT);
+  });
+
+  it.each([
+    ['above', '[emphatic]\n* * *'],
+    ['below', '* * *\n[sighs]'],
+  ])('finds a separator with a line that holds only a tag %s it', (_where, separator) => {
+    expect(flagged(PLAIN.replace('* * *', separator))).toEqual(['Morning came.']);
+  });
+});

@@ -152,6 +152,9 @@ rendered book had no way to resume. Design spec:
    Resume-scoring button on the wider condition instead would show a
    permanently useless button for a book whose only unchecked characters
    are already terminal.
+   (#6716: a character with no measured line, meaning no usable embedding row
+   in any chapter, is never pending. It also gets no no-current-voice marker.
+   No scoring pass could resolve it.)
    (#4454: when Render-integrity QA (voice match) is switched off, the report
    carries `voiceDrift.speakerCheckEnabled: false`. With nothing scored or
    attempted the card says the check is off; with a past scored result it keeps
@@ -159,8 +162,8 @@ rendered book had no way to resume. Design spec:
    no needs-re-render listing are shown. "Nothing scored" is read off
    `voiceDrift.chaptersWithVerdicts` — the current eligible chapters holding a
    voice-match verdict row — plus a standing mismatch / inconclusive count; not
-   off `charactersPending` or `charactersChecked`, which a never-scored book and
-   a restructured one both get wrong.)
+   off `charactersChecked`, which a never-scored book gets wrong, or
+   `charactersPending`, which a restructured one gets wrong.)
 9. **The per-chapter roster used for "fully scored" is sourced from each
    chapter's `embeddings.json`, not from `characterSnapshots`/segments.json
    presence.** A character can speak in a chapter (on the snapshot) yet have

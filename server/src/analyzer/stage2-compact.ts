@@ -10,7 +10,11 @@
 
 import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
 import type { SentenceOutput, Stage2CompactOutput, Stage2Output } from '../handoff/schemas.js';
-import { AUDIO_TAGS } from '../parsers/audio-tags.js';
+import {
+  AUDIO_TAGS,
+  AUDIO_TAG_CUT_RE,
+  stripAudioTagsKeepingLines,
+} from '../parsers/audio-tags.js';
 import { buildNormalizedMap } from './dialogue-structure/aligner.js';
 import { countSentencesHeuristic } from './sentence-progress.js';
 import { words } from './stage2-coverage.js';
@@ -47,16 +51,15 @@ const LOW_CONFIDENCE_BELOW = 0.75;
 const MIN_SEGMENT_RATIO = 0.6;
 
 const TAG = `\\[(?:${AUDIO_TAGS.join('|')})\\]`;
-const TAG_RUN_RE = new RegExp(`${TAG}\\s*`, 'gi');
 const TRAILING_TAG_RE = new RegExp(`${TAG}\\s*$`, 'i');
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 /** Global: iterate it with `matchAll` or a copy, never `.test`/`.exec` on it. */
 export const WORD_TOKEN_RE = /[\p{L}\p{N}]+(?:[’'][\p{L}\p{N}]+)*/gu;
 
-export const cutTags = (text: string) => text.replace(TAG_RUN_RE, '');
+export const cutTags = stripAudioTagsKeepingLines;
 
-/** `body` with its tag runs cut out; `kept[i]` is the raw offset of character
+/** `body` with its tags cut out as `cutTags` does; `kept[i]` is the raw offset of character
     `i` of the cut text. */
 export function cutTagsWithMap(body: string): { text: string; kept: number[] } {
   const kept: number[] = [];
@@ -66,7 +69,7 @@ export function cutTagsWithMap(body: string): { text: string; kept: number[] } {
     for (let i = from; i < to; i++) kept.push(i);
     text += body.slice(from, to);
   };
-  for (const tag of body.matchAll(TAG_RUN_RE)) {
+  for (const tag of body.matchAll(AUDIO_TAG_CUT_RE)) {
     keep(tag.index);
     from = tag.index + tag[0].length;
   }

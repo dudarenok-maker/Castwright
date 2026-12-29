@@ -20,6 +20,7 @@
 import { locateSentenceOffsets } from './dialogue-structure/aligner.js';
 import { hasAttributableContent } from './stage2-coverage.js';
 import type { SentenceOutput } from '../handoff/schemas.js';
+import { stripAudioTagsKeepingLines } from '../parsers/audio-tags.js';
 
 /** Blank-line-delimited paragraph units. A unit with visible text but zero
     attributable content (`* * *`, `⁂`, `---`, `―`) is a scene separator; a
@@ -43,13 +44,17 @@ function separatorOffsets(body: string): number[] {
 }
 
 export function annotateSceneBreaks(sentences: SentenceOutput[], body: string, dashIsDialogueMarker: boolean = false): void {
-  const separators = separatorOffsets(body);
+  /* #6708 — voice tags are left out of both sides: a sentence without the tag its
+     line holds would not locate. The offsets below belong to `text` and stay here. */
+  const text = stripAudioTagsKeepingLines(body);
+  const separators = separatorOffsets(text);
   if (separators.length === 0 || sentences.length === 0) return;
 
   // Parallel array of each sentence's raw body offset (or null when unlocatable).
   // locateSentenceOffsets advances its cursor only on a match, so the non-null
   // offsets are monotonically increasing in index order.
-  const offsets = locateSentenceOffsets(sentences, body, dashIsDialogueMarker);
+  const needles = sentences.map((s) => ({ text: stripAudioTagsKeepingLines(s.text) }));
+  const offsets = locateSentenceOffsets(needles, text, dashIsDialogueMarker);
 
   for (const sep of separators) {
     // Last sentence that located strictly before this separator.
@@ -68,7 +73,7 @@ export function annotateSceneBreaks(sentences: SentenceOutput[], body: string, d
        that sentence (and any run of them) and flag the real opener — whether or
        not the opener's own text located in the body. Clamp to range. */
     let target = lastBefore + 1;
-    while (target < sentences.length && !hasAttributableContent(sentences[target].text)) target++;
+    while (target < sentences.length && !hasAttributableContent(needles[target].text)) target++;
     if (target < sentences.length) sentences[target].sceneBreakBefore = true;
   }
 }

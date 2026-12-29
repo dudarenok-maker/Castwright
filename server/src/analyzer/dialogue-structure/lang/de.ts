@@ -122,6 +122,11 @@ export const de: LanguageConventions = {
     ...ADDED_BEAT_STEMS,
   ],
   firstNameVerbStems: [...ADDED_SPEECH_STEMS, ...ADDED_BEAT_STEMS],
+  determiners: [
+    'sein', 'seine', 'seinem', 'seinen', 'seiner', 'ihr', 'ihre', 'ihrem', 'ihren', 'ihrer', 'mein',
+    'meine', 'meinem', 'meinen', 'meiner', 'dein', 'deine', 'unser', 'unsere', 'euer', 'eure',
+    'dieser', 'diese', 'dieses', 'jener', 'jene',
+  ],
   nameStemmer: (t) => t,
   minStemLength: 3,
   pronouns: {
@@ -130,5 +135,14 @@ export const de: LanguageConventions = {
     female: /(^|[^\p{L}])sie([^\p{L}]|$)/iu,
   },
   addresseePrepositions: ['zu', 'an'],
+  lookerVerbs: ['sah', 'blickte', 'schaute'],
   tagClauseConjunctions: ['und', 'aber'],
+  abbreviations: ['Dr', 'Prof', 'Hr', 'Fr', 'Frl', 'St', 'Hl', 'Dipl', 'Ing', 'Mr', 'Mrs', 'Nr'],
+  articles: ['der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einen', 'einem', 'einer', 'eines'],
+  titles: [
+    'herr', 'herrn', 'frau', 'fräulein', 'doktor', 'professor', 'kapitän', 'hauptmann',
+    'leutnant', 'oberst', 'general', 'major', 'graf', 'gräfin', 'baron', 'baronin', 'könig',
+    'königin', 'prinz', 'prinzessin', 'onkel', 'tante', 'pastor', 'pfarrer', 'vater', 'mutter',
+    'schwester', 'bruder', 'meister', 'kommissar', 'konsul', 'senator', 'direktor',
+  ],
 };
