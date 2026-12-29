@@ -59,7 +59,8 @@ The cause of the slow speed is not known. It is tracked in [#6703](https://githu
 [Report](https://github.com/dudarenok-maker/Castwright/issues/6399#issuecomment-8172037219), `b86e9cb49`, coqui-tts 0.27.5, Transformers 5.15.1, `COQUI_DEVICE` not set.
 
 - Coqui loaded on `mps:0`. A short chapter took 18.78 s for 17.60 s of audio, and a 51-line chapter 88.23 s for 261.87 s. No line was refused.
-- The words were right, but 11 lines had extra speech after a stray closing quote ([#6758](https://github.com/dudarenok-maker/Castwright/issues/6758)). It came from the text splitter, not from the Mac.
+- The audio check marked the long chapter Suspect. 11 lines had extra speech after a stray closing quote ([#6758](https://github.com/dudarenok-maker/Castwright/issues/6758)). It came from the text splitter, not from the Mac. With a filter for those quotes the chapter took 78.90 s for 240.57 s of audio and passed.
+- Otherwise the words were right, except that "Harbor" was a little slurred in the short chapter's title, and an extra word after "Oduvan" stayed in the filtered chapter. Neither is explained.
 
 ## 2026-12-29: book backups (A160, two of three checks)
 

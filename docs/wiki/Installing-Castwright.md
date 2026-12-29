@@ -168,8 +168,7 @@ npm run start:prod
 >
 > **Which voice engine to use on a Mac.** All three local engines run on one. On an M5 Pro
 > with 64 GB, Qwen made a chapter of 3 min 47 s in 1 min 44 s. Qwen makes 4 sentences at a
-> time on a Mac instead of 32, because batches of 16 or more can be much slower there. You can
-> change this with `QWEN_BATCH_SIZE` in `server/.env`. See
+> time on a Mac instead of 32: about as fast there, with less memory. You can change this with `QWEN_BATCH_SIZE` in `server/.env`. See
 > [Castwright on a Mac](Castwright-on-a-Mac).
 
 Open `http://localhost:8080` in your browser. If you have `mkcert` installed (see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)), Castwright uses `https://localhost:8443` instead. The `[READY]` line in the terminal shows which one.

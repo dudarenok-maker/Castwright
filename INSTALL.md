@@ -133,8 +133,7 @@ On first start the server downloads about 36 MB of Chinese and Japanese cover fo
 >
 > **Which voice engine to use on a Mac.** All three local engines run on one. On an M5 Pro
 > with 64 GB, Qwen made a chapter of 3 min 47 s in 1 min 44 s. Qwen makes 4 sentences at a
-> time on a Mac instead of 32, because batches of 16 or more can be much slower there. You can
-> change this with `QWEN_BATCH_SIZE` in `server/.env`. See
+> time on a Mac instead of 32: about as fast there, with less memory. You can change this with `QWEN_BATCH_SIZE` in `server/.env`. See
 > [Castwright on a Mac](https://github.com/dudarenok-maker/Castwright/wiki/Castwright-on-a-Mac).
 
 Open `http://localhost:8080` in your browser. If you have `mkcert` installed (see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)), Castwright uses `https://localhost:8443` instead. The `[READY]` line in the terminal shows which one.
@@ -665,7 +664,7 @@ Coqui XTTS v2 is not installed by default. To add it:
 2. Click **Install** on the Coqui card. The installer runs `pip install coqui-tts==0.27.5 -c base.txt` (respects the shared `transformers>=5.15.1,<5.16` pin) and fetches the model weights (~2 GB) in the background.
 3. Once complete, go to **Admin → Model Manager → Defaults for new books → Voice model** → pick "Coqui XTTS v2". Save.
 
-**Without a graphics card.** Coqui runs on the processor when the computer has no graphics card it can use, or when `COQUI_DEVICE=cpu` is set in `server/.env` (this works on a Mac too). It is slow there: on one Windows laptop the first line, 7 seconds of audio, took 58 seconds, about 18 of them loading the model. The Coqui card in the Model Manager says so. A graphics card that is only full does not move Coqui to the processor; the app reports that there isn't room. On an Apple Silicon Mac Coqui uses the Mac's own graphics by default. Coqui has not been tested on a Mac.
+**Without a graphics card.** Coqui runs on the processor when the computer has no graphics card it can use, or when `COQUI_DEVICE=cpu` is set in `server/.env` (this works on a Mac too). It is slow there: on one Windows laptop the first line, 7 seconds of audio, took 58 seconds, about 18 of them loading the model. The Coqui card in the Model Manager says so. A graphics card that is only full does not move Coqui to the processor; the app reports that there isn't room. On an Apple Silicon Mac Coqui uses the Mac's own graphics by default. One tester has run it there, on an M5 Pro.
 
 ## Using Gemini for TTS (cloud, free tier)
 

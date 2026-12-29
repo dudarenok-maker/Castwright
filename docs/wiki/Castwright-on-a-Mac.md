@@ -22,7 +22,7 @@ Run Castwright directly on macOS. In Docker or a Linux virtual machine, the voic
 | **Kokoro** | Processor | A chapter of 17 s took 3 s | The fastest, with ready-made voices |
 | **Coqui** | Graphics chip | A chapter of 4 min 22 s took 1 min 28 s | An optional add-on |
 
-The Qwen figure is for the standard 0.6B size, making 4 sentences at a time. The 1.7B size has not been timed on a Mac. Designing one voice took about two minutes.
+The Qwen figure is for the standard 0.6B size, making 4 sentences at a time. The 1.7B size has not been timed on a Mac. Designing one voice took about two minutes on an earlier build, before Qwen's speed was fixed.
 
 [Voice Engines](Voice-Engines) explains what each engine is for.
 
@@ -30,7 +30,7 @@ The Qwen figure is for the standard 0.6B size, making 4 sentences at a time. The
 
 **Qwen batch size** is how many sentences Qwen makes at once. On a Mac the default is **4**; on other computers it is 32. Before this change, the chapter that now takes 1 min 44 s took 11 min 34 s, because large batches used a slow part of PyTorch. Castwright now turns that part off on a Mac as well.
 
-You can change the number under **Advanced Settings → Voice batching & throughput**, or with `QWEN_BATCH_SIZE` in `server/.env`. **Qwen 1.7B batch size** (`QWEN_BATCH_SIZE_17B`) works the same way. A bigger batch needs more memory: at 32, a Mac with 64 GB used more of its disk as extra memory, and the chapter was only about 5 seconds faster. If you set 32 yourself in the past, your value still applies, so set it to 4.
+You can change the number under **Advanced Settings → Voice batching & throughput**, or with `QWEN_BATCH_SIZE` in `server/.env`. **Qwen 1.7B batch size** (`QWEN_BATCH_SIZE_17B`) works the same way. A bigger batch needs more memory: at 32, a Mac with 64 GB used more of its disk as extra memory, and the chapter was only about 5 seconds faster. If you installed Castwright before version 1.15.0, your settings file may still say 32. Open Advanced Settings and press **Clean up** when it offers to, or set both to 4.
 
 You can leave these alone:
 
