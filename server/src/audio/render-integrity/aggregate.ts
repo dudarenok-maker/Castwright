@@ -1196,6 +1196,7 @@ export async function scoreBook(
     const bReady = (anchorVecsByChar.get(b)?.length ?? 0) >= CENTROID_MIN_N ? 0 : 1;
     return aReady - bReady;
   });
+  if (orderedChars.length === 0) return { ...NO_TIERS, ...mismatchedSlugs() };
   opts?.onRosterKnown?.(orderedChars.length);
 
   /** #3524 — for a character with a current cast voice, a row whose line voice is

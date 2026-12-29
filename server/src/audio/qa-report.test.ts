@@ -407,6 +407,7 @@ describe('qa-report — srv-36 hardening: embeddings-sourced roster + characters
     });
     await writeEmbeddings(join(audioDir(dir), 'ch1.embeddings.json'), [
       { characterId: 'ren', sentenceIds: [1], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) },
+      { characterId: 'pell-hollis', sentenceIds: [1], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) },
     ], EMBEDDINGS_VERSION);
     await writeCentroids(dir, [
       { characterId: 'narrator', centroid: [1, 0, 0, 0, 0, 0, 0, 0], cleanMean: 0.9, pSevere: 0.5, pBand: 0.7, referenceKind: 'in-book' },
@@ -416,6 +417,24 @@ describe('qa-report — srv-36 hardening: embeddings-sourced roster + characters
     const report = await buildAudioQaReport(dir, [{ id: 1, slug: 'ch1' }]);
     expect(report.voiceDrift.charactersPending).toEqual(['ren']);
     expect(report.voiceDrift.charactersPending).not.toContain('pell-hollis');
+  });
+
+  it('does not count a character with no measured line as checked (#6716)', async () => {
+    const dir = await makeBook();
+    await writeJsonAtomic(join(audioDir(dir), 'ch1.segments.json'), {
+      bookId: 'b1', chapterId: 1, chapterTitle: 'One', durationSec: 10, sampleRate: 24000,
+      modelKey: 'qwen3-tts-0.6b', synthesizedAt: new Date(0).toISOString(),
+      segments: [seg({ characterId: 'narrator' }), seg({ characterId: 'ren' })],
+      characterSnapshots: { narrator: { voiceEngine: 'qwen' }, ren: { voiceEngine: 'qwen' } },
+    });
+    // ren's only line is under the duration floor: no embedding row.
+    await writeEmbeddings(join(audioDir(dir), 'ch1.embeddings.json'), [
+      { characterId: 'narrator', sentenceIds: [1], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) },
+    ], EMBEDDINGS_VERSION);
+
+    const report = await buildAudioQaReport(dir, [{ id: 1, slug: 'ch1' }]);
+    expect(report.voiceDrift.charactersOnRoster).toBe(2);
+    expect(report.voiceDrift.charactersChecked).toBe(1);
   });
 
   it('charactersNeedingRerender lists only no-current-voice marker rows (#3680): not real rows, not unscored characters', async () => {
@@ -449,6 +468,7 @@ describe('qa-report — srv-36 hardening: embeddings-sourced roster + characters
     await writeEmbeddings(join(audioDir(dir), 'ch1.embeddings.json'), [
       { characterId: 'thurid', sentenceIds: [1], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) },
       { characterId: 'ren', sentenceIds: [1], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) },
+      { characterId: 'pell', sentenceIds: [1], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) },
     ], EMBEDDINGS_VERSION);
     await writeCentroids(dir, [
       { characterId: 'narrator', centroid: [1, 0, 0, 0, 0, 0, 0, 0], cleanMean: 0.9, pSevere: 0.5, pBand: 0.7, referenceKind: 'in-book' },
@@ -589,7 +609,7 @@ describe('qa-report — srv-36 hardening: embeddings-sourced roster + characters
   /* #4454 pass 3 — the pinned builder shape the frontend `gateOff` cases are seeded from
      (src/lib/qa-report-classify.test.ts, src/components/qa-report-card.test.tsx,
      e2e/qa-report.spec.ts): a book that was never scored still reports charactersChecked as the
-     WHOLE roster (roster minus too-short verdicts), so only chaptersWithVerdicts (0 here) tells it apart. */
+     WHOLE roster (every character has a measured line and no too-short verdict), so only chaptersWithVerdicts (0 here) tells it apart. */
   it('a never-scored book reports every roster character as checked AND pending, with no mismatch', async () => {
     const dir = await makeBook();
     await writeJsonAtomic(join(audioDir(dir), 'ch1.segments.json'), {
@@ -738,7 +758,7 @@ describe('qa-report — srv-36 hardening: embeddings-sourced roster + characters
         chaptersEmbedFailed: 0,
         chaptersWithVerdicts: 0,
         charactersOnRoster: 2,
-        charactersChecked: 2,
+        charactersChecked: 0,
         charactersPending: [],
         mismatches: [],
         inconclusiveCount: 0,

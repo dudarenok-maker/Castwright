@@ -12020,8 +12020,9 @@ components:
                 chapter, but a plain re-render with the check off does not;
                 the attempted marker is what flags such a chapter as
                 couldn't-be-embedded. Unlike
-                charactersChecked (the roster minus too-short verdicts, so a
-                never-scored book reports it whole) and charactersPending
+                charactersChecked (the roster characters with a measured line,
+                minus too-short verdicts, so a never-scored book can report it
+                whole; #6716) and charactersPending
                 (read from the book-level centroids file, which outlives a
                 restructure). #4454.
             charactersOnRoster: { type: integer }

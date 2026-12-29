@@ -1459,7 +1459,9 @@ describe('scoreBook reads each segments file once, with two filters (#4321 B7, R
     await writeChapter(dir, 'broken', '{ not json', 'f', 1);
     await writeChapter(dir, 'later-d', segmentsJson(6, 'd', 'qwen', 1), 'd', 1);
     await writeChapter(dir, 'later-e', segmentsJson(7, 'e', 'qwen', 1), 'e', 1);
-    const book = chapters('plain', 'no-id', 'text-id', 'no-embeddings', 'bom', 'broken', 'unrendered', 'later-d', 'later-e');
+    // A BOM chapter with a line of a scored character, so the join itself is observable.
+    await writeChapter(dir, 'bom-a', '\ufeff' + segmentsJson(8, 'a', 'qwen', 1), 'a', 1);
+    const book = chapters('plain', 'no-id', 'text-id', 'no-embeddings', 'bom', 'broken', 'unrendered', 'later-d', 'later-e', 'bom-a');
     const expected = resolveConfiguredEngineByChar(await loadSegmentsFiles(dir, book));
     let rosterSize: number | undefined;
 
@@ -1469,7 +1471,7 @@ describe('scoreBook reads each segments file once, with two filters (#4321 B7, R
     expect(rosterSize).toBe(1);
     expect(Object.keys((await readCentroids(dir))!).sort()).toEqual(['a']);
     // The join keeps today's behaviour for a BOM file: it does not parse there.
-    expect(await verdictsOf(dir, 'bom')).toBeNull();
+    expect(await verdictsOf(dir, 'bom-a')).toBeNull();
   });
 });
 

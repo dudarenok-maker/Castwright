@@ -162,8 +162,8 @@ rendered book had no way to resume. Design spec:
    no needs-re-render listing are shown. "Nothing scored" is read off
    `voiceDrift.chaptersWithVerdicts` — the current eligible chapters holding a
    voice-match verdict row — plus a standing mismatch / inconclusive count; not
-   off `charactersPending` or `charactersChecked`, which a never-scored book and
-   a restructured one both get wrong.)
+   off `charactersChecked`, which a never-scored book gets wrong, or
+   `charactersPending`, which a restructured one gets wrong.)
 9. **The per-chapter roster used for "fully scored" is sourced from each
    chapter's `embeddings.json`, not from `characterSnapshots`/segments.json
    presence.** A character can speak in a chapter (on the snapshot) yet have

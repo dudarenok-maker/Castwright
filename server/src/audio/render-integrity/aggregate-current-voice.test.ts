@@ -1192,10 +1192,13 @@ describe('scoreBook — a character with no measured line (#6716)', () => {
     // ch2's embeddings are readable but empty (every line under the duration floor).
     await writeEmbeddings(join(dir, 'audio', 'ch2.embeddings.json'), [], EMBEDDINGS_VERSION);
     await writeCentroids(dir, [MARKER]);
+    const onRosterKnown = vi.fn();
 
-    await scoreBook(dir, CHAPTERS, ['ch2']);
+    await scoreBook(dir, CHAPTERS, ['ch2'], { onRosterKnown });
 
     expect((await readCentroids(dir))!['thurid']).toBeUndefined();
+    // Nothing to compare, so no "0 to verify" is announced.
+    expect(onRosterKnown).not.toHaveBeenCalled();
   });
 
   it('keeps the saved marker of a character with measured lines while it removes others', async () => {

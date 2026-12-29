@@ -60,8 +60,8 @@ export interface AudioQaReport {
      *  at least one voice-match verdict row. A restructure deletes that file with the chapter, but a
      *  plain re-render with the check off does NOT: the file stays, and the attempted marker is what
      *  flags such a chapter as couldn't-be-embedded (`embedShortfall`) rather than checked.
-     *  Unlike it, `charactersChecked` counts the roster minus too-short verdicts (a never-scored book reports
-     *  it whole), `charactersPending` reads the book-level centroids file (it outlives a
+     *  Unlike it, `charactersChecked` counts the roster characters with a measured line (#6716), minus
+     *  too-short verdicts (so a never-scored book can report it whole), `charactersPending` reads the book-level centroids file (it outlives a
      *  restructure), and `chaptersScored` is zeroed by any pending character. */
     chaptersWithVerdicts: number;
     charactersOnRoster: number;
@@ -356,7 +356,7 @@ export async function buildAudioQaReport(
       chaptersEmbedFailed,
       chaptersWithVerdicts,
       charactersOnRoster: stochasticCharacterIds.size,
-      charactersChecked: Array.from(stochasticCharacterIds).filter((id) => !uncheckedSet.has(id)).length,
+      charactersChecked: Array.from(stochasticCharacterIds).filter((id) => measured.has(id) && !uncheckedSet.has(id)).length,
       charactersPending,
       charactersNeedingRerender,
       charactersNeedingRerenderChapters,

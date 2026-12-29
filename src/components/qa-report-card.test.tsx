@@ -203,8 +203,8 @@ describe('VoiceMatchRow — srv-36 hardening states', () => {
     });
 
     it('(e) gate on + a partly scored book (ren pending in two of three chapters): the pending row prints the FULLY scored count, not the with-verdicts one, and still offers Resume', () => {
-      /* charactersChecked is the roster minus too-short verdicts, so it reads 2 although ren was never
-         scored; chaptersScored (1) and chaptersWithVerdicts (2) differ so the wrong field cannot pass */
+      /* charactersChecked is the measured roster minus too-short verdicts, so it reads 2 although ren was
+         never scored; chaptersScored (1) and chaptersWithVerdicts (2) differ so the wrong field cannot pass */
       renderWith({
         speakerCheckEnabled: true,
         chaptersEligible: 3,
