@@ -24,9 +24,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip \
 # Ubuntu 24.04: the validated Linux target. It has Python 3.12 (the only version
 # the sidecar accepts), which builds the runtime on first load. No ffmpeg: its
 # package brings LLVM and graphics drivers; the wizard installs a pinned build.
+# AMD's torch needs libatomic1 to load.
 FROM ubuntu:24.04 AS runtime
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    ca-certificates curl libgomp1 lsof mkcert procps python3.12 python3.12-venv tini xz-utils \
+    ca-certificates curl libatomic1 libgomp1 lsof mkcert procps python3.12 python3.12-venv tini xz-utils \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app

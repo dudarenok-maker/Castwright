@@ -149,12 +149,13 @@ export function adoptCommittedCeilingMb(): number {
    would configure for a sidecar it spawns — resolved from the SAME registry
    knobs buildSidecarEnv injects (so an explicit .env / config override is the
    expectation, while an auto/default knob means "no fixed expectation": both
-   sides auto-compute the same value on the same box). null = no expectation. */
+   sides auto-compute the same value on the same box). null = no expectation;
+   'off' = configured -1, so the sidecar must report no ceiling (#6775). */
 export function expectedSidecarCeilings(): {
-  memRestartMb: number | null;
-  vramRestartMb: number | null;
+  memRestartMb: number | 'off' | null;
+  vramRestartMb: number | 'off' | null;
 } {
-  const resolve = (key: string): number | null => {
+  const resolve = (key: string): number | 'off' | null => {
     const knob = allKnobs().find((k) => k.key === key);
     if (!knob) return null;
     const st = resolveKnob(knob);
@@ -163,7 +164,8 @@ export function expectedSidecarCeilings(): {
        auto-computes and we don't second-guess it. */
     if (st.source === 'default') return null;
     const n = Number(st.effective);
-    return Number.isFinite(n) && n > 0 ? n : null;
+    if (!Number.isFinite(n) || n === 0) return null;
+    return n < 0 ? 'off' : n;
   };
   return {
     memRestartMb: resolve('sidecar.restartMb'),
@@ -184,16 +186,20 @@ export function expectedFreeFloorMb(): number | null {
    server would configure (beyond a 1 MB float-rounding tolerance). Only
    compares dimensions where BOTH an expectation and a reported value exist —
    a missing field (older sidecar) or an auto/default config is never a
-   mismatch, so the guard can't false-fire. */
+   mismatch, so the guard can't false-fire. An 'off' expectation is met by a
+   missing or null ceiling, which is what a sidecar spawned with -1 reports. */
 export function sidecarCeilingMismatch(health: SidecarHealthProbe): string | null {
   const expected = expectedSidecarCeilings();
-  const off = (exp: number | null, got: number | null | undefined): boolean =>
-    exp !== null && typeof got === 'number' && Math.abs(got - exp) > 1;
+  const off = (exp: number | 'off' | null, got: number | null | undefined): boolean => {
+    if (exp === null || typeof got !== 'number') return false;
+    return exp === 'off' ? got > 0 : Math.abs(got - exp) > 1;
+  };
+  const shown = (exp: number | 'off' | null): string => (exp === 'off' ? 'off' : `${exp}MB`);
   if (off(expected.memRestartMb, health.memRestartMb)) {
-    return `committed-RAM recycle ceiling ${Math.round(health.memRestartMb!)}MB != configured ${expected.memRestartMb}MB`;
+    return `committed-RAM recycle ceiling ${Math.round(health.memRestartMb!)}MB != configured ${shown(expected.memRestartMb)}`;
   }
   if (off(expected.vramRestartMb, health.vramRestartMb)) {
-    return `reserved-VRAM recycle ceiling ${Math.round(health.vramRestartMb!)}MB != configured ${expected.vramRestartMb}MB`;
+    return `reserved-VRAM recycle ceiling ${Math.round(health.vramRestartMb!)}MB != configured ${shown(expected.vramRestartMb)}`;
   }
   const expectedFloor = expectedFreeFloorMb();
   for (const g of health.gpus ?? []) {
@@ -231,8 +237,8 @@ export interface SidecarHealthProbe {
       leak-saturated orphan). */
   committedMb: number | null;
   /** The sidecar's SOFT recycle signal — true once it has crossed the soft
-      committed/VRAM ceiling and intends to recycle at the next boundary. An
-      adopt target reporting this is about to self-exit, so we replace it. */
+      committed/VRAM ceiling and intends to recycle at the next gap between
+      batches or chapters. An adopt target reporting this is about to self-exit, so we replace it. */
   recyclePending: boolean;
   /** The sidecar's EFFECTIVE hard recycle ceilings (committed RAM / reserved
       VRAM, MB) — what it will actually self-exit at, after resolving its env +

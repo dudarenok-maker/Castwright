@@ -3126,12 +3126,91 @@ describe('a book that cannot be read and a design (#6429)', () => {
     expect(readPt(`${KEY}__angry`)).toBe(bytes);
   });
 
-  it("a voice recorded as the row's own is not refused", async () => {
+  /* #6702 -- the books that follow her are on the voice too, whoever it was recorded for. */
+  const recorded: Record<string, () => Promise<unknown>> = {
+    'an ordinary shared voice': async () => {},
+    "a voice recorded as the row's own": async () => {
+      const { recordSeparatedVoice } = await import('../workspace/separated-voices.js');
+      await recordSeparatedVoice('wren-uuid', { bookId: bookId('Book One'), editEpoch: '' });
+    },
+    'a "Don\'t reuse" voice': async () => {
+      const { recordSeparatedVoice } = await import('../workspace/separated-voices.js');
+      await recordSeparatedVoice('wren-uuid');
+    },
+  };
+  const panelWays: Record<string, () => Promise<{ text: string }>> = {
+    'a design': () => wrenDesign(),
+    'a redesigned mood': () => wrenDesign({ emotion: 'angry' }),
+    'Design & compare': () => wrenDesign({ preview: true }),
+    'the single-design stream': () =>
+      post('Book One', 'wren/design-voice/stream', {
+        persona: 'a bright voice',
+        sampleVoiceId: 'wren',
+        modelKey: QWEN_KEY,
+      }),
+    'the full-cast job': () =>
+      post('Book One', 'design', { modelKey: QWEN_KEY, scope: 'bases', characterIds: ['wren'] }),
+    Keep: async () => {
+      const preview = await wrenDesign({ preview: true });
+      expect(preview.status).toBe(200);
+      breakBook(bookDir('Book Three'), ['cast.json']);
+      return post('Book One', 'wren/promote-voice', {
+        previewVoiceId: preview.body.voiceId,
+        sampleVoiceId: 'wren',
+        modelKey: QWEN_KEY,
+      });
+    },
+  };
+  it.each(Object.keys(recorded).flatMap((voice) => Object.keys(panelWays).map((way) => [voice, way] as const)))(
+    '%s is refused in %s, and its file kept (#6702)',
+    async (voice, way) => {
+      start();
+      writePt(`${KEY}__angry`, 'WREN-ANGRY');
+      const linked = { matchedFrom: { bookId: bookId('Book One'), characterId: 'wren', confidence: 1 } };
+      writeBook('Book Three', 3, [designed('wren', 'wren-uuid', linked)]);
+      await recorded[voice]();
+      if (way !== 'Keep') breakBook(bookDir('Book Three'), ['cast.json']);
+      const res = await quietly(panelWays[way]);
+      expect(res.text).toContain('Book Three');
+      expect(res.text).toContain('could not be read, and it may use this voice');
+      expect(readPt(KEY)).toBe('WREN-VOICE');
+      expect(readPt(`${KEY}__angry`)).toBe('WREN-ANGRY');
+    },
+  );
+
+  it('the book she was separated from may be on her voice too, by a hand link: refused (#6702)', async () => {
     start();
+    writePt('qwen-two-uuid', 'TWO-VOICE');
+    writeBook('Book One', 1, [row('wren', { name: 'Wren' })]);
+    writeBook('Book Two', 2, [
+      designed('wren', 'two-uuid', { name: 'Wren', declinedVoiceFrom: [bookId('Book One')], declinedVoiceUuids: ['wren-uuid'] }),
+    ]);
     const { recordSeparatedVoice } = await import('../workspace/separated-voices.js');
-    await recordSeparatedVoice('wren-uuid', { bookId: bookId('Book One'), editEpoch: '' });
-    breakBook(bookDir('Book Three'));
-    expect((await quietly(() => wrenDesign())).status).toBe(200);
+    await recordSeparatedVoice('two-uuid');
+    const link = await post('Book One', 'link-prior', {
+      sourceCharacterId: 'wren',
+      targetBookId: bookId('Book Two'),
+      targetCharacterId: 'wren',
+    });
+    expect([link.status, readRow('Book One', 'wren').voiceUuid]).toEqual([200, 'two-uuid']);
+    breakBook(bookDir('Book One'), ['cast.json']);
+    const res = await quietly(() =>
+      post('Book Two', 'wren/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'wren' }),
+    );
+    expect(res.text).toContain('could not be read, and it may use this voice');
+    expect(readPt('qwen-two-uuid')).toBe('TWO-VOICE');
+  });
+
+  it('a voice first designed in a book not confirmed yet can be designed again: nobody else was given it', async () => {
+    start();
+    writeBook('Book One', 1, [designed('wren', 'wren-uuid')]);
+    writeBook('Book Two', 2, []);
+    const state = join(bookDir('Book One'), '.audiobook', 'state.json');
+    writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), castConfirmed: false }));
+    await recorded["a voice recorded as the row's own"]();
+    breakBook(bookDir('Book Three'), ['cast.json']);
+    const res = await quietly(() => wrenDesign());
+    expect([res.status, res.body.voiceId]).toEqual([200, KEY]);
   });
 });
 

@@ -13,7 +13,7 @@ import {
 import type { LanguageConventions } from './dialogue-structure/types.js';
 
 /* A line whose last mark ends a sentence or a quotation. */
-const ENDED_RE = /[.!?…"”'’»)\]][*_]*$/u;
+const ENDED_RE = /[.!?…"”'’»)\]。！？」』）】》][*_]*$/u;
 /* #6682 — `“` and `«` close German dialogue (`„…“`, `»…«`). In English `“` opens a
    quotation, so they count for German only. */
 const GERMAN_CLOSER_RE = /[“«][*_]*$/u;
@@ -308,7 +308,7 @@ export function joinWrappedLines(
   return hasWrappedLines(text.replaceAll('\n\n', '\n')) ? { reason: 'still-wrapped' } : { text };
 }
 
-/* `ENDED_RE` and the full stops and closing marks of Chinese and Japanese. */
+/* `ENDED_RE` and the full-width closing square bracket. */
 const ENDED_ANY_RE = /[.!?…”"'’»)\]。！？」』）］】][*_]*$/u;
 const MIN_UNENDED = 8;
 const MIN_AT_COLUMN = 0.6;

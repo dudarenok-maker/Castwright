@@ -147,7 +147,7 @@ This adds no setting to the numbered groups, so their knob count is unchanged.
 | Ending tail words | Trailing source words required present for "ending found" | 8 | integer | live | medium |
 | Min duplicated-sentence run | Smallest contiguous dup run flagged as repeat-loop | 4 | integer | live | medium |
 | Coverage-guard retries | Re-runs when stage-2 coverage fails; 0 disables the guard | 2 | integer | live | medium |
-| Stage-2 output shape | What the model returns when it attributes sentences. "full": every sentence with its text. "compact": speakers only, for sentences the server numbers; a reply that fails the checks is redone in full. "shadow": a measurement mode that also makes the compact call and a second full call, and keeps the first full call's result. "compact" and "shadow" apply to English books analysed by a local model or an OpenAI-compatible endpoint (not Gemini, for now), with the dialogue-structure engine on and the attribution prompt unedited, to chapters without line breaks inside their paragraphs, or whose broken lines can be joined first (PDFs and text files often have them) | compact | full, shadow, compact | live | medium |
+| Stage-2 output shape | What the model returns when it attributes sentences. "full": every sentence with its text. "compact": speakers only, for sentences the server numbers; a reply that fails the checks is redone in full. "shadow": a measurement mode that also makes the compact call and a second full call, and keeps the first full call's result. "compact" and "shadow" apply to English, German, Spanish, French, Japanese and Chinese books analysed by a local model, English, German, Spanish and French books analysed by Gemini, and English books analysed by an OpenAI-compatible endpoint, with the dialogue-structure engine on and the attribution prompt unedited, to chapters without line breaks inside their paragraphs, or, in English only, whose broken lines can be joined first (PDFs and text files often have them) | compact | full, shadow, compact | live | medium |
 
 ## 3. Analyzer prompts & skills
 
@@ -356,10 +356,10 @@ the table's risk column shows each correctly.
 | Speaker-embed (ECAPA) idle TTL (s) | Idle secs before freeing ECAPA model | 120 | integer, min 0 | restart · sidecar | high |
 | Coqui (XTTS) idle TTL (s) | Idle secs before a VRAM-starved op may reclaim resident XTTS (~3GB); no watchdog | 30 | integer, min 0 | restart · sidecar | high |
 | Disable torch MKLDNN | Curb variable-shape CPU host-RAM leak; no-op on CUDA | `false` | boolean | restart · sidecar | high |
-| Soft recycle threshold (MB committed RAM) | Clean chapter-boundary recycle trigger; 0 disables | 0 | integer, min 0 | restart · sidecar | high |
-| Hard restart threshold (MB committed RAM) | Sidecar self-exits at this RAM; 0 = auto (70% of total) | 0 | integer, min 0 | restart · sidecar | high |
-| Soft VRAM recycle threshold (MB reserved) | Recycle trigger; 0 = auto (90% of device VRAM) | 0 | integer, min 0 | restart · sidecar | high |
-| Hard VRAM restart threshold (MB reserved) | Self-exits to reset CUDA context; 0 = auto (98% of VRAM) | 0 | integer, min 0 | restart · sidecar | high |
+| Soft recycle threshold (MB committed RAM) | Clean recycle trigger (between batches or chapters); 0 disables | 0 | integer, min 0 | restart · sidecar | high |
+| Hard restart threshold (MB committed RAM) | Sidecar self-exits at this RAM; 0 = auto (70% of total, at least 32 GB), -1 = off ([how to change it](#changing-the-voice-engines-ram-limit)) | 0 | integer, min -1 | restart · sidecar | high |
+| Soft VRAM recycle threshold (MB reserved) | Recycle trigger; 0 = auto (90% of device VRAM), -1 = off | 0 | integer, min -1 | restart · sidecar | high |
+| Hard VRAM restart threshold (MB reserved) | Self-exits to reset CUDA context; 0 = auto (98% of VRAM), -1 = off (the per-card check stays on) | 0 | integer, min -1 | restart · sidecar | high |
 | Per-card VRAM free floor (MB) | Absolute free-VRAM floor before recycle | 1024 | integer, min 0 | restart · sidecar | **medium** |
 | GPU VRAM reserve cap (MB) | Ceiling on the per-device safety cushion held back from every capacity-aware GPU admission (actual cushion = min(5% of that device's own VRAM, this cap)) | 500 | integer, min 0 | restart · sidecar | high |
 
@@ -415,6 +415,40 @@ knobs in the rest of this group still apply — the idle-eviction TTLs and the
 RAM/VRAM recycle-and-restart thresholds. See
 [Troubleshooting](Troubleshooting#gpu-capacity--vram-placement) if an op
 won't place on a card it should fit, or the eGPU drops off the bus.
+
+### Changing the voice engine's RAM limit
+
+The voice engine restarts itself when its memory use (committed RAM) reaches
+this limit. Automatic is 70% of your computer's RAM, and at least 32 GB. On a
+computer with 32 GB of RAM or less, that is not below the RAM it has: to restart
+earlier, set a lower value. To go higher, or to remove the limit:
+
+1. Open **Admin**, then **Advanced configuration**, and open the group **GPU
+   arbitration, memory & lifecycle**.
+2. Type a value in **Hard restart threshold (MB committed RAM)**. It is in MB
+   and replaces the automatic limit: `48000` is about 48 GB. `-1` means no
+   limit. `0` goes back to automatic.
+3. Click **Restart sidecar** in the banner that appears. If Castwright has
+   stopped restarting the voice engine, quit Castwright and start it again
+   instead.
+
+**If the field is greyed out and marked `.env`**, a `SIDECAR_RESTART_MB` line in
+`server/.env` is set. It wins over Settings.
+
+- To change the limit there, edit that line (`SIDECAR_RESTART_MB=48000`), save,
+  then quit Castwright and start it again.
+- To use the field instead, delete the line or put `#` in front of it, then quit
+  Castwright and start it again. If the line is `SIDECAR_RESTART_MB=0` (older
+  installs often have it), the **Clean up** button in the notice about leftover
+  defaults on the same page does this for you. It comments out every line that
+  only repeats a default. The field unlocks after you quit Castwright and start
+  it again; restarting only the voice engine is not enough.
+
+With a limit that is too high, or none, memory can run out: the computer can
+slow to a crawl, or the voice engine can crash.
+
+This limit is for the computer's RAM. **Hard VRAM restart threshold**
+(`SIDECAR_VRAM_RESTART_MB`) is a different limit, for the graphics card.
 
 ## 10. Analyzer rate limits
 

@@ -123,6 +123,15 @@ beforeEach(() => {
 });
 
 describe('GET /api/setup/readiness — orchestration wiring', () => {
+  it('passes a RAM-limit trip on to the voice engine blocker (#6775)', async () => {
+    getActiveSupervisor.mockReturnValue({
+      tripEvent: () => ({ card: null, residentEngines: [], ramLimit: true }),
+      exhaustedEvent: () => false,
+    });
+    const res = await request(makeApp()).get('/api/setup/readiness');
+    expect(JSON.stringify(res.body.blockers.sidecar)).toMatch(/RAM limit/);
+  });
+
   it('a parked voice engine reads as "runtime not set up", not as gave up (#433)', async () => {
     getActiveSupervisor.mockReturnValue({
       tripEvent: () => null,

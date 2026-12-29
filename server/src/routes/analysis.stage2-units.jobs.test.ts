@@ -45,6 +45,27 @@ vi.mock('../analyzer/capacity.js', async (importOriginal) => {
     }),
   };
 });
+/* The book's language, when a test sets one; otherwise there is no book and the
+   job reads it as English. */
+const book = vi.hoisted(() => ({ language: undefined as string | undefined }));
+vi.mock('../workspace/scan.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/scan.js')>();
+  return {
+    ...actual,
+    findBookByManuscriptId: async (id: string) =>
+      book.language
+        ? /* A folder and a manuscript file that do not exist: nothing is read or written. */
+          ({
+            bookDir: '/test-language-override',
+            state: {
+              manuscriptId: id,
+              language: book.language,
+              manuscriptFile: 'nonexistent-manuscript.txt',
+            },
+          } as never)
+        : actual.findBookByManuscriptId(id),
+  };
+});
 vi.mock('./ollama-health.js', () => ({
   detectOllamaDevice: vi.fn(async () => 'unknown'),
   unloadResidentOllama: vi.fn(async () => {}),
@@ -61,6 +82,7 @@ beforeEach(() => {
 afterEach(() => {
   picked.pipelined = false;
   picked.clamped = false;
+  book.language = undefined;
   Object.assign(UNIT_LANGUAGES, table);
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -203,12 +225,17 @@ describe.each(['main', 'subset'] as const)('%s job: the units gate reads its own
 
   /* The shipped language table and the knob's default (compact). */
   it.each([
-    ['gemini', false],
-    ['local', true],
-  ] as const)('English on %s makes a units call: %s', async (engine, short) => {
+    ['en', 'gemini', true],
+    ['en', 'local', true],
+    ['ja', 'gemini', false],
+    ['ja', 'local', true],
+  ] as const)('a %s chapter on %s makes a units call: %s', async (language, engine, short) => {
     vi.stubEnv('STAGE2_OUTPUT_SHAPE', undefined);
+    book.language = language;
     const phase1 = doubles();
-    await runJob(kind, selection(doubles().analyzer, engine), selection(phase1.analyzer, engine));
+    await runJob(kind, selection(doubles().analyzer, engine), selection(phase1.analyzer, engine), {
+      body: language === 'ja' ? '彼は歩いて家に帰った。'.repeat(20) : undefined,
+    });
 
     expect(phase1.units.mock.calls.length > 0).toBe(short);
     expect(phase1.full.mock.calls.length > 0).toBe(!short);
@@ -282,6 +309,8 @@ describe.each(['main', 'subset'] as const)('%s job: the units gate after a fallb
 
   beforeEach(() => {
     vi.stubEnv('ANALYZER_OLLAMA_CONCURRENCY', '1');
+    /* Short on local, full on Gemini, so the switch shows. */
+    book.language = 'ja';
   });
 
   it('asks Gemini for full text from the chapter after the switch', async () => {

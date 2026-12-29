@@ -58,22 +58,22 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 39 |
-| **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 40 |
+| **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 13 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 12 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 12 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**62 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A161 -->
+<!-- next-id: A163 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -95,7 +95,7 @@ Voice cloning (ingest, consent, Qwen and Coqui clones, the resolver that refuses
 - **D-02, spot-listen (by ear).** The full-book render passed its other criteria on 2026-12-27. Still owed: play `C:\Claude\Projects\castwright-listening-checks\register-A1-D02__fs-38-voice-cloning__wren-same-voice-whole-book\A1-D02-wren-clone-ch3-ch4.mp3` (all 13 Wren lines of chapters 3 and 4, the whole book apart from two excluded title pages) and confirm the character sounds identical throughout. The export step was not run.
 - **E-06, designed voice on a Coqui book (by ear).** Generate a chapter for a character with a designed Qwen voice and no Coqui artifact, on a Coqui-routed book. This triggers the lazy derive from the retained calibration clip. Listen to the result against the stock Coqui catalogue voice it replaces and record better, worse or about the same, plus any artifacting. It is a recorded verdict, not a pass or fail. The ear kit is staged at `C:\Claude\Projects\castwright-listening-checks\register-A1-B03-and-E06__fs-38-voice-cloning__clone-sounds-like-person\LISTEN-fs38-wave12.md`, but its Coqui-derive half could not be produced on 2026-09-06 for lack of GPU memory.
 
-**Also owed, not counted in the 8:**
+**Also owed, not counted in the 6:**
 
 - **C-20, designed-voice half.** C-20 passed for a cloned voice only. Repeat it for the designed-voice self-heal path (C-17's setup: delete a designed voice's `.pt`, start generating, press Pause during the "Preparing voice…" window): it must read as a pause, with no `cloned-voice-broken` toast, no chapter-failure banner, no `generationState: 'failed'` in `state.json`, and resuming must complete the chapter. Not attempted on 2026-09-04.
 - **Preparing-voice phase (#1813, post-32 check).** Render a chapter with a Repairable cloned voice or a self-healing designed voice; the Generate screen must show a "Preparing voice — `{character}`" step with its own pill before synthesis begins. For a character with no library voice, the phase must never appear. The run sheet's step list and its KL-f "expected" text do not yet describe this phase.
@@ -274,6 +274,37 @@ Record each verdict on #3374, plus the line of `onbox-batch-results/a31.md` it s
 
 **Criteria:** [`fs38-wave3-onbox-acceptance.md`](fs38-wave3-onbox-acceptance.md), section `#2026 — additional acceptance criteria: Russian XTTS quality`. Issue [#2026](https://github.com/dudarenok-maker/Castwright/issues/2026) (closed), PR [#2050](https://github.com/dudarenok-maker/Castwright/pull/2050).
 
+### A161 · The app runs AMD from setup to a chapter on the Radeon 780M ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340), [#1335](https://github.com/dudarenok-maker/Castwright/issues/1335)) · **this PC's built-in Radeon 780M, at a time agreed with the owner**
+
+AMD installs moved to newer ROCm builds of torch. The Windows installs were run with the chip hidden, so the app itself has not run on an AMD chip with these versions.
+
+**Owed:**
+
+- **Card check.** With `ACCELERATOR=amd` and without `HIP_VISIBLE_DEVICES`, setup runs the card check on the 780M, it exits 0 and the stamp is `amd`.
+- **App.** The app starts with `ACCELERATOR=amd` and reports the AMD card.
+- **Voice design.** A VoiceDesign voice can be made.
+- **Chapter.** One short chapter renders on the card.
+
+**Proven so far:** On 2026-12-29, with the chip hidden (`HIP_VISIBLE_DEVICES=-1`): `torch.cuda.device_count()` was 0; a new install at a 76-character path and an update over `main`'s torch 2.8 runtime ended with the stamp `amd` and torch `2.11.0+rocm7.14.1`; a forced failure of the AMD package list and a 77-character path each ended as a clean CPU runtime ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340) comments). Qwen on its own spoke on this chip on 2026-12-26, with `qwen-tts` 0.1.1 and Transformers 4.57.3 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335)).
+
+**Setup:** This PC, with `ACCELERATOR=amd` set because it also has NVIDIA cards. Agree a time with the owner first. Never stop a run on the chip early, because it can stay hung until a reboot (ROCm/TheRock#10822); close the app only when the chapter is finished and the engine is idle.
+
+**Criteria:** The bullets above; plan [314, "Task 8"](../features/314-amd-rocm-torch.md); issue [#6340](https://github.com/dudarenok-maker/Castwright/issues/6340).
+
+### A162 · AMD's Windows files install in a long folder when Windows long paths are on ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340)) · **this PC, with Windows long paths turned on with the owner's agreement; no GPU work**
+
+The path check lets the AMD install go ahead in a folder longer than 76 characters when `LongPathsEnabled` is 1. The documents say that long paths should lift the limit, because no install has tried it.
+
+**Owed:**
+
+- **Install at 100 characters.** With long paths on, `ACCELERATOR=amd` and `HIP_VISIBLE_DEVICES=-1`, run `bootstrap-venv.mjs` with `SIDECAR_VENV_DIR` at 100 characters. It ends with the stamp `amd`, and `import torch` works.
+
+**Proven so far:** Not yet run. The two installs at the path limit on 2026-12-29 ran with long paths off ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340)).
+
+**Setup:** This PC, about 20 GB free, and the owner's agreement to turn on long paths. The Radeon stays hidden.
+
+**Criteria:** The bullets above; plan [314, "Task 8"](../features/314-amd-rocm-torch.md); issue [#6340](https://github.com/dudarenok-maker/Castwright/issues/6340).
+
 ---
 
 ### A105 · Qwen base17 eviction guard and _DEVICE_LEDGER serialization ([#2752](https://github.com/dudarenok-maker/Castwright/issues/2752), PR [#2790](https://github.com/dudarenok-maker/Castwright/pull/2790)) · **single 8 GB GPU card, Qwen VoiceDesign 1.7B resident, real sidecar with base17 weights**
@@ -369,25 +400,6 @@ How to get such a book: a `fixable: true` row needs a severe voice-mismatch on a
 How to trigger: `POST /api/books/<bookId>/chapters/<chapterId>/audio-qa-repair` (an SSE stream). The Listen view button "Re-record the flagged lines in this chapter" is the trigger, not Fix audio (which posts to `…/splice`); it appears only when the chapter's `audioQa.status` is `suspect` (signal QA), so for an acoustic-only chapter send it directly: `curl.exe -N -X POST -H "Content-Type: application/json" -d '{"dryRun":false}' http://localhost:8080/api/books/<bookId>/chapters/<chapterId>/audio-qa-repair` (use `curl.exe`; in Windows PowerShell 5.1 the JSON body may need `'{\"dryRun\":false}'`; omitting `dryRun` runs a read-only scan). Loopback requests bypass the LAN token; only in LAN HTTPS mode with `LAN_AUTH_TOKEN` set, from another device, use `https://<host>:<port>` and present the token.
 
 **Criteria:** the observations above. Issue [Castwright#3414](https://github.com/dudarenok-maker/Castwright/issues/3414); related fix [#3524](https://github.com/dudarenok-maker/Castwright/issues/3524) (an in-book centroid row that recorded a voice the character no longer has is dropped too; a legacy in-book row with no recorded voice is kept until a line is re-rendered in the new voice and scored).
-
-### A113 · Live structured output — Test action ([#3084](https://github.com/dudarenok-maker/Castwright/issues/3084), PR #3595) · **GPU box with Ollama + a llama-swap endpoint on one card; a Gemini key; a small-context vLLM or an OpenRouter endpoint**
-
-The Test action (Advanced Settings → Analyzer rate limits → **Test**) runs a control request with no structured output, then one request per mode (`schema` with a marker key, `json`). Unit tests use fake transports; only real servers show whether real models finish the probes and whether the recorded outcome matches what the model does. This row gates Gemini's `schema` default.
-
-**Owed:**
-
-- Run **Test** (configured) and **Test every mode** on `qwen3.5:4b` (Ollama), one `gemma-*` model, one `gemini-*` model, and a llama-swap endpoint model with thinking on and off. Compare each record with a hand request in the same mode: `ignored` must match output without `cw_probe_marker`, `enforced` output with it.
-- Thinking models produce a record: `gemini-3.6-flash` in its default `json` mode and the llama-swap Qwen3 model with thinking on each end with a saved record, not a 502 saying `finish=length`. Note the output cap the requests carried (server log or request dump).
-- Small context never records `rejected` by size: on a vLLM endpoint with a small served context (for example `--max-model-len 8192`) or an OpenRouter model whose `max_completion_tokens` exceeds its remaining context, run **Test every mode**. No mode the model accepts shows `rejected`; a size-limit 400 answers 502 "inconclusive" and saves nothing.
-- A failed test keeps the earlier record: stop the llama-swap server, run **Test**, and confirm the Settings row still shows the previous outcome and date.
-- Record each Gemini entry's `structuredOutput.dropped` from `GET /api/analyzer/models`.
-- Change the endpoint's base URL: the record disappears from the catalog entry.
-- Re-pulled Ollama model: with a saved record for `qwen3.5:4b` (note its `digest`), pull a different build of that tag so `ollama list` shows a new digest. The catalog entry loses the record, and an analysis on that model starts instead of refusing on the old verdict.
-- Real chapters (added by PR #3710): run one chapter in `schema` mode on the llama-swap endpoint (thinking on, then off), on a `gemma-*` and on a `gemini-*` model. Record that `enforced` runs never need the validation retry for missing required keys, Gemini `schema` attribution quality against `json` on the same chapter, and for the thinking-on llama-swap model and `gemini-3.6-flash` that no `analyzer-reasoning-overflow` occurs where the Test recorded `enforced` or `accepted`.
-
-**Setup:** GPU box with Ollama and a llama-swap endpoint on one card, a Gemini key, and either a small-context vLLM endpoint or an OpenRouter key. `gemini-3.6-flash` allows 20 requests a day. The Gemini 503s seen in the 2026-11-26 batch run may recur.
-
-**Criteria:** run sheet [`3084-openai-analyzer-onbox-acceptance.md`](3084-openai-analyzer-onbox-acceptance.md) section 6 (items 1 to 10; its Result lines are still blank). Issue [#3084](https://github.com/dudarenok-maker/Castwright/issues/3084), PR #3595, extended by PR #3710.
 
 ### A115 · Long silent prefill completes on an endpoint ([#3084](https://github.com/dudarenok-maker/Castwright/issues/3084), PR #3710) · **slower card of a 2-card box, llama-swap with a ≥64k-context model**
 
@@ -769,7 +781,7 @@ The capacity rule, the two new eviction steps and the Qwen tier rule are unit-te
 
 **Owed:**
 
-- **Standard and Quality characters in one Qwen chapter, with one Kokoro fallback line.** The two Qwen tiers never evict each other: the log shows no `Qwen 0.6B Base unloaded (evicted for admission)` and no `Qwen 1.7B-Base unloaded (evicted for admission)` line during the chapter, and each tier loads once. An idle Kokoro may be freed (`evicted step kokoro`) before a Qwen load. Record reserved memory with both tiers resident and whether a soft or hard restart follows. **Failed on 2026-12-29:** the sidecar crossed the hard limit mid-chapter (8856 MB reserved), drained for 3 minutes and restarted; the chapter still finished. [#6728](https://github.com/dudarenok-maker/Castwright/issues/6728) must be fixed before this is re-run.
+- **Standard and Quality characters in one Qwen chapter, with one Kokoro fallback line.** Within one sidecar process the two tiers never evict each other (no `... unloaded (evicted for admission)` line for either Qwen tier) and each loads once. An idle Kokoro may be freed (`evicted step kokoro`) before a Qwen load; a Kokoro load that finds no room logs the new `on the processor` line. Record reserved memory with both tiers resident. **Pass:** no hard-limit line (`breached the restart limit`) and no `drain grace ... expired` line; if the soft threshold is crossed mid-chapter, the server log shows the mid-chapter restart line from #6754 once, the sidecar restarts between two batches, and the chapter finishes with the lines made before the restart kept. **Failed on 2026-12-29:** the sidecar crossed the hard limit mid-chapter (8856 MB reserved), drained for 3 minutes and restarted; the chapter still finished. Fixed by [#6728](https://github.com/dudarenok-maker/Castwright/issues/6728); re-run on the same card and book.
 - **The smallest card at hand.** If a 4 GB or 6 GB card is available, load Coqui on it, then render a Quality (1.7B) line: both must still load, with the warning if over the threshold, and no `noCapacity` from the batch route.
 - **Two cards.** On the 2-card boot (not pinned to one card), render a chapter that opens on a Quality voice and then uses a Standard one. Both tiers load on the same card (`beside` warnings and `GET /api/sidecar/health` name one Qwen device), and neither moves during the chapter.
 
@@ -863,73 +875,19 @@ Plan 291 replaced four fresh-to-prior matchers with one (`matchFreshToPrior`) an
 
 **Criteria:** Run sheet [`cast-id-drift-onbox-acceptance.md`](cast-id-drift-onbox-acceptance.md) §12 (steps 1 to 6 and their `Result:` lines); plan 291 "Manual acceptance walkthrough"; issue [#4031](https://github.com/dudarenok-maker/Castwright/issues/4031).
 
-### B110 · Does recovery fix merged paragraphing on a real book? ([#2254](https://github.com/dudarenok-maker/Castwright/issues/2254)) · **local Ollama analyzer (model recorded), the owner's library on the box; no TTS**
-
-Recovery (mid-paragraph turn recovery in the structure engine) is on by default and the `MERGED_TURNS_DEGRADED` threshold of 10 is provisional until step 1 runs; blocker 1 closes only on step 2's 1A verdict. Neither the library-wide false-positive check nor the 1A speaker measurement can run in a PR: they need the owner's library and a local Ollama model.
-
-**Owed:**
-
-- Step 1, the library legibility scan over every format, on the imported text. Record: each book's maximum legibility; the worst imported paragraph of each flagged chapter (count and first 400 characters) judged merged or clean; every chapter judged clean at 10 or more (a breach of the provisional threshold), with its chapter, count and format; chapters labelled extractor-merged ([#4217](https://github.com/dudarenok-maker/Castwright/issues/4217)), listed as true positives; line-wrapped books of any format, with the arm that flagged them (share or count), and their breaches counted; the stray-break check of every book with continuation lines, line-wrapped or not; files that could not be parsed, with their error messages, and unsupported files listed apart by extension, on the build recorded; each book's dash-turn density (total and per 1,000 words); the clean dialogue-dense ru dash books by title (the provisional label needs at least one), and non-ru Cyrillic books listed separately; the 26 books of the #2254 corpus comment, each marked scanned or not; and the label outcome (which condition failed if it stays provisional).
-- Step 2, *Ночной дозор*, the 3 chapters with the most hidden turns that clear the 80% alignment floor, one live capture each, one at a time; a chapter below the floor is swapped for the next by hidden-turn count (at most two swaps). Record each chapter's alignment, `flagOnly` and status (picked, swapped out, captured but not used, or superseded), and the replay control (pass or void).
-- Step 2, 1A: the sentences whose post-crossExamine speaker recovery changed, on vs off, per model sentence: the counts over all sentences and over turn sentences, the narrator share on vs off, and each changed sentence's class; swapped-out and captured-but-not-used chapters' 1A counts, apart and outside the verdict.
-- The confident decisions on turn sentences by class and reason, including the engine's `narration-demote` overrides (a report, no verdict), and one blind hand-check of up to 30 sentences with `n`, `I`, `R` and `U` (and the seed and p-values for a sample).
-- The outcome (not a pass bar): 1A *improves the speakers*, *makes them worse*, *no clear direction* or *changes no speaker*, decided by the counts when 30 or fewer sentences changed (*improves* at `I − R ≥ 3`, *worse* at `R − I ≥ 1`), otherwise by an exact finite-population test of the same claims (one-sided 0.025 for *improves*, 0.10 for *worse*). A void 1A (any captured chapter's control failed), or one not computed (no chapter cleared the floor), does not discharge; every other outcome does. A not-computed 1A is recorded and the captures are checked for a defect: if one is found, it is fixed and the chapters it affects are captured again; if none is, one re-roll is made. Either way the pick re-walks the candidates from the head, reusing every non-defective capture, with the swap cap reset. A not-computed 1A with no defect found once the re-roll is spent is recorded with its reason, and the run stops for the owner; the row stays open. Post the scan tables, the verdict, the class report, who and when on #2254.
-
-**Setup:** A local Ollama analyzer on the owner's default analysis model (passed to the runner as `--model` and recorded), `analyzer.structure.enabled = true`, `allowCloudFallback: false`, no TTS, the owner's library (Calibre and the workspace) on the box. Record the build the run used. No re-imports: the tools write only their reports, captures and text dumps, to a scratch directory outside the workspace, and read the workspace without the scan's self-heal (the runner turns VRAM telemetry off; the stage runner's git-ignored `server/handoff/{inbox,outbox}/ab-*` files are the one other write). Every re-capture uses the same model and the owner's saved analyzer settings as the first capture; the runner refuses another `--model` or a change to the effective value of any `analyzer.*` registry key, the reasoning level, the request payload (recorded as a digest) or the effective stage-2 chunk budget, naming the differing keys. Wall-clock: none for step 1; step 2 is about 1.1 to 2.8 hours per capture round with no swap, about 1.6 to 3.9 hours with the likely first swap (ch7), about 5.3 hours at worst (ch7 and ch1) and about 10.6 hours at worst with the one re-roll (estimated on the 2026-09-05 model). The hand-check needs a person.
-
-**Criteria:** Run sheet [`paragraph-degradation-onbox-acceptance.md`](paragraph-degradation-onbox-acceptance.md) §1 (scan), §2 (capture, measurement, blind hand-check, verdict) and §3 (closing the row); issue [#2254](https://github.com/dudarenok-maker/Castwright/issues/2254).
-
----
-
----
-
 ### B113 · A real analyzer run on the sitting book stops attributing quoted fragments in narration, and loses no spoken line ([#6028](https://github.com/dudarenok-maker/Castwright/issues/6028), replay [#6031](https://github.com/dudarenok-maker/Castwright/issues/6031)) · **a real local Ollama analyzer; the sitting book on a scratch copy of the workspace; no TTS**
 
 The dialogue parser no longer emits a quoted fragment inside a narration sentence as a `speech` span (`docs/testing/6028-embedded-quote-calibration.md`). A parser replay over the corpus and over the sitting book's chapters 7 and 8 shows the structure change (speech spans added: 0), but only a real analyzer run shows what the analyzer then does with that structure: whether the narrator-read spoken spans fall and whether any character-attributed spoken line is lost.
 
 **Owed:**
 
-- Re-analyse the sitting book, located by manuscript id and never named, on a scratch copy of the workspace, then run `LIST_NARRATOR_SPOKEN=1 node scripts/measure-attribution.mjs` against the copy. Observe that chapter 7's narrator-read spoken spans fall from 23 of 163 and chapter 8's from 17 of 170 to roughly the one genuine miss each way ([#5982](https://github.com/dudarenok-maker/Castwright/issues/5982)), and that the book's character-attributed spoken lines do not fall. Record the model, the build and the counts before and after.
+- Show that the book's character-attributed spoken lines did not fall. That needs both analyses read by the same parser: the one before the change was not kept, so analyse the book once on a build from before the parser change ([#6030](https://github.com/dudarenok-maker/Castwright/issues/6030)) and once after it, on a scratch copy of the workspace, and compare `attributableSpoken` minus `narratorIdSpoken` with `scripts/measure-attribution.mjs`. Look at the split lines too (one spoken line, more than one speaker): they rose from 193 to 224.
+
+**Proven so far:** On 2026-12-29 the whole book was re-analysed on `qwen38-cw-iq3-80k` (full format, context 32768, build `b86e9cb49`): 9 of 9 chapters, no errors. Narrator-read spoken spans fell from 23 of 163 to 6 of 143 in chapter 7, from 17 of 170 to 2 of 154 in chapter 8, and from 100 of 2,122 to 33 of 2,019 in the book. Lines given to a character went from 1,794 (84.5% of spoken spans) to 1,737 (86.0%). The parser now counts 103 fewer spans as speech, so part of that fall is quoted fragments that no longer count; how much is not known.
 
 **Setup:** A local Ollama analyzer (model recorded), structure engine on, `allowCloudFallback` off, no TTS. Work on a scratch copy of the workspace; never write to the owner's library, and never name the book, its author or its path in a comment, a commit or a doc.
 
 **Criteria:** Issue [#6028](https://github.com/dudarenok-maker/Castwright/issues/6028) and its replay write-up in `docs/testing/6028-embedded-quote-calibration.md` ("Replay"); the before figures are in `docs/testing/5982-ch7-ch8-narrator-spoken.md`.
-
----
-
-### B112 · Stage-2 numbered units on a real local model ([#2366](https://github.com/dudarenok-maker/Castwright/issues/2366), plan [298](../features/298-stage2-compact-output.md)) · **the eGPU box, local analyzer at its usual context size, no TTS sidecar**
-
-The numbered-units shape for stage 2 (`analyzer.stage2.outputShape`, default `compact` since 2026-12-24, by owner decision ahead of this re-run) is pinned by unit tests against mocks. Only a real model can show whether its reject rate, speaker agreement, shift runs, token saving and lost speakers clear the go bars. **Run 1 (2026-12-23/24, build `0fc681f8`) failed** on the old shape; the reply now carries the unit number (`[number, firstWord, speaker]`), and no line below has been run on it. `shadow` makes a units call, today's full-text call (fullA) and a second full-text call (fullB, the control) for every call that passes the gate. English only; neither this row nor the Group E row can be run by an agent task. Both are still owed. This row checks a live default instead of gating a flip; the Gemini engine does not use the shape since 2026-12-25 (see E125). On the local model the numbered shape has only been measured by an offline replay harness.
-
-**Owed:**
-
-- Schema probe: one `shadow` call on Ollama and on the OpenAI-compatible endpoint (structured output on, then off); each request accepted with `stage2UnitsGrammarSchema`, each reply parsed under `stage2UnitsSchema` with numbers exactly 1..N, and whether it came back minified recorded.
-- Reject screen: a `compact` run over 100 units calls; more than 5 rejects in the first 100 stops the row. Tabulate `aligned=` per chapter (below 80% the structure engine corrects nothing).
-- `shadow` on chapters of two English books (copies) and on *The Coalfall Commission*, until the minimum sample is reached (100 units-attempted calls and 200,000 compared characters), without stopping early because of rejects (stop early only when bar 3 or bar 5 has failed). Record from the shadow records: reject rate and reasons, runner retries, units-vs-fullA and fullB-vs-fullA speaker and emotion disagreement, `unlocatedChars` and excluded records, `serverStampedEmotions`, SH-RUN flags by class (`shift` / `speech-only`) with run position, the `controlShRun` rate, `evRun`, echo counts, splits used, mixed units, unknown speakers, lost-speaker cases, the token ratio (reasoning off), and wall clock.
-- `compact` on the same chapters. Record wall clock per chapter, the count of `fallback` lines, and the narrator share against a run with the knob at `full`. Run the walkthrough's steps 2 to 4.
-- Endpoint leg: `shadow` then `compact` on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.
-- Read the speech units that differ between units and fullA, up to 50, picked by script, the two answers in random order (reported to the owner, not a bar).
-- Gate legs, each after clearing the handoff directory (the first three passed in run 1; the gate code has changed since, so run all five; the fourth and fifth, for the wrapped-lines gate, are new and have not been run): with the knob at `compact`, a Russian chapter logs `skipped: language=ru engine=local` once and writes no `stagec2-ch*` file; with `prompt.sentenceAttribution` forked, the fork skip line appears once and no `stagec2-ch*` file is written; with `analyzer.structure.enabled` off, `skipped: analyzer.structure.enabled is off` appears once and no `stagec2-ch*` file is written; with the knob at `compact`, one prose chapter of an English PDF logs `joined wrapped lines ch=<id>` once, writes a `stagec2-ch*` file, and the sentences shown for it are whole; with the knob at `compact`, one prose chapter of an English hard-wrapped `.txt` with blank lines between its paragraphs logs `joined wrapped lines ch=<id>` once, writes a `stagec2-ch*` file, and the sentences shown for it are whole: none is cut at a line end of the file, and none has a stray hyphen.
-- Pass (the go bars, as defined in the plan's "Rollout"; the script's verdict is not `insufficient`): reject rate ≤ 5%; pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA + 0.5 points; zero `shift` runs in accepted replies (every run, not only the longest); no lost speaker (bar 5, each case read by a person); no stored sentence carries a `[tag]`; pooled output-token ratio ≤ 0.40 with reasoning off, fallbacks and rejects included. Wall clock and with-reasoning figures are reported, not bars.
-
-**Setup:** The eGPU box, local analyzer at its usual context size (model recorded), structure engine on, `allowCloudFallback` off, two English books the operator owns. Reasoning off. Every measured run on a copy of the book.
-
-**Criteria:** Plan [298](../features/298-stage2-compact-output.md) "Shadow mode" and "Rollout"; run sheet [`2366-stage2-units-onbox-acceptance.md`](2366-stage2-units-onbox-acceptance.md) (section 4); issue [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366). Every figure comes from `npx tsx server/scripts/stage2-units-aggregate.ts`.
-
----
-
-### B114 · Script review keeps a speaker the engine kept against the structure ([#6492](https://github.com/dudarenok-maker/Castwright/issues/6492), PR [#6536](https://github.com/dudarenok-maker/Castwright/pull/6536)) · **a real local Ollama review model; a scratch copy of an analysed book; no TTS**
-
-The analysis now keeps a cast member the model named when a tag, a pronoun or turn-taking points to somebody else, and script review gets `[structure: speech, structure names <Name>]` with an instruction to keep the current speaker unless the text clearly shows otherwise. Unit tests pin the hint; how a real review model acts on that wording is not measured.
-
-**Owed:**
-
-- Analyse an English book, then run script review on a chapter short enough to be reviewed in one call. In `server/handoff/inbox/<manuscript>-stagereview-ch<N>.md`, count the lines that hold `structure names` (`grep -c "structure names"` on that file). A chapter reviewed in several parts leaves only the last part in that file, so there the count covers that part only. Find each counted line among the reassigns the review proposes, and read each proposal against the text: how many of them are right. Record the review model, the build, the number of counted lines, the number reassigned and the number right.
-- The hint is on a line where the current speaker is a cast member and the structure names somebody else from a speech tag, an action-beat tag, a pronoun tag or turn-taking, provided that the named person has a clear speech tag somewhere in the chapter. The count takes all of these together; the app does not show which kind a line is.
-
-**Setup:** A local Ollama analyzer (model recorded) with the structure engine on, `allowCloudFallback` off, no TTS. Work on a scratch copy of the workspace; never write to the owner's library.
-
-**Criteria:** Issue [#6492](https://github.com/dudarenok-maker/Castwright/issues/6492): right reassignments outnumber wrong ones, or there are none. A review that reassigns mostly wrongly is a finding against the hint wording.
 
 ---
 
@@ -1115,19 +1073,6 @@ The tests drive the shell with a simulated window-size change and call the Andro
 
 **Criteria:** The bullets above; issue [#5393](https://github.com/dudarenok-maker/Castwright/issues/5393).
 
-### E125 · Stage-2 numbered units on Gemini ([#2366](https://github.com/dudarenok-maker/Castwright/issues/2366), plan [298](../features/298-stage2-compact-output.md)) · **any machine with a Gemini API key; no GPU**
-
-The Gemini leg of the same go-bar measurement as B112: the units shape on a real Gemini model, in JSON mode with no schema (the default) and in `schema` mode. English only; it cannot be run by an agent task. Since 2026-12-25 (owner decision after the #6180 pilot) the app does not use the shape on Gemini: `compact` and `shadow` both run full text there, so the `shadow` and `compact` steps below cannot be run through the app. This row is to be settled by the #6180 test, which forces the shape. **Run 1 (2026-12-23/24) failed** on the old shape in both modes; run this leg on the numbered shape only after every B112 bar holds.
-
-**Owed:**
-
-- Schema probe (`json` and `schema`; numbers exactly 1..N), then `shadow` to the minimum sample in `json` mode and again to the same minimum in `schema` mode (each mode needs its own sample; the bars are read per mode), then `compact` on *The Coalfall Commission* and one chapter of an English book, with `analyzer.gemini.structuredOutput` at its default `json` and again at `schema`. Record the same figures as the Group B row, plus any `RECITATION` block in either shape and the runner-retry count in `json` mode.
-- Pass: the same go bars; no new block reason.
-
-**Setup:** Any machine, a Gemini key, the #6180 test with the shape forced on Gemini. Reasoning off. Every measured run on a copy of the book.
-
-**Criteria:** As the Group B row (B112); run sheet [`2366-stage2-units-onbox-acceptance.md`](2366-stage2-units-onbox-acceptance.md) (section 5); issue [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366).
-
 ### E126 · Real legacy MOBI books take their chapter titles from their own TOC at extractor version 4, and a book already imported keeps its titles ([#5734](https://github.com/dudarenok-maker/Castwright/issues/5734)) · **the operator's real MOBI library (no GPU)**
 
 The automated tests use a synthetic ASCII MOBI with one TOC. They cannot show that the `filepos` offsets in real Kindle-era books land on the right chapter. Real books carry non-ASCII text, many chapters, nested TOCs and TOC pages of their own. The observable surface is `parseManuscript({ buffer, fileName, extractorVersion })` and a book's chapter list.
@@ -1220,25 +1165,11 @@ Not a hardware prerequisite: the blocker is a real-book fixture this repo's corp
 
 ## Blocked — hardware not available
 
-<!-- next-id: BLK118 -->
+<!-- next-id: BLK119 -->
 
 ### BLK101 · AMD GPU support Phase 2 ([#1335](https://github.com/dudarenok-maker/Castwright/issues/1335))
 
-Waves A–G were built and merged **dormant** — the code path exists but has never run
-against real ROCm hardware. A dormant capability, not an active bug. This box is
-dual-NVIDIA; this will not move until AMD/ROCm hardware exists.
-
-### BLK102 · ORT pip-consistency marker — AMD box ([#2192](https://github.com/dudarenok-maker/Castwright/issues/2192), plan [282](../features/282-ort-pip-consistency-marker.md))
-
-Design doc §On-box acceptance, criterion 5: "no marker is written" on AMD. The AMD profile takes the same marker-delete branch as cpu and apple, which this box can exercise. What is unverified is the ordering that branch protects: the AMD to ROCm-failure to CPU fallback inside `bootstrap-venv.mjs`'s `installForProfile`. `cpu.txt` carries an explicit `onnxruntime` line the fallback needs to actually install, and a stale marker present at that moment would make pip silently skip it. That ordering is unit-tested through the injected `runPip` and marker seam, but has never run against a real ROCm-to-CPU fallback.
-
-**Owed:**
-
-- On AMD/ROCm hardware, force the fallback (for example by pointing the ROCm wheel index at an unreachable URL), confirm the marker is deleted before the fallback's `pip install -r <cpu overlay>` runs, and confirm the fallback's explicit `onnxruntime` line from `cpu.txt` actually installs and is not skipped. Confirm no marker is ever written on this profile.
-
-**Setup:** Blocked on AMD/ROCm hardware, which this dual-NVIDIA box does not have.
-
-**Criteria:** [`ort-marker-onbox-acceptance.md` §7](ort-marker-onbox-acceptance.md) holds the recipe. Issue [#2192](https://github.com/dudarenok-maker/Castwright/issues/2192) (closed), plan [282](../features/282-ort-pip-consistency-marker.md).
+Waves A–G were built and merged **dormant**, and the app has not run on an AMD chip. This PC has a built-in Radeon 780M beside its NVIDIA cards, and the app picks an NVIDIA card first. What stays in this row is the app detecting an AMD card by itself, with `ACCELERATOR` unset, which needs a machine with an AMD card and no NVIDIA one. The app from setup to a chapter on the 780M is row A161, a separate card on Windows is BLK118, and Linux in the container is BLK109.
 
 ### BLK103 · CPU-only `RAM_HEAVY_MODELS` clamp (plan 263, B2 step 7)
 
@@ -1273,7 +1204,7 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 - Repeat with an explicit `*_DEVICE=cuda:N` pin on at least one engine (for example `COQUI_DEVICE=cuda:0`). It admits onto that card rather than reporting permanent `noCapacity`.
 - Fill the card with an idle-but-resident engine, then admit a different, heavier engine that needs the freed VRAM. The eviction ladder runs and frees it, rather than reporting `noCapacity` with an idle model sitting unused on the same card.
 
-**Setup:** Blocked on AMD/ROCm hardware, which this dual-NVIDIA box does not have (same constraint as BLK101 and BLK102).
+**Setup:** Blocked on a ROCm card that can show these checks. This PC's only AMD chip is a built-in Radeon 780M, which uses system memory; whether it can show them is not known, and the app has not run on it (row A161).
 
 **Criteria:** Issue [#2813](https://github.com/dudarenok-maker/Castwright/issues/2813) (closed) and this row.
 
@@ -1302,14 +1233,14 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 **Owed:**
 
 - **Detection.** With `docker-compose.amd.yml` and `ACCELERATOR` unset, the setup wizard detects the AMD card.
-- **ROCm install.** The runtime install ends with the stamp `amd` and torch `2.11.0+rocm7.2`. A `cpu` stamp is a failure, not a pass.
+- **ROCm install.** The runtime install ends with the stamp `amd` and torch `2.14.1+rocm7.14` with torchaudio `2.11.1+rocm7.14`. A `cpu` stamp is a failure, not a pass.
 - **Device access.** Record the output of `ls -l /dev/kfd /dev/dri`. The app's user opens the card's devices.
 - **Qwen.** Qwen installed through the app speaks on the GPU, seen in `rocm-smi`.
 - **Ollama.** With `COMPOSE_PROFILES=ollama`, an analysis run on the `ollama/ollama:rocm` service uses the card.
 
-**Proven so far:** On an NVIDIA box with no AMD card, the ROCm runtime installs and imports (plan 307, "Measured"); it has not run on an AMD card.
+**Proven so far:** With no AMD card, the ROCm runtime installs and imports in a Linux container (plan 314, "Measured"); it has not run on an AMD card.
 
-**Setup:** Blocked on AMD hardware, which this dual-NVIDIA box does not have. Needs Docker Engine 28+, Docker Compose 2.24.4+, about 32 GB free for the runtime install and the published image.
+**Setup:** Blocked on a native Linux host with a ROCm-supported AMD card. This PC's only AMD chip is a built-in Radeon 780M, under Windows. Needs Docker Engine 28+, Docker Compose 2.24.4+, about 38 GB free for the runtime install and the published image.
 
 **Criteria:** The bullets above; plan [307, sections "Task 14 - Acceptance register" and "Verify"](../features/307-docker-lean-image.md); issue [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
 
@@ -1328,16 +1259,15 @@ On a ROCm/AMD box the VRAM-ledger admission layer (`PlacementController.admit()`
 
 ### BLK111 · The voice engine on Transformers 5 runs on an AMD card ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **an AMD card**
 
-The AMD requirements moved to Transformers 5 and `qwen-tts-hf` with the others, and nothing has run on an AMD card.
+The AMD requirements moved to Transformers 5 and `qwen-tts-hf` with the others, and nothing has spoken on an AMD chip with them.
 
 **Owed:**
 
-- **Install.** The voice engine installs with the `amd` profile and ends with `qwen-tts-hf` and Transformers 5.
 - **Speech.** Qwen and Coqui each speak a line on the card.
 
-**Proven so far:** Nothing on AMD. The trial covered one NVIDIA card (plan 315, "Trial").
+**Proven so far:** On 2026-12-29 the Windows install with the `amd` profile ended with `qwen-tts-hf` and Transformers 5.15.1, with the Radeon 780M hidden ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340)). No speech on an AMD chip on Transformers 5.
 
-**Setup:** Blocked: no machine with an AMD card.
+**Setup:** This PC has a built-in Radeon 780M and no separate AMD card. Speech on the 780M needs a time agreed with the owner (see row A161).
 
 **Criteria:** The bullets above; plan 315; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
 
@@ -1385,6 +1315,22 @@ Coqui is now allowed on the processor, and a model already loaded on Apple's gra
 **Setup:** Blocked: no Mac available.
 
 **Criteria:** The bullets above; issue [#6605](https://github.com/dudarenok-maker/Castwright/issues/6605).
+
+### BLK118 · A separate Radeon card on Windows installs the new AMD runtime and speaks ([#6340](https://github.com/dudarenok-maker/Castwright/issues/6340)) · **a Radeon RX 7000 or 9000 card on Windows 11**
+
+This PC's only AMD chip is the Radeon 780M built into its processor. Nothing has run on a separate AMD card.
+
+**Owed:**
+
+- **Install.** On Windows 11 with a Radeon RX 7000 or 9000, setup ends with the stamp `amd`.
+- **Speech.** Qwen speaks on the card.
+- **Voice design.** A VoiceDesign voice can be made.
+
+**Proven so far:** Not yet run on a separate card.
+
+**Setup:** Blocked: no separate AMD card.
+
+**Criteria:** The bullets above; plan [314](../features/314-amd-rocm-torch.md); issue [#6340](https://github.com/dudarenok-maker/Castwright/issues/6340).
 
 ---
 

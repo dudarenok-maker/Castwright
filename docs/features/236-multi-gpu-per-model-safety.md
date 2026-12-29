@@ -84,7 +84,9 @@ owner: null
 - The code-43 streak counter (`sidecar-supervisor.ts`'s `restart43Timestamps`)
   must stay independent of the existing `consecutiveFailures`/lived-based
   backoff reset — merging them back together would reintroduce the "loads
-  fine for 35s, dies every time, never trips" gap this PR closes.
+  fine for 35s, dies every time, never trips" gap this PR closes. It counts
+  every code-43 exit except the mid-chapter restart the generation route asked
+  for (#6728, plan 158).
 - `clearTripAndRespawn()` is the only recovery path for a tripped supervisor
   — do not remove it without providing an equivalent, since neither the
   existing manual restart route nor a fresh exit can recover a trip

@@ -36,7 +36,7 @@ export function saveCastBeforeAssign(
 export function saveVoiceOverride(
   voiceId: string,
   override: BaseVoice | null,
-  opts: { bookId: string; scope?: 'book' },
+  opts: { bookId: string; scope?: 'book'; characterId?: string },
 ): (dispatch: AppDispatch, getState: () => RootState) => Promise<boolean> {
   return async (dispatch, getState) => {
     if (!(await dispatch(saveCastBeforeAssign(opts.bookId)))) {

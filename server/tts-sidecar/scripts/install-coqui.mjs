@@ -124,8 +124,8 @@ function runCapture(python, pyArgs, env) {
  * (`xtts_audio_io.py`, #1967), so it stays unreached in practice. Without that
  * patch it would fail here: torchcodec's FFmpeg decode path can't even load its
  * shared libs against a static FFmpeg 8 build. `--no-deps` installs just the wheel
- * so torchcodec can never perturb the pinned torch (protects the ROCm-2.8 profile,
- * where torch<2.9 doesn't even need torchcodec). See also COQUI_VERIFY_CODE below,
+ * so torchcodec can never perturb the pinned torch (protects the NVIDIA and ROCm
+ * builds). See also COQUI_VERIFY_CODE below,
  * which fails the install outright if the patch can no longer apply.
  *
  * Why the CJK phonemizers (pypinyin / cutlet / unidic-lite): XTTS v2 needs
