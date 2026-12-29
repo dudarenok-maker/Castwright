@@ -1338,7 +1338,7 @@ def test_memory_guard_real_value_is_used(monkeypatch, var):
     assert _GUARDS[var]() == 1234.0
 
 
-def _watchdog_tick(monkeypatch, value, commit, reserved):
+def _watchdog_tick(monkeypatch, value, commit, reserved, per_card=None):
     """One watchdog sample with all three guards at `value`, on an 8000 MB card."""
     for var in _GUARDS:
         monkeypatch.setenv(var, value)
@@ -1348,13 +1348,43 @@ def _watchdog_tick(monkeypatch, value, commit, reserved):
     monkeypatch.setattr(main, "_process_mem", lambda: {"rss_mb": 5000.0})
     monkeypatch.setattr(main, "_process_commit_mb", lambda: commit)
     monkeypatch.setattr(main, "_cuda_vram_mb", lambda: (reserved, reserved, 8000.0))
-    monkeypatch.setattr(main, "_check_per_card_ceilings", lambda *a, **k: None)
+    monkeypatch.setattr(main, "_check_per_card_ceilings", lambda *a, **k: per_card)
     scheduled: list = []
-    monkeypatch.setattr(main, "_schedule_restart_exit", lambda *a: scheduled.append(a))
+    monkeypatch.setattr(main, "_schedule_restart_exit", lambda *a, **k: scheduled.append(a))
     monkeypatch.setattr(main.asyncio, "sleep", _fake_sleep_breaking_after(2))
     with pytest.raises(_StopLoop):
         asyncio.run(main._memory_watchdog())
     return scheduled
+
+
+def test_a_per_card_exit_is_not_recorded_as_the_ram_limit(monkeypatch):
+    breach = {"idx": 1, "reason": "vram_reserved_ceiling", "metric_mb": 7900.0, "threshold_mb": 7840.0}
+    scheduled = _watchdog_tick(monkeypatch, "-1", 100.0, 100.0, per_card=breach)
+    assert [a[2] for a in scheduled] == ["card 1 vram_reserved_ceiling"]
+
+
+def test_unreadable_ram_leaves_the_automatic_limit_off(monkeypatch):
+    def unreadable():
+        raise OSError("no memory information")
+
+    monkeypatch.setattr(main.psutil, "virtual_memory", unreadable)
+    monkeypatch.delenv("SIDECAR_RESTART_MB", raising=False)
+    assert main._mem_restart_threshold_mb() == 0.0
+
+
+def test_a_failed_breadcrumb_write_leaves_no_older_one(monkeypatch, tmp_path):
+    """A RAM exit, then an exit whose write fails: the server must not read the first."""
+    path = tmp_path / "last-restart-trip.json"
+    monkeypatch.setattr(main, "_RESTART_BREADCRUMB_PATH", str(path))
+    main._write_restart_breadcrumb(None, "host RAM")
+    assert json.loads(path.read_text(encoding="utf-8"))["reason"] == "host RAM"
+
+    def disk_full(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(main.os, "replace", disk_full)
+    main._write_restart_breadcrumb(None, "reserved VRAM")
+    assert not path.exists()
 
 
 def test_watchdog_never_trips_with_the_guards_off(monkeypatch):

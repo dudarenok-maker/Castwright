@@ -22,6 +22,7 @@ that's fine. Read the license before redistributing audio you generate.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ctypes
 import ctypes.util
 import functools
@@ -12703,6 +12704,10 @@ def _write_restart_breadcrumb(card: Optional[dict], metric_label: str) -> None:
     computed from the box's live state a moment before the crash rather than
     fetched after it."""
     try:
+        # #6775: drop the last exit's record first, so a failed write below cannot
+        # leave it to describe this exit (its reason, card or devices).
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(_RESTART_BREADCRUMB_PATH)
         os.makedirs(os.path.dirname(_RESTART_BREADCRUMB_PATH), exist_ok=True)
         resident = []
         devices: list[dict] = []
@@ -12763,7 +12768,7 @@ def _schedule_restart_exit(
     """Schedule a single hard self-exit so srv-15 respawns a fresh sidecar.
     Idempotent (a later over-ceiling tick won't double-schedule — see
     `_schedule_recycle_exit`). `metric_label` names the ceiling that tripped
-    (host "committed memory" vs "reserved VRAM") so the log says which one
+    (host "host RAM" vs "reserved VRAM") so the log says which one
     fired. `card` is None for the pre-existing host-RAM/device-0-VRAM
     triggers, and the breaching card's dict for a per-card trigger."""
     card_suffix = f" (card {card['idx']})" if card else ""

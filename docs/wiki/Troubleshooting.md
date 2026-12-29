@@ -154,7 +154,7 @@ When a render goes wrong, Castwright names the failure instead of shrugging. Eve
 
 **What you saw:** The voice engine kept restarting while rendering this chapter.
 
-**What to do:** The voice engine is likely thrashing — the host-memory leak (side-11) or too little VRAM/RAM headroom. Restart the voice engine and/or lower generation concurrency, then Retry.
+**What to do:** The voice engine is likely thrashing — the host-memory leak (side-11) or too little VRAM/RAM headroom. Restart the voice engine and/or lower generation concurrency, then Retry. The RAM limit can be the cause too: see [how to raise or remove it](Advanced-Settings#changing-the-voice-engines-ram-limit).
 
 ### The voice engine is down because it reached its RAM limit
 

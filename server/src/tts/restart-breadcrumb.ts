@@ -19,7 +19,8 @@ const BREADCRUMB_PATH = join(
 );
 
 /** The breadcrumb `reason` for an exit on the hard RAM limit (main.py's watchdog). A
-    planned `/recycle` and older sidecars record other reasons, so this one is exact. */
+    planned `/recycle` and older sidecars record other reasons. The sidecar removes the
+    old file before it writes, so a failed write does not leave an earlier reason. */
 export const RAM_LIMIT_REASON = 'host RAM';
 
 /** What to do about a hold-down the RAM limit caused (#6775). */

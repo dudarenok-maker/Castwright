@@ -363,39 +363,6 @@ the table's risk column shows each correctly.
 | Per-card VRAM free floor (MB) | Absolute free-VRAM floor before recycle | 1024 | integer, min 0 | restart · sidecar | **medium** |
 | GPU VRAM reserve cap (MB) | Ceiling on the per-device safety cushion held back from every capacity-aware GPU admission (actual cushion = min(5% of that device's own VRAM, this cap)) | 500 | integer, min 0 | restart · sidecar | high |
 
-### Changing the voice engine's RAM limit
-
-The voice engine restarts itself when its memory use (committed RAM) reaches
-this limit. Automatic is 70% of your computer's RAM, and at least 24 GB. To go
-higher, or to remove the limit:
-
-1. Open **Admin**, then **Advanced configuration**, and open the group **GPU
-   arbitration, memory & lifecycle**.
-2. Type a value in **Hard restart threshold (MB committed RAM)**. It is in MB
-   and replaces the automatic limit: `48000` is about 48 GB. `-1` means no
-   limit. `0` goes back to automatic.
-3. Click **Restart sidecar** in the banner that appears. If Castwright has
-   stopped restarting the voice engine, quit Castwright and start it again
-   instead.
-
-**If the field is greyed out and marked `.env`**, a `SIDECAR_RESTART_MB` line in
-`server/.env` is set. It wins over Settings.
-
-- To change the limit there, edit that line (`SIDECAR_RESTART_MB=48000`), save,
-  then quit Castwright and start it again.
-- To use the field instead, delete the line or put `#` in front of it, then quit
-  Castwright and start it again. If the line is `SIDECAR_RESTART_MB=0` (older
-  installs often have it), the **Clean up** button in the notice about leftover
-  defaults on the same page does this for you. It comments out every line that
-  only repeats a default. The field unlocks after you quit Castwright and start
-  it again; restarting only the voice engine is not enough.
-
-With a limit that is too high, or none, memory can run out: the computer can
-slow to a crawl, or the voice engine can crash.
-
-This limit is for the computer's RAM. **Hard VRAM restart threshold**
-(`SIDECAR_VRAM_RESTART_MB`) is a different limit, for the graphics card.
-
 **Capacity-aware GPU placement** (`SEG_CAPACITY_ADMISSION`, **on by default**;
 set it to `0` to opt out) is the admission path for every heavy GPU op —
 synthesis, engine loads, voice design, ASR transcription, speaker embedding —
@@ -448,6 +415,40 @@ knobs in the rest of this group still apply — the idle-eviction TTLs and the
 RAM/VRAM recycle-and-restart thresholds. See
 [Troubleshooting](Troubleshooting#gpu-capacity--vram-placement) if an op
 won't place on a card it should fit, or the eGPU drops off the bus.
+
+### Changing the voice engine's RAM limit
+
+The voice engine restarts itself when its memory use (committed RAM) reaches
+this limit. Automatic is 70% of your computer's RAM, and at least 24 GB. On a
+computer with 24 GB of RAM or less, that is not below the RAM it has: to restart
+earlier, set a lower value. To go higher, or to remove the limit:
+
+1. Open **Admin**, then **Advanced configuration**, and open the group **GPU
+   arbitration, memory & lifecycle**.
+2. Type a value in **Hard restart threshold (MB committed RAM)**. It is in MB
+   and replaces the automatic limit: `48000` is about 48 GB. `-1` means no
+   limit. `0` goes back to automatic.
+3. Click **Restart sidecar** in the banner that appears. If Castwright has
+   stopped restarting the voice engine, quit Castwright and start it again
+   instead.
+
+**If the field is greyed out and marked `.env`**, a `SIDECAR_RESTART_MB` line in
+`server/.env` is set. It wins over Settings.
+
+- To change the limit there, edit that line (`SIDECAR_RESTART_MB=48000`), save,
+  then quit Castwright and start it again.
+- To use the field instead, delete the line or put `#` in front of it, then quit
+  Castwright and start it again. If the line is `SIDECAR_RESTART_MB=0` (older
+  installs often have it), the **Clean up** button in the notice about leftover
+  defaults on the same page does this for you. It comments out every line that
+  only repeats a default. The field unlocks after you quit Castwright and start
+  it again; restarting only the voice engine is not enough.
+
+With a limit that is too high, or none, memory can run out: the computer can
+slow to a crawl, or the voice engine can crash.
+
+This limit is for the computer's RAM. **Hard VRAM restart threshold**
+(`SIDECAR_VRAM_RESTART_MB`) is a different limit, for the graphics card.
 
 ## 10. Analyzer rate limits
 
