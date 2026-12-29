@@ -8690,7 +8690,7 @@ class QwenEngine(Engine):
 
     def maybe_free_idle_base17(self, ttl_seconds: float, reason: str = "idle watchdog") -> bool:
         """Free the resident 1.7B-Base model once it's idled past `ttl_seconds`
-        since the last mint / 1.7B synth. Returns True if it freed. Mirrors
+        since the last load / mint / 1.7B synth. Returns True if it freed. Mirrors
         `maybe_free_idle_design`: rapid back-to-back mints stay warm (no per-mint
         reload — the issue #1024 fragmentation fix), but a quiet pause reclaims
         ~3.4 GB. Cheap no-op when nothing is resident.
@@ -11121,6 +11121,7 @@ class WhisperEngine:
                     **_ct2_kwargs(dev, self._compute_type(dev)),
                 )
             self._model_devices[id(model)] = dev  # before the model is visible
+            self._last_used = time.monotonic()  # #6759: a load counts as a use
             self._model = model
         except Exception as e:
             if not _ASR_MODEL_FAILURE_RE.search(f"{e}"):  # exc-text-safe: pattern match only
@@ -11477,7 +11478,11 @@ class SpeakerEngine:
                 except Exception:
                     self.device = "cpu"
             try:
-                self._model = await asyncio.to_thread(self._load_on, _spk_run_device(self.device))
+                model = await asyncio.to_thread(self._load_on, _spk_run_device(self.device))
+                # #6759: a load counts as a use. Stamped before publishing, so
+                # the idle watchdog never sees the model with an old stamp.
+                self._last_used = time.monotonic()
+                self._model = model
             except Exception as e:
                 # A poison-class load failure corrupts the shared CUDA context —
                 # re-raise so the /embed fence marks poison + recycles. Any other
@@ -11486,7 +11491,9 @@ class SpeakerEngine:
                 if _parse_device(self.device)[0] == "cuda" and not _CUDA_POISON_RE.search(f"{e}"):  # exc-text-safe: exception text used only for CUDA poison classification, never reaches response
                     log.warning("ECAPA cuda load failed (%s) — demoting to cpu.", e)
                     self.device = "cpu"
-                    self._model = await asyncio.to_thread(self._load_on, _spk_run_device(self.device))
+                    model = await asyncio.to_thread(self._load_on, _spk_run_device(self.device))
+                    self._last_used = time.monotonic()  # #6759, as above
+                    self._model = model
                 else:
                     raise
 
