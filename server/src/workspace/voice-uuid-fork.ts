@@ -280,6 +280,8 @@ async function chainFollowers(
   declined: ReadonlySet<string>,
   /* X's own rows, when they are not in cast.json. */
   ownRows?: CastRow[],
+  /* A row that is no follower, but whose own followers count. */
+  passes: VoiceHolds = () => false,
 ): Promise<LinkFollower[]> {
   const selfBookId = await readBookId(selfDir);
   if (!selfBookId) return []; // a book with no id cannot be named by a link
@@ -312,14 +314,15 @@ async function chainFollowers(
          so it cannot be moved with X: it stays on the voice. */
       if (!book.bookId || declined.has(book.bookId)) continue;
       for (const y of book.rows) {
-        if (!holds(y)) continue;
+        const holdsIt = holds(y);
+        if (!holdsIt && !passes(y)) continue;
         const key = rowKey(book.dir, y.id);
         if (visited.has(key)) continue;
         const mf = y.matchedFrom as MatchedFrom;
         if (!mf?.bookId || mf.bookId !== z.bookId) continue;
         if (!(await names(z, mf.characterId ?? y.id))) continue;
         visited.add(key);
-        followers.push({ dir: book.dir, bookId: book.bookId, characterId: y.id });
+        if (holdsIt) followers.push({ dir: book.dir, bookId: book.bookId, characterId: y.id });
         const rows = book.rows;
         queue.push({ dir: book.dir, bookId: book.bookId, id: y.id, rows: async () => rows });
       }
@@ -635,10 +638,10 @@ async function leftGroupsOn(
     return false;
   };
 
-  /* Do her links lead, along rows on the file, to one with a voice of her own? */
+  /* Do her links lead, along rows on the file or with no voice, to one with a voice of her own? */
   const followsMarked = async (from: At): Promise<boolean> => {
     const seen = new Set<string>();
-    for (let at = await library.linked(from); at && onFile(at.row) && !seen.has(atKey(at)); at = await library.linked(at)) {
+    for (let at = await library.linked(from); at && (onFile(at.row) || !slotKey(at.row)) && !seen.has(atKey(at)); at = await library.linked(at)) {
       if (hasOwnMark(at.row)) return true;
       seen.add(atKey(at));
     }
@@ -868,7 +871,9 @@ export async function planVoiceGroups(
       const row: CastRow | undefined =
         book.rows.find((c) => c.id === id) ??
         buildCastResolver<CastRow>(book.rows, await loadCastIdHistory(book.dir)).resolve(id)?.character;
-      at = row && !seen.has(rowKey(book.dir, row.id)) && keys.has(keyOf(row)) ? { book, row } : undefined;
+      at = row && !seen.has(rowKey(book.dir, row.id)) && (keys.has(keyOf(row)) || !hasSlot(row as never))
+        ? { book, row }
+        : undefined;
     }
     return root;
   };
@@ -882,6 +887,7 @@ export async function planVoiceGroups(
       /* Unlike a separation: a row that links to her now is her, whatever she once declined. */
       new Set(),
       book.rows,
+      (y) => !hasSlot(y as never),
     );
     const rows = followers.map(
       (f) => books.find((b) => b.bookId === f.bookId)!.rows.find((c) => c.id === f.characterId)!,

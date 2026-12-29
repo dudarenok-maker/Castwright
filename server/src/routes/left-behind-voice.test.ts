@@ -1990,6 +1990,28 @@ describe('rows that share a file (#6597)', () => {
     });
   });
 
+  describe('a row linked through one with no voice to somebody with a voice of her own', () => {
+    it.each([
+      ['Book One', 'zed', ['Book One', 'Book Three']],
+      ['Book Three', 'zed', ['Book One', 'Book Three']],
+      ['Book Four', 'wren', ['Book Four']],
+    ])('a design in %s of %s lands at once, and the two stay one', async (t, id, changed) => {
+      writeBook('Book One', 1, [on('zed', 'k', { voiceId: 'zed', ownVoiceId: 'zed' })]);
+      writeBook('Book Two', 2, [row('zed', { name: 'Zed', ...link('Book One', 'zed') })]);
+      writeBook('Book Three', 3, [on('zed', 'k', link('Book Two', 'zed'))]);
+      writeBook('Book Four', 4, [on('wren', 'k')]);
+
+      const res = await ask(t, id);
+
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      const now = [['Book One', 'zed'], ['Book Three', 'zed'], ['Book Four', 'wren']].filter(
+        ([b, c]) => sound(readRow(b, c)) === 'STAGED-BY-SIDECAR',
+      );
+      expect(now.map(([b]) => b)).toEqual(changed);
+      expect(file('Book Three', 'zed')).toBe(file('Book One', 'zed'));
+    });
+  });
+
   describe('row 72: the same person with no link, on the file of a left-behind row', () => {
     const three = (extra: Row = {}) => writeBook('Book Three', 3, [on('wren', 'k', { voiceId: 'wren', ...extra })]);
     const revoiced = async () => {
