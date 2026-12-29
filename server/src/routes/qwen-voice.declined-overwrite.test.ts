@@ -238,6 +238,17 @@ async function designSafely(t: Title, extra: Record<string, unknown> = {}) {
   expect(readFileSync(pt(own))).toEqual(NEW_PT);
 }
 
+/* #6702 -- a hand link can put a declined book on `t`'s voice, so while that book cannot be read
+   the design is refused; once it is repaired, `t` designs on its own key. */
+async function refusedUntilRepaired(t: Title, broken: Title, repaired: string) {
+  const before = snapshot();
+  const res = await design(t);
+  expect([res.status, res.body.error]).toEqual([500, expect.stringContaining(`the book "${broken}" in this series could not be read`)]);
+  expect(snapshot()).toEqual(before);
+  writeFileSync(castPath(broken), repaired);
+  await designSafely(t);
+}
+
 beforeAll(async () => {
   process.env.CASTWRIGHT_VRAM_SAMPLE = '0';
   workspaceRoot = mkdtempSync(join(tmpdir(), 'castwright-3992ow-'));
@@ -476,10 +487,11 @@ describe('pass 9', () => {
     writeBook('Book One', [{ ...baseRow, ...slot('u_shared') }]);
     writeBook('Book Two', [{ ...baseRow, ...linkTo('Book One'), ...slot('u_shared') }]);
     writeFileSync(pt('qwen-u_shared'), ORIG);
+    const one = readFileSync(castPath('Book One'), 'utf8');
     beforeLocks.fn = () => torn('Book One');
     expect((await decline('Book Two', 'Book One')).status).toBe(200);
     expect(row('Book Two').voiceUuid).not.toBe('u_shared');
-    await designSafely('Book Two');
+    await refusedUntilRepaired('Book Two', 'Book One', one);
     expect(readFileSync(pt('qwen-u_shared'))).toEqual(ORIG);
   });
 
@@ -549,7 +561,7 @@ describe('pass 8', () => {
     expect(readFileSync(pt('qwen-u_two__angry')).toString()).toBe('TWO-ANGRY');
   });
 
-  it('P8-2: a legacy decliner, separated at decline time, redesigns with a torn book elsewhere without a new uuid', async () => {
+  it('P8-2: a legacy decliner, separated at decline time, never gets a new uuid: refused beside a torn book of the series, redesigned after its repair', async () => {
     reset();
     const legacySlot = { overrideTtsVoices: { qwen: { name: 'qwen-v_wren' } } };
     writeBook('Book One', [{ ...legacy, ...legacySlot }]);
@@ -560,8 +572,9 @@ describe('pass 8', () => {
     expect(t).toBeTruthy();
     expect((await design('Book One')).status).toBe(200); // the series mint never restamps Two
     expect(row('Book Two').voiceUuid).toBe(t);
+    const one = readFileSync(castPath('Book One'), 'utf8');
     torn('Book One');
-    await designSafely('Book Two');
+    await refusedUntilRepaired('Book Two', 'Book One', one);
     await designSafely('Book Two');
     expect(row('Book Two').voiceUuid).toBe(t);
   });

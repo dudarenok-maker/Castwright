@@ -67,12 +67,14 @@ import {
   withoutVoiceLink,
 } from '../workspace/borrowed-voice-link.js';
 import {
+  clearSplitFrom,
   isDeclineSeparatedVoiceSync,
   forgetSeparatedVoice,
   isSeparatedVoice,
   isOwnSeparatedVoice,
   isSeparatedVoiceSync,
   markDeclineSeparatedVoice,
+  readSplitFromSync,
   recordSeparatedVoice,
   UNNAMED_OWN_STAMP,
 } from '../workspace/separated-voices.js';
@@ -99,6 +101,7 @@ import {
   type ApartTest,
   type WriteOrigin,
 } from '../workspace/series-voice-group.js';
+import { notLinkedToPair } from '../workspace/same-person.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
 import {
@@ -111,6 +114,7 @@ import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import { createWorkspaceCastLoader, hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
 import { characterHasClonedSlot, hasClonedProvenance } from '../tts/clone-engines.js';
+import { declinesVoice } from '../store/declined-voice.js';
 import {
   type VoiceHolds,
   legacyKeyHolderBookIds,
@@ -515,8 +519,8 @@ export class CharacterGoneError extends Error {
    another book's voice. `separated` (#4067) is set when a separation moved the
    watcher, so the landing reports a separation some other writer performed
    mid-render, not only the design's own uuid step. `movedTo`: the copy a group's move put the row
-   on (#6429), a variant's row too. `mintedTo` (#4072): the key a series mint of another book's
-   design gave this row, which the design follows. */
+   on (#6429), a variant's row too, or the key a separation did. `mintedTo` (#4072): the key a
+   series mint of another book's design gave this row, which the design follows. */
 type DesignWatcher = {
   key: string;
   linkId: string;
@@ -938,13 +942,13 @@ async function followMovedHolder(from: { key: string; bookId: string }, row: Cas
   await notePreviewRowMoved(from.key, key, from.bookId, row.id);
 }
 
-/* #6429 -- is `uuid` recorded as this row's own (a "Don't reuse" voice, or this book's mint before
-   Confirm)? Nothing outside its chain was given it, so a book that cannot be read is no reason to
-   refuse a write to it. A design that can move off the voice does not ask (#6601): the book may
-   be one of the chain. */
-async function ownsUuid(bookDir: string, uuid: string | null | undefined): Promise<boolean> {
-  if (!uuid) return false;
-  if (isDeclineSeparatedVoiceSync(uuid, false)) return true;
+/* #6429, #6702 -- is `uuid` this book's own mint, in a book whose cast is still not confirmed?
+   Later books are given a voice only from a confirmed book, so one that cannot be read is no
+   reason to refuse a write to it. After Confirm it may be on the voice, and on a "Don't reuse"
+   one too: the books that follow a character moved with it, and a hand link can put the one she
+   was separated from on it. */
+async function ownsUnconfirmedUuid(bookDir: string, uuid: string | null | undefined): Promise<boolean> {
+  if (!uuid || (await bookCastConfirmedOrRetry(bookDir))) return false;
   const stamp = await readBookOwnStamp(bookDir);
   return !!stamp && (await isOwnSeparatedVoice(uuid, stamp));
 }
@@ -960,11 +964,11 @@ interface VoiceWriter {
 }
 
 /* #6429 -- the title of a book of the series that cannot be read and may be on `key`, when the
-   write by `writer` to `key` would overwrite a voice that is not recorded as the row's own. */
+   write by `writer` to `key` would overwrite a voice. */
 async function unreadableBookOn(writer: VoiceWriter, key: string): Promise<string | null> {
   const self = (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
   if (!self || !(await exists(writtenPt(writer, key)))) return null;
-  if (!writer.moveOffUnreadable && (await ownsUuid(writer.bookDir, self.voiceUuid))) return null;
+  if (!writer.moveOffUnreadable && (await ownsUnconfirmedUuid(writer.bookDir, self.voiceUuid))) return null;
   return unreadableSeriesBook(writer.bookDir, (y) => qwenStorageKey(y, y.id) === key);
 }
 
@@ -1052,6 +1056,12 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
   } else {
     try {
       copy = await (keep ? mintGroupCopy(group.key, copyFor) : mintVoiceCopy(group.key, true, true, copyFor));
+      /* #6712 -- a left-behind group's copy of a "Don't reuse" voice stays one, and is still her:
+         the record is what lets the next re-voice give it the new voice. */
+      const uuid = group.key.slice('qwen-'.length);
+      if (group.departed && isDeclineSeparatedVoiceSync(uuid, false)) {
+        await markDeclineSeparatedVoice(copy.voiceUuid, [group.key, ...readSplitFromSync(uuid)]);
+      }
     } catch (e) {
       if (!(e instanceof VoiceFilesMissingError)) throw e;
     }
@@ -1138,6 +1148,37 @@ function moveFailure(e: unknown, key: string): unknown {
   );
 }
 
+/* #6712 -- the rows on `writer`'s recorded "Don't reuse" voice that follow it through a book that
+   cannot be read, so the scan found no chain to them. Everyone on such a voice is one character. */
+function cutOffRows(writer: VoiceWriter, self: CastCharacter, scan: VoiceScan, holds: VoiceHolds): LinkFollower[] {
+  if (!self.voiceUuid || !isDeclineSeparatedVoiceSync(self.voiceUuid, false)) return [];
+  const known = new Set([writer.bookId, ...scan.books.map((b) => b.bookId)]);
+  const out: LinkFollower[] = [];
+  for (let found = -1; found < out.length; ) {
+    found = out.length;
+    for (const { dir, bookId, rows } of scan.books) {
+      for (const y of rows as MarkedCharacter[]) {
+        const from = y.matchedFrom?.bookId;
+        if (!bookId || !from || !holds(y) || hasOwnMark(y)) continue;
+        if (known.has(from) && !out.some((f) => f.bookId === from)) continue;
+        if (out.some((f) => f.bookId === bookId && f.characterId === y.id)) continue;
+        /* A writer that declined this book separates instead, and never asks here. */
+        if (declinesVoice(y, writer)) continue;
+        if (notLinkedToPair(y, writer.bookId, writer.characterId) || notLinkedToPair(self, bookId, y.id)) continue;
+        out.push({ dir, bookId, characterId: y.id });
+      }
+    }
+  }
+  return out;
+}
+
+/* #6712 -- the voices of `rows` the app split from one of `keys` before: a move that stopped half
+   way left some of the character's rows there. */
+function splitSiblings(keys: string[], rows: CastCharacter[]): string[] {
+  const uuids = new Set(rows.map((y) => y.voiceUuid).filter((u): u is string => !!u));
+  return [...uuids].filter((u) => readSplitFromSync(u).some((k) => keys.includes(k))).map((u) => `qwen-${u}`);
+}
+
 /* #6601 -- a base design from the re-voice window: when a book of the series that cannot be read
    may be on `key`, the row and the rows that follow it take a copy first and the design writes
    that, so the file the broken book may use is never written, whatever voice the row has. The
@@ -1145,8 +1186,8 @@ function moveFailure(e: unknown, key: string): unknown {
    copy, and a row that would be separated from the voice it declined takes the copy instead, as
    the separation refuses while a book cannot be read. Answers false when the row has no reason to
    leave. Followers go first, one book-op step each, so a step that fails leaves every row sounding
-   as before. In a book whose cast is not `confirmed` the row goes alone. The caller holds no
-   book-op or cast lock. */
+   as before. In a book whose cast is not `confirmed` the row goes alone, and its copy records no
+   voice it left: what is designed there is hers alone. The caller holds no book-op or cast lock. */
 async function leaveUnreadableKey(writer: VoiceWriter, key: string, confirmed: boolean): Promise<boolean> {
   /* Kept for the second read of the library, when a book was renamed under the first. */
   let copy: VoiceCopy | undefined;
@@ -1168,7 +1209,10 @@ async function leaveUnreadableKey(writer: VoiceWriter, key: string, confirmed: b
       if (isDamagedClone(self)) throw cloneNotCopied();
       const own = confirmed ? (await planGroups(writer)).plan.own : undefined;
       const me = { dir: writer.bookDir, bookId: writer.bookId, characterId: writer.characterId };
-      const members = own?.members ?? [me, ...(confirmed ? scan.followers : [])];
+      const members = own?.members ?? [
+        me,
+        ...(confirmed ? [...scan.followers, ...(separates ? [] : cutOffRows(writer, self, scan, holds))] : []),
+      ];
       const first = members[0];
       const root = own?.departed ? undefined : first;
       const rootRows = (await readHeldCast<CastFile>(first.dir)).cast?.characters ?? [];
@@ -1176,10 +1220,14 @@ async function leaveUnreadableKey(writer: VoiceWriter, key: string, confirmed: b
       if (!rootRow) throw new HolderBookGoneError();
       if (!copy) {
         const uuid = self.voiceUuid;
-        const decliners = declinerUuidsOf([...rows, ...scan.books.flatMap((b) => b.rows)] as MarkedCharacter[]);
+        const everyone = [...rows, ...scan.books.flatMap((b) => b.rows)] as MarkedCharacter[];
+        const decliners = declinerUuidsOf(everyone);
         const declined = separates || (!!uuid && isDeclineSeparatedVoiceSync(uuid, decliners.has(uuid)));
         copy = await mintGroupCopy(key, own && (own.departed ?? groupRootId(first.bookId, first.characterId)));
-        if (declined) await markDeclineSeparatedVoice(copy.voiceUuid);
+        /* #6712 -- the rows left on the old keys are still her, so the next re-voice finds them. */
+        const from = [key, own?.key, own?.movedTo, ...readSplitFromSync(uuid)].filter((k): k is string => !!k);
+        const splitFrom = confirmed ? [...new Set([...from, ...splitSiblings(from, everyone)])] : undefined;
+        if (declined) await markDeclineSeparatedVoice(copy.voiceUuid, splitFrom);
       }
       const to = copy;
       /* A row on a voice it only borrows gives the link up, and its followers with it. */
@@ -1214,7 +1262,9 @@ async function leaveUnreadableKey(writer: VoiceWriter, key: string, confirmed: b
         },
         () => (written = true),
       );
-      if (own) await closeCopyRecord(to.key);
+      /* Every row was given another voice meanwhile. */
+      if (!written) await to.undo();
+      else if (own) await closeCopyRecord(to.key);
       return true;
     });
   } catch (e) {
@@ -1605,6 +1655,10 @@ async function sharedInBook(row: MarkedCharacter, bookDir: string): Promise<bool
    own" means a record that names THIS book at its CURRENT edit epoch (an unconfirmed
    mint or isolation, separated-voices.ts `OwnStamp`); a "Don't reuse" record, or one
    another book or an earlier generation (Re-parse, Start fresh) wrote, is not proof.
+   #6712: a voice the app split counts as held by the rows on either half, as the next
+   re-voice joins them: `scan` is made with `heldOrSplit`. With nobody on
+   either half the row stays, with her moods, and the caller takes the split off the record
+   (clearSplitFrom): a book the scan could not see, brought back later, would join her otherwise.
    Never a refusal: the isolation writes only this book. */
 async function mustIsolateUnconfirmed(row: MarkedCharacter, scan: VoiceScan, bookDir: string): Promise<boolean> {
   if (scan.heldElsewhere || scan.followers.length > 0) return true;
@@ -1615,6 +1669,22 @@ async function mustIsolateUnconfirmed(row: MarkedCharacter, scan: VoiceScan, boo
   if (!row.voiceUuid) return true;
   const stamp = await readBookOwnStamp(bookDir);
   return !(stamp && (await isOwnSeparatedVoice(row.voiceUuid, stamp)));
+}
+
+/* #6712 -- the rows on this row's voice, those on a voice the app split from it, and those on one
+   it was split from itself (`split`). For such a row, a record that cannot be read counts as one
+   that names hers. */
+function heldOrSplit(row: CastCharacter, split: string[]): VoiceHolds {
+  const holds = voiceHeldBy(row);
+  const key = qwenStorageKey(row, row.id);
+  const leftHers = (y: CastCharacter): boolean => {
+    try {
+      return readSplitFromSync(y.voiceUuid, split.length > 0).includes(key);
+    } catch {
+      return true;
+    }
+  };
+  return (y) => holds(y) || split.includes(qwenStorageKey(y, y.id)) || leftHers(y as CastCharacter);
 }
 
 /* Writes one book's cast.json. Each caller builds it INSIDE its own withCastLocks
@@ -1719,7 +1789,9 @@ export async function separateVoiceLocked(
   if (!fresh || idx === -1) throw new CharacterGoneError();
   const x = fresh.characters[idx] as MarkedCharacter;
   const holds = voiceHeldBy(x);
-  const scan = await scanVoiceHolders(bookDir, x, holds, decline?.fromBookId);
+  /* #6712 -- a record that cannot be read fails the design: her voice may be split. */
+  const split = unconfirmed ? readSplitFromSync(x.voiceUuid, true) : [];
+  const scan = await scanVoiceHolders(bookDir, x, unconfirmed ? heldOrSplit(x, split) : holds, decline?.fromBookId);
   /* Review pass 2 — `unconfirmed` (F8) moves this book's rows only and never writes
      another book: whoever else holds the key (a follower included) is a reason to
      separate, never a row to move, and no book in the chain needs reading. */
@@ -1748,6 +1820,8 @@ export async function separateVoiceLocked(
         throw new RetryableForkError('A book in this series changed while the voice was being separated; try again.');
       }
     }
+    /* Before the design is written: a failure in between leaves her on the same voice. */
+    if (x.voiceUuid && split.length) await clearSplitFrom(x.voiceUuid);
     const carried = stranded.length ? await carryStranded(stranded, x, writeCast) : [];
     const marked = withDeclineMark(x, decline?.fromBookId, undefined);
     /* PR #4007 pass 13 — a decline that needed no separation leaves the row on a
@@ -1786,6 +1860,7 @@ export async function separateVoiceLocked(
     throw new RetryableForkError('A book in this series changed while the voice was being separated; try again.');
   }
 
+  const apart = await apartFromOrigin({ bookDir, characterId }, true); // #6604
   const linkId = x.voiceId ?? x.id;
   const oldUuid = x.voiceUuid ?? undefined;
   const newUuid = nanoid();
@@ -1796,10 +1871,17 @@ export async function separateVoiceLocked(
      failure below that leaves no row on U' takes the record back. An unconfirmed
      isolation names its book and generation (review pass 4, 🟠1); a decline's record
      names nobody. PR #4109 review pass 4 (🟠1): an isolation of a decline-marked row
-     is a "Don't reuse" voice too, so its stamp carries the decline flag. */
+     is a "Don't reuse" voice too, so its stamp carries the decline flag. #6712: so is one of a
+     row that only follows the marked one, or a re-voice from it reaches the declined book. */
+  const decliners = declinerUuidsOf([...fresh.characters, ...scan.books.flatMap((b) => b.rows)] as MarkedCharacter[]);
+  const wasDeclined = !!oldUuid && isDeclineSeparatedVoiceSync(oldUuid, decliners.has(oldUuid));
   await recordSeparatedVoice(
     newUuid,
-    unconfirmed ? declinedIf(hasDeclineMarker(x), (await readBookOwnStamp(bookDir)) ?? UNNAMED_OWN_STAMP) : undefined,
+    unconfirmed
+      ? declinedIf(hasDeclineMarker(x) || wasDeclined, (await readBookOwnStamp(bookDir)) ?? UNNAMED_OWN_STAMP)
+      : decline
+        ? undefined
+        : await splitRecord(bookDir, fresh, scan, oldKey, holds),
   );
   let copied: string[];
   try {
@@ -1852,7 +1934,7 @@ export async function separateVoiceLocked(
     const ownBookId = await readBookId(bookDir);
     for (let i = 0; i < fresh.characters.length; i++) {
       const c = fresh.characters[i];
-      if ((c.voiceId ?? c.id) !== linkId || !holds(c)) continue;
+      if ((c.voiceId ?? c.id) !== linkId || !holds(c) || apart(c, bookDir)) continue;
       fresh.characters[i] = withForkedUuid(c, newUuid);
       if (ownBookId) moved.push({ bookId: ownBookId, characterId: c.id });
       if (c.id !== characterId) movedSameBook.push(c.id);
@@ -1887,7 +1969,7 @@ export async function separateVoiceLocked(
   for (const m of moved) {
     const w = designWatchers.get(watchTag(m.bookId, m.characterId));
     if (w?.key === oldKey) {
-      w.key = `qwen-${newUuid}`;
+      w.key = w.movedTo = `qwen-${newUuid}`;
       w.separated = true;
     }
   }
@@ -1897,6 +1979,22 @@ export async function separateVoiceLocked(
       ` (${followers.length} follower(s) moved)`,
   );
   return { voiceUuid: newUuid, separated: true, row: fresh.characters[idx] as MarkedCharacter, movedSameBook };
+}
+
+/* #6712 -- the record of a voice a design separates a row onto, when some of the character's rows
+   stay behind: in a book of the series that cannot be read, or on the copy of a move that stopped
+   half way. None otherwise. */
+async function splitRecord(
+  bookDir: string,
+  cast: CastFile,
+  scan: VoiceScan,
+  oldKey: string,
+  holds: VoiceHolds,
+): Promise<{ declined: true; splitFrom: string[] } | undefined> {
+  const siblings = splitSiblings([oldKey], [...cast.characters, ...scan.books.flatMap((b) => b.rows as CastCharacter[])]);
+  const left = siblings.length > 0 || !!(await unreadableSeriesBook(bookDir, holds));
+  if (!left) return undefined;
+  return { declined: true, splitFrom: [oldKey, ...siblings] };
 }
 
 /* #3992 — a design of a row declined before the decline route separated it (see
@@ -1943,13 +2041,16 @@ async function separateDeclinedVoiceForDesign(
    row on its key, a follower included) moves onto a uuid of its own first, with a
    copy of its voice's base family (the same step and locks as a declined row's
    design separation, narrowed to this book): only this book's rows move and no other
-   book is written. The caller holds the design lock. `keepPreviewId` is a preview
+   book is written. A row that stays on a voice with a split record goes through the same locked
+   step, which takes the split off (#6712). The caller holds the design lock. `keepPreviewId` is a preview
    the caller carries to the new key. */
 async function isolateUnconfirmedRow(bookDir: string, characterId: string, keepPreviewId?: string): Promise<UuidStep> {
   const row = (await readJson<CastFile>(castJsonPath(bookDir)))?.characters?.find((c) => c.id === characterId);
   if (!row) return { uuid: undefined, separated: false };
-  const scan = await scanVoiceHolders(bookDir, row, voiceHeldBy(row));
-  if (!(await mustIsolateUnconfirmed(row as MarkedCharacter, scan, bookDir))) return { uuid: row.voiceUuid ?? undefined, separated: false };
+  const split = readSplitFromSync(row.voiceUuid, true);
+  const scan = await scanVoiceHolders(bookDir, row, heldOrSplit(row, split));
+  if (!split.length && !(await mustIsolateUnconfirmed(row as MarkedCharacter, scan, bookDir)))
+    return { uuid: row.voiceUuid ?? undefined, separated: false };
   return separateDeclinedVoiceForDesign(bookDir, characterId, true, keepPreviewId);
 }
 
@@ -2160,6 +2261,7 @@ async function stampOwnRow(
   /** A row on the link id that is somebody else, so is not stamped with this one. */
   stranger?: ApartTest,
 ): Promise<string | undefined> {
+  const apart = await apartFromOrigin({ bookDir, characterId }, true); // #6604
   return withCastLock(bookDir, async () => {
     const fresh = await readJson<CastFile>(castJsonPath(bookDir));
     const idx = fresh?.characters?.findIndex((c) => c.id === characterId) ?? -1;
@@ -2169,7 +2271,7 @@ async function stampOwnRow(
     const before = [...fresh.characters];
     for (let i = 0; i < fresh.characters.length; i++) {
       const c = fresh.characters[i];
-      if (c.voiceUuid || (i !== idx && borrowsVoiceLink(c, before))) continue; // #6243
+      if (c.voiceUuid || (i !== idx && (borrowsVoiceLink(c, before) || apart(c, bookDir)))) continue; // #6243
       if (i !== idx && stranger?.(c, bookDir)) continue;
       if (i === idx || (sameBookLinkId !== undefined && (c.voiceId ?? c.id) === sameBookLinkId)) {
         const stamped = { ...c, voiceUuid: uuid };
@@ -2231,7 +2333,8 @@ async function ensureCharacterVoiceUuidStep(
    mints in flight, by series and link id, each to the uuid it stamps on its row.
    The design lock is per book, so two books of one series can mint the same
    uuid-less link at once ("Design full cast" on two books); each minting its own
-   uuid let their walks race and split the link across two voices. */
+   uuid let their walks race and split the link across two voices. #6604: not for a
+   row marked "Not the same character" as the minting one: that is another voice. */
 const seriesMints = new Map<string, { origin: WriteOrigin; minting: Promise<string | undefined> }>();
 const seriesMintKey = (series: { author: string; series: string }, linkId: string): string =>
   JSON.stringify([series.author, series.series, linkId]);
@@ -2257,8 +2360,13 @@ async function readOrMintVoiceUuid(
       /* #4072 (review pass 1) — a mint that stamped some books and then failed
          still names its uuid (withStampedUuid): adopt that one, never a new one. */
       const adopted = await inFlight.minting.catch((e: unknown) => (e as { stampedVoiceUuid?: string } | undefined)?.stampedVoiceUuid);
-      /* #6597 -- never from somebody else on the link id (plan 317, rows 51 to 57). */
-      if (adopted && !(await strangerToOrigin(inFlight.origin))(character, bookDir)) {
+      /* #6604, #6597 -- never from a row kept apart from this one, nor from somebody else on the
+         link id (plan 317, rows 51 to 57). */
+      if (
+        adopted &&
+        !(await apartFromOrigin(inFlight.origin))(character, bookDir) &&
+        !(await strangerToOrigin(inFlight.origin))(character, bookDir)
+      ) {
         return stampOwnRow(bookDir, characterId, adopted, linkId);
       }
     }
@@ -2387,6 +2495,7 @@ async function mintBookVoiceUuid(bookDir: string, characterId: string, recordSep
      lock: re-check `voiceUuid` (another concurrent mint may have landed)
      and re-derive the linked-sibling set from a FRESH cast, not the one
      captured above. */
+  const apart = await apartFromOrigin({ bookDir, characterId }, true); // #6604
   return withCastLock(bookDir, async () => {
     const freshCast = await readJson<CastFile>(castJsonPath(bookDir));
     const freshChar = freshCast?.characters?.find((c) => c.id === characterId);
@@ -2426,7 +2535,7 @@ async function mintBookVoiceUuid(bookDir: string, characterId: string, recordSep
       const before = [...freshCast.characters];
       for (let i = 0; i < freshCast.characters.length; i++) {
         if (freshCast.characters[i].voiceUuid) continue;
-        if (before[i].id !== characterId && borrowsVoiceLink(before[i], before)) continue; // #6243
+        if (before[i].id !== characterId && (borrowsVoiceLink(before[i], before) || apart(before[i], bookDir))) continue; // #6243
         if ((freshCast.characters[i].voiceId ?? freshCast.characters[i].id) === linkId) {
           const stamped = { ...freshCast.characters[i], voiceUuid: uuid };
           freshCast.characters[i] = hasBase ? withRekeyedVariants(stamped, legacyKey, `qwen-${uuid}`) : stamped;
@@ -2848,7 +2957,8 @@ interface FirstDesignShare {
 export const hasDeclineMarker = (c: CastCharacter): boolean => ((c as MarkedCharacter).declinedVoiceFrom ?? []).length > 0;
 
 /* PR #4109 review pass 4 (🟠1) -- an unconfirmed mint's or isolation's stamp, with the decline
-   flag when the row it moves carries the marker (separated-voices.ts). */
+   flag when the row it moves carries the marker, or, for an isolation, leaves a "Don't reuse"
+   voice (#6712; separated-voices.ts). */
 const declinedIf = <S extends object>(declined: boolean, stamp: S): S & { declined?: true } =>
   declined ? { ...stamp, declined: true } : stamp;
 
@@ -3099,9 +3209,10 @@ async function landStagedDesign(
     });
     if (p.persistSlot && !p.emotion && !p.preview && cast) {
       let slotted = false;
+      const apart = await apartFromOrigin({ bookDir: p.bookDir, characterId: p.characterId }, true); // #6604
       const characters = cast.characters.map((c) => {
         if (c.overrideTtsVoices?.qwen || characterHasClonedSlot(c) || qwenStorageKey(c, c.id) !== base) return c;
-        if (c.id !== p.characterId && borrowsVoiceLink(c, cast.characters)) return c; // #6243
+        if (c.id !== p.characterId && (borrowsVoiceLink(c, cast.characters) || apart(c, p.bookDir))) return c; // #6243
         slotted = true;
         return { ...c, overrideTtsVoices: { ...c.overrideTtsVoices, qwen: { name: voiceId } } };
       });

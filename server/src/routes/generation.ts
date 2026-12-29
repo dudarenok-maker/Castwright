@@ -90,12 +90,13 @@ import { finalizeResultOf, prepareChapterAudio } from '../audio/finalize-chapter
 import { clearMismatchedDesignedVoices } from '../tts/verify-designed-voice-language.js';
 import {
   getCachedUserSettings,
+  getResolvedAutoStartSidecar,
   getLastKnownQwenInstallState,
   getResolvedSidecarUrl,
 } from '../workspace/user-settings.js';
 import { appendTelemetry } from '../tts/resource-telemetry.js';
 import { probeSidecarHealth } from './sidecar-health.js';
-import { forceSidecarRecycle } from '../tts/sidecar-supervisor.js';
+import { forceSidecarRecycle, getActiveSupervisor } from '../tts/sidecar-supervisor.js';
 import { abortInFlightSplice } from './chapter-job-coordination.js';
 import { openChapterStartSpan } from './generation-chapter-start.js';
 import {
@@ -814,15 +815,16 @@ function resolveSegmentQaRerecords(): number {
    segment-asr-qa.ts (asrEnabled / resolveAsrRerecords / resolveAsrSampleEvery /
    buildCastNameAllowlist). OFF by default via SEG_ASR_ENABLED. */
 
-/* side-11 item 2 — soft recycle at the chapter boundary. The sidecar raises
-   `recycle_pending` in /health once committed-private memory crosses the SOFT
-   threshold (SIDECAR_RECYCLE_SOFT_MB, below the hard watchdog ceiling). Reading
-   it between chapters lets us trigger a CLEAN recycle (POST /recycle → drain →
-   respawn) at a boundary — earlier than the hard ceiling (sustained RTF) and
-   without cutting a chapter mid-synth. Best-effort throughout: a flaky/timed-out
-   health read or recycle POST must NEVER block or fail generation — the hard
-   watchdog remains the backstop. */
+/* side-11 item 2 — soft recycle at the chapter boundary, or between two batches
+   mid-chapter (#6728). The sidecar raises `recycle_pending` in /health once
+   committed-private memory crosses the SOFT threshold (SIDECAR_RECYCLE_SOFT_MB,
+   below the hard watchdog ceiling). Reading it there lets us trigger a CLEAN
+   recycle (POST /recycle → drain → respawn) with nothing of this chapter in
+   flight — earlier than the hard ceiling (sustained RTF) and without cutting a
+   synth. Best-effort throughout: a flaky/timed-out health read or recycle POST
+   must NEVER block or fail generation — the hard watchdog remains the backstop. */
 const BOUNDARY_RECYCLE_PROBE_TIMEOUT_MS = 2_000;
+const RECYCLE_POST_TIMEOUT_MS = 3_000;
 
 async function getSidecarRecyclePending(): Promise<boolean> {
   const controller = new AbortController();
@@ -842,11 +844,17 @@ async function getSidecarRecyclePending(): Promise<boolean> {
   }
 }
 
-async function triggerSidecarRecycle(): Promise<void> {
+/* True only when the sidecar accepted the request in time. It answers before it
+   drains, so a slow answer means a hung sidecar, which must not hold the chapter. */
+async function triggerSidecarRecycle(): Promise<boolean> {
   try {
-    await fetch(`${getResolvedSidecarUrl()}/recycle`, { method: 'POST' });
+    const res = await fetch(`${getResolvedSidecarUrl()}/recycle`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(RECYCLE_POST_TIMEOUT_MS),
+    });
+    return res.ok;
   } catch {
-    /* best-effort — the hard watchdog still recycles if this never lands */
+    return false; // best-effort — the hard watchdog still recycles if this never lands
   }
 }
 
@@ -2339,6 +2347,50 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
          render path, so it's the one call site where a dropped `rejected`
          mattered most. */
       const castIdHistory = await loadCastIdHistory(bookDir);
+      /* Waits out a sidecar respawn on the readiness gate. Shared by the
+         mid-synth recovery and the planned between-batches recycle below.
+
+         C2 (Wave 3) — the readiness wait can take up to ~210 s
+         (READINESS_TIMEOUT_MS); without a tick the SSE goes silent and the
+         client's 30 s "Worker has gone quiet" stall banner fires for what is
+         actually a healthy respawn ride-out. Emit a chapter_recovering tick
+         immediately + on a 10 s heartbeat so BOTH watchdogs stay fed: the
+         server no-progress guard (bumpProgress) and the client stall detector
+         (< 30 s). 0.9 progress + the last currentLine keep the bar where
+         synthesis left it. Mirrors emitVerifying (srv-31). */
+      const rideOutRespawn = async (respawnEngine: TtsEngine): Promise<void> => {
+        const emitRecovering = () => {
+          bumpProgress();
+          broadcast(job, {
+            type: 'chapter_recovering',
+            chapterId: chapter.id,
+            characterId: null,
+            /* Hold the bar where synthesis left it rather than snapping to a
+               fixed 0.9 — a recycle can fire at any group position, so a hard
+               0.9 would visibly REGRESS the bar (e.g. 0.95 → 0.9) for the
+               ride-out, then jump forward. Reuse the last real tick's progress
+               (same idiom as currentLine below); 0.9 is only the pre-first-tick
+               seed. */
+            progress: job.lastProgressTick?.progress ?? 0.9,
+            currentLine: job.lastProgressTick?.currentLine ?? 0,
+            totalLines,
+          });
+        };
+        emitRecovering();
+        const beat = setInterval(emitRecovering, 10_000);
+        beat.unref?.();
+        /* Polls through the supervisor respawn (srv-17b, 120 s budget); throws
+           AbortError if the run is paused/displaced mid-wait → propagates out
+           of synthesiseChapter as a clean stop (the outer catch returns on
+           AbortError). */
+        try {
+          await ensureSidecarEngineReady(respawnEngine, chapterSignal);
+        } finally {
+          clearInterval(beat);
+        }
+      };
+      /* #6728 — at most one planned recycle between batches per chapter. */
+      let recycledMidChapter = false;
       const result = await synthesiseChapter({
         sentences,
         cast: cast.characters,
@@ -2494,49 +2546,40 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
            to chapter_failed (Task 3 names it). AbortError, poison, and every
            other fatal classifier error still re-throw unchanged. */
         maxRecycleRecoveries: MAX_RECYCLE_RECOVERIES,
+        /* #6728 — the sidecar flagged a soft recycle mid-chapter: waiting for
+           the chapter boundary can run a long chapter into the hard limit, so
+           recycle here, with nothing in flight. A planned recycle does not count
+           against the recovery budget; a second flag waits for the boundary. */
+        betweenBatches: async ({ nextEngine }) => {
+          if (!SIDECAR_ENGINES.has(nextEngine) || chapterSignal.aborted || recycledMidChapter) {
+            return;
+          }
+          /* With auto-start off the supervisor starts nothing after exit 43: leave
+             the flag to the chapter boundary, so this chapter is finished first. */
+          if (!getResolvedAutoStartSidecar() || !(await getSidecarRecyclePending())) return;
+          console.warn(
+            `[generation] chapter ${chapter.id} (${chapter.slug}): the voice engine crossed its ` +
+              'soft memory limit mid-chapter; restarting it between two batches (completed ' +
+              'lines are kept).',
+          );
+          recycledMidChapter = true; // one attempt, accepted or not.
+          /* This restart is ours, so it stays off the supervisor's code-43 streak.
+             Marked before the POST: the exit can beat the response. */
+          getActiveSupervisor()?.setPlannedRecycle(true);
+          if (!(await triggerSidecarRecycle())) {
+            getActiveSupervisor()?.setPlannedRecycle(false);
+            console.warn('[generation] the restart request was not accepted; carrying on.');
+            return;
+          }
+          await rideOutRespawn(nextEngine);
+        },
         onRecoverRecycle: async ({ engine: recEngine, attempt }) => {
           console.warn(
             `[generation] chapter ${chapter.id} (${chapter.slug}): sidecar unavailable ` +
               `mid-synth (recycle/respawn) — riding out the respawn, re-attempt ` +
               `${attempt}/${MAX_RECYCLE_RECOVERIES} (preserving completed groups).`,
           );
-          /* C2 (Wave 3) — the readiness wait below can take up to ~210 s
-             (READINESS_TIMEOUT_MS); without a tick the SSE goes silent and the
-             client's 30 s "Worker has gone quiet" stall banner fires for what is
-             actually a healthy respawn ride-out. Emit a chapter_recovering tick
-             immediately + on a 10 s heartbeat so BOTH watchdogs stay fed: the
-             server no-progress guard (bumpProgress) and the client stall detector
-             (< 30 s). 0.9 progress + the last currentLine keep the bar where
-             synthesis left it. Mirrors emitVerifying (srv-31). */
-          const emitRecovering = () => {
-            bumpProgress();
-            broadcast(job, {
-              type: 'chapter_recovering',
-              chapterId: chapter.id,
-              characterId: null,
-              /* Hold the bar where synthesis left it rather than snapping to a
-                 fixed 0.9 — a recycle can fire at any group position, so a hard
-                 0.9 would visibly REGRESS the bar (e.g. 0.95 → 0.9) for the
-                 ride-out, then jump forward. Reuse the last real tick's progress
-                 (same idiom as currentLine below); 0.9 is only the pre-first-tick
-                 seed. */
-              progress: job.lastProgressTick?.progress ?? 0.9,
-              currentLine: job.lastProgressTick?.currentLine ?? 0,
-              totalLines,
-            });
-          };
-          emitRecovering();
-          const beat = setInterval(emitRecovering, 10_000);
-          beat.unref?.();
-          /* Polls through the supervisor respawn (srv-17b, 120 s budget); throws
-             AbortError if the run is paused/displaced mid-wait → propagates out
-             of synthesiseChapter as a clean stop (the outer catch returns on
-             AbortError). */
-          try {
-            await ensureSidecarEngineReady(recEngine, chapterSignal);
-          } finally {
-            clearInterval(beat);
-          }
+          await rideOutRespawn(recEngine);
         },
       });
 
@@ -3227,10 +3270,10 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
     await processOneChapter(chapter);
     /* side-11 item 2 — at this chapter boundary, if the sidecar has crossed the
        SOFT committed threshold, trigger a CLEAN recycle now (drain → respawn)
-       instead of waiting for the hard watchdog to fire mid-chapter. Awaiting the
-       POST guarantees the sidecar's 503 fence is up before this job's SSE closes,
-       so the NEXT chapter's dispatcher POST only opens afterwards and its
-       `ensureSidecarEngineReady` gate polls cleanly through the respawn. Sidecar
+       instead of waiting for the hard watchdog to fire mid-chapter. The POST is
+       awaited so that, when the sidecar answers in time, its 503 fence is up
+       before this job's SSE closes; either way the NEXT chapter's
+       `ensureSidecarEngineReady` gate waits while `recycle_pending` is set. Sidecar
        engines only (cloud engines have nothing to recycle); skipped on abort. */
     if (!controller.signal.aborted && SIDECAR_ENGINES.has(engine)) {
       if (await getSidecarRecyclePending()) await triggerSidecarRecycle();

@@ -8,6 +8,7 @@ import {
   mockAssignLibraryVoice,
   mockGetBookState,
   mockPutBookState,
+  mockSetVoiceOverride,
 } from './api';
 import type { Character } from './types';
 
@@ -172,5 +173,23 @@ describe('mockAssignLibraryVoice with confirm', () => {
     await seed('ns', zed({ ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: `qwen-${VOICE}`, libraryUuid: VOICE } } }));
     const res = await assignAll();
     expect(res.books?.[1]).toMatchObject({ bookId: 'ns', outcome: 'unchanged' });
+  });
+});
+
+/* PR #6738 review pass 3 -- two characters of one book on one voice id, marked different. */
+describe('mockSetVoiceOverride', () => {
+  const adam = { engine: 'kokoro', name: 'am_adam' } as const;
+  const mark = (characterId: string) => ({ notLinkedTo: [{ bookId: 'sb', characterId }] });
+  const picked = async (first: Partial<Character>, characterId?: string) => {
+    const characters = [zed({ voiceId: 'v', ...first }), zed({ id: 'olya', voiceId: 'v' })];
+    await mockPutBookState('sb', { slice: 'cast', patch: { characters } });
+    const { castVoices } = await mockSetVoiceOverride('v', adam, { bookId: 'sb', characterId });
+    return castVoices!.filter((c) => c.overrideTtsVoices?.kokoro).map((c) => c.id);
+  };
+
+  it('starts at the character given, and leaves out one marked different from it', async () => {
+    expect(await picked(mark('olya'), 'olya')).toEqual(['olya']);
+    expect(await picked(mark('olya'), 'zed')).toEqual(['zed']);
+    expect(await picked({}, 'olya')).toEqual(['zed', 'olya']);
   });
 });

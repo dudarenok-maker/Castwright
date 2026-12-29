@@ -1067,6 +1067,102 @@ describe('sidecar supervisor (srv-15)', () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('onTrip callback threw'), expect.any(Error));
     });
 
+    /* #6728 — the restart the generation route asks for between two batches. */
+    describe('a planned restart stays off the streak', () => {
+      async function started() {
+        const built = build();
+        await built.sup.start();
+        const exitAt = async (seconds: number, planned = false) => {
+          built.advance(seconds * 1000);
+          if (planned) built.sup.setPlannedRecycle(true);
+          built.spawn.exit(43);
+          await vi.waitFor(() => expect(built.sup.recycling()).toBe(built.sup.tripEvent() !== null));
+        };
+        return { ...built, exitAt };
+      }
+
+      it('mid-chapter and boundary restarts three times in ten minutes do not trip', async () => {
+        const { sup, spawn, exitAt } = await started();
+        await exitAt(200, true); // mid-chapter, t=200s
+        await exitAt(275); // chapter boundary, t=475s
+        await exitAt(275, true); // mid-chapter, t=750s
+        expect(sup.tripEvent()).toBeNull();
+        expect(spawn.fn).toHaveBeenCalledTimes(4);
+      });
+
+      it('keeps the exits counted before it', async () => {
+        const { sup, exitAt } = await started();
+        await exitAt(35);
+        await exitAt(35);
+        await exitAt(35, true);
+        expect(sup.tripEvent()).toBeNull();
+        await exitAt(35);
+        expect(sup.tripEvent()).not.toBeNull();
+      });
+
+      it('covers one exit only: the next three still trip', async () => {
+        const { sup, exitAt } = await started();
+        await exitAt(35, true);
+        await exitAt(35);
+        await exitAt(35);
+        expect(sup.tripEvent()).toBeNull();
+        await exitAt(35);
+        expect(sup.tripEvent()).not.toBeNull();
+      });
+
+      it('a withdrawn marker (the request was refused) leaves the next exit counted', async () => {
+        const { sup, exitAt } = await started();
+        sup.setPlannedRecycle(true);
+        sup.setPlannedRecycle(false);
+        await exitAt(35);
+        await exitAt(35);
+        await exitAt(35);
+        expect(sup.tripEvent()).not.toBeNull();
+      });
+
+      it('is spent by any child exit, not only a code-43 one', async () => {
+        const { sup, spawn, exitAt } = await started();
+        sup.setPlannedRecycle(true);
+        spawn.exit(1);
+        await vi.waitFor(() => expect(sup.recycling()).toBe(false));
+        await exitAt(35);
+        await exitAt(35);
+        await exitAt(35);
+        expect(sup.tripEvent()).not.toBeNull();
+      });
+
+      it('is spent by the exit itself, before any new process is spawned', async () => {
+        const { sup, spawn } = build({ delayFn: () => new Promise<void>(() => {}) });
+        await sup.start();
+        sup.setPlannedRecycle(true);
+        for (let i = 0; i < 4; i++) spawn.exit(43);
+        expect(sup.tripEvent()).not.toBeNull();
+      });
+
+      it('does not carry over to a process spawned afterwards', async () => {
+        const { sup, exitAt } = await started();
+        sup.setPlannedRecycle(true);
+        await sup.resetAndRespawn();
+        await exitAt(35);
+        await exitAt(35);
+        await exitAt(35);
+        expect(sup.tripEvent()).not.toBeNull();
+      });
+
+      it('leaves a tripped supervisor tripped', async () => {
+        const { sup, spawn, exitAt } = await started();
+        await exitAt(35);
+        await exitAt(35);
+        await exitAt(35);
+        const spawns = spawn.fn.mock.calls.length;
+        sup.setPlannedRecycle(true);
+        spawn.exit(43);
+        await Promise.resolve();
+        expect(sup.tripEvent()).not.toBeNull();
+        expect(spawn.fn).toHaveBeenCalledTimes(spawns);
+      });
+    });
+
     it('does not trip on 3 non-43 exits', async () => {
       let now = 0;
       const handles: ReturnType<typeof makeHandle>[] = [];
@@ -1337,6 +1433,7 @@ describe('forceSidecarRecycle', () => {
       tripEvent: () => null,
       exhaustedEvent: () => false,
       resetAndRespawn: vi.fn(async () => {}),
+      setPlannedRecycle: () => {},
       withSidecarHeld: vi.fn(async (fn) => fn()),
       park: () => {},
       unparkAndStart: async () => {},

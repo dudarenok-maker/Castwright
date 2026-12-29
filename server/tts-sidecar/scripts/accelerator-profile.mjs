@@ -7,7 +7,7 @@
 // scripts/lib/ to a temp dir, imports from there, and deletes it before any function here runs. So this
 // file may import only `node:` builtins and files under those two dirs — no npm packages, no other
 // relative path, no module-relative read and no lazy import() at call time.
-// accelerator-profile.mjs — pure resolver for the GPU accelerator profile.
+// accelerator-profile.mjs — resolver for the GPU accelerator profile.
 // Source of truth for: vendor detection parsing, profile precedence, per-engine
 // runtime backend, ONNX Runtime provider list, and install recipe. Plain Node
 // ESM so both the server runtime and the install scripts can consume it; tested
@@ -15,7 +15,8 @@
 // Side-effect-guarded (see the bottom) so importing it is inert.
 
 import { execSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, win32 } from 'node:path';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
 import {
   TORCH_VERSION,
@@ -102,6 +103,16 @@ export function resolveProfile({ envOverride, wizardChoice, detected }) {
   return 'cpu';
 }
 
+/** The card the installer gave up on in this runtime folder, or null. */
+function fallbackCard(venvDir) {
+  if (!venvDir) return null;
+  try {
+    return JSON.parse(readFileSync(join(venvDir, '.accelerator-fallback.json'), 'utf8')).requested;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Resolve the effective install profile for the venv build/upgrade path.
  * Precedence: the ACCELERATOR env override → the existing venv's stamped profile
@@ -110,19 +121,34 @@ export function resolveProfile({ envOverride, wizardChoice, detected }) {
  * NEVER force-migrated by a hardware re-detect on upgrade — only an explicit
  * ACCELERATOR override switches it. `stampProfile` is null on a fresh install
  * (no venv yet), so detection drives a clean box. `probe` is injectable for
- * tests; it defaults to a real subprocess GPU probe. Pure precedence over
- * resolveProfile + detectVendor.
+ * tests; it defaults to a real subprocess GPU probe.
+ *
+ * One exception (#6340): when the fallback marker in `venvDir` names the same
+ * card as the override, that card already fell back to the CPU and the stamp
+ * wins, or every update would ask for a reinstall. A Rebuild removes the stamp
+ * and the marker, so it tries the card again. `venvDir` defaults to
+ * SIDECAR_VENV_DIR because older releases do not pass it.
  * @param {{envOverride: string|null, stampProfile: string|null, platform: string,
- *          probe?: (cmd: string) => string}} a
+ *          probe?: (cmd: string) => string, venvDir?: string|null}} a
  * @returns {'nvidia'|'amd'|'apple'|'cpu'}
  */
-export function resolveInstallProfile({ envOverride, stampProfile, platform, probe }) {
+export function resolveInstallProfile({
+  envOverride,
+  stampProfile,
+  platform,
+  probe,
+  venvDir = process.env.SIDECAR_VENV_DIR,
+}) {
   const detected = detectVendor({
     platform,
     probe: probe ?? ((cmd) => execSync(cmd, { encoding: 'utf8', windowsHide: true })),
   });
+  const fellBack =
+    Boolean(envOverride) &&
+    PROFILES.includes(stampProfile) &&
+    fallbackCard(venvDir) === envOverride;
   return resolveProfile({
-    envOverride: envOverride ?? null,
+    envOverride: fellBack ? null : (envOverride ?? null),
     wizardChoice: stampProfile ?? null, // carry-forward occupies the wizard slot
     detected,
   });
@@ -165,6 +191,81 @@ export function ortProviders(profile, platform) {
   return ['CPUExecutionProvider'];
 }
 
+/** The longest file path inside AMD's Windows packages, counted from site-packages. */
+export const AMD_WIN_LONGEST_FILE = 164;
+/** The longest path the runtime's folder may have: 259 - '\\Lib\\site-packages\\'.length - AMD_WIN_LONGEST_FILE. */
+export const AMD_WIN_MAX_VENV_DIR = 76;
+
+const AMD_PATH_TOO_LONG = (length) =>
+  `The folder of the voice engine runtime has a path of ${length} characters. ` +
+  `AMD's files need ${AMD_WIN_MAX_VENV_DIR} or fewer. Move Castwright to a folder with a shorter path, ` +
+  'or turn on long paths in Windows, then try again. The voice engine was not changed.';
+
+const LONG_PATHS_QUERY =
+  'reg query HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem /v LongPathsEnabled';
+
+// stderr is piped: execSync would pass it on, and `reg` prints "ERROR: ..." for a
+// value that is not there, which Pinokio stops on before the CPU fallback (#6340).
+const defaultLongPathProbe = (cmd) =>
+  execSync(cmd, {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 5000,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+/**
+ * True when Windows long paths are on. `longPathProbe(cmd)` returns stdout or
+ * throws. Any doubt is false. Not the same as `probe`, which looks for the card.
+ * @param {(cmd: string) => string} [longPathProbe]
+ * @returns {boolean}
+ */
+export function windowsLongPathsOn(longPathProbe = defaultLongPathProbe) {
+  try {
+    return /\b0x1\b/.test(String(longPathProbe(LONG_PATHS_QUERY)));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Null when AMD's Windows files fit, or when the check does not apply (not amd,
+ * not win32, or no folder); otherwise the refusal sentence. It gives a length and
+ * never the folder. `longPathProbe` is only called when the folder is too long.
+ * @param {{profile: string, platform: string, venvDir?: string|null,
+ *          longPathProbe?: (cmd: string) => string}} a
+ * @returns {string|null}
+ */
+export function amdPathProblem({ profile, platform, venvDir, longPathProbe }) {
+  if (profile !== 'amd' || platform !== 'win32' || !venvDir) return null;
+  // win32.resolve: the plain resolve() reads `C:\\…` as a relative path on Linux.
+  const { length } = win32.resolve(venvDir);
+  if (length <= AMD_WIN_MAX_VENV_DIR || windowsLongPathsOn(longPathProbe)) return null;
+  return AMD_PATH_TOO_LONG(length);
+}
+
+// The card ids of AMD's Windows index and of PyTorch's rocm7.14 index together.
+const AMD_DEVICE_IDS = (
+  'gfx908 gfx90a gfx942 gfx950 gfx1010 gfx1011 gfx1012 gfx1030 gfx1031 gfx1032 gfx1033 ' +
+  'gfx1034 gfx1035 gfx1036 gfx1100 gfx1101 gfx1102 gfx1103 gfx1150 gfx1151 gfx1152 gfx1153 ' +
+  'gfx1200 gfx1201 gfx1250'
+).split(' ');
+
+/** Every ROCm package the AMD installs can leave behind, for the CPU fallback. */
+export const ROCM_PACKAGES = [
+  'triton-rocm',
+  'rocm',
+  'rocm-bootstrap',
+  'rocm-sdk-core',
+  'rocm-sdk-libraries',
+  ...AMD_DEVICE_IDS.map((id) => `rocm-sdk-device-${id}`),
+  ...AMD_DEVICE_IDS.map((id) => `amd-torch-device-${id}`),
+  'amd-torch-device-gfx11',
+  'amd-torch-device-gfx110x',
+  'amd-torch-device-gfx115x',
+  'amd-torch-device-gfx12-0',
+];
+
 /**
  * Install recipe per (profile, platform). NVIDIA pre-installs torch, torchaudio
  * and the CUDA libraries torch was built with from the cu132 index, in ONE pip
@@ -174,9 +275,10 @@ export function ortProviders(profile, platform) {
  * used to pull it in). NVIDIA ORT
  * is `onnxruntime-gpu`, swapped in by install-ort.mjs after the overlay (which
  * carries plain kokoro-onnx → core onnxruntime) — NOT via kokoro-onnx[gpu], whose
- * extra can leave the CPU build owning the namespace. AMD pre-installs the ROCm torch
- * wheels (a {wheels:[…]} list) BEFORE the engine packages — install-torch.mjs
- * runs them; their alpha local-version tags can't be pinned in amd-rocm.txt.
+ * extra can leave the CPU build owning the namespace. AMD on Windows pre-installs
+ * ROCm torch from AMD's index (a {wheels:[…]} list of specs and pip options)
+ * BEFORE the engine packages — install-torch.mjs runs them; amd-rocm.txt pins no
+ * torch and only names the versions.
  * On linux the cpu recipe pre-installs from the cpu index, and amd in a
  * container from the ROCm index; both are `{source:'index'}` shapes.
  * @returns {{torchPreinstall: null | {wheels:string[]} | {source:string,url:string,specs?:string[]},
@@ -204,30 +306,33 @@ export function installRecipe(profile, platform) {
     };
   if (profile === 'amd') {
     // In the Linux container: PyTorch's own ROCm index. An index, not wheel URLs,
-    // because triton-rocm 3.6.0 is only there and not on PyPI. The specs travel
+    // because triton-rocm 3.8.0 is only there and not on PyPI. The specs travel
     // with the recipe: amd-rocm.txt pins no torch.
     if (platform === 'linux' && inContainer()) {
       return {
         torchPreinstall: {
           source: 'index',
-          url: 'https://download.pytorch.org/whl/rocm7.2',
-          specs: ['torch==2.11.0+rocm7.2', 'torchaudio==2.11.0+rocm7.2'],
+          url: 'https://download.pytorch.org/whl/rocm7.14',
+          specs: ['torch==2.14.1+rocm7.14', 'torchaudio==2.11.1+rocm7.14'],
         },
         ortPackage: 'onnxruntime',
       };
     }
-    // S0.2 desk-verified ROCm-Windows preview wheels (alpha; ROCm 6.4.4). The amd
-    // overlay uses coqui-tts WITHOUT [codec] (no torchcodec). Import-ability +
-    // synthesis on real AMD silicon are OWED (Wave H2). Native Linux has no
-    // wheels here (empty list, planned as `skip`).
-    const ROCM = 'https://repo.radeon.com/rocm/windows/rocm-rel-6.4.4/';
+    // Windows: AMD's multi-arch index (ROCm 7.14.1). Plain `torch` names no card
+    // package; the `device-all` extra installs them all. The longer timeout is for
+    // older releases, which otherwise use pip's 15 s against a slow index (#6340).
+    // Native Linux has no ROCm install (empty list, planned as `skip`).
     return {
       torchPreinstall: {
         wheels:
           platform === 'win32'
             ? [
-                `${ROCM}torch-2.8.0a0+gitfc14c65-cp312-cp312-win_amd64.whl`,
-                `${ROCM}torchaudio-2.6.0a0+1a8f621-cp312-cp312-win_amd64.whl`,
+                'torch[device-all]==2.11.0+rocm7.14.1',
+                'torchaudio==2.11.0+rocm7.14.1',
+                '--index-url',
+                'https://repo.amd.com/rocm/whl-multi-arch',
+                '--timeout',
+                '120',
               ]
             : [],
       },
