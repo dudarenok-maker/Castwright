@@ -132,17 +132,21 @@ const HEALTH_PROBE_TIMEOUT_MS = 2_000;
 const PORT_FREE_TIMEOUT_MS = 5_000;
 const PORT_FREE_POLL_MS = 200;
 
-/* Committed-private ceiling (MB) above which an otherwise-fresh sidecar is too
-   leak-saturated to ADOPT — we kill+respawn a clean process instead of bolting
-   a fresh server onto it. The 2026-06-02 "stuck after restart" was exactly this:
-   the restart adopted an orphan sitting at ~26 GB committed (a fresh load is
-   ~10 GB) and the new server wedged driving it. Default 20 GB — well above a
-   fresh load + a light run, well below the deep-leak zone. Override
-   SIDECAR_ADOPT_MAX_COMMITTED_MB; `0` disables the committed check (recycle
-   _pending still gates). */
-export function adoptCommittedCeilingMb(): number {
-  const raw = Number(process.env.SIDECAR_ADOPT_MAX_COMMITTED_MB);
-  return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 20_000;
+/* Committed-private ceiling (MB) at or above which a running sidecar is too
+   leak-saturated to keep: we kill+respawn a clean process. The 2026-06-02
+   "stuck after restart" adopted a ~26 GB orphan and the new server wedged
+   driving it. A healthy Qwen render levels off around 20 GB with the 0.6B model
+   and 30 GB with the 1.7B, so one fixed number cannot tell healthy from leaking
+   (#6793). The sidecar's own reported limit decides, with no margin; null means
+   it has its limit off, so there is no check. An older sidecar omits the field
+   and gets 20 GB. SIDECAR_ADOPT_MAX_COMMITTED_MB overrides all of this (`0`
+   disables the check; empty counts as unset). recycle_pending gates regardless. */
+export function adoptCommittedCeilingMb(health: Pick<SidecarHealthProbe, 'memRestartMb'>): number {
+  const env = process.env.SIDECAR_ADOPT_MAX_COMMITTED_MB?.trim();
+  const raw = env ? Number(env) : NaN;
+  if (Number.isFinite(raw) && raw >= 0) return Math.floor(raw);
+  if (health.memRestartMb === null) return 0;
+  return health.memRestartMb && health.memRestartMb > 0 ? health.memRestartMb : 20_000;
 }
 
 /* The hard recycle ceilings (committed RAM / reserved VRAM, MB) THIS server
@@ -242,10 +246,12 @@ export interface SidecarHealthProbe {
   recyclePending: boolean;
   /** The sidecar's EFFECTIVE hard recycle ceilings (committed RAM / reserved
       VRAM, MB) — what it will actually self-exit at, after resolving its env +
-      auto defaults. Optional: an older sidecar omits them (→ undefined). The
-      adopt gate compares these against the server's configured ceilings to
-      detect a sidecar started under a DIFFERENT config (e.g. a dev launch with
-      no .env → auto ceiling) that must not silently serve this server. */
+      auto defaults. null = that ceiling is off. Optional: an older sidecar omits
+      them; for `memRestartMb` that stays undefined, which is not the same as
+      null (#6793). The adopt gate compares these against the server's
+      configured ceilings to detect a sidecar started under a DIFFERENT config
+      (e.g. a dev launch with no .env → auto ceiling) that must not silently
+      serve this server, and judges committed RAM against `memRestartMb`. */
   memRestartMb?: number | null;
   vramRestartMb?: number | null;
   /** Per-card free-VRAM floor as reported by /health gpus[] (Wave 2 §W2.2).
@@ -314,7 +320,12 @@ export async function probeSidecarHealth(
       typeof body.protocol_version === 'number' ? body.protocol_version : null;
     const committedMb = typeof body.committed_mb === 'number' ? body.committed_mb : null;
     const recyclePending = body.recycle_pending === true;
-    const memRestartMb = typeof body.mem_restart_mb === 'number' ? body.mem_restart_mb : null;
+    const memRestartMb =
+      typeof body.mem_restart_mb === 'number'
+        ? body.mem_restart_mb
+        : body.mem_restart_mb === null
+          ? null
+          : undefined;
     const vramRestartMb = typeof body.vram_restart_mb === 'number' ? body.vram_restart_mb : null;
     const gpusRaw = Array.isArray(body.gpus) ? body.gpus : [];
     const gpus = gpusRaw
@@ -676,7 +687,7 @@ export async function spawnSidecar(opts: SpawnSidecarOpts): Promise<SidecarHandl
        already intends to recycle: inheriting it bolts a fresh server onto a
        dying process (the 2026-06-02 "stuck after restart" — adopted a ~26 GB
        orphan). Replace it with a clean process instead. */
-    const adoptCeiling = adoptCommittedCeilingMb();
+    const adoptCeiling = adoptCommittedCeilingMb(health);
     /* A sidecar whose effective recycle ceiling disagrees with this server's
        config was started under a DIFFERENT config (a dev launch / stale-worktree
        process with no .env → auto ceiling). Adopting it lets it recycle at the

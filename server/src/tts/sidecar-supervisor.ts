@@ -600,7 +600,7 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
         sinceHealthMs = 0;
         const health = await healthProbeFn(info.host, info.port);
         if (!health.reachable || !health.looksLikeSidecar) continue; // transient /health miss — let TCP own liveness
-        const ceiling = adoptCommittedCeilingMb();
+        const ceiling = adoptCommittedCeilingMb(health);
         const overCeiling =
           ceiling > 0 && health.committedMb !== null && health.committedMb >= ceiling;
         if (health.recyclePending || overCeiling) {

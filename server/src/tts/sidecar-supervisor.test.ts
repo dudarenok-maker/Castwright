@@ -19,6 +19,7 @@ import {
 } from './sidecar-supervisor.js';
 import type { SidecarHandle, SpawnSidecarOpts } from './spawn-sidecar.js';
 import * as breadcrumbModule from './restart-breadcrumb.js';
+import { probeSidecarHealth } from './spawn-sidecar.js';
 
 vi.mock('./restart-breadcrumb.js');
 
@@ -2066,5 +2067,72 @@ describe('sidecar supervisor: parked (#433)', () => {
     expect(sup.parked()).toBeNull();
     expect(sup.current()).toBeNull();
     expect(sup.recycling()).toBe(false);
+  });
+});
+
+/* #6793 — a running engine is judged by the RAM limit it reports in /health. */
+const ADOPT_LIMIT_CASES: Array<{
+  name: string;
+  body: Record<string, unknown>;
+  env?: string;
+  replaced: boolean;
+}> = [
+  { name: '25000 under a reported 32000', body: { committed_mb: 25000, mem_restart_mb: 32000 }, replaced: false },
+  { name: '32000 at a reported 32000', body: { committed_mb: 32000, mem_restart_mb: 32000 }, replaced: true },
+  { name: 'recycle_pending under the limit', body: { committed_mb: 9000, mem_restart_mb: 32000, recycle_pending: true }, replaced: true },
+  { name: '40000 with the limit reported off (null)', body: { committed_mb: 40000, mem_restart_mb: null }, replaced: false },
+  { name: '25000 with no limit field (older sidecar)', body: { committed_mb: 25000 }, replaced: true },
+  { name: 'env 10000 beats a reported 32000', body: { committed_mb: 15000, mem_restart_mb: 32000 }, env: '10000', replaced: true },
+  { name: 'env 0 turns the check off', body: { committed_mb: 40000, mem_restart_mb: 32000 }, env: '0', replaced: false },
+  { name: 'an empty env is unset', body: { committed_mb: 40000, mem_restart_mb: 32000 }, env: '', replaced: true },
+  { name: 'a blank env is unset', body: { committed_mb: 40000, mem_restart_mb: 32000 }, env: '  ', replaced: true },
+];
+
+/* The real /health parser over a canned body, so null vs missing is exercised. */
+const probeOfBody = (body: Record<string, unknown>) => (host: string, port: number) =>
+  probeSidecarHealth(host, port, (async () =>
+    new Response(
+      JSON.stringify({ ok: true, engines: [], protocol_version: 1, ...body }),
+    )) as typeof fetch);
+
+describe('the adopted-sidecar health poll uses the engine\'s own RAM limit (#6793)', () => {
+  beforeEach(() => vi.stubEnv('SIDECAR_ADOPT_MAX_COMMITTED_MB', undefined));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(ADOPT_LIMIT_CASES)('$name', async ({ body, env, replaced }) => {
+    vi.stubEnv('SIDECAR_ADOPT_MAX_COMMITTED_MB', env);
+    let calls = 0;
+    const spawnFn = vi.fn(async (opts: SpawnSidecarOpts) => {
+      calls += 1;
+      if (calls === 1) {
+        opts.onAdoptExisting?.({ host: '127.0.0.1', port: 9000 });
+        return null;
+      }
+      return makeHandle() as SidecarHandle;
+    });
+    const healthProbeFn = vi.fn(probeOfBody(body));
+    const recycleSidecarFn = vi.fn(async () => true);
+    const sup = createSidecarSupervisor({
+      buildOpts: async () => BASE_OPTS,
+      spawnFn,
+      probeFn: vi.fn(async () => true),
+      healthProbeFn,
+      recycleSidecarFn,
+      /* A macrotask, so a watcher that never replaces can't starve the timers. */
+      delayFn: () => new Promise<void>((r) => setImmediate(r)),
+      adoptedPollMs: 1,
+      adoptedHealthPollMs: 1,
+      drainWaitMs: 2,
+      warn: vi.fn(),
+      log: vi.fn(),
+    });
+    await sup.start();
+    await vi.waitFor(() => {
+      if (replaced) expect(spawnFn).toHaveBeenCalledTimes(2);
+      else expect(healthProbeFn.mock.calls.length).toBeGreaterThanOrEqual(3);
+    });
+    await sup.stop();
+    expect(spawnFn).toHaveBeenCalledTimes(replaced ? 2 : 1);
+    expect(recycleSidecarFn).toHaveBeenCalledTimes(replaced ? 1 : 0);
   });
 });
