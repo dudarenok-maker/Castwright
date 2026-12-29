@@ -6713,6 +6713,15 @@ class PlacementController:
                     foreign_before = self._foreign_pid_holds_device(held[0]) is not False
         elif cpu_capable and not heavy:
             admission = {"device": "cpu"}
+            # #6728 — say so for a load only: once on the processor, every later
+            # synth takes this branch with `load` False.
+            if load:
+                log.warning(
+                    "admission (%s): loading model=%s on the processor: %s has no room for %d MiB",
+                    engine, model,
+                    constraint if constraint is not None else self._worst_device_key(devices),
+                    max(peak - credit_mb, 0),
+                )
         else:
             device_key = constraint if constraint is not None else self._worst_device_key(devices)
             # A credited refusal reports what must be free BESIDE the resident

@@ -171,6 +171,40 @@ def test_cpu_capable_load_over_soft_stays_on_the_gpu(caplog):
     run_case(body())
 
 
+def processor_warnings_of(caplog):
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING and "on the processor" in r.getMessage()
+    ]
+
+
+def test_a_load_that_fits_nowhere_and_goes_to_the_processor_warns(caplog):
+    pc = make({"free": 1000}, peak=4000)
+
+    async def body():
+        adm = await resolve(pc, engine="kokoro", model=None, cpu_capable=True, heavy=False)
+        assert adm == {"device": "cpu"}
+        [line] = processor_warnings_of(caplog)
+        assert "kokoro" in line
+        assert "cuda:0 has no room for 4000 MiB" in line
+        return _RAN
+
+    run_case(body())
+
+
+def test_a_warm_op_on_the_processor_does_not_warn(caplog):
+    pc = make({"free": 1000}, peak=4000, loads=False)
+
+    async def body():
+        adm = await resolve(pc, engine="kokoro", model=None, cpu_capable=True, heavy=False)
+        assert adm == {"device": "cpu"}
+        assert processor_warnings_of(caplog) == []
+        return _RAN
+
+    run_case(body())
+
+
 def test_no_soft_capacity_admits_as_before(caplog):
     pc = make({"free": 4600}, peak=4000, soft=None)
 
