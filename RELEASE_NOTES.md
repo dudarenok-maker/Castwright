@@ -2,8 +2,10 @@
 
 **What's new in 1.19.0**
 
+- **Fewer lines go to the wrong character.** Castwright reads "he said" tags better, in English most of all: names with apostrophes, shared titles and "Tom, turning to Alice, said" are handled, and traditional Chinese tags are now read. More quoted Chinese terms stay with the narrator. Analyse a book again to get this. (#6700, #6701, #6705, #6713, #6717, #6718, #6720)
 - **A book backup now brings back your cast, voice choices and text corrections.** Large backups, up to 4 GB, can now be imported. Backups made before v1.19.0 do not have the cast, so make a new one. Designed and cloned voices are not in a backup. (#6396, #6462)
 - **The voice check now counts lines made before a voice was copied.** When a character gets its own copy of a voice inside a book, Castwright no longer treats the lines made before as a different voice. (#6707)
+- **The quality report no longer asks you to re-record a character it never checked.** A restored backup does not bring the voice check's measurements with it. Chapters from a backup stay unchecked until you generate them again. (#6716)
 - **Coqui now works on a computer without a graphics card Castwright can use.** It runs on the processor, so it is slow, and the Coqui card in the Model Manager says so. On a Mac, a voice model that is already loaded is no longer asked for room a second time. We have not tried either change on a Mac. (#6605)
 - **A half-analysed book now carries on after an update.** Analysis progress is now kept in your library folder, and an in-app update brings your current progress with it. (#6599)
 - **When a voice model needs room on your graphics card, Castwright now frees Kokoro if it is sitting idle.** (#6417)
@@ -17,6 +19,8 @@
 - **The Activity list no longer says chapters were generated when they were already there.** (#6420)
 - **The Assign button on a My voices card now works.** Pick a book, then a character, and Castwright asks before it replaces a voice or switches that character to Qwen. In a series, you choose whether every book gets the voice or only this one. Emotion variants are not offered for a voice from My voices. Chapters you have already made keep the old voice until you generate them again. (#4948)
 - **A voice you keep different in one book of a series now stays that way.** Designing or saving a voice in another book no longer undoes it. Saving a character who uses one of your voices also no longer sends them back to their old voice. (#4948)
+- **Words next to a voice cue added when the book was imported no longer run together.** In some books two words could be saved and read as one, such as “wasvery”. Analyse the book again to fix lines already saved. (#6708)
+- **Books with many voice cues, such as excited or emphatic lines, now get the same speaker checks as other books, and their scene breaks land in the right place.** Analyse a book again to get this. (#6708)
 - **When an answer gives all the dialogue in a passage to the narrator, Castwright now asks one more time.** It takes the new answer only if it finds more of your cast in at least as many spoken lines, and is as close to the passage in length. This works for books with quoted speech too, including English, German, Japanese and Chinese. (#6494)
 - **More spoken lines get the right speaker.** A line such as “said Tom's sister Mara” could move Mara's words to Tom. Castwright now keeps the speaker the model picked and marks the line for you to check. Analyse a book again to get this. (#6492)
 - **Re-voicing a series now separates a character from a voice she had borrowed, so designing her later leaves the lender's alone.** Characters that are re-voiced together still share one voice, even if one of them borrowed it. (#6585)
@@ -89,6 +93,7 @@
 - **A character who is only mentioned beside a spoken line is given that line less often.** Analyse a book again to get this. (#6681)
 - **In German books, more lines are read by the right voice.** This helps when the text has one paragraph per line, or lines broken in mid-sentence. Analyse a book again to get this. (#6682)
 - **Re-voicing a series now also works when the book you start from is the one where the character has no voice yet,** and characters who only appear in another book can be designed from there too. The window says which book a voice comes from and which voice it replaces. Characters you marked “Not the same character” keep their own voices, and re-voicing never copies a cloned voice to another book. (#6604)
+- **Captions now export for chapters that have voice tags such as [sighs], and the tags no longer appear in them.** Chapters with a double space or a line break inside a sentence export too. (#6722)
 
 # Castwright 1.18.0
 

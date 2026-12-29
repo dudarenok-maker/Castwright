@@ -7,6 +7,7 @@ import {
   usesStraightSingleQuotes,
 } from './straight-single.js';
 import { NARRATOR_CHARACTER_IDS } from '../narrator-identity.js';
+import { stripAudioTagsKeepingLines } from '../../parsers/audio-tags.js';
 
 /* Task 7 (spec §5.3). The cross-examiner: replays the model's per-sentence
    attribution against the structural evidence Tasks 4-6 derived (tag-name /
@@ -247,7 +248,8 @@ function decideAnchoredSpeech(modelId: string, span: SpanEvidence, opts: CrossEx
     Limit worth knowing: this reads the MODEL's sentence text. A victim whose
     model output dropped the leading dash is not recovered. */
 function isConventionDialogue(as: AlignedSentence, opts: CrossExamineOpts): boolean {
-  return opts.dialogueOpen != null && opts.dialogueOpen.test(as.sentence.text ?? '');
+  const text = stripAudioTagsKeepingLines(as.sentence.text ?? '');
+  return opts.dialogueOpen != null && opts.dialogueOpen.test(text);
 }
 
 /** #2253 — the convention rescue applies only when there is a real speaker to

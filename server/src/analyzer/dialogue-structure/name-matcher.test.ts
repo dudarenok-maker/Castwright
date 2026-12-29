@@ -6,6 +6,7 @@ import { es } from './lang/es.js';
 import { fr } from './lang/fr.js';
 import { ru as ruConventions } from './lang/ru.js';
 import { buildNameIndex, findRosterName, findSubjectName } from './name-matcher.js';
+import { hasStem } from './verb-stems.js';
 
 const ru = conventionsFor('ru')!;
 const roster = [
@@ -123,7 +124,7 @@ describe('findSubjectName', () => {
     expect(subj('Boris waved. He said')).toBe(null);
   });
   it('a name before the verb with no pronoun between stays the subject', () => {
-    expect(subj('Anton looked at Boris and said')).toBe('boris');
+    expect(subj('Anton arrived before Boris said')).toBe('boris');
   });
   it('a pronoun ahead of the name does not count (#6679)', () => {
     expect(subj('he was tired, Anton said')).toBe('anton');
@@ -322,7 +323,7 @@ describe('findSubjectName — other languages', () => {
     expect(findSubjectName('sagte er zu Maerin', deIdx)).toBeNull();
   });
   it('de still takes a name before the verb across a pronoun (#6679, English only)', () => {
-    expect(findSubjectName('als Maerin bei Oduvan war, sie sagte', deIdx)?.id).toBe('oduvan');
+    expect(findSubjectName('als Oduvan kam, sie sagte', deIdx)?.id).toBe('oduvan');
   });
 
   const esIdx = buildNameIndex([{ id: 'boris', name: 'Boris' }, { id: 'ana', name: 'Ana' }], es);
@@ -403,13 +404,289 @@ describe('findSubjectName — a name with its own speech verb (#6679)', () => {
   it.each([
     ['When he asked, Alice said', 'alice'],
     ['After he answered, Alice asked', 'alice'],
-    ['She called his name. Tom answered', 'tom'],
-    ['She called his name. Tom Sawyer answered', 'tom'],
-    ['he asked. Alice said', 'alice'],
   ])('takes the name: %s', (tag, id) => {
     expect(findSubjectName(tag, idx)?.id).toBe(id);
   });
-  it('still takes the pronoun where the name has a verb of another kind', () => {
-    expect(findSubjectName('he said. Alice opened the window.', idx)?.id).toBeNull();
+  /* #6718 — a second sentence is not the tag of the words before the first. */
+  it.each([
+    'She called his name. Tom answered',
+    'she called his name. Tom Sawyer answered',
+    'he asked. Alice said',
+    'he said. Alice opened the window.',
+  ])('takes the pronoun: %s', (tag) => {
+    expect(findSubjectName(tag, idx)?.id).toBeNull();
+  });
+});
+
+describe('a name that holds an apostrophe (#6705)', () => {
+  const idx = buildNameIndex(
+    [
+      { id: 'oshea', name: "O'Shea" },
+      { id: 'darcy', name: 'D’Arcy' },
+      { id: 'porthos', name: 'Porthos', aliases: ["Baron d'Artagnan"] },
+      { id: 'mary', name: 'Mary', aliases: ["O'Shea's sister"] },
+    ],
+    en,
+  );
+
+  it.each([
+    ["said O'Shea.", 'oshea'],
+    ['said O’Shea.', 'oshea'],
+    ['O’Shea said', 'oshea'],
+    ["said D'Arcy.", 'darcy'],
+    ['said D’Arcy.', 'darcy'],
+    ['said d’Artagnan.', 'porthos'],
+    ["said O'Shea's sister", 'mary'],
+    ['said O’Shea’s sister', 'mary'],
+    ["O'Shea's sister said", 'mary'],
+  ])('finds it: %s', (text, id) => {
+    expect(findSubjectName(text, idx)?.id).toBe(id);
+    expect(findRosterName(text.replace(/['’]s sister/u, ''), idx)).not.toBeNull();
+  });
+
+  it('passes over an owner of another character’s name', () => {
+    const two = buildNameIndex(
+      [
+        { id: 'oshea', name: "O'Shea" },
+        { id: 'wife', name: 'The Cook', aliases: ['Wife'] },
+      ],
+      en,
+    );
+    expect(findSubjectName('said O’Shea’s Wife', two)?.id).toBe('wife');
+  });
+
+  it('still finds a name behind an elided word (fr)', () => {
+    const french = buildNameIndex([{ id: 'art', name: 'Artagnan' }], fr);
+    expect(findSubjectName('s’écria d’Artagnan', french)?.id).toBe('art');
+  });
+});
+
+describe('an article in a cast name is no name (#6701)', () => {
+  const cast = (...names: string[]) => names.map((name) => ({ id: name.toLowerCase(), name }));
+
+  it.each([
+    ['en', 'The Keeper', 'the man continued'],
+    ['en', 'The Keeper', 'said the baker'],
+    ['en', 'Man of the House', 'said the baker'],
+    ['de', 'Der Müller', 'sagte der Bäcker'],
+    ['fr', 'Le Meunier', 'dit le boulanger'],
+    ['es', 'El Molinero', 'dijo el panadero'],
+  ])('%s, %s: %s', (lang, name, text) => {
+    const idx = buildNameIndex(cast(name, 'Anna'), conventionsFor(lang)!);
+    expect(findSubjectName(text, idx)).toBeNull();
+  });
+
+  it.each([
+    ['en', 'The Keeper', 'said the Keeper'],
+    ['de', 'Der Müller', 'sagte der Müller'],
+    ['fr', 'Le Meunier', 'dit le Meunier'],
+    ['es', 'El Molinero', 'dijo el Molinero'],
+  ])('%s still finds %s by the rest of the name', (lang, name, text) => {
+    const idx = buildNameIndex(cast(name, 'Anna'), conventionsFor(lang)!);
+    expect(findSubjectName(text, idx)?.id).toBe(name.toLowerCase());
+  });
+
+  it('keeps a name that is that word and nothing else', () => {
+    const idx = buildNameIndex(cast('Die'), de);
+    expect(findSubjectName('sagte Die', idx)?.id).toBe('die');
+  });
+});
+
+describe('a title shared with somebody else (#6717)', () => {
+  const who = (lang: string, names: string[], text: string) =>
+    findSubjectName(
+      text,
+      buildNameIndex(names.map((name) => ({ id: name, name })), conventionsFor(lang)!),
+    )?.id ?? null;
+
+  it.each([
+    ['en', 'Miss Dale', 'said Miss Hall'],
+    ['en', 'Captain Dale', 'said Captain Hall'],
+    ['en', 'Mrs Dale', 'said Mrs. Hall'],
+    ['en', 'Captain Dale', 'Captain Hall said'],
+    ['de', 'Frau Stein', 'sagte Frau Holz'],
+    ['de', 'Herr Stein', 'sagte Herr Holz'],
+    ['de', 'Herr Stein', 'sagte Herr Doktor Holz'],
+    ['fr', 'Madame Roche', 'dit Madame Pierre'],
+  ])('%s, %s: nobody for "%s"', (lang, name, text) => {
+    expect(who(lang, [name], text)).toBeNull();
+  });
+  it('es has no title rule: nothing measured or reported shows that it gains', () => {
+    expect(who('es', ['Capitán Dale'], 'dijo el capitán Hall')).not.toBeNull();
+  });
+
+  it.each([
+    ['en', 'Miss Dale', 'said Miss Dale'],
+    ['en', 'Doctor Dale', 'said the doctor'],
+    ['en', 'Captain Dale', 'said the Captain.'],
+    ['en', 'Captain Dale', 'said the Captain. Hall left'],
+    ['en', 'The Captain', 'said Captain Hall'],
+    ['de', 'Frau Stein', 'sagte Frau Stein'],
+    ['de', 'Doktor Stein', 'sagte der Doktor'],
+  ])('%s, %s: still named by "%s"', (lang, name, text) => {
+    expect(who(lang, [name], text)).toBe(name);
+  });
+
+  it('names the other holder of the surname where the cast has one', () => {
+    expect(who('en', ['Miss Dale', 'Hall'], 'said Miss Hall')).toBe('Hall');
+    expect(who('de', ['Frau Stein', 'Holz'], 'sagte Frau Holz')).toBe('Holz');
+  });
+});
+
+describe('findSubjectName — a dot that ends no sentence in German (#6718)', () => {
+  const idx = buildNameIndex(
+    ['anna', 'tom', 'weber'].map((id) => ({ id, name: id[0].toUpperCase() + id.slice(1) })),
+    de,
+  );
+  it.each([
+    'hatte Anna zu Dr. Weber gesagt',
+    'hatte Anna zu J. Weber gesagt',
+    'hatte Anna am 3. Mai zu Tom gesagt',
+    'hatte Anna … nun ja … zu Tom gesagt',
+    'Anna ging zu Tom. Dann hatte sie leise gefragt',
+    'Tom kam. Anna ging zu Tom. Dann hatte sie leise gefragt',
+  ])('takes Anna: %s', (tag) => {
+    expect(findSubjectName(tag, idx)?.id).toBe('anna');
+  });
+});
+
+describe('findSubjectName — an owned phrase of several words (#6718)', () => {
+  const who = (alias: string, text: string) =>
+    findSubjectName(
+      text,
+      buildNameIndex(
+        [
+          { id: 'alice', name: 'Alice' },
+          { id: 'other', name: 'Mara', aliases: [alias] },
+          { id: 'cook', name: 'The Cook' },
+        ],
+        en,
+      ),
+    )?.id ?? null;
+
+  it.each([
+    ["Alice's old nurse", 'said Alice’s old friend', null],
+    ["Alice's mother-in-law", 'said Alice’s mother', null],
+    ["Alice's old nurse", 'said Alice’s old nurse', 'other'],
+    ["Alice's mother-in-law", "said Alice's mother-in-law", 'other'],
+    ["Alice's old nurse", "said Alice's cook", 'cook'],
+    ["Alice's old nurse", "said Alice's hat", 'alice'],
+  ])('%s: %s', (alias, text, id) => {
+    expect(who(alias, text)).toBe(id);
+  });
+});
+
+describe('findSubjectName — a pronoun at its verb, before a name (#6718)', () => {
+  const idx = buildNameIndex(
+    [{ id: 'alice', name: 'Alice' }, { id: 'eliza', name: 'Elizabeth Bennet' }, { id: 'jane', name: 'Jane Bennet' }],
+    en,
+  );
+  it.each([
+    ['When he asked, Alice quietly said', 'alice'],
+    ['When he asked, Alice’s sister said', 'alice'],
+    ['When he asked, Elizabeth Bennet said', 'eliza'],
+  ])('takes the name behind a comma: %s', (tag, id) => {
+    expect(findSubjectName(tag, idx)?.id).toBe(id);
+  });
+  it.each([
+    'he said. Alice sighed.',
+    'he said. Alice nodded.',
+    'he said, and Alice added nothing',
+    'he said, with a nod to Alice.',
+  ])('keeps the pronoun: %s', (tag) => {
+    expect(findSubjectName(tag, idx)).toEqual({ id: null, pronoun: 'he' });
+  });
+  it('keeps the pronoun where the name has a verb of another kind', () => {
+    expect(findSubjectName('When he asked, Alice nodded.', idx)?.id).toBeNull();
+  });
+});
+
+describe('findSubjectName — the nearest name is not always the subject (#6713)', () => {
+  const who = (lang: string, text: string) =>
+    findSubjectName(
+      text,
+      buildNameIndex(
+        ['Tom', 'Alice', 'Anna', 'Queen'].map((name) => ({ id: name.toLowerCase(), name })),
+        conventionsFor(lang)!,
+      ),
+    )?.id ?? null;
+
+  it.each([
+    ['en', 'Tom, turning to Alice, said', 'tom'],
+    ['en', 'Tom, seeing Alice, said', 'tom'],
+    ['en', 'Tom looked at Alice and said', 'tom'],
+    ['en', 'Tom turned to the Queen and said', 'tom'],
+    ['en', 'Tom kissed Alice and said', 'tom'],
+    ['de', 'Anna sah Tom an und sagte', 'anna'],
+  ])('%s: takes the subject: %s', (lang, text, id) => {
+    expect(who(lang, text)).toBe(id);
+  });
+
+  it.each([
+    ['en', 'Tom looked up and Alice said', 'alice'],
+    ['en', 'Tom waited until Alice arrived and said', 'alice'],
+    ['en', 'Tom left. Turning to Alice and Anna said', 'anna'],
+    ['en', 'Tom sat down, and Alice said', 'alice'],
+    ['en', 'Tom looked at Alice, who said', 'alice'],
+    ['de', 'Anna sah zu Tom, der sagte', 'tom'],
+    /* German knows the one shape `sah X an und`; anything else keeps the nearest name. */
+    ['de', 'Anna umarmte Tom und sagte', 'tom'],
+    ['de', 'Anna, mit einem Blick auf Tom, sagte', 'tom'],
+    ['de', 'als Anna bei Tom war, sagt Tom', 'tom'],
+    ['en', 'Tom, Alice said', 'alice'],
+    ['en', 'When Tom arrived, Alice, smiling, said', 'alice'],
+    ['en', 'Tom left. With a look to Alice and a wave said', 'alice'],
+    ['de', 'Tom kam und Anna sagte', 'anna'],
+  ])('%s: keeps the nearest name: %s', (lang, text, id) => {
+    expect(who(lang, text)).toBe(id);
+  });
+
+  it.each([
+    ['en', 'He turned to Alice and said', 'he'],
+    ['de', 'Er sah Anna an und sagte', 'er'],
+  ])('%s: takes the pronoun that is the subject: %s', (lang, text, pronoun) => {
+    const idx = buildNameIndex(
+      ['Alice', 'Anna'].map((name) => ({ id: name.toLowerCase(), name })),
+      conventionsFor(lang)!,
+    );
+    expect(findSubjectName(text, idx)).toEqual({ id: null, pronoun });
+  });
+});
+
+describe('a function word that opens a cast name is no name (#6720)', () => {
+  const who = (lang: string, name: string, text: string) =>
+    findSubjectName(
+      text,
+      buildNameIndex([{ id: name, name }], conventionsFor(lang)!),
+    )?.id ?? null;
+
+  it.each([
+    ['en', 'His Valet', 'said his wife'],
+    ['en', 'Her Ladyship', 'said her brother'],
+    ['de', 'Seine Frau', 'sagte seine Mutter'],
+    ['fr', 'Son Valet', 'dit son frère'],
+    ['es', 'Su Criado', 'dijo su hermano'],
+  ])('%s, %s: nobody for "%s"', (lang, name, text) => {
+    expect(who(lang, name, text)).toBeNull();
+  });
+
+  it.each([
+    ['en', 'His Valet', 'said his valet'],
+    ['de', 'Seine Frau', 'sagte seine Frau'],
+    ['fr', 'Son Valet', 'dit son valet'],
+    ['es', 'Su Criado', 'dijo su criado'],
+  ])('%s, %s: still named by "%s"', (lang, name, text) => {
+    expect(who(lang, name, text)).toBe(name);
+  });
+});
+
+describe('"yellow" is no yell (#6720)', () => {
+  const idx = buildNameIndex([{ id: 'tom', name: 'Tom' }], en);
+  const speaks = (word: string) => hasStem(`Tom ${word}`, en.speechVerbStems, idx);
+  it.each(['yell', 'yells', 'yelled', 'yelling'])('still reads "%s"', (verb) => {
+    expect(speaks(verb)).toBe(true);
+  });
+  it.each(['yellow', 'yellowed'])('does not read "%s"', (word) => {
+    expect(speaks(word)).toBe(false);
   });
 });
