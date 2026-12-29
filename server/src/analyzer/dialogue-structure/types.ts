@@ -47,6 +47,12 @@ export interface LanguageConventions {
   speechVerbStems: string[];
   /** action-beat stems that also anchor a speaker ("— Да, — кивнул Антон") */
   beatVerbStems: string[];
+  /** #6681, Chinese: words that hold a verb character but are not speech (知道 is not
+      道). They are taken out of a text before it is searched for a verb. */
+  nonSpeechWords?: string[];
+  /** #6681, German: the verb stems added for the start-of-word rule. A verb
+      only these match takes the first name of its sentence, not the nearest. */
+  firstNameVerbStems?: string[];
   nameStemmer: (lowerToken: string) => string;
   minStemLength: number;
   pronouns: { firstPerson: RegExp | null; male: RegExp | null; female: RegExp | null };
@@ -59,6 +65,12 @@ export interface LanguageConventions {
   /** Coordinating conjunctions introducing a bystander clause after the verb
       (`a voice said and Valkyrie turned`). */
   tagClauseConjunctions?: string[];
+  /** #6679: a subject pronoun between a name and the speech verb is the speaker
+      (`When the Rabbit came near her, she said`), so findSubjectName does not
+      take the name. Opt-in per language, not tied to `pronouns`: German loses
+      more right names than wrong ones (the pronoun mostly refers to that very
+      name), so only English sets it. */
+  pronounBeforeVerbIsSubject?: boolean;
   /** #6491, Chinese: words whose following name is the person ADDRESSED (`A对B道：`).
       PRESENCE switches on the colon-tag rule of `anchorSpansFromTags`, for a language
       that names the speaker before the speech.

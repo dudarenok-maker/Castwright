@@ -2,6 +2,7 @@ import type { LanguageConventions, ParagraphEvidence, SpanEvidence } from './typ
 import type { NameIndex } from './name-matcher.js';
 import { findIntroducerName, findRosterName, findSubjectName } from './name-matcher.js';
 import { splitEvidencedInteriorTurns } from './paragraph-recovery.js';
+import { hasStem } from './verb-stems.js';
 import {
   holdsUnreadStraightSingle,
   mayHoldUnreadStraightSingle,
@@ -120,11 +121,6 @@ function inlineTagCuts(text: string, lang: string): Cut[] {
   return cuts;
 }
 
-function hasStem(text: string, stems: string[]): boolean {
-  const lower = text.toLowerCase();
-  return stems.some((s) => lower.includes(s));
-}
-
 /** Exported for Task 5: the pronoun classification of a tag clause that had
     no roster-name match. Recorded on the anchored span as `pendingPronoun`. */
 export interface ParsedTag {
@@ -189,12 +185,16 @@ export function anchorSpansFromTags(
     if (tag.noAnchor) return;
     if (!sp || sp.speaker || 'pendingPronoun' in sp) return;
     let name: string | null;
+    let pronounText: string | undefined;
     if (markers && introduces(tag)) {
       name = findIntroducerName(text, index, markers);
       // `对他道` names the person addressed, not the speaker.
       for (const marker of markers) text = text.replace(new RegExp(`${marker}[他她我]`, 'gu'), '');
     } else if (conv.addresseePrepositions) {
-      name = findSubjectName(text, index)?.id ?? null;
+      const subject = findSubjectName(text, index);
+      name = subject?.id ?? null;
+      /* #6679 — the pronoun that stopped the name, not the first one in the text. */
+      if (subject?.id === null) pronounText = subject.pronoun;
     } else {
       name = findRosterName(text, index);
     }
@@ -202,7 +202,8 @@ export function anchorSpansFromTags(
       const weak = 'weakTag' in tag; // set only on beat-only quote-gap tags (parseQuoteParagraph)
       sp.speaker = { characterId: name, source: 'tag-name', ...(weak ? { strength: 'weak' as const } : {}) };
     } else {
-      const { pronoun } = classifyPronoun(text, conv.pronouns);
+      /* The language's pronoun regexes want a boundary around the word. */
+      const { pronoun } = classifyPronoun(pronounText ? ` ${pronounText} ` : text, conv.pronouns);
       if (pronoun) (sp as SpanEvidence & { pendingPronoun?: ParsedTag['pronoun'] }).pendingPronoun = pronoun;
     }
   };
@@ -356,7 +357,7 @@ function parseDialogueSpans(text: string, base: number, openLen: number, index: 
 
   const verbs = [...conv.speechVerbStems, ...conv.beatVerbStems];
   const hasListedVerb = (tag: SpanEvidence): boolean =>
-    hasStem(text.slice(tag.start - base, tag.end - base), verbs);
+    hasStem(text.slice(tag.start - base, tag.end - base), verbs, index);
   let state: 'speech' | 'tag' = 'speech';
   let segStart = openLen;
   let inline = false;
@@ -410,7 +411,7 @@ function parseDialogueSpans(text: string, base: number, openLen: number, index: 
   if (
     tagSpans.some((t) => {
       const tag = text.slice(t.start - base, t.end - base);
-      return !hasStem(tag, verbs) && !opensWithVerb(tag);
+      return !hasStem(tag, verbs, index) && !opensWithVerb(tag);
     })
   ) {
     return [{ kind: 'speech', start: base + openLen, end: base + text.length }];
@@ -717,7 +718,8 @@ function isGuardSentenceEnd(line: string, i: number): boolean {
     (defect A: the guard is inert where no primary run precedes the candidate),
     which is accepted, priced at <=21 of 1,164, and pinned in `parser.test.ts`.
  */
-function cutsATagClause(line: string, cand: QuoteRun, primaryRuns: QuoteRun[], conv: LanguageConventions): boolean {
+function cutsATagClause(line: string, cand: QuoteRun, primaryRuns: QuoteRun[], index: NameIndex): boolean {
+  const conv = index.conventions;
   /* #2346 defect B (#2427). A colon immediately before the candidate means the
      verb INTRODUCES what follows — `sagte er …: «…»`, the Latin analogue of
      CJK's `：`. Every test below assumes the opposite (that the verb ATTRIBUTES
@@ -750,7 +752,8 @@ function cutsATagClause(line: string, cand: QuoteRun, primaryRuns: QuoteRun[], c
   for (let i = cand.start - 1; i >= from; i--) {
     if (isGuardSentenceEnd(line, i)) { from = i + 1; break; }
   }
-  return hasStem(line.slice(from, cand.start), [...conv.speechVerbStems, ...conv.beatVerbStems]);
+  const verbs = [...conv.speechVerbStems, ...conv.beatVerbStems];
+  return hasStem(line.slice(from, cand.start), verbs, index);
 }
 
 /** Two-tier scan (#2288 M2, rule B). Primary-pair runs are found first and
@@ -779,7 +782,7 @@ function findQuoteRuns(
   line: string,
   pairs: Array<[string, string]>,
   secondary: Array<[string, string]>,
-  conv: LanguageConventions,
+  index: NameIndex,
 ): QuoteRun[] {
   const primaryRuns = scanQuoteRuns(line, pairs);
   if (!secondary.length) return primaryRuns;
@@ -798,7 +801,7 @@ function findQuoteRuns(
       }
     }
     if (straddles) continue;
-    if (cutsATagClause(line, c, primaryRuns, conv)) continue;
+    if (cutsATagClause(line, c, primaryRuns, index)) continue;
     out.push(c);
   }
   return out.sort((a, b) => a.start - b.start);
@@ -1167,7 +1170,7 @@ function parseQuoteParagraph(
   straightSingle: boolean,
 ): ParagraphEvidence {
   const conv = index.conventions;
-  let runs = findQuoteRuns(line, conv.quotePairs, conv.secondaryQuotePairs, conv);
+  let runs = findQuoteRuns(line, conv.quotePairs, conv.secondaryQuotePairs, index);
   if (straightSingle) {
     /* #6321 — leftmost wins: a quotation in one kind of mark keeps what it nests. */
     let cursor = 0;
@@ -1205,8 +1208,8 @@ function parseQuoteParagraph(
     for (const s of spans) {
       if (s.kind !== 'narration') continue;
       const gap = line.slice(s.start - base, s.end - base);
-      const hasSpeechVerb = hasStem(gap, conv.speechVerbStems);
-      const hasBeatVerb = hasStem(gap, conv.beatVerbStems);
+      const hasSpeechVerb = hasStem(gap, conv.speechVerbStems, index);
+      const hasBeatVerb = hasStem(gap, conv.beatVerbStems, index);
       if (!hasSpeechVerb && !hasBeatVerb) continue;
       s.kind = 'tag';
       // A beat-only reclassification is weak evidence: an English "Anton
