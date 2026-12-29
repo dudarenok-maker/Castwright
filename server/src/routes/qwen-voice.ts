@@ -3298,18 +3298,18 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
         const left = !!p.moveOffUnreadable && (await leaveUnreadableKey(p, watcher.key, confirmed));
         if (!left && confirmed) await moveOwnGroup(p, watcher.key);
         const grouped = (await readRows(p.bookDir)).find((c) => c.id === p.characterId);
-        const groupedKey = grouped && qwenStorageKey(grouped, p.characterId);
+        const groupedKey = grouped ? qwenStorageKey(grouped, p.characterId) : '';
         if (grouped && groupedKey === watcher.mintedTo) {
           /* #4072 -- another design of this link minted and stamped her row since it was read:
              that is the voice to land on. The landing still asks who else is on it. */
           current = grouped;
-          watcher.key = watcher.mintedTo;
+          watcher.key = groupedKey;
         } else if (grouped && groupedKey !== qwenStorageKey(now, p.characterId)) {
           /* A key no move here gave her came with a link or a voice made meanwhile. */
           if (groupedKey !== watcher.movedTo) throw new DesignVoiceChangedError();
           movedFrom = qwenStorageKey(now, p.characterId);
           current = grouped;
-          watcher.key = watcher.movedTo;
+          watcher.key = groupedKey;
           watcher.linkId = grouped.voiceId ?? grouped.id;
           await notePreviewRowMoved(movedFrom, watcher.key, p.bookId, p.characterId);
         }
