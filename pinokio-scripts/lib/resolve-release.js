@@ -124,8 +124,8 @@ const REQUIREMENTS_DIR = path.join('server', 'tts-sidecar', 'requirements');
  * checked-out release before the update proceeds, a user updating FROM a release
  * that predates this function will run the old version (which lacks this call
  * entirely). The fix only takes effect starting with their NEXT update, once the
- * version containing this call is itself checked out. See update.js lines 19–28
- * for the documented mechanism.
+ * version containing this call is itself checked out. See the "ONE-UPDATE LAG" note
+ * in update.js for the documented mechanism.
  *
  * @param {string} [cwd]
  * @throws {Error} if git checkout fails and recovery fails

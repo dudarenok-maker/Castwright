@@ -347,6 +347,34 @@ test('a runtime that cannot be removed stops Install and says what to do', async
   );
 });
 
+test('the command cleans the runtime of the app it is run from', (t) => {
+  // A copy of the command in a temp app: its default folder is then that app's, never a real one.
+  const app = put(tempDir(t), {
+    'server/tts-sidecar/.venv/pyvenv.cfg': '',
+    'server/tts-sidecar/scripts/bootstrap-venv.mjs': `
+      import { existsSync } from 'node:fs';
+      process.stdout.write('runtime at setup: ' + existsSync('server/tts-sidecar/.venv'));
+    `,
+  });
+  for (const file of [
+    'pinokio-scripts/lib/run-step.js',
+    'pinokio-scripts/lib/reset-guard.js',
+    'server/tts-sidecar/scripts/venv-migration.mjs',
+  ]) {
+    fs.mkdirSync(path.dirname(path.join(app, file)), { recursive: true });
+    fs.copyFileSync(path.join(__dirname, '..', '..', file), path.join(app, file));
+  }
+  const env = { ...process.env };
+  delete env.SIDECAR_VENV_DIR;
+  const result = spawnSync(
+    process.execPath,
+    ['pinokio-scripts/lib/run-step.js', 'venv', '--retry-action', 'Install'],
+    { cwd: app, env, encoding: 'utf8', windowsHide: true },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, 'runtime at setup: false', result.stderr);
+});
+
 /** run-step.js as Pinokio runs it, in a temp app folder whose certificate script is a stub. */
 function certStepCli(t, stub, ...flags) {
   const app = put(tempDir(t), { 'scripts/setup-lan-certs.mjs': stub });
