@@ -90,6 +90,7 @@
 - **A character is recognised again in “said Alice” when the book also has “Alice’s sister”.** Analyse a book again to get this. (#6680)
 - **A character who is only mentioned beside a spoken line is given that line less often.** Analyse a book again to get this. (#6681)
 - **In German books, more lines are read by the right voice.** This helps when the text has one paragraph per line, or lines broken in mid-sentence. Analyse a book again to get this. (#6682)
+- **MOBI chapters no longer take a whole paragraph, a “Contents” label, a web address or a footnote mark as their title.** Books you already imported keep their titles. (#6733)
 
 # Castwright 1.18.0
 

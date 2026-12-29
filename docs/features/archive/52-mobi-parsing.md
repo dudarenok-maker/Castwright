@@ -91,6 +91,13 @@ owner: null
   `store/manuscripts.extractor-pin.test.ts`. Also pinned by `parsers/extractor-version.parity.test.ts`,
   `store/manuscripts.extractor-pin.test.ts` and
   `routes/book-state.extractor-pin.test.ts`.
+- **Legacy MOBI TOC label filter (#6733).** Version 13: a legacy MOBI TOC
+  label that does not look like a title (`isTitleLikeTocLabel`: empty, too
+  long, contents label, URL, footnote mark, line of dialogue, bare generic
+  word) leaves its chapter with the version-3 title and body; books pinned to
+  1-12 keep theirs. Locked by `server/src/parsers/mobi-toc-label.test.ts`,
+  `parsers/mobi-toc-titles.test.ts` and
+  `store/manuscripts.extractor-pin.test.ts`.
 
 ## Test plan
 
