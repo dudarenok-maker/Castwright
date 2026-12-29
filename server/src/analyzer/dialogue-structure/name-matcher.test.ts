@@ -456,3 +456,34 @@ describe('a name that holds an apostrophe (#6705)', () => {
     expect(findSubjectName('s’écria d’Artagnan', french)?.id).toBe('art');
   });
 });
+
+describe('an article in a cast name is no name (#6701)', () => {
+  const cast = (...names: string[]) => names.map((name) => ({ id: name.toLowerCase(), name }));
+
+  it.each([
+    ['en', 'The Keeper', 'the man continued'],
+    ['en', 'The Keeper', 'said the baker'],
+    ['en', 'Man of the House', 'said the baker'],
+    ['de', 'Der Müller', 'sagte der Bäcker'],
+    ['fr', 'Le Meunier', 'dit le boulanger'],
+    ['es', 'El Molinero', 'dijo el panadero'],
+  ])('%s, %s: %s', (lang, name, text) => {
+    const idx = buildNameIndex(cast(name, 'Anna'), conventionsFor(lang)!);
+    expect(findSubjectName(text, idx)).toBeNull();
+  });
+
+  it.each([
+    ['en', 'The Keeper', 'said the Keeper'],
+    ['de', 'Der Müller', 'sagte der Müller'],
+    ['fr', 'Le Meunier', 'dit le Meunier'],
+    ['es', 'El Molinero', 'dijo el Molinero'],
+  ])('%s still finds %s by the rest of the name', (lang, name, text) => {
+    const idx = buildNameIndex(cast(name, 'Anna'), conventionsFor(lang)!);
+    expect(findSubjectName(text, idx)?.id).toBe(name.toLowerCase());
+  });
+
+  it('keeps a name that is that word and nothing else', () => {
+    const idx = buildNameIndex(cast('Die'), de);
+    expect(findSubjectName('sagte Die', idx)?.id).toBe('die');
+  });
+});

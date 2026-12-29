@@ -79,6 +79,9 @@ export interface LanguageConventions {
   /** Words whose trailing period does not end a sentence (`Mr`, `Dr`), without
       the period, case-sensitive. Read by `splitUnitSentences` (#2366). */
   abbreviations?: string[];
+  /** #6701: articles, lowercase. One is no name stem when it stands with other words of
+      a name (`The Keeper`, `Der Müller`), or any tag saying "the man" would find them. */
+  articles?: string[];
 }
 
 export type DecisionBucket = 'confirmed' | 'corrected' | 'flagged' | 'unresolved' | 'lumped';

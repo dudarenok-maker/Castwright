@@ -61,7 +61,8 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
       owned.set(key, prev === undefined || prev === id ? id : null);
     }
   };
-  const add = (tok: string, id: string) => {
+  const add = (tok: string, id: string, words: number) => {
+    if (words > 1 && conventions.articles?.includes(tok.toLowerCase())) return; // #6701
     const stem = conventions.nameStemmer(straight(tok.toLowerCase()));
     if (stem.length < conventions.minStemLength) return;
     const prev = stems.get(stem);
@@ -70,8 +71,9 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
   };
   for (const c of roster) {
     if (c.id === 'narrator') continue;
-    addOwned(tokensOf(c.name), c.id);
-    for (const tok of withoutOwnerWords(tokensOf(c.name))) add(tok, c.id); // name field: no case gate
+    const name = tokensOf(c.name);
+    addOwned(name, c.id);
+    for (const tok of withoutOwnerWords(name)) add(tok, c.id, name.length); // name field: no case gate
     for (const alias of c.aliases ?? []) {
       // #1774 — a MULTI-word alias is often a relational descriptor
       // ("her mother", "the captain"), not a proper name; its lowercase tokens
@@ -81,7 +83,9 @@ export function buildNameIndex(roster: RosterEntry[], conventions: LanguageConve
       // unconditional so a lowercase epithet ("шеф") still anchors.
       const toks = tokensOf(alias);
       addOwned(toks, c.id);
-      for (const tok of withoutOwnerWords(toks)) if (toks.length === 1 || !isLowercaseWord(tok)) add(tok, c.id);
+      for (const tok of withoutOwnerWords(toks)) {
+        if (toks.length === 1 || !isLowercaseWord(tok)) add(tok, c.id, toks.length);
+      }
     }
   }
   for (const s of ambiguous) stems.delete(s);

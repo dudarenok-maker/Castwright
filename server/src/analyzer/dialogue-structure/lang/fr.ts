@@ -41,4 +41,5 @@ export const fr: LanguageConventions = {
   },
   addresseePrepositions: ['à'],
   tagClauseConjunctions: ['et', 'mais'],
+  articles: ['le', 'la', 'les', 'un', 'une'],
 };

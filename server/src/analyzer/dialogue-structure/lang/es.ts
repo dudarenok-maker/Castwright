@@ -47,4 +47,5 @@ export const es: LanguageConventions = {
   },
   addresseePrepositions: ['a'],
   tagClauseConjunctions: ['y', 'pero'],
+  articles: ['el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas'],
 };

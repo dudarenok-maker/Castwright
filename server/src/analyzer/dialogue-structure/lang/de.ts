@@ -131,4 +131,5 @@ export const de: LanguageConventions = {
   },
   addresseePrepositions: ['zu', 'an'],
   tagClauseConjunctions: ['und', 'aber'],
+  articles: ['der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einen', 'einem', 'einer', 'eines'],
 };
