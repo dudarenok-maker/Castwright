@@ -9286,14 +9286,29 @@ export interface PortableImportResult {
   targetPath: string;
   importedFiles: number;
   conflict?: { strategy: 'rename' | 'overwrite' | 'fail'; renamedTo?: string };
+  restored: 'complete' | 'no-cast' | 'not-confirmed';
+}
+
+/* #6396 — a refused export or import shows the server's own sentence: `message`,
+   or `error` when there is no `message` (`book_busy`). */
+async function portableRefusal(res: Response, fallback: string): Promise<Error> {
+  const text = await res.text().catch(() => '');
+  let body: { message?: unknown; error?: unknown } | null = null;
+  try {
+    body = JSON.parse(text) as { message?: unknown; error?: unknown } | null;
+  } catch {
+    /* not JSON: the fallback below */
+  }
+  const sentence = [body?.message, body?.error].find((s) => typeof s === 'string' && s !== '');
+  if (typeof sentence === 'string') return new Error(sentence);
+  console.error(`${fallback} ${text.slice(0, 500) || res.statusText}`);
+  return new Error(fallback);
 }
 
 async function realExportPortable(bookId: string): Promise<Blob> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/export/portable`);
   if (!res.ok)
-    throw new Error(
-      `Portable export failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+    throw await portableRefusal(res, `The server couldn't export this book (${res.status}).`);
   return res.blob();
 }
 
@@ -9301,10 +9316,8 @@ async function realImportPortable(file: File): Promise<PortableImportResult> {
   const form = new FormData();
   form.append('file', file, file.name);
   const res = await fetch(`/api/import/portable`, { method: 'POST', body: form });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    throw new Error(`Portable import failed (${res.status}): ${detail || res.statusText}`);
-  }
+  if (!res.ok)
+    throw await portableRefusal(res, `The server couldn't import this backup (${res.status}).`);
   return res.json();
 }
 
@@ -9325,6 +9338,7 @@ async function mockImportPortable(file: File): Promise<PortableImportResult> {
     targetPath: `(mock workspace)/${baseTitle}`,
     importedFiles: 5,
     conflict: { strategy: 'rename', renamedTo: `${baseTitle} (imported)` },
+    restored: 'complete',
   };
 }
 

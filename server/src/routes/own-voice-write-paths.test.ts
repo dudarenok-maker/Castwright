@@ -2930,7 +2930,7 @@ describe('a book that cannot be read and a design (#6429)', () => {
 describe('drift after a row is moved onto a copy (#6429)', () => {
   const chapters = [1, 2, 3].map((id) => ({ id, slug: `0${id}-ch`, title: `Chapter ${id}` }));
   const SPARROW = 'wren-sparrow';
-  function renderedIn(voice: string, synthesizedAt = new Date().toISOString()) {
+  function renderedIn(voice: string, synthesizedAt = new Date().toISOString(), renderedAt?: string) {
     const state = join(bookDir('Book Two'), '.audiobook', 'state.json');
     writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), chapters }));
     const audio = join(bookDir('Book Two'), 'audio');
@@ -2945,7 +2945,9 @@ describe('drift after a row is moved onto a copy (#6429)', () => {
           durationSec: 1,
           synthesizedAt,
           segments: [{ characterId: SPARROW, baseVoiceName: voice, voiceName: voice }],
-          characterSnapshots: { [SPARROW]: { voiceEngine: 'qwen', resolvedVoiceName: voice } },
+          characterSnapshots: {
+            [SPARROW]: { voiceEngine: 'qwen', resolvedVoiceName: voice, renderedAt },
+          },
         }),
       );
     }
@@ -3022,7 +3024,10 @@ describe('drift after a row is moved onto a copy (#6429)', () => {
   it('a chapter finished after the copy, under the old key, is reported', async () => {
     start();
     expect((await wrenDesign()).status).toBe(200);
-    renderedIn(KEY, new Date(Date.now() + 60_000).toISOString());
+    /* A full render records its time as `renderedAt` (since v1.15.0), and that is what the
+       check reads: `synthesizedAt` alone also moves on a partial write. */
+    const later = new Date(Date.now() + 60_000).toISOString();
+    renderedIn(KEY, later, later);
     expect(await voiceEvents()).toHaveLength(3);
   });
 

@@ -19,14 +19,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { ZipFile } from 'yazl';
-import { importPortableBundle } from './scan-import-folder.js';
+import { importPortableBundle as importFromSource } from './scan-import-folder.js';
+import { describeForms, inCurrentForm } from '../test-utils/portable-import-forms.js';
+
+const importPortableBundle = inCurrentForm(importFromSource);
 import { BOOKS_ROOT, manuscriptEditsJsonPath, stateJsonPath } from '../workspace/paths.js';
 import type { BookStateJson } from '../workspace/scan.js';
 import type { Analyzer, AnalyzerSelection } from '../analyzer/index.js';
 import type { Stage1ChapterOutput, Stage2ChapterOutput } from '../handoff/schemas.js';
 
-/* PR #3966 review pass 2 -- fails the FIRST rename whose destination is `path`
-   with EBUSY (the scan-import-folder.test.ts pattern). A pass-through otherwise. */
+/* PR #3966 review pass 2 -- while set, every rename whose destination is `path`
+   fails with EBUSY (the scan-import-folder.test.ts pattern). A pass-through otherwise. */
 const failRename = vi.hoisted(() => ({ path: null as string | null }));
 /* PR #3966 pass 3 -- fails the FIRST rm of `path` with EBUSY, then passes through. */
 const failRm = vi.hoisted(() => ({ path: null as string | null }));
@@ -35,8 +38,8 @@ vi.mock('node:fs/promises', async () => {
   return {
     ...actual,
     rename: (async (from: string, to: string) => {
+      /* Stays set: the importer retries a locked file. Each test clears it. */
       if (failRename.path !== null && to === failRename.path) {
-        failRename.path = null;
         throw Object.assign(new Error('EBUSY: injected'), { code: 'EBUSY' });
       }
       return actual.rename(from, to);
@@ -190,7 +193,7 @@ const alreadyMarked = (s: BookStateJson) => {
   s.sentencesPredateChapters = true;
 };
 
-describe('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
+describeForms('bundle overwrite — stale-evidence marker (plan 290, M27)', () => {
   it.each([
     ['a retitled chapter', 'Title', retitleChapter2],
     ['a renumbered chapter', 'Id', renumberChapter2],

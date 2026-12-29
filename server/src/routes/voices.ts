@@ -81,6 +81,7 @@ import { borrowsVoiceLink, voiceLinkId, hasSlot, withOwnVoice, type BorrowableRo
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { apartFromOrigin, type WriteOrigin } from '../workspace/series-voice-group.js';
 import { collectRenderedQwenVoiceNames } from '../audio/segments-io.js';
+import { readCopiedFrom } from '../workspace/variant-base-rev.js';
 import { listVoiceSampleFiles, sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
 import {
   CLONE_ENGINE_LIST,
@@ -386,6 +387,12 @@ async function aggregateVoices(
       engine === 'qwen'
         ? await collectRenderedQwenVoiceNames(bookDir, state.chapters)
         : new Set<string>();
+    /* #6396 -- a voice on a copied key sounds as the ones it was copied from, so
+       audio under one of those counts too. */
+    const hasRendered = async (key: string): Promise<boolean> =>
+      renderedQwenNames.has(key) ||
+      (renderedQwenNames.size > 0 &&
+        (await readCopiedFrom(key)).some((from) => renderedQwenNames.has(from)));
 
     for (const [i, rawC] of cast.characters.entries()) {
       /* Apply read-time migration so the rest of this loop never
@@ -467,7 +474,7 @@ async function aggregateVoices(
         if (
           !existing.generated &&
           existingStoreKey &&
-          renderedQwenNames.has(existingStoreKey)
+          (await hasRendered(existingStoreKey))
         ) {
           existing.generated = true;
         }
@@ -597,7 +604,7 @@ async function aggregateVoices(
            bearing voice (storage key = qwen-<uuid>) still matches the
            voice its rendered lines carry even though ttsVoice.name is now
            qwen-<voiceId>. */
-        generated: (qwenStoreKey ? renderedQwenNames.has(qwenStoreKey) : false) || undefined,
+        generated: (qwenStoreKey ? await hasRendered(qwenStoreKey) : false) || undefined,
         sampled: hasCachedQwenSample(sampleScope) || undefined,
         ttsVoice,
         overrideTtsVoices: overrideMap,

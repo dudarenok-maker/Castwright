@@ -58,22 +58,22 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 40 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 41 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
-| — | **Blocked** (hardware absent) | 15 |
+| — | **Blocked** (hardware absent) | 13 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**64 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**65 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A160 -->
+<!-- next-id: A161 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -815,6 +815,22 @@ The capacity rule, the two new eviction steps and the Qwen tier rule are unit-te
 
 **Criteria:** The bullets above; the owner's decision comment on [#6417](https://github.com/dudarenok-maker/Castwright/issues/6417).
 
+### A160 · A complete book backup restores a large real book, and a copy beside its original has its own voices ([#6396](https://github.com/dudarenok-maker/Castwright/issues/6396), [#6462](https://github.com/dudarenok-maker/Castwright/issues/6462), plan [316](../features/316-complete-book-backup.md)) · **the GPU box, a real Qwen sidecar, a large real book, a second workspace**
+
+The automated tests use small synthetic books and a mocked sidecar, so no real book of backup size has made the round trip and nobody has heard a voice designed in a copy.
+
+**Owed:**
+
+- **A large book in a second workspace.** Export the largest book in the library (about 600 MB of audio) and import it in a second workspace. The cast page, a corrected sentence and the audio match the original.
+- **A copy beside its original.** Import the same backup again beside the original. Before anything is designed, the copy shows no changed voices.
+- **A new voice in the copy.** Design a new voice for one character in the copy. The original's character sounds as before, by ear.
+
+**Proven so far:** Not yet run.
+
+**Setup:** The GPU box with a real Qwen sidecar, a rendered book with designed voices and at least one corrected sentence, a second empty workspace, and free disk of about twice the backup's size.
+
+**Criteria:** The bullets above; plan 316, "Manual acceptance walkthrough".
+
 ## Group B — local Ollama analyzer only
 
 <!-- next-id: B115 -->
@@ -1382,37 +1398,6 @@ The AMD requirements moved to Transformers 5 and `qwen-tts-hf` with the others, 
 
 **Criteria:** The bullets above; plan 315; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
 
-### BLK112 · The voice engine on Transformers 5 runs on a Mac ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **a Mac**
-
-A Mac install gets Transformers 5 and `huggingface_hub` 1.x through `base.txt`, and nothing has run on macOS.
-
-**Owed:**
-
-- **Install.** The voice engine installs on the new packages.
-- **Speech.** Kokoro and Coqui each speak a line.
-
-**Proven so far:** Nothing on macOS (plan 315, "Trial").
-
-**Setup:** Blocked: no Mac available.
-
-**Criteria:** The bullets above; plan 315; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
-
-### BLK113 · Kokoro speaks from a long install path on a Mac ([#6394](https://github.com/dudarenok-maker/Castwright/issues/6394)) · **a Mac**
-
-eSpeak on macOS ends the voice engine on a data path over 160 characters. Kokoro now gives it a copy in the home folder, and that has never run with real eSpeak on macOS. The reporter of [#6394](https://github.com/dudarenok-maker/Castwright/issues/6394) was asked to try it in [#6399](https://github.com/dudarenok-maker/Castwright/issues/6399).
-
-**Owed:** Run real Kokoro from an install whose eSpeak data path (`espeakng_loader.get_data_path()`) is over 160 characters, on a Mac.
-
-- **Speech.** A sentence is spoken.
-- **Copy.** A copy appears in `~/.castwright/espeak/<version>`.
-- **Second start.** A second start speaks again and makes no new copy.
-
-**Proven so far:** Nothing on macOS.
-
-**Setup:** Blocked: no Mac available.
-
-**Criteria:** The bullets above; issue [#6394](https://github.com/dudarenok-maker/Castwright/issues/6394).
-
 ### BLK114 · A driver from the 580 branch runs CUDA 13 ([#6319](https://github.com/dudarenok-maker/Castwright/issues/6319), plan [313](../features/313-cuda-13.md)) · **a machine with an NVIDIA driver 580.x**
 
 580 is the oldest driver the check accepts, and nothing has run on one.
@@ -1443,18 +1428,18 @@ These cards are dropped, and none has been tried.
 
 ### BLK116 · PyTorch 2.14.1 runs on a Mac ([#6562](https://github.com/dudarenok-maker/Castwright/issues/6562)) · **a Mac**
 
-A Mac moves to torch 2.14.1 and torchaudio 2.11.1, and nobody has run that pair with Castwright on macOS.
+A Mac moves to torch 2.14.1 and torchaudio 2.11.1. One tester has run part of this on an M5 Pro. This row also covers Coqui on Transformers 5.
 
 **Owed:** On an Apple Silicon Mac with macOS 14 or newer:
 
-- **Install and update.** A fresh install and an in-app update from v1.18.0 both end with torch 2.14.1 and torchaudio 2.11.1 and a clean `pip check`.
-- **Qwen.** Qwen designs a voice and renders a chapter with `device=mps` in the log.
-- **Coqui and Kokoro.** Each renders a chapter.
+- **Update.** An in-app update from v1.18.0 ends with torch 2.14.1 and torchaudio 2.11.1 and a clean `pip check`.
+- **Qwen by ear.** Somebody listens to a Qwen chapter made on the Mac.
+- **Coqui.** Coqui renders a chapter.
 - **Comparison.** Time and sound are compared with v1.18.0 or an earlier `main` on the same Mac.
 
 Nothing is owed for `TORCH_DISABLE_NATIVE_JIT=1` (plan 313, decision 8): in the Windows build of torch 2.14.1 these kernels exist for CUDA and XPU only, so on a Mac the flag should have nothing to switch off.
 
-**Proven so far:** Unit tests, and pip resolving the pair for macOS 14. The refusals have unit tests only.
+**Proven so far:** On 2026-12-28 at `c3333604e` (tester in #6399, M5 Pro, macOS 27): a new environment installed the pair with a clean `pip check`, Qwen designed a voice and rendered a short chapter on `mps:0` with the right words, and Kokoro rendered the same chapter ([results](onbox-2026-12-28/6399-mac-tester.md)). Qwen was about 25 times slower than real time. The refusals have unit tests only.
 
 **Setup:** Blocked: no Mac here; ask the tester in [#6399](https://github.com/dudarenok-maker/Castwright/issues/6399).
 
