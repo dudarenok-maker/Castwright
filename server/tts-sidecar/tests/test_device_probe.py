@@ -180,6 +180,7 @@ def test_health_reports_probe_result(monkeypatch) -> None:
 
 
 def test_health_loaded_coqui_overrides_prediction(monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, "torch", _StubTorch(cuda=True))
     monkeypatch.setattr(
         main, "_device_probe", {"kokoro": "cpu", "coqui": "cpu", "qwen": None}
     )

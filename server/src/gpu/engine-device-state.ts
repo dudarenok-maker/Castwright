@@ -24,9 +24,16 @@ export type SidecarDeviceFamily = 'cuda' | 'rocm' | 'directml' | 'mps' | 'cpu';
 export type SidecarDeviceMap = Record<TrackedEngine, SidecarDeviceFamily | null>;
 
 /** #6340 — the word that starts a human GPU line. ROCm torch answers through
-    the `torch.cuda` API, so only the devices map tells an AMD card apart. */
-export function gpuLineLabel(devices: SidecarDeviceMap | null | undefined): 'cuda' | 'rocm' {
-  return Object.values(devices ?? {}).includes('rocm') ? 'rocm' : 'cuda';
+    the `torch.cuda` API, so only the devices map tells an AMD card apart. With every engine off
+    the card the map can't name the vendor, so the line says 'GPU'; an old
+    sidecar without a map keeps 'cuda'. */
+export function gpuLineLabel(
+  devices: SidecarDeviceMap | null | undefined,
+): 'cuda' | 'rocm' | 'GPU' {
+  if (!devices) return 'cuda';
+  const families = Object.values(devices);
+  if (families.includes('rocm')) return 'rocm';
+  return families.includes('cuda') ? 'cuda' : 'GPU';
 }
 
 function emptyState(): Record<TrackedEngine, EngineDeviceFamily> {
