@@ -158,6 +158,21 @@ function findHolder(asked: string, candidates: Holder[]): Holder | undefined {
   });
 }
 
+/* #6792 -- does the row speak with a voice it was given? Not with an automatic one, nor with a
+   Qwen voice whose file is gone. */
+async function hasVoiceToLose(row: PersistedCharacter): Promise<boolean> {
+  const engine = row.ttsEngine;
+  const others = Object.entries(row.overrideTtsVoices ?? {}).filter(([e]) => e !== 'qwen');
+  if (others.some(([e, v]) => v?.name && (!engine || engine === e))) return true;
+  if (!hasSlot(row) || (engine && engine !== 'qwen')) return false;
+  const lib = row.overrideTtsVoices?.qwen?.libraryUuid;
+  return !(await voiceFileGone(lib ? `qwen-${lib}` : qwenStorageKey(row, row.id)));
+}
+
+const cannotBeUsed = (c: PersistedCharacter): string =>
+  `"${c.name ?? c.id}" was not changed: the chosen voice cannot be used for this ` +
+  `character here. Design a voice for the character and try once more.`;
+
 function parseOverride(value: unknown): { engine: Engine; name: string } | null | 'invalid' {
   if (value === null) return null;
   if (typeof value !== 'object') return 'invalid';
@@ -373,6 +388,30 @@ voiceOverrideLinkedRouter.post(
           !slot?.libraryUuid &&
           (canonicalVoiceId !== (source.voiceId ?? source.id) ||
             (wanted === sourceKey.toLowerCase() && !(await voiceFileGone(sourceKey))));
+      /* #6792 -- nor is a gone file a voice to stamp on the group, whatever the request calls it,
+         when a written row has a voice to lose for it. A My voice the slot plays stays. */
+      if (
+        wanted &&
+        !handOn &&
+        (uuid || moves) &&
+        !characterHasClonedSlot(voice.row) &&
+        !(slot?.libraryUuid && name === `qwen-${slot.libraryUuid}`) &&
+        (await voiceFileGone(qwenStorageKey(voice.row, voice.row.id)))
+      ) {
+        const written = [
+          ...sourceCast.characters.filter((c) => sourceIds.includes(c.id)),
+          ...[...byBook].flatMap(([id, b]) => (bookRows.get(id) ?? []).filter((c) => b.ids.includes(c.id))),
+        ];
+        if ((await Promise.all(written.map(hasVoiceToLose))).includes(true)) {
+          for (const [id, title] of [
+            [bookId, sourceLocated.state.title],
+            ...[...byBook].filter(([id]) => id !== bookId).map(([id, b]) => [id, b.bookTitle]),
+          ]) {
+            failed.push({ bookId: id, bookTitle: title, error: cannotBeUsed(source) });
+          }
+          return res.status(207).json({ canonicalVoiceId, updated, failed, unreadableBooks });
+        }
+      }
       if (!handOn && (uuid || moves) && !characterHasClonedSlot(voice.row)) {
         try {
           const writes = new Map([...byBook].map(([id, b]) => [id, b.ids]));
@@ -775,10 +814,7 @@ async function applyToBookLocked(
           nameLower === cloneStorageKey(engine, canonicalVoiceUuid).toLowerCase();
         const matchesHandedOn = handOn !== undefined && nameLower === `qwen-${handOn.libraryUuid}`.toLowerCase();
         if (!matchesOwnLibrary && !matchesCanonical && !matchesHandedOn) {
-          throw new Error(
-            `"${c.name ?? c.id}" was not changed: the chosen voice cannot be used for this ` +
-              `character here. Design a voice for the character and try once more.`,
-          );
+          throw new Error(cannotBeUsed(c));
         }
       }
     }
