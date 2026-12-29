@@ -135,8 +135,10 @@ const PORT_FREE_POLL_MS = 200;
 /* Committed-private ceiling (MB) at or above which a running sidecar is too
    leak-saturated to keep: we kill+respawn a clean process. The 2026-06-02
    "stuck after restart" adopted a ~26 GB orphan and the new server wedged
-   driving it. A healthy Qwen render levels off around 20 GB with the 0.6B model
-   and 30 GB with the 1.7B, so one fixed number cannot tell healthy from leaking
+   driving it. By default this no longer catches an engine of that size: the
+   automatic limit is at least 32,000 MB. That is the trade-off, because a
+   healthy Qwen render levels off around 20 GB with the 0.6B model and 30 GB
+   with the 1.7B, so one fixed number cannot tell healthy from leaking
    (#6793). The sidecar's own reported limit decides, with no margin; null means
    it has its limit off, so there is no check. An older sidecar omits the field
    and gets 20 GB. SIDECAR_ADOPT_MAX_COMMITTED_MB overrides all of this (`0`
@@ -191,7 +193,9 @@ export function expectedFreeFloorMb(): number | null {
    compares dimensions where BOTH an expectation and a reported value exist —
    a missing field (older sidecar) or an auto/default config is never a
    mismatch, so the guard can't false-fire. An 'off' expectation is met by a
-   missing or null ceiling, which is what a sidecar spawned with -1 reports. */
+   missing or null ceiling, which is what a sidecar spawned with -1 reports.
+   For committed RAM only, a reported null (limit off) is a value too: it is a
+   mismatch when this server configures a number (#6793). */
 export function sidecarCeilingMismatch(health: SidecarHealthProbe): string | null {
   const expected = expectedSidecarCeilings();
   const off = (exp: number | 'off' | null, got: number | null | undefined): boolean => {
@@ -199,6 +203,9 @@ export function sidecarCeilingMismatch(health: SidecarHealthProbe): string | nul
     return exp === 'off' ? got > 0 : Math.abs(got - exp) > 1;
   };
   const shown = (exp: number | 'off' | null): string => (exp === 'off' ? 'off' : `${exp}MB`);
+  if (typeof expected.memRestartMb === 'number' && health.memRestartMb === null) {
+    return `committed-RAM recycle ceiling off != configured ${shown(expected.memRestartMb)}`;
+  }
   if (off(expected.memRestartMb, health.memRestartMb)) {
     return `committed-RAM recycle ceiling ${Math.round(health.memRestartMb!)}MB != configured ${shown(expected.memRestartMb)}`;
   }
@@ -685,8 +692,9 @@ export async function spawnSidecar(opts: SpawnSidecarOpts): Promise<SidecarHandl
       health.protocolVersion >= EXPECTED_PROTOCOL_VERSION;
     /* Even a protocol-fresh sidecar is UNFIT to adopt if it is leak-saturated or
        already intends to recycle: inheriting it bolts a fresh server onto a
-       dying process (the 2026-06-02 "stuck after restart" — adopted a ~26 GB
-       orphan). Replace it with a clean process instead. */
+       dying process (the 2026-06-02 "stuck after restart"). Replace it with a
+       clean process instead. The ~26 GB orphan of that day is under today's
+       default limit (at least 32,000 MB), so by default it would be adopted. */
     const adoptCeiling = adoptCommittedCeilingMb(health);
     /* A sidecar whose effective recycle ceiling disagrees with this server's
        config was started under a DIFFERENT config (a dev launch / stale-worktree
@@ -699,7 +707,7 @@ export async function spawnSidecar(opts: SpawnSidecarOpts): Promise<SidecarHandl
       : health.recyclePending
         ? 'reports recycle_pending (about to self-recycle)'
         : adoptCeiling > 0 && health.committedMb !== null && health.committedMb >= adoptCeiling
-          ? `committed ${Math.round(health.committedMb)}MB ≥ the ${adoptCeiling}MB adopt ceiling (leak-saturated)`
+          ? `committed ${Math.round(health.committedMb)}MB ≥ the ${Math.round(adoptCeiling)}MB adopt ceiling (leak-saturated)`
           : ceilingMismatch
             ? `config mismatch: ${ceilingMismatch} — started under a different config (likely a dev/stale sidecar)`
             : null;

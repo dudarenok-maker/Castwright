@@ -47,7 +47,7 @@ On 2026-06-02 a long Qwen run (book `the drowning bell`) silently stalled mid-ch
 Real sidecar (Qwen), `WORKSPACE_DIR` pointing at a real book.
 
 1. **Layer 1** — set `CHAPTER_NO_PROGRESS_MS=20000`, point synth at a paused/wedged sidecar → the chapter aborts after ~20 s, the book `state.json` chapter shows `generationState:'failed'` + a "no progress" `generationError`, and it rehydrates as **Failed** (not Queued).
-2. **Layer 2** — start the server while a deliberately bloated sidecar (committed at or above its reported `mem_restart_mb`) listens on :9000 → boot log shows a fresh `spawned pid=…`, NOT "current sidecar honoured". Then let a healthy sidecar be adopted and force it over the ceiling mid-run → the supervisor logs a replace + respawn.
+2. **Layer 2** — set `SIDECAR_ADOPT_MAX_COMMITTED_MB` to a low number, below what a running sidecar holds (an engine at its own `mem_restart_mb` exits by itself, so that cannot be staged). Start the server while such a sidecar listens on :9000 → boot log shows a fresh `spawned pid=…`, NOT "current sidecar honoured". Then set the number just above what an idle sidecar holds, let it be adopted, and render until it crosses the number → the supervisor logs a replace + respawn.
 3. **Layer 3** — run a multi-chapter Qwen generation; confirm the periodic memory log shows `committed=…MB (peak …MB)`, and a clean `/recycle` fires between two batches or at a chapter boundary once a batch peak crosses `SIDECAR_RECYCLE_SOFT_MB` — well before committed reaches `SIDECAR_RESTART_MB`.
 
 ## Out of scope

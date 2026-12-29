@@ -607,7 +607,7 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
           await drainThenRespawn(
             health.recyclePending
               ? 'reports recycle_pending'
-              : `is leak-saturated (committed ${Math.round(health.committedMb ?? 0)}MB ≥ ${ceiling}MB)`,
+              : `is leak-saturated (committed ${Math.round(health.committedMb ?? 0)}MB ≥ ${Math.round(ceiling)}MB)`,
           );
           return;
         }

@@ -2080,6 +2080,7 @@ const ADOPT_LIMIT_CASES: Array<{
   { name: '25000 under a reported 32000', body: { committed_mb: 25000, mem_restart_mb: 32000 }, replaced: false },
   { name: '32000 at a reported 32000', body: { committed_mb: 32000, mem_restart_mb: 32000 }, replaced: true },
   { name: 'recycle_pending under the limit', body: { committed_mb: 9000, mem_restart_mb: 32000, recycle_pending: true }, replaced: true },
+  { name: 'recycle_pending with the limit off', body: { committed_mb: 9000, mem_restart_mb: null, recycle_pending: true }, replaced: true },
   { name: '40000 with the limit reported off (null)', body: { committed_mb: 40000, mem_restart_mb: null }, replaced: false },
   { name: '25000 with no limit field (older sidecar)', body: { committed_mb: 25000 }, replaced: true },
   { name: 'env 10000 beats a reported 32000', body: { committed_mb: 15000, mem_restart_mb: 32000 }, env: '10000', replaced: true },

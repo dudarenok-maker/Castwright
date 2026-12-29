@@ -74,7 +74,9 @@ the pressure-relief valve but makes the whole path *self-healing* instead of
   disagree with the server's configured ceilings as UNFIT → kill + respawn (A1).
   It only compares dimensions where BOTH an explicit (non-default) config AND a
   reported value exist, so it never false-fires on auto/auto or an older sidecar
-  that omits the fields — preserving the dev HMR adopt fast-path.
+  that omits the fields — preserving the dev HMR adopt fast-path. A reported
+  `mem_restart_mb: null` (limit off) is a mismatch when the server configures a
+  number (#6793).
 
 ## Test plan
 
