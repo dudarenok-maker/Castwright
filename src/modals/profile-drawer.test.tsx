@@ -2137,7 +2137,7 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
     expect(setVoiceOverride).toHaveBeenCalledWith(
       'v_hal',
       { engine: 'qwen', name: 'qwen-halloran' },
-      { scope: 'series', bookId: 'book-1' },
+      { scope: 'series', bookId: 'book-1', characterId: 'halloran' },
     );
   });
 
@@ -4319,7 +4319,7 @@ describe('ProfileDrawer — a borrowed voice never reaches the row through Save 
     expect(setVoiceOverride).toHaveBeenCalledWith(
       'v_src',
       { engine: 'qwen', name: 'qwen-uuid-src' },
-      { scope: 'series', bookId: 'book-1' },
+      { scope: 'series', bookId: 'book-1', characterId: 'halloran' },
     );
   });
 });
@@ -4426,7 +4426,8 @@ describe('ProfileDrawer preset row behind a shared card (#6259)', () => {
     expect(setVoiceOverride.mock.calls[0]).toEqual([
       'v_shared',
       { engine: 'kokoro', name: 'bf_emma' },
-      { bookId: 'book-1' },
+      /* Three rows are on that voice id: the write starts at the open one (#6604). */
+      { bookId: 'book-1', characterId: 'eliza' },
     ]);
     expect(screen.getByRole('button', { name: /Model voice override/i })).toHaveTextContent(
       'bf_emma',
@@ -4724,7 +4725,7 @@ describe('ProfileDrawer — a row on a shared voice (#6283)', () => {
       sharedVoiceId: undefined,
       matchedFrom: { bookId: 'book-0', characterId: 'v_src', confidence: 1 },
     }).save();
-    expect(setVoiceOverride.mock.calls[0]?.[2]).toEqual({ scope: 'series', bookId: 'book-1' });
+    expect(setVoiceOverride.mock.calls[0]?.[2]).toEqual({ scope: 'series', bookId: 'book-1', characterId: 'halloran' });
   });
 
   it('saved after its voice name changed, it writes the shared id', async () => {
@@ -4739,7 +4740,7 @@ describe('ProfileDrawer — a row on a shared voice (#6283)', () => {
     expect(setVoiceOverride).toHaveBeenCalledWith(
       'v_src',
       { engine: 'qwen', name: 'qwen-new' },
-      { scope: 'series', bookId: 'book-1' },
+      { scope: 'series', bookId: 'book-1', characterId: 'halloran' },
     );
   });
 
