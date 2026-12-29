@@ -80,7 +80,8 @@ function holdsOnlyARuntime(dir: string): boolean {
   return readdirSync(dir).every((name) => RUNTIME_ENTRIES.has(name));
 }
 
-/* The only deletion of the runtime folder. Accepts nothing but the resolved
+/* The app's only deletion of the runtime folder; Pinokio Install holds a copy of the
+   rule for its own (pinokio-scripts/lib/run-step.js). Accepts nothing but the resolved
    folder, and never one that is a link or a junction (its target may be
    anything). `resolve` drops a trailing separator, which would make lstat follow
    the link. */

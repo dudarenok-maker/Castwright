@@ -125,7 +125,9 @@ export function denormaliseAllCaps(text: string): string {
     doesn't have that problem — leading "..." is the ordinary way written
     prose marks a beat before speech resumes, in every one of the languages
     that use a leading dash for dialogue — so a leading dash becomes "... "
-    instead of ", ". Order matters: this runs BEFORE the general `DASH_RUN`
+    instead of ", ". On a stock Coqui voice there is no beat when a plain Latin
+    capital follows: coqui-tts splits the "..." off on its own, XTTS made
+    0.7-2.6 s of sound for it, and the sidecar now drops it (#6758). Order matters: this runs BEFORE the general `DASH_RUN`
     pass below, and the ellipsis it inserts contains no dash character, so
     the two passes can't double-process the same dash. Finally, this function
     collapses any run of two or more commas (with or without intervening

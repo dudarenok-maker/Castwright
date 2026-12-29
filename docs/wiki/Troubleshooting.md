@@ -108,7 +108,7 @@ Whisper uses the CPU unless you set it to the graphics card. On the card it need
 
 ## Macs and 1.19.0
 
-1.19.0 needs a Mac with Apple Silicon (M1 or newer) and macOS 14 or newer.
+1.19.0 needs a Mac with Apple Silicon (M1 or newer) and macOS 14 or newer. For engines, speed and settings on a Mac, see [Castwright on a Mac](Castwright-on-a-Mac).
 
 ### "This Mac's macOS is older than version 14 …"
 

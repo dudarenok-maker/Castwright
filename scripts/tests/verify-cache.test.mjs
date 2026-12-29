@@ -685,6 +685,9 @@ for (const file of [
   'server/tts-sidecar/scripts/mac-support.mjs',
   'server/tts-sidecar/scripts/nvidia-driver.mjs',
   'server/tts-sidecar/scripts/accelerator-profile.mjs',
+  // #6548 — run-step.js imports the first; its test reads the second's RUNTIME_ENTRIES.
+  'server/tts-sidecar/scripts/venv-migration.mjs',
+  'server/src/diagnostics/venv.ts',
   'scripts/git-env.mjs',
   'server/.env.example',
   'public/icon-512.png',

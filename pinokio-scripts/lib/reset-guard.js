@@ -26,13 +26,14 @@ const MAC_SENTENCES = [
 ];
 const DRIVER_SENTENCE = /Your NVIDIA driver is version /;
 const PATH_SENTENCE = /The folder of the voice engine runtime has a path of /;
-// Reset reads no in-app choice, only its environment.
-const ADD_CPU_LINE =
+/** The way to the CPU from a Pinokio script, which reads no in-app choice, only its
+    environment. run-step.js names it too. `button` is what to press afterwards. */
+const cpuSteps = (button) =>
   'add the line ACCELERATOR=cpu to the ENVIRONMENT file of this app (Settings, then Edit file, ' +
-  'on its page in Pinokio), then press Reset again. Everything then runs on the CPU.';
+  `on its page in Pinokio), then press ${button} again. Everything then runs on the CPU.`;
 // Replaces the check's own hint.
-const DRIVER_CPU_ROUTE = `If there is no such driver for your card, ${ADD_CPU_LINE}`;
-const PATH_CPU_ROUTE = `To use the CPU instead, ${ADD_CPU_LINE}`;
+const DRIVER_CPU_ROUTE = `If there is no such driver for your card, ${cpuSteps('Reset')}`;
+const PATH_CPU_ROUTE = `To use the CPU instead, ${cpuSteps('Reset')}`;
 const GOES_ON = '[reset-guard] The computer check did not stop Reset. Going on.\n';
 
 /** The refusal in the check's result, or null when it did not clearly refuse. */
@@ -89,7 +90,7 @@ function runResetGuard({
   return 0;
 }
 
-module.exports = { runResetGuard };
+module.exports = { runResetGuard, cpuSteps };
 
 if (require.main === module) {
   process.exitCode = runResetGuard();

@@ -1384,6 +1384,12 @@ recite:
     earlier tag reached past the line's own). Checkable: list every consumer
     that counts, names or walks the units, and give each a cut one.
 
+104. **A mark computed from several inputs, where the fix refreshes one and the
+    test asserts only that one** (PR #6732, #6724: the "regenerate" caption ORs
+    render-map diffs with a change-log time check; the maps were re-read after a
+    generation, the render time was not, and the caption stayed). Checkable: list
+    every operand of the displayed condition, and assert what the view shows.
+
 ### Keeping the catalogue current
 
 A catalogue written once is a snapshot that decays, and the next new shape

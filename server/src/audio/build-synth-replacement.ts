@@ -8,7 +8,7 @@
    so the engine retimes it without needing an inner byte-split. The synth call
    is injected so this stays unit-testable without a live sidecar. */
 
-import type { ChapterSegment } from '../tts/synthesise-chapter.js';
+import { buildSentenceGroups, type ChapterSegment } from '../tts/synthesise-chapter.js';
 import type { SegmentReplacement } from './splice-chapter.js';
 import { resamplePcm16 } from '../tts/resample-pcm16.js';
 import type { SentenceOutput } from '../handoff/schemas.js';
@@ -24,6 +24,26 @@ import type { CastIdHistory } from '../store/cast-id-history.js';
     re-record would sweep the title beat in and wipe it. */
 export function isRerecordableSegment(seg: ChapterSegment): boolean {
   return seg.kind !== 'title' && seg.sentenceIds.length > 0;
+}
+
+/** #6724 — the per-segment stamps that describe a render's audio and text. All
+    keys are required: `undefined` means "the new take has none", which removes
+    the old one. */
+export type RenderStamps = {
+  [K in 'textHash' | 'instructHash' | 'decodeCapHit' | 'quarantined']: ChapterSegment[K];
+};
+
+/** The stamps of a fresh one-segment render. Hashes are per group (one
+    sentence), so a re-record that rendered several groups (a legacy
+    multi-sentence segment) has no single hash and takes none. */
+export function renderStamps(segments: readonly ChapterSegment[] | undefined): RenderStamps {
+  const only = segments?.length === 1 ? segments[0] : undefined;
+  return {
+    textHash: only?.textHash,
+    instructHash: only?.instructHash,
+    decodeCapHit: segments?.some((s) => s.decodeCapHit) || undefined,
+    quarantined: segments?.some((s) => s.quarantined) || undefined,
+  };
 }
 
 export interface SynthOutput {
@@ -87,6 +107,9 @@ export interface SynthOutput {
       render", never "not wired through". */
   renderedFallbackEngine: ChapterSegment['renderedFallbackEngine'];
   renderedFallbackCharacterId: ChapterSegment['renderedFallbackCharacterId'];
+  /** #6724 — this take's render stamps (`renderStamps`). Required, like
+      `voiceSubstitutedFrom`. */
+  stamps: RenderStamps;
 }
 
 export interface BuildSynthReplacementsOpts {
@@ -99,12 +122,28 @@ export interface BuildSynthReplacementsOpts {
   chapterSampleRate: number;
   /** Re-synthesise one segment from its sentence ids → raw PCM + its rate. */
   synth: (segment: ChapterSegment) => Promise<SynthOutput>;
+  /** #6724 — the chapter's sentences as they read now. */
+  currentSentences: SentenceOutput[];
+}
+
+/** #6724 — a `textHash` no text can hash to (the hashes are base-36, this has a
+    hyphen): the line reads as edited and caption export refuses it. */
+const MISSING_AUDIO_TEXT_HASH = 'missing-audio';
+
+/** #6724 — true when a sentence the renderer would speak is in no segment, as
+    after a line is split: its audio is missing until the chapter is generated. */
+function hasSentenceWithoutAudio(segments: ChapterSegment[], sentences: SentenceOutput[]): boolean {
+  const rendered = new Set(segments.flatMap((s) => s.sentenceIds));
+  return buildSentenceGroups(sentences).some((g) => g.sentenceIds.some((id) => !rendered.has(id)));
 }
 
 export async function buildSynthReplacements(
   opts: BuildSynthReplacementsOpts,
 ): Promise<SegmentReplacement[]> {
   const replacements: SegmentReplacement[] = [];
+  /* A real hash would leave such a chapter unmarked, and the old one is not
+     enough: it may be absent, or still match its line. */
+  const audioMissing = hasSentenceWithoutAudio(opts.segments, opts.currentSentences);
   for (const i of [...opts.targetIndices].sort((a, b) => a - b)) {
     const seg = opts.segments[i];
     const out = await opts.synth(seg);
@@ -149,7 +188,10 @@ export async function buildSynthReplacements(
       // take), and a fallback take must stamp its own.
       renderedFallbackEngine: out.renderedFallbackEngine,
       renderedFallbackCharacterId: out.renderedFallbackCharacterId,
+      // #6724 — UNCONDITIONAL too: the old hashes describe the old words.
+      ...out.stamps,
     };
+    if (audioMissing) freshVerdict.textHash = MISSING_AUDIO_TEXT_HASH;
     replacements.push({
       startSegmentIndex: i,
       endSegmentIndex: i,

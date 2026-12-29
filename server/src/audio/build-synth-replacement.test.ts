@@ -4,7 +4,7 @@
    the chapter grid when the synth returns a different rate. */
 
 import { describe, it, expect } from 'vitest';
-import { buildSynthReplacements, isRerecordableSegment, findDivergentSentences } from './build-synth-replacement.js';
+import { buildSynthReplacements, isRerecordableSegment, findDivergentSentences, renderStamps } from './build-synth-replacement.js';
 import type { SynthOutput } from './build-synth-replacement.js';
 import type { ChapterSegment } from '../tts/synthesise-chapter.js';
 
@@ -42,12 +42,13 @@ describe('buildSynthReplacements', () => {
   it('emits one single-segment replacement per target index, in order', async () => {
     const calls: ChapterSegment[] = [];
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [3, 1], // unsorted input
       chapterSampleRate: 24_000,
       synth: async (s) => {
         calls.push(s);
-        return { pcm: pcmOfSamples(240), sampleRate: 24_000, voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined };
+        return { pcm: pcmOfSamples(240), sampleRate: 24_000, stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined };
       },
     });
     expect(reps.map((r) => [r.startSegmentIndex, r.endSegmentIndex])).toEqual([
@@ -63,12 +64,13 @@ describe('buildSynthReplacements', () => {
   it('passes the segment so the caller can synth from its sentenceIds', async () => {
     const seen: number[][] = [];
     await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [3],
       chapterSampleRate: 24_000,
       synth: async (s) => {
         seen.push(s.sentenceIds);
-        return { pcm: pcmOfSamples(10), sampleRate: 24_000, voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined };
+        return { pcm: pcmOfSamples(10), sampleRate: 24_000, stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined };
       },
     });
     expect(seen).toEqual([[4, 5]]);
@@ -79,6 +81,7 @@ describe('buildSynthReplacements', () => {
      a fresh voiceName is always meaningful when the caller reports one). */
   it('carries voiceName from the synth output onto the replacement', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -86,33 +89,35 @@ describe('buildSynthReplacements', () => {
         pcm: pcmOfSamples(100),
         sampleRate: 24_000,
         voiceName: 'kokoro-some-voice',
-        voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
+        stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
       }),
     });
     // #1888 — voiceSubstitutedFrom is now unconditionally present (undefined
     // here, since this synth output didn't report one).
     expect(reps[0].freshVerdict).toStrictEqual({
       voiceName: 'kokoro-some-voice',
-      voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
+      ...renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
     });
   });
 
   it('omits voiceName when the caller does not report one', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
-      synth: async () => ({ pcm: pcmOfSamples(100), sampleRate: 24_000, voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined }),
+      synth: async () => ({ pcm: pcmOfSamples(100), sampleRate: 24_000, stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined }),
     });
     expect('voiceName' in reps[0].freshVerdict!).toBe(false);
   });
 
   it('resamples replacement PCM onto the chapter grid when the synth rate differs', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
-      synth: async () => ({ pcm: pcmOfSamples(1000), sampleRate: 48_000, voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined }),
+      synth: async () => ({ pcm: pcmOfSamples(1000), sampleRate: 48_000, stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined }),
     });
     // 1000 samples @48k downsampled to 24k → ~500 samples = ~1000 bytes.
     const bytes = reps[0].pcm.length;
@@ -123,16 +128,18 @@ describe('buildSynthReplacements', () => {
   it('leaves PCM untouched when the synth rate already matches', async () => {
     const pcm = pcmOfSamples(333);
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
-      synth: async () => ({ pcm, sampleRate: 24_000, voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined }),
+      synth: async () => ({ pcm, sampleRate: 24_000, stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined }),
     });
     expect(reps[0].pcm.length).toBe(pcm.length);
   });
 
   it('carries the fresh verdict from the synth output onto the replacement when the gate ran', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -142,7 +149,7 @@ describe('buildSynthReplacements', () => {
         qa: { status: 'ok', reasons: [], rms: 0.1, longestSilenceSec: 0, durationSec: 1, expectedSec: 1 },
         suspect: undefined,
         signalQaRan: true,
-        voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
+        stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
       }),
     });
     // toStrictEqual (not toEqual) so a key present-but-undefined is
@@ -153,7 +160,7 @@ describe('buildSynthReplacements', () => {
       qaRetries: undefined,
       // #1888 — unconditionally present (undefined; this synth output
       // reported no substitution).
-      voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
+      ...renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
     });
     // The asr/asrSuspect/asrRetries keys are OMITTED entirely (asrRan wasn't
     // set) — not merely `undefined`-valued.
@@ -164,6 +171,7 @@ describe('buildSynthReplacements', () => {
 
   it('carries the fresh ASR verdict too when asrRan is true', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -175,7 +183,7 @@ describe('buildSynthReplacements', () => {
         asrRan: true,
         asr: { verdict: 'clean', reasons: [] } as unknown as ChapterSegment['asr'],
         asrSuspect: undefined,
-        voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
+        stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
       }),
     });
     expect('asr' in reps[0].freshVerdict!).toBe(true);
@@ -191,6 +199,7 @@ describe('buildSynthReplacements', () => {
      leaves the segment's prior fields alone. */
   it('omits the qa/suspect/qaRetries group entirely when signalQaRan is false — the gate never ran, not "ran clean"', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -198,12 +207,12 @@ describe('buildSynthReplacements', () => {
         pcm: pcmOfSamples(100),
         sampleRate: 24_000,
         // signalQaRan omitted (falsy) — the caller's gate never ran.
-        voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
+        stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
       }),
     });
     // #1888 — voiceSubstitutedFrom is unconditionally present regardless of
     // the QA gates' on/off state.
-    expect(reps[0].freshVerdict).toStrictEqual({ voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined });
+    expect(reps[0].freshVerdict).toStrictEqual({ ...renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined });
     expect('qa' in reps[0].freshVerdict!).toBe(false);
     expect('suspect' in reps[0].freshVerdict!).toBe(false);
     expect('qaRetries' in reps[0].freshVerdict!).toBe(false);
@@ -211,6 +220,7 @@ describe('buildSynthReplacements', () => {
 
   it('omits the asr/asrSuspect/asrRetries group entirely when asrRan is false', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -220,7 +230,7 @@ describe('buildSynthReplacements', () => {
         signalQaRan: true,
         qa: { status: 'ok', reasons: [], rms: 0.1, longestSilenceSec: 0, durationSec: 1, expectedSec: 1 },
         // asrRan omitted (falsy) — ASR never ran for this call.
-        voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
+        stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
       }),
     });
     expect('asr' in reps[0].freshVerdict!).toBe(false);
@@ -239,6 +249,7 @@ describe('buildSynthReplacements', () => {
      (often clean) in place while the actual audio was quarantined silence. */
   it('includes suspect when ONLY asrRan is true (signal-QA gate off) — the ASR-driven quarantine must not be dropped', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -249,7 +260,7 @@ describe('buildSynthReplacements', () => {
         asrRan: true,
         asr: { verdict: 'drift', reasons: [] } as unknown as ChapterSegment['asr'],
         suspect: true, // ASR's quarantined-calibration-bleed check fired.
-        voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
+        stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
       }),
     });
     expect(reps[0].freshVerdict?.suspect).toBe(true);
@@ -261,6 +272,7 @@ describe('buildSynthReplacements', () => {
 
   it('includes suspect when ONLY signalQaRan is true (ASR off) — the signal-QA-driven suspect must still propagate', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -271,7 +283,7 @@ describe('buildSynthReplacements', () => {
         qa: { status: 'suspect', reasons: ['clipping'], rms: 0.1, longestSilenceSec: 0, durationSec: 1, expectedSec: 1 },
         suspect: true,
         // asrRan omitted (false) — ASR never ran for this call.
-        voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
+        stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
       }),
     });
     expect(reps[0].freshVerdict?.suspect).toBe(true);
@@ -281,6 +293,7 @@ describe('buildSynthReplacements', () => {
 
   it('omits suspect entirely when NEITHER gate ran, preserving the segment prior value even if out.suspect happens to be set', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -289,11 +302,11 @@ describe('buildSynthReplacements', () => {
         sampleRate: 24_000,
         suspect: true, // stray/meaningless — neither gate ran, must be ignored.
         // signalQaRan and asrRan both omitted (false).
-        voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
+        stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
       }),
     });
     // #1888 — voiceSubstitutedFrom is unconditionally present regardless.
-    expect(reps[0].freshVerdict).toStrictEqual({ voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined });
+    expect(reps[0].freshVerdict).toStrictEqual({ ...renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined });
     expect('suspect' in reps[0].freshVerdict!).toBe(false);
   });
 
@@ -301,6 +314,7 @@ describe('buildSynthReplacements', () => {
      rule as voiceName. */
   it('carries baseVoiceName from the synth output onto the replacement', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -309,22 +323,23 @@ describe('buildSynthReplacements', () => {
         sampleRate: 24_000,
         voiceName: 'qwen-wren__angry',
         baseVoiceName: 'qwen-wren',
-        voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
+        stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
       }),
     });
     expect(reps[0].freshVerdict).toStrictEqual({
       voiceName: 'qwen-wren__angry',
       baseVoiceName: 'qwen-wren',
-      voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
+      ...renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined,
     });
   });
 
   it('omits baseVoiceName when the caller does not report one', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
-      synth: async () => ({ pcm: pcmOfSamples(100), sampleRate: 24_000, voiceName: 'kokoro-x', voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined }),
+      synth: async () => ({ pcm: pcmOfSamples(100), sampleRate: 24_000, voiceName: 'kokoro-x', stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined }),
     });
     expect('baseVoiceName' in reps[0].freshVerdict!).toBe(false);
   });
@@ -339,12 +354,14 @@ describe('buildSynthReplacements', () => {
      stale prior substitution flag in place on a now-clean take. */
   it('carries voiceSubstitutedFrom from the synth output onto the replacement when the take substituted', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
       synth: async () => ({
         pcm: pcmOfSamples(100),
         sampleRate: 24_000,
+        stamps: renderStamps(undefined),
         voiceSubstitutedFrom: 'Requested Voice',
         renderedFallbackEngine: undefined,
         renderedFallbackCharacterId: undefined,
@@ -356,12 +373,14 @@ describe('buildSynthReplacements', () => {
   it('carries the take\'s renderedFallbackEngine/CharacterId onto freshVerdict, and always sets both keys even when absent (#3362)', async () => {
     const run = (extra: { renderedFallbackEngine?: ChapterSegment['renderedFallbackEngine']; renderedFallbackCharacterId?: string }) =>
       buildSynthReplacements({
+        currentSentences: [],
         segments,
         targetIndices: [0],
         chapterSampleRate: 24_000,
         synth: async () => ({
           pcm: pcmOfSamples(100),
           sampleRate: 24_000,
+          stamps: renderStamps(undefined),
           voiceSubstitutedFrom: undefined,
           renderedFallbackEngine: extra.renderedFallbackEngine,
           renderedFallbackCharacterId: extra.renderedFallbackCharacterId,
@@ -378,6 +397,7 @@ describe('buildSynthReplacements', () => {
 
   it('includes voiceSubstitutedFrom as an explicit undefined key (not omitted) when the take reports no substitution — must not let the merge preserve a stale prior value (#1888)', async () => {
     const reps = await buildSynthReplacements({
+      currentSentences: [],
       segments,
       targetIndices: [0],
       chapterSampleRate: 24_000,
@@ -385,7 +405,7 @@ describe('buildSynthReplacements', () => {
       // (value still permits undefined), so this literal must supply it
       // explicitly; the assertions below still prove buildSynthReplacements
       // itself always sets the key on freshVerdict regardless.
-      synth: async () => ({ pcm: pcmOfSamples(100), sampleRate: 24_000, voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined }),
+      synth: async () => ({ pcm: pcmOfSamples(100), sampleRate: 24_000, stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined, renderedFallbackCharacterId: undefined }),
     });
     // toStrictEqual (not toEqual) so a key present-but-undefined is
     // distinguished from an omitted key — the whole point of this fix.
@@ -422,7 +442,7 @@ describe('SynthOutput#voiceSubstitutedFrom (#2034 — required, not optional)', 
 
   it('a SynthOutput literal that omits renderedFallbackCharacterId fails typecheck', () => {
     // @ts-expect-error — renderedFallbackCharacterId is a required key (#3362).
-    const bad: SynthOutput = { pcm: Buffer.alloc(0), sampleRate: 24_000, voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined };
+    const bad: SynthOutput = { pcm: Buffer.alloc(0), sampleRate: 24_000, stamps: renderStamps(undefined), voiceSubstitutedFrom: undefined, renderedFallbackEngine: undefined };
     expect(bad).toBeTruthy();
   });
 });
@@ -492,5 +512,31 @@ describe('findDivergentSentences (#1972 shared predicate)', () => {
       { id: 2, characterId: 'narrator', text: 'Diverged, but not targeted.' },
     ];
     expect(findDivergentSentences(segs, [0], current, cast)).toEqual([]);
+  });
+});
+
+describe('renderStamps (#6724)', () => {
+  const take = (textHash: string, extra: Partial<ChapterSegment> = {}): ChapterSegment => ({
+    ...seg(0, 'amy', [1]),
+    textHash,
+    ...extra,
+  });
+
+  it('takes the hashes of a one-segment render', () => {
+    expect(renderStamps([take('t', { instructHash: 'i', quarantined: true })])).toStrictEqual({
+      textHash: 't',
+      instructHash: 'i',
+      decodeCapHit: undefined,
+      quarantined: true,
+    });
+  });
+
+  it('takes no hash from a render of several sentences, but keeps a flag any of them set', () => {
+    expect(renderStamps([take('a'), take('b', { decodeCapHit: true })])).toStrictEqual({
+      textHash: undefined,
+      instructHash: undefined,
+      decodeCapHit: true,
+      quarantined: undefined,
+    });
   });
 });
