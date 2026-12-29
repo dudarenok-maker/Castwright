@@ -1,5 +1,32 @@
 import type { LanguageConventions } from '../types.js';
 
+/* #6681 — a stem counts only at the start of a word, so participles and verbs with a
+   separable prefix are stems of their own. */
+const ADDED_SPEECH_STEMS = [
+  'gesagt', 'gefragt', 'geantwortet', 'beantwortet', 'geflüstert', 'zuflüstert', 'zugeflüstert',
+  'einflüstert', 'eingeflüstert', 'zurückflüstert', 'zurückgeflüstert', 'gemurmelt', 'zumurmelt',
+  'zugemurmelt', 'gestammelt', 'gemeint', 'geäußert', 'gequietscht', 'gegrollt', 'geheult', 'aufheult',
+  'zusagt', 'zugesagt', 'absagt', 'abgesagt', 'untersagt', 'nachfragt', 'nachgefragt', 'anfragt',
+  'angefragt', 'befragt', 'zurückfragt', 'zurückgefragt', 'weiterfragt', 'dazwischenfragt',
+  'zurief', 'ausrief', 'anrief', 'entgegenrief', 'dazwischenrief', 'nachrief', 'hinterherrief',
+  'hinzurief', 'zurückrief', 'herbeirief', 'widerrief', 'aufrief', 'zuruft', 'ausruft', 'anruft',
+  'entgegenruft', 'dazwischenruft', 'nachruft', 'hinterherruft', 'hinzuruft', 'zurückruft',
+  'herbeiruft', 'widerruft', 'aufruft',
+  'gsagt', 'gmeint', 'gfragt', 'hinaufrief', 'hinüberrief', 'hineinrief', 'herausrief',
+  'heraufrief', 'zusammenrief', 'ansagt', 'aussagt', 'weissagt', 'wahrsagt', 'voraussagt',
+  'nachsagt', 'vorsagt', 'hersagt', 'aufsagt', 'hinsagt', 'ausgesagt', 'nachgesagt',
+  'vorausgesagt', 'geweissagt', 'wahrgesagt', 'hergesagt', 'hingesagt', 'aufgesagt', 'vorgesagt',
+  'ausfragt', 'abgefragt', 'herumgefragt', 'erfragt', 'hineinflüstert', 'hineingeflüstert',
+  'umflüstert', 'hineinmurmelt', 'nachmurmelt',
+  'heraussagt', 'vorhersagt', 'besagt$',
+];
+const ADDED_BEAT_STEMS = [
+  'genickt', 'zunickt', 'zugenickt', 'gelächelt', 'anlächelt', 'angelächelt', 'zulächelt',
+  'zugelächelt', 'zurücklächelt', 'geseufzt', 'aufseufzt', 'aufgeseufzt', 'gerunzelt', 'gelacht',
+  'auflacht', 'aufgelacht', 'loslacht', 'losgelacht', 'anlacht', 'angelacht', 'auslacht',
+  'ausgelacht', 'gezuckt', 'achselzuckt', 'schulterzuckt',
+];
+
 export const de: LanguageConventions = {
   language: 'de',
   dialogueOpen: null,
@@ -88,8 +115,13 @@ export const de: LanguageConventions = {
   speechVerbStems: [
     'sagt', 'fragt', 'antwortet', 'flüstert', 'rief', 'murmelt', 'erwidert', 'ergänzt', 'bemerkt', 'meint',
     'verkündet', 'ruft', 'stammelt', 'quietscht', 'grollt', 'heult', 'beharrt', 'äußert', 'beteuert', 'versichert',
+    ...ADDED_SPEECH_STEMS,
   ],
-  beatVerbStems: ['nickt', 'lächelt', 'seufzt', 'runzelt', 'lacht', 'zuckt'],
+  beatVerbStems: [
+    'nickt', 'lächelt', 'seufzt', 'runzelt', 'lacht', 'zuckt',
+    ...ADDED_BEAT_STEMS,
+  ],
+  firstNameVerbStems: [...ADDED_SPEECH_STEMS, ...ADDED_BEAT_STEMS],
   nameStemmer: (t) => t,
   minStemLength: 3,
   pronouns: {
