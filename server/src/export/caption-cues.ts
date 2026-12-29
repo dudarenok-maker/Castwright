@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises';
 import type { CaptionCue } from './caption-format.js';
 import { textHashForStale } from '../audio/segments-io.js';
 import { stripAudioTags } from '../tts/text-normalize.js';
+import { cutTags } from '../analyzer/stage2-compact.js';
 import { decodeAudioToPcm } from '../tts/mp3.js';
 import { transcribeSegment } from '../tts/transcribe-client.js';
 
@@ -17,7 +18,7 @@ export interface SegmentInput {
   startSec: number;
   endSec: number;
   kind?: 'title';
-  /** djb2-base36 hash of this segment's RAW rendered sentence text, stamped
+  /** djb2-base36 hash of this segment's tag-stripped sentence text, stamped
       at synthesis time (`ChapterSegment.textHash`, `synthesise-chapter.ts`).
       Absent on the title beat and on pre-#1105 renders. Used here to
       detect a chapter whose manuscript text was edited AFTER it rendered
@@ -58,11 +59,11 @@ function sentenceText(
     .map((id) => {
       const t = text[id];
       if (t === undefined) throw new Error(`No manuscript text found for sentence ${id}.`);
-      /* #6722 — the render hashes the text without its voice tags, and the
-         tags are never spoken, so neither the check nor the caption keeps them. */
-      const spoken = stripAudioTags(t);
-      assertNotStale(id, spoken, segment);
-      return spoken;
+      /* #6722 — the render hashes the text without its voice tags, so the check
+         does too. The caption cuts each tag with its trailing space first, so
+         `"[excited] Run` reads `"Run`, not `" Run`. */
+      assertNotStale(id, stripAudioTags(t), segment);
+      return stripAudioTags(cutTags(t));
     })
     .join(' ');
 }

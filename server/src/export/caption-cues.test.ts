@@ -273,9 +273,9 @@ describe('captions for sentences with voice tags', () => {
     { id: 2, chapterId: 1, characterId: 'narrator', text: BRACKETED },
   ];
 
-  async function renderSegments(): Promise<SegmentInput[]> {
+  async function renderSegments(rendered = sentences): Promise<SegmentInput[]> {
     const { segments } = await synthesiseChapter({
-      sentences,
+      sentences: rendered,
       cast: [{ id: 'narrator', name: 'Narrator' }],
       provider: {
         synthesize: async () => ({
@@ -312,5 +312,31 @@ describe('captions for sentences with voice tags', () => {
     expect(() => build(segments, edited, SPEAKERS, 'Chapter One')).toThrow(
       /Sentence 1's manuscript text no longer matches/,
     );
+  });
+
+  async function captionOf(raw: string): Promise<string> {
+    const segments = await renderSegments([
+      { id: 1, chapterId: 1, characterId: 'narrator', text: raw },
+    ]);
+    return buildSentenceCues(segments, { 1: raw }, SPEAKERS, 'Chapter One')[0].text;
+  }
+
+  it.each([
+    ['inside straight quotes', '"[shouting] Get out!" he cried.', '"Get out!" he cried.'],
+    ['inside curly quotes', '“[hesitant] I don’t know…” he said.', '“I don’t know…” he said.'],
+    ['inside German quotes', '„[excited] Raus hier!“ rief er.', '„Raus hier!“ rief er.'],
+    ['at sentence start', '[sighs] He sat down.', 'He sat down.'],
+    ['between sentences', TAGGED, 'He ran. Then he stopped.'],
+  ])('leaves no stray space for a tag %s', async (_where, raw, expected) => {
+    expect(await captionOf(raw)).toBe(expected);
+  });
+
+  it.each([
+    ['a double space', 'He ran.  Then he stopped.'],
+    ['a line break', 'He ran.\nThen he stopped.'],
+    ['a no-break space', 'He ran.\u00a0Then he stopped.'],
+    ['a trailing space', 'He ran. Then he stopped. '],
+  ])('exports an unedited sentence with %s', async (_what, raw) => {
+    expect(await captionOf(raw)).toBe('He ran. Then he stopped.');
   });
 });
