@@ -651,8 +651,9 @@ export interface VoiceCopy {
 }
 
 /** #6243: copy a voice's files onto a fresh key. `undo` is for a caller whose own write then fails.
-    `moved` (#6429): the copy is for a row that moves and keeps its voice, so it records the key it
-    came from; a voice the user chose does not. `groupRoot`: the copy is for that marked row's group. */
+    `moved` (#6429): the copy is for a row that keeps its voice (one that moves, or one of a book
+    copy, #6396), so it records the key it came from and chapters rendered under that key have not
+    drifted; a voice the user chose does not. `groupRoot`: the copy is for that marked row's group. */
 export async function mintVoiceCopy(
   sourceKey: string,
   withVariants: boolean,
@@ -692,6 +693,68 @@ export async function mintVoiceCopy(
     emotions: VARIANT_EMOTIONS.filter((e) => files.includes(qwenVoicePtPath(`${key}__${e}`))),
     undo,
   };
+}
+
+/** #6396: `rows` stop sharing Qwen voices with the original book; `undo` removes what was made.
+    Takes no lock. A My voices voice and a voice whose file is missing stay as they are. A voice
+    being saved refuses with a RetryableForkError, and nothing this call made is left. */
+export async function mintVoicesForBookCopy(
+  rows: CastCharacter[],
+  originalBookId: string,
+): Promise<{ rows: CastCharacter[]; undo: () => Promise<void> }> {
+  const next: CastCharacter[] = rows.map((row) => {
+    const from = (row as MarkedCharacter).declinedVoiceFrom ?? [];
+    /* Not withDeclineMark: that also ends a voice two characters of the copy share. */
+    return { ...row, declinedVoiceFrom: from.includes(originalBookId) ? from : [...from, originalBookId] } as MarkedCharacter;
+  });
+  const groups = new Map<string, number[]>();
+  const cloneKeys = new Set<string>();
+  next.forEach((row, i) => {
+    const key = qwenStorageKey(row, row.id);
+    if (hasClonedProvenance(row, 'qwen')) cloneKeys.add(key);
+    else if (!row.overrideTtsVoices?.qwen?.libraryUuid && !isLibraryVoiceUuid(row.voiceUuid)) {
+      groups.set(key, [...(groups.get(key) ?? []), i]);
+    }
+  });
+
+  const undos: Array<() => Promise<void>> = [];
+  /* Every step is tried: one that throws must not leave the later copies, nor
+     replace the error this call failed with. */
+  const undo = async (): Promise<void> => {
+    for (const u of undos) {
+      await u().catch((e) => console.warn('[qwen-voice] could not remove a copied voice', e));
+    }
+  };
+  try {
+    for (const [key, members] of groups) {
+      /* A clone's file is never copied, whichever row on it asks. */
+      if (cloneKeys.has(key)) continue;
+      let copy: Pick<VoiceCopy, 'voiceUuid' | 'key' | 'emotions'>;
+      try {
+        const made = await mintVoiceCopy(key, true, true);
+        undos.push(made.undo);
+        copy = made;
+      } catch (e) {
+        if (!(e instanceof VoiceFilesMissingError)) throw e;
+        if (members.some((i) => hasSlot(next[i]))) continue;
+        /* Nobody designed it yet: without a uuid of its own, the first design in one book
+           would be written onto the other book's row. */
+        const voiceUuid = nanoid();
+        undos.push(() => forgetSeparatedVoice(voiceUuid));
+        await recordSeparatedVoice(voiceUuid, UNNAMED_OWN_STAMP);
+        copy = { voiceUuid, key: `qwen-${voiceUuid}`, emotions: [] };
+      }
+      for (const i of members) {
+        const row = next[i];
+        const slot = hasSlot(row) ? normaliseCastCharacter(row).overrideTtsVoices?.qwen ?? undefined : undefined;
+        next[i] = onCopy(slot ? withoutQwenSlot(row) : row, slot, copy);
+      }
+    }
+  } catch (e) {
+    await undo();
+    throw e;
+  }
+  return { rows: next, undo };
 }
 
 /* #6392 — does another character render the base file a design of this row would write? A row

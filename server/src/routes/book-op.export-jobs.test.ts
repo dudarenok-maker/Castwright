@@ -21,7 +21,7 @@ vi.mock('../export/build-mp3-zip.js', async (importOriginal) => {
 });
 vi.mock('../export/build-portable-book.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../export/build-portable-book.js')>();
-  return { ...actual, buildPortableBundleByBookId: (...args: unknown[]) => buildPortable(...args) };
+  return { ...actual, buildPortableBundle: (...args: unknown[]) => buildPortable(...args) };
 });
 
 const AUTHOR = 'Export Job Author';
