@@ -37,7 +37,11 @@
        is not a clone, and some book has none (no Qwen slot of its own and no
        `matchedFrom`). Approving it can only fill in, never replace.
      - `voicesDifferNoneHere`: the books have different voices and the anchor
-       book has none, so the carried one is offered but not ticked.
+       book has none, so the carried one is offered but not ticked. A cloned
+       voice is never offered: the first voice that is not a clone is carried
+       instead.
+     - `clonedNoneHere`: the anchor book has no voice, the carried one is a
+       clone and there is nothing to offer in its place, so nothing is offered.
 
    #6604 — every row gets a `rowKey`. Two rows kept apart can share an `id`, so
    the window tells rows apart by the key; requests still use the `id`. */
@@ -69,12 +73,30 @@ function markVoiceGaps(rep: Character, rows: Node[], anchorBookId: string, ancho
   if (names.size === 0) return;
   const books = new Set(rows.map((r) => r.bookId));
   const voicedBooks = new Set(rows.filter((r) => hasVoice(r.c)).map((r) => r.bookId));
-  if (names.size > 1) {
-    if (anchorRows > 0 && !voicedBooks.has(anchorBookId)) rep.voicesDifferNoneHere = true;
-    return;
+  /* A name is a clone's when any row that has it says so. */
+  const cloned = new Set(
+    rows
+      .filter((r) => r.c.overrideTtsVoices?.qwen?.provenance === 'cloned')
+      .map((r) => qwenVoiceName(r.c)),
+  );
+  if (!voicedBooks.has(anchorBookId)) {
+    const differ = names.size > 1 && anchorRows > 0;
+    if (cloned.has(rep.overrideTtsVoices?.qwen?.name)) {
+      const offered = rows.find((r) => {
+        const name = qwenVoiceName(r.c);
+        return !!name && !cloned.has(name);
+      });
+      if (!differ || !offered) {
+        rep.clonedNoneHere = true;
+        return;
+      }
+      const slot = offered.c.overrideTtsVoices?.qwen ?? { name: qwenVoiceName(offered.c)! };
+      rep.overrideTtsVoices = { ...rep.overrideTtsVoices, qwen: { ...slot } };
+      rep.ttsEngine = 'qwen';
+    }
+    if (differ) rep.voicesDifferNoneHere = true;
   }
-  const cloned = rows.some((r) => r.c.overrideTtsVoices?.qwen?.provenance === 'cloned');
-  if (cloned || voicedBooks.size === books.size) return;
+  if (names.size > 1 || cloned.size > 0 || voicedBooks.size === books.size) return;
   /* Only a voice the row carries can be offered. */
   if (names.has(rep.overrideTtsVoices?.qwen?.name)) rep.someWithoutVoice = true;
 }
@@ -211,7 +233,7 @@ export function mergeSeriesCast(
     const indices = members[root];
     markVoiceGaps(
       rep,
-      indices.map((i) => nodes[i]),
+      [...indices].sort((a, b) => a - b).map((i) => nodes[i]),
       anchorBookId,
       indices.filter((i) => i < anchor.length).length,
     );

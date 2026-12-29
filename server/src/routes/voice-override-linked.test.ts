@@ -581,7 +581,7 @@ describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () =
       });
       expect(res.body.updated).toHaveLength(0);
       expect(res.body.failed).toHaveLength(1);
-      expect(res.body.failed[0].error).toMatch(/is not one this character has in any book of the series/);
+      expect(res.body.failed[0].error).toMatch(/was not changed: the chosen voice cannot be used for this character here/);
       /* Disk untouched — no coqui slot was written. */
       expect(findChar(STANDALONE, 'loner')?.overrideTtsVoices).toBeUndefined();
     });
@@ -611,7 +611,7 @@ describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () =
       });
       expect(res.body.updated).toHaveLength(0);
       expect(res.body.failed).toHaveLength(1);
-      expect(res.body.failed[0].error).toMatch(/is not one this character has in any book of the series/);
+      expect(res.body.failed[0].error).toMatch(/was not changed: the chosen voice cannot be used for this character here/);
       /* Disk untouched — the character's OWN designed slot survives unmolested. */
       const slot = (findChar(STANDALONE, 'loner')?.overrideTtsVoices as Record<string, Record<string, unknown>>)
         ?.coqui;
@@ -626,7 +626,7 @@ describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () =
       });
       expect(res.body.updated).toHaveLength(0);
       expect(res.body.failed).toHaveLength(1);
-      expect(res.body.failed[0].error).toMatch(/is not one this character has in any book of the series/);
+      expect(res.body.failed[0].error).toMatch(/was not changed: the chosen voice cannot be used for this character here/);
       expect(findChar(STANDALONE, 'loner')?.overrideTtsVoices).toBeUndefined();
     });
 
@@ -659,7 +659,7 @@ describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () =
       });
       expect(res.body.updated).toHaveLength(0);
       expect(res.body.failed).toHaveLength(1);
-      expect(res.body.failed[0].error).toMatch(/is not one this character has in any book of the series/);
+      expect(res.body.failed[0].error).toMatch(/was not changed: the chosen voice cannot be used for this character here/);
       const slot = (findChar(STANDALONE, 'loner')?.overrideTtsVoices as Record<string, Record<string, unknown>>)
         ?.coqui;
       expect(slot?.name).toBe('xtts-own-uuid');
@@ -676,7 +676,7 @@ describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () =
       });
       expect(res.body.updated).toHaveLength(0);
       expect(res.body.failed).toHaveLength(1);
-      expect(res.body.failed[0].error).toMatch(/is not one this character has in any book of the series/);
+      expect(res.body.failed[0].error).toMatch(/was not changed: the chosen voice cannot be used for this character here/);
       expect(findChar(STANDALONE, 'loner')?.overrideTtsVoices).toBeUndefined();
     });
 

@@ -1498,7 +1498,7 @@ describe('RebaselineModal — approve honours a server refusal (fs-38 wave3c tas
               {
                 bookId,
                 bookTitle: 'Book One',
-                error: `"Clara" was not changed: the chosen voice is not one this character has in any book of the series. Design a voice for the character and try once more.`,
+                error: `"Clara" was not changed: the chosen voice cannot be used for this character here. Design a voice for the character and try once more.`,
               },
             ]
           : [],
@@ -2270,6 +2270,43 @@ describe('RebaselineModal — a book of the series has no voice for the characte
     expect(screen.getByTestId('rebaseline-approve')).toBeDisabled();
     expect(setVoiceOverrideLinked).not.toHaveBeenCalled();
   });
+
+  const clone = (name: string, engine: Character['ttsEngine'] = 'qwen'): Partial<Character> => ({
+    ttsEngine: engine,
+    overrideTtsVoices: { qwen: { name, provenance: 'cloned' } },
+  });
+
+  it('offers the designed voice unticked, never the clone ahead of it', async () => {
+    const row = await propose(wren(), [
+      inBook('book-2', clone('qwen-clone')),
+      inBook('book-3', designed('qwen-wren-three')),
+    ]);
+    expect(row.getByTestId('rebaseline-differs-wren')).toBeInTheDocument();
+    expect(row.getByTestId('rebaseline-include-wren')).not.toBeChecked();
+    expect(row.queryByText('qwen-clone')).not.toBeInTheDocument();
+    fireEvent.click(row.getByTestId('rebaseline-include-wren'));
+    await approve();
+    expect(setVoiceOverrideLinked).toHaveBeenCalledTimes(1);
+    expect(setVoiceOverrideLinked).toHaveBeenCalledWith('book-1', 'wren', {
+      engine: 'qwen',
+      name: 'qwen-wren-three',
+    });
+  });
+
+  it.each(['qwen', 'kokoro'] as const)(
+    'offers neither of two cloned voices when the other books are on %s',
+    async (engine) => {
+      const row = await propose(wren(), [
+        inBook('book-2', clone('qwen-clone-two', engine)),
+        inBook('book-3', clone('qwen-clone-three', engine)),
+      ]);
+      expect(row.queryByText('Ready')).not.toBeInTheDocument();
+      expect(row.queryByTestId('rebaseline-differs-wren')).not.toBeInTheDocument();
+      expect(screen.getByTestId('rebaseline-approve')).toBeDisabled();
+      await approve();
+      expect(setVoiceOverrideLinked).not.toHaveBeenCalled();
+    },
+  );
 
   /* A character who is only in Book Two, designed from a window opened on Book One. */
   const designSibling = async (loadedBookId: string, answersCastVoices = false) => {

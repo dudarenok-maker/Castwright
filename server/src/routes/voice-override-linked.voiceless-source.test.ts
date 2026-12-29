@@ -132,7 +132,7 @@ const designInBookOne = () =>
     .send({ modelKey: 'qwen3-tts-0.6b', sampleVoiceId: 'wren' });
 
 const refusal =
-  '"Wren" was not changed: the chosen voice is not one this character has in any book of the series. Design a voice for the character and try once more.';
+  '"Wren" was not changed: the chosen voice cannot be used for this character here. Design a voice for the character and try once more.';
 
 /** Book One's write was refused, and neither its row nor any voice file changed. */
 async function expectRefused(name: string) {

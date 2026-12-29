@@ -639,7 +639,7 @@ async function applyToBookLocked(
   left?: LeftVoice,
   handOn?: HandedSlot,
 ): Promise<Array<{ id: string; saved: SavedRow }>> {
-  const cast =await readJson<CastFile>(castJsonPath(bookDir));
+  const cast = await readJson<CastFile>(castJsonPath(bookDir));
   if (!cast?.characters?.length) throw new Error('Cast on disk is empty');
   /* PR #4109 review passes 4 and 5 -- a row that left the group since the route's scan (a
      "Don't reuse" or a "Not the same character" landed) is skipped: neither written nor failed,
@@ -751,8 +751,8 @@ async function applyToBookLocked(
         const matchesHandedOn = handOn !== undefined && nameLower === `qwen-${handOn.libraryUuid}`.toLowerCase();
         if (!matchesOwnLibrary && !matchesCanonical && !matchesHandedOn) {
           throw new Error(
-            `"${c.name ?? c.id}" was not changed: the chosen voice is not one this character has in ` +
-              `any book of the series. Design a voice for the character and try once more.`,
+            `"${c.name ?? c.id}" was not changed: the chosen voice cannot be used for this ` +
+              `character here. Design a voice for the character and try once more.`,
           );
         }
       }

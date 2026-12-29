@@ -387,6 +387,58 @@ describe('mergeSeriesCast — a book of the series has no voice for the person',
     expect(merge([wren()], [inBook('book-2', cloned)]).someWithoutVoice).toBeUndefined();
   });
 
+  const cloned = (name = 'qwen-clone'): Partial<Character> => ({
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name, provenance: 'cloned' } },
+  });
+
+  it('offers the next designed voice, never the clone it would have carried', () => {
+    const anchor = [wren()];
+    const siblings = [inBook('book-2', cloned()), inBook('book-3', designed('qwen-three'))];
+    const rep = merge(anchor, siblings);
+    expect(rep.overrideTtsVoices?.qwen).toEqual({ name: 'qwen-three' });
+    expect(rep.overrideTtsVoices?.qwen).not.toBe(siblings[1].overrideTtsVoices?.qwen);
+    expect(rep.ttsEngine).toBe('qwen');
+    expect(rep.voicesDifferNoneHere).toBe(true);
+    expect(anchor).toEqual([wren()]);
+    expect(siblings).toEqual([
+      inBook('book-2', cloned()),
+      inBook('book-3', designed('qwen-three')),
+    ]);
+  });
+
+  it('sets no mark when every one of the different voices is a clone', () => {
+    const rep = merge(
+      [wren()],
+      [inBook('book-2', cloned('qwen-a')), inBook('book-3', cloned('qwen-b'))],
+    );
+    expect(rep.voicesDifferNoneHere).toBeUndefined();
+    expect(rep.someWithoutVoice).toBeUndefined();
+    expect(rep.clonedNoneHere).toBe(true);
+  });
+
+  it('counts a name as cloned when any row says so, though the carried one says designed', () => {
+    const saysDesigned: Partial<Character> = {
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-clone', provenance: 'designed' } },
+    };
+    const rep = merge(
+      [wren()],
+      [
+        inBook('book-2', saysDesigned),
+        inBook('book-3', cloned()),
+        inBook('book-4', designed('qwen-four')),
+      ],
+    );
+    expect(rep.overrideTtsVoices?.qwen?.name).toBe('qwen-four');
+    expect(rep.voicesDifferNoneHere).toBe(true);
+  });
+
+  it('marks a clone carried for a character the opened book does not have', () => {
+    const rep = mergeSeriesCast([], [inBook('book-2', cloned())], 'book-1')[0];
+    expect(rep.clonedNoneHere).toBe(true);
+  });
+
   it('does not count a row that speaks through its link to an earlier book as voiceless', () => {
     const linked: Partial<Character> = {
       matchedFrom: { bookId: 'book-1', characterId: 'wren', bookTitle: 'One', confidence: 1 },

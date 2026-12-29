@@ -13,6 +13,7 @@ export type Character = components['schemas']['Character'] & {
   /* #6604 — set by mergeSeriesCast on a merged row, never saved. */
   someWithoutVoice?: true;
   voicesDifferNoneHere?: true;
+  clonedNoneHere?: true;
 };
 /* `phase` is a UI-only sub-state set from the `chapter_assembling`,
    `chapter_verifying`, `chapter_recovering`, and `chapter_preparing_voice` SSE

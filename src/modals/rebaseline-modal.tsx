@@ -412,6 +412,8 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
        - different voices and none in this book (`voicesDifferNoneHere`) →
          ready with the carried voice, NOT ticked (#6604);
        - already on its bespoke Qwen voice HERE → 'unchanged' (skip entirely);
+       - the carried voice is a clone this book does not have (`clonedNoneHere`)
+         → 'unchanged', whatever engine the row is on (#6604);
        - has an approved Qwen voice but the wrong engine in this book → reuse
          that voice with NO re-design, marked ready so approve re-applies it
          (the series write also fixes the engine — see server applyOverride);
@@ -449,8 +451,9 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
             include: !!c.someWithoutVoice,
           }),
         );
-      } else if (existingQwenVoice && c?.ttsEngine === 'qwen') {
-        // Already on its bespoke Qwen voice in this book — nothing to do.
+      } else if (existingQwenVoice && (c?.ttsEngine === 'qwen' || c?.clonedNoneHere)) {
+        // Already on its bespoke Qwen voice in this book, or a clone this book
+        // does not have (never offered, #6604) — nothing to do.
         dispatch(
           rebaselineActions.proposalUnchanged({
             characterId: id,
