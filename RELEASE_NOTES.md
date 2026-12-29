@@ -90,6 +90,7 @@
 - **A character is recognised again in “said Alice” when the book also has “Alice’s sister”.** Analyse a book again to get this. (#6680)
 - **A character who is only mentioned beside a spoken line is given that line less often.** Analyse a book again to get this. (#6681)
 - **In German books, more lines are read by the right voice.** This helps when the text has one paragraph per line, or lines broken in mid-sentence. Analyse a book again to get this. (#6682)
+- **On a graphics card with little memory, a long chapter that uses both Qwen voice sizes no longer stops for about three minutes to restart the voice engine.** It restarts it between two lines in a few seconds and keeps what it already made. (#6728)
 
 # Castwright 1.18.0
 

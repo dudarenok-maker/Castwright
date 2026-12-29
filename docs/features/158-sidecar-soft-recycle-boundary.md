@@ -18,11 +18,12 @@ owner: null
 - **User:** on a long Qwen book the leak-forced recycle (plan 143) currently fires
   at the HARD ceiling — late, after RTF has already degraded (1.0 → 2.4 as committed
   climbed 5 → 45 GB on the 2026-05-31 run) — and can drain mid-chapter. The soft
-  recycle fires *earlier* (sustained RTF) and *between* chapters (no mid-chapter
-  cut, no wasted partial re-render). Goal: a full book on one warm sidecar with no
+  recycle fires *earlier* (sustained RTF) and normally *between* chapters, or, when
+  the flag goes up while a chapter renders, between two of its batches (#6728), so
+  no synth is cut and completed lines are kept. Goal: a full book on one warm sidecar with no
   disruptive recycles and zero dropped chapters.
 - **Technical:** decouples *when* the recycle happens (server picks a chapter
-  boundary) from *the metric that demands it* (committed-private crossing a soft
+  boundary, or a gap between two batches mid-chapter) from *the metric that demands it* (committed-private crossing a soft
   threshold). The sidecar raises an advisory `recycle_pending` flag; the server
   triggers the actual recycle via a new `POST /recycle` that reuses the hard
   watchdog's drain→exit path verbatim.
@@ -41,7 +42,8 @@ owner: null
   - Sidecar `POST /recycle` — server-triggered clean recycle, delegates to the
     existing `_schedule_restart_exit()` (idempotent via `_restart_scheduled`).
   - Server: `getSidecarRecyclePending()` + `triggerSidecarRecycle()` helpers in
-    `generation.ts`; the chapter-loop boundary check; `SIDECAR_ENGINES` is now
+    `generation.ts`; the chapter-loop boundary check and the `betweenBatches` hook on
+    `synthesiseChapter` (#6728); `SIDECAR_ENGINES` is now
     exported from `ensure-sidecar-loaded.ts`.
   - The `/api/sidecar/health` proxy forwards `recyclePending` / `committedMb`.
 - **Invariants preserved:** the watchdog hard branch is unchanged;
@@ -71,6 +73,12 @@ owner: null
   POST opens afterwards and its `ensureSidecarEngineReady` gate polls cleanly
   through the respawn (no race, clean at the single-worker default).
 
+5. Once the sidecar flags a soft recycle while a chapter renders, the server restarts it
+   between two batches with nothing in flight, at most once per chapter, without spending
+   the chapter's recovery budget; a later flag in the same chapter waits for the boundary.
+   This replaces freeing an idle Qwen tier, which the tier rules of #6417 and the render
+   lease of #4079 forbid (#6728).
+
 ## Test plan
 
 ### Automated coverage
@@ -96,6 +104,15 @@ owner: null
   sidecar: recycle_pending:true → `POST /recycle` fires after `chapter_complete`;
   false → probed but no recycle; cloud engine → neither probed nor recycled;
   failing `/health` → generation still completes, no recycle (best-effort).
+- Vitest server (`server/src/tts/synthesise-chapter-between-batches.test.ts`, #6728) — the
+  `betweenBatches` hook runs before every work item but the first, after the previous
+  result landed; at width 2 it waits for the pool to drain and nothing starts while it
+  runs; a plain error is logged and the chapter finishes; an `AbortError` or an abort
+  during the hook starts no further item.
+- Vitest server (`server/src/routes/generation-midchapter-recycle.test.ts`, #6728) —
+  recycle and readiness wait before the next batch; once per chapter; none when
+  `recycle_pending` is false; no probe for a cloud engine; a failing `/health` neither
+  recycles nor fails the chapter; the recovery budget is left whole.
 
 ### Manual acceptance walkthrough (USER-RUN, live GPU)
 
@@ -104,10 +121,17 @@ owner: null
 2. `GET :9000/health` → `recycle_pending:false`, `committed_mb` present.
 3. Run a full Qwen book through the queue (single worker, `GEN_WORKERS=1`). Watch
    `tts.log` `sidecar memory:` + `/debug/memory`: committed climbs, crosses 30 GB →
-   `recycle_pending` flips → at the next chapter boundary the server POSTs `/recycle`;
-   the sidecar exits (code 43), respawns, the next chapter's readiness gate rides it out.
-4. **Pass bar:** the book completes with the soft recycle firing **between** chapters
-   (committed never reaches the 35 GB hard ceiling on a normal chapter), **zero
+   `recycle_pending` flips → mid-chapter the server POSTs `/recycle` between two batches
+   (once per chapter); a flag raised after the last batch, or again in the same chapter,
+   is acted on at the chapter boundary. The sidecar exits (code 43) and respawns, and the
+   readiness gate rides it out.
+   On an 8 GB card with Standard and Quality Qwen characters and a Kokoro fallback line
+   (register row A159): no `breached the restart limit` and no `drain grace ... expired`
+   line; if soft is crossed mid-chapter, the server log shows the mid-chapter restart line
+   once, the sidecar restarts between two batches, and the chapter finishes with the lines
+   made before the restart kept.
+4. **Pass bar:** the book completes with the soft recycle firing **between** chapters or
+   between two batches of one chapter (committed never reaches the 35 GB hard ceiling on a normal chapter), **zero
    dropped / re-rendered chapters**, no `chapter_failed`. The hard `code 43` watchdog
    is a no-show (backstop only).
 
