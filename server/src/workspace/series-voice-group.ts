@@ -1,6 +1,6 @@
 /* Who shares one series voice (#4948). Taken out of the series rebaseline
    (voice-override-linked.ts), and used by every other series voice write for the
-   "Don't reuse" separation: `inGroup` for the rebaseline's group, `declineApart`
+   "Don't reuse" separation and "Not the same character": `inGroup` for the rebaseline's group, `declineApart`
    for two rows that must not share a voice, and `apartFromOrigin` for a write
    that starts at one row (a design, the drawer's Save, a pick). */
 
@@ -8,12 +8,13 @@ import { join, resolve } from 'node:path';
 import type { CharacterOutput } from '../handoff/schemas.js';
 import { declinesVoice } from '../store/declined-voice.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
+import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { normaliseNameKey } from '../util/safe-id.js';
 import { asRejoining, hasSlot, voiceLinkId, type BorrowableRow } from './borrowed-voice-link.js';
 import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { BOOKS_ROOT, castJsonPath } from './paths.js';
 import { listDirsStrict } from './scan-blind.js';
-import { isDeclineSeparatedVoiceSync } from './separated-voices.js';
+import { isDeclineSeparatedVoiceSync, readSplitFromSync } from './separated-voices.js';
 import { readJson } from './state-io.js';
 import { readBookId } from './voice-uuid-fork.js';
 
@@ -23,6 +24,7 @@ export type GroupRow = Pick<CharacterOutput, 'id' | 'name' | 'aliases'> & {
   voiceUuid?: string;
   notLinkedTo?: Array<{ bookId: string; characterId: string }>;
   declinedVoiceFrom?: string[];
+  declinedVoiceUuids?: string[];
 };
 
 export interface GroupSource<T extends GroupRow> {
@@ -70,21 +72,29 @@ function keepsApart<T extends GroupRow>(source: GroupSource<T>, cand: T): boolea
   return source.row.voiceUuid !== cand.voiceUuid && (keptApart(source.row.voiceUuid) || keptApart(cand.voiceUuid));
 }
 
+/* Is either row marked "Not the same character" as the other? */
+function markedDifferent<T extends GroupRow>(source: GroupSource<T>, cand: T, candBookId: string): boolean {
+  return notLinkedToPair(source.row, candBookId, cand.id) || notLinkedToPair(cand, source.bookId, source.row.id);
+}
+
 /* Is a candidate (in `candBookId`, among that book's `rows`) in the source's rebaseline
-   group? `canonicalVoiceId` is the source's write key. */
+   group? `canonicalVoiceId` is the source's write key; `splitChain` is `splitChainTest`'s answer. */
 export function inGroup<T extends GroupRow>(
-  source: GroupSource<T> & { canonicalVoiceId: string; linkIdOf: (row: T, rows: T[]) => string },
+  source: GroupSource<T> & {
+    canonicalVoiceId: string;
+    linkIdOf: (row: T, rows: T[]) => string;
+    splitChain?: SplitTest;
+  },
   cand: T,
   candBookId: string,
   rows: T[],
 ): boolean {
-  if (declineApart(source, cand, candBookId)) return false;
+  if (!source.splitChain?.(cand as ChainRow, candBookId) && declineApart(source, cand, candBookId)) return false;
+  /* #6604: "Not the same character" also counts for two rows on one write key. */
+  if (markedDifferent(source, cand, candBookId)) return false;
   if (source.linkIdOf(cand, rows) === source.canonicalVoiceId) return true; // shared write key
-  if (BUCKET_IDS.has(cand.id)) return false;
-  if (!intersects(tokensFor(cand), tokensFor(source.row))) return false;
-  if (notLinkedToPair(source.row, candBookId, cand.id)) return false;
-  if (notLinkedToPair(cand, source.bookId, source.row.id)) return false;
-  return true;
+  if (BUCKET_IDS.has(cand.id) || BUCKET_IDS.has(source.row.id)) return false;
+  return intersects(tokensFor(cand), tokensFor(source.row));
 }
 
 /* Cross-book match key, shared with plan-94 series-prior dedup +
@@ -104,7 +114,7 @@ function intersects(a: Set<string>, b: Set<string>): boolean {
   return false;
 }
 
-function notLinkedToPair(c: GroupRow, otherBookId: string, otherCharacterId: string): boolean {
+export function notLinkedToPair(c: Pick<GroupRow, 'notLinkedTo'>, otherBookId: string, otherCharacterId: string): boolean {
   return (c.notLinkedTo ?? []).some((p) => p.bookId === otherBookId && p.characterId === otherCharacterId);
 }
 
@@ -164,8 +174,88 @@ async function linkStepper(books: GroupBook[]): Promise<(row: ChainRow) => { row
   };
 }
 
+/** Is this row (as just read) the source's own character on the other half of a split voice? */
+export type SplitTest = (cand: ChainRow, candBookId: string) => boolean;
+
+/* #6712 -- a "Don't reuse" voice the app itself split: while a book of the series could not be
+   read, the readable rows took a copy, which records the keys it left (`splitFrom`). No user
+   separated the two halves, so the next rebaseline joins them. All of this must hold:
+   - the source is on a "Don't reuse" voice: any other may be shared with the very character the
+     other half was separated from;
+   - the record of one of the two voices the rows are on now names the other one. A voice the user
+     gave a row has no record and is named by none, so it never matches;
+   - neither row declined a voice of the other half, but for one the app itself moved its own half off;
+   - the two rows' `matchedFrom` chains meet, neither following a link into a declined book, and
+     no row on them declines, or is marked as somebody else than, another one on them.
+   A library that cannot be read whole joins nobody. */
+export async function splitChainTest(source: GroupSource<ChainRow>): Promise<SplitTest> {
+  const { row, bookId } = source;
+  const uuid = row.voiceUuid;
+  if (!uuid || !(row.declinedVoiceFrom?.length || isDeclineSeparatedVoiceSync(uuid, false))) return () => false;
+  let step: Awaited<ReturnType<typeof linkStepper>>;
+  try {
+    step = await linkStepper(await snapshotBooks());
+  } catch (e) {
+    console.warn('[series-voice-group] the library could not be read, so no split voice is joined', e);
+    return () => false;
+  }
+
+  interface Node {
+    bookId: string;
+    characterId: string;
+    row?: ChainRow;
+  }
+  /* The row and what its links lead to; the last one may be in a book that is not read. */
+  const pathOf = (start: ChainRow, startBookId: string): Node[] => {
+    const path: Node[] = [{ bookId: startBookId, characterId: start.id, row: start }];
+    for (let at: ChainRow | undefined = start; at?.matchedFrom?.bookId; ) {
+      const to = at.matchedFrom.bookId;
+      if (path.some((n) => n.row?.declinedVoiceFrom?.includes(to))) break;
+      const next: ChainRow | undefined = step(at)?.row;
+      const characterId: string = next?.id ?? at.matchedFrom.characterId ?? at.id;
+      if (path.some((n) => n.bookId === to && n.characterId === characterId)) break;
+      path.push({ bookId: to, characterId, row: next });
+      at = next;
+    }
+    return path;
+  };
+  const same = (a: Node, b: Node): boolean => a.bookId === b.bookId && a.characterId === b.characterId;
+  const parts = (a: Node, b: Node): boolean =>
+    !!a.row?.declinedVoiceFrom?.includes(b.bookId) || (!!a.row && notLinkedToPair(a.row, b.bookId, b.characterId));
+
+  interface Half {
+    key: string;
+    split: string[];
+    declined: string[];
+  }
+  const halfOf = (c: ChainRow): Half => ({
+    key: qwenStorageKey(c, c.id),
+    split: readSplitFromSync(c.voiceUuid),
+    declined: (c.declinedVoiceUuids ?? []).map((u) => `qwen-${u}`),
+  });
+  const leadsTo = (a: Half, b: Half): boolean => a.split.includes(b.key);
+  const refuses = (a: Half, b: Half): boolean =>
+    a.declined.some((k) => !a.split.includes(k) && (k === b.key || b.split.includes(k)));
+  const mine = halfOf(row);
+  const sourcePath = pathOf(row, bookId);
+
+  return (cand, candBookId) => {
+    /* A My voice its slot plays was given to it, whatever voice it was on. */
+    const playing = (cand as { overrideTtsVoices?: { qwen?: { libraryUuid?: string } } }).overrideTtsVoices?.qwen?.libraryUuid;
+    if (playing && playing !== cand.voiceUuid) return false;
+    const theirs = halfOf(cand);
+    if (!leadsTo(mine, theirs) && !leadsTo(theirs, mine)) return false;
+    if (refuses(mine, theirs) || refuses(theirs, mine)) return false;
+    const path = pathOf(cand, candBookId);
+    if (!path.some((a) => sourcePath.some((b) => same(a, b)))) return false;
+    const all = [...sourcePath, ...path];
+    return !all.some((a) => all.some((b) => parts(a, b)));
+  };
+}
+
 /* The test a series voice write applies to each row before it reads or writes it: the
-   row is kept apart from the origin (`keepsApart`), or it has no Qwen slot of its own
+   row is marked "Not the same character" as the origin in either row (#6604), or kept
+   apart from it (`keepsApart`), or it has no Qwen slot of its own
    and its `matchedFrom` chain leads to a row that is. The origin row itself never is,
    and a chain that reaches it stops there: that row follows the origin.
    The origin's OWN decline mark is not read here: a separation records its uuid
@@ -200,7 +290,7 @@ export async function apartFromOrigin(
   const isOrigin = (c: ChainRow, dir: string): boolean => dir === originDir && c.id === origin.characterId;
   const direct = (c: ChainRow, dir: string): boolean => {
     const candBookId = byDir.get(dir)?.bookId;
-    return !!candBookId && !isOrigin(c, dir) && keepsApart(source, c);
+    return !!candBookId && !isOrigin(c, dir) && (markedDifferent(source, c, candBookId) || keepsApart(source, c));
   };
 
   return (candidate, bookDir) => {

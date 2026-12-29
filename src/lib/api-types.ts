@@ -12905,6 +12905,16 @@ export interface operations {
                      *     `castVoices` the answer carries (#6259).
                      */
                     bookId?: string;
+                    /**
+                     * @description The character of `bookId` the write starts at (#6604).
+                     *     Two characters of a book can be on one voice id, and a
+                     *     character marked "Not the same character" as this one, or
+                     *     kept apart from it by "Don't reuse", is not written. Left
+                     *     out, or not in that book: the first of its characters on
+                     *     the voice id. Not read with `scope: 'book'`, where the
+                     *     path parameter names the character.
+                     */
+                    characterId?: string;
                 };
             };
         };

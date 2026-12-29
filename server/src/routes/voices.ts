@@ -906,7 +906,7 @@ export async function findClonedVoiceIdsAmongMatches(
    character off a clone carried on the other engine and mutes it silently. */
 voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
   const { voiceId } = req.params;
-  const body = (req.body ?? {}) as { override?: unknown; scope?: unknown; bookId?: unknown };
+  const body = (req.body ?? {}) as { override?: unknown; scope?: unknown; bookId?: unknown; characterId?: unknown };
   const parsed = parseOverrideField(body.override);
   if (parsed === 'invalid') {
     return res.status(400).json({
@@ -962,7 +962,7 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
     ): Promise<{ status: number; body?: unknown }> => {
       /* #4948 -- the write starts at the open book's row, whatever the scope. */
       const originDir = onlyBookPath(onlyBook) ?? (bookId ? (await peekBook(bookId))?.bookDir : undefined);
-      const origin = originDir ? await overrideOrigin(originDir, voiceId, scope === 'book') : undefined;
+      const origin = originDir ? await overrideOrigin(originDir, voiceId, scope === 'book' ? voiceId : body.characterId) : undefined;
       if (
         parsed === null &&
         (await hasClonedSlotAmongMatches(voiceId, filter, undefined, onlyBook, undefined, origin))
@@ -1073,11 +1073,12 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
   }
 });
 
-/* #4948 -- the row of `bookDir` a PUT /override starts at: the one whose link id is the
-   request's voice id (scope `book`: whose id is). None: the write has no origin. */
-async function overrideOrigin(bookDir: string, voiceId: string, byRowId: boolean): Promise<WriteOrigin | undefined> {
+/* #4948 -- the row of `bookDir` a PUT /override starts at: the character the request names (#6604;
+   with scope `book` that is its voice id). Without one that is there: the first row whose link id
+   is the voice id. None: the write has no origin. */
+async function overrideOrigin(bookDir: string, voiceId: string, characterId: unknown): Promise<WriteOrigin | undefined> {
   const rows = (await readJson<CastJson>(castJsonPath(bookDir)))?.characters ?? [];
-  const row = rows.find((c) => (byRowId ? c.id : voiceLinkId(c, rows)) === voiceId);
+  const row = rows.find((c) => c.id === characterId) ?? rows.find((c) => voiceLinkId(c, rows) === voiceId);
   return row ? { bookDir, characterId: row.id } : undefined;
 }
 

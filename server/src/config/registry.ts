@@ -955,7 +955,7 @@ export const KNOBS: ConfigKnob[] = [
     env: 'SIDECAR_RECYCLE_SOFT_MB',
     group: 'gpu-lifecycle',
     label: 'Soft recycle threshold (MB committed RAM)',
-    help: 'Committed-private RAM (MB) at which the sidecar sets recycle_pending in /health, triggering a clean chapter-boundary recycle rather than a mid-chapter hard exit. 0 = disabled (default). Set a few GB below SIDECAR_RESTART_MB.',
+    help: 'Committed-private RAM (MB) at which the sidecar sets recycle_pending in /health, triggering a clean recycle (between batches or chapters) rather than a mid-chapter hard exit. 0 = disabled (default). Set a few GB below SIDECAR_RESTART_MB.',
     type: 'integer', min: 0,
     default: 0, // ← _mem_recycle_soft_threshold_mb() default in tts-sidecar/main.py (line 2009, "0")
     apply: 'restart-sidecar', risk: 'high',
