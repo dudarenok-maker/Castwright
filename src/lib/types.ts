@@ -8,6 +8,9 @@ export type Character = components['schemas']['Character'] & {
      mergeSeriesCast for the notLinkedTo guard + the approve home-book. */
   sourceBookId?: string;
   sourceBookTitle?: string;
+  /* #6604 — set by mergeSeriesCast on a merged row, never saved. */
+  someWithoutVoice?: true;
+  voicesDifferNoneHere?: true;
 };
 /* `phase` is a UI-only sub-state set from the `chapter_assembling`,
    `chapter_verifying`, `chapter_recovering`, and `chapter_preparing_voice` SSE

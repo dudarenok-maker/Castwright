@@ -30,15 +30,50 @@
    that id still matches redux. Line counts are summed across the whole series.
    An already-designed Qwen voice on any member is carried onto the
    representative so the modal's skip-already-approved logic fires even when the
-   anchor book hasn't been rebaselined yet. Inputs are never mutated. */
+   anchor book hasn't been rebaselined yet. Inputs are never mutated.
+
+   #6604 — two marks tell the modal that the carried voice is not in every book:
+     - `someWithoutVoice`: every book that has a Qwen voice has the same one, it
+       is not a clone, and some book has none (no Qwen slot of its own and no
+       `matchedFrom`). Approving it can only fill in, never replace.
+     - `voicesDifferNoneHere`: the books have different voices and the anchor
+       book has none, so the carried one is offered but not ticked. */
 
 import type { Character } from './types';
 import { sameCharacterByNameAlias, type CharacterIdentity } from './cross-book-duplicates';
-import { asRejoining, borrowsVoiceLink } from './voice-status';
+import { asRejoining, borrowsVoiceLink, hasSlot } from './voice-status';
+import { withoutBorrowedVoice } from './saved-voices';
 
 /* #6243: whether a row borrowed its link is decided among its own book's rows. */
 function writeKey(c: Character, bookCast: Character[]): string {
   return borrowsVoiceLink(asRejoining(c), bookCast) ? c.id : (c.voiceId ?? c.id);
+}
+
+/* The name of the Qwen voice a row plays, its own or one filled in from its link. The old
+   singular pick counts, as it does for `hasSlot`. */
+function qwenVoiceName(c: Character): string | undefined {
+  const old = (c as { overrideTtsVoice?: { engine?: string; name?: string } | null })
+    .overrideTtsVoice;
+  return c.overrideTtsVoices?.qwen?.name ?? (old?.engine === 'qwen' ? old.name : undefined);
+}
+
+/* A row speaks through a voice of its own, or through its link to an earlier book. */
+const hasVoice = (c: Character): boolean => !!c.matchedFrom || hasSlot(withoutBorrowedVoice(c));
+
+/* #6604 — the marks of one merged row, from the rows of every book it stands for. */
+function markVoiceGaps(rep: Character, rows: Node[], anchorBookId: string, anchorRows: number) {
+  const names = new Set(rows.map((r) => qwenVoiceName(r.c)).filter(Boolean));
+  if (names.size === 0) return;
+  const books = new Set(rows.map((r) => r.bookId));
+  const voicedBooks = new Set(rows.filter((r) => hasVoice(r.c)).map((r) => r.bookId));
+  if (names.size > 1) {
+    if (anchorRows > 0 && !voicedBooks.has(anchorBookId)) rep.voicesDifferNoneHere = true;
+    return;
+  }
+  const cloned = rows.some((r) => r.c.overrideTtsVoices?.qwen?.provenance === 'cloned');
+  if (cloned || voicedBooks.size === books.size) return;
+  /* Only a voice the row carries can be offered. */
+  if (names.has(rep.overrideTtsVoices?.qwen?.name)) rep.someWithoutVoice = true;
 }
 
 interface Node {
@@ -162,5 +197,15 @@ export function mergeSeriesCast(
     if (!rep.voiceStyle && node.c.voiceStyle) rep.voiceStyle = node.c.voiceStyle;
   }
 
-  return order.map((root) => repByRoot.get(root)!);
+  return order.map((root) => {
+    const rep = repByRoot.get(root)!;
+    const indices = members[root];
+    markVoiceGaps(
+      rep,
+      indices.map((i) => nodes[i]),
+      anchorBookId,
+      indices.filter((i) => i < anchor.length).length,
+    );
+    return rep;
+  });
 }

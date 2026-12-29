@@ -146,6 +146,8 @@ export const rebaselineSlice = createSlice({
         persona: string;
         proposedVoiceId: string;
         previewUrl?: string;
+        /** #6604 — false offers the voice unticked. Left out, the tick stays as it is. */
+        include?: boolean;
       }>,
     ) => {
       const p = s.proposals[a.payload.characterId];
@@ -155,6 +157,7 @@ export const rebaselineSlice = createSlice({
       p.previewUrl = a.payload.previewUrl;
       p.status = 'ready';
       p.error = undefined;
+      if (a.payload.include !== undefined) p.include = a.payload.include;
       delete p.fallback;
     },
     /* The character already has its bespoke Qwen voice in this book — nothing

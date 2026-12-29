@@ -314,20 +314,22 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
      have one, then design + cache the Qwen voice. Tolerates failure. */
   async function designOne(characterId: string, seedPersona: string): Promise<void> {
     dispatchToRun(rebaselineActions.proposalDesigning({ characterId }));
+    /* #6604 — the row's own book: one that is only in a later book is unknown to the anchor. */
+    const character = charById.get(characterId);
+    const homeBookId = character?.sourceBookId ?? bookId;
     try {
       let persona = seedPersona.trim();
       if (!persona) {
-        const res = await api.generateVoiceStyle(bookId, characterId);
+        const res = await api.generateVoiceStyle(homeBookId, characterId);
         persona = res.voiceStyle;
         /* Local mirror only when this book is the loaded one: series books share
            character ids, so for another book the write would land on the loaded
            book's row and its next autosave would PUT it into that cast.json. The
            server already persisted it. */
-        if (bookId === loadedBookNow()) dispatch(castActions.setVoiceStyle({ characterId, voiceStyle: persona }));
+        if (homeBookId === loadedBookNow()) dispatch(castActions.setVoiceStyle({ characterId, voiceStyle: persona }));
       }
       /* Cache the audition under the same identity playCurrent / the cast row
          use, so the proposed preview doubles as the character's 12s sample. */
-      const character = charById.get(characterId);
       const matched = character ? findVoiceForCharacter(character, voices) : undefined;
       /* bug #1411 code-review follow-up: this modal walks a series' characters
          across MULTIPLE books, so the fallback scope must use the character's
@@ -337,14 +339,9 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
          unknown-male, ...) share one cache-file prefix. Same call shape as
          playCurrent below (falls back to a characterId-only stand-in only
          for the rare charById miss, so both sites read identically). */
-      const sampleVoiceId =
-        matched?.id ??
-        sampleScopeFor(
-          character ?? { id: characterId },
-          character?.sourceBookId ?? bookId,
-        );
+      const sampleVoiceId = matched?.id ?? sampleScopeFor(character ?? { id: characterId }, homeBookId);
       const before = store.getState().cast.characters;
-      const { voiceId, previewUrl, castVoices } = await api.designQwenVoice(bookId, characterId, {
+      const { voiceId, previewUrl, castVoices } = await api.designQwenVoice(homeBookId, characterId, {
         persona,
         sampleVoiceId,
         modelKey: modelKeyForEngineChoice('qwen', ttsModelKey),
@@ -352,7 +349,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         moveOffUnreadable: true,
       });
       /* #6429 — the design may have moved other rows of this book. */
-      if (bookId === loadedBookNow()) dispatch(takeCastVoices(before, castVoices));
+      if (homeBookId === loadedBookNow()) dispatch(takeCastVoices(before, castVoices));
       dispatchToRun(
         rebaselineActions.proposalReady({
           characterId,
@@ -363,7 +360,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
       );
       /* This non-preview design re-keyed the base, so the server now drops
          every variant minted from the old one (#4040) — follow it in this tab. */
-      void dispatch(refreshEmotionVariants(bookId, characterId));
+      void dispatch(refreshEmotionVariants(homeBookId, characterId));
     } catch (e) {
       dispatchToRun(
         rebaselineActions.proposalFailed({
@@ -405,6 +402,10 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
   /* Propose step — flip to the proposing phase immediately (so the queued rows
      + footer progress show the instant Propose is clicked), then handle each
      selected character TOP-TO-BOTTOM:
+       - one voice in the series that some book lacks (`someWithoutVoice`) →
+         ready with that voice, so approve fills it in (#6604);
+       - different voices and none in this book (`voicesDifferNoneHere`) →
+         ready with the carried voice, NOT ticked (#6604);
        - already on its bespoke Qwen voice HERE → 'unchanged' (skip entirely);
        - has an approved Qwen voice but the wrong engine in this book → reuse
          that voice with NO re-design, marked ready so approve re-applies it
@@ -433,7 +434,16 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     for (const id of ordered) {
       const c = charById.get(id);
       const existingQwenVoice = c?.overrideTtsVoices?.qwen?.name;
-      if (existingQwenVoice && c?.ttsEngine === 'qwen') {
+      if (existingQwenVoice && (c?.someWithoutVoice || c?.voicesDifferNoneHere)) {
+        dispatch(
+          rebaselineActions.proposalReady({
+            characterId: id,
+            persona: seeds[id] ?? '',
+            proposedVoiceId: existingQwenVoice,
+            include: !!c.someWithoutVoice,
+          }),
+        );
+      } else if (existingQwenVoice && c?.ttsEngine === 'qwen') {
         // Already on its bespoke Qwen voice in this book — nothing to do.
         dispatch(
           rebaselineActions.proposalUnchanged({
@@ -1032,6 +1042,9 @@ function ProposeStep({
           resolveDisplayTtsVoice(character, matched, engineForModelKey(ttsModelKey)).name ||
           'Current voice';
         const proposedPlaying = playbackPlaying && !!p.previewUrl && playbackUrl === p.previewUrl;
+        /* #6604 — said only of the carried voice, not of one designed since. */
+        const offersCarried =
+          p.status === 'ready' && p.proposedVoiceId === character.overrideTtsVoices?.qwen?.name;
         return (
           <article
             key={p.characterId}
@@ -1119,6 +1132,23 @@ function ProposeStep({
                     ) : (
                       <p className="text-xs text-ink/70 truncate" title={p.proposedVoiceId ?? ''}>
                         {p.proposedVoiceId ?? '—'}
+                      </p>
+                    )}
+                    {offersCarried && character.someWithoutVoice && (
+                      <p
+                        data-testid={`rebaseline-fill-in-${p.characterId}`}
+                        className="mt-1 text-[11px] text-ink/70 leading-relaxed break-words"
+                      >
+                        Not every book has this voice yet. Approve to use it in all of them.
+                      </p>
+                    )}
+                    {offersCarried && character.voicesDifferNoneHere && (
+                      <p
+                        data-testid={`rebaseline-differs-${p.characterId}`}
+                        className="mt-1 text-[11px] text-ink/70 leading-relaxed break-words"
+                      >
+                        The books have different voices for this character, and this book has none.
+                        Approve to use this one in all of them.
                       </p>
                     )}
                     <button

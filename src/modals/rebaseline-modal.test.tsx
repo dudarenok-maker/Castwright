@@ -22,6 +22,7 @@ import { manuscriptSlice } from '../store/manuscript-slice';
 import { loadedBookSlice } from '../store/loaded-book-slice';
 import { loadedPair } from '../store/loaded-book-slice.test-helpers';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
+import { refreshEmotionVariants } from '../store/emotion-variants-refresh';
 import { chaptersSlice } from '../store/chapters-slice';
 import { accountSlice } from '../store/account-slice';
 import { configSlice } from '../store/config-slice';
@@ -34,6 +35,12 @@ vi.mock('../store/queue-thunks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/queue-thunks')>()),
   haltActiveGeneration: vi.fn(() => ({ type: 'test/haltActiveGeneration' })),
 }));
+
+/* The real thunk, watched: a design must refresh the variants of the row's own book (#6604). */
+vi.mock('../store/emotion-variants-refresh', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../store/emotion-variants-refresh')>();
+  return { ...actual, refreshEmotionVariants: vi.fn(actual.refreshEmotionVariants) };
+});
 
 /* Mock the api surface the modal calls. designQwenVoice returns a derived
    voiceId per character; generateVoiceStyle is the per-character persona
@@ -1525,12 +1532,10 @@ describe('RebaselineModal — sample-cache scope across books (bug #1411 follow-
     /* Wren is introduced in book-2 (sourceBookId), has NO voiceId, and doesn't
        collapse into any book-1 row (distinct id, no name/alias match) — this
        modal explicitly supports designing/auditioning such a sibling from the
-       anchor's own Rebaseline pass. The design + audition calls fire with the
-       anchor's bookId ('book-1') as the API's :bookId param (server-side
-       propagation is unrelated to this fix), but the sample-cache SCOPE inside
-       that call must be namespaced by Wren's OWN book ('book-2'), or an
-       unrelated book-1 character sharing Wren's bare id would collide with
-       her cached audition. */
+       anchor's own Rebaseline pass. The design call goes to Wren's OWN book
+       ('book-2'): book-1 has no such character and would answer 404 (#6604). The
+       sample-cache scope is namespaced by the same book, or an unrelated book-1
+       character sharing Wren's bare id would collide with her cached audition. */
     getSeriesCast.mockResolvedValue({
       characters: [
         { ...char('wren', 'Wren', 10), voiceId: undefined, sourceBookId: 'book-2' } as Character,
@@ -1551,7 +1556,7 @@ describe('RebaselineModal — sample-cache scope across books (bug #1411 follow-
     await waitFor(() => expect(screen.getByTestId('rebaseline-proposal-wren')).toBeInTheDocument());
 
     expect(designQwenVoice).toHaveBeenCalledWith(
-      'book-1',
+      'book-2',
       'wren',
       expect.objectContaining({ sampleVoiceId: 'char-book-2__wren' }),
     );
@@ -2156,5 +2161,163 @@ describe('RebaselineModal — a failed request and an unreadable book at Approve
     await act(async () => held[2](stale)); // and its second, which ends the old run
     expect(store.getState().rebaseline.proposals.marlow.status).toBe('pending');
     expect(store.getState().rebaseline.status).toBe('proposing');
+  });
+});
+
+/* #6604 — re-voicing works from a book where the character has no voice. */
+describe('RebaselineModal — a book of the series has no voice for the character', () => {
+  const wren = (over: Partial<Character> = {}): Character => ({
+    ...char('wren', 'Wren', 90),
+    ...over,
+  });
+  const designed = (name: string): Partial<Character> => ({
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name } },
+  });
+  const inBook = (bookId: string, over: Partial<Character> = {}): Character =>
+    wren({ id: 'wren-sparrow', sourceBookId: bookId, ...over });
+  const NARRATOR = char('narrator', 'Narrator', 500);
+
+  const propose = async (opened: Character, siblings: Character[]) => {
+    getSeriesCast.mockResolvedValue({ characters: siblings });
+    const store = makeStore([NARRATOR, opened], VOICES);
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await waitFor(() => expect(store.getState().rebaseline.status).toBe('proposed'));
+    return within(screen.getByTestId('rebaseline-proposal-wren'));
+  };
+  const approve = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-approve'));
+    });
+  };
+  const FILL_IN = 'Not every book has this voice yet. Approve to use it in all of them.';
+
+  it('1: offers another book\'s voice to the opened book that has none', async () => {
+    const row = await propose(wren(), [inBook('book-2', designed('qwen-wren-two'))]);
+    expect(row.getByText('Ready')).toBeInTheDocument();
+    expect(row.getByTestId('rebaseline-fill-in-wren')).toHaveTextContent(FILL_IN);
+    expect(row.getByTestId('rebaseline-include-wren')).toBeChecked();
+    expect(designQwenVoice).not.toHaveBeenCalled();
+    await approve();
+    expect(setVoiceOverrideLinked).toHaveBeenCalledTimes(1);
+    expect(setVoiceOverrideLinked).toHaveBeenCalledWith('book-1', 'wren', {
+      engine: 'qwen',
+      name: 'qwen-wren-two',
+    });
+  });
+
+  it('2: offers the opened book\'s voice to another book that has none', async () => {
+    const row = await propose(wren(designed('qwen-wren-one')), [inBook('book-2')]);
+    expect(row.getByText('Ready')).toBeInTheDocument();
+    expect(row.getByTestId('rebaseline-fill-in-wren')).toHaveTextContent(FILL_IN);
+    expect(designQwenVoice).not.toHaveBeenCalled();
+    await approve();
+    expect(setVoiceOverrideLinked).toHaveBeenCalledTimes(1);
+    expect(setVoiceOverrideLinked).toHaveBeenCalledWith('book-1', 'wren', {
+      engine: 'qwen',
+      name: 'qwen-wren-one',
+    });
+  });
+
+  it('3: keeps the voice every book already has', async () => {
+    const row = await propose(wren(designed('qwen-wren')), [
+      inBook('book-2', designed('qwen-wren')),
+    ]);
+    expect(row.getByText('Already on Qwen — kept')).toBeInTheDocument();
+    expect(row.queryByTestId('rebaseline-fill-in-wren')).not.toBeInTheDocument();
+    expect(screen.getByTestId('rebaseline-approve')).toBeDisabled();
+    expect(setVoiceOverrideLinked).not.toHaveBeenCalled();
+  });
+
+  it('4: offers the first of two different voices unticked', async () => {
+    const row = await propose(wren(), [
+      inBook('book-2', designed('qwen-wren-two')),
+      inBook('book-3', designed('qwen-wren-three')),
+    ]);
+    expect(row.getByText('Ready')).toBeInTheDocument();
+    expect(row.getByTestId('rebaseline-differs-wren')).toHaveTextContent(
+      'The books have different voices for this character, and this book has none. Approve to use this one in all of them.',
+    );
+    expect(row.queryByTestId('rebaseline-fill-in-wren')).not.toBeInTheDocument();
+    expect(row.getByTestId('rebaseline-include-wren')).not.toBeChecked();
+    expect(screen.getByTestId('rebaseline-approve')).toBeDisabled();
+    expect(setVoiceOverrideLinked).not.toHaveBeenCalled();
+    fireEvent.click(row.getByTestId('rebaseline-include-wren'));
+    await approve();
+    expect(setVoiceOverrideLinked).toHaveBeenCalledTimes(1);
+    expect(setVoiceOverrideLinked).toHaveBeenCalledWith('book-1', 'wren', {
+      engine: 'qwen',
+      name: 'qwen-wren-two',
+    });
+  });
+
+  it('5: does not offer a cloned voice', async () => {
+    const row = await propose(wren(), [
+      inBook('book-2', {
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: { name: 'qwen-clone', provenance: 'cloned' } },
+      }),
+    ]);
+    expect(row.queryByTestId('rebaseline-fill-in-wren')).not.toBeInTheDocument();
+    expect(screen.getByTestId('rebaseline-approve')).toBeDisabled();
+    expect(setVoiceOverrideLinked).not.toHaveBeenCalled();
+  });
+
+  /* A character who is only in Book Two, designed from a window opened on Book One. */
+  const designSibling = async (loadedBookId: string, answersCastVoices = false) => {
+    getBookState.mockResolvedValue({ cast: { characters: [NARRATOR] } });
+    getSeriesCast.mockResolvedValue({
+      characters: [wren({ sourceBookId: 'book-2' })],
+    });
+    designQwenVoice.mockImplementation(async (_bookId: string, characterId: string) => ({
+      voiceId: `qwen-${characterId}`,
+      previewUrl: `blob:${characterId}`,
+      castVoices: answersCastVoices
+        ? [{ id: 'wren', voiceUuid: 'new-uuid', voiceStyle: 'persona for wren' }]
+        : undefined,
+    }));
+    const store = makeStore([NARRATOR, wren()], VOICES, { openBookId: loadedBookId });
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await waitFor(() => expect(store.getState().rebaseline.status).toBe('proposed'));
+    return store.getState().cast.characters.find((c) => c.id === 'wren')!;
+  };
+
+  it('6: designs a character who is only in Book Two in Book Two', async () => {
+    await designSibling('book-3');
+    expect(generateVoiceStyle).toHaveBeenCalledWith('book-2', 'wren');
+    expect(designQwenVoice).toHaveBeenCalledWith('book-2', 'wren', expect.anything());
+    expect(refreshEmotionVariants).toHaveBeenCalledWith('book-2', 'wren');
+  });
+
+  it('7: mirrors the generated persona into the loaded cast when Book Two is loaded', async () => {
+    const row = await designSibling('book-2');
+    expect(row.voiceStyle).toBe('persona for wren');
+  });
+
+  it('7: takes the voices of the design answer when Book Two is loaded', async () => {
+    const row = await designSibling('book-2', true);
+    expect(row.voiceUuid).toBe('new-uuid');
+  });
+
+  it('7: leaves the loaded cast alone when another book is loaded', async () => {
+    const row = await designSibling('book-3', true);
+    expect(row.voiceStyle).toBeUndefined();
+    expect(row.voiceUuid).toBeUndefined();
   });
 });

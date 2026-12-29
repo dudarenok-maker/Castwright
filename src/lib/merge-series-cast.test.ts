@@ -329,3 +329,87 @@ describe('mergeSeriesCast - a row with a voice of its own (#6283)', () => {
     expect(mergeSeriesCast([holder], [row], 'b1')).toHaveLength(1);
   });
 });
+
+/* #6604 — the marks the rebaseline window reads to fill in a missing voice. */
+describe('mergeSeriesCast — a book of the series has no voice for the person', () => {
+  const wren = (over: Partial<Character> = {}) => char({ id: 'wren', voiceId: 'v_wren', ...over });
+  const inBook = (bookId: string, over: Partial<Character> = {}) =>
+    wren({ sourceBookId: bookId, ...over });
+  const designed = (name = 'qwen-wren'): Partial<Character> => ({
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name } },
+  });
+  const merge = (anchor: Character[], siblings: Character[]) =>
+    mergeSeriesCast(anchor, siblings, 'book-1')[0];
+
+  it('marks a row whose opened book has no voice', () => {
+    const anchor = [wren()];
+    const siblings = [inBook('book-2', designed())];
+    const rep = merge(anchor, siblings);
+    expect(rep.someWithoutVoice).toBe(true);
+    expect(rep.overrideTtsVoices?.qwen?.name).toBe('qwen-wren');
+    expect(rep.voicesDifferNoneHere).toBeUndefined();
+    expect(anchor[0]).toEqual(wren());
+    expect(siblings[0]).toEqual(inBook('book-2', designed()));
+  });
+
+  it('marks a row when another book has no voice', () => {
+    expect(merge([wren(designed())], [inBook('book-2')]).someWithoutVoice).toBe(true);
+  });
+
+  it('does not mark a row when every book has the voice', () => {
+    expect(
+      merge([wren(designed())], [inBook('book-2', designed())]).someWithoutVoice,
+    ).toBeUndefined();
+  });
+
+  it('does not mark a row when two books have different voices', () => {
+    const rep = merge(
+      [wren()],
+      [inBook('book-2', designed('qwen-two')), inBook('book-3', designed('qwen-three'))],
+    );
+    expect(rep.someWithoutVoice).toBeUndefined();
+    expect(rep.voicesDifferNoneHere).toBe(true);
+    expect(rep.overrideTtsVoices?.qwen?.name).toBe('qwen-two');
+  });
+
+  it('does not say the opened book has none when it has a voice of its own', () => {
+    const rep = merge([wren(designed('qwen-one'))], [inBook('book-2', designed('qwen-two'))]);
+    expect(rep.someWithoutVoice).toBeUndefined();
+    expect(rep.voicesDifferNoneHere).toBeUndefined();
+  });
+
+  it('does not mark a row whose voice is a clone', () => {
+    const cloned: Partial<Character> = {
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-clone', provenance: 'cloned' } },
+    };
+    expect(merge([wren()], [inBook('book-2', cloned)]).someWithoutVoice).toBeUndefined();
+  });
+
+  it('does not count a row that speaks through its link to an earlier book as voiceless', () => {
+    const linked: Partial<Character> = {
+      matchedFrom: { bookId: 'book-1', characterId: 'wren', bookTitle: 'One', confidence: 1 },
+    };
+    expect(
+      merge([wren(designed())], [inBook('book-2', linked)]).someWithoutVoice,
+    ).toBeUndefined();
+  });
+
+  it('does not count a borrowed slot shown on the row as differing from itself or missing', () => {
+    const borrowed: Partial<Character> = {
+      ...designed(),
+      borrowedVoice: { ...designed() },
+      matchedFrom: { bookId: 'book-1', characterId: 'wren', bookTitle: 'One', confidence: 1 },
+    } as Partial<Character>;
+    expect(
+      merge([wren(designed())], [inBook('book-2', borrowed)]).someWithoutVoice,
+    ).toBeUndefined();
+  });
+
+  it('does not mark a row when nobody has a voice', () => {
+    const rep = merge([wren()], [inBook('book-2')]);
+    expect(rep.someWithoutVoice).toBeUndefined();
+    expect(rep.voicesDifferNoneHere).toBeUndefined();
+  });
+});
