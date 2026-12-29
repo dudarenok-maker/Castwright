@@ -177,6 +177,17 @@ describe('measure', () => {
     expect(m.lost).toEqual({ full: 0, compact: 30 });
   });
 
+  it('gives the score with unlocated words left out as compact minus full', () => {
+    /* Of the located words, full has 9 of 10 right and compact 6 of 8. */
+    const p = { passageId: 'p1', bookId: 'a', total: 10 };
+    const counts = { full: { right: 9, located: 10 }, compact: { right: 6, located: 8 } };
+    expect(accuracyOf([{ ...p, ...counts }]).located).toEqual({
+      full: 90,
+      compact: 75,
+      score: -15,
+    });
+  });
+
   it('scores only passages where both formats finished, and counts the failures', () => {
     const failed = { status: 'failed', reason: 'Boom', sentences: undefined } as const;
     const m = measure(
@@ -272,6 +283,14 @@ describe('bootstrap', () => {
   it('draws books, so passages of one book do not count as independent', () => {
     expect(accuracyOf(TWO_BOOKS).counted.score).toBe(-5);
     expect(bootstrap(TWO_BOOKS, 2000)).toEqual({ low: -10, high: 0 });
+  });
+
+  it('cuts each end of the interval at 95%, not nearer', () => {
+    /* One book, half of its 100 passages losing 10 points, so the score is -k/10
+       for k ~ Bin(100, 0.5) losing passages drawn. The 2.5% and 97.5% points are
+       k = 40 and 60; those of a 90% interval are 42 and 58. */
+    const half = Array.from({ length: 100 }, (_, i) => scored(`p${i}`, 'a', i % 2 ? 90 : 80));
+    expect(bootstrap(half)).toEqual({ low: -6, high: -4 });
   });
 
   it('repeats exactly with one seed, whatever order the passages come in', () => {

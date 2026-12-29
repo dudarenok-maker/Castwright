@@ -492,7 +492,7 @@ export function buildReport(input: ReportInput): string {
     '- PDNC labels quotations only. Narration wrongly given to a character is not scored.',
     '- The readers are models, tested in English and German only.',
     '- The result holds for the models measured.',
-    '- Chapters with line breaks inside their paragraphs always use full text, whatever this test decides.',
+    '- Chapters with line breaks inside their paragraphs use full text, whatever this test decides, except English chapters whose lines can be joined: those can use the short format.',
     '',
   ].join('\n');
 }

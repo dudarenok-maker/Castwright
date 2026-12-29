@@ -172,6 +172,12 @@ describe('buildReport', () => {
     expect(text).toContain('contemporary');
   });
 
+  it('says which chapters with line breaks can use the short format', () => {
+    expect(report()).toContain(
+      '- Chapters with line breaks inside their paragraphs use full text, whatever this test decides, except English chapters whose lines can be joined: those can use the short format.',
+    );
+  });
+
   it('marks tags with under 4 novels "few books" and puts a weak one at the top', () => {
     const text = report();
     expect(rowOf(text, '| bookType: crime |')).toMatch(
