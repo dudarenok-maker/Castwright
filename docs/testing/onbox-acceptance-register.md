@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 40 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 39 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,7 +68,7 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 13 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**63 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**62 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -763,21 +763,6 @@ Assign on a My voices card can switch a character to Qwen, and can keep it diffe
 
 **Criteria:** Plan [312](../features/312-assign-my-voices-card.md), "Manual acceptance walkthrough". Clears when the two bullets are recorded with the voice names and what was heard. Issue [#4948](https://github.com/dudarenok-maker/Castwright/issues/4948).
 
-### A156 · Coqui installs in the NVIDIA container and speaks ([#1228](https://github.com/dudarenok-maker/Castwright/issues/1228), plan [315](../features/315-transformers-5.md)) · **the GPU box with Docker Desktop**
-
-Coqui is an optional install, and nobody has installed it in the NVIDIA container on Transformers 5. This row does not hold the v1.19.0 tag.
-
-**Owed:**
-
-- **Install Coqui in the container.** In the NVIDIA container, after the voice engine is installed, install Coqui from the Model Manager. The install finishes, and `pip check` in the runtime is clean.
-- **Both engines speak.** One Coqui line, then one Qwen line. The log has no import error.
-
-**Proven so far:** On 2026-12-28 the manual `verify.yml` run with ACCELERATOR=nvidia was green, and Kokoro, Qwen and Whisper ran in the NVIDIA container ([evidence](onbox-2026-12-28/6319-cuda13.md)). Coqui was not installed there.
-
-**Setup:** The GPU box with Docker Desktop, the NVIDIA container with `--gpus all`, throwaway volumes.
-
-**Criteria:** Plan 315, "Manual acceptance" 5; issue [#1228](https://github.com/dudarenok-maker/Castwright/issues/1228).
-
 ### A159 · Idle voice models are freed before a load would cross the soft recycle threshold ([#6417](https://github.com/dudarenok-maker/Castwright/issues/6417)) · **single 8 GB card**
 
 The capacity rule, the two new eviction steps and the Qwen tier rule are unit-tested with fake cards; only a real card shows whether the sidecar stays under its limits. Related rows: A13 (idle Coqui reclaim, whose mixed render failed on this issue) and A132 (0.6B and 1.7B-Base do not fit together).
@@ -1151,14 +1136,11 @@ The automated tests use a synthetic ASCII MOBI with one TOC. They cannot show th
 
 **Owed:**
 
-- **Titles at v3 against v4 over the real MOBIs.** Run a scratch script outside the repo (read in place, never copying books) over every legacy `.mobi` in the Calibre library corpus the 2026-12-11 and 2026-12-12 parity runs used (`.azw3` files are a separate bullet). For each book, run `parseManuscript` at `extractorVersion: 3` and at `4`. Record how many books' title lists differ and how many are identical (a book with no usable TOC is identical). For ten books that differ, chosen to include at least one Russian or other non-ASCII book and one with more than 60 chapters, open the chapter list at v4 and say for each whether every TOC-titled chapter holds the text that title names, with no title shifted by one chapter, none that is the book's "Contents" page, and none repeated on two chapters. Record the number wrong. It must be 0, and any wrong one is a defect to file, not a pass.
-- **Only titles and leading headings move.** For the same books, `chapters.map(c => c.body)` and `sourceText` at v3 and v4 must be identical, except where a chapter's body began with a heading that its new TOC title does not contain. v3 titled that chapter with the heading and stripped it from the body; v4 titles it from the TOC, so the body keeps the heading (`Chapter One`, a blank line, then `Chapter A body.` where v3 had only `Chapter A body.`). A body whose leading heading is contained in its new title (for example a heading equal to its label) must be byte-identical at v3 and v4; a difference there is a defect. Record the count of books where a body differs and open two, checking each difference is a kept heading that the new title does not contain.
-- **AZW3 is unchanged.** Over the `.azw3` books, v3 and v4 must be byte-identical (`JSON.stringify` of the whole result). Record `differ 0`.
-- **An existing book keeps its titles; a re-parse takes the TOC ones.** Pick one real MOBI book already in the live library (no `manuscriptExtractorVersion` in its `state.json`, or `3`). After the server runs this change, its chapter titles in the app must be unchanged and its `state.json` stamp must not have moved. Then import the same file again under a new title: its `state.json` must say `"manuscriptExtractorVersion": 4` and its chapter list must show the TOC titles. Delete the test book. Do not re-parse a live book (that clears its cast and audio).
+- **Titles at v3 against v4 over the real MOBIs.** Run a scratch script outside the repo (read in place, never copying books) over every legacy `.mobi` in the Calibre library corpus the 2026-12-11 and 2026-12-12 parity runs used (`.azw3` files are a separate bullet). For each book, run `parseManuscript` at `extractorVersion: 3` and at `4`. Record how many books' title lists differ and how many are identical (a book with no usable TOC is identical). For ten books that differ, chosen to include at least one Russian or other non-ASCII book and one with more than 60 chapters, open the chapter list at v4 and say for each whether every TOC-titled chapter holds the text that title names, with no title shifted by one chapter, none that is the book's "Contents" page, and none repeated on two chapters. Record the number wrong. It must be 0, and any wrong one is a defect to file, not a pass. **Failed on 2026-12-29:** one of the ten books was wrong. [#6733](https://github.com/dudarenok-maker/Castwright/issues/6733) must ship before this is re-run, and the re-run is against the new extractor version it adds: use that version wherever this bullet says 4 or v4.
 
-**Proven so far:** Nothing yet on real books. The mechanism and the version pin are covered by `server/src/parsers/mobi-toc-titles.test.ts` and `server/src/store/manuscripts.extractor-pin.test.ts` against a synthetic legacy MOBI.
+**Proven so far:** On 2026-12-29, over the Calibre library (297 `.mobi`, 2 `.azw3`, `main` at `b86e9cb49`): bodies, `sourceText` and chapter counts were identical at v3 and v4 in all 283 parsed `.mobi`, and both `.azw3` books were unchanged (differ 0). A new MOBI import showed its contents titles, stamped `"manuscriptExtractorVersion": 12`, the current version. The existing-book check could not run, because no book in the live library is MOBI-sourced; the owner decided on 2026-12-29 to accept it on the automated tests (`server/src/store/manuscripts.extractor-pin.test.ts`). Titles failed: 172 books differ, 111 are identical and 14 did not parse (zero-byte files); "Метро 2033: К свету" takes paragraph-length contents labels as titles (114 wrong), and other books take "Contents", URL and footnote labels ([evidence](onbox-2026-12-29/A156-E126.md)).
 
-**Setup:** The operator's real MOBI library (the Calibre library the parity runs used); no GPU or sidecar.
+**Setup:** The operator's real MOBI library (the Calibre library the parity runs used); no GPU or sidecar. The 2026-12-29 sweep script, `C:\Claude\Projects\castwright-onbox-e126\sweep.mts`, can be reused. 14 `.mobi` files in the library are zero bytes and will not parse (listed in the evidence).
 
 **Criteria:** This row; issue [#5734](https://github.com/dudarenok-maker/Castwright/issues/5734). Clears when each bullet's result is recorded.
 

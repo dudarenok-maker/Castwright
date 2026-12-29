@@ -22,6 +22,10 @@ The row's other checks (first load from empty volumes, a Qwen chapter, file owne
 
 Run on 2026-12-29 by Claude on the owner's box (RTX 4070 8 GB, `main` at `c3333604e`, torch 2.11.0+cu128). Both bullets passed. Group A 41 → 40, owed 65 → 64. Observations: [`onbox-2026-12-29/A158-A159.md`](onbox-2026-12-29/A158-A159.md).
 
+### A156, Coqui installs in the NVIDIA container and speaks (#1228) (since removed from the register)
+
+Run on 2026-12-29 by Claude on the owner's box, in the NVIDIA container (`main` at `c3333604e`, Docker Desktop, RTX 4070). Both bullets passed. The Qwen weights download stalled and the host's model folders were copied in, so that download is not proven in the container; the row did not require it. Group A 40 → 39, owed 63 → 62. Observations: [`onbox-2026-12-29/A156-E126.md`](onbox-2026-12-29/A156-E126.md).
+
 ## Rows discharged by the 2026-12-27 evening golden-audio runs
 
 Recorded on 2026-12-27 by Claude (Opus 5.5), runs on the owner's box with the owner's go-ahead. Group A 37 → 35, owed 59 → 57. Evidence (local): `C:\Claude\Projects\castwright-workspace-onbox-1227\_evidence\A20\rerun-idle-2026-12-27\` (`bless-console.txt` and its clean copy, `a145-nonbless-console.txt`, `load.log`, `baselines.diff`, `versions.txt`).
