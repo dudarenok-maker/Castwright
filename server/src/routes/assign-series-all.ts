@@ -116,9 +116,10 @@ export interface KeptDesigns {
 }
 
 /* #6597 -- a row that already plays the library voice keeps its designed Qwen slot. That file is
-   named after the row's uuid, so on a fresh uuid it needs a copy (#6592). One file per uuid: rows
-   on the first file share the series uuid, a row on another file gets a uuid of its own. A file
-   that is gone has nothing to take along. */
+   named after the row's uuid, so on another uuid it needs a copy (#6592). One file per uuid: rows
+   on the first file share the series uuid, a row on another file gets a uuid of its own. When the
+   picked row's uuid is kept, its own file is that first one and is not copied. A file that is gone
+   has nothing to take along. */
 export async function copyKeptDesigns(series: SeriesBooks, to: SharedIdentity): Promise<KeptDesigns> {
   const bySource = new Map<string, VoiceCopy>();
   const rows: KeptDesigns['rows'] = new Map();
@@ -126,32 +127,31 @@ export async function copyKeptDesigns(series: SeriesBooks, to: SharedIdentity): 
     for (const copy of bySource.values()) await copy.undo();
   };
   let voiceUuid = to.voiceUuid;
-  if (!to.kept) {
-    try {
-      for (const book of writtenBooks(series)) {
-        for (const r of book.rows) {
-          const stored = r.stored as Row;
-          const qwen = stored.overrideTtsVoices?.qwen;
-          if (r.state !== 'same' || !qwen?.name || qwen.libraryUuid) continue;
-          const fromKey = qwenStorageKey(stored, r.id);
-          let copy = bySource.get(fromKey);
-          if (!copy) {
-            try {
-              copy = await mintVoiceCopy(fromKey, true, true);
-            } catch (e) {
-              if (e instanceof VoiceFilesMissingError) continue;
-              throw e;
-            }
-            if (bySource.size === 0) voiceUuid = copy.voiceUuid;
-            bySource.set(fromKey, copy);
+  try {
+    for (const book of writtenBooks(series)) {
+      for (const r of book.rows) {
+        const stored = r.stored as Row;
+        const qwen = stored.overrideTtsVoices?.qwen;
+        if (r.state !== 'same' || !qwen?.name || qwen.libraryUuid) continue;
+        const fromKey = qwenStorageKey(stored, r.id);
+        if (to.kept && fromKey === `qwen-${to.voiceUuid}`) continue;
+        let copy = bySource.get(fromKey);
+        if (!copy) {
+          try {
+            copy = await mintVoiceCopy(fromKey, true, true);
+          } catch (e) {
+            if (e instanceof VoiceFilesMissingError) continue;
+            throw e;
           }
-          rows.set(`${book.bookDir}|${r.id}`, { fromKey, copy });
+          if (!to.kept && bySource.size === 0) voiceUuid = copy.voiceUuid;
+          bySource.set(fromKey, copy);
         }
+        rows.set(`${book.bookDir}|${r.id}`, { fromKey, copy });
       }
-    } catch (e) {
-      await undo();
-      throw e;
     }
+  } catch (e) {
+    await undo();
+    throw e;
   }
   return { to: { ...to, voiceUuid }, rows, undo };
 }

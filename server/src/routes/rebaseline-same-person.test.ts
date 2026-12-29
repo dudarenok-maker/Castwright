@@ -544,6 +544,31 @@ describe('"All books" of a My voice and Bob', () => {
     expect(readRow('Book Two', 'wren').overrideTtsVoices).toEqual(overrideTtsVoices);
   });
 
+  it('a row with a designed Qwen voice of its own keeps that when the uuid stays', async () => {
+    writeFileSync(qwenVoiceWavPath('qwen-lib-new__master'), 'REF-CLIP');
+    writePt('three-uuid', 'THREE-VOICE');
+    const coqui = { name: 'xtts-lib-new', libraryUuid: 'lib-new', provenance: 'designed' };
+    const plays = (uuid: string) => ({ ttsEngine: 'coqui', overrideTtsVoices: { coqui, qwen: { name: `qwen-${uuid}` } } });
+    writeBook('Book One', 1, [wren()]);
+    writeBook('Book Two', 2, [wren(plays('wren-uuid'))]);
+    writeBook('Book Three', 3, [wren(plays('three-uuid'), 'three-uuid')]);
+    writeBook('Book Four', 4, [wren(plays('three-uuid'), 'three-uuid')]);
+
+    expect((await assignAll('Book One')).status).toBe(200);
+
+    expect(readRow('Book One', 'wren').voiceUuid).toBe('wren-uuid');
+    expect(readRow('Book Two', 'wren').voiceUuid).toBe('wren-uuid');
+    const three = readRow('Book Three', 'wren');
+    expect(sound(three)).toBe('THREE-VOICE');
+    expect(three.overrideTtsVoices).toEqual({ coqui, qwen: { name: `qwen-${three.voiceUuid}` } });
+    /* Two rows on one file stay together. */
+    expect(readRow('Book Four', 'wren').voiceUuid).toBe(three.voiceUuid);
+
+    /* The next design of the picked row writes the shared file, not hers. */
+    expect((await design('Book One')).status).toBe(200);
+    expect(sound(readRow('Book Three', 'wren'))).toBe('THREE-VOICE');
+  });
+
   /* Neither change below touches the picked row or a listed book. */
   it.each<[string, () => void]>([
     ['the key', () => writeBook('Book One', 1, [wren(), bob({ voiceUuid: undefined, overrideTtsVoices: {} })])],
