@@ -147,7 +147,7 @@ Start this only after every local bar holds. Numbering the units does not explai
 
 Pass: the same go bars; no new block reason. Take the result to the owner either way.
 
-Result: steps 1 to 3 not run; closed 2026-12-29 by owner decision on the #6180 blind test. `gemini-3.5-flash-lite`: English +0.77 (interval −1.19 to +2.93), 60 passages, 298 s against 1348 s, 64,385 against 407,390 output tokens, 0 of 76 short calls fell back. Gemini `schema` mode was not measured. From the #6180 PR on, the app uses the short format on Gemini for English, German, Spanish and French.
+Result: steps 1 to 3 not run; closed 2026-12-29 by owner decision on the #6180 blind test. `gemini-3.5-flash-lite`: English +0.77 (interval −1.19 to +2.93) on the first 60 passages (−0.58 over all 119, worked out later), 298 s against 1348 s, 64,385 against 407,390 output tokens, 0 of 76 short calls fell back. Gemini `schema` mode was not measured. From the #6180 PR on, the app uses the short format on Gemini for English, German, Spanish and French.
 
 ## 6. The go bars, and where each figure comes from
 

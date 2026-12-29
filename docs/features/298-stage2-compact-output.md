@@ -43,10 +43,10 @@ The format follows the engine in use when a chapter starts. A local or endpoint 
 | Engine | Languages | Note |
 |---|---|---|
 | `local` | `en`, `de`, `es`, `fr`, `ja`, `zh` | |
-| `gemini` | `en`, `de`, `es`, `fr` | Japanese and Chinese stay on the full format: `ja` saved no time (14 of 38 replies rejected and redone), `zh` scored -5.19 |
+| `gemini` | `en`, `de`, `es`, `fr` | Japanese and Chinese stay on the full format: `ja` saved no time (14 of 38 replies rejected and redone), `zh` lost more text (0.68% against 0.33%) and scored -5.19 |
 | `openai` | `en` | not measured; `en` by the owner's decision |
 
-On English, the short format took about 22% of the time of the full one on the local model and about 21% on Gemini. Gemini results of the test (score of the short format against the full one): Spanish +1.38 (short took 42% of the time of the full one), French -0.26 (40%), German +1.99, English +0.77. Joining wrapped lines (#6301) stays English only, so a wrapped chapter in another language runs full text.
+On English, the short format took about 22% of the time of the full one on the local model and about 21% on Gemini. Gemini results of the test (score of the short format against the full one): Spanish +1.38 (short took 42% of the time of the full one), French -0.26 (40%), German +1.99, English -0.58 over all 119 passages (+0.77 on the first 60, where the test stopped). Joining wrapped lines (#6301) stays English only, so a wrapped chapter in another language runs full text.
 
 ## Revision 2026-12-26: cast order, and the text before the numbered lines (#6294)
 

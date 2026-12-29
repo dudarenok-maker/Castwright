@@ -16,20 +16,24 @@ The short format goes on where it saves time and is not clearly worse. A languag
 
 **The owner changed this rule on 2026-12-27 and 28, after seeing results.** The first rule left uncertain languages alone and switched off for many rejected replies. So these outcomes are a decision taken with results in view, not the test as it was first set up. On simulated data the new rule lets a format that is really 2 points worse go on in about half the runs. Plan 308, "Decision rule", has both versions.
 
+Most of the table rests on that change. Seven of the ten measured languages that are on are there only through the new 2-point row: German, Spanish, French and Japanese on the local model, and German, Spanish and French on Gemini. English on Gemini is an eighth, counting all its passages (below). Under the first rule they would be undecided and keep the full format. An earlier build's halfway check (`halfway.json`) had also answered "off" for German and Chinese on the local model and for every language but English on Gemini. Fixes to the short format and the new rule turned five of those seven to "on".
+
 ## How it was measured
 
 - **Passages.** English novels with human speaker labels, public-domain books in the other five languages, four contemporary English novels, and 60 passages from a private library (local model only; ids and counts, no titles). Each passage ran once per format.
-- **Scoring.** English against the labels. The other languages by blind reading: two readers, who never saw which format an answer came from, judged a random sample of the disagreements, and a third settled their splits. The readers are models; against known answers they were wrong 9% of the time, which pulls every score towards 0.
+- **Scoring.** English against the labels. The other languages by blind reading: two readers, who never saw which format an answer came from, judged a random sample of the disagreements, and a third settled their splits. The readers are models; against known answers they were wrong 9% of the time (12.9% on real disagreements; the rest were planted errors, all found), which pulls every score towards 0.
 - **Models.** Local: `qwen38-cw-iq3-80k` on an RTX 5070 Ti, context 32768. Gemini: `gemini-3.5-flash-lite`, JSON mode.
 
 ## Read this before using a figure
 
 - **The averages hide weak spots.** French on Gemini is level overall (-0.26), but books that mark speech with « » score about 16 points worse in the short format, over 9 novels; books that use dashes make up for it. The four contemporary English novels score below zero on both engines, with intervals too wide to act on. "For the owner" lists every such group.
+- **English on Gemini is really about level, not +0.77.** The table shows the first 60 passages, because the halfway check stopped there. An earlier build had already run the other half, and those saved replies fit this build too. All 119 passages give -0.58 (-4.97 to +1.99); the second half alone gives about -2, nearly all from one novel. On all the passages it is on through the 2-point row. Books with five or more speakers (-3.50) and with British quotation marks (-2.64) score lowest, over 19 novels each.
 - **Japanese on Gemini is off because it saves no time**, not for accuracy, which was not read: 14 of 38 short replies were rejected and redone in full, so the short format took 114% of the full format's time.
-- **Chinese on Gemini is off for accuracy** (-5.19), although it took about 65% of the time. In one book (`zh-24032`) the short runs also lost 5.8% of the text. One of the 60 passages is missing: Gemini kept answering that it was overloaded.
+- **Chinese on Gemini is off because it loses text**: 0.68% against 0.33%, nearly all in one book (`zh-24032`, 5.8%). Its score, -5.19, would have switched it off too, under the 2-point row. It took about 65% of the time. On 18 of its cards a made-up id stood where a name should be, mostly on the full side, which can hint at the format; without them the score is -3.07. One of the 60 passages is missing: Gemini kept answering that it was overloaded.
 - **Some Gemini Chinese passages ran four at a time**, so their wall times are not comparable with the rest. Tokens and scores are.
+- **52 failed Gemini tries were removed by hand** from the saved results before the runs were finished (HTTP 503, the service was overloaded), so that those passages could run again. The report below therefore says "tries: none" and its times leave them out. 33 of the 48 in the backup were full-format tries and 15 short, so counting them would favour the short format slightly.
 - **Only the speaker was scored, not where sentences are cut.** Review of the change found that the short format cut Spanish and French sentences after titles such as `Dr.` or `MM.`, which is heard as a pause inside a name: 4 to 10 cuts per language and engine in these results, against 0 or 1 in the full format. That was fixed after the test (#6180, `stage2-units.ts`), so the results here were made without the fix.
-- **The results belong to build `8c1188e0221784fc`.** `main` has changed the speaker rules and the echo check since. Both formats go through the same rules.
+- **The results belong to build `8c1188e0221784fc`.** `main` has changed the speaker rules and the echo check since. Both formats go through the same rules. To print this report again, use commit `3f74ea565`: later code draws the reading cards differently and refuses these ones.
 
 ## Not tested
 
@@ -37,7 +41,7 @@ Russian (#6593), Dutch, Italian, Portuguese, Finnish; modern Chinese and Japanes
 
 ---
 
-The rest of this file is the output of `stage2-format-matrix.ts report`, unedited.
+The rest of this file is the output of `stage2-format-matrix.ts report`, unedited. One sentence at its end is out of date: since #6301 an English chapter with line breaks inside its paragraphs uses the short format when its lines can be joined.
 
 ## Report: stage-2 reply format test (#6180)
 

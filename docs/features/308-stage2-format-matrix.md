@@ -168,7 +168,7 @@ Lost speakers and weak styles do not decide anything on their own: a good format
 | Other language, equal formats | 49% | 1% | 49% |
 | Other language, compact 2 points worse | 1% | 54% | 45% |
 
-So a wrong **off** or a wrong **on** is rare, and **undecided** is common. For English, undecided means the short format stays on.
+So under the first rule a wrong **off** or a wrong **on** is rare, and **undecided** is common. For English, undecided means the short format stays on.
 
 The bars were to be fixed from the first scored run on. The owner changed rows 3, 4 and 8 after it (2026-12-27/28), so the outcomes of the new rule are a decision taken with the results in view, not the test as it was set up.
 
@@ -212,9 +212,9 @@ A later build's card sets are drawn after the earlier ones, so that cards alread
 
 ## How the default is stored
 
-`UNIT_LANGUAGES` is a table: `Record<'local' | 'gemini' | 'openai', readonly string[]>`. Since 2026-12-29: `local` has `en`, `de`, `es`, `fr`, `ja`, `zh`; `gemini` has `en`, `de`, `es`, `fr` (Japanese and Chinese stay on the full format: `ja` saved no time, with 14 of 38 replies rejected and redone; `zh` scored -5.19); `openai` (any OpenAI-compatible endpoint) keeps `['en']` as set by the owner's decision and is marked "not measured". The engine is the one in use when a chapter starts, so a chapter after a fallback follows the new engine's list.
+`UNIT_LANGUAGES` is a table: `Record<'local' | 'gemini' | 'openai', readonly string[]>`. Since 2026-12-29: `local` has `en`, `de`, `es`, `fr`, `ja`, `zh`; `gemini` has `en`, `de`, `es`, `fr` (Japanese and Chinese stay on the full format: `ja` saved no time, with 14 of 38 replies rejected and redone; `zh` lost more text, 0.68% against 0.33%, and scored -5.19); `openai` (any OpenAI-compatible endpoint) keeps `['en']` as set by the owner's decision and is marked "not measured". The engine is the one in use when a chapter starts, so a chapter after a fallback follows the new engine's list.
 
-Gemini results of the test (score of the short format against the full one): Spanish +1.38 (short took 42% of the time of the full one), French -0.26 (40%), German +1.99, English +0.77.
+Gemini results of the test (score of the short format against the full one): Spanish +1.38 (short took 42% of the time of the full one), French -0.26 (40%), German +1.99, English -0.58 over all 119 passages (+0.77 on the first 60, where the test stopped).
 
 The knob keeps its three values. `compact` means "short where the table allows it". If no engine keeps any language, the knob's default returns to `full`.
 
