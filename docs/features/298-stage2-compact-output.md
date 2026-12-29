@@ -384,7 +384,7 @@ The base text below is invented; `/` is a line end and the column is about 40. *
 
 15. a wrapped chapter runs units: the prompt's `<text>` and the numbered lines hold the joined text, the stored sentences hold no line break, and the skip line is not logged;
 16. over several chunks, every chunk and its preceding context come from the joined text, and a cut falls between paragraphs;
-17. byte-identical long prompt, against one built from the stored body: each of the four reasons, knob `full`, override `full`, language `ru`, engine `gemini`, a forked prompt, structure engine off;
+17. byte-identical long prompt, against one built from the stored body: each of the four reasons, knob `full`, override `full`, language `ru`, engine `gemini` with a Japanese book, a forked prompt, structure engine off;
 18. a chapter `hasWrappedLines` calls false: `joinWrappedLines` is not called;
 19. a rejected short reply falls back to a long prompt with the joined text, and passes the coverage guard;
 20. `shadow`: both calls read the joined text;
