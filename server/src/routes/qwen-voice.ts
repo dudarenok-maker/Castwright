@@ -916,13 +916,12 @@ async function followMovedHolder(from: { key: string; bookId: string }, row: Cas
   await notePreviewRowMoved(from.key, key, from.bookId, row.id);
 }
 
-/* #6429 -- is `uuid` recorded as this row's own (a "Don't reuse" voice, or this book's mint before
-   Confirm)? Nothing outside its chain was given it, so a book that cannot be read is no reason to
-   refuse a write to it. A design that can move off the voice does not ask (#6601): the book may
-   be one of the chain. */
-async function ownsUuid(bookDir: string, uuid: string | null | undefined): Promise<boolean> {
-  if (!uuid) return false;
-  if (isDeclineSeparatedVoiceSync(uuid, false)) return true;
+/* #6429, #6702 -- is `uuid` this book's own mint, in a book whose cast is still not confirmed?
+   Later books are given a voice only from a confirmed book, so one that cannot be read is no
+   reason to refuse a write to it. After Confirm it may be on the voice, and on a "Don't reuse"
+   one too, as the books that follow a character moved with it. */
+async function ownsUnconfirmedUuid(bookDir: string, uuid: string | null | undefined): Promise<boolean> {
+  if (!uuid || (await bookCastConfirmedOrRetry(bookDir))) return false;
   const stamp = await readBookOwnStamp(bookDir);
   return !!stamp && (await isOwnSeparatedVoice(uuid, stamp));
 }
@@ -938,11 +937,11 @@ interface VoiceWriter {
 }
 
 /* #6429 -- the title of a book of the series that cannot be read and may be on `key`, when the
-   write by `writer` to `key` would overwrite a voice that is not recorded as the row's own. */
+   write by `writer` to `key` would overwrite a voice. */
 async function unreadableBookOn(writer: VoiceWriter, key: string): Promise<string | null> {
   const self = (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
   if (!self || !(await exists(writtenPt(writer, key)))) return null;
-  if (!writer.moveOffUnreadable && (await ownsUuid(writer.bookDir, self.voiceUuid))) return null;
+  if (!writer.moveOffUnreadable && (await ownsUnconfirmedUuid(writer.bookDir, self.voiceUuid))) return null;
   return unreadableSeriesBook(writer.bookDir, (y) => qwenStorageKey(y, y.id) === key);
 }
 
