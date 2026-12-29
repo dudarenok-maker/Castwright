@@ -3,6 +3,7 @@
 **What's new in 1.19.0**
 
 - **Re-recording a line you edited now clears the “edited” mark, and captions can be exported again.** After a re-record, a repair or a new generation the “edited” and “reassigned” marks catch up without reloading, and they come back if you reject the new take. Merging, splitting or reordering chapters no longer hides them until a reload. A re-record never changes who reads a line, so a reassigned line stays marked until you generate the chapter again. So does a chapter with a line that has no audio yet, such as one half of a split line, once you re-record anything in it. A chapter you fixed this way before this version stays marked; re-record the line or generate the chapter again. (#6724)
+- **Fewer lines go to the wrong character.** Castwright reads "he said" tags better, in English most of all: names with apostrophes, shared titles and "Tom, turning to Alice, said" are handled, and traditional Chinese tags are now read. More quoted Chinese terms stay with the narrator. Analyse a book again to get this. (#6700, #6701, #6705, #6713, #6717, #6718, #6720)
 - **A book backup now brings back your cast, voice choices and text corrections.** Large backups, up to 4 GB, can now be imported. Backups made before v1.19.0 do not have the cast, so make a new one. Designed and cloned voices are not in a backup. (#6396, #6462)
 - **The voice check now counts lines made before a voice was copied.** When a character gets its own copy of a voice inside a book, Castwright no longer treats the lines made before as a different voice. (#6707)
 - **The quality report no longer asks you to re-record a character it never checked.** A restored backup does not bring the voice check's measurements with it. Chapters from a backup stay unchecked until you generate them again. (#6716)
@@ -92,6 +93,7 @@
 - **A character is recognised again in “said Alice” when the book also has “Alice’s sister”.** Analyse a book again to get this. (#6680)
 - **A character who is only mentioned beside a spoken line is given that line less often.** Analyse a book again to get this. (#6681)
 - **In German books, more lines are read by the right voice.** This helps when the text has one paragraph per line, or lines broken in mid-sentence. Analyse a book again to get this. (#6682)
+- **Captions now export for chapters that have voice tags such as [sighs], and the tags no longer appear in them.** Chapters with a double space or a line break inside a sentence export too. (#6722)
 
 # Castwright 1.18.0
 
