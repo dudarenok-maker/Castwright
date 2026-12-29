@@ -8563,7 +8563,11 @@ class QwenEngine(Engine):
                     "Loading Qwen 1.7B-Base model=%s on %s …",
                     self.BASE17_MODEL, self._device,
                 )
-                self._base17 = self._load_qwen_model(self.BASE17_MODEL)
+                model = self._load_qwen_model(self.BASE17_MODEL)
+                # Stamp before publishing: a load counts as a use, or the next
+                # idle-watchdog tick frees a just-loaded model (#6727).
+                self._base17_last_used = time.monotonic()
+                self._base17 = model
                 self._base17_weights_mb = _module_weights_mb(self._base17)
                 _install_codec_timing(self._base17)
                 import torch
