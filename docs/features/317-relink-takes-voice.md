@@ -307,8 +307,8 @@ Equal link ids alone are not enough any more. That is decision 7. "Don't reuse" 
 
 | The changed character | Not written |
 |---|---|
-| is not linked, had no voice, shares the id on purpose, or had the voice that came through her link (the first row with a voice up her chain plays the same file) | a row that is not the same person (`samePerson`) |
-| is linked and had a voice of her own | a row that is not the same person; a row that plays another Qwen voice, its own or through its link; a row without a voice that only her link makes the same person |
+| is not linked, or had no voice | a row that is not the same person (`samePerson`) |
+| is linked and had a voice, her own or one that came through the link | a row that is not the same person; a row that plays another Qwen voice, its own or through its link; a row without a voice that only her link makes the same person |
 
 The clone check before the write asks the same, so a clone on a stranger does not stop it. A book none of whose rows changed is not rewritten. A request that does not name the character goes by voice id as before, and so do a pick of a ready-made voice and Auto, which are task 7.
 

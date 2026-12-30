@@ -2280,8 +2280,8 @@ export interface paths {
          *     When a Qwen voice is written and the request names `characterId`
          *     (#6609), a row that is not the same person as that character is passed
          *     over, also when it has the same `voiceId`. If the character is linked
-         *     and has a voice of her own, so are the character she is linked to and
-         *     every row that plays another Qwen voice than hers.
+         *     and had a Qwen voice, so is a row that plays another Qwen voice, the
+         *     character she is linked to included.
          *
          *     When a repaired book (#3713) is in scope (the series for `scope:
          *     'series'`, any gated book for the workspace-wide walk), whether or
@@ -12978,9 +12978,8 @@ export interface operations {
                     characterId?: string;
                     /**
                      * @description The Qwen voice `characterId` had before the change this
-                     *     request stores, null for none (#6609): it tells a voice that
-                     *     came through her link from one of her own. Left out: her
-                     *     voice as it is on disk. Not read with `scope: 'book'` or
+                     *     request stores, null for none (#6609): the rows that play it
+                     *     change with her. Left out: her voice as it is on disk. Not read with `scope: 'book'` or
                      *     without `characterId`.
                      */
                     voiceBefore?: {

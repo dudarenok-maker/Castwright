@@ -4977,6 +4977,14 @@ describe('ProfileDrawer - Save names the character and her earlier voice (#6609)
     ]);
   });
 
+  it('a My voice shown by Bob\'s card alone', () => {
+    const onLibrary = { overrideTtsVoices: { qwen: { name: 'qwen-lib1', libraryUuid: 'lib1' } } };
+    open(linked, { ...bobsCard('lib1'), voiceUuid: undefined, ...onLibrary }).save();
+    expect(setVoiceOverride.mock.calls).toEqual([
+      series('bob', 'qwen-lib1', { libraryUuid: 'lib1' }),
+    ]);
+  });
+
   const libraryVoice: VoiceLibraryEntry = {
     voiceUuid: 'lib1',
     name: 'Library voice',

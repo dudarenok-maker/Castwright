@@ -760,16 +760,10 @@ const addressedBy =
       : (c.voiceId ?? c.id) === voiceId && !borrowsVoiceLink(c, rows);
 
 /* #6609 -- the rows on the voice id that the save of a Qwen voice leaves alone
-   (series-voice-group.ts). None for another engine or a clear, for a write that names its row, and
-   when nobody said which row the write starts at. */
-const leftAloneBySave = async (
-  engine: TtsEngine | undefined,
-  origin: WriteOrigin | undefined,
-  onlyBook: OnlyBook | undefined,
-): Promise<ApartTest> =>
-  engine === 'qwen' && origin && !origin.guessed && typeof onlyBook !== 'object'
-    ? notWrittenWith(origin)
-    : () => false;
+   (series-voice-group.ts). None for another engine or a clear, and when nobody said which row the
+   write starts at. */
+const leftAloneBySave = async (engine: TtsEngine | undefined, origin: WriteOrigin | undefined): Promise<ApartTest> =>
+  engine === 'qwen' && origin && !origin.guessed ? notWrittenWith(origin) : () => false;
 
 /* Read-only scan: does any confirmed-cast character matching `voiceId`
    (optionally scoped to a series, optionally excluding one engine) carry a
@@ -824,7 +818,7 @@ export async function hasClonedSlotAmongMatches(
   /* #6609 -- read only once there is a clone to ask about. */
   let leftAlone: ApartTest | undefined;
   const reached = async (c: CastCharacter, bookDir: string): Promise<boolean> =>
-    !(leftAlone ??= await leftAloneBySave(otherThanEngine, origin, onlyBook))(c, bookDir);
+    !(leftAlone ??= await leftAloneBySave(otherThanEngine, origin))(c, bookDir);
   const addressed = addressedBy(voiceId, onlyBook);
   const onlyBookDir = onlyBookPath(onlyBook);
 
@@ -1404,8 +1398,8 @@ export async function applyOverrideToCastFiles(
   /* #4948 -- the row the write starts at (a design job, the drawer's Save, the pick). A
      row kept apart from it is neither scanned for a clone nor written, for every engine
      and for a clear (series-voice-group.ts). #6609 -- for a Qwen voice, nor is a stranger to
-     it, or a row on another voice when hers is not the one her link lent her. Omit: every
-     match, as before. */
+     it, or a row on another voice when it is linked and had one. Omit: every match, as
+     before. */
   origin?: WriteOrigin,
 ): Promise<{
   updated: number;
@@ -1469,7 +1463,7 @@ export async function applyOverrideToCastFiles(
   }
   const skipped: Array<{ bookDir: string; characterId: string; reason: string }> = [];
   const apart = await apartFromOrigin(origin, !seriesFilter && !!onlyBook);
-  const leftAlone = await leftAloneBySave(override?.engine, origin, onlyBook);
+  const leftAlone = await leftAloneBySave(override?.engine, origin);
   const updated = await forEachMatchingCastCharacter(
     voiceId,
     seriesFilter,

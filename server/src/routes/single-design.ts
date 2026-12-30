@@ -36,7 +36,6 @@ import {
   nameUnreadableSeriesBook,
   readRowForDesign,
 } from './qwen-voice.js';
-import { designedKeyOf } from '../workspace/series-voice-group.js';
 import { applyOverrideToCastFiles, hasClonedSlotAmongMatches } from './voices.js';
 import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import { isLockAcquisitionTimeout, requestFailureMessage, requestFailureMessageFs } from '../workspace/file-lock.js';
@@ -196,8 +195,7 @@ async function runSingleDesign(
       seriesShared ? seriesFilter : undefined,
       job.bookDir,
       undefined,
-      /* #6609 -- `character` was read before the design. */
-      { bookDir: job.bookDir, characterId: job.characterId, voiceBefore: designedKeyOf(character) },
+      { bookDir: job.bookDir, characterId: job.characterId },
     );
     if (updated === 0 && skipped.length > 0) {
       endJob(job, {

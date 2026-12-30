@@ -114,7 +114,7 @@ export interface WriteOrigin {
       somebody else than the one the user changed. */
   guessed?: true;
   /** #6609 -- the file of her Qwen voice before the change this write stores, null for no voice.
-      Left out: her voice as it is on disk. */
+      Left out: her voice as it is on disk, also after a design, which writes the slot last. */
   voiceBefore?: string | null;
 }
 
@@ -505,13 +505,13 @@ export async function strangerToOrigin(origin: WriteOrigin): Promise<ApartTest> 
 }
 
 /** The file a row's Qwen voice plays, or null when it has none. */
-export const designedKeyOf = (row: BorrowableRow): string | null => (hasSlot(row) ? qwenVariantBaseKey(row) : null);
+const designedKeyOf = (row: BorrowableRow): string | null => (hasSlot(row) ? qwenVariantBaseKey(row) : null);
 
 /* #6609 -- the test the save of a Qwen voice applies beside `apartFromOrigin`, row by row: a
-   stranger to the origin is not written (`strangerToOrigin`). When she is linked and has a voice
-   of her own, her link says who she is but not whose voice she has. Then a row that plays another
-   file, its own or through its link, is not written either; nor is one without a voice that only
-   her link makes the same person. */
+   stranger to the origin is not written (`strangerToOrigin`). When she is linked and had a voice,
+   her link says who she is but not whose voice she has: the rows on her file change with her. A row
+   that plays another file, its own or through its link, is not written then; nor is one without a
+   voice that only her link makes the same person. */
 export async function notWrittenWith(origin: WriteOrigin): Promise<ApartTest> {
   const start = await writeStart(origin);
   if (!start) return () => false;
@@ -524,16 +524,13 @@ export async function notWrittenWith(origin: WriteOrigin): Promise<ApartTest> {
     const voiced = rows.map((p) => p.row as ChainRow).find((r) => hasSlot(r) || !!r.voiceUuid);
     return voiced && qwenVariantBaseKey(voiced);
   };
-  const lent = playedBy(chainOf(self));
-  const sharesOnPurpose = !!self.row.sharedVoiceId && self.row.sharedVoiceId === self.row.voiceId;
-  const ownVoice =
-    before !== null && !!self.row.matchedFrom?.bookId && !sharesOnPurpose && !(lent && hers.has(lent));
+  const linkedWithVoice = before !== null && !!self.row.matchedFrom?.bookId;
   const withoutHerLink: ChainOf = (from) => (from.row === self.row ? [] : chainOf(from));
 
   return (candidate, bookDir) => {
     const other = start.otherAt(candidate, bookDir);
     if (!other) return false;
-    if (!ownVoice) return !samePerson(self, other, chainOf);
+    if (!linkedWithVoice) return !samePerson(self, other, chainOf);
     const played = playedBy([other, ...chainOf(other)]);
     if (played && !hers.has(played)) return true;
     return !samePerson(self, other, played ? chainOf : withoutHerLink);

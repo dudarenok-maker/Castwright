@@ -366,6 +366,62 @@ describe('the same person in other books changes along', () => {
     expect(readRow(THREE, 'mara')).toEqual(mara({ voiceId: 'bob' }));
   });
 
+  it('two linked to a third who has another voice: they share one file, so both change', async () => {
+    writePt('qwen-b', 'BOB-VOICE');
+    writePt('qwen-w', 'WREN-VOICE');
+    writeBook(ONE, [bob(on('b', { ttsEngine: 'kokoro' }))]);
+    writeBook(TWO, [wren(on('w', follows(ONE, 'bob')))]);
+    writeBook(THREE, [mara(on('w', { ...follows(ONE, 'bob'), ttsEngine: 'kokoro' }))]);
+    const bobsBook = bytes(ONE);
+    await design(TWO, 'wren');
+    expect([readRow(THREE, 'mara').ttsEngine, played(THREE, 'mara')]).toEqual(['qwen', NEW]);
+    expect(bytes(ONE)).toBe(bobsBook);
+  });
+
+  /* A row with a uuid of its own never takes a My voice (#3992), so Bob keeps his. */
+  it('a My voice picked over the voice her link lent her: the same Wren in a later book takes it', async () => {
+    await libraryEntry();
+    writePt('qwen-lib-1', 'LIBRARY-VOICE');
+    writePt('qwen-b', 'BOB-VOICE');
+    writeBook(ONE, [bob(on('b'))]);
+    writeBook(TWO, [wren(on('b', follows(ONE, 'bob')))]);
+    writeBook(THREE, [wren(follows(ONE, 'bob'))]);
+    await assign(TWO, 'wren');
+    await save(TWO, 'wren', { voiceUuid: 'b' });
+    expect([played(ONE, 'bob'), played(TWO, 'wren'), played(THREE, 'wren')]).toEqual(['BOB-VOICE', 'LIBRARY-VOICE', 'LIBRARY-VOICE']);
+  });
+
+  /* A first Keep stamps the uuid in both books and writes no slot. */
+  it('a Save in a drawer opened again after a Keep that was not saved', async () => {
+    writePt('qwen-n', 'KEPT-VOICE');
+    writeBook(ONE, [bob({ voiceUuid: 'n' })]);
+    writeBook(TWO, [wren({ voiceUuid: 'n', ...follows(ONE, 'bob') })]);
+    await save(TWO, 'wren', { voiceUuid: 'n' }, 'qwen-n');
+    for (const [t, id] of [[ONE, 'bob'], [TWO, 'wren']])
+      expect([id, readRow(t, id).overrideTtsVoices]).toEqual([id, { qwen: { name: 'qwen-n' } }]);
+  });
+
+  it('a Save after a design that moved her and her follower to a new file', async () => {
+    writePt('qwen-b', 'BOB-VOICE');
+    writePt('qwen-n', 'NEW-VOICE');
+    const moved = { voiceUuid: 'n', overrideTtsVoices: { qwen: { name: 'qwen-w' } } };
+    writeBook(ONE, [bob(on('b'))]);
+    writeBook(TWO, [wren({ ...moved, ...follows(ONE, 'bob') })]);
+    writeBook(THREE, [person('later', 'Elder Sister')({ ...moved, ...follows(TWO, 'wren'), voiceId: 'bob' })]);
+    const bobsBook = bytes(ONE);
+    await save(TWO, 'wren', { voiceUuid: 'w' }, 'qwen-n');
+    expect(readRow(THREE, 'later').overrideTtsVoices).toEqual({ qwen: { name: 'qwen-n' } });
+    expect(bytes(ONE)).toBe(bobsBook);
+  });
+
+  it('not linked: a design also replaces the other voice the same Wren has in a later book, as before', async () => {
+    writePt('qwen-w', 'WREN-VOICE');
+    writeBook(ONE, [wren(on('w'))]);
+    writeBook(TWO, [wren(onLibrary('lib-1'))]);
+    await design(ONE, 'wren');
+    expect([played(ONE, 'wren'), played(TWO, 'wren')]).toEqual([NEW, NEW]);
+  });
+
   /* A lent My voice is never overwritten: the design gives her a new file, and those who played
      the same My voice go with her. */
   it.each(['design', 'Keep and Save'])('a voice designed over a lent My voice: %s', async (way) => {
@@ -416,6 +472,34 @@ describe('a linked character with a voice of her own', () => {
       expect(played(TWO, 'wren')).toBe(way === 'Save alone' ? 'WREN-VOICE' : NEW);
     },
   );
+
+  it("a voice her link lent her: another follower's My voice stays", async () => {
+    await libraryEntry();
+    writePt('qwen-lib-1', 'LIBRARY-VOICE');
+    writePt('qwen-b', 'BOB-VOICE');
+    writeBook(ONE, [bob(on('b'))]);
+    writeBook(TWO, [wren(on('b', follows(ONE, 'bob')))]);
+    writeBook(THREE, [mara({ ...onLibrary('lib-1'), ...follows(ONE, 'bob') })]);
+    const maras = bytes(THREE);
+    await design(TWO, 'wren');
+    expect([played(ONE, 'bob'), played(TWO, 'wren')]).toEqual([NEW, NEW]);
+    expect(bytes(THREE)).toBe(maras);
+  });
+
+  /* Her row can still hold the uuid of the voice she had before the My voice. */
+  it.each([
+    ['stored without a uuid', {}, { overrideTtsVoices: { qwen: { name: 'qwen-bob' } } }],
+    ['the one she once had from him', { voiceUuid: 'b' }, on('b')],
+  ])('a Save of her My voice leaves his voice alone, and a character who plays it through a link: %s', async (_label, uuid, bobs) => {
+    await libraryEntry();
+    writePt('qwen-lib-1', 'LIBRARY-VOICE');
+    writeBook(ONE, [bob(bobs)]);
+    writeBook(TWO, [wren({ ...onLibrary('lib-1'), ...uuid, ...follows(ONE, 'bob') })]);
+    writeBook(THREE, [mara(follows(ONE, 'bob'))]);
+    const before = world().casts;
+    await save(TWO, 'wren', { ...uuid, libraryUuid: 'lib-1' });
+    expect([bytes(ONE), bytes(THREE)]).toEqual([before[ONE], before[THREE]]);
+  });
 
   it.each([
     ['her own follower', person('later', 'Elder Sister'), () => ({ ...follows(TWO, 'wren'), voiceId: 'bob' })],
@@ -470,6 +554,19 @@ describe('the edges of the write', () => {
     writeBook(TWO, [bob(), wren({ voiceId: 'bob' })], { castConfirmed: false });
     await design(TWO, 'bob');
     expect(readRow(TWO, 'wren')).toEqual(wren({ voiceId: 'bob' }));
+  });
+
+  it('in an unconfirmed book a clone on a stranger does not stop the Save, and an unchanged book is not rewritten', async () => {
+    writePt('qwen-b', 'BOB-VOICE');
+    const cloned = on('w', {
+      voiceId: 'choir',
+      ttsEngine: 'coqui',
+      overrideTtsVoices: { qwen: { name: 'qwen-w' }, coqui: { name: 'c', libraryUuid: 'clone-1', provenance: 'cloned' } },
+    });
+    writeBook(TWO, [bob(on('b', { voiceId: 'choir' })), wren(cloned)], { castConfirmed: false });
+    const before = world();
+    await save(TWO, 'bob', { voiceUuid: 'b' });
+    expect(world()).toEqual(before);
   });
 
   /* Finding 5: `mintBookVoiceUuid` gives its uuid to the same person only. */

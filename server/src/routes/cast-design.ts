@@ -65,7 +65,6 @@ import {
   seriesClonedOnRowsVoice,
   nameUnreadableSeriesBook,
 } from './qwen-voice.js';
-import { designedKeyOf } from '../workspace/series-voice-group.js';
 import { sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
 import {
   applyOverrideToCastFiles,
@@ -810,8 +809,7 @@ async function runDesignJob(
               seriesShared ? seriesFilter : undefined,
               job.bookDir,
               { bookDir: job.bookDir, characterId },
-              /* #6609 -- `character` was read before the design. */
-              { bookDir: job.bookDir, characterId, voiceBefore: designedKeyOf(character) },
+              { bookDir: job.bookDir, characterId },
             );
             /* #4031 -- a voice picked after the landing released its lock: the
                override declined this row under the book's lock. */
