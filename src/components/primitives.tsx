@@ -36,7 +36,7 @@ export function PrimaryButton({
     dark: 'bg-ink text-canvas hover:bg-ink-soft',
     ghost: 'bg-transparent text-ink border border-ink/15 hover:bg-ink/5',
     danger: 'bg-magenta text-canvas hover:opacity-90',
-    peach: 'bg-peach text-ink hover:bg-peach/90',
+    peach: 'bg-peach text-on-peach hover:bg-peach/90',
   };
   const sizing = size === 'sm' ? 'pl-3.5 pr-1 py-1 text-xs' : 'pl-5 pr-1.5 py-1.5 text-sm';
   const dot = size === 'sm' ? 'w-5 h-5' : 'w-7 h-7';
@@ -73,7 +73,7 @@ const CHECKBOX_ACCENT_CLASSES: Record<CheckboxAccent, { checked: string; uncheck
   },
   peach: {
     checked: 'border-peach bg-peach',
-    mark: 'text-white',
+    mark: 'text-on-peach',
     unchecked: 'border-ink/25 peer-hover:border-peach/50 peer-focus-visible:ring-peach/30',
   },
   ink: {

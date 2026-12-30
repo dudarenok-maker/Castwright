@@ -2005,7 +2005,7 @@ export function CastView({
                   <span
                     className={`w-5 h-5 rounded-md grid place-items-center transition-colors ${selectedCharIds.includes(c.id) ? 'bg-peach' : 'bg-white border border-ink/20 hover:border-ink/40'}`}
                   >
-                    {selectedCharIds.includes(c.id) && <IconCheck className="w-3 h-3 text-white" />}
+                    {selectedCharIds.includes(c.id) && <IconCheck className="w-3 h-3 text-on-peach" />}
                   </span>
                 </span>
                 <span className="flex items-center gap-3 min-w-0">
@@ -2214,7 +2214,7 @@ export function CastView({
                     <span
                       className={`w-6 h-6 rounded-md grid place-items-center transition-colors ${selected ? 'bg-peach' : 'bg-white border border-ink/20'}`}
                     >
-                      {selected && <IconCheck className="w-3.5 h-3.5 text-white" />}
+                      {selected && <IconCheck className="w-3.5 h-3.5 text-on-peach" />}
                     </span>
                   </button>
                   <Avatar name={c.name} color={c.color as CharColor} size={44} />

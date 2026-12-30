@@ -130,6 +130,15 @@ describe('Checkbox', () => {
     expect(container.innerHTML).not.toContain('text-white');
   });
 
+  it('#6806 — draws the peach check mark in the colour made for the peach fill', () => {
+    const { container } = render(
+      <Checkbox checked onChange={() => {}} aria-label="Sync profile" accent="peach" />,
+    );
+    const mark = container.querySelector('[aria-hidden="true"] svg');
+    expect(mark?.getAttribute('class')).toContain('text-on-peach');
+    expect(mark?.getAttribute('class')).not.toContain('text-white');
+  });
+
   it('#6455 — draws the ink check mark in a colour that flips with the ink fill', () => {
     const { container } = render(
       <Checkbox checked onChange={() => {}} aria-label="Accept change" accent="ink" />,

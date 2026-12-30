@@ -421,7 +421,7 @@ export function RevisionDiffPlayer({
               }
               title={disabledReason ?? undefined}
               aria-describedby={disabledReason ? loadingReasonId : undefined}
-              className={`min-h-[44px] fine-pointer:min-h-0 px-4 py-2 rounded-full text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${autoCompare ? 'bg-peach text-ink' : 'bg-ink/4 text-ink hover:bg-ink/8'}`}
+              className={`min-h-[44px] fine-pointer:min-h-0 px-4 py-2 rounded-full text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${autoCompare ? 'bg-peach text-on-peach' : 'bg-ink/4 text-ink hover:bg-ink/8'}`}
             >
               {autoCompare ? (
                 <>
@@ -782,7 +782,7 @@ function SegmentDiffRow({
                   </span>
                 </span>
                 {selectedVersion === 'B' && (
-                  <span className="w-3.5 h-3.5 rounded-full bg-peach text-ink grid place-items-center">
+                  <span className="w-3.5 h-3.5 rounded-full bg-peach text-on-peach grid place-items-center">
                     <IconCheck className="w-2 h-2" />
                   </span>
                 )}

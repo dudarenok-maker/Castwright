@@ -522,7 +522,7 @@ export function VoiceCard({
           <span
             className={`w-5 h-5 rounded-md grid place-items-center transition-colors ${selected ? 'bg-peach' : 'bg-white border border-ink/20 hover:border-ink/40'}`}
           >
-            {selected && <IconCheck className="w-3 h-3 text-white" />}
+            {selected && <IconCheck className="w-3 h-3 text-on-peach" />}
           </span>
         </span>
       )}
@@ -553,7 +553,7 @@ export function VoiceCard({
               }}
               aria-label={pinned ? 'Unpin voice' : 'Pin voice'}
               aria-pressed={pinned}
-              className={`ml-auto w-6 h-6 grid place-items-center rounded-full transition-colors shrink-0 ${pinned ? 'bg-peach text-ink' : 'text-ink/30 hover:text-ink hover:bg-ink/6'}`}
+              className={`ml-auto w-6 h-6 grid place-items-center rounded-full transition-colors shrink-0 ${pinned ? 'bg-peach text-on-peach' : 'text-ink/30 hover:text-ink hover:bg-ink/6'}`}
             >
               <IconStar className="w-3.5 h-3.5" />
             </button>

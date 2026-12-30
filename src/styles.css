@@ -16,6 +16,7 @@
 
   --color-peach: var(--peach);
   --color-peach-soft: var(--peach-soft);
+  --color-on-peach: var(--on-peach);
 
   --color-magenta: var(--magenta);
 
@@ -105,6 +106,9 @@
   --ink: #0f0e0d;
   --ink-soft: #4a4440;
   --peach: #f79a83; /* peach = action accent */
+  /* Text and icons on a solid peach fill. Peach is the same in every theme,
+     so this must not be overridden by one (the light theme's --ink). */
+  --on-peach: #0f0e0d;
   --peach-soft: #fcded7;
   --magenta: #a43c6c; /* magenta = secondary / brand */
   --purple-deep: #3c194f; /* deep purple = series context */

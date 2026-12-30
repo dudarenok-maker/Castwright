@@ -335,6 +335,71 @@ describe('white text on an ink, magenta or purple fill', () => {
   });
 });
 
+/* `--peach` is the same on both themes, but `--ink` turns cream on the dark one
+   and white is 2.1:1 on it, so text on a solid peach fill takes `--on-peach`.
+   Fills at /40 or fainter let the page through and keep the theme's ink. This
+   does not see a colour set on a child element. */
+const SOLID_PEACH = /(?<![\w-])((?:[\w-]+:)*)bg-peach(?:\/(?:4[1-9]|[5-9]\d|100))?(?![\w/-])/g;
+const INK_OR_WHITE =
+  /(?<![\w:-])((?:[\w-]+:)*)(?:text|fill|stroke)-(?:white|ink(?:-soft|-mute)?)(?![\w-])/g;
+
+/* One candidate class list per quoted string, and per template literal: its
+   fixed text joined with each quoted branch in turn, so that the two branches
+   of a ternary are never read as one. */
+function classLists(source: string) {
+  const quoted = /"[^"\n]*"|'[^'\n]*'/g;
+  return (source.match(STRING_LITERAL) ?? []).flatMap((literal) => {
+    if (!literal.startsWith('`')) return [literal];
+    const fixed = literal.replace(/\$\{[^{}]*\}/g, ' ');
+    return [fixed, ...(literal.match(quoted) ?? []).map((branch) => `${fixed} ${branch}`)];
+  });
+}
+
+/* Unprefixed ink is allowed where peach only appears behind variants that each
+   set their own `text-on-peach` (the Add-book tile rests on white). */
+function inkOrWhiteOnPeach(classes: string) {
+  const fills = [...classes.matchAll(SOLID_PEACH)].map((m) => m[1]);
+  if (fills.length === 0) return false;
+  const restingInkIsReplaced = fills.every(
+    (variant) => variant !== '' && classes.includes(`${variant}text-on-peach`),
+  );
+  return [...classes.matchAll(INK_OR_WHITE)].some(
+    ([, variant]) => variant !== '' || !restingInkIsReplaced,
+  );
+}
+const inkOrWhiteOnPeachIn = (source: string) => classLists(source).filter(inkOrWhiteOnPeach);
+
+describe('ink or white text on a solid peach fill', () => {
+  it.each([
+    ['ink', '"bg-peach text-ink"'],
+    ['white', '"bg-peach text-white"'],
+    ['faded to /90', '"bg-peach/90 text-ink"'],
+    ['behind hover:', '"hover:bg-peach text-ink"'],
+    ['white behind group-hover:', '"text-ink group-hover:bg-peach group-hover:text-white"'],
+    ['one branch of a template', "`px-2 ${on ? 'bg-peach text-ink' : 'bg-ink/4'}`"],
+    ['ink outside the branch', "`text-ink ${on ? 'bg-peach' : ''}`"],
+  ])('catches it: %s', (_, source) => {
+    expect(inkOrWhiteOnPeachIn(source).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    '"bg-peach text-on-peach hover:bg-peach/90"',
+    '"bg-peach/40 text-ink"',
+    '"bg-peach/15 text-ink"',
+    '"text-ink group-hover:bg-peach group-hover:text-on-peach"',
+    "`px-2 ${on ? 'bg-peach text-on-peach' : 'bg-ink/4 text-ink'}`",
+  ])('allows %s', (source) => {
+    expect(inkOrWhiteOnPeachIn(source)).toEqual([]);
+  });
+
+  it('appears nowhere under src/', () => {
+    const hits = sources.flatMap(([file, source]) =>
+      inkOrWhiteOnPeachIn(source).map((s) => `${file} ${s}`),
+    );
+    expect(hits).toEqual([]);
+  });
+});
+
 /* A light palette shade on an ink fill vanishes when the fill turns cream, and
    the dark rule its class may have makes that worse. In a file that paints an
    ink fill, such a class needs a `.mini-player-*` class of its own beside it, or
