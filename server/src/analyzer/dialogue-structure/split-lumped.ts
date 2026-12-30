@@ -127,6 +127,10 @@ function visible(text: string): { chars: string; start: number[]; end: number[] 
   };
 }
 
+/** A sentence's own visible characters, its voice cues blanked. */
+const visibleSentence = (text: string): ReturnType<typeof visible> =>
+  visible(text.replace(VOICE_CUES_RE, (cues) => ' '.repeat(cues.length)));
+
 /** The sentence's own text for each stretch it covers, or null when its text is not
     exactly the chapter's. A stretch it holds no word of goes with its neighbour. */
 function cutText(
@@ -135,7 +139,7 @@ function cutText(
   stretches: Stretch[],
   body: string,
 ): Array<Stretch & { text: string }> | null {
-  const own = visible(text.replace(VOICE_CUES_RE, (cues) => ' '.repeat(cues.length)));
+  const own = visibleSentence(text);
   const source = visible(body.slice(range.start, range.end));
   /* The match may start at a dash that the model left out. */
   const missing = source.chars.length - own.chars.length;
@@ -215,6 +219,30 @@ export function narrationInDashLines(
     const own = spansWithWords(as.spans, body, place.start, place.end);
     return own.length > 0 && own.every((s) => s.kind !== 'speech') ? [i] : [];
   });
+}
+
+/** Whether the chapter holds a sentence's text, and only as narration inside dash lines.
+    Such a sentence is narration wherever it stands, so it needs no place: a long piece that
+    the chapter repeats can be placed on the wrong copy, and the lines before it are lost. */
+export function onlyDashLineNarration(
+  paras: ParagraphEvidence[],
+  body: string,
+  { dialogueOpen }: LanguageConventions,
+): (text: string) => boolean {
+  const source = visible(body);
+  return (text) => {
+    const own = visibleSentence(text).chars;
+    if (!dialogueOpen || !WORD_RE.test(own)) return false;
+    const first = source.chars.indexOf(own);
+    for (let at = first; at >= 0; at = source.chars.indexOf(own, at + 1)) {
+      const start = source.start[at];
+      const end = source.end[at + own.length - 1];
+      const para = paras.find((p) => start >= p.start && end <= p.end);
+      if (!para || !dialogueOpen.test(body.slice(para.start, para.end))) return false;
+      if (spansWithWords(para.spans, body, start, end).some((s) => s.kind === 'speech')) return false;
+    }
+    return first >= 0;
+  };
 }
 
 /** The alignment with every lumped sentence of a dash line cut into speech and narration,

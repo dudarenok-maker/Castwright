@@ -491,11 +491,147 @@ describe('ru: narration stays with the narrator when tagged lines are recovered 
   ];
   const APART_LINES = ['— Что там? — Вера прищурилась.', 'Игнат ответил не сразу.'];
 
-  it('without the structure to prove it, as before: engine off, or a reply that does not fit', () => {
-    const lost = Array.from({ length: 3 }, (): Answer => ['Ничего такого в главе нет.', 'narrator']);
-    expect(recover(APART_LINES, sentencesOf([...APART, ...lost]))[1][0]).toBe('ignat');
+  it('with the engine off, as before', () => {
     vi.stubEnv('STRUCTURE_ENGINE', 'false');
     expect(recover(APART_LINES, sentencesOf(APART))[1][0]).toBe('ignat');
+  });
+
+  /* The second piece `— сказала Вера, улыбаясь.` is placed on the first, so the lines
+     between them have no place and the chapter falls under the floor. */
+  it.each<[string, Answer[]]>([
+    ['the model changed the first', [['— Лодка уже готова, — сказала Вера, улыбаясь.', 'vera']]],
+    ['the model left the first out', []],
+  ])('beside a long piece that the chapter holds twice, when %s', (_case, first) => {
+    const lines = [
+      'Старая лодка медленно качалась у самого берега.',
+      '— Лодка готова, — сказала Вера, улыбаясь.',
+      ...APART_LINES,
+      '— Пора, — сказала Вера, улыбаясь.',
+      'Шёл дождь.',
+      'Стемнело.',
+      'Было тихо.',
+      'Лодка ушла.',
+    ];
+    const rest = lines.slice(2).map((l): Answer => [l, l.startsWith('—') ? 'vera' : 'narrator']);
+    expect(both(lines, [[lines[0], 'narrator'], ...first, ...rest])).toContainEqual(SQUINT);
+  });
+
+  /* #6888 meets the case above: the long piece placed on its first copy is the tag whose
+     next line is asked about. */
+  it.each<[string, Answer[]]>([
+    ['the model kept the first', [['— Лодка готова, — сказала Вера, улыбаясь.', 'vera']]],
+    ['the model changed the first', [['— Лодка уже готова, — сказала Вера, улыбаясь.', 'vera']]],
+    ['the model left the first out', []],
+  ])('and the line after the second copy of that piece, when %s', (_case, first) => {
+    const around = (last: string[]) => [
+      'Старая лодка медленно качалась у самого берега.',
+      '— Лодка готова, — сказала Вера, улыбаясь.',
+      ...APART_LINES,
+      ...last,
+      'Шёл дождь.',
+      'Стемнело.',
+      'Было тихо.',
+      'Лодка ушла.',
+    ];
+    const answersOf = (lines: string[]): Answer[] => [
+      [lines[0], 'narrator'],
+      ...first,
+      ...lines.slice(2).map((l): Answer => [l, l.startsWith('— Пора') || l === lines[2] ? 'vera' : 'narrator']),
+    ];
+    const who = (found: Array<Array<string>>, text: string) => found.find(([, t]) => t === text)![0];
+
+    const nextParagraph = around(['— Пора, — сказала Вера, улыбаясь.', '— Я остался дома.']);
+    const apart = both(nextParagraph, answersOf(nextParagraph));
+    expect(apart).toContainEqual(SQUINT);
+    expect(who(apart, '— Я остался дома.')).toBe('narrator');
+
+    /* The interrupted speech, returned as its own sentence and left on the narrator. */
+    const interrupted = around(['— Пора, — сказала Вера, улыбаясь. — Скорее!']);
+    const sameLine = answersOf(interrupted).flatMap((a): Answer[] =>
+      a[0].endsWith('Скорее!')
+        ? [['— Пора, — сказала Вера, улыбаясь.', 'vera'], ['— Скорее!', 'narrator']]
+        : [a],
+    );
+    const found = recover(interrupted, engine(interrupted, sameLine).examined.sentences);
+    expect(found).toContainEqual(SQUINT);
+    expect(who(found, '— Скорее!')).toBe('vera');
+  });
+
+  const LOST = Array.from({ length: 3 }, (): Answer => ['Ничего такого в главе нет.', 'narrator']);
+  /* Игнат says the words of the narration, so only its place tells the two apart. */
+  const SAID = '— Вера прищурилась.';
+
+  it('under the alignment floor when its words are only ever narration', () => {
+    expect(recover(APART_LINES, sentencesOf([...APART, ...LOST]))[1]).toEqual(SQUINT);
+  });
+
+  it('under the floor not when somebody says the same words, as before', () => {
+    const lines = [...APART_LINES, SAID];
+    const answers: Answer[] = [...APART, [SAID, 'ignat'], ...LOST];
+    expect(recover(lines, sentencesOf(answers))[1][0]).toBe('ignat');
+  });
+
+  it('but the same words are recovered where they are speech', () => {
+    const lines = ['— Что там? — Вера прищурилась.', PLAIN, SAID, 'Игнат ответил не сразу.'];
+    const answers: Answer[] = [...APART.slice(0, 2), [PLAIN, 'narrator'], [SAID, 'narrator'], APART[2]];
+    expect(recover(lines, sentencesOf(answers)).map(([who]) => who)).toEqual([
+      'vera', 'narrator', 'narrator', 'ignat', 'narrator',
+    ]);
+  });
+
+  it('by its place also with the dash of the speech behind it', () => {
+    const lines = [
+      '— Что там? — Вера прищурилась. — Пойдём.',
+      APART_LINES[1],
+      '— Вера прищурилась. — Игнат отвернулся.',
+    ];
+    const answers: Answer[] = [
+      APART[0],
+      ['— Вера прищурилась. —', 'narrator'],
+      APART[2],
+      ['— Вера прищурилась. —', 'ignat'],
+      ['Игнат отвернулся.', 'narrator'],
+    ];
+    expect(recover(lines, sentencesOf(answers))[1]).toEqual(['narrator', '— Вера прищурилась. —']);
+  });
+
+  it('but a reply without words is still recovered', () => {
+    const lines = ['— …', 'Игнат ответил не сразу.'];
+    expect(recover(lines, sentencesOf(lines.map((l): Answer => [l, 'narrator'])))[0]).toEqual(['ignat', '— …']);
+  });
+
+  it('not when the model changed a word of it, as before', () => {
+    const lines = ['— Что там? — Вера прищурилась и подняла свой фонарь.', APART_LINES[1]];
+    const changed = '— Вера прищурилась и подняла фонарь.';
+    expect(recover(lines, sentencesOf([APART[0], [changed, 'narrator'], APART[2]]))[1][0]).toBe('ignat');
+  });
+
+  it('in the second chapter as in the first', () => {
+    const lines = [...APART_LINES, SAID];
+    const answers: Answer[] = [...APART, [SAID, 'ignat']];
+    const second = sentencesOf(answers).map((s) => ({ ...s, chapterId: 2 }));
+    const found = recoverNarratorLines({
+      sentences: [...sentencesOf(LEFT), ...second],
+      characters: CHARACTERS,
+      chapters: [
+        { id: 1, body: LEFT_LINES.join('\n\n') },
+        { id: 2, body: lines.join('\n\n') },
+      ],
+      language: 'ru',
+      constraints: EMPTY_DEDUP_CONSTRAINTS,
+    }).sentences;
+    expect(found.map((s) => s.characterId)).toEqual([
+      'ignat', 'narrator', 'vera', 'narrator', 'narrator', 'ignat',
+    ]);
+  });
+
+  it('behind a line that was stored whole while the engine was off', () => {
+    const whole = '— Идём, — сказала Вера.';
+    const lines = [whole, ...APART_LINES, PLAIN, ...LEFT_LINES, SAID];
+    const answers: Answer[] = [[whole, 'vera'], ...APART, [PLAIN, 'narrator'], ...LEFT, [SAID, 'ignat']];
+    const found = recover(lines, sentencesOf(answers));
+    expect(found[2]).toEqual(SQUINT);
+    expect(found[5]).toEqual(['ignat', '— Пойдём.']);
   });
 
   it('in a chapter whose lines break inside its paragraphs, as before', () => {

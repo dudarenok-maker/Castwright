@@ -67,7 +67,16 @@ const CHARACTERS = [
   { id: 'vera', name: 'Вера', role: 'character', color: 'unset', gender: 'female', evidence: EVIDENCE },
   { id: 'ignat', name: 'Игнат', role: 'character', color: 'unset', gender: 'male', evidence: EVIDENCE },
 ];
-const HINTS = [{ id: 1, title: 'One', body: BODY }];
+/* In the second chapter Игнат also says the words of the narration. */
+const SAID = '— Вера прищурилась.';
+const SECOND: typeof SCRIPT = [...SCRIPT, [SAID, 'ignat']];
+const HINTS = [
+  { id: 1, title: 'One', body: BODY },
+  { id: 2, title: 'Two', body: SECOND.map(([text]) => text).join('\n\n') },
+];
+/** Who has the words in the finished script: both chapters' narration, then Игнат. */
+const squints = (lines: string[]) => lines.filter((l) => l.endsWith(`: ${SAID}`));
+const SQUINTS = [`narrator: ${SAID}`, `narrator: ${SAID}`, `ignat: ${SAID}`];
 
 let runs = 0;
 async function script(job: (id: string, run: (kind: 'main' | 'subset', fresh: boolean) => Promise<string[]>) => Promise<void>) {
@@ -80,7 +89,7 @@ async function script(job: (id: string, run: (kind: 'main' | 'subset', fresh: bo
       wordCount: 60,
       byteSize: 1000,
       uploadedAt: new Date().toISOString(),
-      sourceText: BODY,
+      sourceText: HINTS.map((h) => h.body).join('\n\n'),
       chapterHints: HINTS,
     });
     const events: Array<{ kind: string; response?: { sentences: Array<{ characterId: string; text: string }> } }> = [];
@@ -89,7 +98,7 @@ async function script(job: (id: string, run: (kind: 'main' | 'subset', fresh: bo
       subscribers: new Set([{ send: (e: never) => events.push(e), res: { end: () => {} }, keepAlive: undefined }]),
       manuscriptId,
       kind,
-      ...(kind === 'subset' ? { subsetChapterIds: [1] } : {}),
+      ...(kind === 'subset' ? { subsetChapterIds: [1, 2] } : {}),
       bookDir: null,
       engine: 'local',
       replay: {
@@ -129,8 +138,8 @@ async function script(job: (id: string, run: (kind: 'main' | 'subset', fresh: bo
   }
 }
 
-const attribute = vi.fn(async () => ({
-  sentences: SCRIPT.map(([text, characterId], i) => ({ id: i + 1, chapterId: 1, characterId, text, confidence: 0.9 })),
+const attribute = vi.fn(async (_manuscriptId: string, chapterId: number) => ({
+  sentences: (chapterId === 1 ? SCRIPT : SECOND).map(([text, characterId], i) => ({ id: i + 1, chapterId, characterId, text, confidence: 0.9 })),
 }));
 const selection: AnalyzerSelection = {
   analyzer: {
@@ -148,13 +157,13 @@ it('main job: the same script from a fresh run and from the cache', async () => 
   await script(async (_id, run) => {
     attribute.mockClear();
     const fresh = await run('main', true);
-    expect(attribute).toHaveBeenCalledTimes(1);
-    expect(fresh).toContain('narrator: — Вера прищурилась.');
+    expect(attribute).toHaveBeenCalledTimes(2);
+    expect(squints(fresh)).toEqual(SQUINTS);
     expect(fresh).toContain('ignat: — Пойдём.');
     expect(fresh).toContain('narrator: — Я остался дома.');
     expect(fresh).toContain('vera: — Скорее!');
     const resumed = await run('main', false);
-    expect(attribute).toHaveBeenCalledTimes(1);
+    expect(attribute).toHaveBeenCalledTimes(2);
     expect(resumed).toEqual(fresh);
   });
 }, 60_000);
@@ -164,10 +173,10 @@ it('subset job', async () => {
     await saveAnalysisCache(id, {
       version: ANALYSIS_CACHE_VERSION,
       chapters: {},
-      stage1: { characters: CHARACTERS, chapters: [{ id: 1, title: 'One' }] },
+      stage1: { characters: CHARACTERS, chapters: HINTS.map(({ id: chapterId, title }) => ({ id: chapterId, title })) },
     } as never);
     const lines = await run('subset', true);
-    expect(lines).toContain('narrator: — Вера прищурилась.');
+    expect(squints(lines)).toEqual(SQUINTS);
     expect(lines).toContain('ignat: — Пойдём.');
     expect(lines).toContain('narrator: — Я остался дома.');
     expect(lines).toContain('vera: — Скорее!');

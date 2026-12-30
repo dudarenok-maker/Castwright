@@ -89,7 +89,7 @@ function resolveNameToId(rawName: string, nameToId: Map<string, string | null>, 
 
 /** Ids of rostered characters the prose tags with a `<Name> <speech-verb>` beat
     somewhere in `sentences`. Used by the fold to keep a 0-line tagged speaker.
-    §4.3 — mapped languages (en/es/ru) are detected; unmapped languages return an
+    §4.3 — mapped languages (en/es/ru/fr/de) are detected; unmapped languages return an
     empty set. */
 export function taggedSpeakerIds(
   sentences: Sentence[],

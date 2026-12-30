@@ -134,6 +134,23 @@ describe.each(Object.entries(LANGUAGES))('%s', (_, { language, name, tag, next, 
   });
 });
 
+/* A long sentence that the chapter repeats is placed on its first copy. */
+describe('a tag placed on an earlier copy of its words', () => {
+  const { name, next, on } = LANGUAGES.ru;
+  const tag = '— сказала Вера, улыбаясь.';
+  const lines = (last: string) => [`— Лодка, ${tag}`, 'Шёл дождь.', last].join('\n\n');
+
+  it('still takes the speech on its own line', () => {
+    expect(speakers('ru', name, [tag, on], lines(`— Пора, ${tag} ${on}`)).at(-1)).toBe('vera');
+  });
+
+  it('still does not take the next paragraph', () => {
+    expect(speakers('ru', name, [tag, next], lines(`— Пора, ${tag}\n\n${next}`)).at(-1)).toBe(
+      'narrator',
+    );
+  });
+});
+
 describe('a chapter whose lines break inside its paragraphs', () => {
   const half = 'Старая лодка медленно качалась у самого берега, и вода тихо';
   const rest = 'плескалась о доски, пока над рекой поднимался белый густой туман.';

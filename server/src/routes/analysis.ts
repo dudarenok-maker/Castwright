@@ -287,7 +287,11 @@ import { parseChapterStructure, type ParseChapterOptions } from '../analyzer/dia
 import { resolveWindows, type WindowRoster } from '../analyzer/dialogue-structure/windows.js';
 import { alignSentences, locateSentenceRanges } from '../analyzer/dialogue-structure/aligner.js';
 import { crossExamine } from '../analyzer/dialogue-structure/cross-examine.js';
-import { narrationInDashLines, splitLumpedDashLines } from '../analyzer/dialogue-structure/split-lumped.js';
+import {
+  narrationInDashLines,
+  onlyDashLineNarration,
+  splitLumpedDashLines,
+} from '../analyzer/dialogue-structure/split-lumped.js';
 import { annotateSceneBreaks } from '../analyzer/scene-breaks.js';
 import { escalateFlaggedWindows } from '../analyzer/dialogue-structure/escalation.js';
 import type { DecisionBucket, EngineReport, LanguageConventions } from '../analyzer/dialogue-structure/types.js';
@@ -3750,8 +3754,10 @@ export function runStructureEngine(args: {
 /** Whether the sentence at an index stands in a later paragraph of its chapter than the
     sentence before it (#6888). A blank line is a paragraph end; a single line break is one
     too, unless the chapter's lines break inside its paragraphs. A sentence whose place is
-    not found proves nothing. Read from the chapter text, one chapter when first asked, so
-    nothing is stored and a resumed chapter comes out like a fresh one. */
+    not found proves nothing. A long sentence that the chapter repeats is placed on its first
+    copy, so no paragraph ends where the sentence's own paragraph already holds the one
+    before it. Read from the chapter text, one chapter when first asked, so nothing is stored
+    and a resumed chapter comes out like a fresh one. */
 function paragraphStarts(
   sentences: SentenceOutput[],
   chapters: Array<{ id: number; body: string }>,
@@ -3770,10 +3776,16 @@ function paragraphStarts(
       conventions.dialogueOpen !== null,
     );
     const paragraphEnd = wrapped ? /\n\s*\n/ : /\n/;
+    const dash = conventions.dialogueOpen !== null;
+    const heldBefore = (index: number, end: number): boolean => {
+      const head = body.slice(0, end).split(paragraphEnd).at(-1)!;
+      return locateSentenceRanges([sentences[index]], head, dash)[0] !== null;
+    };
     for (let n = 1; n < at.length; n++) {
       const before = ranges[n - 1];
       const own = ranges[n];
-      if (before && own && paragraphEnd.test(body.slice(before.end, own.start))) starts.add(at[n]);
+      if (!before || !own || !paragraphEnd.test(body.slice(before.end, own.start))) continue;
+      if (!heldBefore(at[n - 1], own.start)) starts.add(at[n]);
     }
     return starts;
   };
@@ -3790,7 +3802,9 @@ function paragraphStarts(
 
     #6841 — in Russian narration inside a line opens with a dash as speech does, so what the
     chapter's structure reads as narration is kept. It is read here again and not marked on
-    the sentence, so a chapter resumed from the cache comes out like a fresh one.
+    the sentence, so a chapter resumed from the cache comes out like a fresh one. Words that
+    the chapter has only as such narration are kept also under the alignment floor; words that
+    it has as speech too are kept only where the reply lines up well enough to place them.
 
     #6888 — the line after a tag is taken only in the tag's own paragraph (`paragraphStarts`),
     in every language whose tags take it ('adjacent'). */
@@ -3832,7 +3846,13 @@ export function recoverNarratorLines(args: {
       conventions,
       splitLumped: false,
     });
-    if (read.wrapped || read.examined.report.flagOnly) continue;
+    if (read.wrapped) continue;
+    const isOnlyNarration = onlyDashLineNarration(read.paras, read.body, conventions);
+    for (const i of at) {
+      const taken = recovered.sentences[i].characterId !== sentences[i].characterId;
+      if (taken && isOnlyNarration(sentences[i].text)) narration.add(i);
+    }
+    if (read.examined.report.flagOnly) continue;
     for (const i of narrationInDashLines(read.alignment, read.paras, read.body, conventions)) {
       narration.add(at[i]);
     }
