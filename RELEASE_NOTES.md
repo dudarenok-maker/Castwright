@@ -30,6 +30,7 @@
 - **Re-voicing a series now separates a character from a voice she had borrowed, so designing her later leaves the lender's alone.** Characters that are re-voiced together still share one voice, even if one of them borrowed it. (#6585)
 - **Designing a voice no longer changes a linked character who was left on the old voice.** (#6597)
 - **Re-voicing a character in the whole series no longer changes somebody else who only shared her voice.** The same is true when you design a voice before you confirm the book's cast. (#6597)
+- **Re-voicing a series now changes nothing when the new voice's file is missing, in two more cases.** One is a character who speaks through a link to a book that can't be read right now. The other is a character on Kokoro, or another engine, whose own voice from My voices is gone. Before, they could be left without a voice. (#6798)
 - **In Chinese books, spoken lines now stay with the person who says them.** A line could go to whoever spoke next. Analyse a book again to get this. (#6491)
 - **Kokoro no longer stops the voice engine when Castwright is in a folder with a long path, and it now works when your Windows user name or folder has accents or other special letters.** (#6394)
 - **A damaged voice file now fails its chapter straight away.** If one character's voice file can't be loaded, Castwright tells you whose voice to design or clone again, instead of restarting the voice engine for minutes and pausing the queue. A designed or cloned voice's damaged Coqui copy is rebuilt from its saved recording first. (#6423)

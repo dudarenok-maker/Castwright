@@ -51,6 +51,9 @@ let makeBookId: (a: string, s: string, t: string) => string;
 let qwenVoicePtPath: (name: string) => string;
 let writeEntry: (e: any) => Promise<unknown>;
 let removeEntryDir: (uuid: string) => Promise<void>;
+let castAsRendered: typeof import('../tts/cast-as-rendered.js').castAsRendered;
+let pickVoiceForEngine: typeof import('../tts/voice-mapping.js').pickVoiceForEngine;
+let previewVoiceIdFor: typeof import('../tts/preview-voice-id.js').previewVoiceIdFor;
 const fetchMock = vi.fn();
 
 const bookDir = (t: string, series = SERIES) => join(workspaceRoot, 'books', AUTHOR, series, t);
@@ -154,6 +157,12 @@ const heard = (t: string, id = 'wren'): string => {
   const key = keyPlayed(readRow(t, id));
   return key && existsSync(qwenVoicePtPath(key)) ? readPt(key) : '';
 };
+/** What the render plays for the row once it speaks Qwen again, its link followed. */
+const onQwen = async (t: string, id = 'wren'): Promise<string> => {
+  const shown = (await castAsRendered(readRows(t) as never[])).find((c: Row) => c.id === id);
+  const key = pickVoiceForEngine('qwen', shown as never);
+  return key && existsSync(qwenVoicePtPath(key)) ? readPt(key) : '';
+};
 const lookUp = (t: string, id: string) => ({ row: readRow(t, id), heard: heard(t, id) });
 
 /** Each design writes other bytes, as the real engine does. */
@@ -203,12 +212,17 @@ beforeAll(async () => {
   vi.stubGlobal('fetch', fetchMock);
   const { voiceOverrideLinkedRouter } = await import('./voice-override-linked.js');
   const { qwenVoiceRouter } = await import('./qwen-voice.js');
+  const { voicesRouter } = await import('./voices.js');
+  ({ castAsRendered } = await import('../tts/cast-as-rendered.js'));
+  ({ pickVoiceForEngine } = await import('../tts/voice-mapping.js'));
+  ({ previewVoiceIdFor } = await import('../tts/preview-voice-id.js'));
   ({ writeEntry, removeEntryDir } = await import('../workspace/voice-library.js'));
   ({ makeBookId, qwenVoicePtPath } = await import('../workspace/paths.js'));
   app = express();
   app.use(express.json());
   app.use('/api/books', voiceOverrideLinkedRouter);
   app.use('/api/books', qwenVoiceRouter);
+  app.use('/api/voices', voicesRouter);
 });
 
 beforeEach(() => {
@@ -1168,6 +1182,55 @@ describe('a character\'s own old voice, approved for the series (#6792)', () => 
       expect(heard(THREE)).toBe('THREE-VOICE');
     });
 
+    it('is refused when a book speaks only through a link to a book that cannot be read (#6798)', async () => {
+      setUp();
+      goneOne();
+      writePt('qwen-four-uuid', 'FOUR-VOICE');
+      writeBook(FOUR, 1, [designed('four-uuid')], 'Another Series');
+      const link = { bookId: bookId(FOUR, 'Another Series'), characterId: 'wren', bookTitle: FOUR, confidence: 1 };
+      writeBook(TWO, 2, [row('wren', { matchedFrom: link })]);
+      writeBook(THREE, 3, [row('wren')]);
+      const good = readFileSync(castPath(FOUR, 'Another Series'), 'utf8');
+      writeFileSync(castPath(FOUR, 'Another Series'), '{ not json');
+
+      const res = await refusedWhole(ONE, 'qwen-one-uuid');
+
+      expect(res.body.failed[0].error).toBe(refusal);
+      writeFileSync(castPath(FOUR, 'Another Series'), good);
+      expect(await onQwen(TWO)).toBe('FOUR-VOICE');
+    });
+
+    it.each([
+      ['', false],
+      [', though its uuid has a file', true],
+    ])('is refused when it is a My voice with neither entry nor file and the row speaks Kokoro%s (#6798)', async (_what, own) => {
+      setUp();
+      if (own) writePt('qwen-one-uuid', 'ONE-VOICE');
+      goneOne({
+        ttsEngine: 'kokoro',
+        overrideTtsVoices: { qwen: mySlot(), kokoro: { name: 'bf_emma' } },
+      });
+      expect((await refusedWhole(ONE, 'qwen-lib-1')).body.failed[0].error).toBe(refusal);
+    });
+
+    it('does not stop a My voice with a file and no entry, on a row that speaks Kokoro (#6798)', async () => {
+      setUp();
+      writePt('qwen-lib-1', 'LIBRARY-VOICE');
+      goneOne({ ttsEngine: 'kokoro', overrideTtsVoices: { qwen: mySlot(), kokoro: { name: 'bf_emma' } } });
+      expect((await windowApprove(ONE, 'wren', 'qwen-lib-1')).body.updated.map((u: Row) => u.bookId)).toEqual([bookId(ONE)]);
+      expect(heard(ONE)).toBe('LIBRARY-VOICE');
+    });
+
+    it('still says a cloned My voice is kept when its entry and file are gone (#6798)', async () => {
+      setUp();
+      goneOne({
+        ttsEngine: 'kokoro',
+        overrideTtsVoices: { qwen: mySlot('cloned'), kokoro: { name: 'bf_emma' } },
+      });
+      const res = await windowApprove(ONE, 'wren', 'qwen-lib-1');
+      expect(res.body.failed.find((f: Row) => f.bookId === bookId(ONE)).reason).toBe('clone_protected');
+    });
+
     it.each([
       ['a voice of another engine', { engine: 'kokoro', name: 'bf_emma' }],
       ['a clear', null],
@@ -1368,4 +1431,268 @@ describe('a character\'s own old voice, approved for the series (#6792)', () => 
     await refusedWhole(from, 'qwen-wren');
     expect(heard(ONE)).toBe('ONE-VOICE');
   });
+});
+
+/* #6798 -- a voice of another engine, or a clear, says nothing about the Qwen voices of the group. */
+describe('a series write that names no Qwen voice (#6798)', () => {
+  const FOUR = 'Book Four';
+  const FAR = 'Another Series';
+  const send = (override: unknown, from = ONE) =>
+    request(app).post(`/api/books/${bookId(from)}/cast/wren/voice-override-linked`).send({ override });
+  const put = (voiceId: string, body: Row) => request(app).put(`/api/voices/${voiceId}/override`).send(body);
+  const emma = { engine: 'kokoro', name: 'bf_emma' };
+  const others = [
+    emma,
+    { engine: 'coqui', name: 'Damien Black' },
+    { engine: 'gemini', name: 'Puck' },
+    { engine: 'piper', name: 'en_GB-alba' },
+  ];
+  const ids = ({ voiceId, voiceUuid, sharedVoiceId, ownVoiceId, matchedFrom }: Row) => ({
+    voiceId,
+    voiceUuid,
+    sharedVoiceId,
+    ownVoiceId,
+    matchedFrom,
+  });
+  const link = (t: string, series = SERIES) => ({
+    matchedFrom: { bookId: bookId(t, series), characterId: 'wren', bookTitle: t, confidence: 1 },
+  });
+  const oldVoice = { ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-sparrow' } } };
+
+  /* Book Three's row, and the Qwen voice she plays. */
+  const voices: Array<[string, () => Row, string]> = [
+    ['a voice with an id', () => designed('three-uuid', { voiceId: 'wren-sparrow' }), 'THREE-VOICE'],
+    ['an old voice under her link id', () => row('wren', { voiceId: 'sparrow', ...oldVoice }), 'SPARROW-VOICE'],
+    [
+      'an old voice in the old single field',
+      () => row('wren', { voiceId: 'sparrow', overrideTtsVoice: { engine: 'qwen', name: 'qwen-sparrow' } }),
+      'SPARROW-VOICE',
+    ],
+    ['a My voice', () => designed('three-uuid', { overrideTtsVoices: { qwen: mySlot() } }), 'LIBRARY-VOICE'],
+    ['a My voice and no id', () => row('wren', { overrideTtsVoices: { qwen: mySlot() } }), 'LIBRARY-VOICE'],
+    ['a voice she only reaches through her link', () => row('wren', link(FOUR, FAR)), 'FOUR-VOICE'],
+  ];
+
+  /** Book One has a voice, Book Two has none, Book Three the given row. */
+  const setUp = async (three: Row) => {
+    writePt('qwen-one-uuid', 'ONE-VOICE');
+    writePt('qwen-three-uuid', 'THREE-VOICE');
+    writePt('qwen-sparrow', 'SPARROW-VOICE');
+    writePt('qwen-four-uuid', 'FOUR-VOICE');
+    writePt('qwen-lib-1', 'LIBRARY-VOICE');
+    await libraryEntry();
+    writeBook(FOUR, 1, [designed('four-uuid')], FAR);
+    writeBook(ONE, 1, [designed('one-uuid')]);
+    writeBook(TWO, 2, [row('wren')]);
+    writeBook(THREE, 3, [three]);
+  };
+  beforeEach(() => {
+    designsDiffer();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  it('Kokoro for the series and back to Qwen: each book plays the voice it had', async () => {
+    await setUp(designed('three-uuid'));
+
+    const res = await send(emma);
+
+    expect([res.status, res.body.failed]).toEqual([200, []]);
+    expect(res.body.updated).toHaveLength(3);
+    for (const [t, name] of [
+      [ONE, 'qwen-one-uuid'],
+      [THREE, 'qwen-three-uuid'],
+    ]) {
+      expect(readRow(t)).toMatchObject({ ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'bf_emma' } } });
+      const back = await put('wren', { override: { engine: 'qwen', name }, scope: 'book', bookId: bookId(t) });
+      expect(back.status).toBe(200);
+      expect(readRow(t).ttsEngine).toBe('qwen');
+    }
+    expect([heard(ONE), heard(THREE)]).toEqual(['ONE-VOICE', 'THREE-VOICE']);
+  });
+
+  it.each(others.flatMap((o) => voices.map(([what, three, voice]) => [o.engine, what, o, three, voice] as const)))(
+    'a %s voice leaves another book %s',
+    async (_engine, _what, override, three, voice) => {
+      await setUp(three());
+      const before = readRow(THREE);
+      expect(await onQwen(THREE)).toBe(voice);
+
+      const res = await send(override);
+
+      expect(res.body.failed).toEqual([]);
+      const after = readRow(THREE);
+      expect(after.ttsEngine).toBe(override.engine);
+      expect(after.overrideTtsVoices[override.engine]).toEqual({ name: override.name });
+      expect(ids(after)).toEqual(ids(before));
+      if (before.overrideTtsVoices) expect(after.overrideTtsVoices.qwen).toEqual(before.overrideTtsVoices.qwen);
+      expect([await onQwen(ONE), await onQwen(THREE)]).toEqual(['ONE-VOICE', voice]);
+    },
+  );
+
+  it.each(voices)('a clear takes the voice off and leaves the ids: %s', async (_what, three) => {
+    await setUp(three());
+    const before = readRow(THREE);
+    expect((await send(null)).body.failed).toEqual([]);
+    expect(readRow(THREE).overrideTtsVoices).toBeUndefined();
+    expect(ids(readRow(THREE))).toEqual(ids(before));
+  });
+
+  it('after a clear, a Kokoro voice still leaves each book its own id, so its voice can be chosen again', async () => {
+    await setUp(designed('three-uuid'));
+    await send(null);
+    await send(emma);
+    expect([ONE, THREE].map((t) => readRow(t).voiceUuid)).toEqual(['one-uuid', 'three-uuid']);
+    await put('wren', {
+      override: { engine: 'qwen', name: 'qwen-three-uuid' },
+      scope: 'book',
+      bookId: bookId(THREE),
+    });
+    expect(heard(THREE)).toBe('THREE-VOICE');
+  });
+
+  it('leaves the ids of a book that speaks through a link to a book that cannot be read', async () => {
+    await setUp(row('wren', link(FOUR, FAR)));
+    const good = readFileSync(castPath(FOUR, FAR), 'utf8');
+    writeFileSync(castPath(FOUR, FAR), '{ not json');
+    await send(emma);
+    writeFileSync(castPath(FOUR, FAR), good);
+    expect(await onQwen(THREE)).toBe('FOUR-VOICE');
+  });
+
+  it('leaves another book its voice when the opened one has none', async () => {
+    await setUp(designed('three-uuid', { voiceId: 'sparrow' }));
+    const before = ids(readRow(THREE));
+    await send(emma, TWO);
+    expect(ids(readRow(THREE))).toEqual(before);
+    expect([await onQwen(ONE), await onQwen(THREE)]).toEqual(['ONE-VOICE', 'THREE-VOICE']);
+  });
+
+  /* What the shared id is for: she sounds like the opened book now, and goes on doing so. */
+  it.each([
+    ['with an id', () => designed('one-uuid')],
+    [
+      'from before voice ids',
+      () => row('wren', { ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-wren' } } }),
+    ],
+  ])('a book with no Qwen voice shares the voice %s of the opened one, so a later design reaches both', async (_what, one) => {
+    await setUp(designed('three-uuid'));
+    writePt('qwen-wren', 'OLD-VOICE');
+    writeBook(ONE, 1, [one()]);
+    writeBook(TWO, 2, [row('wren-2', { voiceId: 'elsewhere' })]);
+
+    await send(emma);
+
+    expect(readRow(TWO, 'wren-2')).toMatchObject({ voiceId: 'wren', sharedVoiceId: 'wren' });
+    expect((await windowDesign(TWO, 'wren-2')).status).toBe(200);
+    expect(await onQwen(ONE)).toBe('DESIGN-1');
+    expect(await onQwen(THREE)).toBe('THREE-VOICE');
+  });
+
+  it.each([
+    ['voice', {}, 'ONE-VOICE'],
+    ['uuid, with a My voice,', { overrideTtsVoices: { qwen: mySlot() } }, 'LIBRARY-VOICE'],
+  ])('a row on the same %s as the opened one gets the shared link id as well', async (_what, extra, voice) => {
+    await setUp(designed('three-uuid'));
+    writeBook(TWO, 2, [designed('one-uuid', { voiceId: 'elsewhere', ...extra }, 'wren-2')]);
+    await send(emma);
+    expect(readRow(TWO, 'wren-2')).toMatchObject({ voiceId: 'wren', sharedVoiceId: 'wren', voiceUuid: 'one-uuid' });
+    expect(await onQwen(TWO, 'wren-2')).toBe(voice);
+  });
+
+  it('gives a row the shared id over that of a character whose link she only borrowed', async () => {
+    await setUp(designed('three-uuid'));
+    writePt('qwen-bob-uuid', 'BOB-VOICE');
+    writeBook(TWO, 2, [
+      designed('bob-uuid', { name: 'Bob' }, 'bob'),
+      row('wren', { voiceId: 'bob', voiceUuid: 'bob-uuid', matchedFrom: { confidence: 1 } }),
+    ]);
+    await send(emma);
+    expect(readRow(TWO)).toMatchObject({ voiceId: 'wren', voiceUuid: 'one-uuid' });
+  });
+
+  it('leaves a row her old voice under the link of a character she only borrowed it from', async () => {
+    await setUp(designed('three-uuid'));
+    writePt('qwen-bob', 'BOB-VOICE');
+    writeBook(TWO, 2, [row('wren', { voiceId: 'bob', matchedFrom: { confidence: 1 }, ...oldVoice })]);
+    const before = ids(readRow(TWO));
+    await send(emma);
+    expect(ids(readRow(TWO))).toEqual(before);
+    expect(await onQwen(TWO)).toBe('BOB-VOICE');
+  });
+
+  it('gives a row the shared id over one with no file behind it', async () => {
+    await setUp(designed('three-uuid'));
+    writeBook(TWO, 2, [row('wren', { voiceUuid: 'never-designed' })]);
+    await send(emma);
+    expect(readRow(TWO).voiceUuid).toBe('one-uuid');
+  });
+
+  describe('somebody else is on the voice of the opened book too', () => {
+    const marlow = () => designed('one-uuid', { name: 'Marlow' }, 'marlow');
+
+    it('the rows on that voice move to one copy together, and the others keep theirs', async () => {
+      await setUp(designed('three-uuid'));
+      writeBook(ONE, 1, [designed('one-uuid'), marlow()]);
+      writeBook(TWO, 2, [designed('one-uuid', { voiceId: 'elsewhere' })]);
+      const preview = previewVoiceIdFor('qwen-one-uuid', bookId(THREE), 'wren');
+      const manifest = join(dirname(qwenVoicePtPath('x')), `${preview}.json`);
+      writeFileSync(manifest, JSON.stringify({ rowMovedTo: 'qwen-three-uuid' }));
+
+      await send(emma);
+
+      const { voiceUuid } = readRow(ONE);
+      expect(voiceUuid).not.toBe('one-uuid');
+      expect(readRow(TWO).voiceUuid).toBe(voiceUuid);
+      expect(readRow(THREE).voiceUuid).toBe('three-uuid');
+      expect([await onQwen(ONE), await onQwen(TWO), await onQwen(THREE)]).toEqual(['ONE-VOICE', 'ONE-VOICE', 'THREE-VOICE']);
+      expect(readRow(ONE, 'marlow').voiceUuid).toBe('one-uuid');
+      /* A preview of a row that did not move is not told that it did. */
+      expect(JSON.parse(readFileSync(manifest, 'utf8')).rowMovedTo).toBe('qwen-three-uuid');
+    });
+
+    it('a book on that voice keeps it when the opened one plays a My voice instead', async () => {
+      await setUp(designed('three-uuid'));
+      writeBook(ONE, 1, [designed('one-uuid', { overrideTtsVoices: { qwen: mySlot() } }), marlow()]);
+      writeBook(TWO, 2, [designed('one-uuid')]);
+      await send(emma);
+      expect([await onQwen(ONE), await onQwen(TWO), await onQwen(THREE)]).toEqual([
+        'LIBRARY-VOICE',
+        'ONE-VOICE',
+        'THREE-VOICE',
+      ]);
+      expect(readRow(ONE).voiceUuid).not.toBe('one-uuid');
+      expect(readRow(TWO).overrideTtsVoices.qwen.name).toBe('qwen-one-uuid');
+    });
+
+    it('a book with no voice stays on one id with the opened one when that voice has no file', async () => {
+      await setUp(designed('three-uuid'));
+      rmSync(qwenVoicePtPath('qwen-one-uuid'));
+      writeBook(ONE, 1, [designed('one-uuid'), marlow()]);
+      await send(emma);
+      expect(readRow(ONE).voiceUuid).not.toBe('one-uuid');
+      expect(readRow(TWO).voiceUuid).toBe(readRow(ONE).voiceUuid);
+    });
+
+    it('a clear takes the opened row off that voice, as before', async () => {
+      await setUp(designed('three-uuid'));
+      writeBook(ONE, 1, [designed('one-uuid'), marlow()]);
+      await send(null);
+      expect(readRow(ONE)).not.toHaveProperty('voiceUuid');
+      expect(readRow(THREE).voiceUuid).toBe('three-uuid');
+    });
+  });
+
+  /* The drawer's own write, by voice id. */
+  it.each(['series', 'workspace'].flatMap((scope) => [...others, null].map((o) => [scope, o?.engine ?? 'a clear', o] as const)))(
+    'the write by voice id leaves every book its ids: scope %s, %s',
+    async (scope, _engine, override) => {
+      await setUp(designed('three-uuid'));
+      const before = [ONE, TWO, THREE].map((t) => ids(readRow(t)));
+      const res = await put('wren', { override, scope, bookId: bookId(ONE) });
+      expect(res.status).toBeLessThan(300);
+      expect([ONE, TWO, THREE].map((t) => ids(readRow(t)))).toEqual(before);
+      if (override) expect([await onQwen(ONE), await onQwen(THREE)]).toEqual(['ONE-VOICE', 'THREE-VOICE']);
+    },
+  );
 });
