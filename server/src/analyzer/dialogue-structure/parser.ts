@@ -1202,11 +1202,20 @@ const WRITTEN_RE =
 
 /* #6720 — three more signs in front of a `…字`: a pointing word, a word of thinking or
    mentioning, and what stands on a thing one writes on. `说起` is left out: it holds a
-   verb of saying. */
-const MENTIONED_RE =
-  /(?:[这這那](?:个|個)?|此|讲起|講起|提起|提到|想起|记起|記起|忘了|懂得|不懂|解释|解釋|(?:[纸紙信碑牌门門墙牆墻布]|封面|屏幕|螢幕)[上里裡裏](?:只有|仍是|有|是))$/u;
+   verb of saying. A pointing word counts only where it opens its clause or follows such
+   a word (or `以为` and the like): after any other verb (`甩下那个“滚”字`) the piece may
+   well be said. What is inside a door or a wall is heard, not read, so `里` counts for
+   paper, a letter and a cover only. */
+const MENTION_WORDS = '讲起|講起|提起|提到|想起|记起|記起|忘了|懂得|不懂|解释|解釋';
+const MENTIONED_RE = new RegExp(
+  `(?:(?:(?:^|[，,。！？!?；;：:\\n])\\s*|${MENTION_WORDS}|以为|以為|觉得|覺得|认为|認為)` +
+    '(?:[这這那](?:个|個)?|此)' +
+    `|${MENTION_WORDS}` +
+    '|(?:(?:[纸紙信]|封面)[上里裡裏]|(?:[碑牌门門墙牆墻布]|屏幕|螢幕)上)(?:只有|仍是|有|是))$',
+  'u',
+);
 /* A sound let out in the same clause voices the piece, whatever it points at. */
-const VOICED_RE = /[发發]出|迸出|吐出|[挤擠]出|蹦出|喝出|嚷|吼|[念唸]出|叫出/u;
+const VOICED_RE = /[发發]出|[脱脫]口|迸出|吐出|[挤擠]出|蹦出|喝出|嚷|吼|[念唸]出|叫出/u;
 
 /** #6720 — a term quoted inside narration. It takes a positive sign of one: the narrator
     reads a term, and a spoken line taken for a term overrules a model that had it right,
