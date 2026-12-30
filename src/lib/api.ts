@@ -11142,10 +11142,13 @@ async function realDeleteVoiceLibrary(
     if (body?.code === 'scan_blind') throw new VoiceLibraryScanBlindError(body.error);
     return body;
   }
-  if (!res.ok)
-    throw new Error(
-      `Voice library delete failed (${res.status}): ${(await res.text()) || res.statusText}`,
+  if (!res.ok) {
+    const failure = new Error(
+      (await failureSentence(res)) ?? 'The voice could not be deleted. Try again.',
     );
+    /* #6857 — 404: already gone. The delete flow tells it by this code. */
+    throw res.status === 404 ? Object.assign(failure, { code: 'not_found' }) : failure;
+  }
   return res.json();
 }
 
