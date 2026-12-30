@@ -32,11 +32,11 @@
 import { dirname, join, relative, resolve } from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
 import { BOOKS_ROOT, castJsonPath, castReuseCarryoverJsonPath, stateJsonPath } from './paths.js';
-import { onRecheck } from './rename-optional.js';
+import { ABSENT_RECHECK_MS, onRecheck } from './rename-optional.js';
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
 import type { OwnStamp } from './separated-voices.js';
-import { loadCastIdHistory } from '../store/cast-id-history.js';
+import { loadCastIdHistoryWithStatus, type CastIdHistory } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { dropStaleVariants, qwenVariantBaseKey } from './variant-base-rev.js';
@@ -288,6 +288,39 @@ export interface LinkFollower {
 
 const rowKey = (dir: string, id: string): string => `${resolve(dir)}|${id}`;
 
+/** A book's id history, by its folder. */
+export type Histories = (dir: string) => Promise<CastIdHistory>;
+
+/* #6735 -- cast-id-history.json can be hidden briefly, so an absent one is looked at again. Most
+   books have none: all are read together, and the absent ones share one wait. */
+async function readHistories(dirs: string[]): Promise<Map<string, CastIdHistory>> {
+  const out = new Map<string, CastIdHistory>();
+  /* Answers the folders where it found no file. */
+  const look = async (list: string[]): Promise<string[]> => {
+    const reads = await Promise.all(
+      list.map(async (dir) => ({ dir, ...(await loadCastIdHistoryWithStatus(dir)) })),
+    );
+    for (const r of reads) out.set(resolve(r.dir), r.history);
+    return reads.filter((r) => r.status === 'absent').map((r) => r.dir);
+  };
+  const absent = await look(dirs);
+  if (absent.length) {
+    await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
+    await look(absent);
+  }
+  return out;
+}
+
+/* One read for all of `dirs`, made when a link first names an id its book does not have now: with
+   no such link nothing is read and nothing waits. */
+function sharedHistories(dirs: string[]): Histories {
+  let all: ReturnType<typeof readHistories> | undefined;
+  return async (dir) => {
+    all ??= readHistories(dirs);
+    return (await all).get(resolve(dir)) ?? (await readHistories([dir])).get(resolve(dir))!;
+  };
+}
+
 /* What "holds the voice" means: a row on the uuid, or (for a row that never got a
    uuid) a row on the same legacy key `qwen-<voiceId ?? id>`. */
 export type VoiceHolds = (row: CastRow) => boolean;
@@ -322,6 +355,7 @@ async function chainFollowers(
   holds: VoiceHolds,
   others: OtherBook[],
   declined: ReadonlySet<string>,
+  histories: Histories,
   /* X's own rows, when they are not in cast.json. */
   ownRows?: CastRow[],
   /* A row that is no follower, but whose own followers count. */
@@ -332,23 +366,27 @@ async function chainFollowers(
   const selfBookId = knownBookId ?? (await readBookId(selfDir));
   if (!selfBookId) return []; // a book with no id cannot be named by a link
   type Resolver = ReturnType<typeof buildCastResolver<CastRow>>;
+  const rowsByDir = new Map<string, CastRow[]>();
   const resolvers = new Map<string, Resolver>();
-  const resolverFor = async (dir: string, rows: () => Promise<CastRow[]>): Promise<Resolver> => {
-    let r = resolvers.get(dir);
-    if (!r) {
-      r = buildCastResolver<CastRow>(await rows(), await loadCastIdHistory(dir));
-      resolvers.set(dir, r);
-    }
-    return r;
-  };
   interface Node {
     dir: string;
     bookId: string;
     id: string;
     rows: () => Promise<CastRow[]>;
   }
-  const names = async (z: Node, characterId: string): Promise<boolean> =>
-    characterId === z.id || (await resolverFor(z.dir, z.rows)).resolve(characterId)?.character.id === z.id;
+  const names = async (z: Node, characterId: string): Promise<boolean> => {
+    if (characterId === z.id) return true;
+    let rows = rowsByDir.get(z.dir);
+    if (!rows) rowsByDir.set(z.dir, (rows = await z.rows()));
+    /* An id the book has now is that row: no history can make it Z. */
+    if (rows.some((c) => c.id === characterId)) return false;
+    let resolver = resolvers.get(z.dir);
+    if (!resolver) {
+      resolver = buildCastResolver<CastRow>(rows, await histories(z.dir));
+      resolvers.set(z.dir, resolver);
+    }
+    return resolver.resolve(characterId)?.character.id === z.id;
+  };
 
   const selfRows = async () =>
     ownRows ?? (await onRecheck(() => readJson<CastFile>(castJsonPath(selfDir))))?.characters ?? []; // #6665
@@ -383,6 +421,9 @@ export interface VoiceScan {
   lostCast?: string;
   /** Every other book's readable cast, as this scan read it. */
   books: OtherBook[];
+  /** #6735 -- the id histories of this scan's books and X's own: a plan made from the scan takes
+      these, so the wait is paid once. */
+  histories: Histories;
   /** #6597 -- other books that wait to be analysed again, their rows read from the reuse
       carryover. Kept out of `books`: whoever writes those writes cast.json. */
   waiting: OtherBook[];
@@ -436,7 +477,8 @@ export async function scanVoiceHolders(
   const endMoveGuard = beginMoveGuard();
   const { books, waiting, unreadableDirs, unreadable, lost } = await loadOtherBooks(selfDir, true);
   const declined = new Set([...(character.declinedVoiceFrom ?? []), ...(fromBookId ? [fromBookId] : [])]);
-  const followers = await chainFollowers(selfDir, character, holds, books, declined);
+  const histories = sharedHistories([selfDir, ...[...books, ...waiting].map((b) => b.dir)]);
+  const followers = await chainFollowers(selfDir, character, holds, books, declined, histories);
   /* F1 (owner decision: refuse while unreadable) — every link is series-scoped
      (link-prior, the linker and Confirm's matcher all are), so only a book of X's
      own series can be in its chain. A declined book is never a follower (P10-1),
@@ -464,7 +506,7 @@ export async function scanVoiceHolders(
     b.known ? !!b.bookId && !declined.has(b.bookId) && sameSeries(b.series) : b.rows ? linksIntoChain(b.rows) : true,
   );
   const stranded =
-    character.declinedVoiceFrom?.length && character.voiceUuid ? await chainFollowers(selfDir, character, leftBehind, books, declined) : [];
+    character.declinedVoiceFrom?.length && character.voiceUuid ? await chainFollowers(selfDir, character, leftBehind, books, declined, histories) : [];
   const followed = new Set(followers.map((f) => rowKey(f.dir, f.characterId)));
   const holderBookIds = new Set<string>();
   let heldElsewhere = false;
@@ -480,7 +522,7 @@ export async function scanVoiceHolders(
      cast.json. */
   const waitingOnVoice = waiting.some((b) => b.rows.some(holds));
   const followedWaiting = new Set(
-    (waitingOnVoice ? await chainFollowers(selfDir, character, holds, [...books, ...waiting], declined) : []).map((f) =>
+    (waitingOnVoice ? await chainFollowers(selfDir, character, holds, [...books, ...waiting], declined, histories) : []).map((f) =>
       rowKey(f.dir, f.characterId),
     ),
   );
@@ -498,6 +540,7 @@ export async function scanVoiceHolders(
   const unreadableBookIds = bookIdsOf(unreadable);
   return {
     books,
+    histories,
     waiting,
     followers,
     heldElsewhere,
@@ -546,7 +589,7 @@ export async function voiceFileRenderedOutside(
       if (!written) continue;
       mine.add(rowKey(book.dir, id));
       const others = books.filter((o) => o !== book) as OtherBook[];
-      for (const f of await chainFollowers(resolve(book.dir), written, holds, others, new Set())) {
+      for (const f of await chainFollowers(resolve(book.dir), written, holds, others, new Set(), scan.histories)) {
         mine.add(rowKey(f.dir, f.characterId));
       }
     }
@@ -614,7 +657,7 @@ interface Library {
   linked(at: At): Promise<At | undefined>;
 }
 
-function libraryOf(books: OtherBook[]): Library {
+function libraryOf(books: OtherBook[], histories: Histories): Library {
   const byId = new Map<string, { book: OtherBook; rows: Map<string, CastRow> }>();
   for (const book of [...books].reverse()) {
     if (book.bookId) byId.set(book.bookId, { book, rows: new Map([...book.rows].reverse().map((c) => [c.id, c])) });
@@ -631,7 +674,7 @@ function libraryOf(books: OtherBook[]): Library {
       if (!found) {
         let resolver = resolvers.get(there.book);
         if (!resolver) {
-          resolver = buildCastResolver<CastRow>(there.book.rows, await loadCastIdHistory(there.book.dir));
+          resolver = buildCastResolver<CastRow>(there.book.rows, await histories(there.book.dir));
           resolvers.set(there.book, resolver);
         }
         found = resolver.resolve(id)?.character;
@@ -907,6 +950,8 @@ export async function planVoiceGroups(
   leaving = false,
   unreadable: ReadonlySet<string> = new Set(),
   writerBookId?: string,
+  /* The scan's, when `others` came from one. */
+  histories: Histories = sharedHistories([resolve(bookDir), ...others.map((b) => b.dir)]),
 ): Promise<VoiceGroups> {
   const selfDir = resolve(bookDir);
   const selfRows = (await onRecheck(() => readJson<CastFile>(castJsonPath(selfDir))))?.characters ?? []; // #6665
@@ -941,7 +986,7 @@ export async function planVoiceGroups(
       return record?.from.includes(key) ? record.groupRoot : undefined;
     };
   /* #6597 -- the left-behind group on `key` that `at` is in. */
-  const library = libraryOf(books);
+  const library = libraryOf(books, histories);
   const leftOn = new Map<string, ReturnType<typeof leftGroupsOn>>();
   const leftGroup = async (at: At, key: string): Promise<VoiceGroup | undefined> => {
     if (!leftOn.has(key)) leftOn.set(key, leftGroupsOn(library, key, copyGroupOf(key), unreadable));
@@ -976,7 +1021,7 @@ export async function planVoiceGroups(
       const id: string = mf.characterId ?? at.row.id;
       const row: CastRow | undefined =
         book.rows.find((c) => c.id === id) ??
-        buildCastResolver<CastRow>(book.rows, await loadCastIdHistory(book.dir)).resolve(id)?.character;
+        buildCastResolver<CastRow>(book.rows, await histories(book.dir)).resolve(id)?.character;
       at = row && !seen.has(rowKey(book.dir, row.id)) && (keys.has(keyOf(row)) || !hasSlot(row as never))
         ? { book, row }
         : undefined;
@@ -992,6 +1037,7 @@ export async function planVoiceGroups(
       books.filter((b) => resolve(b.dir) !== resolve(book.dir)),
       /* Unlike a separation: a row that links to her now is her, whatever she once declined. */
       new Set(),
+      histories,
       book.rows,
       (y) => !hasSlot(y as never),
       book.bookId,
@@ -1063,7 +1109,7 @@ const bookLabel = (dir: string, title: string | undefined): string =>
 export async function unmovableHolderBook(
   bookDir: string,
   holds: VoiceHolds,
-  seen?: Pick<VoiceScan, 'books' | 'waiting' | 'unreadableBookIds'>,
+  seen?: Pick<VoiceScan, 'books' | 'waiting' | 'unreadableBookIds'> & Partial<Pick<VoiceScan, 'histories'>>,
 ): Promise<string | null> {
   const selfDir = resolve(bookDir);
   let read = seen;
@@ -1077,7 +1123,7 @@ export async function unmovableHolderBook(
   const selfRows = (await onRecheck(() => readJson<CastFile>(castJsonPath(selfDir))))?.characters ?? []; // #6665
   const { bookId, series } = await readBookIdentity(selfDir);
   const all = [{ dir: selfDir, bookId, series, rows: selfRows }, ...others];
-  const library = libraryOf(all);
+  const library = libraryOf(all, read.histories ?? sharedHistories(all.map((b) => b.dir)));
   const isLeft = async (at: At): Promise<boolean> => {
     const groups = await leftGroupsOn(library, qwenStorageKey(at.row, at.row.id), undefined, read.unreadableBookIds);
     return [...groups.values()].some((g) => g.members.some((m) => atKey(m) === atKey(at)));

@@ -134,6 +134,8 @@ const hide = vi.hoisted(() => {
   return h;
 });
 
+/* #6735 -- every look at a cast-id-history.json, in order. */
+const historyLooks = vi.hoisted(() => ({ on: false, paths: [] as string[] }));
 /* #6665 -- the Nth look at `book`'s cast.json made directly by `from` finds nothing. */
 const castFault = vi.hoisted(() => ({ from: '', book: '', skip: 0, inScans: false }));
 /* #6665 -- the Nth look that would find a My voices entry's folder finds nothing. */
@@ -142,6 +144,7 @@ vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
   const existsSync = (path: Parameters<typeof actual.existsSync>[0]) => {
     const found = actual.existsSync(path);
+    if (historyLooks.on && String(path).endsWith('cast-id-history.json')) historyLooks.paths.push(String(path));
     if (hide.now(String(path))) return false;
     if (castFault.from && String(path).endsWith('cast.json') && String(path).includes(castFault.book)) {
       const limit = Error.stackTraceLimit;
@@ -3965,6 +3968,76 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
     const scan = await scanVoiceHolders(bookDir('Book Two'), sparrow, () => true);
     expect(castFault.from).toBe(''); // the fault fired
     expect(scan.followers.map((f) => f.bookId)).toContain(bookId('Book Three'));
+  });
+
+  /* #6735 -- Book Three names Sparrow by an id she has retired: Book Two's history is all that
+     says it is her. */
+  async function retiredLink(by: Who) {
+    await start({ here: false, confirmed: true, marks: [], by: 'Two' });
+    patch('Book Three', SPARROW, {
+      matchedFrom: { ...readRow('Book Three', SPARROW).matchedFrom, characterId: 'old-sparrow' },
+    });
+    return at(by, false);
+  }
+
+  it.each(
+    (['the JSON design', 'Keep'] as const).flatMap((route) =>
+      (['Wren', 'Two', 'Three'] as const).flatMap((by) =>
+        ['', 'planVoiceGroups'].map((from) => [route, by, from] as const),
+      ),
+    ),
+  )('%s by %s: a retired id history hidden for one look (from "%s") costs nobody a voice (#6735)', async (route, by, from) => {
+    const [t, id] = await retiredLink(by);
+    writeFileSync(
+      join(bookDir('Book Two'), '.audiobook', 'cast-id-history.json'),
+      JSON.stringify({ schema: 1, supersededBy: { 'old-sparrow': SPARROW } }),
+    );
+    Object.assign(hide, { file: join('Book Two', '.audiobook', 'cast-id-history.json'), from, looks: 1 });
+    await routes[route](t, id);
+    hide.file = '';
+    const wren = readRow('Book One', 'wren');
+    expect(new Set(group().map((r) => r.voiceUuid)).size).toBe(1);
+    if (by === 'Wren') for (const r of group()) expect(ptOf(r)).toBe('WREN-VOICE');
+    else expect(readPt(`qwen-${wren.voiceUuid}`)).toBe('WREN-VOICE');
+  });
+
+  /* #6735 -- a pass is one look at each history asked for. Read together, a scan that reads makes
+     two (the look and the shared recheck) however many books there are; read one book after
+     another, it makes one per book. */
+  function historyPasses() {
+    let passes = 0;
+    let seen = new Set<string>();
+    for (const path of historyLooks.paths) {
+      if (!passes || seen.has(path)) {
+        passes++;
+        seen = new Set();
+      }
+      seen.add(path);
+    }
+    return passes;
+  }
+  async function designCountingHistories(t: string, id: string, preview: boolean) {
+    for (let n = 5; n < 30; n++) writeBook(`Book ${n}`, n, [row(`other-${n}`)]);
+    Object.assign(historyLooks, { on: true, paths: [] });
+    const res = await post(t, `${id}/design-voice`, { modelKey: QWEN_KEY, sampleVoiceId: id, preview });
+    historyLooks.on = false;
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  }
+
+  it('a design in a library of 30 books with no history file makes at most two shared waits (#6735)', async () => {
+    /* A preview, the request a design starts with: its scan has to ask for histories. A design
+       that lands scans the library again, and each such scan waits once. */
+    const [t, id] = await retiredLink('Two');
+    await designCountingHistories(t, id, true);
+    expect(new Set(historyLooks.paths).size, `looks ${historyLooks.paths.length}`).toBe(30);
+    expect(historyPasses()).toBeGreaterThan(1); // the look and the recheck
+    expect(historyPasses()).toBeLessThanOrEqual(4); // two looks to a wait
+  });
+
+  it('a redesign in a library where every link names a current id reads no history (#6735)', async () => {
+    await start({ here: false, confirmed: true, marks: [], by: 'Two' });
+    await designCountingHistories('Book Two', SPARROW, false);
+    expect(historyLooks.paths).toEqual([]);
   });
 
   /* Missing at both looks of the scan and back afterwards: what the scan read decides, so the

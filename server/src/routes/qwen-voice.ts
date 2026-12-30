@@ -1081,6 +1081,7 @@ async function planGroups(writer: VoiceWriter, leaving = false) {
     leaving,
     scan.unreadableBookIds,
     writer.bookId,
+    scan.histories,
   );
   return { scan, plan };
 }
@@ -1724,7 +1725,16 @@ async function staysOnFile(row: MarkedCharacter, scan: VoiceScan, bookDir: strin
   const origin = { bookDir, characterId: row.id };
   const [apart, stranger] = [await apartFromOrigin(origin, true), await strangerToOrigin(origin)];
   const books = [...scan.books, ...scan.waiting];
-  const { holders } = await planVoiceGroups(bookDir, row.id, books, readCopyRecord, true, scan.unreadableBookIds);
+  const { holders } = await planVoiceGroups(
+    bookDir,
+    row.id,
+    books,
+    readCopyRecord,
+    true,
+    scan.unreadableBookIds,
+    undefined,
+    scan.histories,
+  );
   const kept = holders.filter((g) => !g.departed).flatMap((g) => g.members);
   const isKept = (id: string) => kept.some((m) => m.characterId === id && resolve(m.dir) === resolve(bookDir));
   const leftHer = (c: CastCharacter) => hasOwnMark(row) && (c.voiceId ?? c.id) !== (row.voiceId ?? row.id);
