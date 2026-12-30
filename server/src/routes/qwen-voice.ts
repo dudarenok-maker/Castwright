@@ -3712,11 +3712,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
         const minted = () => watcher.mintedTo;
         const moved = await readRowForDesign(p.bookDir, p.characterId, !!p.emotion, false, watcher.key, minted);
         if (!moved) throw new CharacterGoneError(); // #6665
-        const movedKey = qwenStorageKey(moved, p.characterId);
-        if (movedKey === watcher.mintedTo && movedKey !== watcher.key) {
-          current = moved;
-          watcher.key = movedKey;
-        } else if ((onEntry ? moved.voiceUuid !== current.voiceUuid : !moved.voiceId)) {
+        if ((onEntry ? moved.voiceUuid !== current.voiceUuid : !moved.voiceId)) {
           const from = watcher.key;
           current = moved;
           watcher.key = qwenStorageKey(moved, p.characterId);

@@ -38,15 +38,18 @@ vi.mock('../gpu/gpu-load.js', () => ({
 }));
 
 /* #6897 -- run once at the design's own "is her uuid a My voices one" question: after its group
-   step has read the row, before readRowForDesign reads it. */
-const atEntryCheck = vi.hoisted(() => ({ run: null as null | (() => Promise<void>) }));
+   step has read the row, before readRowForDesign reads it. It waits for the group step's own such
+   question (leavesItsKey), so that a rename there fails the test rather than moving the hook. */
+const atEntryCheck = vi.hoisted(() => ({ run: null as null | (() => Promise<void>), grouped: false }));
 vi.mock('../workspace/voice-library.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/voice-library.js')>();
   const isLibraryVoiceUuidOnRecheck: typeof actual.isLibraryVoiceUuidOnRecheck = async (uuid) => {
     const stack = new Error().stack ?? '';
-    if (atEntryCheck.run && !/leavesItsKey|readRowForDesign|at read /.test(stack)) {
+    if (atEntryCheck.run && /leavesItsKey/.test(stack)) atEntryCheck.grouped = true;
+    else if (atEntryCheck.run && atEntryCheck.grouped && !/readRowForDesign|at read /.test(stack)) {
       const run = atEntryCheck.run;
       atEntryCheck.run = null;
+      atEntryCheck.grouped = false;
       await run();
     }
     return actual.isLibraryVoiceUuidOnRecheck(uuid);
@@ -841,6 +844,7 @@ describe('Propose leaves everybody alone whom the window does not name (#6604)',
     const answer = fetchMock.getMockImplementation()!;
     let first: number | undefined;
     fetchMock.mockImplementationOnce(async (url: unknown, init?: { body?: string }) => {
+      atEntryCheck.grouped = false;
       atEntryCheck.run = async () => {
         first = (await windowDesign(ONE, 'wren')).status;
       };
