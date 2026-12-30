@@ -259,12 +259,34 @@ async function listenSilentlyPair(t, firstPort = 0) {
   }
 }
 
-// A port that was free a moment ago and has nothing listening on it.
+// Ports closedPort() has handed out, so two calls never return the same one.
+const handedOut = new Set();
+
+// A port that can be bound and has nothing listening on it. It is picked below
+// every system's ephemeral range, so no later listen(0) is given it, here or in
+// a test file running alongside (#6509).
 async function closedPort() {
-  const probe = net.createServer();
-  const port = await listenOnFreePort(probe);
-  await new Promise((r) => probe.close(r));
-  return port;
+  for (;;) {
+    const port = 20000 + Math.floor(Math.random() * 10000);
+    if (handedOut.has(port)) continue;
+    const refused = await new Promise((resolve) => {
+      const socket = net.connect(port, '127.0.0.1');
+      socket.once('error', () => resolve(true));
+      socket.once('connect', () => {
+        socket.destroy();
+        resolve(false);
+      });
+    });
+    if (!refused) continue;
+    const server = net.createServer();
+    const bindable = await new Promise((resolve) => {
+      server.once('error', () => resolve(false));
+      server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
+    });
+    if (!bindable) continue;
+    handedOut.add(port);
+    return port;
+  }
 }
 
 // #6509 — a busy computer: the launcher is held up past the probe's time limit
@@ -295,6 +317,16 @@ test('probePort: a connection that never answers is given up after the time limi
     clearTimeout(guard);
   });
   assert.equal(await Promise.race([probePort(1), noAnswer]), false);
+});
+
+// listen(0) can re-issue a port that was just released, which once made a test's
+// "closed" port and its listener the same port. Ephemeral ranges start at 32768
+// on Linux and 49152 on Windows and macOS.
+test('closedPort: never a port that listen(0) can hand out, and never the same one twice', async () => {
+  const ports = [];
+  for (let i = 0; i < 20; i += 1) ports.push(await closedPort());
+  assert.deepEqual(ports.filter((p) => p >= 32768), []);
+  assert.equal(new Set(ports).size, ports.length);
 });
 
 test('probePort: a closed port is reported closed', async () => {
@@ -541,9 +573,7 @@ test('confirmOwnServerFromMarker: ownerPid, when given, must equal the marker pi
 });
 
 test('waitForOwnServer: maxPorts=1 times out when nothing listens at startPort', async () => {
-  const probe = http.createServer();
-  const port = await listenOnFreePort(probe);
-  await new Promise((r) => probe.close(r));
+  const port = await closedPort();
   const found = await waitForOwnServer({
     startPort: port,
     maxPorts: 1,
@@ -555,11 +585,8 @@ test('waitForOwnServer: maxPorts=1 times out when nothing listens at startPort',
 });
 
 test('waitForOwnServer: returns null when nothing answers anywhere in range', async () => {
-  // Bind + immediately release a port so we know a moment ago it was free;
-  // nothing listens there for the whole test, so every candidate refuses.
-  const probe = http.createServer();
-  const startPort = await listenOnFreePort(probe);
-  await new Promise((r) => probe.close(r));
+  // Nothing listens there for the whole test, so every candidate refuses.
+  const startPort = await closedPort();
   const found = await waitForOwnServer({
     startPort,
     maxPorts: 2,

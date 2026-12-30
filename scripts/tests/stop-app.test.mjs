@@ -393,9 +393,21 @@ test('main: a listener is still warned about when the event loop is blocked past
   };
   const server = await listen();
   const { port } = server.address();
-  const spare = await listen();
-  const closed = spare.address().port;
-  await new Promise((r) => spare.close(r));
+  // A closed port below every system's ephemeral range, so no listen(0) in a test
+  // file running alongside is given it.
+  let closed;
+  do {
+    closed = 20000 + Math.floor(Math.random() * 10000);
+  } while (
+    await new Promise((resolve) => {
+      const socket = net.connect(closed, '127.0.0.1');
+      socket.once('error', () => resolve(false));
+      socket.once('connect', () => {
+        socket.destroy();
+        resolve(true);
+      });
+    })
+  );
   const runDir = mkdtempSync(join(tmpdir(), 'stop-app-probe-'));
   const before = { PORT: process.env.PORT, LOCAL_TTS_PORT: process.env.LOCAL_TTS_PORT };
   t.after(async () => {
