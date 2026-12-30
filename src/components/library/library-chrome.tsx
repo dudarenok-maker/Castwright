@@ -190,7 +190,7 @@ export function LibraryChrome({
                 aria-pressed={active}
                 className={`inline-flex items-center justify-center px-3 py-1 coarse-pointer:min-h-[44px] coarse-pointer:px-4 rounded-full text-xs font-medium border transition-colors ${
                   active
-                    ? 'bg-purple-deep text-white border-purple-deep'
+                    ? 'bg-purple-deep text-canvas border-purple-deep'
                     : 'bg-white text-ink/70 border-ink/10 hover:bg-ink/4'
                 }`}
               >
@@ -218,7 +218,7 @@ export function LibraryChrome({
                 aria-pressed={active}
                 className={`inline-flex items-center justify-center px-3 py-1 coarse-pointer:min-h-[44px] coarse-pointer:px-4 rounded-full text-xs font-medium border transition-colors ${
                   active
-                    ? 'bg-purple-deep text-white border-purple-deep'
+                    ? 'bg-purple-deep text-canvas border-purple-deep'
                     : 'bg-white text-ink/70 border-ink/10 hover:bg-ink/4'
                 }`}
               >

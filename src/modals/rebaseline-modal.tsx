@@ -950,7 +950,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
                   onClick={() => void runApprove()}
                   disabled={proposeBusy || designing || includedCount === 0}
                   data-testid="rebaseline-approve"
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-magenta text-white text-sm font-semibold hover:bg-magenta/90 disabled:opacity-40 disabled:cursor-not-allowed min-h-[44px] fine-pointer:min-h-0"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-magenta text-canvas text-sm font-semibold hover:bg-magenta/90 disabled:opacity-40 disabled:cursor-not-allowed min-h-[44px] fine-pointer:min-h-0"
                 >
                   {approveBusy ? (
                     <IconSpinner className="w-4 h-4" />

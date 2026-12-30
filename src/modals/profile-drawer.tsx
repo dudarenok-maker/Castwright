@@ -1302,7 +1302,7 @@ export function ProfileDrawer({
                   disabled={!nameDraft.trim()}
                   onClick={() => runRename(nameDraft)}
                   {...pausedControlProps(readOnly)}
-                  className={`shrink-0 px-2.5 py-1 rounded-lg text-xs font-semibold bg-magenta text-white hover:bg-magenta/90 disabled:bg-ink/15 disabled:text-ink/40 disabled:cursor-not-allowed min-h-[44px] fine-pointer:min-h-0 ${readOnly ? 'opacity-40 cursor-not-allowed' : ''}`}
+                  className={`shrink-0 px-2.5 py-1 rounded-lg text-xs font-semibold bg-magenta text-canvas hover:bg-magenta/90 disabled:bg-ink/15 disabled:text-ink/40 disabled:cursor-not-allowed min-h-[44px] fine-pointer:min-h-0 ${readOnly ? 'opacity-40 cursor-not-allowed' : ''}`}
                 >
                   Save
                 </button>
@@ -1439,7 +1439,7 @@ export function ProfileDrawer({
                       sampleLoading
                         ? 'bg-magenta/10 text-magenta cursor-wait'
                         : isPlayingThis
-                          ? 'bg-magenta text-white hover:bg-magenta/90'
+                          ? 'bg-magenta text-canvas hover:bg-magenta/90'
                           : 'bg-magenta/10 text-magenta hover:bg-magenta/20'
                     }`}
                   >
@@ -2022,7 +2022,7 @@ export function ProfileDrawer({
                           aria-label="Save alias"
                           disabled={aliasBusy || !addAliasInput.trim()}
                           onClick={() => void runAddAlias()}
-                          className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-magenta text-white hover:bg-magenta/90 disabled:bg-ink/15 disabled:text-ink/40 disabled:cursor-not-allowed"
+                          className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-magenta text-canvas hover:bg-magenta/90 disabled:bg-ink/15 disabled:text-ink/40 disabled:cursor-not-allowed"
                         >
                           Save
                         </button>
@@ -2224,7 +2224,7 @@ export function ProfileDrawer({
                       }${
                         mergeBusy
                           ? 'bg-magenta/20 text-magenta cursor-wait'
-                          : 'bg-magenta text-white hover:bg-magenta/90 disabled:bg-ink/20 disabled:text-ink/50 disabled:cursor-not-allowed'
+                          : 'bg-magenta text-canvas hover:bg-magenta/90 disabled:bg-ink/20 disabled:text-ink/50 disabled:cursor-not-allowed'
                       }`}
                     >
                       {mergeBusy

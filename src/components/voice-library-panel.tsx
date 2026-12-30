@@ -598,7 +598,7 @@ export function VoiceCard({
           aria-label={isAssigningTarget ? `Cancel assigning ${voice.character}` : `Assign ${voice.character} to a character`}
           aria-pressed={isAssigningTarget}
           {...pausedControlProps(assignDisabled)}
-          className={`shrink-0 min-h-[44px] min-w-[44px] px-3 inline-flex items-center justify-center rounded-full text-xs font-semibold transition-colors ${isAssigningTarget ? 'bg-magenta text-white hover:bg-magenta/90' : 'bg-ink/6 text-ink/70 hover:bg-ink/10 hover:text-ink'} ${assignDisabled ? 'opacity-40 cursor-not-allowed' : ''}`}
+          className={`shrink-0 min-h-[44px] min-w-[44px] px-3 inline-flex items-center justify-center rounded-full text-xs font-semibold transition-colors ${isAssigningTarget ? 'bg-magenta text-canvas hover:bg-magenta/90' : 'bg-ink/6 text-ink/70 hover:bg-ink/10 hover:text-ink'} ${assignDisabled ? 'opacity-40 cursor-not-allowed' : ''}`}
         >
           {isAssigningTarget ? 'Cancel' : 'Assign'}
         </button>
@@ -635,7 +635,7 @@ function MyVoiceCard({
           aria-pressed={assigning}
           aria-label={assigning ? `Cancel assigning ${entry.name}` : `Assign ${entry.name} to a character`}
           data-testid={`my-voices-panel-assign-${entry.voiceUuid}`}
-          className={`shrink-0 min-h-[44px] min-w-[44px] px-3 inline-flex items-center justify-center rounded-full text-xs font-semibold transition-colors ${assigning ? 'bg-magenta text-white hover:bg-magenta/90' : 'bg-ink/6 text-ink/70 hover:bg-ink/10 hover:text-ink'}`}
+          className={`shrink-0 min-h-[44px] min-w-[44px] px-3 inline-flex items-center justify-center rounded-full text-xs font-semibold transition-colors ${assigning ? 'bg-magenta text-canvas hover:bg-magenta/90' : 'bg-ink/6 text-ink/70 hover:bg-ink/10 hover:text-ink'}`}
         >
           {assigning ? 'Cancel' : 'Assign'}
         </button>

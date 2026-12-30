@@ -225,7 +225,7 @@ describe('dark-mode CSS overrides (styles.css)', () => {
    non-test .ts/.tsx under src/ for such classes, behind any variant prefix.
 
    Not covered: `text-white` / `text-black`, whose failures are on fills that turn
-   LIGHT in the dark theme (`bg-ink` has its own check below), and theme tokens
+   LIGHT in the dark theme (`bg-ink`, `bg-magenta` and `bg-purple-deep` have their own check below), and theme tokens
    (`text-ink`), which flip by themselves.
 
    A new hit needs a theme token or a dark rule. Allowlist it only if it measures
@@ -289,30 +289,48 @@ describe('palette text classes in the dark theme', () => {
   });
 });
 
-/* `--ink` turns cream in the dark theme, so white on a `bg-ink` fill vanishes
-   there (about 1.1:1); `text-canvas` flips with it. This reads one string literal
-   at a time, so it does not see white set on a child element. Fills fainter than
-   /40 stay dark enough in the dark theme. */
+/* `--ink`, `--magenta` and `--purple-deep` turn light in the dark theme, so
+   white on a fill of one fades there (ink about 1.1:1, the others under 2.5:1);
+   `text-canvas` flips with the fill. This reads one string literal at a time, so
+   it does not see white set on a child element. Fills fainter than /40 stay dark
+   enough in the dark theme. */
 const STRING_LITERAL = /"[^"\n]*"|'[^'\n]*'|`[^`]*`/g;
-const INK_FILL = /(?<![\w-])bg-ink(?:-soft|-mute)?(?:\/(?:[4-9]\d|100))?(?![\w/-])/;
+const solidFill = (tokens: string) =>
+  new RegExp(`(?<![\\w-])bg-(?:${tokens})(?:\\/(?:[4-9]\\d|100))?(?![\\w/-])`);
+const INK_TOKENS = 'ink(?:-soft|-mute)?';
+const INK_FILL = solidFill(INK_TOKENS);
+const FLIPPING_FILL = solidFill(`${INK_TOKENS}|magenta|purple-deep`);
 const WHITE_INK = /(?<![\w-])(?:text|fill|stroke)-white(?![\w-])/;
-const whiteOnInk = (source: string) =>
-  (source.match(STRING_LITERAL) ?? []).filter((s) => INK_FILL.test(s) && WHITE_INK.test(s));
+const whiteOnFlippingFill = (source: string) =>
+  (source.match(STRING_LITERAL) ?? []).filter((s) => FLIPPING_FILL.test(s) && WHITE_INK.test(s));
 
-describe('white text on an ink fill', () => {
+describe('white text on an ink, magenta or purple fill', () => {
   it('matches the pair however the classes are prefixed or faded', () => {
     expect(
-      whiteOnInk(
+      whiteOnFlippingFill(
         `"bg-ink text-white" 'hover:bg-ink/60 text-white/70' \`x \${y} disabled:bg-ink-soft fill-white\``,
       ),
     ).toHaveLength(3);
-    expect(whiteOnInk(`"bg-ink text-canvas" "bg-ink/10 text-white" "bg-magenta text-white"`)).toEqual(
-      [],
-    );
+    expect(whiteOnFlippingFill(`"bg-ink text-canvas" "bg-ink/10 text-white"`)).toEqual([]);
+  });
+
+  it.each([
+    ['solid', '"bg-magenta text-white"'],
+    ['faded to /90', '"bg-magenta/90 text-white"'],
+    ['behind hover:', '"hover:bg-magenta text-white"'],
+    ['purple', '"bg-purple-deep text-white"'],
+  ])('catches white on a magenta or purple fill: %s', (_, source) => {
+    expect(whiteOnFlippingFill(source)).toHaveLength(1);
+  });
+
+  it.each(['"bg-magenta/10 text-white"', '"bg-magenta text-canvas"'])('allows %s', (source) => {
+    expect(whiteOnFlippingFill(source)).toEqual([]);
   });
 
   it('appears nowhere under src/', () => {
-    const hits = sources.flatMap(([file, source]) => whiteOnInk(source).map((s) => `${file} ${s}`));
+    const hits = sources.flatMap(([file, source]) =>
+      whiteOnFlippingFill(source).map((s) => `${file} ${s}`),
+    );
     expect(hits).toEqual([]);
   });
 });

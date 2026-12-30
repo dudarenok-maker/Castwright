@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { Checkbox, VoiceSwatch } from './primitives';
+import { Checkbox, PrimaryButton, VoiceSwatch } from './primitives';
 
 /* #4031 final review (Task 12) — a swatch with no action was a focusable button that
    did nothing (WCAG 4.1.2). Without `onSelect` it renders a labelled image instead. */
@@ -18,6 +18,14 @@ describe('VoiceSwatch', () => {
     render(<VoiceSwatch voice={voice} onSelect={onSelect} />);
     fireEvent.click(screen.getByRole('button', { name: 'Play sample for Wren' }));
     expect(onSelect).toHaveBeenCalledWith('v1');
+  });
+});
+
+describe('PrimaryButton', () => {
+  it('#6806 — draws the danger variant in text that flips with the magenta fill', () => {
+    const { container } = render(<PrimaryButton variant="danger">Delete</PrimaryButton>);
+    expect(screen.getByRole('button', { name: 'Delete' }).className).toContain('text-canvas');
+    expect(container.innerHTML).not.toContain('text-white');
   });
 });
 
@@ -110,6 +118,16 @@ describe('Checkbox', () => {
     const visualBox = container.querySelector('[aria-hidden="true"]');
     expect(visualBox?.className).toContain('bg-peach');
     expect(visualBox?.className).not.toContain('bg-magenta');
+  });
+
+  /* The mark is a child of the fill, so the source guard cannot see it. */
+  it('#6806 — draws the magenta check mark in a colour that flips with the magenta fill', () => {
+    const { container } = render(
+      <Checkbox checked onChange={() => {}} aria-label="Select row" accent="magenta" />,
+    );
+    const mark = container.querySelector('[aria-hidden="true"] svg');
+    expect(mark?.getAttribute('class')).toContain('text-canvas');
+    expect(container.innerHTML).not.toContain('text-white');
   });
 
   it('#6455 — draws the ink check mark in a colour that flips with the ink fill', () => {

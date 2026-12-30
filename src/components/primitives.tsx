@@ -35,7 +35,7 @@ export function PrimaryButton({
   const styles: Record<ButtonVariant, string> = {
     dark: 'bg-ink text-canvas hover:bg-ink-soft',
     ghost: 'bg-transparent text-ink border border-ink/15 hover:bg-ink/5',
-    danger: 'bg-magenta text-white hover:opacity-90',
+    danger: 'bg-magenta text-canvas hover:opacity-90',
     peach: 'bg-peach text-ink hover:bg-peach/90',
   };
   const sizing = size === 'sm' ? 'pl-3.5 pr-1 py-1 text-xs' : 'pl-5 pr-1.5 py-1.5 text-sm';
@@ -68,7 +68,7 @@ type CheckboxAccent = 'magenta' | 'peach' | 'ink';
 const CHECKBOX_ACCENT_CLASSES: Record<CheckboxAccent, { checked: string; unchecked: string; mark: string }> = {
   magenta: {
     checked: 'border-magenta bg-magenta',
-    mark: 'text-white',
+    mark: 'text-canvas',
     unchecked: 'border-ink/25 peer-hover:border-magenta/50 peer-focus-visible:ring-magenta/30',
   },
   peach: {

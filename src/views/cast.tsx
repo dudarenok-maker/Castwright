@@ -1438,7 +1438,7 @@ export function CastView({
           data-testid="tap-assign-banner"
           className="lg:col-span-full sticky top-16 z-30 mx-auto w-full max-w-[1500px] -mb-2"
         >
-          <div className="m-2 sm:m-4 rounded-2xl bg-magenta text-white shadow-float px-4 py-3 flex items-center gap-3">
+          <div className="m-2 sm:m-4 rounded-2xl bg-magenta text-canvas shadow-float px-4 py-3 flex items-center gap-3">
             <span className="text-sm font-semibold flex-1 min-w-0 truncate">
               Assigning{' '}
               <span className="underline decoration-white/40 underline-offset-2">
@@ -1449,7 +1449,7 @@ export function CastView({
             <button
               type="button"
               onClick={() => setAssigningVoice(null)}
-              className="shrink-0 min-h-[44px] px-3 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold"
+              className="shrink-0 min-h-[44px] px-3 rounded-full bg-white/15 hover:bg-white/25 text-canvas text-xs font-semibold"
             >
               Cancel
             </button>
@@ -1491,7 +1491,7 @@ export function CastView({
                           ? 'bg-ink/5 text-ink/40 cursor-not-allowed'
                           : designRunningHere
                             ? 'bg-ink/6 text-ink/70 hover:bg-ink/10'
-                            : 'bg-magenta text-white hover:bg-magenta/90'
+                            : 'bg-magenta text-canvas hover:bg-magenta/90'
                       }`}
                       title={
                         designRunningElsewhere
@@ -2126,7 +2126,7 @@ export function CastView({
                       row?.loading
                         ? 'bg-magenta/10 text-magenta cursor-wait'
                         : isPlayingThis
-                          ? 'bg-magenta text-white hover:bg-magenta/90'
+                          ? 'bg-magenta text-canvas hover:bg-magenta/90'
                           : 'bg-ink/6 text-ink/80 hover:bg-magenta/15 hover:text-magenta'
                     }`}
                   >
@@ -2327,7 +2327,7 @@ export function CastView({
                       row?.loading
                         ? 'bg-magenta/10 text-magenta cursor-wait'
                         : isPlayingThis
-                          ? 'bg-magenta text-white hover:bg-magenta/90'
+                          ? 'bg-magenta text-canvas hover:bg-magenta/90'
                           : 'bg-ink/6 text-ink/80 hover:bg-magenta/15 hover:text-magenta'
                     }`}
                   >

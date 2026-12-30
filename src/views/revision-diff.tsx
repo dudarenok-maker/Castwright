@@ -765,7 +765,7 @@ function SegmentDiffRow({
                 className={`group flex items-center gap-2 p-2 rounded-xl transition-all border text-left disabled:opacity-40 disabled:cursor-not-allowed ${selectedVersion === 'B' ? 'border-peach bg-peach/10' : 'border-ink/10 hover:border-ink/20'}`}
               >
                 <span
-                  className={`w-7 h-7 rounded-full grid place-items-center transition-colors ${isPlayingB ? 'bg-magenta text-white' : 'bg-white border border-ink/15 text-ink/60 group-hover:text-magenta'}`}
+                  className={`w-7 h-7 rounded-full grid place-items-center transition-colors ${isPlayingB ? 'bg-magenta text-canvas' : 'bg-white border border-ink/15 text-ink/60 group-hover:text-magenta'}`}
                 >
                   {isPlayingB ? (
                     <IconPause className="w-3 h-3" />
