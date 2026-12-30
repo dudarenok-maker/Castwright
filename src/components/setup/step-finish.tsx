@@ -104,7 +104,7 @@ export function StepFinish({ readiness: _readiness, onFinish, onTryDemoBook, lib
             <p className="text-sm font-semibold text-rose-900">
               Smoke test failed at {result.stage}: {result.error}
             </p>
-            <p className="text-xs text-rose-800/70">Fix the issue above and try again.</p>
+            <p className="text-xs text-rose-800/90">Fix the issue above and try again.</p>
           </div>
         )}
       </div>

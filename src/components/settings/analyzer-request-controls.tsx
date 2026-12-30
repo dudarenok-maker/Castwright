@@ -257,7 +257,7 @@ export function AnalyzerRequestControls() {
           data-testid="analyzer-request-controls-save"
           disabled={blocked}
           onClick={() => void onSave()}
-          className="px-4 py-2 rounded-xl bg-ink text-white text-sm font-medium min-h-[44px] fine-pointer:min-h-0 disabled:opacity-50"
+          className="px-4 py-2 rounded-xl bg-ink text-canvas text-sm font-medium min-h-[44px] fine-pointer:min-h-0 disabled:opacity-50"
         >
           Save request controls
         </button>
