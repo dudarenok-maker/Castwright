@@ -1126,3 +1126,50 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     expect(screen.queryByTestId('voice-library-my-voices-notice')).toBeNull();
   });
 });
+
+/* #6840 — the card's key handler also took keys pressed on its buttons. */
+describe.each([
+  ['Enter', '{Enter}'],
+  ['Space', ' '],
+])('VoiceLibraryPanel — %s on a voice card (#6840)', (_, key) => {
+  function setup() {
+    const spies = { open: vi.fn(), play: vi.fn(), assign: vi.fn() };
+    render(
+      <VoiceLibraryPanel
+        library={[makeVoice('v_marlow', 'Marlow')]}
+        characters={[makeCharacter('marlow', 'v_marlow')]}
+        draggingVoiceId={null}
+        setDraggingVoiceId={vi.fn()}
+        onOpenProfile={spies.open}
+        onPlaySample={spies.play}
+        onTapAssign={spies.assign}
+      />,
+    );
+    return spies;
+  }
+
+  it.each([
+    ['Assign', /^Assign Marlow to a character$/, 'assign'],
+    ['Play sample', /^Play sample for Marlow$/, 'play'],
+  ] as const)('works the %s button, not the card', async (_, name, spy) => {
+    const spies = setup();
+    /* The card's own name starts with its swatch's, so take real buttons. */
+    screen
+      .getAllByRole('button', { name })
+      .find((el) => el.tagName === 'BUTTON')!
+      .focus();
+    await userEvent.keyboard(key);
+    expect(spies[spy]).toHaveBeenCalledTimes(1);
+    expect(spies.open).not.toHaveBeenCalled();
+  });
+
+  it('opens the profile from the card itself', async () => {
+    const spies = setup();
+    screen
+      .getAllByRole('button')
+      .find((el) => el.tagName === 'DIV')!
+      .focus();
+    await userEvent.keyboard(key);
+    expect(spies.open).toHaveBeenCalledWith('marlow');
+  });
+});

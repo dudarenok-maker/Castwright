@@ -458,6 +458,8 @@ function ConfirmCharacterCard({
       aria-label={`Open profile for ${character.name}`}
       onClick={onOpenProfile}
       onKeyDown={(e) => {
+        /* #6840 — a key pressed on a button inside the card is that button's. */
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onOpenProfile();

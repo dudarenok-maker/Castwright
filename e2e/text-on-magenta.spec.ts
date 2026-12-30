@@ -3,7 +3,7 @@
  * so this measures computed colours in a real engine. */
 
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
-import { waitForRouteReady } from './helpers';
+import { goToConfirm, waitForRouteReady } from './helpers';
 import { sample, worstUnder } from './contrast';
 
 const AA = 4.5;
@@ -303,3 +303,15 @@ for (const theme of ['light', 'dark'] as const) {
     });
   });
 }
+
+/* #6840 — a button inside a card takes its own Enter; the card's handler used
+ * to take it and open the profile. */
+test('#6840 — "Generate fresh" is picked from the keyboard', async ({ page }) => {
+  await goToConfirm(page);
+  const tile = page.getByRole('button', { name: /Generate fresh/ }).first();
+  await expect(tile).not.toHaveClass(/(^| )border-peach( |$)/);
+  await tile.focus();
+  await page.keyboard.press('Enter');
+  await expect(tile).toHaveClass(/(^| )border-peach( |$)/);
+  await expect(page.getByRole('dialog', { name: / profile$/ })).toHaveCount(0);
+});

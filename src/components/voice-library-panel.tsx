@@ -500,6 +500,8 @@ export function VoiceCard({
       onKeyDown={
         activate
           ? (e) => {
+              /* #6840 — a key pressed on a button inside the card is that button's. */
+              if (e.target !== e.currentTarget) return;
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
                 activate();
