@@ -725,7 +725,17 @@ describe('#6610 — a row that plays the voice file through its voiceUuid', () =
     expect(castBytes(dir, 'A', 'S', 'B')).toBe(before);
   });
 
-  it('neither lists nor changes a row with the voiceUuid and no Qwen slot', async () => {
+  it('lists a linked row with the voiceUuid and no Qwen slot, and clears only the uuid', async () => {
+    const matchedFrom = { bookId: 'gone', characterId: 'x' };
+    put([{ ...noSlot, matchedFrom }]);
+
+    expect(await listed()).toEqual(['no-slot']);
+    await usageMod.clearLibraryVoiceReferences(L);
+
+    expect(rows()).toEqual([{ id: 'no-slot', name: 'No Slot', overrideTtsVoices: { kokoro }, matchedFrom }]);
+  });
+
+  it('neither lists nor changes a row with the voiceUuid, no link and no Qwen slot', async () => {
     put([noSlot]);
     const before = castBytes(dir, 'A', 'S', 'B');
 
@@ -743,6 +753,36 @@ describe('#6610 — a row that plays the voice file through its voiceUuid', () =
 
     expect(rows()).toEqual([
       { ...coquiOnly, overrideTtsVoices: { qwen: { name: `qwen-${M}`, libraryUuid: M } } },
+    ]);
+  });
+
+  it('lists a row by link only when a render of her plays the voice, also through a waiting book', async () => {
+    const linkTo = (characterId: string, more: object = {}) => ({
+      id: `to-${characterId}`,
+      name: characterId,
+      matchedFrom: { bookId: 'book-own', characterId },
+      ...more,
+    });
+    const waiting = put([byFile, otherEntry, coquiOnly]);
+    writeFileSync(
+      join(waiting, '.audiobook', 'cast-reuse-carryover.json'),
+      JSON.stringify({ characters: [byFile, otherEntry, coquiOnly] }),
+    );
+    rmSync(join(waiting, '.audiobook', 'cast.json'));
+    const statePath = join(waiting, '.audiobook', 'state.json');
+    writeFileSync(statePath, readFileSync(statePath, 'utf8').replace('"castConfirmed":true', '"castConfirmed":false'));
+    const ownCoqui = { overrideTtsVoices: { coqui: { name: 'c', libraryUuid: M, provenance: 'designed' } } };
+    writeBookOnDisk(dir, 'A', 'S', 'C', 'book-links', [
+      linkTo('by-file'),
+      linkTo('other-entry'),
+      linkTo('coqui-only'),
+      { ...linkTo('by-file', ownCoqui), id: 'has-her-own' },
+    ]);
+
+    const byLink = (await usageMod.scanLibraryVoiceUsage(L)).filter((u) => u.viaLink);
+    expect(byLink.map((u) => [u.characterId, u.viaLink])).toEqual([
+      ['to-by-file', { bookId: 'book-own', characterId: 'by-file' }],
+      ['to-coqui-only', { bookId: 'book-own', characterId: 'coqui-only' }],
     ]);
   });
 

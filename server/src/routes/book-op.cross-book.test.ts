@@ -395,10 +395,11 @@ describe('#3711 task 6 -- voice-library DELETE and assign: library-voice -> book
     const uuid = 'cross-del-1';
     await voiceLibrary.writeEntry(entry(uuid));
     const book = seedBook('Lib Delete', { cast: referencing(uuid) });
+    const { usageDigest } = (await request(app).delete(`/api/voice-library/${uuid}`)).body;
     const r = await renameBehind(
       book,
       castGate(book.bookDir),
-      () => request(app).delete(`/api/voice-library/${uuid}?confirm=1`),
+      () => request(app).delete(`/api/voice-library/${uuid}?confirm=1&usageDigest=${usageDigest}`),
       'Lib Delete Renamed',
     );
     expect(r.routeRes.status).toBe(200);

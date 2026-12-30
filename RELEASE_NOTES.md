@@ -115,7 +115,6 @@
 - **The Qwen 1.7B model no longer unloads a few seconds after you load it.** It now stays for its usual idle time, two minutes by default. (#6727)
 - **Captions now export for chapters that have voice tags such as [sighs], and the tags no longer appear in them.** Chapters with a double space or a line break inside a sentence export too. (#6722)
 - **On a graphics card with little memory, a long chapter that uses both Qwen voice sizes no longer stops for about three minutes to restart the voice engine.** It restarts it between two lines, which takes a minute or two, and keeps what it already made. (#6728)
-- **Before you delete a voice from My voices, Castwright now lists every character who uses it, also in books whose cast you have not confirmed yet.** Before, such a character could lose her voice without a question. (#6610)
 
 # Castwright 1.18.0
 

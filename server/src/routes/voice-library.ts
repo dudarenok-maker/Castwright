@@ -42,7 +42,11 @@ import {
   type CloneEngine,
 } from '../tts/clone-engines.js';
 import { runVoiceDesign } from '../tts/design-voice-core.js';
-import { scanLibraryVoiceUsage, clearLibraryVoiceReferences } from '../workspace/voice-library-usage.js';
+import {
+  BookUnreadableError,
+  clearLibraryVoiceReferences,
+  scanLibraryVoiceUsage,
+} from '../workspace/voice-library-usage.js';
 import { refuseIfScanBlind, ScanBlindError } from '../workspace/scan-blind.js';
 import { castJsonPath, qwenVoiceSidecarPath, qwenVoiceWavPath } from '../workspace/paths.js';
 import {
@@ -93,6 +97,7 @@ import { normaliseCastCharacter } from './voices.js';
 import { findSeriesBooks, heldVoices, type SeriesBooks } from './assign-series-books.js';
 import { DamagedStateError } from '../workspace/series-full-cast-scan.js';
 import {
+  hashOf,
   onSharedVoice,
   SERIES_CHANGED_MESSAGE,
   seriesCastWrites,
@@ -2693,11 +2698,13 @@ async function eraseLibraryVoiceArtifacts(voiceUuid: string): Promise<{ failed: 
 /* DELETE /api/voice-library/:voiceUuid
 
    Usage-scan + confirm, then multi-location erasure (spec §2.4/§7). Any
-   character across the workspace whose overrideTtsVoices[*].libraryUuid
-   matches this voice is reported via 409 unless the caller passes
-   `?confirm=1`; on confirm (or when unused) the matching override slots are
-   cleared first — leaving those characters voiceless on that engine, which
-   the fe-46 gate surfaces — THEN every derived artifact is erased.
+   character across the workspace who uses this voice (`scanLibraryVoiceUsage`)
+   is reported via 409, with a `usageDigest` of the list, unless the caller
+   passes `?confirm=1&usageDigest=<that digest>`. As on `/assign`, a yes is for
+   the list it was shown: without a digest it is asked again, and for an older
+   list the 409 also says `listChanged`. On confirm (or when unused) the matching
+   override slots are cleared first — leaving those characters voiceless on that
+   engine, which the fe-46 gate surfaces — THEN every derived artifact is erased.
 
    GATE 1 fix (C3) — a purge that could not erase everything answers
    `{ deleted: false, artifactPurgeIncomplete: true, artifactPurgeFailedPaths }`
@@ -2781,8 +2788,10 @@ voiceLibraryRouter.delete('/:voiceUuid', async (req: Request, res: Response) => 
           usage.push({ ...u, viaCopy: { voiceUuid: copy.voiceUuid, name: copy.name } });
         }
       }
-      if (usage.length > 0 && !confirmed) {
-        return res.status(409).json({ usage });
+      const usageDigest = hashOf(usage.map((u) => JSON.stringify(u)).sort());
+      const sent = confirmed ? req.query.usageDigest : undefined;
+      if (usage.length > 0 && sent !== usageDigest) {
+        return res.status(409).json({ usage, usageDigest, ...(sent === undefined ? {} : { listChanged: true }) });
       }
 
       if (usage.length > 0) {
@@ -2807,13 +2816,10 @@ voiceLibraryRouter.delete('/:voiceUuid', async (req: Request, res: Response) => 
       }),
     );
   } catch (e) {
-    /* #6610 -- a waiting book's saved voices could not be read: name the book. */
-    if (e instanceof ScanBlindError && e.bookTitle) {
+    /* #6610 -- a book that may use the voice could not be read: name it. */
+    if (e instanceof BookUnreadableError) {
       console.error('[voice-library] delete refused', e);
-      return res.status(409).json({
-        error: `The saved voices of "${e.bookTitle}" could not be read, so this voice was not deleted. Analyse that book again, then try once more.`,
-        code: 'scan_blind',
-      });
+      return res.status(409).json({ error: e.sentence, code: 'scan_blind' });
     }
     /* #5426 -- a library folder the usage scan (or the confirmed clear) could
        not list: the scan runs before the erase, so nothing was erased. A

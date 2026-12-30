@@ -387,8 +387,13 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
     }
     const out: Rec = { ...cur };
     for (const k of ANALYSIS_OWNED) if (k in row) out[k] = row[k];
+    /* #6610 - the run's Qwen slot is not filled in over a map without one (a My voice
+       deleted meanwhile), and the uuid that went with the slot stays off with it. */
+    const qwenOf = (r: Rec) => (r.overrideTtsVoices as { qwen?: unknown } | null | undefined)?.qwen;
+    const slotOff = !!qwenOf(row) && !!cur.overrideTtsVoices && !qwenOf(cur);
     for (const [k, v] of Object.entries(row)) {
       if (k === 'id' || k === 'name' || k === 'aliases' || k === 'notLinkedTo' || k === 'matchedFrom') continue;
+      if (k === 'voiceUuid' && slotOff) continue;
       if ((ANALYSIS_OWNED as readonly string[]).includes(k)) continue;
       if (isAbsent(out[k]) && !isAbsent(v)) out[k] = v;
     }
