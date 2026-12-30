@@ -132,6 +132,8 @@ On real Russian runs with a local model, a roster id was Cyrillic and the model 
 
 Stored cast ids are not matched this way: `server/src/util/safe-id.ts` and `buildCastResolver` are unchanged, and plan 219's choice against transliteration there stands. Not measured on a model or on saved replies.
 
+**The echo must be a word in Russian.** A Russian spoken line opens with a dash, and a local model often copied the dash as the first word, on every dash line of a reply. A dash proves nothing beside another dash line, so the reply was rejected `echo-mismatch` and redone in the full format: 9 of 46 replies in a measured run, and in the 6 that could be checked every line that gave a real word was in step. The check is unchanged. Instead, a Russian call sends `stage2UnitsWordGrammarSchema`, the units grammar with a pattern on its strings: none may begin with a space or punctuation (every unit holds a word, and a speaker id begins with a letter or digit). Every other language sends the grammar unchanged, because its accuracy was measured with it. Ollama 0.40.26 accepts and enforces the pattern; Gemini's adapter drops it. So a Russian line that opens with an inline audio tag (`[sighs]`) is now echoed by its word, not by the tag. The effect of the pattern on rejected replies and accuracy is not measured.
+
 ## All dialogue given to the narrator (#6494)
 
 Now and then a reply gives every spoken line of a passage to `narrator`, in either format. The #2325 guard cannot see it where dialogue is quoted, because it needs a dash marker. A second measure now sits beside it (`server/src/analyzer/stage2-quoted-speech.ts`). It is not part of the coverage verdict: it buys one second opinion. The dash guard, its numbers and its tests are unchanged.
