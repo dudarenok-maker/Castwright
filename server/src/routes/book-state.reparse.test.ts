@@ -1240,14 +1240,13 @@ describe("reparse handler — #2099 gap A: concurrent cast-aliases write during 
    This is defense-in-depth, not a reproducible production race:
    `persistEmotionVariant` only runs inside a `runBookJob`, and reparse answers
    409 `book_busy` while a job is registered, so book-op plus book-jobs already
-   exclude the interleaving. Nor is the writer's 'notFound' a refusal — both
-   production callers (`qwen-voice.ts`, `cast-design.ts`) report it as success.
+   exclude the interleaving.
 
    Invariant proved: reparse's read+snapshot+delete is ONE cast-lock hold, so a
    concurrent cast-lock writer either completes before it (and lands in the
    carryover snapshot) or queues behind it, re-reads inside its own lock, sees
-   the deleted cast and answers 'notFound' — it is never told 'applied' and
-   then silently erased by the stale-snapshot delete. */
+   the deleted cast and refuses (#6715) — it is never told 'applied' and then
+   silently erased by the stale-snapshot delete. */
 describe('reparse handler — #3773: cast lock alone serialises the cast.json read+delete', () => {
   const LOCK_AUTHOR = 'Reparse Lock Author';
   const LOCK_SERIES = 'Standalones';
@@ -1347,8 +1346,10 @@ describe('reparse handler — #3773: cast lock alone serialises the cast.json re
       expect(intercepted).toBe(true);
       expect(castReads).toBe(1); // only the parked reparse read so far
 
-      secondPromise = persistEmotionVariant(lockBookDir, 'nova', 'angry', 'qwen-nova__angry');
-      secondPromise.catch(() => {}); // force dispatch now
+      /* The refusal is the answer under test, so it is taken as a value. */
+      secondPromise = persistEmotionVariant(lockBookDir, 'nova', 'angry', 'qwen-nova__angry').catch(
+        (e: Error) => e.message,
+      );
       // Generous head start: completes fully when unlocked (the bug window)
       // or queues behind reparse's still-held lock when locked.
       await new Promise((r) => setTimeout(r, 50));
@@ -1385,8 +1386,8 @@ describe('reparse handler — #3773: cast lock alone serialises the cast.json re
     expect(second === 'applied' && !survived).toBe(false);
 
     // Mechanism: the writer queued behind reparse's lock, re-read inside its
-    // own acquisition, and found the cast reparse just deleted ('notFound').
-    expect(second).toBe('notFound');
+    // own acquisition, and found the cast reparse just deleted (refused).
+    expect(second).toContain('The mood was designed but not added:');
     expect(existsSync(castPath)).toBe(false);
   });
 });

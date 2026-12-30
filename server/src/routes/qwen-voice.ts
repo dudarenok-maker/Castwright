@@ -353,9 +353,19 @@ const EMOTION_INSTRUCT: Record<Exclude<Emotion, 'neutral'>, string> = {
    given the slot propagates series-wide (standalones excluded); without it the
    write stays book-scoped (a standalone, or a caller with no series context).
    Preserves the base `name` (defaulting it to the derived base id when the slot
-   is fresh) and any sibling variants. No-op for an unknown character. Shared by
-   the single design-voice route and the bulk "Design full cast" job. */
+   is fresh) and any sibling variants. 'notFound' means the mood was put on nobody
+   (both callers report a failure); a cast missing on two looks is refused. Shared
+   by the single design-voice route and the bulk "Design full cast" job. */
 export type PersistEmotionVariantOutcome = 'applied' | 'skippedClone' | 'skippedMyVoice' | 'notFound';
+
+/* #6715 -- a cast missing on two looks: the book is hidden, not the character gone. */
+const moodBookUnread = (): RetryableForkError =>
+  new RetryableForkError('The mood was designed but not added: this book could not be read right now; try again.');
+
+/** What a 'notFound' outcome tells the user. */
+export function moodNotAddedRefusal(name: string): string {
+  return `The mood was designed but not added: "${name}" or its voice changed while the mood was being designed. Design the mood again.`;
+}
 
 export async function persistEmotionVariant(
   ...args: Parameters<typeof writeEmotionVariant>
@@ -381,9 +391,10 @@ async function writeEmotionVariant(
   variantVoiceId: string,
   seriesFilter?: { author: string; series: string },
 ): Promise<PersistEmotionVariantOutcome> {
-  const cast = await readJson<CastFile>(castJsonPath(bookDir));
-  const character = cast?.characters?.find((c) => c.id === characterId);
-  if (!cast || !character) return 'notFound';
+  const cast = await readCast(bookDir);
+  if (!cast) throw moodBookUnread();
+  const character = cast.characters?.find((c) => c.id === characterId);
+  if (!character) return 'notFound';
   /* #4028 — the base the variant LANDED on (`<base>__<emotion>`): only a row
      whose key is still that base takes the slot, so a row a decline moved after
      the design landed is never handed a variant its new key does not have. The
@@ -509,9 +520,10 @@ async function writeEmotionVariant(
      the SOURCE's baseVoiceId by design instead of re-deriving it per book;
      see that branch's comment. */
   return withCastLock(bookDir, async () => {
-    const fresh = await readJson<CastFile>(castJsonPath(bookDir));
-    const idx = fresh?.characters?.findIndex((c) => c.id === characterId) ?? -1;
-    if (!fresh || idx === -1) return 'notFound';
+    const fresh = await readCast(bookDir);
+    if (!fresh) throw moodBookUnread();
+    const idx = fresh.characters?.findIndex((c) => c.id === characterId) ?? -1;
+    if (idx === -1) return 'notFound';
     const freshCharacter = fresh.characters[idx];
     if (characterHasClonedSlot(freshCharacter)) return 'skippedClone';
     if (await hasOwnMyVoiceQwenSlot(freshCharacter)) return 'skippedMyVoice'; // #4948
@@ -2508,7 +2520,7 @@ export function requireDesignVoiceUuid(
 /* PR #4007 pass 11 — stamp `uuid` onto the designing row under its book's cast
    lock (re-read inside it); with `sameBookLinkId`, also onto the same book's
    uuid-less rows on that link id that are the same person (#6597). A row that gained a uuid meanwhile keeps it,
-   and a row that is gone answers undefined. */
+   and a row that is gone answers undefined. A cast missing on two looks is refused. */
 async function stampOwnRow(
   bookDir: string,
   characterId: string,
@@ -2520,9 +2532,10 @@ async function stampOwnRow(
   const stranger: ApartTest =
     sameBookLinkId === undefined ? () => false : await strangerToOrigin({ bookDir, characterId });
   return withCastLock(bookDir, async () => {
-    const fresh = await readJson<CastFile>(castJsonPath(bookDir));
-    const idx = fresh?.characters?.findIndex((c) => c.id === characterId) ?? -1;
-    if (!fresh || idx === -1) return undefined;
+    const fresh = await readCast(bookDir);
+    if (!fresh) throw new RetryableForkError('This book could not be read right now; try again.');
+    const idx = fresh.characters?.findIndex((c) => c.id === characterId) ?? -1;
+    if (idx === -1) return undefined;
     const row = fresh.characters[idx];
     if (row.voiceUuid) return row.voiceUuid;
     const before = [...fresh.characters];
@@ -4132,17 +4145,10 @@ qwenVoiceRouter.post(
         if (outcome === 'skippedMyVoice') {
           return res.status(409).json({ error: myVoiceVariantRefusal(character.name ?? characterId) });
         }
-        /* 'notFound' (no confirmed-cast book in scope matched this
-           character at write time — a genuinely empty write, not a
-           refusal) falls through to the same 200 as 'applied' below.
-           This is NOT a new gap this task introduces: before this task,
-           persistEmotionVariant returned void unconditionally and the
-           route always answered 200 regardless of whether anything was
-           actually written for this exact case — this branch makes that
-           pre-existing disposition explicit rather than changing it. Only
-           'skippedClone' is new, deliberate refusal-reporting behaviour;
-           'notFound' intentionally keeps today's behaviour, named rather
-           than left as a silent fallthrough. */
+        /* #6715 -- the mood was put on nobody: not a success. */
+        if (outcome === 'notFound') {
+          return res.status(409).json({ error: moodNotAddedRefusal(character.name ?? characterId) });
+        }
       }
       /* #6259 — the row now holds a Qwen slot of its own, not a borrowed one. #6429 — and a base
          design may have moved other rows of this book. A preview changes none. */
