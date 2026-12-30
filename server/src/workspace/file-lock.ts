@@ -22,7 +22,7 @@ const waiters = new Map<string, number>();
    longest known holder is NOT a cast.json read-modify-write (sub-second): it
    is voice-library.ts's DELETE, which holds `library-voice:<uuid>` across
    scanLibraryVoiceUsage + clearLibraryVoiceReferences, i.e. two full walks of
-   every confirmed book, O(N books x file I/O). A large enough library makes
+   every book with a cast, O(N books x file I/O). A large enough library makes
    that the thing a concurrent /assign on the same uuid is queued behind. If
    this timeout ever starts firing on a healthy install, that is the call site
    to look at first -- raise the budget or shorten that critical section; do
@@ -42,7 +42,7 @@ const waiters = new Map<string, number>();
    accepted gap in the tie-break, NOT a reason to raise or lower the budget. A
    SMALLER budget would not close it either, only move the crossover to a
    deeper nesting: the deepest path here is voice-library.ts's DELETE at N+1
-   acquisitions for N confirmed books (see below), so no fixed value clears
+   acquisitions for N books with a cast (see below), so no fixed value clears
    vitest's 15s at every library size.
 
    NOTE the nesting rule (review round 2, N2 -- this is general, not a
@@ -51,7 +51,7 @@ const waiters = new Map<string, number>();
    per book, so a two-book route is 2 deep; voice-library.ts's POST /assign
    takes `library-voice:<uuid>` then the target book's `book-op:<bookId>` then a
    cast lock (#3711), so it is 3 deep; and its DELETE path holds
-   `library-voice:<uuid>` while clearLibraryVoiceReferences takes, per confirmed
+   `library-voice:<uuid>` while clearLibraryVoiceReferences takes, per
    book, `book-op` then a cast lock (library-voice -> book-op -> cast, one book
    at a time), so it is 2N+1 acquisitions for N books. A book-op never nests
    inside another book-op: two or more books go through withBookOps. The
