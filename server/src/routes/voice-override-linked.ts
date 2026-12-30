@@ -23,7 +23,7 @@
    link id where that means one person) and are not kept apart by a "Don't reuse". An equal
    link id alone is not enough (#6597). A link id is `voiceId ?? id`, except for a row that only
    borrowed its link (#6243), whose link id is its own; such a row loses the link when this route
-   writes it. A pair marked `notLinkedTo` never matches,
+   writes it, unless it keeps its ids (#6798, below). A pair marked `notLinkedTo` never matches,
    whichever of these it would match by (#6604). Fold buckets
    (`unknown-male`/`unknown-female`/`narrator`) never match by name.
 
@@ -35,9 +35,12 @@
    included (#6792), reaches the group as a copy of its file, as others may play that file too.
 
    A voice of another engine, or a clear, says nothing about the Qwen voices of the group (#6798):
-   a row on another Qwen voice than the source's keeps its ids, so a plain series write by the
-   source's `voiceId` passes over it, as it did before. The others get the shared ones, so that a
-   later design still reaches them together. Which rows those are is decided for every book before
+   a row on another Qwen voice than the source's keeps its ids. So a later plain series write by
+   the source's `voiceId` passes over it. It used to reach it, as this route had put every row on
+   that id; sharing the `voiceId` alone could leave rows behind at the next design. The others get
+   the shared ids, so that a later design still reaches them together. A row with no slot and no
+   uuid keeps another link id than the source's while a voice file is under it: after a clear that
+   can be its own voice, and nothing on the row says if it is. Which rows those are is decided for every book before
    the first is written: a row can have its voice through a link to another row of the group.
 
    Body: { override: { engine, name } | null }  (null clears the engine map).
@@ -705,8 +708,9 @@ async function hasOtherQwenVoice(
   const key = qwenStorageKey(shown, row.id);
   const gone = await voiceFileGone(key);
   if (!hasSlot(shown)) {
-    /* After a clear, or designed and not saved yet: the row's ids still name its own file. With no
-       uuid and the group's own link id, nothing says that the old file under it is the row's. */
+    /* After a clear, or designed and not saved yet: the row's ids can still name its own file. With
+       no uuid nothing says that the old file under its link id is the row's: another link id than
+       the group's is kept, as that loses nothing, and the group's own is shared. */
     const named = !!row.voiceUuid || (row.voiceId ?? row.id) !== voiceId;
     if (gone || !named || borrowsVoiceLink(asRejoining(row), rows)) {
       return (await resolveVoiceForCopy(shown)).kind === 'unreadable';

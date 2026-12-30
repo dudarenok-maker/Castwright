@@ -1604,8 +1604,11 @@ describe('a series write that names no Qwen voice (#6798)', () => {
     expect([await onQwen(own), await onQwen(linked)]).toEqual(['THREE-VOICE', 'THREE-VOICE']);
   });
 
-  it('after a clear, a Kokoro voice leaves an old voice its id as well', async () => {
-    await setUp(row('wren', { voiceId: 'sparrow', ...oldVoice }));
+  it.each([
+    ['', {}],
+    [', with an own-voice mark', { ownVoiceId: 'sparrow' }],
+  ])('after a clear, a Kokoro voice leaves an old voice its id as well%s', async (_what, mark) => {
+    await setUp(row('wren', { voiceId: 'sparrow', ...mark, ...oldVoice }));
     const before = ids(readRow(THREE));
     await send(null);
     await send(emma);
@@ -1660,6 +1663,7 @@ describe('a series write that names no Qwen voice (#6798)', () => {
     expect(await onQwen(THREE)).toBe('FOUR-VOICE');
     await send(emma);
     expect(readRow(THREE).overrideTtsVoices).toEqual({ kokoro: { name: 'bf_emma' } });
+    expect(readRow(THREE).overrideTtsVoice).toEqual({ engine: 'qwen', name: 'qwen-sparrow' });
     expect(await onQwen(THREE)).toBe('FOUR-VOICE');
     const single = readRows(THREE);
     await send(null);
@@ -1677,7 +1681,7 @@ describe('a series write that names no Qwen voice (#6798)', () => {
   });
 
   /* The drawer finds the group by `voiceId`, which such a row keeps with the rest of its ids. */
-  it('a later pick by voice id passes over a row that kept its own ids, as before', async () => {
+  it('a later pick by voice id passes over a row that kept its own ids', async () => {
     await setUp(designed('three-uuid', { voiceId: 'wren-sparrow' }));
     await send(emma);
     await put('wren', { override: { engine: 'kokoro', name: 'af_bella' }, scope: 'series', bookId: bookId(ONE) });
