@@ -600,8 +600,9 @@ export { CharacterGoneError };
    another book's voice. `separated` (#4067) is set when a separation moved the
    watcher, so the landing reports a separation some other writer performed
    mid-render, not only the design's own uuid step. `movedTo`: the copy a group's move put the row
-   on (#6429), a variant's row too, or the key a separation did. `mintedTo` (#4072): the key a
-   series mint of another book's design gave this row, which the design follows. */
+   on (#6429), a variant's row too, or the key a separation did. `mintedTo` (#4072): the key
+   another book's series mint, or first design's share (a design's landing or a Keep, #6897),
+   gave this row, which the design follows. */
 type DesignWatcher = {
   key: string;
   linkId: string;
@@ -614,8 +615,9 @@ type DesignWatcher = {
 const designWatchers = new Map<string, DesignWatcher>();
 const watchTag = (bookId: string, characterId: string): string => `${bookId}|${characterId}`;
 
-/* #4072 -- a series mint is about to stamp this row from `from` to `to`: a base design of it in
-   flight follows (a variant is left to be discarded, as when a row moves). */
+/* #4072 -- a series mint or a first design's share is about to stamp this row from `from` to `to`:
+   a base design of it in flight follows (a variant is left to be discarded, as when a row
+   moves). */
 function noteMintedKey(dir: string, characterId: string, from: string, to: string): void {
   for (const [tag, w] of designWatchers) {
     if (tag.endsWith(`|${characterId}`) && w.dir === resolve(dir) && !w.variant && w.key === from) w.mintedTo = to;
@@ -962,18 +964,21 @@ const cloneNotCopied = (): RetryableForkError =>
     it (#6392).
     A row whose `voiceUuid` is a My voices entry's (#6456) moves the same way, its link kept: the
     file under it is the entry's. A clone's is never copied, so that design is refused.
-   `key`: the voice the design was rendered for. A row on another one was given it meanwhile. */
+   `key`: the voice the design was rendered for. A row on another one was given it meanwhile,
+   unless it is on `minted()` (#6897, DesignWatcher.mintedTo), asked once the row is read. */
 export async function readRowForDesign(
   bookDir: string,
   characterId: string,
   variant = false,
   deferShared = false,
   key?: string,
+  minted?: () => string | undefined,
 ): Promise<CastCharacter | undefined> {
   const read = async () => {
     const cast = await readCast(bookDir);
     const row = cast?.characters?.find((c) => c.id === characterId);
-    if (row && key && qwenStorageKey(row, row.id) !== key) throw new DesignVoiceChangedError();
+    const on = row && key ? qwenStorageKey(row, row.id) : key;
+    if (on !== key && on !== minted?.()) throw new DesignVoiceChangedError();
     const damagedClone = !!row && isDamagedClone(row);
     const linkedVoice =
       variant &&
@@ -3704,9 +3709,14 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       }
       const onEntry = await isLibraryVoiceUuidOnRecheck(current.voiceUuid);
       if (!p.preview && (current.voiceId || onEntry)) {
-        const moved = await readRowForDesign(p.bookDir, p.characterId, !!p.emotion, false, watcher.key);
+        const minted = () => watcher.mintedTo;
+        const moved = await readRowForDesign(p.bookDir, p.characterId, !!p.emotion, false, watcher.key, minted);
         if (!moved) throw new CharacterGoneError(); // #6665
-        if ((onEntry ? moved.voiceUuid !== current.voiceUuid : !moved.voiceId)) {
+        const movedKey = qwenStorageKey(moved, p.characterId);
+        if (movedKey === watcher.mintedTo && movedKey !== watcher.key) {
+          current = moved;
+          watcher.key = movedKey;
+        } else if ((onEntry ? moved.voiceUuid !== current.voiceUuid : !moved.voiceId)) {
           const from = watcher.key;
           current = moved;
           watcher.key = qwenStorageKey(moved, p.characterId);

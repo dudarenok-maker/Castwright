@@ -37,6 +37,23 @@ vi.mock('../gpu/gpu-load.js', () => ({
   },
 }));
 
+/* #6897 -- run once at the design's own "is her uuid a My voices one" question: after its group
+   step has read the row, before readRowForDesign reads it. */
+const atEntryCheck = vi.hoisted(() => ({ run: null as null | (() => Promise<void>) }));
+vi.mock('../workspace/voice-library.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/voice-library.js')>();
+  const isLibraryVoiceUuidOnRecheck: typeof actual.isLibraryVoiceUuidOnRecheck = async (uuid) => {
+    const stack = new Error().stack ?? '';
+    if (atEntryCheck.run && !/leavesItsKey|readRowForDesign|at read /.test(stack)) {
+      const run = atEntryCheck.run;
+      atEntryCheck.run = null;
+      await run();
+    }
+    return actual.isLibraryVoiceUuidOnRecheck(uuid);
+  };
+  return { ...actual, isLibraryVoiceUuidOnRecheck };
+});
+
 const AUTHOR = 'Della Renwick';
 const SERIES = 'The Hollow Tide';
 const ONE = 'Book One';
@@ -816,6 +833,23 @@ describe('Propose leaves everybody alone whom the window does not name (#6604)',
   it('#6897: a second design that takes its uuid before the first has shared it takes the first\'s', async () => {
     voiceless();
     await secondMintsBeforeTheShare('wren');
+    oneVoice();
+  });
+
+  it('#6897: a first design shared just before the second reads its row again does not refuse it', async () => {
+    for (const [i, t] of [ONE, TWO].entries()) writeBook(t, i + 1, [row('wren', { voiceId: 'v_wren' })]);
+    const answer = fetchMock.getMockImplementation()!;
+    let first: number | undefined;
+    fetchMock.mockImplementationOnce(async (url: unknown, init?: { body?: string }) => {
+      atEntryCheck.run = async () => {
+        first = (await windowDesign(ONE, 'wren')).status;
+      };
+      return answer(url, init);
+    });
+
+    const second = await windowDesign(TWO, 'wren');
+
+    expect([first, second.status], JSON.stringify(second.body)).toEqual([200, 200]);
     oneVoice();
   });
 
