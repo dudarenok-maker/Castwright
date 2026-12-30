@@ -152,11 +152,13 @@ test('a parse that never settles is reported timed out and the scan goes on', ()
   writeFileSync(join(lib, 'ok.md'), 'x');
   const rep = scanLibrary(lib, {
     parserModule: writeParser(aux, join(aux, 'm.txt')),
-    timeoutMs: 90_000, // per-file hang backstop; hang.md spends all of it, ok.md must fit inside: 8 s expired under load (#4983)
+    timeoutMs: CHILD_BACKSTOP_MS,
+    // hang.md never settles, so a short limit is right however busy the computer is (#6509)
+    timeoutMsFor: (file) => (file.endsWith('hang.md') ? 5000 : undefined),
   });
   const hang = byName(rep.entries, 'hang.md');
   assert.equal(hang.status, 'unparsed');
-  assert.match(hang.reason ?? '', /timed out after 90 s/);
+  assert.match(hang.reason ?? '', /timed out after 5 s/);
   assert.equal(byName(rep.entries, 'ok.md').status, 'parsed');
   rmSync(lib, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(aux, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
