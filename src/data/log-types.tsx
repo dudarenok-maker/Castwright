@@ -20,6 +20,8 @@ export interface LogTypeMeta {
   icon: ReactNode;
   color: string;
   label: string;
+  /** Icon colour class where white does not read on `color`. */
+  ink?: string;
 }
 
 export const LOG_TYPES: Record<ChangeLogType, LogTypeMeta> = {
@@ -32,6 +34,7 @@ export const LOG_TYPES: Record<ChangeLogType, LogTypeMeta> = {
     icon: <IconWaveform className="w-3.5 h-3.5" />,
     color: '#F79A83',
     label: 'Voice tuned',
+    ink: 'text-on-peach',
   },
   voice_reuse: {
     icon: <IconStar className="w-3.5 h-3.5" />,

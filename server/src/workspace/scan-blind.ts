@@ -30,7 +30,7 @@
    began while it walked (the two walkers that take each book's book-op inside
    the walk, the cast fan-out `forEachMatchingCastCharacter` and the DELETE's
    `clearLibraryVoiceReferences`, instead re-list after a mid-walk move and
-   refuse only for an in-scope, confirmed book no per-book step handled:
+   refuse only for an in-scope book no per-book step handled:
    move-relist.ts), and when a listed book folder is
    gone by the time it is read. A folder moved outside the server (Explorer, a sync client) raises
    no epoch and is still not detected.

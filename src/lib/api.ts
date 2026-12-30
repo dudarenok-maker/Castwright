@@ -11013,6 +11013,16 @@ export interface VoiceLibraryUsageEntry {
   characterName: string;
   /** Set when the book uses a saved copy of the deleted clone (#4952). */
   viaCopy?: { voiceUuid: string; name: string };
+  /** Set when the character has no such voice of her own and plays it through her
+      link to this one (#6610). */
+  viaLink?: { bookId: string; characterId: string };
+}
+/** Who uses the voice. A yes sends `usageDigest` back; `listChanged` when the list is
+    no longer the one that was answered (#6610). */
+export interface VoiceLibraryUsageReport {
+  usage: VoiceLibraryUsageEntry[];
+  usageDigest: string;
+  listChanged?: boolean;
 }
 export interface VoiceLibraryPatch {
   name?: string;
@@ -11120,9 +11130,10 @@ export class VoiceLibraryScanBlindError extends Error {
 
 async function realDeleteVoiceLibrary(
   voiceUuid: string,
-  opts?: { confirm?: boolean },
-): Promise<VoiceLibraryDeleteResult | { usage: VoiceLibraryUsageEntry[] }> {
-  const qs = opts?.confirm ? '?confirm=1' : '';
+  opts?: { confirm?: boolean; usageDigest?: string },
+): Promise<VoiceLibraryDeleteResult | VoiceLibraryUsageReport> {
+  const yes = { confirm: '1', ...(opts?.usageDigest ? { usageDigest: opts.usageDigest } : {}) };
+  const qs = opts?.confirm ? `?${new URLSearchParams(yes)}` : '';
   const res = await fetch(`/api/voice-library/${encodeURIComponent(voiceUuid)}${qs}`, {
     method: 'DELETE',
   });
@@ -11497,11 +11508,12 @@ export async function mockRetryCloneEngine(
    409 usage path the real DELETE route returns. */
 export async function mockDeleteVoiceLibrary(
   voiceUuid: string,
-  opts?: { confirm?: boolean },
-): Promise<VoiceLibraryDeleteResult | { usage: VoiceLibraryUsageEntry[] }> {
+  opts?: { confirm?: boolean; usageDigest?: string },
+): Promise<VoiceLibraryDeleteResult | VoiceLibraryUsageReport> {
   await wait(60);
-  if (voiceUuid === 'lib-used' && !opts?.confirm) {
-    return { usage: MOCK_VOICE_LIBRARY_USAGE };
+  const usageDigest = 'mock-usage';
+  if (voiceUuid === 'lib-used' && !(opts?.confirm && opts.usageDigest === usageDigest)) {
+    return { usage: MOCK_VOICE_LIBRARY_USAGE, usageDigest };
   }
   mockVoiceLibraryEntries = mockVoiceLibraryEntries.filter((e) => e.voiceUuid !== voiceUuid);
   return { deleted: true };

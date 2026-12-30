@@ -48,7 +48,7 @@ export interface SharedIdentity {
 export const seriesFingerprint = (pickedRow: unknown, series: SeriesBooks, to: SharedIdentity): string =>
   JSON.stringify([pickedRow, series.books, to.voiceId, to.kept ? to.voiceUuid : null]);
 
-const hashOf = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const hashOf = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 /** What the question showed, in two parts: `<picked>.<list>`. The first names the voices the
     picked row holds (`heldVoices` of it) and binds every answer that sends it back. The second

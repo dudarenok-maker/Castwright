@@ -68,7 +68,7 @@ const trendOf = (rtf: number | null, olderRtf: number | null | undefined): Trend
 
 const TREND_STYLE: Record<Trend, { cls: string; glyph: string; label: string }> = {
   up: { cls: 'text-rose-600', glyph: '▲', label: 'slower than previous chapter' },
-  down: { cls: 'text-green-600', glyph: '▼', label: 'faster than previous chapter' },
+  down: { cls: 'text-green-700', glyph: '▼', label: 'faster than previous chapter' },
   flat: { cls: 'text-ink/70', glyph: '→', label: 'about the same as previous chapter' },
   none: { cls: 'text-ink/70', glyph: '', label: '' },
 };

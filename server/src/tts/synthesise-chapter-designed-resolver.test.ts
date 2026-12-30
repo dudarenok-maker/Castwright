@@ -618,10 +618,10 @@ describe('synthesiseChapter — designed-voice coqui self-heal, fail-SOFT (fs-38
      BEFORE `ptExists` was consulted and without reporting the uuid, so the
      dangling `xtts-<uuid>` slot survived into the render and the sidecar's
      no-fallback cached-latents branch hard-failed the chapter — a NEW hard
-     failure on the fail-SOFT arm (D-F). Reachable in production: `/assign`
-     does not require `castConfirmed` while `clearLibraryVoiceReferences`
-     only walks CONFIRMED casts, so deleting the library voice between
-     assign and confirm leaves exactly this state.
+     failure on the fail-SOFT arm (D-F). Reachable in production:
+     `clearLibraryVoiceReferences` does not look at an old waiting file, so a
+     slot in one can outlive its entry, and a manifest that cannot be read
+     leaves the same state.
 
      Load-bearing assertion is the RENDERED voiceName, not "no error": the
      fake provider happily renders a dangling `xtts-<uuid>`, so only the

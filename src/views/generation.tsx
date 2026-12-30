@@ -2087,7 +2087,7 @@ function ActivityRow({ event }: { event: ChangeLogEvent }) {
   return (
     <li className="grid grid-cols-[auto_1fr] gap-3 px-5 py-3">
       <span
-        className="w-7 h-7 rounded-full grid place-items-center text-white shrink-0 mt-0.5"
+        className={`w-7 h-7 rounded-full grid place-items-center ${t.ink ?? 'text-white'} shrink-0 mt-0.5`}
         style={{ background: t.color }}
       >
         {t.icon}
