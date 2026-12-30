@@ -164,6 +164,8 @@ castCopyVoiceRouter.post(
           /* On one shared voice the target can list a variant the source does not: it comes along. */
           const current = await dropStaleVariants(sameVoice ? [source, own.row] : [source]);
           const wanted = current.flatMap((r) => Object.keys(r.overrideTtsVoices?.qwen?.variants ?? {}));
+          /* #6677 -- the clone check saw no file, so one that shows up now was never checked */
+          if (from.noFile) throw new VoiceFilesMissingError();
           const copy = await mintVoiceCopy(sourceKey, wanted.length > 0);
           const emotions = copy.emotions.filter((e) => wanted.includes(e));
           const base: Row = linkedTo

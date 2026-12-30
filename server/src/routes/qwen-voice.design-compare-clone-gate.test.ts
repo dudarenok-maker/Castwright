@@ -40,6 +40,20 @@ vi.mock('../gpu/gpu-load.js', () => ({
 vi.mock('../gpu/sidecar-vram-sample.js', () => ({ maybeSampleSidecarEngine: async () => {} }));
 vi.mock('../gpu/capacity-retry.js', () => ({ withCapacityRetry: vi.fn() }));
 
+/* #6677 -- the first copy of a source ending so does not see the file. */
+const hidden = vi.hoisted(() => ({ copy: '' }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const copyFile = async (src: unknown, dest: unknown, mode?: number) => {
+    if (hidden.copy && String(src).endsWith(hidden.copy)) {
+      hidden.copy = '';
+      throw Object.assign(new Error('ENOENT: injected, copyfile'), { code: 'ENOENT' });
+    }
+    return actual.copyFile(src as string, dest as string, mode);
+  };
+  return { ...actual, default: { ...actual, copyFile }, copyFile };
+});
+
 const AUTHOR = 'Della Renwick';
 const SERIES = 'The Hollow Tide';
 const QWEN_KEY = 'qwen3-tts-0.6b';
@@ -656,6 +670,43 @@ describe('separated-voice record writers at their own seams (#4109 pass 4)', () 
     expect(u).not.toBe('u_one');
     expect(JSON.parse(readFileSync(recordFor(u), 'utf8'))).toEqual({ ownStamp: true });
     expect(isDeclineSeparatedVoiceSync(u, false)).toBe(false);
+  });
+
+  /* #6677 -- a base .pt that only the recheck saw may be a first save landing between the two
+     looks, .pt before .json, so a key being saved still refuses. */
+  it('a separation refuses when the key is being saved and its .pt was only seen on the recheck (#6677)', async () => {
+    writeBook('Book One', 1, bookOneId, wren({ voiceUuid: 'u_one' }));
+    writeBook('Book Two', 2, bookTwoId, wren({ ...linkedToBookOne(), voiceUuid: 'u_one' }), false);
+    mkdirSync(qwenDir(), { recursive: true });
+    writeFileSync(join(qwenDir(), 'qwen-u_one.pt'), 'PT');
+    const { withCastLocks } = await import('../workspace/cast-lock.js');
+    const { separateVoiceLocked, whileSaving } = await import('./qwen-voice.js');
+    const dir = bookDir('Book Two');
+    hidden.copy = 'qwen-u_one.pt';
+    await expect(
+      whileSaving('qwen-u_one', () =>
+        withCastLocks([dir], () => separateVoiceLocked(dir, 'wren', [dir], [], writer, undefined, true)),
+      ),
+    ).rejects.toThrow('being saved right now');
+    expect(hidden.copy).toBe(''); // the fault fired
+    expect(readRow('Book Two').voiceUuid).toBe('u_one');
+  });
+
+  /* #6677 -- one miss must not leave the separated row on an empty key. */
+  it('a separation whose first copy misses the .pt still moves the row onto it (#6677)', async () => {
+    writeBook('Book One', 1, bookOneId, wren({ voiceUuid: 'u_one' }));
+    writeBook('Book Two', 2, bookTwoId, wren({ ...linkedToBookOne(), voiceUuid: 'u_one' }), false);
+    mkdirSync(qwenDir(), { recursive: true });
+    writeFileSync(join(qwenDir(), 'qwen-u_one.pt'), 'PT');
+    const { withCastLocks } = await import('../workspace/cast-lock.js');
+    const { separateVoiceLocked } = await import('./qwen-voice.js');
+    const dir = bookDir('Book Two');
+    hidden.copy = 'qwen-u_one.pt';
+    await withCastLocks([dir], () => separateVoiceLocked(dir, 'wren', [dir], [], writer, undefined, true));
+    expect(hidden.copy).toBe(''); // the fault fired
+    const u = readRow('Book Two').voiceUuid as string;
+    expect(u).not.toBe('u_one');
+    expect(readFileSync(join(qwenDir(), `qwen-${u}.pt`), 'utf8')).toBe('PT');
   });
 
   /* M4: the same for the book-scoped mint, reached through the exported design core (an

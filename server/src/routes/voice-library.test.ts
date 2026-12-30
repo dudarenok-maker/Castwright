@@ -39,11 +39,12 @@ const fsFault = vi.hoisted(() => ({
   locked: '',
   lockedTimes: 0,
   hidden: '',
+  hiddenTimes: 1,
   /* Let this many looks at the hidden file through first. */
   skip: 0,
   hide(path: unknown): boolean {
     if (!this.hidden || !String(path).endsWith(this.hidden) || this.skip-- > 0) return false;
-    this.hidden = '';
+    if (--this.hiddenTimes <= 0) Object.assign(this, { hidden: '', hiddenTimes: 1 });
     return true;
   },
 }));
@@ -5423,6 +5424,73 @@ describe('POST /api/voice-library/promote (Task 11)', () => {
 
     const onDisk = await vl.readEntry(entry.voiceUuid);
     expect(onDisk?.engines.qwen?.status).toBe('ready');
+  });
+
+  it.each([
+    ['a briefly hidden manifest is rechecked and copied', true],
+    ['a manifest that is not there is still skipped', false],
+  ])('%s (#6677)', async (_what, there) => {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    writeFileSync(qwenVoice.qwenVoicePtPath('qwen-char-h'), 'PT');
+    if (there) writeFileSync(paths.qwenVoiceSidecarPath('qwen-char-h'), JSON.stringify({ instruct: 'x' }));
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-promo-h', [
+      { id: 'char-h', name: 'H', voiceUuid: 'char-h', voiceStyle: 'x' },
+    ]);
+    fsFault.hidden = there ? 'qwen-char-h.json' : '';
+    const res = await request(app)
+      .post('/api/voice-library/promote')
+      .send({ bookId: 'book-promo-h', characterId: 'char-h', name: 'H' });
+    expect(res.status).toBe(201);
+    expect(fsFault.hidden).toBe(''); // the fault fired
+    expect(existsSync(paths.qwenVoiceSidecarPath(`qwen-${res.body.voiceUuid}`))).toBe(there);
+  });
+
+  async function promoteHidden(uuid: string, slot: object | null, hidden: string, times = 1) {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', `book-${uuid}`, [
+      { id: 'char-h', name: 'H', voiceUuid: uuid, voiceStyle: 'x', ...(slot ? { overrideTtsVoices: { qwen: slot } } : {}) },
+    ]);
+    Object.assign(fsFault, { hidden, hiddenTimes: times });
+    const res = await request(app)
+      .post('/api/voice-library/promote')
+      .send({ bookId: `book-${uuid}`, characterId: 'char-h', name: 'H' });
+    expect(fsFault.hidden).toBe(''); // the fault fired
+    return res;
+  }
+  /* A library slot whose entry cannot be read: nothing proves it is not a clone. */
+  const unreadableEntry = (uuid: string) => {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    writeFileSync(qwenVoice.qwenVoicePtPath(`qwen-${uuid}`), 'MAYBE-CLONE');
+    mkdirSync(join(dir, 'voice-library', uuid), { recursive: true });
+    writeFileSync(join(dir, 'voice-library', uuid, 'voice.json'), '{ damaged');
+    return { name: `qwen-${uuid}`, libraryUuid: uuid };
+  };
+  const voiceFilesOf = () => readdirSync(paths.qwenVoicesDir()).sort();
+
+  it('a briefly hidden base .pt is rechecked and the voice is saved ready (#6677)', async () => {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    writeFileSync(qwenVoice.qwenVoicePtPath('qwen-char-p'), 'PT');
+    const res = await promoteHidden('char-p', null, 'qwen-char-p.pt');
+    expect(res.status).toBe(201);
+    expect(res.body.engines.qwen.status).toBe('ready');
+    expect(readFileSync(qwenVoice.qwenVoicePtPath(`qwen-${res.body.voiceUuid}`), 'utf8')).toBe('PT');
+  });
+
+  it('a .pt hidden at the consent check does not skip the refusal (#6677)', async () => {
+    const slot = unreadableEntry('lib-once');
+    const before = voiceFilesOf();
+    const res = await promoteHidden('row-once', slot, 'qwen-lib-once.pt');
+    expect(res.status).toBe(503);
+    expect(voiceFilesOf()).toEqual(before);
+  });
+
+  it('a .pt absent through the recheck is never copied, though it shows up afterwards (#6677)', async () => {
+    const slot = unreadableEntry('lib-twice');
+    const before = voiceFilesOf();
+    const res = await promoteHidden('row-twice', slot, 'qwen-lib-twice.pt', 2);
+    expect(res.status).toBe(201);
+    expect(res.body.engines.qwen.status).toBe('stale');
+    expect(voiceFilesOf()).toEqual(before); // nothing unproven was copied
   });
 
   it('#F10b: the promoted copy names its own key in its json voiceId', async () => {
