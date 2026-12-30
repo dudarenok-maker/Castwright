@@ -23,12 +23,14 @@ import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
 import { cutTags, cutTagsWithMap, WORD_TOKEN_RE } from './stage2-compact.js';
 
 /** Languages the units shape is switched on for, per analyzer engine, set from
-    the #6180 test (2026-12-29). `gemini`: ja and zh stay on full text (ja:
-    no time saved, too many replies were rejected and redone; zh: lost
-    more text, and scored -5.19). `openai` (any OpenAI-compatible endpoint) is
-    not measured: it keeps `en` by the owner's decision. */
+    the #6180 test (2026-12-29) and, for Russian on `local`, the #6593
+    comparison (2026-12-30). `gemini`: ja and zh stay on full text (ja: no time
+    saved, too many replies were rejected and redone; zh: lost more text, and
+    scored -5.19), and ru is not measured (its test passages are from private
+    books, which may not be sent to Google). `openai` (any OpenAI-compatible
+    endpoint) is not measured: it keeps `en` by the owner's decision. */
 export const UNIT_LANGUAGES: Record<AnalysisEngine, readonly string[]> = {
-  local: ['en', 'de', 'es', 'fr', 'ja', 'zh'],
+  local: ['en', 'de', 'es', 'fr', 'ja', 'zh', 'ru'],
   gemini: ['en', 'de', 'es', 'fr'],
   openai: ['en'],
 };

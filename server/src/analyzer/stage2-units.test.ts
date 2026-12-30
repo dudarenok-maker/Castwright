@@ -192,9 +192,9 @@ describe('splitUnitSentences on Spanish and French titles (#6180)', () => {
 });
 
 describe('UNIT_LANGUAGES', () => {
-  it('holds the languages the #6180 test switched on, per engine', () => {
+  it('holds the languages the #6180 and #6593 comparisons switched on, per engine', () => {
     expect(UNIT_LANGUAGES).toEqual({
-      local: ['en', 'de', 'es', 'fr', 'ja', 'zh'],
+      local: ['en', 'de', 'es', 'fr', 'ja', 'zh', 'ru'],
       gemini: ['en', 'de', 'es', 'fr'],
       openai: ['en'],
     });

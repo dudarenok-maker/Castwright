@@ -6,7 +6,7 @@ owner: null
 
 # 318: Russian dash lines are cut where speech and narration meet (#6593)
 
-> Status: active. The parser part is built and measured. Still to come: an analysis of a real Russian book (on-box row B115) and the short-format comparison for Russian.
+> Status: active. The parser part is built and measured, and the short-format comparison is done (2026-12-30: on for the local model, plan [308](308-stage2-format-matrix.md#russian-on-the-local-model-2026-12-30-6593)). Still to come: an analysis of a real Russian book (on-box row B115).
 > Issue: [#6593](https://github.com/dudarenok-maker/Castwright/issues/6593). Follow-up of plans [298](298-stage2-compact-output.md) and [308](308-stage2-format-matrix.md). Engine: plan [247](247-dialogue-structure-attribution.md).
 > Key files, all under `server/src/`: `analyzer/dialogue-structure/ru-dash-seams.ts` (new), `parser.ts`, `paragraph-recovery.ts` and `legibility.ts` in the same folder, `parsers/audio-tags.ts`, `analyzer/stage2-coverage.ts`
 > URL surface: none (book analysis)
@@ -159,7 +159,7 @@ All test sentences are invented.
 
 ## Out of scope
 
-**Still to come:** Russian is not in `UNIT_LANGUAGES`, so its analysis keeps the full stage-2 format. The short format is to be compared with it on Russian passages by blind reading, with the tooling and the rule of plan 308. That comparison decides, in a separate PR.
+The choice of stage-2 format is not decided here. The short format was compared with the full one on Russian passages by blind reading, with the tooling and the rule of plan 308, on 2026-12-30: `ru` is in `UNIT_LANGUAGES` for the local engine, and stays on the full format on Gemini and on an OpenAI-compatible endpoint. Figures and limits: [plan 308](308-stage2-format-matrix.md#russian-on-the-local-model-2026-12-30-6593).
 
 ## Ship notes
 

@@ -1,6 +1,6 @@
 # 308 — Test the short stage-2 format across styles, languages and engines
 
-> Status: active. 2026-12-29: the defaults are set (see "How the default is stored"). Results: [6180-stage2-format-matrix.md](../testing/6180-stage2-format-matrix.md). The app leg passed on the local model and on Gemini (see "App leg").
+> Status: active. 2026-12-29: the defaults are set (see "How the default is stored"). Results: [6180-stage2-format-matrix.md](../testing/6180-stage2-format-matrix.md). The app leg passed on the local model and on Gemini (see "App leg"). 2026-12-30: Russian was compared on the local model and switched on there (see "Russian on the local model").
 > Issue: [#6180](https://github.com/dudarenok-maker/Castwright/issues/6180). Builds on plan [298](298-stage2-compact-output.md) (#2366).
 > URL: none (measurement tooling, then a default change).
 > Revised 2026-12-24 after an adversarial review that ran the real code on the sources: see "What the review changed".
@@ -73,7 +73,7 @@ German, Spanish, French, Chinese and Japanese, from the Gutenberg texts in `C:\C
 
 **Not in this plan:**
 
-- **Russian.** When this plan was written, the parser missed 60% of Russian speech/tag seams, which alone would mis-voice about 1% of words (plan 298). Plan [318](318-russian-dash-seams.md) (#6593) has since fixed the parser. None of the 9 Russian texts here is usable fiction, so Russian still needs its own run with this tooling, on other books. Until then it stays on `full`.
+- **Russian.** When this plan was written, the parser missed 60% of Russian speech/tag seams, which alone would mis-voice about 1% of words (plan 298). Plan [318](318-russian-dash-seams.md) (#6593) has since fixed the parser. None of the 9 Russian texts here is usable fiction, so Russian needed its own run with this tooling, on other books. It was made on 2026-12-30: see "Russian on the local model".
 - **Dutch, Italian, Portuguese, Finnish.** They have no dialogue table, so the short format cannot run. They stay on `full`.
 
 **Rosters.** English: from `character_info.csv`. Others: production's stage 1 on the local model, on the sampled chapters only, frozen and used by both engines and formats. A book has one roster, made from all its sampled chapters at once, not from the first half only.
@@ -212,11 +212,40 @@ A later build's card sets are drawn after the earlier ones, so that cards alread
 
 ## How the default is stored
 
-`UNIT_LANGUAGES` is a table: `Record<'local' | 'gemini' | 'openai', readonly string[]>`. Since 2026-12-29: `local` has `en`, `de`, `es`, `fr`, `ja`, `zh`; `gemini` has `en`, `de`, `es`, `fr` (Japanese and Chinese stay on the full format: `ja` saved no time, with 14 of 38 replies rejected and redone; `zh` lost more text, 0.68% against 0.33%, and scored -5.19); `openai` (any OpenAI-compatible endpoint) keeps `['en']` as set by the owner's decision and is marked "not measured". The engine is the one in use when a chapter starts, so a chapter after a fallback follows the new engine's list.
+`UNIT_LANGUAGES` is a table: `Record<'local' | 'gemini' | 'openai', readonly string[]>`. Since 2026-12-29: `local` has `en`, `de`, `es`, `fr`, `ja`, `zh`, and since 2026-12-30 `ru` (#6593, below); `gemini` has `en`, `de`, `es`, `fr` (Japanese and Chinese stay on the full format: `ja` saved no time, with 14 of 38 replies rejected and redone; `zh` lost more text, 0.68% against 0.33%, and scored -5.19); `openai` (any OpenAI-compatible endpoint) keeps `['en']` as set by the owner's decision and is marked "not measured". The engine is the one in use when a chapter starts, so a chapter after a fallback follows the new engine's list.
 
 Gemini results of the test (score of the short format against the full one): Spanish +1.38 (short took 42% of the time of the full one), French -0.26 (40%), German +1.99, English -0.58 over all 119 passages (+0.77 on the first 60, where the test stopped).
 
 The knob keeps its three values. `compact` means "short where the table allows it". If no engine keeps any language, the knob's default returns to `full`.
+
+## Russian on the local model (2026-12-30, #6593)
+
+**Setup.** Local Ollama 0.40.26, model `qwen38-cw-iq3-80k`, context 32768, reasoning off, structured output `schema`, RTX 5070 Ti. 60 passages (57,415 words) from 14 present-day Russian books by 13 authors that were not used to tune the parser (plan [318](318-russian-dash-seams.md)), 20 passages in each of the three dialogue-share bands. The books are private, so nothing was run on Gemini.
+
+**First half** (30 passages, on `main` before this change): score -0.80 (95% interval -2.41 to +0.02), undecided. 11 of 46 short replies were rejected: 9 `echo-mismatch` (the model copied the opening dash as the line's first word; in the 6 that could be checked, every line that gave a real word was in step) and 2 `unknown-speaker` (a Cyrillic roster id written in Latin letters). A passage took 149 s on average in full and 63 s short.
+
+**Both causes were fixed** (plan [298](298-stage2-compact-output.md), "Revision 2026-12-30"), and all 60 passages were then run.
+
+| Figure | Full | Short |
+|---|---|---|
+| Wall time, total | 8487 s | 1759 s (20.7%) |
+| Wall time, average per passage | 141 s | 29 s |
+| Output tokens | 457,139 | 80,764 (17.7%) |
+| Text loss | 0.28% | 0.08% |
+| Lost speakers | 13 | 13 |
+
+- **Score: +1.46** (95% interval -1.20 to +4.78), outcome `on` by row 7 of the rule.
+- **Rejected short replies:** 0 of 75.
+- **Readers:** 94 cards, of 150 disagreements, read blind by two readers, with a third for 3 splits (plus 1 carried). Short right 29, full right 23, neither 31, unclear 11.
+- **By dialogue share:** over 50% +1.20, between +0.54, under 20% +5.33.
+- **By book:** 4 of the 14 books scored below -1 (lowest -5.56, on 4 passages); 4 scored above +5.
+
+**Limits.**
+
+- The fixes were found on the first half's replies, so only the second half was unseen by them.
+- The readers are models, tested in English and German only.
+- The `halfway` command could not be used, because it also wants Gemini results. The undecided first half was read from `report`, and the rest was run.
+- These are passages, not whole books. A whole Russian book is still on-box row B115.
 
 ## App leg
 
