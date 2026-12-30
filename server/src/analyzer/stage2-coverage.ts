@@ -97,6 +97,7 @@ export interface Stage2CoverageVerdict {
 }
 
 import { configValue } from '../config/resolver.js';
+import { stripAudioTagsKeepingLines } from '../parsers/audio-tags.js';
 import {
   normaliseForProof,
   normaliseSentenceForProof,
@@ -195,7 +196,7 @@ export function classifyDialogueLine(
   text: string,
   dialogueOpen: RegExp,
 ): 'speech' | 'tag' | 'indeterminate' {
-  const trimmed = (text ?? '').trim();
+  const trimmed = stripAudioTagsKeepingLines(text ?? '').trim(); // its letters are no words (#6593)
   if (!dialogueOpen.test(trimmed)) return 'indeterminate';
   const after = trimmed.replace(dialogueOpen, '');
   for (const ch of after) {

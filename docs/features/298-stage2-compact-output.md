@@ -581,7 +581,7 @@ Recorded on [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366).
 **Settled in the design without an owner choice** (the owner may overrule any):
 
 - **A language is switched on only from its own measurement.** `UNIT_LANGUAGES` is a constant in code, one language list per analyzer engine (#6180); the lists are in "Decision 2026-12-29". A table existing does not show its splitter is good enough. zh and ja have their own sentence splitter and two-character echo (plan 308). Each further language or engine joins by a later PR that cites its measurement.
-- **Russian waits** for a parser fix and a larger check (see "Follow-ups"). On the one Russian book, 2.8% of units held two speakers and 1.0% of words would be mis-voiced; the parser caught only 40% of Russian quote/tag seams.
+- **Russian waits** for its own comparison of the two formats (see "Follow-ups"). When this was settled, the parser caught only 40% of Russian quote/tag seams; on the one Russian book, 2.8% of units held two speakers and 1.0% of words would be mis-voiced. The parser has since been fixed (plan [318](318-russian-dash-seams.md), #6593). The unit figures have not been measured again.
 - **No per-language knob.** `UNIT_LANGUAGES` plus the one output-shape knob are the only gates, so the settings surface stays one row.
 - **Glyph ownership is positional** (revised after review: an open/close classification cannot tell a straight `"` apart, and Coalfall uses straight quotes): a glyph outside every span that touches a speech span's start joins that span's first unit, one that touches its end joins its last unit; any other word-free piece follows the precedence in "Units" (own span first, then previous unit, else next). This keeps `“Leave it,”` whole.
 - **Units need the structure engine on** (`analyzer.structure.enabled`). With it off, `applyNarratorDefault` (`server/src/analyzer/narrator-default.ts:94`, called at `server/src/routes/analysis.ts:3918`) demotes every sentence `isSpokenLine` (`narrator-default.ts:50`) does not see as spoken, and the interior sentences of a multi-sentence quote, which units always cut apart, carry no opening mark. The gate therefore skips units when the engine is off.
@@ -947,8 +947,8 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 
 ## Follow-ups (not tasks here)
 
-- **Russian mid-paragraph dash turns in `parseChapterStructure`.** Its own ticket: it changes the structure engine for every Russian book today, not just units, so it needs its own corpus check. Then a larger Russian replay, then a one-line PR adding `ru` to `UNIT_LANGUAGES` citing that check.
-- **Each language not in the table yet**: a measurement, then a one-line PR. es, fr, de, zh and ja were measured in #6180; Russian is #6593.
+- **Russian.** The parser part is done: plan [318](318-russian-dash-seams.md) (#6593) finds 96.6% of the seams on books set aside from tuning, up from 40.6%. Still to come: the comparison of the two formats on Russian passages, which decides whether a separate PR adds `ru` to `UNIT_LANGUAGES`.
+- **Each language not in the table yet**: a measurement, then a one-line PR. es, fr, de, zh and ja were measured in #6180; for Russian the parser is fixed and the format comparison is still to come (#6593).
 - **Raising the stage-2 chunk budget** once units are the default; blocked while a fallback needs the full-text budget.
 
 ## Architectural impact
