@@ -6,7 +6,7 @@
 import { createSlice, createAsyncThunk, type PayloadAction } from '@reduxjs/toolkit';
 import type { ConfigGroup, KnobDescriptor, ConfigValues, PromptState } from '../lib/types';
 import { api } from '../lib/api';
-import { refreshAccountSettings } from './account-slice';
+import { fetchAnalyzerCatalog, refreshAccountSettings } from './account-slice';
 import type { TtsReportedDevices } from '../lib/analyzer-endpoints';
 
 export type ConfigStatus = 'idle' | 'loading' | 'saving' | 'error';
@@ -48,12 +48,21 @@ export const fetchConfig = createAsyncThunk('config/fetch', async () => {
    succeeds: that response carries effective values a knob can change (the
    automatic analysis model among them). Not awaited, so the write settles on its
    own. */
+
+/* #6658 — the catalog's entries name the structured-output mode, so a write to
+   either knob rebuilds them. `refresh: false` does not re-list the models. */
+const STRUCTURED_OUTPUT_KNOBS = [
+  'analyzer.gemini.structuredOutput',
+  'analyzer.ollama.structuredOutput',
+];
+
 export const saveOverride = createAsyncThunk<
   { applied: string[]; values: ConfigValues },
   { key: string; value: number | boolean | string }
 >('config/saveOverride', async ({ key, value }, { dispatch }) => {
   const result = await api.putConfig({ [key]: value });
   void dispatch(refreshAccountSettings());
+  if (STRUCTURED_OUTPUT_KNOBS.includes(key)) void dispatch(fetchAnalyzerCatalog({ refresh: false }));
   return { applied: result.applied, values: result.values };
 });
 
@@ -62,6 +71,9 @@ export const resetKnob = createAsyncThunk<ConfigValues, string>(
   async (key, { dispatch }) => {
     const result = await api.resetConfig({ keys: [key] });
     void dispatch(refreshAccountSettings());
+    if (STRUCTURED_OUTPUT_KNOBS.includes(key)) {
+      void dispatch(fetchAnalyzerCatalog({ refresh: false }));
+    }
     return result.values;
   },
 );
@@ -71,6 +83,7 @@ export const resetGroup = createAsyncThunk<ConfigValues, string>(
   async (groupId, { dispatch }) => {
     const result = await api.resetConfig({ group: groupId });
     void dispatch(refreshAccountSettings());
+    void dispatch(fetchAnalyzerCatalog({ refresh: false }));
     return result.values;
   },
 );
@@ -80,6 +93,7 @@ export const resetAllConfig = createAsyncThunk<ConfigValues, void>(
   async (_, { dispatch }) => {
     const result = await api.resetConfig({ all: true });
     void dispatch(refreshAccountSettings());
+    void dispatch(fetchAnalyzerCatalog({ refresh: false }));
     return result.values;
   },
 );

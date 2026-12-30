@@ -266,6 +266,12 @@ describe('plannedTestRequestCount', () => {
     expect(plannedTestRequestCount({ modelId: 'm', scope: 'configured' }, deps)).toBe(2);
     expect(plannedTestRequestCount({ modelId: 'm', scope: 'all' }, deps)).toBe(3);
   });
+  it('#6658 - configured probes the short-reply mode too when it differs; all already covers it', () => {
+    const two = { ...deps, configuredMode: 'json' as const, shortReplyMode: 'schema' as const };
+    expect(plannedTestRequestCount({ modelId: 'm', scope: 'configured' }, two)).toBe(3);
+    expect(plannedTestRequestCount({ modelId: 'm', scope: 'all' }, two)).toBe(3);
+    expect(plannedTestRequestCount({ modelId: 'm', scope: 'configured' }, { ...two, shortReplyMode: 'json' as const })).toBe(2);
+  });
   it('a configured off mode sends only the control request', () => {
     expect(plannedTestRequestCount({ modelId: 'm', scope: 'configured' }, { ...deps, configuredMode: 'off' })).toBe(1);
   });

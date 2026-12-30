@@ -25,6 +25,7 @@ vi.mock('../lib/api', () => ({
     restartSidecar: vi.fn(),
     cleanupEnvKnobs: vi.fn(),
     getUserSettings: vi.fn(),
+    getAnalyzerModels: vi.fn(),
   },
 }));
 
@@ -324,5 +325,43 @@ describe('config writes re-read the account settings (#5127)', () => {
     expect(store.getState().account.status).toBe(before);
     expect(store.getState().config.status).toBe('idle');
     warn.mockRestore();
+  });
+});
+
+/* ── the model catalog re-read (#6658) ──────────────────────────────────── */
+
+describe('config writes that change the structured-output mode reload the model catalog (#6658)', () => {
+  beforeEach(() => {
+    vi.mocked(api.getAnalyzerModels).mockReset().mockResolvedValue({ models: [] } as never);
+    vi.mocked(api.putConfig).mockResolvedValue({ ok: true, applied: [], values: MOCK_VALUES });
+    vi.mocked(api.resetConfig).mockResolvedValue({ ok: true, values: MOCK_VALUES });
+  });
+
+  const KNOBS = ['analyzer.gemini.structuredOutput', 'analyzer.ollama.structuredOutput'];
+
+  it.each(KNOBS)('saving %s re-reads the catalog without re-listing models', async (key) => {
+    await makeStore().dispatch(saveOverride({ key, value: 'json' }));
+    expect(api.getAnalyzerModels).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it.each(KNOBS)('resetting %s re-reads the catalog', async (key) => {
+    await makeStore().dispatch(resetKnob(key));
+    expect(api.getAnalyzerModels).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it.each([
+    ['resetGroup', (s: ReturnType<typeof makeStore>) => s.dispatch(resetGroup('analyzer-sampling'))],
+    ['resetAllConfig', (s: ReturnType<typeof makeStore>) => s.dispatch(resetAllConfig())],
+  ])('%s re-reads the catalog, since it can reset either knob', async (_name, write) => {
+    await write(makeStore());
+    expect(api.getAnalyzerModels).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it('leaves the catalog alone for any other knob, and for a refused write', async () => {
+    await makeStore().dispatch(saveOverride({ key: NUM_KEY, value: 1 }));
+    await makeStore().dispatch(resetKnob(NUM_KEY));
+    vi.mocked(api.putConfig).mockRejectedValue(new Error('refused'));
+    await makeStore().dispatch(saveOverride({ key: KNOBS[0], value: 'json' }));
+    expect(api.getAnalyzerModels).not.toHaveBeenCalled();
   });
 });
