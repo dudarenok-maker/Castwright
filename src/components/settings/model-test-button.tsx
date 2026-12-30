@@ -23,7 +23,11 @@ export function describeTestOutcome(entry: AnalyzerCatalogEntry): string | null 
      it was. `tested` is the date of the Test that recorded that verdict (`outcomeTestedAt`,
      5.4-D2), which a merged record can hold older than its newest `testedAt`. */
   const { mode, outcome, label, shortReply } = entry.structuredOutput;
-  if (!outcome) return `${mode} · not tested in this mode · last test ${record.testedAt.slice(0, 10)}`;
+  if (!outcome) {
+    const lastTest = record.testedAt.slice(0, 10);
+    const short = shortReply?.outcome ? ` · ${describeShortReply(shortReply, lastTest)}` : '';
+    return `${mode} · not tested in this mode · last test ${lastTest}${short}`;
+  }
   const testedAt = (entry.structuredOutput.outcomeTestedAt ?? record.testedAt).slice(0, 10);
   /* #6658 — with two modes `label` is the run label, which is not a Test verdict: the main part
      names `mode` alone and the short reply gets its own verdict. */

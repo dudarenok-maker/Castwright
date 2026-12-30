@@ -47,6 +47,15 @@ describe('describeTestOutcome (#3084 W3c)', () => {
     expect(describeTestOutcome(e)).toBe('schema · tested 2026-09-10');
   });
 
+  it('#6658 - keeps a tested short-reply mode when the main mode is not tested', () => {
+    expect(
+      describeTestOutcome(entry({ shortReply: { mode: 'schema', label: 'schema', outcome: 'rejected' } })),
+    ).toBe('schema · not tested in this mode · last test 2026-10-09 · short replies: schema rejected, sent as json');
+    expect(describeTestOutcome(entry({ shortReply: { mode: 'schema', label: 'schema' } }))).toBe(
+      'schema · not tested in this mode · last test 2026-10-09',
+    );
+  });
+
   it('#6658 - names the short-reply mode only with what was probed for it', () => {
     const short = (shortReply: NonNullable<AnalyzerCatalogEntry['structuredOutput']['shortReply']>) =>
       describeTestOutcome(entry({ mode: 'json', label: `json (short replies: ${shortReply.label})`, outcome: 'accepted', shortReply }));

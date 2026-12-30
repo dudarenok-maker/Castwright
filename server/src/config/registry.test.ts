@@ -57,7 +57,7 @@ describe('config registry', () => {
     expect(knobByEnv('NOT_A_REAL_ENV')).toBeUndefined();
   });
 
-  it('ships the two structured-output enum knobs with today\'s request as the default (#3084 PR 3b)', () => {
+  it('ships the two structured-output enum knobs: Ollama defaults to schema, Gemini to auto (#3084 PR 3b, #6658)', () => {
     expect(knobByEnv('ANALYZER_OLLAMA_STRUCTURED_OUTPUT')).toMatchObject({
       key: 'analyzer.ollama.structuredOutput',
       group: 'analyzer-sampling',
