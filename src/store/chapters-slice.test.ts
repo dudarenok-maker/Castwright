@@ -1,5 +1,6 @@
 // Pairs with docs/features/archive/16-generation-stream.md
 
+import { castActions } from './cast-slice';
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import {
   aggregateStreamsByBook,
@@ -2267,5 +2268,48 @@ describe('chaptersSlice — a skipped no-text chapter is done (#3507)', () => {
       expect(next.chapters[1]).toMatchObject({ state: 'failed', progress: 0, errorReason: 'Broke.' });
       expect(next.chapters.map((c) => c.skippedNoText)).toEqual([undefined, undefined]);
     }
+  });
+});
+
+/* #5609 — a merge rewrites who speaks each line; the rows must follow without a reload. */
+describe('chaptersSlice — a character merge renames the speaker in each row (#5609)', () => {
+  it('moves the source name to the target in every chapter', () => {
+    const before = chaptersSlice.reducer(
+      undefined,
+      chaptersSlice.actions.setChapters([
+        { id: 1, characters: { eliza: 'done', narrator: 'done' } },
+        { id: 2, characters: { eliza: 'queued', marcus: 'in_progress' } },
+        { id: 3, characters: { marcus: 'skipped', eliza: 'done' } },
+        { id: 4, characters: { narrator: 'done' } },
+      ] as never),
+    );
+    const after = chaptersSlice.reducer(
+      before,
+      castActions.applyMerge({ characters: [], sourceId: 'eliza', targetId: 'marcus' }),
+    );
+    expect(after.chapters.map((c) => c.characters)).toEqual([
+      { marcus: 'done', narrator: 'done' },
+      { marcus: 'in_progress' },
+      { marcus: 'done' },
+      { narrator: 'done' },
+    ]);
+  });
+
+  it('points every id the source already had at the target', () => {
+    const before = chaptersSlice.reducer(
+      undefined,
+      chaptersSlice.actions.hydrateFromBookState({
+        bookId: 'book-a',
+        chapters: [],
+        completedSlugs: [],
+        characters: [],
+        characterIdAliases: { wren: 'marcus', amy2: 'amy' },
+      }),
+    );
+    const after = chaptersSlice.reducer(
+      before,
+      castActions.applyMerge({ characters: [], sourceId: 'marcus', targetId: 'halloran' }),
+    );
+    expect(after.characterIdAliases).toEqual({ wren: 'halloran', amy2: 'amy' });
   });
 });

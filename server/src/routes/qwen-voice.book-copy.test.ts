@@ -45,6 +45,31 @@ vi.mock('node:fs', async (importOriginal) => {
   };
   return { ...actual, default: { ...actual, existsSync }, existsSync };
 });
+/* #6677 -- the first copy of the source file of this name does not see it (OneDrive). */
+const hiddenCopy = vi.hoisted(() => ({ name: '' }));
+/* #6677 -- the source files a copy tried, and how often a voice folder was listed. */
+const looks = vi.hoisted(() => ({ copies: [] as string[], lists: 0 }));
+/* A wait no other timer uses, so a test can count the recheck waits. */
+const RECHECK_MS = vi.hoisted(() => {
+  (globalThis as { castwrightAbsentRecheckMs?: number }).castwrightAbsentRecheckMs = 7;
+  return 7;
+});
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const copyFile: typeof actual.copyFile = async (src, dest, mode) => {
+    looks.copies.push(String(src).replace(/.*[\\/]/, ''));
+    if (hiddenCopy.name && String(src).endsWith(hiddenCopy.name)) {
+      hiddenCopy.name = '';
+      throw Object.assign(new Error('ENOENT: injected, copyfile'), { code: 'ENOENT' });
+    }
+    return actual.copyFile(src, dest, mode);
+  };
+  const readdir = ((...args: Parameters<typeof actual.readdir>) => {
+    looks.lists++;
+    return actual.readdir(...args);
+  }) as typeof actual.readdir;
+  return { ...actual, default: { ...actual, copyFile, readdir }, copyFile, readdir };
+});
 /* Pass-through, so a test can make one step of an undo throw. */
 const { recordSpy, forgetSpy } = vi.hoisted(() => ({ recordSpy: vi.fn(), forgetSpy: vi.fn() }));
 vi.mock('../workspace/separated-voices.js', async (importOriginal) => {
@@ -264,6 +289,35 @@ describe.each([
     expect(out.entrynolib.voiceUuid).toBe('u_entry2');
     expect(out.entrynolib.overrideTtsVoices).toEqual(byId(cast()).entrynolib.overrideTtsVoices);
     expect(voiceFiles().filter((f) => f.endsWith('.pt'))).toHaveLength(VOICES.length + 4);
+  });
+
+  it('waits once for every base file of a cast nobody designed, and lists no mood files (#6677)', async () => {
+    seedVoices([]);
+    const rows = ['a', 'b', 'c'].map((id) => make(id, { voiceId: id }));
+    Object.assign(looks, { copies: [], lists: 0 });
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      await qwen.mintVoicesForBookCopy(rows, bookId(ORIGINAL));
+      expect(timers.mock.calls.filter((c) => c[1] === RECHECK_MS)).toHaveLength(1);
+    } finally {
+      timers.mockRestore();
+    }
+    expect(looks.lists).toBe(0);
+    expect(looks.copies.filter((n) => n === 'qwen-a.pt')).toHaveLength(1);
+  });
+
+  it.each([
+    ['ownid', 'a row with a slot'],
+    ['nobody', 'a designed voice not yet saved to its row'],
+  ])('still gives %s (%s) its own voice when the base .pt is hidden for one look (#6677)', async (id) => {
+    seedVoices([...VOICES, 'qwen-nobody']);
+    hiddenCopy.name = `qwen-${id}.pt`;
+    const out = byId((await run()).rows);
+    expect(hiddenCopy.name).toBe(''); // the fault fired
+    const uuid = out[id].voiceUuid as string;
+    expect(uuid).toBeTruthy();
+    expect(readFileSync(voiceFile(`qwen-${uuid}.pt`)).toString()).toBe(`PT-qwen-${id}`);
+    if (out[id].overrideTtsVoices) expect(out[id].overrideTtsVoices.qwen.name).toBe(`qwen-${uuid}`);
   });
 
   it('never copies a clone, also through another row on its key', async () => {

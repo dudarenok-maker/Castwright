@@ -34,11 +34,18 @@
 import type { Middleware, ThunkAction, UnknownAction } from '@reduxjs/toolkit';
 import { api } from '../lib/api';
 import { castActions, type CastApplyMeta } from './cast-slice';
-import { manuscriptActions } from './manuscript-slice';
+import { manuscriptActions, type ManuscriptState } from './manuscript-slice';
 import { selectHeldBookId } from './loaded-book-slice';
 import { selectHoldsBook } from './open-book';
 import { analysisActions, ANALYSIS_STREAM_LIVE_QUERY, type AnalysisStreamSnapshot } from './analysis-slice';
-import { beginFullRead, castWrittenSince, flushBookPersistence } from './persistence-middleware';
+import {
+  beginFullRead,
+  castWrittenSince,
+  flushBookPersistence,
+  learnSliceRevisions,
+  type BookFlushOutcome,
+} from './persistence-middleware';
+import { bookMetaActions } from './book-meta-slice';
 import { notificationsActions } from './notifications-slice';
 import {
   CAST_READ_ONLY_DEDUPE_KEY,
@@ -179,6 +186,70 @@ export function handleCastIdentityBusy(bookId: string, err: unknown): GateThunk<
     dispatch(castActions.latchAnalysisEra({ bookId }));
     dispatch(requestCastRehydrate(bookId));
     return true;
+  };
+}
+
+export const SAVE_FAILED_BEFORE_MERGE =
+  "Your last change couldn't be saved, so the characters weren't merged. Try again.";
+
+/* Key order is not a difference: a save writes the same book either way. */
+const asSaved = (value: unknown) =>
+  JSON.stringify(value ?? [], (_, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
+      : v,
+  );
+
+/* #5609 — the merge moved the manuscript revision, so a re-sent save would be refused.
+   Learned only when the book holds the page's own lines: otherwise another writer's
+   change is on disk, and the refusal protects it. */
+function learnMergedLines(bookId: string): GateThunk<Promise<void>> {
+  return async (dispatch, getState) => {
+    const readSeq = dispatch(beginFullRead(bookId)) as unknown as number;
+    let res;
+    try {
+      res = await api.getBookState(bookId);
+    } catch (err) {
+      console.warn('[cast-gate] post-merge read failed:', (err as Error)?.message);
+      return;
+    }
+    if (!res || !selectHoldsBook(getState(), bookId)) return;
+    const page = (getState() as unknown as { manuscript: ManuscriptState }).manuscript;
+    if (
+      asSaved(res.manuscriptEdits?.sentences) !== asSaved(page.sentences) ||
+      asSaved(res.manuscriptEdits?.mergedAwayKeys) !== asSaved(page.mergedAwayKeys)
+    )
+      return;
+    dispatch(learnSliceRevisions(bookId, res.sliceRevisions, readSeq, ['manuscript']));
+  };
+}
+
+/** #5609 — run a merge request. Queued saves are sent first (one sent afterwards would
+    write the merged-away id back), and a save that fails stops the merge, as Restructure
+    does. `apply` mirrors the answer while the book is still held. A request answered with
+    an error may still have merged, so the book is marked for a full read. */
+export function mergeKeepingSaves<R>(
+  bookId: string,
+  send: () => Promise<R>,
+  apply: (res: R) => void,
+): GateThunk<Promise<void>> {
+  return async (dispatch, getState) => {
+    const writes = dispatch(flushBookPersistence(bookId)) as unknown;
+    if (writes instanceof Promise) {
+      const outcome = (await writes) as BookFlushOutcome;
+      if (outcome.failedSlices.length > 0) throw new Error(SAVE_FAILED_BEFORE_MERGE);
+    }
+    let res: R;
+    try {
+      res = await send();
+    } catch (err) {
+      if ((err as { code?: unknown } | null)?.code !== 'book_busy')
+        dispatch(bookMetaActions.markNeedsFullRead({ bookId }));
+      throw err;
+    }
+    if (!selectHoldsBook(getState(), bookId)) return; // #3519
+    apply(res);
+    void dispatch(learnMergedLines(bookId));
   };
 }
 

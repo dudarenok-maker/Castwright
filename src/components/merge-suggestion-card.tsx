@@ -17,6 +17,8 @@ interface Props {
   /** R57 — the cast is read-only (an analysis runs): the server refuses the accept
       (R55), so Merge is disabled. Dismiss stays live. */
   mergeDisabled?: boolean;
+  /** An accept is still running. */
+  mergeBusy?: boolean;
 }
 
 export function MergeSuggestionCard({
@@ -26,6 +28,7 @@ export function MergeSuggestionCard({
   onMerge,
   onDismiss,
   mergeDisabled = false,
+  mergeBusy = false,
 }: Props) {
   return (
     <div
@@ -49,8 +52,9 @@ export function MergeSuggestionCard({
           onClick={() => {
             if (!mergeDisabled) void onMerge();
           }}
+          disabled={mergeBusy}
           {...pausedControlProps(mergeDisabled)}
-          className={`min-h-[44px] fine-pointer:min-h-0 px-3 py-1.5 rounded-full bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold transition-colors ${mergeDisabled ? 'opacity-40 cursor-not-allowed' : ''}`}
+          className={`min-h-[44px] fine-pointer:min-h-0 px-3 py-1.5 rounded-full bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${mergeDisabled ? 'opacity-40 cursor-not-allowed' : ''}`}
         >
           Merge
         </button>
