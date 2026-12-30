@@ -921,6 +921,17 @@ describe('generation-stream-runner — a chapter finishes for a book the page do
     expect(store.getState().bookMeta.needsFullRead).toEqual({ b1: 1 });
   });
 
+  it('marks it too when the new take is live and only its details are owed', () => {
+    const { store, runner } = makeRunner();
+    holdChapterRows(store, 'other');
+    runner.open('b1', 'kokoro-v1', { chapterIds: [1], force: true }, { chapterId: 1 });
+    const tick = onTickFor('b1', 1);
+    tick({ type: 'chapter_failed', chapterId: 1, code: 'synth' } as never);
+    expect(store.getState().bookMeta.needsFullRead).toEqual({});
+    tick({ type: 'chapter_failed', chapterId: 1, code: 'take_details_pending' } as never);
+    expect(store.getState().bookMeta.needsFullRead).toEqual({ b1: 1 });
+  });
+
   it('marks nothing while the page holds the book', () => {
     const { store, runner } = makeRunner();
     holdChapterRows(store, 'b1');

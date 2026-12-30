@@ -197,6 +197,13 @@ function keyFor(
   return canonical !== undefined && characters[canonical] !== undefined ? canonical : rawId;
 }
 
+/** #5609 — a done row names exactly the chapter's speakers. A row queued or
+    rendering keeps its names until its render is read. */
+function nameSpeakers(ch: Chapter | undefined, speakers: string[] | undefined): void {
+  if (ch?.state === 'done' && speakers?.length)
+    ch.characters = Object.fromEntries(speakers.map((k) => [k, 'done' as const]));
+}
+
 export const chaptersSlice = createSlice({
   name: 'chapters',
   initialState,
@@ -253,13 +260,17 @@ export const chaptersSlice = createSlice({
       ch.audioRenderedAt = a.payload.renderedAt;
     },
 
+    /** #5609 — the speakers of some chapters, after the user moved lines. */
+    setChapterSpeakers: (s, a: PayloadAction<Record<number, string[]>>) => {
+      for (const ch of s.chapters) nameSpeakers(ch, a.payload[ch.id]);
+    },
+
     /** #6724 — replaces some chapters' render maps with a fresh book-state read;
         a chapter the read has no map for loses its old one. The read's render
         stamp goes with them (the "reassigned" mark compares it with the change
         log), but replaces a later one only for `mayGoBack` chapters.
         #5609 — a done row also takes the read's speakers: a render can hold a
-        line moved to a character the row did not name. A row queued or
-        rendering again keeps its names until that render is read. */
+        line moved to a character the row did not name. */
     setChapterRenderedStamps: (
       s,
       a: PayloadAction<{
@@ -282,9 +293,7 @@ export const chaptersSlice = createSlice({
           (a.payload.mayGoBack?.includes(id) || renderedAt > (ch.audioRenderedAt ?? ''))
         )
           ch.audioRenderedAt = renderedAt;
-        const cast = a.payload.chapterCharacters?.[id];
-        if (ch?.state === 'done' && cast?.length)
-          ch.characters = Object.fromEntries(cast.map((k) => [k, 'done' as const]));
+        nameSpeakers(ch, a.payload.chapterCharacters?.[id]);
         const speakers = a.payload.renderedSpeakersByChapter?.[id];
         if (speakers) s.renderedSpeakersByChapter[id] = speakers;
         else delete s.renderedSpeakersByChapter[id];

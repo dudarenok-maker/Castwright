@@ -210,3 +210,30 @@ test('a line moved to a new speaker before the render is offered to them', async
   await expect(fixAudio.getByText(/Eliza has no rendered chapters yet/)).toBeVisible();
   await expectNoReload(page);
 });
+
+/* A view's code loads on first use, and the address bar moves before the view does. */
+test('a view picked while the previous one is still loading stays picked', async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let asked = 0;
+  await page.route('**/src/views/listen.tsx*', async (route) => {
+    asked += 1;
+    await held;
+    await route.continue();
+  });
+  await page.goto('/#/books/cc/cast');
+  await expect(page.getByTestId('cast-row-eliza_cc')).toBeVisible({ timeout: 10_000 });
+
+  await tab(page, 'Listen').click();
+  await expect(page).toHaveURL(/#\/books\/cc\/listen/);
+  await expect.poll(() => asked).toBeGreaterThan(0);
+  await tab(page, 'Cast').click();
+  const loaded = page.waitForResponse(/\/src\/views\/listen\.tsx/);
+  release();
+  await loaded;
+  /* Time for the late view to render, which is what moved the page back. */
+  await page.waitForTimeout(1_000);
+
+  await expect(page).toHaveURL(/#\/books\/cc\/cast/);
+  await expect(page.getByTestId('cast-row-eliza_cc')).toBeVisible();
+});

@@ -614,7 +614,10 @@ export function Layout() {
       return;
     }
     const target = stageToHash(stage).slice(1);
-    const current = location.pathname + location.search;
+    /* #5609 — the address bar, not `location`: a navigation is a transition, so while the new
+       view's code loads `location` still names the old view, and a click back to that view
+       would look like nothing to do. A memory router (tests) has no hash. */
+    const current = window.location.hash.slice(1) || location.pathname + location.search;
     if (current !== target) navigate(target, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage]);

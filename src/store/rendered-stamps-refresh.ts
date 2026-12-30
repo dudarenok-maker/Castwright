@@ -4,8 +4,9 @@
    speaker names read again here. Best-effort: a failed read leaves them as they were until the next
    read for the book lands, or a reload. */
 
-import { createAction, type Middleware } from '@reduxjs/toolkit';
+import { createAction, isAnyOf, type Middleware } from '@reduxjs/toolkit';
 import { chaptersActions } from './chapters-slice';
+import { manuscriptActions, type ManuscriptState } from './manuscript-slice';
 import { selectChapterRowsBookId, selectHoldsChapterRows } from './loaded-book-slice';
 import { api } from '../lib/api';
 import { BOOK_READ_TIMEOUT_MS, within } from '../lib/book-read';
@@ -15,6 +16,31 @@ import { BOOK_READ_TIMEOUT_MS, within } from '../lib/book-read';
 export const renderedStampsStale = createAction<{ bookId: string; chapterId: number }>(
   'chapters/renderedStampsStale',
 );
+
+/* #5609 — the edits that can change who speaks in a chapter. The server takes a chapter's
+   speakers from the current sentences on every read, so the rows follow them at once. */
+const isLineEdit = isAnyOf(
+  manuscriptActions.setSentenceCharacter,
+  manuscriptActions.setSentencesCharacter,
+  manuscriptActions.setSentencesCharacterBulk,
+  manuscriptActions.undoBulkReassign,
+  manuscriptActions.splitSentence,
+  manuscriptActions.mergeSentences,
+  manuscriptActions.promoteSentenceToTitle,
+);
+
+function speakersByChapter(
+  sentences: ManuscriptState['sentences'],
+  aliases: Record<string, string> | undefined,
+): Map<number, Set<string>> {
+  const out = new Map<number, Set<string>>();
+  for (const s of sentences) {
+    let ids = out.get(s.chapterId);
+    if (!ids) out.set(s.chapterId, (ids = new Set()));
+    ids.add(aliases?.[s.characterId] ?? s.characterId);
+  }
+  return out;
+}
 
 export const renderedStampsRefreshMiddleware: Middleware = (store) => {
   /* A book has an entry while its reads run. A chapter asked for meanwhile
@@ -78,8 +104,28 @@ export const renderedStampsRefreshMiddleware: Middleware = (store) => {
     void drain(bookId, ids);
   };
 
+  const manuscript = () => (store.getState() as { manuscript: ManuscriptState }).manuscript;
+
+  const followLineEdit = (before: ManuscriptState['sentences']) => {
+    const { bookId, sentences } = manuscript();
+    if (!bookId || !held(bookId)) return;
+    const { chapters } = store.getState() as {
+      chapters: { characterIdAliases?: Record<string, string> };
+    };
+    const was = speakersByChapter(before, chapters.characterIdAliases);
+    const changed: Record<number, string[]> = {};
+    for (const [id, ids] of speakersByChapter(sentences, chapters.characterIdAliases)) {
+      const old = was.get(id);
+      if (old?.size !== ids.size || [...ids].some((k) => !old.has(k))) changed[id] = [...ids];
+    }
+    if (Object.keys(changed).length > 0)
+      store.dispatch(chaptersActions.setChapterSpeakers(changed));
+  };
+
   return (next) => (action) => {
+    const before = isLineEdit(action) ? manuscript()?.sentences : undefined;
     const result = next(action);
+    if (before) followLineEdit(before);
     const rowsBookId = () => selectChapterRowsBookId(store.getState() as never);
     if (renderedStampsStale.match(action)) {
       refresh(action.payload.bookId, action.payload.chapterId, true);

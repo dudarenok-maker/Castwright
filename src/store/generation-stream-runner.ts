@@ -387,7 +387,10 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
         handle.replayPending.delete(ev.chapterId) &&
         store.getState().chapters.chapters.find((c) => c.id === ev.chapterId)?.state === 'done';
       dispatch(chaptersActions.applyGenerationTick(replayed ? { ...ev, replayed } : ev));
-    } else if (ev.type === 'chapter_complete') {
+    } else if (
+      ev.type === 'chapter_complete' ||
+      (ev.type === 'chapter_failed' && isTakeDetailsPending(ev))
+    ) {
       /* #5609 — a read of this book under way may predate the render, and this
          tick cannot be applied: mark it, so the loader reads again. */
       dispatch(bookMetaActions.markNeedsFullRead({ bookId: handle.bookId }));

@@ -16,7 +16,7 @@ vi.mock('../lib/api', () => ({
 
 import { chaptersActions, chaptersSlice } from './chapters-slice';
 import { loadedBookSlice } from './loaded-book-slice';
-import { manuscriptActions } from './manuscript-slice';
+import { manuscriptActions, manuscriptSlice } from './manuscript-slice';
 import { uiSlice } from './ui-slice';
 import { renderedStampsRefreshMiddleware } from './rendered-stamps-refresh';
 import { rejectRevisionOp } from './revisions-thunks';
@@ -33,6 +33,7 @@ function makeStore() {
   const store = configureStore({
     reducer: combineReducers({
       chapters: chaptersSlice.reducer,
+      manuscript: manuscriptSlice.reducer,
       loadedBook: loadedBookSlice.reducer,
       ui: uiSlice.reducer,
     }),
@@ -427,5 +428,92 @@ describe('rendered stamps refresh: who speaks in a finished chapter (#5609)', ()
     await flush();
 
     expect(names(store, 1)).toEqual({ amy: 'done' });
+  });
+});
+
+/* #5609 — the server takes a chapter's speakers from the current sentences on every read,
+   so a line moved without a render changes the names a reload shows. */
+describe('speaker names follow the lines a user moves (#5609)', () => {
+  const rows = (aliases?: Record<string, string>) => {
+    const store = makeStore();
+    store.dispatch(
+      manuscriptActions.hydrateFromBookState({
+        state: { bookId: 'book-a', manuscriptId: 'm1', title: 'A' } as never,
+        sentences: [
+          { chapterId: 1, id: 1, text: 'a', characterId: 'amy' },
+          { chapterId: 1, id: 2, text: 'b', characterId: 'amy' },
+          { chapterId: 2, id: 1, text: 'c', characterId: 'amy' },
+          { chapterId: 3, id: 1, text: 'd', characterId: 'amy' },
+        ] as never,
+      }),
+    );
+    store.dispatch(
+      chaptersActions.hydrateFromBookState({
+        bookId: 'book-a',
+        chapters: [
+          { id: 1, slug: 'one', title: 'One', duration: '1:00' },
+          { id: 2, slug: 'two', title: 'Two', duration: '1:00' },
+          { id: 3, slug: 'three', title: 'Three', duration: '1:00' },
+        ] as never,
+        completedSlugs: ['one', 'two'],
+        characters: [],
+        chapterCharacters: { 1: ['amy'], 2: ['amy'], 3: ['amy'] },
+        characterIdAliases: aliases,
+      }),
+    );
+    return store;
+  };
+  const names = (store: ReturnType<typeof makeStore>) =>
+    store.getState().chapters.chapters.map((c) => Object.keys(c.characters));
+  const move = (chapterId: number, characterId: string) =>
+    manuscriptActions.setSentenceCharacter({ chapterId, sentenceId: 1, characterId });
+
+  it('renames a rendered chapter, and only the one whose speakers changed', () => {
+    const store = rows();
+    store.dispatch(move(1, 'wren'));
+    expect(names(store)).toEqual([['wren', 'amy'], ['amy'], ['amy']]);
+    store.dispatch(move(2, 'wren'));
+    expect(names(store)).toEqual([['wren', 'amy'], ['wren'], ['amy']]);
+  });
+
+  it('leaves a chapter that is queued as it is', () => {
+    const store = rows();
+    store.dispatch(move(3, 'wren'));
+    expect(names(store)).toEqual([['amy'], ['amy'], ['amy']]);
+  });
+
+  it('follows a bulk reassignment and its undo', () => {
+    const store = rows();
+    store.dispatch(
+      manuscriptActions.setSentencesCharacterBulk({
+        keys: [{ chapterId: 2, sentenceId: 1 }],
+        characterId: 'wren',
+        targetLabel: 'Wren',
+      }),
+    );
+    expect(names(store)[1]).toEqual(['wren']);
+    store.dispatch(manuscriptActions.undoBulkReassign());
+    expect(names(store)[1]).toEqual(['amy']);
+  });
+
+  it('names the cast row a drifted id belongs to', () => {
+    const store = rows({ 'wren-old': 'wren' });
+    store.dispatch(move(2, 'wren-old'));
+    expect(names(store)[1]).toEqual(['wren']);
+  });
+
+  it('leaves the rows alone when they are another book', () => {
+    const store = rows();
+    store.dispatch(
+      chaptersActions.hydrateFromBookState({
+        bookId: 'book-b',
+        chapters: [{ id: 2, slug: 'two', title: 'Two', duration: '1:00' }] as never,
+        completedSlugs: ['two'],
+        characters: [],
+        chapterCharacters: { 2: ['zed'] },
+      }),
+    );
+    store.dispatch(move(2, 'wren'));
+    expect(names(store)).toEqual([['zed']]);
   });
 });
