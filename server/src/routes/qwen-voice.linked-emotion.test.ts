@@ -375,6 +375,19 @@ describe('an emotion for a character who speaks through her link (#6821)', () =>
     expect(await plays('Book Two', 'sad')).toBe('SAD K-VOICE');
   });
 
+  it('it is still written to a follower with a slot, and to a row on her file with no link', async () => {
+    writeBook('Book One', 1, [designed('k')]);
+    writeBook('Book Two', 2, [designed('k', linkTo('Book One'))]);
+    writeBook('Book Three', 3, [row({ voiceUuid: 'k' })]);
+
+    expect((await angry('Book One')).status).toBe(200);
+
+    for (const t of ['Book Two', 'Book Three']) {
+      expect(readRow(t).overrideTtsVoices.qwen, t).toEqual({ name: 'qwen-k', variants: { angry: { name: 'qwen-k__angry' } } });
+    }
+    expect(await plays('Book Two', 'angry')).toBe('ANGRY K-VOICE');
+  });
+
   it('designed for another character on that file, it leaves a row that speaks with another voice alone', async () => {
     await writeMyVoice();
     writePt('qwen-wren', 'NAMED-VOICE');
