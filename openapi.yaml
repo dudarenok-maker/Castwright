@@ -10662,6 +10662,52 @@ components:
             whose mark counts is not treated as having only borrowed its
             `voiceId`. Server-owned: the whole-roster cast PUT takes it from
             disk and cannot set, change or clear it; re-analysis keeps it.
+        linkedVoice:
+          type: object
+          readOnly: true
+          required: [from]
+          properties:
+            from:
+              type: object
+              required: [bookId, characterId]
+              properties:
+                bookId: { type: string }
+                characterId: { type: string }
+            voiceUuid: { type: string }
+            ttsEngine: { type: string, enum: [coqui, gemini, piper, kokoro, qwen] }
+            voiceStyle: { type: string }
+            slots:
+              type: object
+              properties:
+                coqui:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    libraryUuid: { type: string }
+                piper:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    libraryUuid: { type: string }
+                kokoro:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    libraryUuid: { type: string }
+                gemini:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    libraryUuid: { type: string }
+                qwen:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    libraryUuid: { type: string }
+          description: |
+            Written by the server only: which voice values on this row came
+            through the link in `matchedFrom` (plan 317, #6608). A value that
+            differs from it is the character's own. Ignored in a request.
         tone:
           type: object
           properties:
