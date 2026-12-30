@@ -28,7 +28,7 @@ Roster, model, context size and reasoning (`off`, or the model's lowest) are the
 ## Engines
 
 - **Local:** `qwen38-cw-iq3-80k` on Ollama, on the RTX 5070 Ti only.
-- **Gemini:** the shipped default model, structured output at its default (`json`).
+- **Gemini:** the shipped default model, structured output `json` (the default when this was measured). The results were measured with `json` for both formats; since #6658 the default is `auto`, which sends the short arm of a `gemini-` model as `schema` (plan 298). The script ignores the environment variable and loads no saved settings, so it now runs `auto` only; to repeat them, run a checkout from before #6658.
 
 Decided separately, never pooled. If a model or its context size changes, that engine's sample restarts. OpenAI-compatible endpoints are not measured; see "How the default is stored".
 
@@ -73,7 +73,7 @@ German, Spanish, French, Chinese and Japanese, from the Gutenberg texts in `C:\C
 
 **Not in this plan:**
 
-- **Russian.** Plan 298 already found that the parser misses 60% of Russian speech/tag seams, which alone would mis-voice about 1% of words. None of the 9 Russian texts here is usable fiction. It needs the parser fix first, then its own run with this tooling. It stays on `full`.
+- **Russian.** When this plan was written, the parser missed 60% of Russian speech/tag seams, which alone would mis-voice about 1% of words (plan 298). Plan [318](318-russian-dash-seams.md) (#6593) has since fixed the parser. None of the 9 Russian texts here is usable fiction, so Russian still needs its own run with this tooling, on other books. Until then it stays on `full`.
 - **Dutch, Italian, Portuguese, Finnish.** They have no dialogue table, so the short format cannot run. They stay on `full`.
 
 **Rosters.** English: from `character_info.csv`. Others: production's stage 1 on the local model, on the sampled chapters only, frozen and used by both engines and formats. A book has one roster, made from all its sampled chapters at once, not from the first half only.

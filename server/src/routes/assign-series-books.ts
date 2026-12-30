@@ -10,7 +10,7 @@ import { resolveVoiceForCopy } from '../tts/resolve-voice-for-copy.js';
 import { withoutDeadSlots } from '../workspace/borrowed-voice-link.js';
 import { bookStateLanguageOrNull, type BookStateJson } from '../workspace/scan.js';
 import { scanSeriesBooksStrict } from '../workspace/series-full-cast-scan.js';
-import { assignGroup, type ChainRow, type GroupBook } from '../workspace/series-voice-group.js';
+import { assignGroup, sourceChain, type ChainRow, type GroupBook } from '../workspace/series-voice-group.js';
 import { normaliseCastCharacter } from './voices.js';
 
 export interface SeriesBookEntry {
@@ -118,11 +118,11 @@ export async function findSeriesBooks(a: {
     ...b,
     group: group(resolve(b.bookDir), b.state.bookId, b.characters),
   }));
-  const person = await assignGroup(
-    [group(pickedDir, a.bookId, a.rows), ...scanned.map((s) => s.group)],
-    pickedDir,
-    a.characterId,
-  );
+  const home = group(pickedDir, a.bookId, a.rows);
+  const row = home.rows.find((r) => r.id === a.characterId);
+  if (!row) throw new Error('The picked character is not in her book.');
+  const { chainOf } = await sourceChain({ row, bookId: a.bookId, bookDir: a.bookDir, rows: home.rows });
+  const person = await assignGroup([home, ...scanned.map((s) => s.group)], pickedDir, a.characterId, chainOf);
 
   const language = bookStateLanguageOrNull(a.state);
   const position = a.state.seriesPosition;

@@ -21,7 +21,14 @@
 
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { BOOKS_ROOT, bookDirByDisplay, castJsonPath, ensureWorkspace, stateJsonPath } from './paths.js';
+import {
+  BOOKS_ROOT,
+  bookDirByDisplay,
+  castJsonPath,
+  castReuseCarryoverJsonPath,
+  ensureWorkspace,
+  stateJsonPath,
+} from './paths.js';
 import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError } from './scan-blind.js';
 import type { BookStateJson } from './scan.js';
 import { readJson } from './state-io.js';
@@ -153,7 +160,11 @@ export async function scanSeriesFullCharacters(
     if (excluded) return;
     try {
       const cast = await readJson<CastJson>(castJsonPath(bookDir));
-      if (!state.castConfirmed) return;
+      if (!state.castConfirmed) {
+        /* #6597 -- waiting to be analysed again: the carryover must parse too. */
+        if (!cast?.characters?.length) await readJson<CastJson>(castReuseCarryoverJsonPath(bookDir));
+        return;
+      }
       if (!Array.isArray(cast?.characters)) {
         if (!existsSync(bookDir)) return; // renamed or removed mid-walk
         throw new Error('cast.json is missing or has no list of characters');
@@ -180,7 +191,14 @@ export async function scanSeriesFullCharacters(
   unconfirmed.push(...respelled.filter((b) => seriesFolders.has(seriesFolderOf(b.bookDir))));
   for (const { bookDir, error } of damagedStates) {
     if (seriesFolders.has(seriesFolderOf(bookDir))) {
-      const cast = await readJson<CastJson>(castJsonPath(bookDir)).catch(() => null);
+      /* #6597 -- with no rows in cast.json, the reuse carryover holds them. */
+      const cast = await readJson<CastJson>(castJsonPath(bookDir))
+        .then(async (c) => {
+          if (c?.characters?.length) return c;
+          const carried = await readJson<CastJson>(castReuseCarryoverJsonPath(bookDir));
+          return carried?.characters?.length ? carried : c;
+        })
+        .catch(() => null);
       const rows = Array.isArray(cast?.characters) ? cast.characters : undefined;
       unreadable.push({ bookTitle: basename(bookDir), bookDir, error, untitled: true, rows });
     }

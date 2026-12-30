@@ -6,17 +6,13 @@
 type Row = Record<string, unknown> & { id: string; name: string };
 
 /** What the window shows for a row, opened on Book One. `offered`: a voice already on disk;
-    `designed`: a new design; `held`: it would need a design, which waits for the tick; `kept`:
-    nothing to change; `cloned`: a clone of the other book. */
-export type Shown = 'offered' | 'designed' | 'held' | 'kept' | 'cloned';
+    `designed`: a new design; `kept`: nothing to change; `cloned`: a clone of the other book. */
+export type Shown = 'offered' | 'designed' | 'kept' | 'cloned';
 
 export interface RevoiceRow {
   book: 'one' | 'two';
   shown: Shown;
   ticked: boolean;
-  /** Designing or approving the row can change the other person, so nothing is sent for it
-      until the user ticks it. */
-  gated: boolean;
   /** The voice Approve sends for an offered row. */
   voice?: string;
   /** The books whose row the server writes for that request, the row's own first. */
@@ -29,10 +25,6 @@ export interface RevoiceState {
   two: Row;
   /** One row for both, or a row each. */
   same: boolean;
-  /** The server still writes the other row, though it is another person: an equal link id is
-      enough for it until #6597. The window says so, leaves the row unticked and designs nothing
-      for it. */
-  reachesOther: boolean;
   rows: RevoiceRow[];
 }
 
@@ -58,7 +50,7 @@ const kokoro = { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'bf_e
 export function revoiceStates(ids: { one: string; two: string }): RevoiceState[] {
   const mark = (bookId: string) => ({ notLinkedTo: [{ bookId, characterId: 'wren' }] });
   const wren = { id: 'wren', name: 'Wren' };
-  const kinds: Array<{ kind: string; one: Row; two: Row; same: boolean; reachesOther?: true }> = [
+  const kinds: Array<{ kind: string; one: Row; two: Row; same: boolean }> = [
     { kind: 'marked different by Book One', one: { ...wren, ...mark(ids.two) }, two: wren, same: false },
     { kind: 'marked different by Book Two', one: wren, two: { ...wren, ...mark(ids.one) }, same: false },
     { kind: '"Don\'t reuse"', one: wren, two: { ...wren, declinedVoiceFrom: [ids.one] }, same: false },
@@ -67,7 +59,6 @@ export function revoiceStates(ids: { one: string; two: string }): RevoiceState[]
       one: { ...wren, voiceId: 'bob' },
       two: { id: 'bob', name: 'Bob' },
       same: false,
-      reachesOther: true,
     },
     { kind: 'one name contains the other', one: wren, two: { id: 'wren-sparrow', name: 'Wren Sparrow' }, same: false },
     { kind: 'different Cyrillic names', one: { id: 'анна', name: 'Анна' }, two: { id: 'инна', name: 'Инна' }, same: false },
@@ -98,7 +89,7 @@ export function revoiceStates(ids: { one: string; two: string }): RevoiceState[]
   ];
 
   const out: RevoiceState[] = [];
-  for (const { kind, one, two, same, reachesOther = false } of kinds) {
+  for (const { kind, one, two, same } of kinds) {
     for (const place of PLACES) {
       for (const engine of ENGINES) {
         /* A clone is a voice, so the other book has one in any case. */
@@ -125,27 +116,22 @@ export function revoiceStates(ids: { one: string; two: string }): RevoiceState[]
                     overrideTtsVoices: { ...ownTwo.overrideTtsVoices, ...kokoro.overrideTtsVoices },
                   }
                 : kokoro;
-        /* The other row's clone is never written, so there is nothing to say. */
-        const gated = (book: 'one' | 'two') => reachesOther && !(book === 'one' && engine === 'a clone');
         const offer = (book: 'one' | 'two', voice: string): RevoiceRow => ({
           book,
           shown: 'offered',
-          ticked: !reachesOther,
-          gated: gated(book),
+          ticked: true,
           voice,
-          writes: same || reachesOther ? (book === 'one' ? ['one', 'two'] : ['two', 'one']) : [book],
+          writes: same ? (book === 'one' ? ['one', 'two'] : ['two', 'one']) : [book],
         });
         const design = (book: 'one' | 'two'): RevoiceRow => ({
           book,
-          shown: gated(book) ? 'held' : 'designed',
-          ticked: !gated(book),
-          gated: gated(book),
+          shown: 'designed',
+          ticked: true,
         });
         const stays = (book: 'one' | 'two', shown: 'kept' | 'cloned'): RevoiceRow => ({
           book,
           shown,
           ticked: false,
-          gated: gated(book),
         });
         const keep = (book: 'one' | 'two') => stays(book, 'kept');
 
@@ -171,7 +157,6 @@ export function revoiceStates(ids: { one: string; two: string }): RevoiceState[]
           one: { ...one, ...(oneHas ? ownOne : {}) },
           two: { ...two, ...voiceTwo },
           same,
-          reachesOther,
           rows,
         });
       }
@@ -249,6 +234,19 @@ export function linkedSeries(ids: string[]): LinkedSeries[] {
       ],
     },
     {
+      name: 'two characters who have only their links to Book One in common',
+      casts: [
+        [wren],
+        [{ id: 'bird', name: 'Bird', ...to(1, 'wren', 'bird') }],
+        [{ id: 'sparrow', name: 'Sparrow', ...to(1, 'wren', 'sparrow') }],
+      ],
+      opened: [
+        [{ members: ['1:wren', '2:bird', '3:sparrow'] }],
+        [{ members: ['2:bird', '1:wren', '3:sparrow'] }],
+        [{ members: ['3:sparrow', '1:wren', '2:bird'] }],
+      ],
+    },
+    {
       name: 'links that meet further back',
       casts: [
         [wren],
@@ -264,4 +262,60 @@ export function linkedSeries(ids: string[]): LinkedSeries[] {
       ],
     },
   ];
+}
+
+export interface SharedFileState {
+  name: string;
+  casts: Row[][];
+  /** The other characters whose voice a new design of `2:wren` replaces, as `<book number>:<id>`. */
+  changes: string[];
+}
+
+/** #6597 -- Wren of Book Two still has the `voiceUuid` of a file that she does not play herself,
+    and others play that file. `ids`: the book ids of the three books. */
+export function sharedFileStates(ids: string[]): SharedFileState[] {
+  const linked = { matchedFrom: { bookId: ids[0], characterId: 'wren', bookTitle: 'Book 1', confidence: 1 } };
+  const notWren = { notLinkedTo: ids.slice(0, 2).map((bookId) => ({ bookId, characterId: 'wren' })) };
+  const wren = { id: 'wren', name: 'Wren', voiceId: 'wren' };
+  const on = (uuid: string) => ({
+    voiceUuid: uuid,
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name: `qwen-${uuid}` } },
+  });
+  const myVoice = {
+    voiceUuid: 'k',
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name: 'qwen-lib-2', libraryUuid: 'lib-2', provenance: 'designed' } },
+  };
+  const wrens = [
+    { kind: 'both Wrens on a My voice', one: { ...wren, ...myVoice }, two: { ...wren, ...linked, ...myVoice } },
+    {
+      kind: 'Wren with no voice, linked to one on another file',
+      one: { ...wren, ...on('a') },
+      two: { ...wren, ...linked, voiceUuid: 'k' },
+    },
+  ];
+  const zed = { id: 'zed', name: 'Zed', ...on('k') };
+  const others: Array<{ kind: string; row: Row; changes: boolean }> = [
+    { kind: 'Zed on the file', row: { ...zed, voiceId: 'zed' }, changes: true },
+    { kind: 'Zed on the file and on her link id', row: { ...zed, voiceId: 'wren' }, changes: true },
+    { kind: 'Zed on the file, marked different', row: { ...zed, voiceId: 'zed', ...notWren }, changes: true },
+    {
+      kind: 'Zed on the file and on her link id, marked different',
+      row: { ...zed, voiceId: 'wren', ...notWren },
+      changes: true,
+    },
+    {
+      kind: 'Gwen on the file, left behind by the first Wren',
+      row: { id: 'gwen', name: 'Gwen', voiceId: 'gwen', ...linked, ...on('k'), ...notWren },
+      changes: false,
+    },
+  ];
+  return wrens.flatMap(({ kind, one, two }) =>
+    others.map((o) => ({
+      name: `${kind}; ${o.kind}`,
+      casts: [[one], [two], [o.row]],
+      changes: o.changes ? [`3:${o.row.id}`] : [],
+    })),
+  );
 }
