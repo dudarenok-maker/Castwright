@@ -32,7 +32,8 @@ import {
 } from './chapter-take.js';
 import { writeJsonAtomic } from './state-io.js';
 import {
-  readMainStateJsonOnRecheck,
+  readCurrentStateJson,
+  StateFileHiddenError,
   readStateJsonOnRecheck,
   readStateJsonWithRecovery,
   writeStateJsonAtomic,
@@ -124,14 +125,15 @@ export async function backupBook(
      nothing parses (a SyntaxError) is there no snapshot worth keeping. */
   let value: unknown;
   try {
-    /* #6856 -- while a chapter change is pending the older copy holds the list
-       from before it, which the sentences no longer fit: take no snapshot then. */
+    /* #6856 -- while a chapter change is pending an older copy may hold the list
+       from before it, which the sentences no longer fit: snapshot it only when a
+       cut-off write makes it the current state. */
     const read = existsSync(restructureEditsJournalPath(book.bookDir))
-      ? readMainStateJsonOnRecheck
+      ? readCurrentStateJson
       : readStateJsonOnRecheck;
     value = await read(stateJsonPath(book.bookDir));
   } catch (err) {
-    if (err instanceof SyntaxError) return null;
+    if (err instanceof SyntaxError || err instanceof StateFileHiddenError) return null;
     throw err;
   }
   if (!value) return null;

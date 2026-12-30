@@ -104,7 +104,11 @@ import {
   writeManuscriptHints,
 } from '../workspace/manuscript-hints.js';
 import { safeSegment } from '../util/safe-path.js';
-import { writeStateJsonAtomic } from '../workspace/state-migrate.js';
+import {
+  readCurrentStateJson,
+  StateFileHiddenError,
+  writeStateJsonAtomic,
+} from '../workspace/state-migrate.js';
 import { requestFailureMessageFs, withStateJsonLock } from '../workspace/file-lock.js';
 import { ensureChapterUuids } from '../workspace/chapter-uuid.js';
 import { getOrHydrateManuscript, putManuscript, type ManuscriptRecord } from '../store/manuscripts.js';
@@ -304,7 +308,7 @@ async function judgeParsePairing(bookDir: string, record: ManuscriptRecord): Pro
   if (record.hintsSource !== 'parse') return null;
   /* Absent: the leaf's own read answers 404. Unreadable throws the curated
      BookStateUnreadableError, which the route answers verbatim, as today. */
-  const state = await readBookStateOrThrow(bookDir);
+  const state = await readStateForChange(bookDir);
   if (!state) return { mode: 'main' };
   try {
     assertHintsPairWithState(state, record.chapterHints);
@@ -537,7 +541,7 @@ async function settleRestructureSlugs(
     }
     const record = await getOrHydrateManuscript(manuscriptId);
     if (!record) return none;
-    const freshState = await readBookStateOrThrow(bookDir);
+    const freshState = await readStateForChange(bookDir);
     if (!freshState) return none;
     const advisoryValid = sameFingerprint(prep.fingerprint, await manuscriptFingerprint(bookDir, freshState.manuscriptFile));
     const legacyParse = advisoryValid ? prep.legacyParse : null;
@@ -603,7 +607,7 @@ async function settleRestructureSlugs(
      exclude plan names no slug (`audioOps` is empty), and a chapter with no audio gives a merge
      none, so the loop below never reaches them. Replay only: no migration. */
   if (includeIds.length > 0 || regroupedIds.length > 0) {
-    const current = await readBookStateOrThrow(bookDir);
+    const current = await readStateForChange(bookDir);
     const ids = new Set([...includeIds, ...regroupedIds]);
     for (const c of current?.chapters ?? []) {
       if (ids.has(c.id)) await reconcileSlugForBookWideEntry(book, c.slug, { migrate: false });
@@ -621,7 +625,7 @@ async function settleRestructureSlugs(
   }
   /* Ids for every chapter with a take, not only the planned ones. State is read fresh: step 0's
      own settling can have stamped a chapter. */
-  const afterState = await readBookStateOrThrow(bookDir);
+  const afterState = await readStateForChange(bookDir);
   const chapterSlugs = (afterState?.chapters ?? []).map((c) => c.slug);
   const withTakes = slugsWithTakesOf(bookDir, afterState?.chapters ?? []);
   for (const slug of chapterSlugs) {
@@ -645,6 +649,11 @@ async function settleRestructureSlugs(
   }
   return { pairing: planned.pairing, settled: { plan, reads } };
 }
+
+/** #6856 -- the state a chapter change builds on: never an older copy of a file
+    that is only hidden. Throws `StateFileHiddenError`. */
+const readStateForChange = (bookDir: string): Promise<BookStateJson | null> =>
+  readBookStateOrThrow(bookDir, readCurrentStateJson);
 
 /** #6856 -- a kept journal: going on would leave the sentences on the chapter ids
     of two changes ago for good. */
@@ -741,6 +750,11 @@ async function applyRestructure(
     return await withBookLock(book.bookId, () =>
       applyRestructureClaimed(book, prep, manuscriptId, transform, opKind, resetOldIds, step0),
     );
+  } catch (err) {
+    if (err instanceof StateFileHiddenError) {
+      return { status: 409, body: { error: err.message, code: 'state_unreadable' } };
+    }
+    throw err;
   } finally {
     endRestructure(manuscriptId);
   }
@@ -802,7 +816,7 @@ async function applyRestructureClaimed(
     // operation below renumbers them like a freshly imported book's.
     /* PR #3714 review pass 4 -- a read failure is the curated, path-free
        BookStateUnreadableError; the route answers its message verbatim. */
-    const freshState = await readBookStateOrThrow(bookDir);
+    const freshState = await readStateForChange(bookDir);
     /* #3700 review pass 2 -- absent: the book was deleted or moved out of
        process after it was resolved. Writing the stale snapshot back would resurrect
        it; refuse and write nothing. */

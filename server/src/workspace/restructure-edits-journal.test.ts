@@ -2,7 +2,7 @@
    outcome on a temp book folder. The journal is built from a REAL applyMerge. */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
-import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -169,7 +169,8 @@ describe('restructure edits journal replay (#4227)', () => {
 
   it.each([
     ['manuscript-edits.json', 1],
-    ['state.json', 2],
+    /* One miss: the state is read from the main file only, looked at twice. */
+    ['state.json', 1],
   ])('J11 keeps the journal when %s is briefly missed (#6714). Red if: the second look is dropped', async (name, times) => {
     const f = await fixture();
     landState(f);
@@ -300,6 +301,72 @@ describe('restructure edits journal replay (#4227)', () => {
     writeFileSync(`${f.statePath}.bak.1`, JSON.stringify(f.oldState));
     expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('kept');
     expect(existsSync(f.journalPath)).toBe(true);
+  });
+
+  /* A write of state.json cut off between its two renames: no main file, the
+     bytes of before in .bak.1, and the write's marker (old, so nothing waits on it). */
+  function cutOff(f: Fixture, older: BookStateJson): void {
+    rmSync(f.statePath, { force: true });
+    writeFileSync(`${f.statePath}.bak.1`, JSON.stringify(older));
+    const marker = `${f.statePath}.writing-1-1`;
+    writeFileSync(marker, '');
+    utimesSync(marker, new Date(0), new Date(0));
+  }
+
+  it('J16 discards when the state write of the change was cut off (#6856). Red if: the journal is kept for good', async () => {
+    const f = await fixture();
+    cutOff(f, f.oldState);
+    const before = readFileSync(f.editsPath);
+    expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('discarded');
+    expect(existsSync(f.journalPath)).toBe(false);
+    expect(readFileSync(f.editsPath).equals(before)).toBe(true);
+  });
+
+  it('J17 replays when a LATER state write was cut off (#6856). Red if: the marker alone discards', async () => {
+    const f = await fixture();
+    cutOff(f, f.result.state);
+    expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('replayed');
+    expect(readEdits(f)).toEqual({ sentences: f.result.sentences });
+    expect(refresh.mock.calls[0]![0]).toEqual(f.result.state);
+  });
+
+  it('J18 judges the main file over an older copy left with a marker (#6856). Red if: the marker picks the older copy', async () => {
+    const f = await fixture();
+    cutOff(f, f.oldState);
+    landState(f);
+    expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('replayed');
+    expect(refresh.mock.calls[0]![0]).toEqual(f.result.state);
+  });
+
+  it('J19 keeps the journal when the main file is hidden and the older copy matches (#6856). Red if: the .bak list is replayed on', async () => {
+    const f = await fixture();
+    landState(f);
+    writeFileSync(`${f.statePath}.bak.1`, JSON.stringify(f.result.state));
+    const before = readFileSync(f.editsPath);
+    Object.assign(fsFault, { name: 'state.json', times: 2 });
+    expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('kept');
+    expect(fsFault.times).toBe(0);
+    expect(existsSync(f.journalPath)).toBe(true);
+    expect(readFileSync(f.editsPath).equals(before)).toBe(true);
+  });
+
+  it('J20 replays over a corrupt main file whose backup holds the new list (#6856). Red if: corrupt reads as hidden', async () => {
+    const f = await fixture();
+    writeFileSync(f.statePath, '{ torn');
+    writeFileSync(`${f.statePath}.bak.1`, JSON.stringify(f.result.state));
+    expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('replayed');
+    expect(readEdits(f)).toEqual({ sentences: f.result.sentences });
+  });
+
+  it('J21 keeps the journal when a main file that is there cannot be read beside a left marker (#6856). Red if: the marker alone picks the older copy', async () => {
+    const f = await fixture();
+    cutOff(f, f.oldState);
+    landState(f);
+    const before = readFileSync(f.journalPath);
+    Object.assign(fsFault, { name: 'state.json', times: Infinity });
+    expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('kept');
+    fsFault.times = 0;
+    expect(readFileSync(f.journalPath).equals(before)).toBe(true);
   });
 
   it.each(['manuscript-edits.json', 'state.json'])(

@@ -43,10 +43,11 @@
 
    A file that cannot be read at both looks is hidden (OneDrive, antivirus), not
    changed: the journal is only written when there were edits. So missing edits,
-   a main state.json that is not there while the older copy does not match, or a
-   journal whose read fails with anything but ENOENT, KEEP the journal (#6856).
-   Only an analysis registration discards it then, so a book whose file is gone
-   for good can still be analysed again.
+   a main state.json that cannot be read (unless a write of it was cut off: then
+   the older copy is the current state), or a journal whose read fails with
+   anything but ENOENT, KEEP the journal (#6856). Only an analysis registration
+   discards it then, so a book whose file is gone for good can still be analysed
+   again.
 
    Replay guards. Applying the remap to anything but its own input would corrupt
    the edits, so every other case, and a journal that does not parse, discards
@@ -95,7 +96,7 @@ import {
 } from './restructure.js';
 import { writeJsonAtomic } from './state-io.js';
 import { onRecheck } from './rename-optional.js';
-import { readMainStateJsonOnRecheck, readStateJsonOnRecheck } from './state-migrate.js';
+import { readCurrentStateJson, StateFileHiddenError } from './state-migrate.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
 import type { BookStateJson } from './scan.js';
 
@@ -238,21 +239,23 @@ export async function replayRestructureEditsJournal(
       if (!journal) return discard('journal unreadable');
 
       // b. state.json
-      /* #6714 -- both reads below look twice: one missed file is not a change. */
-      let state = await readBookStateOrThrow(bookDir, readStateJsonOnRecheck);
+      /* The main file, or the older copy when a write was cut off (#6856). */
+      let state: BookStateJson | null;
+      try {
+        state = await readBookStateOrThrow(bookDir, readCurrentStateJson);
+      } catch (err) {
+        if (!(err instanceof StateFileHiddenError)) throw err;
+        return keepOrDiscard('state.json cannot be read');
+      }
       if (!state) return 'none';
 
       // c. did the restructured state land, and is it still that state?
-      const matches = (s: BookStateJson): boolean =>
-        s.chapters.length === journal.chapters.length &&
-        s.chapters.every((c, i) => c.id === journal.chapters[i]!.id && c.uuid === journal.chapters[i]!.uuid);
-      if (!matches(state)) {
-        /* #6856 -- the list judged above may be the older `.bak.1`. */
-        const main = await readBookStateOrThrow(bookDir, readMainStateJsonOnRecheck);
-        if (!main) return keepOrDiscard('state.json is missing and the older copy does not match');
-        if (!matches(main)) return discard('state.json did not land or chapters changed');
-        state = main;
-      }
+      const matches =
+        state.chapters.length === journal.chapters.length &&
+        state.chapters.every(
+          (c, i) => c.id === journal.chapters[i]!.id && c.uuid === journal.chapters[i]!.uuid,
+        );
+      if (!matches) return discard('state.json did not land or chapters changed');
 
       // d. are the edits still the pre-restructure ones?
       const editsRead = (await onRecheck(async () => {

@@ -3,7 +3,14 @@
  * Harness mirrors chapters-restructure.manuscript-hints.test.ts. */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
-import { rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import {
+  rmSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  readdirSync,
+  existsSync,
+} from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -18,15 +25,37 @@ const spy = vi.hoisted(() => ({
   journalUnlinkFail: false,
   editsHidden: false,
   journalLocked: false,
+  /* The next N reads of the journal miss it. */
+  journalMisses: 0,
+  /* Every rename onto state.json fails, the restore of it included. */
+  stateRenameFail: false,
+  /* state.json answers ENOENT to reads and stats. */
+  stateHidden: false,
+  /* ... from the next time the state-json lock is taken. */
+  hideStateUnderLock: false,
 }));
 /* #3506 pass 2 -- an unlink of the journal that fails (EBUSY), as on a Windows box
    with the file held open, so the route's best-effort clear leaves it behind. */
 vi.mock('node:fs/promises', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs/promises')>();
+  const hidden = (path: unknown): void => {
+    if (spy.stateHidden && String(path).endsWith('state.json')) {
+      throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    }
+  };
   return {
     ...real,
+    stat: (async (...args: Parameters<typeof real.stat>) => {
+      hidden(args[0]);
+      return real.stat(...args);
+    }) as typeof real.stat,
     readFile: (async (...args: Parameters<typeof real.readFile>) => {
+      hidden(args[0]);
       if (spy.editsHidden && String(args[0]).endsWith('manuscript-edits.json')) {
+        throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+      }
+      if (spy.journalMisses && String(args[0]).endsWith('restructure-edits-journal.json')) {
+        spy.journalMisses--;
         throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
       }
       if (spy.journalLocked && String(args[0]).endsWith('restructure-edits-journal.json')) {
@@ -40,6 +69,29 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       }
       return real.unlink(...args);
     }),
+  };
+});
+vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../workspace/atomic-rename.js')>();
+  return {
+    ...real,
+    renameWithRetry: (async (...args: Parameters<typeof real.renameWithRetry>) => {
+      if (spy.stateRenameFail && String(args[1]).endsWith('state.json')) {
+        throw Object.assign(new Error('mock EPERM'), { code: 'EPERM' });
+      }
+      return real.renameWithRetry(...args);
+    }) as typeof real.renameWithRetry,
+  };
+});
+vi.mock('../workspace/file-lock.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../workspace/file-lock.js')>();
+  return {
+    ...real,
+    withStateJsonLock: ((path, fn) =>
+      real.withStateJsonLock(path, () => {
+        if (spy.hideStateUnderLock) spy.stateHidden = true;
+        return fn();
+      })) as typeof real.withStateJsonLock,
   };
 });
 vi.mock('../workspace/state-io.js', async (importOriginal) => {
@@ -156,6 +208,8 @@ beforeAll(async () => {
   app.use(express.json());
   app.use('/api/books', bookStateRouter);
   app.use('/api/books', chaptersRestructureRouter);
+  app.use('/api/books', (await import('./backup.js')).backupRouter);
+  app.use('/api/books', (await import('./exports-portable.js')).portableExportRouter);
 });
 
 afterAll(() => {
@@ -172,6 +226,13 @@ beforeEach(async () => {
   spy.journalUnlinkFail = false;
   spy.editsHidden = false;
   spy.journalLocked = false;
+  spy.journalMisses = 0;
+  spy.stateRenameFail = false;
+  spy.stateHidden = false;
+  spy.hideStateUnderLock = false;
+  for (const name of readdirSync(join(bookDir, '.audiobook'))) {
+    if (name.startsWith('state.json.')) rmSync(join(bookDir, '.audiobook', name), { force: true });
+  }
   seedState();
   seedManuscriptEdits();
   rmSync(journalPath(), { force: true });
@@ -766,5 +827,161 @@ describe('the replay remaps the analysis cache records (#3506)', () => {
 
     await runStoppingInPhase0(false);
     await expectRunRecordsKept();
+  });
+});
+
+const reorderTwo = () =>
+  request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1] });
+
+const reorder = () =>
+  request(app)
+    .post(`/api/books/${bookId}/chapters/reorder`)
+    .send({ order: [3, 1, 2] });
+
+/* The text of each chapter's sentences, in chapter order: what a user would read. */
+const bodies = (
+  chapters: Array<{ id: number }>,
+  sentences: Sentence[],
+): string[] =>
+  chapters.map((c) =>
+    sentences
+      .filter((s) => s.chapterId === c.id)
+      .map((s) => s.text.split(' ')[0])
+      .join(' '),
+  );
+const titled = (chapters: Array<{ title?: string }>): string[] =>
+  chapters.map((c) => ({ 'Chapter One': 'Alpha Alpha', 'Chapter Two': 'Beta Beta', 'Chapter Three': 'Gamma Gamma' })[c.title!]!);
+const diskChapters = () => readState().chapters as unknown as Array<{ id: number; title: string }>;
+const expectPaired = (): void =>
+  expect(bodies(diskChapters(), readEdits().sentences)).toEqual(titled(diskChapters()));
+
+describe('a state.json write cut off by the change itself (#6856)', () => {
+  /* The rename-in and the restore both fail: no state.json, the old list in
+     .bak.1, the write's marker and the journal. The change never landed. */
+  async function cutOff(): Promise<void> {
+    spy.stateRenameFail = true;
+    expect((await reorder()).status).toBe(500);
+    spy.stateRenameFail = false;
+    expect(existsSync(statePath())).toBe(false);
+    expect(existsSync(journalPath())).toBe(true);
+    const names = readdirSync(join(bookDir, '.audiobook'));
+    expect(names.some((n) => n.startsWith('state.json.writing-'))).toBe(true);
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(MANUSCRIPT_ID);
+  }
+
+  /* Each is red when the journal of a cut-off write is kept. */
+  it('the startup sweep discards the journal', async () => {
+    await cutOff();
+    const { replayAllRestructureEditsJournals } = await import(
+      '../workspace/restructure-edits-journal.js'
+    );
+    expect((await replayAllRestructureEditsJournals()).discarded).toContain(bookId);
+    expect(existsSync(journalPath())).toBe(false);
+  });
+
+  it('the automatic backup takes its snapshot', async () => {
+    await cutOff();
+    const { backupBook } = await import('../workspace/auto-backup.js');
+    await expect(backupBook({ bookId, bookDir }, { keep: 5, now: new Date() })).resolves.not.toBeNull();
+  });
+
+  it('POST /backups/now answers 200', async () => {
+    await cutOff();
+    expect((await request(app).post(`/api/books/${bookId}/backups/now`)).status).toBe(200);
+  });
+
+  it('the export answers 200 at once and drops the journal', async () => {
+    await cutOff();
+    const res = await request(app).get(`/api/books/${bookId}/export/portable`);
+    expect(res.status).toBe(200);
+    expect(existsSync(journalPath())).toBe(false);
+  });
+
+  it('a new reorder goes through', async () => {
+    await cutOff();
+    expect((await reorder()).status).toBe(200);
+    expectPaired();
+  });
+});
+
+describe('a chapter change with a state.json it cannot read (#6856)', () => {
+  const files = (): Record<string, string> =>
+    Object.fromEntries(
+      readdirSync(bookDir, { recursive: true, withFileTypes: true })
+        .filter((e) => e.isFile())
+        .map((e) => join(e.parentPath, e.name))
+        .map((p) => [p, readFileSync(p, 'utf8')]),
+    );
+  const BUSY = {
+    error: "The book's state file could not be read right now. Try again in a moment.",
+    code: 'state_unreadable',
+  };
+
+  /* Each is red when the change builds on .bak.1. The first hides the file for
+     the whole request; the second only from the read it writes from. */
+  it.each(['stateHidden', 'hideStateUnderLock'] as const)(
+    '%s: answers 409 and changes no file, then goes through',
+    async (fault) => {
+      expect((await reorder()).status).toBe(200);
+      const before = files();
+      spy[fault] = true;
+      const refused = await reorder();
+      spy.hideStateUnderLock = false;
+      spy.stateHidden = false;
+      expect(refused.status).toBe(409);
+      expect(refused.body).toEqual(BUSY);
+      expect(files()).toEqual(before);
+      expect((await reorder()).status).toBe(200);
+      expectPaired();
+    },
+  );
+
+  /* Red when: a corrupt main file is refused like a hidden one. */
+  it('a corrupt state.json still recovers from the backup', async () => {
+    expect((await reorder()).status).toBe(200);
+    writeFileSync(`${statePath()}.bak.1`, readFileSync(statePath()));
+    writeFileSync(statePath(), '{ torn');
+    expect((await reorder()).status).toBe(200);
+    expectPaired();
+  });
+});
+
+describe('a refused change writes no take id (#6856)', () => {
+  /* Settling a chapter's take mints an id into its segments file. Red when: the
+     slug-plan build goes on over a kept journal, or reads the older state copy. */
+  it.each(['editsHidden', 'stateHidden'] as const)('%s', async (fault) => {
+    if (fault === 'editsHidden') await parkThenRestart();
+    else expect((await reorder()).status).toBe(200);
+    const audio = join(bookDir, 'audio');
+    mkdirSync(audio, { recursive: true });
+    const { slug } = readState().chapters[0] as unknown as { slug: string };
+    const segments = join(audio, `${slug}.segments.json`);
+    writeFileSync(segments, JSON.stringify({ segments: [] }));
+    writeFileSync(join(audio, `${slug}.mp3`), 'audio');
+    spy[fault] = true;
+    const res = await (fault === 'editsHidden' ? reorderTwo() : reorder());
+    spy[fault] = false;
+    expect(res.status).toBe(409);
+    expect(readFileSync(segments, 'utf8')).toBe(JSON.stringify({ segments: [] }));
+    rmSync(audio, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+});
+
+describe('the refusal under the lock (#6856)', () => {
+  /* Both builds of the slug plan miss the journal; only the last replay sees it.
+     Red when: that replay goes on over a kept journal. */
+  it('refuses a journal the slug-plan builds missed', async () => {
+    await parkThenRestart();
+    const before = readFileSync(editsPath(), 'utf8');
+    spy.journalMisses = 2;
+    spy.editsHidden = true;
+    const res = await reorderTwo();
+    spy.editsHidden = false;
+    expect(spy.journalMisses).toBe(0);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('restructure_pending');
+    expect(existsSync(journalPath())).toBe(true);
+    expect(readFileSync(editsPath(), 'utf8')).toBe(before);
   });
 });

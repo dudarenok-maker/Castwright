@@ -29,8 +29,8 @@
 
 import { readFile } from 'node:fs/promises';
 import type { BookStateJson } from './scan.js';
-import { writeJsonAtomic, readJsonWithRecovery } from './state-io.js';
-import { onRecheck } from './rename-optional.js';
+import { writeJsonAtomic, readJsonWithRecovery, hasWriteInFlightMarker } from './state-io.js';
+import { existsOnRecheck, onRecheck } from './rename-optional.js';
 import { withStateJsonLock } from './file-lock.js';
 
 /** The shape writeStateJsonAtomic accepts. Identical to BookStateJson except
@@ -199,10 +199,9 @@ export async function readStateJsonOnRecheck(path: string): Promise<BookStateJso
   return readStateJsonWithRecovery(path);
 }
 
-/** Main `state.json` only, asked twice (#6856): `null` when it cannot be read at
- *  both looks, so a caller that must not act on the older `.bak.1` can tell. A
- *  corrupt main still recovers from the backups. */
-export async function readMainStateJsonOnRecheck(path: string): Promise<BookStateJson | null> {
+/** Main `state.json` only, asked twice: `null` when it cannot be read at both
+ *  looks. A corrupt main still recovers from the backups. */
+async function readMainStateJsonOnRecheck(path: string): Promise<BookStateJson | null> {
   const text = await onRecheck(() => readFile(path, 'utf8').catch(() => null));
   if (text === null) return null;
   try {
@@ -210,6 +209,30 @@ export async function readMainStateJsonOnRecheck(path: string): Promise<BookStat
   } catch {
     return readStateJsonWithRecovery(path);
   }
+}
+
+/** `state.json` could not be read and only an older copy could answer. The
+ *  message is fixed and path-free. */
+export class StateFileHiddenError extends Error {
+  constructor() {
+    super("The book's state file could not be read right now. Try again in a moment.");
+    this.name = 'StateFileHiddenError';
+  }
+}
+
+/** The state a caller may act on beside a pending or new chapter change (#6856):
+ *  the main file (asked twice), else the older copy only when main is absent
+ *  beside the marker of a cut-off write. Any other unreadable main throws
+ *  `StateFileHiddenError`; `null` means there is no state at all. */
+export async function readCurrentStateJson(path: string): Promise<BookStateJson | null> {
+  const main = await readMainStateJsonOnRecheck(path);
+  if (main) return main;
+  if (await existsOnRecheck(path)) throw new StateFileHiddenError();
+  /* Before the read: it waits out a live write, whose marker is then gone. */
+  const cutOff = hasWriteInFlightMarker(path);
+  const older = await readStateJsonWithRecovery(path);
+  if (older && !cutOff) throw new StateFileHiddenError();
+  return older;
 }
 
 /** The options of that read, shared with the one reader that must not go through
