@@ -34,11 +34,21 @@ export function hasStem(text: string, stems: string[], index: NameIndex): boolea
   const openers = /[：:]\s*$/u.test(lower) ? [] : (conv.storyOpeners ?? []);
   /* What a storyteller opens on: a cast name, or the day or the reader. Anything else is
      taken for the words themselves (`话说出口`, `话说重了`), which no list can close. */
-  const told = openers.length
-    ? `(?:[那这這]?(?:${[...index.stems.keys(), '当下', '當下', '当日', '當日', '看官']
-        .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) // `王明 (父亲)` is split
-        .join('|')}))`
-    : '';
+  const oneOf = (words: Iterable<string>): string =>
+    `(?:${[...words]
+      .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) // `王明 (父亲)` is split
+      .join('|')})`;
+  let told = '';
+  if (openers.length) {
+    const surnames = conv.storySurnames?.length ? `${oneOf(conv.storySurnames)}?` : '';
+    /* No cast, no name: an empty list would match anything. */
+    const names = index.stems.size ? `${surnames}${oneOf(index.stems.keys())}|` : '';
+    /* Behind a day, these make another word: `这日子`, `当晚饭`, `当夜宵`, `当日记`. */
+    const days = conv.storyTimeWords?.length
+      ? `${oneOf(conv.storyTimeWords)}(?![子饭飯宵记記])|`
+      : '';
+    told = `(?:[那这這]?(?:${names}${days}看官))`;
+  }
   for (const opener of openers) {
     lower = lower.replace(
       new RegExp(`(^\\s*|[。！？!?…\\n]\\s*)${opener}(?=${told})`, 'gu'),

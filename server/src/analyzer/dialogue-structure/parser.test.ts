@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { hasStem } from './verb-stems.js';
 import { stripHtml } from '../../parsers/html-utils.js';
 import { conventionsFor } from './lang/index.js';
 import { buildNameIndex } from './name-matcher.js';
@@ -2610,10 +2611,11 @@ describe('parser — Chinese words that are no speech tag (#6720)', () => {
   it.each([
     '王明看着「报仇」两个大字。',
     '王明上了公司船“芦洲”号。',
+    '王明讲起『兀』字来。',
   ])('a quoted term in narration is not speech: %s', (body) => {
     expect(speech(body)).toEqual([]);
   });
-  it.each(['王明口稱「娘娘」。', '王明贊唱「謝恩」。', '王明喊「救命」就跑。', '王明道：「好」', '「好。」王明点头。', '王明听见「救命！」两字。', '王明讲起『兀』字来。'])(
+  it.each(['王明口稱「娘娘」。', '王明贊唱「謝恩」。', '王明喊「救命」就跑。', '王明道：「好」', '「好。」王明点头。', '王明听见「救命！」两字。'])(
     'keeps a spoken line: %s',
     (body) => {
       expect(speech(body)).toHaveLength(1);
@@ -2797,7 +2799,6 @@ describe('parser — review pass 2 of #6720', () => {
     '王明瞧也不瞧，赏了他一个“滚”字。',
     '王明写完信，长叹一个“滚”字。',
     '王明的回答是“好”一个字。',
-    '纸上只有“速归”二字。',
     '王明嘴上只有“好好好”三个字。',
     '王明在台上只有“谢谢”二字。',
     '王明有“岂敢”之语。',
@@ -2812,6 +2813,7 @@ describe('parser — review pass 2 of #6720', () => {
     '他认得那个“王”字。',
     '楼上悬着金字一匾“习礼楼”三个大字。',
     '王明又看了批文，有“遵例保举”字样。',
+    '纸上只有“速归”二字。',
   ])('a written word stays narration: %s', (body) => {
     expect(read('zh', ['王明'], body)).toHaveLength(0);
   });
@@ -2891,5 +2893,571 @@ describe('parser — review pass 3 of #6720', () => {
   });
   it('still names the member beside odd names', () => {
     expect(read('zh', ODD, '“走吧。”王明说。')).toEqual(['王明']);
+  });
+});
+
+describe('parser — a storyteller opener before a day or a full name (#6720)', () => {
+  const idx = buildNameIndex(
+    [
+      { id: 'wang', name: '王明' },
+      { id: 'dai', name: '黛玉' },
+      { id: 'kong', name: '孔明' },
+    ],
+    conventionsFor('zh')!,
+  );
+  const speech = (body: string) =>
+    spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId);
+
+  const OPENERS = ['却说', '卻說', '话说', '話說', '且说', '且說'];
+
+  it.each([
+    '“走。”话说这一日，王明回到家中。',
+    '“走。”却说次日，王明回到家中。',
+    '“走。”却说林黛玉回到家中。',
+  ])('names nobody: %s', (body) => {
+    expect(speech(body)).toEqual([undefined]);
+  });
+
+  it.each(
+    OPENERS.flatMap((o) =>
+      [
+        '这一日', '這一日', '这日', '這日', '这一天', '這一天', '那一日', '那日', '那一天', '次日',
+        '翌日', '次早', '次晨', '当夜', '當夜', '当晚', '當晚', '当下', '當下', '当日', '當日',
+        '林黛玉', '那林黛玉', '这林黛玉', '這林黛玉', '诸葛孔明', '諸葛孔明',
+      ].map((told) => `${o}${told}，王明回到家中。`),
+    ),
+  )('the opener is no verb: %s', (tag) => {
+    expect(speech(`“走。”${tag}`)).toEqual([undefined]);
+  });
+
+  it('keeps the verb where there is no cast', () => {
+    const none = buildNameIndex([], conventionsFor('zh')!);
+    expect(hasStem('话说出口。', ['说'], none)).toBe(true);
+    expect(hasStem('话说次日。', ['说'], none)).toBe(false);
+  });
+
+  it('keeps the real tag behind an opener', () => {
+    expect(speech('却说次日，王明道：“走。”')).toEqual(['wang']);
+    expect(speech('“走。”却说林黛玉道。')).toEqual(['dai']);
+  });
+
+  it.each([
+    '话说出口，王明走了。',
+    '话说重了，王明低头。',
+    '话说完王明就走了。',
+    '王明把话说这一遍。',
+    '话说这么多，王明也累了。',
+    '话说到这里，王明停住了。',
+    '话说回来，王明还是走了。',
+    '却说不出话来，王明低下头。',
+    '且说且走，王明回了家。',
+    '话说一日也说不完，王明摆了摆手。',
+    '话说当时痛快，王明事后后悔了。',
+    '却说是夜里丢的，王明只好认了。',
+    '却说这日子没法过了，王明走了。',
+    '却说当晚饭吃，王明把饼收了。',
+    '却说当夜宵吃，王明把饼收了。',
+    '话说当日记写下来，王明点了头。',
+    '卻說當晚飯吃，王明把餅收了。',
+    '話說當日記寫下來，王明走了。',
+    '话说王家的事，王明闭口不提。',
+    '话说谢王明一声就够了。',
+    '话说许王明走，就让他走。',
+    '话说和王明无关。',
+    '话说过王明好几回了。',
+    // Inside a sentence: the opener's condition is what keeps these.
+    '王明却说次日再来。',
+    '王明且说这一日的事。',
+    '王明把话说林黛玉听。',
+  ])('a real verb stays a verb: %s', (tag) => {
+    expect(speech(`“走。”${tag}`)).toEqual(['wang']);
+  });
+});
+
+describe('parser — a Chinese word that is only mentioned (#6720)', () => {
+  const idx = buildNameIndex([{ id: 'wang', name: '王明' }], conventionsFor('zh')!);
+  const speech = (body: string) =>
+    spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId ?? 'nobody');
+  const marks = [['“', '”'], ['「', '」'], ['『', '』']];
+  /* `X` stands for the quoted term, put into each kind of mark. */
+  const inEveryMark = (rows: string[]) =>
+    rows.flatMap((row) => marks.map(([o, c]) => row.replace('X', `${o}好${c}`)));
+
+  it.each([
+    '王明笑了，这“好人”二字用得妙。',
+    '王明讲起『兀』字来。',
+    '王明想起这「入德」二字。',
+    '纸上只有“速归”二字。',
+  ])('the sentences of the parent: %s', (body) => {
+    expect(speech(body)).toEqual([]);
+  });
+
+  it.each(
+    inEveryMark([
+      ...['这', '這', '那', '此', '这个', '這個', '那个', '那個'].map((w) => `王明以为${w}X二字用得妙。`),
+      ...['讲起', '講起', '想起', '记起', '記起', '忘了', '懂得', '不懂'].map((w) => `王明${w}X字来。`),
+      '纸上只有X二字。',
+      '紙上只有X二字。',
+      '信里有X二字。',
+      '信裏有X二字。',
+      '碑上是X二字。',
+      '牌上仍是X二字。',
+      '封面上只有X二字。',
+    ]),
+  )('a sign in front of a `…字` makes it a term: %s', (body) => {
+    expect(speech(body)).toEqual([]);
+  });
+
+  it.each(
+    inEveryMark([
+      ...[
+        '发出', '發出', '迸出', '吐出', '挤出', '擠出', '蹦出', '喝出', '嚷', '吼', '念出', '唸出', '叫出',
+      ].map((w) => `王明嘴里${w}这X一字。`),
+      '王明想起旧事吐出那X字。',
+      '王明忘了害怕大吼那X字。',
+    ]),
+  )('a sound let out in the same clause keeps it speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  it.each([
+    '王明发出“救命”两个字。',
+    '王明发出这“救命”二字。',
+    '王明嘴里迸出这“滚”一字。',
+    '王明说这“好人”二字。',
+    '王明說這「好人」二字。',
+    '王明念出纸上“速归”二字。',
+    '“好人。”这是王明。',
+    '王明说，这“好人”二字。',
+    '这“好人”二字，王明说得很重。',
+    '王明道：这“好”一字。',
+    '王明喊出那个“救命”二字。',
+    '王明问起此“谁”字。',
+    '王明笑道这“妙”字。',
+    '王明笑了笑这“好”一字',
+    '王明叹了口气吐了这“唉”一字。',
+    '王明点头答了那个“好”字。',
+    '王明皱眉忘了他那“滚”字，低声说了。',
+    /* An old sign alone keeps the old reading of a beat verb. */
+    '王明笑了，看着“好人”二字。',
+    '王明笑了，石碑上刻着“禁地”两个字。',
+    /* No new sign: `说起` holds a verb of saying, `讲` is no sign by itself. */
+    '王明说起“好人”二字。',
+    '王明讲“好人”二字。',
+  ])('stays speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  it.each([
+    '王明点了点头。纸上只有“速归”二字。',
+    '王明皱眉，想起这「入德」二字，叹了口气。',
+  ])('a beat verb in another clause does not count beside a new sign: %s', (body) => {
+    expect(speech(body)).toEqual([]);
+  });
+
+  /* #6824 — a pointing word in mid-clause shows nothing, and what is inside a door or a
+     wall is heard. Simplified and traditional form of each sentence. */
+  it.each([
+    '王明回了他这“滚”一字。',
+    '王明回了他這「滾」一字。',
+    '王明甩下那个“滚”字就走。',
+    '王明甩下那個「滾」字就走。',
+    '王明朝他啐了那“呸”字。',
+    '王明朝他啐了那「呸」字。',
+    '王明衝他啐了那「呸」字。',
+    '王明轻轻唤了此“妈”字。',
+    '王明輕輕喚了此「媽」字。',
+    '王明低声重复这“不要”二字。',
+    '王明低聲重複這「不要」二字。',
+    '王明只讲了这“不去”二字。',
+    '王明只講了這「不去」二字。',
+    '王明咬牙切齿地蹦了那“杀”字。',
+    '王明咬牙切齒地蹦了那「殺」字。',
+    '王明哭着求他那“别”字。',
+    '王明哭著求他那「別」字。',
+    '王明冲他骂了这“蠢”一字。',
+    '王明衝他罵了這「蠢」一字。',
+    '王明嘟囔着那“罢”字。',
+    '王明嘟囔著那「罷」字。',
+    '王明张口就是这“不”字。',
+    '王明張口就是這「不」字。',
+    '王明开口便是那「好」字。',
+    '王明開口便是那「好」字。',
+    '王明只回他这“休想”二字。',
+    '王明只回他這「休想」二字。',
+    '王明只得回了这“是”一字。',
+    '王明只得回了這「是」一字。',
+    '王明拖长了声音读了这“冤”字。',
+    '王明拖長了聲音讀了這「冤」字。',
+    '王明忘了身份，脱口那“滚”字。',
+    '王明忘了身份，脫口那「滾」字。',
+    '门里只有“救命”二字传出来。',
+    '門裡只有「救命」二字傳出來。',
+    '墙里是“快逃”二字，一声接一声。',
+    '牆裡是「快逃」二字，一聲接一聲。',
+    '屏幕里仍是“喂”一字。',
+    '螢幕裡仍是「喂」一字。',
+    '门里有“谁”字传来，王明一惊。',
+    '門裏有「誰」字傳來，王明一驚。',
+    /* Moved from the sign rows of #6816, which read them as terms. */
+    ...inEveryMark(['门里只有X二字。', '門裡只有X二字。']),
+  ])('a spoken word behind a pointing word or a door stays speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  /* #6824 — spoken pieces near a sign. */
+  it.each([
+    '王明怒极，那“滚”字脱口而出。',
+    '王明怒極，那「滾」字脫口而出。',
+    '王明大怒，这“滚”字是吼出来的。',
+    '王明大怒，這「滾」字是吼出來的。',
+    '王明急了，那“滚”字是嚷的。',
+    '王明急了，那「滾」字是嚷的。',
+    '王明抬头，这“好”字说得干脆。',
+    '王明抬頭，這「好」字說得乾脆。',
+    '那“不”字，王明说得斩钉截铁。',
+    '那「不」字，王明說得斬釘截鐵。',
+    '王明只答了那“好”字。',
+    '王明只答了那「好」字。',
+    '他听见王明喊了此“娘”字。',
+    '他聽見王明喊了此「娘」字。',
+    '王明一口回绝，甩给他这“不”字。',
+    '王明一口回絕，甩給他這「不」字。',
+    '王明颤声挤出这“爹”字。',
+    '王明顫聲擠出這「爹」字。',
+    '门里有人叫出“救命”二字。',
+    '門裡有人叫出「救命」二字。',
+    '墙里只有王明喊“快逃”二字。',
+    '牆裡只有王明喊「快逃」二字。',
+  ])('a really spoken piece near a sign: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  it.each([
+    '王明看了半天，这“好人”二字用得妙。',
+    '王明看了半天， 這「好人」二字用得妙。',
+    '王明认为这“好人”二字用得妙。',
+    '王明覺得這「好人」二字用得妙。',
+    '王明觉得此“好人”二字用得妙。',
+    '王明認為那個「好人」二字用得妙。',
+    '封面里只有“速归”二字。',
+    '紙裡只有「速歸」二字。',
+    /* #6838 — a pointing word opening its clause: only a remark on the word itself. */
+    '这“好人”二字用得妙。',
+    '這「好人」二字用得妙。',
+    '王明看了半天。那个“好”字用的是地方。',
+    '王明看了半天。那個「好」字用的是地方。',
+  ])('a sign that still makes a term: %s', (body) => {
+    expect(speech(body)).toEqual([]);
+  });
+
+  /* #6838 — any wording may follow a pointing word, so opening a clause is no sign. */
+  it.each([
+    '王明急了，那“滚”字冲口而出。',
+    '王明急了，那「滾」字衝口而出。',
+    '王明大怒，那“滚”字出了口。',
+    '王明大怒，那「滾」字出了口。',
+    '王明张开嘴，这“不”字到底没忍住。',
+    '王明張開嘴，這「不」字到底沒忍住。',
+    '王明一拍桌子，那“好”字响得很。',
+    '王明一拍桌子，那「好」字響得很。',
+    '王明红着脸，那个“爱”字终于出了口。',
+    '王明紅著臉，那個「愛」字終於出了口。',
+    '那“滚”字，王明几乎是咆哮着甩出来的。',
+    '那「滾」字，王明幾乎是咆哮著甩出來的。',
+    '王明抬起头，此“仇”字一字一顿。',
+    '王明抬起頭，此「仇」字一字一頓。',
+    '王明深吸一口气，那“娶”字总算讲出了嘴。',
+    '王明深吸一口氣，那「娶」字總算講出了嘴。',
+    '王明脸一沉，这“滚”字掷地有声。',
+    '王明臉一沉，這「滾」字擲地有聲。',
+    '王明猛地站起，那“不”字几乎是砸过来的。',
+    '王明猛地站起，那「不」字幾乎是砸過來的。',
+    '王明拍案道。这“反”字一出，满座皆惊。',
+    '王明拍案道。這「反」字一出，滿座皆驚。',
+    '王明大喝一声：这“杀”字犹在耳边。',
+    '王明大喝一聲：這「殺」字猶在耳邊。',
+    '王明压低嗓子。那“逃”字只有李华听得见。',
+    '王明壓低嗓子。那「逃」字只有李華聽得見。',
+    '王明长叹一声，这“罢”字出口，泪也下来了。',
+    '王明長嘆一聲，這「罷」字出口，淚也下來了。',
+    '王明长叹一声；那个「罢」字拖得老长。',
+    '王明長嘆一聲；那個「罷」字拖得老長。',
+    '王明憋了半天；这“爱”字还是吐了出来。',
+    '王明憋了半天；這「愛」字還是吐了出來。',
+    '王明憋了半天！那“我”字刚出唇边，李华就打断了。',
+    '王明憋了半天！那「我」字剛出唇邊，李華就打斷了。',
+    '王明瞪着眼！这“呸”字啐得响亮。',
+    '王明瞪著眼！這「呸」字啐得響亮。',
+    '王明连声解释“误会”二字。',
+    '王明連聲解釋「誤會」二字。',
+    '王明支支吾吾，半晌才提起“借钱”二字。',
+    '王明支支吾吾，半晌才提起「借錢」二字。',
+    '王明终于忍不住提到“离婚”二字。',
+    '王明終於忍不住提到「離婚」二字。',
+    '王明忽然想起什么，对李华提起“报官”二字。',
+    '王明忽然想起什麼，對李華提起「報官」二字。',
+    /* Moved from the sign rows of #6816, which read them as terms. */
+    ...inEveryMark(
+      ['提起', '提到', '解释', '解釋'].map((w) => `王明${w}X字来。`),
+    ),
+    /* Moved from the beat-verb rows of #6816. */
+    '这“好人”二字，王明笑了。',
+  ])('a clause-opening pointing word or a word said aloud keeps it speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  /* #6838 — more spoken pieces near a sign. */
+  it.each([
+    '王明气得直抖，这“贼”字骂得又脆又响。',
+    '王明氣得直抖，這「賊」字罵得又脆又響。',
+    '王明把心一横，那“嫁”字终于落了地。',
+    '王明把心一橫，那「嫁」字終於落了地。',
+    '王明舌头打结，这“饶”字半天才滚出来。',
+    '王明舌頭打結，這「饒」字半天才滾出來。',
+    '王明哽咽着提起“爹”一字。',
+    '王明哽咽著提起「爹」一字。',
+    '王明当着众人提到“退婚”二字。',
+    '王明當著眾人提到「退婚」二字。',
+    '王明结结巴巴地解释“冤枉”二字。',
+    '王明結結巴巴地解釋「冤枉」二字。',
+    '王明想起“娘”字脱口而出。',
+    '王明想起「娘」字脫口而出。',
+    '王明忘了“滚”字是吼出来的。',
+    '王明忘了「滾」字是吼出來的。',
+    '王明忘了规矩嚷“等等”二字。',
+    '王明忘了規矩嚷「等等」二字。',
+    '王明记起旧事叫出“阿福”二字。',
+    '王明記起舊事叫出「阿福」二字。',
+    '王明憋红了脸，此“娶”字重如千斤地落下。',
+    '王明憋紅了臉，此「娶」字重如千斤地落下。',
+  ])('a spoken piece near a sign stays speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  /* #6854 — a voice comes from a wall, a gate, a waterfall or a screen. */
+  it.each([
+    '城墙上只有“放箭”二字传下来。',
+    '城牆上只有「放箭」二字傳下來。',
+    '城门上只有“开门”二字传下来。',
+    '城門上只有「開門」二字傳下來。',
+    '墙上有“救命”二字传来，王明一惊。',
+    '牆上有「救命」二字傳來，王明一驚。',
+    '墻上有「救命」二字傳來，王明一驚。',
+    '城墙上是“杀”字震天。',
+    '城牆上是「殺」字震天。',
+    '瀑布上有“救命”二字飘下来。',
+    '瀑布上有「救命」二字飄下來。',
+    '门上仍是“开门”二字，一声比一声急。',
+    '門上仍是「開門」二字，一聲比一聲急。',
+    '屏幕上是“喂”一字，王明的声音很响。',
+    '螢幕上是「喂」一字，王明的聲音很響。',
+    /* Moved from the rows of #6816 and #6824, which read them as terms. */
+    ...inEveryMark([
+      '墙上有X二字。',
+      '牆上有X二字。',
+      '布上是X二字。',
+      '屏幕上仍是X二字。',
+      '螢幕上仍是X二字。',
+    ]),
+    '墙上只有“快逃”二字。',
+  ])('a word shouted from a wall or a screen stays speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  it.each([
+    '王明甩下那个“滚”字用的是全身力气。',
+    '王明甩下那個「滾」字用的是全身力氣。',
+  ])('a pointing word after another verb is no remark on the word: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  /* #6854 — spoken pieces near a thing one writes on. */
+  it.each([
+    '王明攥着信，嘴里只有“完了”二字。',
+    '王明攥著信，嘴裡只有「完了」二字。',
+    '王明指着纸上的名字喊出“冤枉”二字。',
+    '王明指著紙上的名字喊出「冤枉」二字。',
+    '王明躲在石碑后喊“救命”二字。',
+    '王明躲在石碑後喊「救命」二字。',
+    '招牌下只有“客官”二字喊个不停。',
+    '招牌下只有「客官」二字喊個不停。',
+    '纸门里有“谁”字传出来。',
+    '紙門裡有「誰」字傳出來。',
+    '石碑里有“救我”二字传出来。',
+    '石碑裡有「救我」二字傳出來。',
+    '王明看着封面，大叫“糟了”二字。',
+    '王明看著封面，大叫「糟了」二字。',
+    '王明把信一摔，这“滚”字是吼出来的。',
+    '王明把信一摔，這「滾」字是吼出來的。',
+  ])('a spoken piece near a writing surface: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+});
+
+describe('parser — review of PR #6863', () => {
+  const idx = buildNameIndex(
+    [
+      { id: 'wang', name: '王明' },
+      { id: 'li', name: '李华', aliases: ['李華'] },
+    ],
+    conventionsFor('zh')!,
+  );
+  const speech = (body: string) =>
+    spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId ?? 'nobody');
+
+  /* A mentioned word is read neither as a verb of saying nor as a name. */
+  it.each([
+    ['li', '“他死了。”李华说。她想起“王明”二字，心里一紧。'],
+    ['li', '「他死了。」李華說。她想起「王明」二字，心裡一緊。'],
+    ['li', '“他死了。”李华说。纸上只有“王明”二字。'],
+    ['li', '「他死了。」李華說。紙上只有「王明」二字。'],
+    ['li', '“他死了。”李华说。墙上写着“王明”二字。'],
+    ['nobody', '“这是谁？”少年问。纸上只有“王明”二字。'],
+    ['nobody', '「這是誰？」少年問。紙上只有「王明」二字。'],
+    ['nobody', '“老人家，这是哪里？”牌上是“王明道场”四字。'],
+    ['nobody', '「老人家，這是哪裡？」牌上是「王明道場」四字。'],
+    ['nobody', '“快走！”纸上只有“问心无愧”四字，王明愣住了。'],
+    ['nobody', '「快走！」紙上只有「問心無愧」四字，王明愣住了。'],
+    /* A written word cuts no search: only its blanked inside keeps the verb out. */
+    ['nobody', '“快走！”墙上写着“问心无愧”四字，王明愣住了。'],
+    ['nobody', '“懂了吗？”师父看着他。王明想起“道”字，默然。'],
+    ['nobody', '「懂了嗎？」師父看著他。王明想起「道」字，默然。'],
+  ])('a mentioned word names nobody (%s): %s', (who, body) => {
+    expect(speech(body)).toEqual([who]);
+  });
+
+  /* Every entry of the list of sounds, in a clause of its own behind the word. */
+  it.each([
+    ...['发出', '迸出', '吐出', '挤出', '蹦出', '喝出', '嚷', '吼', '念出', '叫出'].map(
+      (w) => `王明想起“好”字，${w}了一声。`,
+    ),
+    ...['發出', '迸出', '吐出', '擠出', '蹦出', '喝出', '嚷', '吼', '唸出', '叫出'].map(
+      (w) => `王明想起「好」字，${w}了一聲。`,
+    ),
+    '王明想起“娘”字，脱口而出。',
+    '王明想起「娘」字，脫口而出。',
+    '王明想起“芝麻开门”四字，念了出来。',
+    '王明想起「芝麻開門」四字，唸了出來。',
+    '王明想起“娘”字，那字就从嘴里蹦了出来。',
+    '王明想起“娘”字，终于从喉咙里挤了出来。',
+    /* The sound stands in front of the term only. */
+    '王明大吼一声，这“滚”字用的是全身力气。',
+    '王明想起“芝麻开门”四字，冲着石壁吼了出来。',
+    '王明想起「芝麻開門」四字，衝著石壁吼了出來。',
+    '王明猛然记起“投降”二字，嚷了起来。',
+    '王明猛然記起「投降」二字，嚷了起來。',
+    '王明憋红了脸，这“滚”字用的是全身力气，从牙缝里迸出来。',
+    '王明憋紅了臉，這「滾」字用的是全身力氣，從牙縫裡迸出來。',
+  ])('a sound let out elsewhere in the sentence keeps it speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  it.each([
+    '王明大吼一声。他想起“娘”字，默然。',
+    '王明大吼一聲。他想起「娘」字，默然。',
+    '王明想起“娘”字，默然。随即吼了一声。',
+    '王明想起「娘」字，默然。隨即吼了一聲。',
+  ])('a sound in another sentence does not count: %s', (body) => {
+    expect(speech(body)).toEqual([]);
+  });
+
+  /* The one speech is the other quoted piece: the mentioned word stays narration. */
+  it.each([
+    '王明嚷了一句“走”，想起“娘”字。',
+    '王明嚷了一句「走」，想起「娘」字。',
+    '王明想起“娘”字，“走”，王明吼了一声。',
+    '王明想起「娘」字，「走」，王明吼了一聲。',
+  ])('a sound beyond another quoted piece does not count: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  it.each([
+    '王明想起“娘”字，低声说了一遍。',
+    '王明想起「娘」字，低聲說了一遍。',
+    '王明急了，那“滚”字用力一甩。',
+    '王明急了，那「滾」字用力一甩。',
+    /* A smile in the term's own clause. */
+    '王明想起“娘”字笑了。',
+  ])('stays speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  it.each([
+    '王明以为这“好”二字用得妙。',
+    '王明以為這「好」二字用得妙。',
+  ])('a word of thinking with a pointing word, both scripts: %s', (body) => {
+    expect(speech(body)).toEqual([]);
+  });
+});
+
+describe('parser — a mentioned term bounds the search for who speaks (PR #6863)', () => {
+  const idx = buildNameIndex(
+    [
+      { id: 'wang', name: '王明' },
+      { id: 'li', name: '李华', aliases: ['李華'] },
+    ],
+    conventionsFor('zh')!,
+  );
+  const speech = (body: string) =>
+    spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId ?? 'nobody');
+
+  it.each([
+    /* The verb of saying beside the line answers, and a later name does not. */
+    ['li', '“他死了。”李华说。她想起“娘”字，王明点了点头。'],
+    ['li', '「他死了。」李華說。她想起「娘」字，王明點了點頭。'],
+    ['nobody', '“这是谁？”少年问。她想起“娘”字，王明点了点头。'],
+    ['nobody', '「這是誰？」少年問。她想起「娘」字，王明點了點頭。'],
+    /* Two terms in one gap: the first one bounds it. */
+    ['li', '“他死了。”李华说。她想起“娘”字，又想起“爹”字，王明点了点头。'],
+    ['li', '「他死了。」李華說。她想起「娘」字，又想起「爹」字，王明點了點頭。'],
+    /* The term directly behind the narration's first word. */
+    ['li', '“他死了。”李华说。想起“娘”字，王明点了点头。'],
+    ['li', '「他死了。」李華說。想起「娘」字，王明點了點頭。'],
+    /* Nothing beside the line names anybody, so a name behind the term does not either. */
+    ['nobody', '“走。”她想起“娘”字，王明点了点头。'],
+    ['nobody', '「走。」她想起「娘」字，王明點了點頭。'],
+    ['nobody', '“走。”她想起“娘”字。李华说道。'],
+    ['nobody', '「走。」她想起「娘」字。李華說道。'],
+    ['nobody', '“走。”想起“娘”字。王明点了点头。'],
+    ['nobody', '「走。」想起「娘」字。王明點了點頭。'],
+    /* A nod in front of the term still names, though the same name stands behind it. */
+    ['wang', '“走。”王明笑了，想起“娘”字。李华说道。'],
+    ['wang', '「走。」王明笑了，想起「娘」字。李華說道。'],
+    /* A tag in front of a line: the stretch behind the last term. */
+    ['li', '王明想起“娘”字。李华道：“走。”'],
+    ['li', '王明想起「娘」字。李華道：「走。」'],
+    ['nobody', '李华说。王明想起“娘”字：“走。”'],
+    ['nobody', '李華說。王明想起「娘」字：「走。」'],
+    ['li', '王明想起“娘”字。想起“爹”字。李华道：“走。”'],
+    ['li', '王明想起「娘」字。想起「爹」字。李華道：「走。」'],
+    /* A written word does not bound the search: the narrator's sentence runs on. */
+    ['wang', '“走。”看着“滚”字。王明笑了。'],
+    ['wang', '「走。」看著「滾」字。王明笑了。'],
+  ])('who speaks, with a term in the narration (%s): %s', (who, body) => {
+    expect(speech(body)).toEqual([who]);
+  });
+
+  /* A verb of saying in the term's own sentence: the piece is speech, not a term. */
+  it.each([
+    '“走。”王明看着“滚”字说。',
+    '「走。」王明看著「滾」字說。',
+    '王明想起“娘”字道：“走。”',
+    '王明想起「娘」字道：「走。」',
+  ])('a tag across a quoted word keeps it speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(2);
+  });
+
+  it('the narration is still one span across the term', () => {
+    const [p] = parseChapterStructure('“他死了。”李华说。她想起“娘”字，王明点了点头。', idx);
+    expect(p.spans.map((s) => s.kind)).toEqual(['speech', 'tag']);
   });
 });
