@@ -20,6 +20,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { killTree, isStopSummarySuppressed, main, resolveRunDirs } from '../stop-app.mjs';
@@ -378,4 +379,42 @@ test('main: a live pid started more than 5 s after the pid file is skipped, not 
   const { killed, out } = await reuseGuard((w) => w + 6000);
   assert.deepEqual(killed, []);
   assert.match(out, /\[SKIP\] server pid=1111 was started after its pid file was written/);
+});
+
+// #6509 — a busy computer: stop is held up past the port probe's time limit, so
+// the overdue timer runs before node reads the network. A listener must still be
+// warned about, not reported as "nothing to stop". PORT / LOCAL_TTS_PORT point
+// the sweep at test ports only.
+test('main: a listener is still warned about when the event loop is blocked past the probe time limit', async (t) => {
+  const listen = async () => {
+    const server = net.createServer((socket) => socket.destroy());
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    return server;
+  };
+  const server = await listen();
+  const { port } = server.address();
+  const spare = await listen();
+  const closed = spare.address().port;
+  await new Promise((r) => spare.close(r));
+  const runDir = mkdtempSync(join(tmpdir(), 'stop-app-probe-'));
+  const before = { PORT: process.env.PORT, LOCAL_TTS_PORT: process.env.LOCAL_TTS_PORT };
+  t.after(async () => {
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await new Promise((r) => server.close(r));
+  });
+  process.env.PORT = String(port);
+  process.env.LOCAL_TTS_PORT = String(closed);
+
+  const lines = [];
+  // Start from setImmediate so the timer is the next thing the loop reaches.
+  await new Promise((r) => setImmediate(r));
+  const run = main({ runDirPath: runDir, log: (l) => lines.push(l), exit: () => {} });
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700);
+  await run;
+
+  assert.match(lines.join('\n'), new RegExp(`still listening on :${port} `));
 });

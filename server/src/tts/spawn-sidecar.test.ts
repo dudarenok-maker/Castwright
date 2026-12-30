@@ -14,6 +14,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
+import * as net from 'node:net';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,6 +25,7 @@ import {
   rearmSidecarParent,
   expectedSidecarCeilings,
   probeSidecarHealth,
+  probeListening,
   type SidecarHealthProbe,
 } from './spawn-sidecar.js';
 
@@ -2079,5 +2081,29 @@ describe('adopting at startup uses the engine\'s own RAM limit (#6793)', () => {
 
     expect(onAdoptExisting).toHaveBeenCalledTimes(1);
     expect(handle).toBeNull();
+  });
+});
+
+/* #6509 -- a busy computer: the process is held up past the probe's time limit, so the
+   overdue timer runs before node reads the network. A false "no" here starts a second
+   voice engine over the one already running. */
+describe('probeListening on a held-up process (#6509)', () => {
+  it('still reports a listening port when the event loop is blocked past the time limit', async () => {
+    const server = net.createServer((socket) => socket.destroy());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = server.address() as net.AddressInfo;
+      const answers: boolean[] = [];
+      for (let round = 0; round < 4; round += 1) {
+        // Start from setImmediate so the timer is the next thing the loop reaches.
+        await new Promise((r) => setImmediate(r));
+        const answer = probeListening('127.0.0.1', port);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);
+        answers.push(await answer);
+      }
+      expect(answers).toEqual(Array(4).fill(true));
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
   });
 });

@@ -268,9 +268,10 @@ async function closedPort() {
 }
 
 // #6509 — a busy computer: the launcher is held up past the probe's time limit
-// right after connecting. The overdue timer runs before node reads the network,
-// so the probe must not answer "absent" from the timer alone. Each round starts
-// from setImmediate so the timer is always the next thing the loop reaches.
+// right after starting the probe. Node sends the connect on the next tick, so it
+// goes out after the hold, and the overdue timer runs before node reads the
+// network: the probe must not answer "absent" from the timer alone. Each round
+// starts from setImmediate so the timer is always the next thing the loop reaches.
 test('probePort: a listening port is still reported when the event loop is blocked past the time limit', async (t) => {
   const port = await listenSilently(t);
   const answers = [];
@@ -281,6 +282,19 @@ test('probePort: a listening port is still reported when the event loop is block
     answers.push(await answer);
   }
   assert.deepEqual(answers, Array(8).fill(true));
+});
+
+test('probePort: a connection that never answers is given up after the time limit', async (t) => {
+  t.mock.method(net, 'connect', () => new net.Socket()); // never connects
+  // The socket's own timer does not keep the event loop alive.
+  const alive = setInterval(() => {}, 1000);
+  let guard;
+  const noAnswer = new Promise((r) => (guard = setTimeout(r, 5000, 'no answer')));
+  t.after(() => {
+    clearInterval(alive);
+    clearTimeout(guard);
+  });
+  assert.equal(await Promise.race([probePort(1), noAnswer]), false);
 });
 
 test('probePort: a closed port is reported closed', async () => {

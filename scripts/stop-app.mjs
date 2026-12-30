@@ -181,10 +181,14 @@ function probeAndSweep(port) {
       sock.destroy();
       resolveProbe(false);
     });
-    sock.setTimeout(300, () => {
-      sock.destroy();
-      resolveProbe(false);
-    });
+    // A process held up past the limit runs this timer before it reads the
+    // network, so give a finished connect one more loop turn to count (#6509).
+    sock.setTimeout(300, () =>
+      setImmediate(() => {
+        sock.destroy();
+        resolveProbe(false);
+      }),
+    );
   });
 }
 
