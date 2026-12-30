@@ -83,6 +83,7 @@ export class TransportAnalyzer implements Analyzer {
         grammarSchema: stage2UnitsGrammarSchema,
         validationSchema: stage2UnitsSchema,
         salvage: (raw) => readUnitsLineByLine(raw, call.inputBody ?? ''),
+        shortReply: true,
       },
       call,
     );

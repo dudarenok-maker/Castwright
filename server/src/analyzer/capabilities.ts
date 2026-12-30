@@ -75,6 +75,8 @@ export interface ModelTestDeps {
       for Gemini and endpoints (no digest exists). A rejection or throw stamps nothing. */
   modelDigest?: () => Promise<string | undefined>;
   configuredMode: StructuredOutputMode;
+  /** #6658 — Gemini only: the short stage-2 reply's mode, probed too when it differs. */
+  shortReplyMode?: StructuredOutputMode;
   offeredModes: readonly StructuredOutputMode[];
   adaptSchema: (draft07: Record<string, unknown>) => AdaptedSchema;
   /** P7: the model's context size and resolved Auto output cap (`null` = no cap, the context
@@ -264,6 +266,26 @@ export function assertConfiguredCapabilitiesAllowed(
   }
 }
 
+/** #6658 — the one place `analyzer.gemini.structuredOutput` is read: the real modes its value stands
+    for on one model. `auto` (the default) is `schema` for a short stage-2 reply on a `gemini-` model and
+    `json` for everything else (strict mode is unproven on Gemma); any other value is every call's.
+    This is also what a model Test probes: a recorded verdict does not change it. */
+export function geminiStructuredModes(modelId: string): { mode: StructuredOutputMode; shortReplyMode: StructuredOutputMode } {
+  const chosen = configValue<StructuredOutputMode | 'auto'>('analyzer.gemini.structuredOutput');
+  if (chosen !== 'auto') return { mode: chosen, shortReplyMode: chosen };
+  return { mode: 'json', shortReplyMode: modelId.startsWith('gemini-') ? 'schema' : 'json' };
+}
+
+/** #6658 — the mode a run sends a short stage-2 reply in: the one above, unless it differs from the
+    other calls' and a Test recorded it rejected at this reasoning level. The pre-run check needs no
+    second look: it covers `mode`, and this never picks another mode that is recorded rejected. */
+export function geminiShortReplyMode(settings: UserSettings, modelId: string, reasoning: string): StructuredOutputMode {
+  const { mode, shortReplyMode } = geminiStructuredModes(modelId);
+  if (shortReplyMode === mode) return mode;
+  const record = capabilityRecordFor(settings, modelId, 'gemini');
+  return record?.control.ok && record.structuredOutput[shortReplyMode]?.[reasoning] === 'rejected' ? mode : shortReplyMode;
+}
+
 /** #3084 — one target's pre-run checks (3c.10), shared by runAnalyzerPreflight and a fallback
     target's first call (P30). Here rather than in preflight.ts because index.ts must not import
     preflight.ts (preflight → select-analyzer → index is a cycle). */
@@ -290,7 +312,7 @@ export function assertAnalyzerTargetUsable(
   } else if (target.engine === 'gemini') {
     assertConfiguredCapabilitiesAllowed(
       capabilityRecordFor(settings, target.modelId, 'gemini'),
-      { structuredOutput: configValue<StructuredOutputMode>('analyzer.gemini.structuredOutput'), reasoning: assertConfiguredReasoningOffered(settings, target.modelId, target.engine, undefined, when) },
+      { structuredOutput: geminiStructuredModes(target.modelId).mode, reasoning: assertConfiguredReasoningOffered(settings, target.modelId, target.engine, undefined, when) },
       target.modelId,
     );
   } else {
@@ -302,13 +324,18 @@ export function assertAnalyzerTargetUsable(
   }
 }
 
+/** #6658 — the modes a "configured" Test probes: every mode a run of this model sends. */
+function configuredModes(deps: Pick<ModelTestDeps, 'configuredMode' | 'shortReplyMode'>): StructuredOutputMode[] {
+  return [...new Set([deps.configuredMode, deps.shortReplyMode ?? deps.configuredMode])];
+}
+
 export function plannedTestRequestCount(
   input: { modelId: string; scope: 'configured' | 'all' },
-  deps: Pick<ModelTestDeps, 'configuredMode' | 'offeredModes' | 'reasoningSelection' | 'configuredReasoning'>,
+  deps: Pick<ModelTestDeps, 'configuredMode' | 'shortReplyMode' | 'offeredModes' | 'reasoningSelection' | 'configuredReasoning'>,
 ): number {
   const sel = deps.reasoningSelection(input.modelId);
   const levels = reasoningLevelsToProbe(input.scope, sel, deps.configuredReasoning(input.modelId));
-  const modes = input.scope === 'all' ? deps.offeredModes : [deps.configuredMode];
+  const modes = input.scope === 'all' ? deps.offeredModes : configuredModes(deps);
   /* P7 ladder: the control; the level step's requests (every level other than the control's); one
      mode step per `schema` / `json` mode. A rejected configured level skips the mode steps, so this
      is the upper bound the confirmation shows. */
@@ -518,7 +545,7 @@ export async function runModelTest(
   const sel = deps.reasoningSelection(input.modelId);
   const controlLevel = defaultReasoningLevel(sel.engine);
   const configuredLevel = deps.configuredReasoning(input.modelId);
-  const modes = input.scope === 'all' ? deps.offeredModes : [deps.configuredMode];
+  const modes = input.scope === 'all' ? deps.offeredModes : configuredModes(deps);
   const marker = (deps.markerValue ?? newMarkerValue)();
   const control: ProbeFormat = { mode: 'off' };
   const stepFormats = new Map<StructuredOutputMode, ProbeFormat>(

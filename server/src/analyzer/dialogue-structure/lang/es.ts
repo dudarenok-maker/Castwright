@@ -1,4 +1,5 @@
 import type { LanguageConventions } from '../types.js';
+import { AUDIO_TAG_RUN } from '../../../parsers/audio-tags.js';
 
 export const es: LanguageConventions = {
   language: 'es',
@@ -15,7 +16,7 @@ export const es: LanguageConventions = {
      reason — see the design spec's Appendix B finding 1.) Same reasoning
      covers the `DASH` constants in dialogue-structure/{parser,legibility}.ts
      and aligner.ts's 7-char atom. */
-  dialogueOpen: /^\s*(?:&mdash;|&ndash;|[-–—])\s*/iu,
+  dialogueOpen: new RegExp(`^\\s*${AUDIO_TAG_RUN}(?:&mdash;|&ndash;|[-–—])\\s*`, 'iu'),
   quotePairs: [['«', '»'], ['“', '”']],
   // #2279 — `"…"` added for digital/converted texts that lost their curly
   // glyphs. Secondary tier (#2288 M2): only fills gaps between primary runs.

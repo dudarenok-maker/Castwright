@@ -1,12 +1,16 @@
 import type { LanguageConventions } from './types.js';
 import { conventionsFor } from './lang/index.js';
+import { AUDIO_TAG_RUN } from '../../parsers/audio-tags.js';
 
 const DASH = String.raw`(?:&mdash;|&ndash;|[-–—])`;
 /* A dialogue turn opening mid-paragraph: sentence-final punctuation (or a
    colon, which introduces speech) + dash + uppercase. The uppercase lookahead
    is what excludes intra-word hyphens (где-то) and punctuation dashes followed
-   by lowercase. */
-const TURN_IN_PARAGRAPH = new RegExp(String.raw`(?:[.!?…:])\s+${DASH}\s+(?=\p{Lu})`, 'gu');
+   by lowercase. The importer's tag may stand on either side of the dash. */
+const TURN_IN_PARAGRAPH = new RegExp(
+  String.raw`(?:[.!?…:])\s+${AUDIO_TAG_RUN}${DASH}\s+${AUDIO_TAG_RUN}(?=\p{Lu})`,
+  'gu',
+);
 
 /** Worst-paragraph merged-turn count for one chapter — the largest number of
     dialogue turns found inside any single paragraph. Every non-blank
