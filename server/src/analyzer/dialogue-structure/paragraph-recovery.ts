@@ -1,7 +1,7 @@
 import type { NameIndex } from './name-matcher.js';
 import { findRosterName } from './name-matcher.js';
 import { hasStem } from './verb-stems.js';
-import { AUDIO_TAG_RUN } from '../../parsers/audio-tags.js';
+import { AUDIO_TAG_RUN, stripAudioTagsKeepingLines } from '../../parsers/audio-tags.js';
 
 /* Conservative recovery for DEGRADED manuscripts — where a source
    conversion (most commonly a Calibre TXT→EPUB) collapsed many dialogue turns
@@ -40,11 +40,12 @@ import { AUDIO_TAG_RUN } from '../../parsers/audio-tags.js';
        and an untagged next turn gets its own line. A French tag with no dash that ends in a
        comma or `;` gets none, because speech goes on there (“— Non, dit Paul, je reste.”);
      • in French, speech resumed behind a comma or another such mark of a tag with no dash
-       stops at its first sentence end too. An untagged next turn is not held to that: its
-       line runs on as far as the next break;
-     • a turn also ends behind a `»` whose `«` it does not hold, and in front of a
-       quotation that opens a sentence. Nothing beyond that is evidence for it;
-     • a dash between a `«` and its `»` on the same line gets no break, so no turn is cut
+       stops at the first sentence end behind the last such tag of the turn. An untagged next
+       turn is not held to that: its line runs on as far as the next break;
+     • a turn also ends behind a `»` or `”` whose opening mark it does not hold, and in front
+       of a quotation that opens a sentence (`«`, `“`, or a `"` with no space or a capital behind it).
+       Nothing beyond that is evidence for it;
+     • a dash inside a `«…»`, `“…”` or `"…"` closed on the same line gets no break, so no turn is cut
        out of a quotation. The break behind a tag is not held to this.
 
    TRADEOFF, explicit: evidence requires a SPEAKER ANCHOR, so a genuine turn
@@ -100,9 +101,9 @@ const SPEECH_STOP_RE = new RegExp(
     below read more narration as speech than they recover, so it is read without them. */
 const MAX_LIMITED_LINE = 4000;
 /** #6804 — a sentence end in front of a quotation. */
-const BEFORE_QUOTATION_RE = new RegExp(String.raw`${NOT_ABBREVIATED}[.!?…](?=\s+«)`, 'gu');
-/** #6804 — what stands behind a `»` that ends a turn; a tag goes on in lowercase. */
-const SENTENCE_OPENS_RE = /^\s+(?:(?:--|[—–-])\s*)?[\p{Lu}«¿¡]/u;
+const BEFORE_QUOTATION_RE = new RegExp(String.raw`${NOT_ABBREVIATED}[.!?…](?=\s+(?:[«“]|"(?=\S|\s+\p{Lu})))`, 'gu');
+/** #6804 — what stands behind a `»` or `”` that ends a turn; a tag goes on in lowercase. */
+const SENTENCE_OPENS_RE = /^\s+(?:(?:--|[—–-])\s*)?[\p{Lu}«“"¿¡]/u;
 
 /** #6804 — the offsets in a turn where its tags stop. */
 export interface TagEnds {
@@ -125,7 +126,7 @@ export interface TurnReader {
 function turnEnds(line: string, pairs: [number, number][]): (start: number) => number {
   const quotations = [...line.matchAll(BEFORE_QUOTATION_RE)].map((m) => m.index + 1);
   const opener = new Map(pairs.map(([open, close]) => [close, open]));
-  const closers = [...line.matchAll(/»/gu)]
+  const closers = [...line.matchAll(/[»”]/gu)]
     .map((m) => m.index)
     .filter((at) => SENTENCE_OPENS_RE.test(line.slice(at + 1, at + 8)));
   let q = 0;
@@ -140,13 +141,26 @@ function turnEnds(line: string, pairs: [number, number][]): (start: number) => n
   };
 }
 
-/** The `[open, close]` offsets of each closed `«…»` on a line. */
-function guillemetPairs(line: string): [number, number][] {
+/** The `[open, close]` offsets of each closed `«…»`, `“…”` or `"…"` on a line. A straight
+    `"` opens with a space in front and none behind, and closes the other way round; where
+    both sides are alike it closes the one that is open, else opens one. */
+function quotationPairs(line: string): [number, number][] {
   const open: number[] = [];
   const pairs: [number, number][] = [];
-  for (const m of line.matchAll(/[«»]/gu)) {
-    if (m[0] === '«') open.push(m.index);
-    else if (open.length) pairs.push([open.pop()!, m.index]);
+  let straight: number | null = null;
+  for (const m of line.matchAll(/[«»“”"]/gu)) {
+    if (m[0] === '«' || m[0] === '“') open.push(m.index);
+    else if (m[0] !== '"') {
+      if (open.length) pairs.push([open.pop()!, m.index]);
+    } else {
+      const spaceBefore = /^[\s([—–-]?$/u.test(line[m.index - 1] ?? '');
+      const spaceBehind = /^[\s.,;:!?…)\]—–-]?$/u.test(line[m.index + 1] ?? '');
+      if (spaceBefore !== spaceBehind ? spaceBefore : straight === null) straight = m.index;
+      else if (straight !== null) {
+        pairs.push([straight, m.index]);
+        straight = null;
+      }
+    }
   }
   return pairs;
 }
@@ -208,7 +222,11 @@ export function splitEvidencedInteriorTurns(
     if (conv.dialogueOpen.test(line)) { out.push(line); continue; }
     /* #6804 — past MAX_LIMITED_LINE an es or fr line gets only the breaks that need no
        tag clause: no turn is added, ended or limited. */
-    const capped = BREAK_LIMIT_LANGUAGES.has(conv.language) && line.length > MAX_LIMITED_LINE;
+    /* Voice tags are not counted: the stage 2 units are cut from text that holds them and the
+       engine reads it without them, and both have to agree. */
+    const capped =
+      BREAK_LIMIT_LANGUAGES.has(conv.language) &&
+      stripAudioTagsKeepingLines(line).length > MAX_LIMITED_LINE;
     const limited = BREAK_LIMIT_LANGUAGES.has(conv.language) && !capped;
     const french = limited && conv.language === 'fr';
     // collect ALL candidate turn-start dash offsets first, so each candidate is
@@ -230,7 +248,7 @@ export function splitEvidencedInteriorTurns(
           /^\p{Ll}/u.test(line.slice(start)),
       });
     }
-    const quoted = limited ? guillemetPairs(line) : [];
+    const quoted = limited ? quotationPairs(line) : [];
     const endOf = limited ? turnEnds(line, quoted) : () => line.length;
     const cuts: number[] = [];
     /* The dash of a next turn given its own line: it is a turn without further evidence. */
@@ -265,7 +283,8 @@ export function splitEvidencedInteriorTurns(
         const seen = line.slice(start, Math.min(segEnd + 1, start + length));
         const ends = reader.tagEnds(seen);
         let end = ends.unclosed;
-        /* French speech resumed behind a comma stops at its first sentence end. */
+        /* French speech resumed behind a comma stops at the first sentence end behind the last
+           such tag. */
         if (french && ends.resumed !== null) {
           SPEECH_STOP_RE.lastIndex = ends.resumed;
           const stop = SPEECH_STOP_RE.exec(seen);

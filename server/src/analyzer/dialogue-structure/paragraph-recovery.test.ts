@@ -3,6 +3,7 @@ import { buildNameIndex } from './name-matcher.js';
 import { conventionsFor } from './lang/index.js';
 import { parseChapterStructure } from './parser.js';
 import { splitEvidencedInteriorTurns } from './paragraph-recovery.js';
+import { stripAudioTagsKeepingLines } from '../../parsers/audio-tags.js';
 
 const ru = conventionsFor('ru')!;
 const idx = buildNameIndex([{ id: 'anton', name: 'Антон' }, { id: 'olga', name: 'Ольга' }], ru);
@@ -420,6 +421,42 @@ describe('paragraph-recovery — the end of a recovered es or fr turn (#6804)', 
   ] as const)('ends a turn in front of a quotation and behind an unmatched » (%s): %s', breaks);
 
   it.each([
+    ['es', 'Marta esperó.⏎—Voy —dijo Marta.⏎“Está loco”, pensó Diego. La noche caía.'],
+    ['es', 'Marta esperó.⏎—Voy —dijo Marta.⏎"Está loco", pensó Diego. La noche caía.'],
+    ['es', 'Marta esperó.⏎—¡Voy! —dijo Marta.⏎“Está loco. Nadie sale con esta niebla.” Diego calló.'],
+    ['es', 'Marta esperó.⏎—¡Voy! —dijo Marta.⏎"Está loco. Nadie sale con esta niebla." Diego calló.'],
+    ['fr', 'Claire attendit.⏎— Au port ! — dit Hugo.⏎“Il est fou”, pensa Claire.'],
+    ['fr', 'Claire attendit.⏎— Au port ! — dit Hugo.⏎"Il est fou", pensa Claire.'],
+    // The quotation stands behind a tag that goes on behind a comma, so only it ends the turn.
+    ['es', 'Marta esperó.⏎—Voy —dijo Marta—, y voy.⏎“Está loco”, pensó Diego.'],
+    ['fr', 'Claire attendit.⏎— Au port, dit Hugo, et je reviens ?⏎“Il est fou”, pensa Claire.'],
+    ['fr', 'Claire attendit.⏎— Au port, dit Hugo, et je reviens. ”⏎Claire ferma la porte. La nuit tombait.'],
+    ['es', 'Marta esperó.⏎—Voy —dijo Marta—, y voy. ”⏎Marta cerró la puerta.'],
+    // French sets a space inside its marks.
+    ['fr', 'Claire attendit.⏎— Au port ! — dit Hugo.⏎“ Il est fou ”, pensa Claire.'],
+    ['fr', 'Claire attendit.⏎— Au port ! — dit Hugo.⏎" Il est fou ", pensa Claire.'],
+    // An unmatched mark ends the turn where a quotation opens behind it.
+    ['fr', 'Claire attendit.⏎— Au port, dit Hugo, et je reviens ”⏎“Oui” ou non.'],
+    ['fr', 'Claire attendit.⏎— Au port, dit Hugo, et je reviens ”⏎"Oui" ou non.'],
+    // A quotation behind a quotation mark that stands inside another: the outer one goes on.
+    ['fr', 'Claire attendit.⏎— Lisez « le mot “Fin” » Claire, dit Hugo.'],
+  ] as const)('ends a turn at a “…” or "…" quotation too (%s): %s', breaks);
+
+  it.each([
+    // A `”` in front of a lowercase word ends nothing, nor does one that closes a quotation.
+    ['fr', 'Claire attendit.⏎— Au port, dit Hugo ” et je reste.⏎Puis rien.'],
+    ['fr', 'Claire attendit.⏎— Lisez “Fin” Claire, dit Hugo.'],
+    // A straight mark with a space behind it may close, so it opens nothing.
+    ['fr', 'Claire attendit.⏎— Au port ! — dit Hugo — voyez. " dit-on.'],
+    // No turn is cut out of a “…” quotation.
+    ['fr', 'Claire lut : “Fin ! — Non, dit Hugo.” La nuit tombait.'],
+    // Nor out of a "…" one, whose marks show their side by the spacing or only by their order.
+    ['fr', 'Claire lut : "Fin ! — Non, dit Hugo." La nuit tombait.'],
+    ['fr', 'Claire lut : " Fin ! — Non, dit Hugo. " La nuit tombait.'],
+    ['es', 'Marta leyó: "Fin. —No —dijo Diego." La noche caía.'],
+  ] as const)('does not end or cut a turn at this quotation mark (%s): %s', breaks);
+
+  it.each([
     ['es', 'Marta abrió la ventana.⏎—Hay niebla —dijo Marta.⏎—¿Dónde?'],
     ['fr', 'Claire ouvrit.⏎— Du brouillard ! dit Claire.⏎— Où ?'],
   ] as const)('gives an untagged next turn its own line (%s): %s', breaks);
@@ -472,6 +509,39 @@ describe('paragraph-recovery — the end of a recovered es or fr turn (#6804)', 
     // A quotation behind a title does not open a sentence.
     ['es', 'Marta miró.⏎—¡Niebla! —dijo Marta al Sr. «Tuerto».'],
   ] as const)('does not end a turn at this mark (%s): %s', breaks);
+
+  // The tag clause of `—Niebla—dijo Marta.` has no dash of its own to close it.
+  it('recovers a turn whose tag dash has no space', () => {
+    breaks('es', 'Marta miró.⏎—Niebla—dijo Marta.⏎Luego calló.');
+  });
+
+  it('keeps the first tag of a clause that a second tag runs into', () => {
+    breaks('fr', 'Claire regarda.⏎— Bien ! dit Claire — répondit-il.⏎Puis rien.');
+  });
+
+  // The clause stops where speech resumes, so the name in that speech is no evidence.
+  it('takes no evidence from the speech between two tags', () => {
+    breaks('es', 'Marta miró. —Bien —dijo él—: que venga Marta —dijo luego. Calló.');
+  });
+
+  it.each([
+    // A closing mark with no partner starts no quotation, and neither does an inch or second mark.
+    'Claire lut 5" de fil.⏎— Non, dit Hugo.⏎Puis "rien".',
+    'Claire dit fin" puis.⏎— Non, dit Hugo.⏎Puis "rien".',
+  ])('pairs no straight mark across a turn: %s', (marked) => breaks('fr', marked));
+
+  // A closed pair is over: the next spaced mark opens a new one.
+  it('pairs a spaced straight mark once', () => {
+    breaks('fr', 'Claire lut " Oui. " tel quel.⏎— Non, dit Hugo.⏎Puis " rien ".');
+  });
+
+  it('pairs a `»` with the nearest `«` in front of it', () => {
+    breaks('fr', 'Il lut : « Voici.⏎— Voyez « Fin » Claire, dit Hugo.');
+  });
+
+  it('takes no end of a turn from a `»` in front of it', () => {
+    breaks('fr', 'Claire lut « Fin » Hugo rit.⏎— Non, dit Hugo.⏎Puis rien.');
+  });
 
   it('takes no evidence from a tag behind a quotation, comma or not', () => {
     breaks('es', 'Marta esperó. —Nada. «Qué niebla», —dijo Diego.');
@@ -566,6 +636,16 @@ describe('paragraph-recovery — the end of a recovered es or fr turn (#6804)', 
     expect(got).toHaveLength(starts.length);
     got.forEach((p, i) => expect(p.startsWith(starts[i])).toBe(true));
     if (starts.length === 1) expect(got[0]).toBe(body);
+  });
+
+  // The engine reads the text with the voice tags cut, the stage 2 units with them in.
+  it('does not count voice tags towards the 4000 characters', () => {
+    const bare = lineOf('Claire regarda. — Du brouillard ! dit Claire. Puis rien.', 4000);
+    const tagged = bare.replace('— Du', '[sighs] — Du');
+    expect(tagged.length).toBeGreaterThan(4000);
+    expect(stripAudioTagsKeepingLines(tagged)).toBe(bare);
+    const got = parseChapterStructure(tagged, casts.fr).map((p) => tagged.slice(p.start, p.end));
+    expect(got.slice(0, 2)).toEqual(['Claire regarda.', '[sighs] — Du brouillard ! dit Claire.']);
   });
 
   it('breaks a line over 4000 characters inside «…», as before', () => {
