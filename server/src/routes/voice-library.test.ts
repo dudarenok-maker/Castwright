@@ -33,6 +33,20 @@ vi.mock('undici', async (importOriginal) => {
    sidecar synth landing mid-swap could observe (it validates its cached prompt
    against the .pt on disk). Passthrough unless a test sets `watch.paths`. */
 const watch = vi.hoisted(() => ({ paths: [] as string[], absent: [] as string[] }));
+/* #6665 — passthrough unless a test names a file: `locked` fails its rename with
+   EBUSY, `hidden` hides it from its first existsSync, stat or rename (OneDrive). */
+const fsFault = vi.hoisted(() => ({
+  locked: '',
+  lockedTimes: 0,
+  hidden: '',
+  /* Let this many looks at the hidden file through first. */
+  skip: 0,
+  hide(path: unknown): boolean {
+    if (!this.hidden || !String(path).endsWith(this.hidden) || this.skip-- > 0) return false;
+    this.hidden = '';
+    return true;
+  },
+}));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const check = async (when: string) => {
@@ -40,7 +54,16 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       if (!(await actual.stat(p).then(() => true, () => false))) watch.absent.push(`${p} ${when}`);
     }
   };
+  const fail = (code: string) => Object.assign(new Error(`mock ${code}`), { code });
+  const stat = async (...args: Parameters<typeof actual.stat>) => {
+    if (fsFault.hide(args[0])) throw fail('ENOENT');
+    return actual.stat(...args);
+  };
   const rename = async (from: unknown, to: unknown) => {
+    if (fsFault.hide(from)) throw fail('ENOENT');
+    if (fsFault.locked && String(from).endsWith(fsFault.locked) && fsFault.lockedTimes-- > 0) {
+      throw fail('EBUSY');
+    }
     await check(`before rename onto ${String(to)}`);
     await actual.rename(from as string, to as string);
     await check(`after rename onto ${String(to)}`);
@@ -49,7 +72,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     await actual.rm(path as string, opts);
     await check(`after rm of ${String(path)}`);
   };
-  return { ...actual, default: { ...actual, rename, rm }, rename, rm };
+  return { ...actual, default: { ...actual, rename, rm, stat }, rename, rm, stat };
 });
 /* #5426 — passthrough wrapper so a DELETE test can make one directory listing
    throw (an EPERM on a book folder the usage scan cannot see into).
@@ -57,7 +80,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
    could not reach it. Same idiom as voices.test.ts. */
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
-  return { ...actual, readdirSync: vi.fn(actual.readdirSync) };
+  const existsSync = (path: Parameters<typeof actual.existsSync>[0]) =>
+    !fsFault.hide(path) && actual.existsSync(path);
+  return { ...actual, existsSync, readdirSync: vi.fn(actual.readdirSync) };
 });
 import { castJsonPath } from '../workspace/paths.js';
 import { readJson } from '../workspace/state-io.js';
@@ -4704,7 +4729,7 @@ describe('POST /api/voice-library/design + redesign/promote/discard (Task 9)', (
     expect(live).toMatchObject({ language: 'english', note: 'n7' });
   });
 
-  it('redesign/promote never leaves the live .pt or .json absent mid-swap (#4040)', async () => {
+  it('redesign/promote never leaves the live .pt, .json or clip absent mid-swap (#4040, #6665)', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(okSidecarResponse());
     const { writeFileSync: wf } = await import('node:fs');
     mkdirSync(join(dir, 'voices', 'qwen'), { recursive: true });
@@ -4721,13 +4746,17 @@ describe('POST /api/voice-library/design + redesign/promote/discard (Task 9)', (
     wf(liveJ, JSON.stringify({ instruct: 'old' }));
     wf(qwenVoice.qwenVoicePtPath('qwen-promo-gap-preview'), 'PREVIEW');
     wf(paths.qwenVoiceSidecarPath('qwen-promo-gap-preview'), JSON.stringify({ instruct: 'new' }));
-    watch.paths = [liveP, liveJ];
+    const liveW = paths.qwenVoiceWavPath('qwen-promo-gap__master');
+    wf(liveW, 'OLD-CLIP');
+    wf(paths.qwenVoiceWavPath('qwen-promo-gap-preview__master'), 'NEW-CLIP');
+    watch.paths = [liveP, liveJ, liveW];
     watch.absent = [];
     try {
       const res = await request(app).post('/api/voice-library/promo-gap/redesign/promote').send({});
       expect(res.status).toBe(200);
       expect(readFileSync(liveP, 'utf8')).toBe('PREVIEW');
       expect(JSON.parse(readFileSync(liveJ, 'utf8')).instruct).toBe('new');
+      expect(readFileSync(liveW, 'utf8')).toBe('NEW-CLIP');
       expect(watch.absent).toEqual([]);
     } finally {
       watch.paths = [];
@@ -4801,6 +4830,97 @@ describe('POST /api/voice-library/design + redesign/promote/discard (Task 9)', (
 
     expect(res.status).toBe(200);
     expect(existsSync(paths.qwenVoiceWavPath('qwen-promo-wav-2__master'))).toBe(false);
+  });
+
+  /* #6665 — Keep must ride out a briefly locked or hidden clip or manifest. */
+  describe('redesign/promote with a locked or hidden preview file (#6665)', () => {
+    const PREVIEW = 'qwen-promo-lock-preview';
+    const real = (s: '.pt' | '.json' | '__master.wav') =>
+      s === '.pt'
+        ? qwenVoice.qwenVoicePtPath('qwen-promo-lock')
+        : s === '.json'
+          ? paths.qwenVoiceSidecarPath('qwen-promo-lock')
+          : paths.qwenVoiceWavPath('qwen-promo-lock__master');
+    const staged = (s: '.json' | '__master.wav') =>
+      s === '.json'
+        ? paths.qwenVoiceSidecarPath(PREVIEW)
+        : paths.qwenVoiceWavPath(`${PREVIEW}__master`);
+    async function stageOldAndNew() {
+      mkdirSync(join(dir, 'voices', 'qwen'), { recursive: true });
+      await vl.writeEntry(makeEntry({ voiceUuid: 'promo-lock', provenance: 'designed' }));
+      writeFileSync(real('.pt'), 'OLD-EMBEDDING');
+      writeFileSync(real('.json'), JSON.stringify({ instruct: 'old' }));
+      writeFileSync(real('__master.wav'), 'OLD-CLIP');
+      writeFileSync(qwenVoice.qwenVoicePtPath(PREVIEW), 'EMBEDDING');
+      writeFileSync(staged('.json'), JSON.stringify({ instruct: 'new' }));
+      writeFileSync(staged('__master.wav'), 'NEW-CLIP');
+    }
+    const keep = () =>
+      request(app).post('/api/voice-library/promo-lock/redesign/promote').send({});
+    const instruct = () => JSON.parse(readFileSync(real('.json'), 'utf8')).instruct;
+    afterEach(() => {
+      Object.assign(fsFault, { locked: '', lockedTimes: 0, hidden: '', skip: 0 });
+    });
+
+    it.each(['.pt', '.json'].flatMap((s) => [0, 1, 2, 3, 4].map((n) => [s, n] as const)))(
+      'the live %s hidden at look %i still lands the redesign',
+      async (suffix, n) => {
+        await stageOldAndNew();
+        Object.assign(fsFault, { hidden: `qwen-promo-lock${suffix}`, skip: n });
+        const res = await keep();
+        fsFault.hidden = '';
+        expect(res.status).toBe(200);
+        expect(instruct()).toBe('new');
+        expect(typeof JSON.parse(readFileSync(real('.json'), 'utf8')).rev).toBe('string');
+      },
+    );
+
+    it('a briefly locked reference clip is retried and lands', async () => {
+      await stageOldAndNew();
+      Object.assign(fsFault, { locked: `${PREVIEW}__master.wav`, lockedTimes: 2 });
+      expect((await keep()).status).toBe(200);
+      expect(readFileSync(real('__master.wav'), 'utf8')).toBe('NEW-CLIP');
+    });
+
+    it.each([
+      ['manifest', '.json'],
+      ['reference clip', '__master.wav'],
+    ] as const)('a briefly hidden %s is rechecked and lands', async (_what, suffix) => {
+      await stageOldAndNew();
+      fsFault.hidden = `${PREVIEW}${suffix}`;
+      expect((await keep()).status).toBe(200);
+      expect(existsSync(staged(suffix))).toBe(false);
+      expect(instruct()).toBe('new');
+      expect(readFileSync(real('__master.wav'), 'utf8')).toBe('NEW-CLIP');
+    });
+
+    it('a clip that stays locked takes the old voice’s clip with it, and Keep succeeds', async () => {
+      await stageOldAndNew();
+      Object.assign(fsFault, { locked: `${PREVIEW}__master.wav`, lockedTimes: Infinity });
+      expect((await keep()).status).toBe(200);
+      expect(existsSync(real('__master.wav'))).toBe(false);
+    }, 20_000);
+
+    /* Deliberately unlike the clip: the old manifest stays (see the route). */
+    it('a manifest that stays locked leaves the old one, and Keep succeeds', async () => {
+      await stageOldAndNew();
+      Object.assign(fsFault, { locked: `${PREVIEW}.json`, lockedTimes: Infinity });
+      expect((await keep()).status).toBe(200);
+      expect(instruct()).toBe('old');
+      expect(readFileSync(real('.pt'), 'utf8')).toBe('EMBEDDING');
+      expect(readFileSync(real('__master.wav'), 'utf8')).toBe('NEW-CLIP');
+    }, 20_000);
+
+    it('a preview with no clip and no manifest leaves none of the old voice’s behind', async () => {
+      await stageOldAndNew();
+      rmSync(staged('.json'));
+      rmSync(staged('__master.wav'));
+      expect((await keep()).status).toBe(200);
+      expect(existsSync(real('__master.wav'))).toBe(false);
+      /* The route writes a fresh manifest afterwards; none of the old one survives. */
+      const manifest = existsSync(real('.json')) ? readFileSync(real('.json'), 'utf8') : '';
+      expect(manifest).not.toContain('"old"');
+    });
   });
 
   it('redesign/discard also erases the preview’s retained reference clip (fix wave, §2.3 consent gap)', async () => {
