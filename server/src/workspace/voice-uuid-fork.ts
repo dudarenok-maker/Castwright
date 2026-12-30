@@ -325,7 +325,7 @@ export type Histories = (dir: string) => Promise<CastIdHistory>;
 
 /* #6735 -- cast-id-history.json can be hidden briefly, so an absent one is looked at again. Most
    books have none: all are read together, and the absent ones share one wait. */
-async function readHistories(dirs: string[]): Promise<Map<string, CastIdHistory>> {
+export async function readHistories(dirs: string[]): Promise<Map<string, CastIdHistory>> {
   const out = new Map<string, CastIdHistory>();
   /* Answers the folders where it found no file. */
   const look = async (list: string[]): Promise<string[]> => {

@@ -2694,9 +2694,14 @@ async function mintSeriesVoiceUuid(
     let stampedInBook = false;
     /* #4948 -- and a row kept apart from the designing one (or borrowing from such a row)
        is on another voice. */
-    const apart = await apartFromOrigin({ bookDir, characterId });
+    /* #6715 -- either can refuse, and no row names the copies yet. */
+    const dropCopies = async (e: unknown): Promise<never> => {
+      await removeFiles(copied);
+      throw e;
+    };
+    const apart = await apartFromOrigin({ bookDir, characterId }).catch(dropCopies);
     /* #6597 -- an equal link id alone ties nobody to the designing row (plan 317, rows 51 to 57). */
-    const stranger = await strangerToOrigin({ bookDir, characterId });
+    const stranger = await strangerToOrigin({ bookDir, characterId }).catch(dropCopies);
     const stamp = (c: CastCharacter, dir: string): CastCharacter => {
       if (c.voiceUuid || apart(c, dir) || stranger(c, dir)) return c;
       refreshVariantCopies(c, legacyKey, `qwen-${uuid}`, prints, copied);
