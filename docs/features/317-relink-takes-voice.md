@@ -7,7 +7,7 @@ issue: 6391
 
 # 317 — A linked character takes the voice of the one she is linked to
 
-> Status: active. Tasks 1 and 8b (#6597) are built; the other tasks are design only.
+> Status: active. Tasks 1 and 8b (#6597) and task 2 (#6608) are built. No route uses the functions of task 2 yet. Of task 3 only the `shareFirstDesign` half is built; the other tasks are design only.
 > Key files: `server/src/workspace/voice-uuid-fork.ts`, `server/src/workspace/same-person.ts` (new), `server/src/workspace/linked-voice.ts` (new), `server/src/workspace/voice-follow.ts` (new), `server/src/routes/cast-link-prior.ts`, `cast-copy-voice.ts`, `voices.ts`, `voice-library.ts`, `book-state.ts`, `src/modals/profile-drawer.tsx`, `src/store/cast-slice.ts`
 > URL surface: the cast page and the character drawer
 > OpenAPI ops: `POST /api/books/{bookId}/cast/link-prior`, `POST .../cast/{characterId}/copy-voice`, `PUT /api/voices/{voiceId}/override`, `POST` and `DELETE /api/voice-library/{voiceUuid}/assign`, the two merge routes
@@ -153,7 +153,7 @@ linkedVoice?: {
 }
 ```
 
-**A value is lent** when `from` names the row's present link and the value on the row equals the value in the mark. Each engine, the engine choice and the persona are judged one by one: Wren can have a Kokoro voice of her own and a lent Qwen voice. The uuid goes with the Qwen slot. Emotion versions are not compared.
+**A value is lent** when `from` names the row's present link and the value on the row equals the value in the mark. Each engine, the engine choice and the persona are judged one by one: Wren can have a Kokoro voice of her own and a lent Qwen voice. The uuid goes with the Qwen slot. The engine choice is not lent while it plays a voice of her own, or a link could silence that voice. Emotion versions are not compared.
 
 | On disk | Means |
 |---|---|
@@ -166,7 +166,7 @@ A writer that forgets the mark makes a value her own. That is the safe side: she
 | Function in `linked-voice.ts` | Does |
 |---|---|
 | `lentOf(row)` | which values are lent |
-| `takeFromLink(row, voice, from)` | replaces lent values and fills gaps from `voice`, writes the mark. Own values stay |
+| `takeFromLink(row, voice, from)` | replaces lent values and fills gaps from `voice`, writes the mark. Own values stay. A missing engine is not filled when she has a voice of her own |
 | `carryLent(before, next)` | what was lent on `before` and has another value on `next` stays lent |
 | `ownValue(row, engine)` | this value is hers: takes it out of the mark |
 | `oldLent(row, source)` | an unmarked row on the identical designed file as `source` (decision 3): everything on it that equals `source` is lent |
@@ -176,7 +176,7 @@ A writer that forgets the mark makes a value her own. That is the safe side: she
 
 **What makes a value her own:** a pick, a copy or an assignment made on her; a design in an unconfirmed book; a cast save of a locked row. **What does not:** `tuned` (every Save sets it); writing back the value she already has; a design on a lent voice in a confirmed book, which writes the shared file and changes both characters; a persona the app generated (`writeVoiceStylePersona`, `cast-design.ts:225`), which is recorded as lent.
 
-**`ownVoiceId` keeps its meaning and its place.** The keep step (part 3) and `dropLink` set it. `takeFromLink` deletes it, and an outdated `sharedVoiceId`, when the Qwen voice is replaced. Her `voiceId` is always the link id of the character she is linked to, as today. Which row a request writes never depends on it (part 4).
+**`ownVoiceId` keeps its meaning and its place.** The keep step (part 3) and `dropLink` set it. `takeFromLink` deletes it, and an outdated `sharedVoiceId`, unless her Qwen voice is her own. Her `voiceId` is always the link id of the character she is linked to, as today. Which row a request writes never depends on it (part 4).
 
 **Where the field has to survive:**
 
@@ -591,3 +591,5 @@ One row in the on-box register (a GPU with Qwen):
 ## Ship notes
 
 PR 1 (tasks 1 and 8b): merged with the PR that closes #6597.
+
+PR 2 (task 2): merged with PR #6832, which closes #6608. The mark, its functions and every place it has to survive. No route calls the functions yet, so nothing changes for the user.

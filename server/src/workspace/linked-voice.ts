@@ -34,10 +34,15 @@ const slotMark = ({ name, libraryUuid }: Slot): SlotMark => ({
   ...(libraryUuid === undefined ? {} : { libraryUuid }),
 });
 
+/** The row's mark. A damaged one (cast.json is not validated when it is read) counts as none. */
+const markOf = (row: Row): LinkedVoice | undefined =>
+  row.linkedVoice?.from?.bookId && row.linkedVoice.from.characterId ? row.linkedVoice : undefined;
+
 /** Which values are lent. `voiceUuid` belongs to the Qwen slot: 'qwen' in `slots` covers both.
-    Emotion variants are not compared. A cloned voice is never lent. */
+    Emotion variants are not compared. A cloned voice is never lent. The engine is not lent while
+    it plays a voice of the row's own. */
 export function lentOf(row: Row): { slots: TtsEngine[]; ttsEngine: boolean; voiceStyle: boolean } {
-  const mark = row.linkedVoice;
+  const mark = markOf(row);
   const link = row.matchedFrom;
   if (!mark || mark.from.bookId !== link?.bookId || mark.from.characterId !== link?.characterId) {
     return { slots: [], ttsEngine: false, voiceStyle: false };
@@ -55,9 +60,13 @@ export function lentOf(row: Row): { slots: TtsEngine[]; ttsEngine: boolean; voic
       !hasClonedProvenance(held, engine)
     );
   });
+  const engine = row.ttsEngine;
   return {
     slots,
-    ttsEngine: !!row.ttsEngine && row.ttsEngine === mark.ttsEngine,
+    ttsEngine:
+      !!engine &&
+      engine === mark.ttsEngine &&
+      (slots.includes(engine) || !hasVoice(held.overrideTtsVoices?.[engine])),
     voiceStyle: !!row.voiceStyle && row.voiceStyle === mark.voiceStyle,
   };
 }
@@ -65,8 +74,10 @@ export function lentOf(row: Row): { slots: TtsEngine[]; ttsEngine: boolean; voic
 /** The row with the voice of the character `from`, whose row is `voice`. `row` is the row as it was,
     with its old `matchedFrom`, because the old link decides what was lent. The caller sets the new
     `matchedFrom` and `voiceId`. A lent value is replaced, or removed when `voice` has none; a
-    missing one is filled; an own one stays. A cloned voice is never copied: the row then keeps
-    everything as its own. */
+    missing one is filled; an own one stays. A missing engine is not filled on a row with a voice
+    of its own, which could stop playing. A cloned voice is never copied: the row then keeps
+    everything as its own. The caller relabels linked copies of a clone first
+    (`markLinkedCloneSlots`). */
 export function takeFromLink<T extends Row>(row: T, voice: Row, from: Source): T {
   const next: Row = structuredClone(normaliseCastCharacter(row));
   const mark: LinkedVoice = { from: { bookId: from.bookId, characterId: from.characterId } };
@@ -80,9 +91,10 @@ export function takeFromLink<T extends Row>(row: T, voice: Row, from: Source): T
     ...Object.keys(slots),
     ...Object.keys(source.overrideTtsVoices ?? {}),
   ] as TtsEngine[]);
+  const own = [...engines].filter((e) => hasVoice(slots[e]) && !lent.slots.includes(e));
   for (const engine of engines) {
     const wasLent = lent.slots.includes(engine);
-    if (!wasLent && hasVoice(slots[engine])) continue;
+    if (own.includes(engine)) continue;
     const taken = source.overrideTtsVoices?.[engine];
     if (hasVoice(taken)) {
       slots[engine] = taken;
@@ -98,14 +110,14 @@ export function takeFromLink<T extends Row>(row: T, voice: Row, from: Source): T
     } else {
       delete next.voiceUuid;
     }
-    if (wasLent) {
-      delete next.ownVoiceId;
-      if (next.sharedVoiceId !== from.characterId) delete next.sharedVoiceId;
-    }
+  }
+  if (!own.includes('qwen')) {
+    delete next.ownVoiceId;
+    if (next.sharedVoiceId !== from.characterId) delete next.sharedVoiceId;
   }
   if (next.overrideTtsVoices || Object.keys(slots).length) next.overrideTtsVoices = slots;
 
-  if (lent.ttsEngine || !next.ttsEngine) {
+  if (lent.ttsEngine || (!next.ttsEngine && !own.length)) {
     if (source.ttsEngine) next.ttsEngine = mark.ttsEngine = source.ttsEngine;
     else if (lent.ttsEngine) delete next.ttsEngine;
   }
@@ -149,7 +161,7 @@ const designedQwen = (row: Row): Slot | undefined => {
     row with the own-voice mark get none. */
 export function oldLent(row: Row, source: Row): LinkedVoice | undefined {
   const { bookId, characterId } = row.matchedFrom ?? {};
-  if (row.linkedVoice || !bookId || !characterId) return undefined;
+  if (markOf(row) || !bookId || !characterId) return undefined;
   if (row.voiceState === 'locked' || (row.ownVoiceId && row.ownVoiceId === row.voiceId)) {
     return undefined;
   }
