@@ -26,6 +26,8 @@ const LANGUAGES = {
     language: 'ru',
     name: 'Вера',
     tag: '— Идём, — сказала Вера.',
+    colon: 'Вера сказала:',
+    mid: 'Вера сказала: пора.',
     next: '— Я остался дома.',
     on: '— Скорее!',
   },
@@ -33,6 +35,8 @@ const LANGUAGES = {
     language: 'es',
     name: 'Vera',
     tag: '—Vamos —dijo Vera.',
+    colon: 'Vera dijo:',
+    mid: 'Vera dijo: basta.',
     next: '—Yo me quedé en casa.',
     on: '—¡Deprisa!',
   },
@@ -40,6 +44,8 @@ const LANGUAGES = {
     language: 'fr',
     name: 'Vera',
     tag: '— Viens, dit Vera.',
+    colon: 'Vera dit :',
+    mid: 'Vera dit : assez.',
     next: '— Je suis resté chez moi.',
     on: '— Vite !',
   },
@@ -47,6 +53,8 @@ const LANGUAGES = {
     language: 'fr',
     name: 'Vera',
     tag: '« Viens », dit Vera.',
+    colon: 'Vera dit :',
+    mid: 'Vera dit : assez.',
     next: '« Je suis resté chez moi. »',
     on: '« Vite ! »',
   },
@@ -54,6 +62,8 @@ const LANGUAGES = {
     language: 'de',
     name: 'Vera',
     tag: '„Komm“, sagte Vera.',
+    colon: 'Vera sagte:',
+    mid: 'Vera sagte: genug.',
     next: '„Ich blieb zu Hause.“',
     on: '„Schnell!“',
   },
@@ -70,7 +80,7 @@ const speakers = (language: string, name: string, texts: string[], body: string)
 
 afterEach(() => vi.unstubAllEnvs());
 
-describe.each(Object.entries(LANGUAGES))('%s', (_, { language, name, tag, next, on }) => {
+describe.each(Object.entries(LANGUAGES))('%s', (_, { language, name, tag, next, on, colon, mid }) => {
   const taken = (texts: string[], body: string) => speakers(language, name, texts, body)[1];
 
   it.each([
@@ -78,6 +88,29 @@ describe.each(Object.entries(LANGUAGES))('%s', (_, { language, name, tag, next, 
     ['a line break', '\n'],
   ])('does not take the first line of the next paragraph, after %s', (_, gap) => {
     expect(taken([tag, next], `${tag}${gap}${next}`)).toBe('narrator');
+  });
+
+  it.each([
+    ['a line break', '\n'],
+    ['a blank line', '\n\n'],
+  ])('takes the line that a colon introduces, after %s', (_, gap) => {
+    expect(taken([colon, next], `${colon}${gap}${next}`)).toBe('vera');
+    vi.stubEnv('STRUCTURE_ENGINE', 'false');
+    expect(taken([colon, next], `${colon}${gap}${next}`)).toBe('vera');
+  });
+
+  it.each([
+    ['a space', ' '],
+    ['a closing mark', '\u00bb '],
+    ['a quotation mark', '"'],
+    ['a voice cue', ' [whispers]'],
+  ])('reads the colon through %s', (_, after) => {
+    expect(taken([colon + after, next], `${colon}${after}\n\n${next}`)).toBe('vera');
+  });
+
+  it('does not count a colon in the middle of the tag', () => {
+    expect(taken([mid, on], `${mid} ${on}`)).toBe('vera');
+    expect(taken([mid, next], `${mid}\n\n${next}`)).toBe('narrator');
   });
 
   it('takes the speech that the tag interrupts', () => {

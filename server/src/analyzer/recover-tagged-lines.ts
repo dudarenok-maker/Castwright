@@ -21,6 +21,7 @@
    quote isn't narrator-adjacent and so can't be flipped). Pure — no I/O. */
 
 import { grammarFor, tagRegexesFor, verbBeatRegexFor, isQuoteBearing } from './tag-grammar.js';
+import { stripAudioTagsKeepingLines } from '../parsers/audio-tags.js';
 
 interface Sentence {
   id: number;
@@ -35,6 +36,9 @@ interface RosterChar {
 }
 
 const NARRATOR_ID = 'narrator';
+
+/* A colon at the end of a sentence, with nothing but marks behind it. */
+const LEADS_IN_RE = /:[\s"'«»“”„‘’‹›)\]*_]*$/u;
 
 /* Pronoun / article / generic openers that look like a name before a verb but
    aren't — kept in sync with roster-coverage.ts's intent (a tag name is only
@@ -120,7 +124,8 @@ export function taggedSpeakerIds(
     `isNarration` names the sentences (by index) that are proven narration: with the
     adjacency rule they are never flipped, though they open with a dash (#6841).
     `startsNewParagraph` says that the sentence at an index is proven to stand in a later
-    paragraph than the one before it: it is then not taken as the speech after a tag (#6888). */
+    paragraph than the one before it: it is then not taken as the speech after a tag (#6888).
+    A tag that ends in a colon introduces the line in the next paragraph, which is taken. */
 export function recoverTaggedNarratorLines<T extends Sentence>(
   sentences: T[],
   roster: RosterChar[],
@@ -191,7 +196,8 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
     const prev = out[i - 1];
     const next = out[i + 1];
     if (qualifies(prev, i - 1, chapterId)) flipQ(prev, id);
-    if (qualifies(next, i + 1, chapterId) && !startsNewParagraph(i + 1)) {
+    const leadsIn = LEADS_IN_RE.test(stripAudioTagsKeepingLines(out[i].text));
+    if (qualifies(next, i + 1, chapterId) && (leadsIn || !startsNewParagraph(i + 1))) {
       const after = out[i + 2];
       const afterIsTag = !!after && after.chapterId === chapterId && verbBeat.test(after.text);
       if (!afterIsTag) flipQ(next, id);
