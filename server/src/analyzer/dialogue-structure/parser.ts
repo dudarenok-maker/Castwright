@@ -123,6 +123,27 @@ function inlineTagCuts(text: string, lang: string): Cut[] {
   return cuts;
 }
 
+/* A dash with no word between it and the tag's start is the one that opened it. */
+function mayCloseTag(cut: Cut, text: string, tagStart: number): boolean {
+  return cut.dash === undefined || /\p{L}/u.test(text.slice(tagStart, cut.dash));
+}
+
+/** #6804 — the text of each tag clause inlineTagCuts finds, for paragraph recovery: from
+    a tag cut to the cut that resumes speech, or to the end of `text`. */
+function inlineTagClauses(text: string, lang: string): string[] {
+  const clauses: string[] = [];
+  let from: number | null = null;
+  for (const cut of inlineTagCuts(text, lang).sort((a, b) => a.at - b.at)) {
+    if (cut.to === 'tag') from ??= cut.at;
+    else if (from !== null && mayCloseTag(cut, text, from)) {
+      clauses.push(text.slice(from, cut.at));
+      from = null;
+    }
+  }
+  if (from !== null) clauses.push(text.slice(from));
+  return clauses;
+}
+
 /** Exported for Task 5: the pronoun classification of a tag clause that had
     no roster-name match. Recorded on the anchored span as `pendingPronoun`. */
 export interface ParsedTag {
@@ -299,7 +320,7 @@ export function parseChapterStructure(
 ): ParagraphEvidence[] {
   const conv = index.conventions;
   const text = (opts?.recoverMidParagraphTurns ?? true)
-    ? splitEvidencedInteriorTurns(body, index)
+    ? splitEvidencedInteriorTurns(body, index, (turn) => inlineTagClauses(turn, conv.language))
     : body;
   const out: ParagraphEvidence[] = [];
   /* #6321 — decided once for the chapter, so that every line reads alike. */
@@ -390,12 +411,7 @@ function parseDialogueSpans(text: string, base: number, openLen: number, index: 
       state = 'tag';
       segStart = cut.at;
       inline = cut.inline === true;
-    } else if (
-      cut.to === 'speech' &&
-      state === 'tag' &&
-      /* A dash with no word between it and the tag's start is the one that opened it. */
-      (cut.dash === undefined || /\p{L}/u.test(text.slice(segStart, cut.dash)))
-    ) {
+    } else if (cut.to === 'speech' && state === 'tag' && mayCloseTag(cut, text, segStart)) {
       push(cut.at);
       state = 'speech';
       segStart = cut.at;

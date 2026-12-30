@@ -25,6 +25,12 @@ import { AUDIO_TAG_RUN } from '../../parsers/audio-tags.js';
      • an apposition dash (X — это Y) is never preceded by a sentence end, so it
        is not even a candidate.
 
+   #6804 — Spanish and French also tag a turn in ways TAG_OPEN misses: a dash with no
+   mark before it (“. —Nieve —dijo Ana.”) and, in French, no dash at all (“. — De la
+   neige ! dit Anne.”). The caller passes the parser's tag clauses for these; such a
+   clause is evidence under the same name-or-first-person bar, and the words in front
+   of it never are.
+
    TRADEOFF, explicit: evidence requires a SPEAKER ANCHOR, so a genuine turn
    whose tag is only a bare third-person pronoun (“. — Нет, — ответил он.”) is
    NOT recovered — the ambiguity (could be narration: «он покачал головой») is
@@ -70,6 +76,12 @@ function hasSpeechOrBeatVerb(text: string, index: NameIndex): boolean {
   return hasStem(text, [...conv.speechVerbStems, ...conv.beatVerbStems], index);
 }
 
+/* Third-person pronouns are NOT evidence (он/она appear in narration beats). */
+function namesSpeaker(tagText: string, index: NameIndex): boolean {
+  if (findRosterName(tagText, index)) return true;
+  return index.conventions.pronouns.firstPerson?.test(tagText) ?? false;
+}
+
 /** true when `segment` (a candidate turn, starting after its leading dash) is a
     real attributed dialogue turn: it must contain a tag clause that BOTH carries
     a speech/beat verb AND anchors a speaker (a roster name or first-person я).
@@ -85,17 +97,21 @@ function hasTurnEvidence(segment: string, index: NameIndex): boolean {
     const tagText = (end === -1 ? tail : tail.slice(0, end)).trim();
     if (!hasSpeechOrBeatVerb(tagText, index)) continue;
     // evidence must anchor a speaker: a roster name OR first-person pronoun.
-    // Third-person pronouns are NOT evidence (он/она appear in narration beats).
-    if (findRosterName(tagText, index)) return true;
-    if (conv.pronouns.firstPerson?.test(tagText)) return true;
+    if (namesSpeaker(tagText, index)) return true;
   }
   return false;
 }
 
 /** Insert a line break before each evidenced mid-paragraph dash turn in a
     narration-open line. Returns the transformed body (paras joined by '\n').
-    Pure; never mutates the input. */
-export function splitEvidencedInteriorTurns(body: string, index: NameIndex): string {
+    Pure; never mutates the input. `inlineTagClauses` returns the tag clauses of a turn
+    that the parser finds inside a line; it is passed in because parser.ts imports
+    this file. */
+export function splitEvidencedInteriorTurns(
+  body: string,
+  index: NameIndex,
+  inlineTagClauses: (turn: string) => string[] = () => [],
+): string {
   const conv = index.conventions;
   if (!conv.dialogueOpen) return body; // only dash-dialogue languages
   const out: string[] = [];
@@ -129,7 +145,13 @@ export function splitEvidencedInteriorTurns(body: string, index: NameIndex): str
       while (next < candidates.length && candidates[next].mayBeTag) next++;
       const segEnd = next < candidates.length ? candidates[next].start : line.length;
       const seg = line.slice(candidates[i].start, segEnd);
-      if (!hasTurnEvidence(seg, index)) continue;
+      /* The next turn's own dash is left off: it would read as this tag's closing dash. */
+      const turn = line.slice(candidates[i].start, candidates[next]?.dash ?? line.length);
+      if (
+        !hasTurnEvidence(seg, index) &&
+        !inlineTagClauses(turn).some((clause) => namesSpeaker(clause.trim(), index))
+      )
+        continue;
       cuts.push(candidates[i].dash);
       i = next - 1;
     }

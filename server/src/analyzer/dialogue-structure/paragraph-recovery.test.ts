@@ -83,6 +83,55 @@ describe('paragraph-recovery — splitEvidencedInteriorTurns (on by default, con
     expect(splitEvidencedInteriorTurns(body, esCast)).toBe(body);
   });
 
+  /* The words of each speech span, per recovered dialogue paragraph. Offsets are read off the
+     input body, so a shifted offset shows up as wrong words. */
+  const turnsOf = (body: string, cast: typeof esCast) => {
+    const paras = parseChapterStructure(body, cast);
+    expect(paras.at(-1)!.end).toBe(body.length);
+    return paras
+      .filter((p) => p.kind === 'dialogue')
+      .map((p) => p.spans.filter((s) => s.kind === 'speech').map((s) => body.slice(s.start, s.end).trim()));
+  };
+
+  it.each([
+    ['es', 'Ana miró. —Nieve —dijo Ana. Luego calló.', ['Nieve']],
+    ['es', 'Ana miró. —Nieve —dijo Ana—. Es tarde.', ['Nieve']],
+    ['es', 'Ana miró. —Nieve —dijo Ana. —Vamos —dijo Luis.', ['Nieve', 'Vamos']],
+    ['fr', 'Anne regarda. — De la neige ! dit Anne. Puis rien.', ['De la neige !']],
+    ['fr', 'Anne regarda. — De la neige, dit Anne. Puis rien.', ['De la neige,']],
+  ])('recovers a %s turn by the tag forms the parser knows (#6804): %s', (lang, body, spoken) => {
+    const turns = turnsOf(body, lang === 'es' ? esCast : frCast);
+    expect(turns.map((t) => t[0])).toEqual(spoken);
+    expect(turns.flat().join(' ')).not.toMatch(/dijo|dit/);
+  });
+
+  it.each([
+    ['es', 'Ana miró. —Nieve —dijo él. Luego calló.'],
+    ['fr', 'Anne regarda. — De la neige ! dit-il. Puis rien.'],
+    ['es', 'Ana miró. —La casa —vieja y fría— era de Ana.'],
+    // The name stands in front of the tag, not in it.
+    ['es', 'Ana miró. —La casa de Ana —dijo él. Luego calló.'],
+    // The name stands behind the dash that closes the tag.
+    ['es', 'Ana miró. —Nieve —dijo él—. Ana es tarde.'],
+  ])('leaves a %s turn that names nobody as narration (#6804): %s', (lang, body) => {
+    const paras = parseChapterStructure(body, lang === 'es' ? esCast : frCast);
+    expect(paras.map((p) => p.kind)).toEqual(['narration']);
+  });
+
+  it.each([
+    ['ru', 'Дверь скрипнула. — Снег — сказал Антон. Потом тишина.'],
+    ['de', 'Anna sah auf. —Schnee —sagte Anna. Dann schwieg sie.'],
+  ])('reads a %s line as the two-argument recovery does (#6804): %s', (lang, body) => {
+    const cast = buildNameIndex(
+      [{ id: 'a', name: lang === 'ru' ? 'Антон' : 'Anna' }],
+      conventionsFor(lang)!,
+    );
+    const recovered = splitEvidencedInteriorTurns(body, cast);
+    expect(parseChapterStructure(body, cast)).toEqual(
+      parseChapterStructure(recovered, cast, { recoverMidParagraphTurns: false }),
+    );
+  });
+
   it('does NOT split a narration tail prefixed by a dash (no tag → no evidence)', () => {
     const body = 'Выну… — Толик отличался запасливостью, выработанной за долгие годы.';
     const out = splitEvidencedInteriorTurns(body, idx);
