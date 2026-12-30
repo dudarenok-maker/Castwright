@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
-import { linkedSeries, revoiceStates, type RevoiceRow, type RevoiceState } from '../test-utils/revoice-states.js';
+import { linkedSeries, revoiceStates, sharedFileStates, type RevoiceRow, type RevoiceState } from '../test-utils/revoice-states.js';
 
 vi.mock('undici', async (importOriginal) => {
   const actual = await importOriginal<typeof import('undici')>();
@@ -506,7 +506,7 @@ describe('what the re-voice window offers, sent for real (#6604)', () => {
   /* The states are made again in each test: a book id is only known once the server modules are. */
   const all = revoiceStates({ one: '1', two: '2' });
   const offering = all.filter((s) => s.rows.some((r) => r.voice)).map((s) => s.name);
-  const twoPeople = all.filter((s) => !s.same && !s.reachesOther).map((s) => s.name);
+  const twoPeople = all.filter((s) => !s.same).map((s) => s.name);
   const send = (book: 'one' | 'two', id: string, name: string) =>
     request(app)
       .post(`/api/books/${bookId(titles[book])}/cast/${encodeURIComponent(id)}/voice-override-linked`)
@@ -557,6 +557,9 @@ describe('what the re-voice window offers, sent for real (#6604)', () => {
   it.each(twoPeople)('leaves the other person alone: %s', async (name) => {
     const { state, before } = setUp(name);
     const voiceOf = (r: Row): string | undefined => r.overrideTtsVoices?.qwen?.name;
+    const ownOld = !!voiceOf(state.one) && !state.one.voiceUuid;
+    /* She takes a copy of her own old voice, which others may play too (#6792). */
+    const sound = ownOld && heard(ONE, state.one.id);
 
     /* One name for both is each one's own old voice (#6792). */
     if (voiceOf(state.two) && voiceOf(state.two) !== voiceOf(state.one)) {
@@ -567,6 +570,10 @@ describe('what the re-voice window offers, sent for real (#6604)', () => {
     }
     const res = await send('one', state.one.id, voiceOf(state.one) ?? 'A plain label');
     expect(res.body.updated.map((u: Row) => [u.bookId, u.characterId])).toEqual([[bookId(ONE), state.one.id]]);
+    if (ownOld) {
+      expect(heard(ONE, state.one.id)).toBe(sound);
+      expect(readRow(ONE, state.one.id).voiceUuid).toBeTruthy();
+    }
     unchanged('two', before);
   });
 
@@ -583,9 +590,9 @@ describe('what the re-voice window offers, sent for real (#6604)', () => {
 
   /* The rows Propose designs nothing for, by their Re-design: neither that nor the approve after it. */
   const redesigned = all.flatMap((s) =>
-    s.rows.filter((r) => !r.gated && r.shown !== 'designed').map((r) => [s.name, r.book] as const),
+    s.rows.filter((r) => r.shown !== 'designed').map((r) => [s.name, r.book] as const),
   );
-  it.each(redesigned)('changes nobody else when a row the window does not hold back is re-designed: %s, book %s', async (name, book) => {
+  it.each(redesigned)('changes nobody else when a row Propose designs nothing for is re-designed: %s, book %s', async (name, book) => {
     quiet();
     const { state } = setUp(name);
     const row = state.rows.find((r) => r.book === book)!;
@@ -664,6 +671,25 @@ describe('characters linked to one and the same other character, sent for real (
   });
 });
 
+describe('others on the file of a row that does not play it, sent for real (#6597)', () => {
+  const titles = [ONE, TWO, THREE];
+
+  it.each(sharedFileStates(['1', '2', '3']).map((s) => [s.name, s.changes] as const))('%s: the design changes %j', async (name, changes) => {
+    designsDiffer();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { casts } = sharedFileStates(titles.map((t) => bookId(t))).find((s) => s.name === name)!;
+    casts.forEach((rows, i) => writeBook(titles[i], i + 1, rows.map((r) => row(r.id, r))));
+    writePt('qwen-k', 'K-VOICE');
+    writePt('qwen-a', 'A-VOICE');
+    const [{ id }] = casts[2];
+    expect(heard(THREE, id)).toBe('K-VOICE');
+
+    expect((await windowDesign(TWO, 'wren')).status).toBe(200);
+
+    expect(heard(THREE, id)).toBe(changes.length ? 'DESIGN-1' : 'K-VOICE');
+  });
+});
+
 /* PR #6738 review pass 2: the design itself, which Propose sends before anything is approved. */
 describe('Propose leaves everybody alone whom the window does not name (#6604)', () => {
   const old = (key: string): Row => ({ ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: `qwen-${key}` } } });
@@ -699,13 +725,13 @@ describe('Propose leaves everybody alone whom the window does not name (#6604)',
     expect(heard(THREE)).toBe('DESIGN-1');
   });
 
-  it('B: a character tied only by its link id changes at the design, not first at the approve', async () => {
+  /* Decision 7 of plan 317: an equal link id alone does not make two characters one person. */
+  it('B: a character tied only by its link id keeps its voice at the design and at the approve', async () => {
     writePt('qwen-bob', 'OLD-VOICE');
     writeBook(ONE, 1, [row('wren', { voiceId: 'bob', ...old('bob') })]);
     writeBook(TWO, 2, [row('bob', { name: 'Bob', ...old('bob') })]);
-    /* So the window holds this design back until the row is ticked (rebaseline-modal.test.tsx). */
-    expect((await windowDesign(ONE, 'wren')).status).toBe(200);
-    expect(heard(TWO, 'bob')).toBe('DESIGN-1');
+    await proposeAndApprove(() => lookUp(TWO, 'bob'));
+    expect(heard(TWO, 'bob')).toBe('OLD-VOICE');
   });
 
   it.each(['with an old voice', 'without a voice'])('gives a second design of an unmarked row the voice of the first, made at the same time, %s', async (voice) => {
@@ -744,6 +770,48 @@ describe('Propose leaves everybody alone whom the window does not name (#6604)',
     expect(two).toBe(one);
     expect([ONE, TWO].filter((t) => readRow(t, 'crow').voiceUuid === one)).toHaveLength(1);
     for (const t of [ONE, TWO]) expect(readRow(t, 'sparrow').voiceUuid).toBeUndefined();
+  });
+
+  /* #6597 -- decision 7 of plan 317, at each place a row takes a first uuid on its own. */
+  it('keeps a voiceless row that has only the link id in common off a voice designed in two books at once', async () => {
+    const { ensureCharacterVoiceUuid } = await import('./qwen-voice.js');
+    const mint = (t: string) => ensureCharacterVoiceUuid(bookDir(t), 'wren', { author: AUTHOR, series: SERIES });
+    /* In both books: either mint can be the second, which takes the uuid of the first. */
+    for (const [i, t] of [ONE, TWO].entries())
+      writeBook(t, i + 1, [row('wren', { voiceId: 'bob' }), row('bob', { name: 'Bob' })]);
+    const [one, two] = await Promise.all([mint(ONE), mint(TWO)]);
+    expect(two).toBe(one);
+    for (const t of [ONE, TWO]) expect(readRow(t, 'bob').voiceUuid).toBeUndefined();
+    expect((await windowDesign(ONE, 'wren')).status).toBe(200);
+    const hers = readPt(`qwen-${readRow(ONE).voiceUuid}`);
+    for (const t of [ONE, TWO]) expect((await windowDesign(t, 'bob')).status).toBe(200);
+    expect(readPt(`qwen-${readRow(ONE).voiceUuid}`)).toBe(hers);
+  });
+
+  it.each(['with an old voice', 'without a voice'])('gives two who have only the link id in common a uuid each when both take one at once, %s', async (voice) => {
+    const { ensureCharacterVoiceUuid } = await import('./qwen-voice.js');
+    const mint = (t: string, id: string) => ensureCharacterVoiceUuid(bookDir(t), id, { author: AUTHOR, series: SERIES });
+    const slot = voice === 'with an old voice' ? old('bob') : {};
+    if (voice === 'with an old voice') writePt('qwen-bob', 'OLD-VOICE');
+    writeBook(ONE, 1, [row('wren', { voiceId: 'bob', ...slot })]);
+    writeBook(TWO, 2, [row('bob', { name: 'Bob', ...slot })]);
+    const [hers, his] = await Promise.all([mint(ONE, 'wren'), mint(TWO, 'bob')]);
+    expect(hers).toBeTruthy();
+    expect(his).toBeTruthy();
+    expect(his).not.toBe(hers);
+    expect([readRow(ONE).voiceUuid, readRow(TWO, 'bob').voiceUuid]).toEqual([hers, his]);
+  });
+
+  it('gives a row with only the link id in common no uuid in a book the walk over the series skips', async () => {
+    const { ensureCharacterVoiceUuid } = await import('./qwen-voice.js');
+    writePt('qwen-bob', 'OLD-VOICE');
+    writeBook(ONE, 1, [row('wren', { voiceId: 'bob', ...old('bob') }), row('bob', { name: 'Bob', ...old('bob') })]);
+    const state = join(bookDir(ONE), '.audiobook', 'state.json');
+    writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), castConfirmed: false }));
+    const uuid = await ensureCharacterVoiceUuid(bookDir(ONE), 'wren', { author: AUTHOR, series: SERIES });
+    expect(readRow(ONE).voiceUuid).toBe(uuid);
+    expect(uuid).toBeTruthy();
+    expect(readRow(ONE, 'bob').voiceUuid).toBeUndefined();
   });
 
   it('leaves a row marked different on the old voice when the design separates a "Don\'t reuse" row', async () => {
@@ -850,6 +918,11 @@ describe('a character\'s own old voice, approved for the series (#6792)', () => 
       'another character of the same book, on the file by an old Assign,',
       () => writeBook(TWO, 2, [row('wren'), row('crow', { name: 'Crow', voiceId: 'wren', matchedFrom: { bookTitle: ONE }, ...old() })]),
       () => lookUp(TWO, 'crow'),
+    ],
+    [
+      'somebody else of another book who only has the link id',
+      () => writeBook(FOUR, 4, [row('crow', { name: 'Crow', voiceId: 'wren', ...old() })]),
+      () => lookUp(FOUR, 'crow'),
     ],
     [
       'a row marked different',
@@ -1060,6 +1133,19 @@ describe('a character\'s own old voice, approved for the series (#6792)', () => 
       writePt('qwen-lib-1', 'CLONED-VOICE');
       goneOne({ overrideTtsVoices: { qwen: mySlot('cloned') } });
       await refusedWhole(ONE, 'qwen-one-uuid');
+    });
+
+    it('is accepted when only somebody else on the link id has a voice', async () => {
+      goneOne();
+      writeBook(TWO, 2, [row('wren')]);
+      writeBook(THREE, 3, [designed('three-uuid', { id: 'crow', name: 'Crow', voiceId: 'wren' })]);
+      const before = lookUp(THREE, 'crow');
+
+      const res = await send({ engine: 'qwen', name: 'qwen-one-uuid' });
+
+      expect(res.body.failed).toEqual([]);
+      expect(res.body.updated.map((u: Row) => u.bookId).sort()).toEqual([ONE, TWO].map((t) => bookId(t)).sort());
+      expect(lookUp(THREE, 'crow')).toEqual(before);
     });
 
     it('is accepted when no book has a voice to lose for it', async () => {
