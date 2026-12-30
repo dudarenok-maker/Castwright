@@ -330,13 +330,29 @@ export async function buildPortableBundle(
   const audioRoot = audioDir(bookDir);
   const audioFilesByEntry: Array<{ entryName: string; diskPath: string; size: number }> = [];
   let audioCount = 0;
+  /* #6714 -- a listed file can be hidden again by now: all that are missed are
+     asked for once more after one wait. Still missing fails the export. */
+  const sizes = new Map<string, number>();
+  let missed: unknown;
+  await onRecheck(async () => {
+    missed = undefined;
+    for (const fileName of audioFiles) {
+      if (sizes.has(fileName)) continue;
+      try {
+        sizes.set(fileName, (await stat(join(audioRoot, fileName))).size);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+        missed = err;
+      }
+    }
+    return !missed;
+  });
+  if (missed) throw missed;
   for (const fileName of audioFiles) {
-    const diskPath = join(audioRoot, fileName);
-    const st = await stat(diskPath);
     audioFilesByEntry.push({
       entryName: `audio/${fileName}`,
-      diskPath,
-      size: st.size,
+      diskPath: join(audioRoot, fileName),
+      size: sizes.get(fileName)!,
     });
     if (/\.(mp3|m4a|ogg|opus)$/i.test(fileName)) audioCount += 1;
   }

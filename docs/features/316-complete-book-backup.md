@@ -48,7 +48,7 @@ An autosave can land between two reads. The export job opens one short `withBook
 - `consumeRestructureEditsJournal(book)`, so an interrupted chapter change is finished first. If a journal exists and another job is registered for the book, or the journal is still there afterwards, the export answers 409 with the sentence of `PendingRestructureJournalError`;
 - the parsed `state.json` from the handle (never its raw bytes: recovery and migration would be lost), and the bytes of the cast files, the edits, `change-log.json` and `manuscript-hints.json`.
 
-Audio, cover, manuscript and zip work stay outside the span. `BOOK_GONE` answers 404. The 409 is decided before the route's catch-all, which turns everything else into its fixed 500.
+The cover is read and the audio files are listed inside the span; sizing and reading the audio, reading the manuscript and building the zip stay outside it. `BOOK_GONE` answers 404. The 409 is decided before the route's catch-all, which turns everything else into its fixed 500.
 
 `cast.json` or `manuscript-edits.json` that fails its check fails the export: a backup never drops them silently and never contains what the import would refuse. The other files ship as they are, with a warning in the log when they are not JSON.
 

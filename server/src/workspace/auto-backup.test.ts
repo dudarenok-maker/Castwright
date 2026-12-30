@@ -147,10 +147,13 @@ describe('runBackupSweep', () => {
   it('looks again for a state.json it missed, so the book is still snapshotted (#6714)', async () => {
     const a = bookDirFor('alpha');
     await seedBook(a.bookId, a.bookDir, { v: 1 });
+    /* A second book, found first time, must not be swept again. */
+    const b = bookDirFor('beta');
+    await seedBook(b.bookId, b.bookDir, { v: 1 });
     Object.assign(fsFault, { path: paths.stateJsonPath(a.bookDir), times: 2 });
     const res = await mod.runBackupSweep({ keep: 5, now: new Date(2026, 0, 1, 12, 0, 0) });
     expect(fsFault.times).toBe(0);
-    expect(res.booksBackedUp).toBe(1);
+    expect(res.booksBackedUp).toBe(2);
   });
 
   it('snapshots every book in the workspace with a state.json', async () => {
