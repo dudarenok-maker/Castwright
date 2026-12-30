@@ -532,9 +532,9 @@ describe('attributeChapterStage2 — output shape `shadow`', () => {
     }
   });
 
-  it('makes no units call and writes no record for `ru`', async () => {
+  it('makes no units call and writes no record for `ru` on Gemini', async () => {
     const double = shadowDouble();
-    await run(double.analyzer, CHAPTER, { stageCall: { language: 'ru' } as StageCall });
+    await run(double.analyzer, CHAPTER, { analyzerEngine: 'gemini', stageCall: { language: 'ru' } as StageCall });
 
     expect(double.units).not.toHaveBeenCalled();
     expect(double.full).toHaveBeenCalledTimes(1);
@@ -928,13 +928,13 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     ]);
   });
 
-  it('runs full text for `ru`, logging the skip once per run', async () => {
+  it('runs full text for `ru` on Gemini, logging the skip once per run', async () => {
     const double = unitsDouble();
-    await twoChapters(double.analyzer, { stageCall: { language: 'ru' } as StageCall });
+    await twoChapters(double.analyzer, { analyzerEngine: 'gemini', stageCall: { language: 'ru' } as StageCall });
 
     expect(double.units).not.toHaveBeenCalled();
     expect(double.full).toHaveBeenCalledTimes(2);
-    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru engine=local']);
+    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru engine=gemini']);
   });
 
   it('runs full text on a forked attribution prompt, logging the skip once per run', async () => {
@@ -955,11 +955,12 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
   });
 
   it('skips the gate entirely when the caller overrides the shape to `full`', async () => {
-    /* `ru` would log a skip line if the gate ran at all. */
+    /* `ru` on Gemini would log a skip line if the gate ran at all. */
     const double = unitsDouble();
     await run(double.analyzer, CHAPTER, { outputShapeOverride: 'full' });
     await run(double.analyzer, CHAPTER, {
       outputShapeOverride: 'full',
+      analyzerEngine: 'gemini',
       stageCall: { language: 'ru' } as StageCall,
     });
 
@@ -1182,9 +1183,18 @@ describe('attributeChapterStage2 — output shape with the knob unset (default)'
     expect(double.full).not.toHaveBeenCalled();
   });
 
-  it('uses full text for a non-English chapter', async () => {
+  it('uses the units call for a Russian chapter on a local model', async () => {
     const double = unitsDouble();
     await run(double.analyzer, CHAPTER, { stageCall: { language: 'ru' } as StageCall });
+
+    expect(double.units).toHaveBeenCalledTimes(1);
+    /* The language reaches the call, which picks the word grammar from it. */
+    expect(double.units.mock.calls[0][3].language).toBe('ru');
+  });
+
+  it('uses full text for a Russian chapter on Gemini', async () => {
+    const double = unitsDouble();
+    await run(double.analyzer, CHAPTER, { analyzerEngine: 'gemini', stageCall: { language: 'ru' } as StageCall });
 
     expect(double.units).not.toHaveBeenCalled();
     expect(double.full).toHaveBeenCalledTimes(1);
@@ -1361,7 +1371,11 @@ describe('attributeChapterStage2 — a chapter with its wrapped lines joined', (
   it.each<[string, SeamOptions, Record<string, string>]>([
     ['the knob is `full`', {}, { STAGE2_OUTPUT_SHAPE: 'full' }],
     ['the caller pins `full`', { outputShapeOverride: 'full' }, {}],
-    ['the book is Russian', { stageCall: { language: 'ru' } as StageCall }, {}],
+    [
+      'Gemini serves a Russian chapter',
+      { analyzerEngine: 'gemini', stageCall: { language: 'ru' } as StageCall },
+      {},
+    ],
     [
       'Gemini serves a Japanese chapter',
       { analyzerEngine: 'gemini', stageCall: { language: 'ja' } as StageCall },

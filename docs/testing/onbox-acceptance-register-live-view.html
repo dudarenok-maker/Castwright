@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="324" data-publish-id="9b5e8a476746"></div>
+  <div hidden data-published-as="325" data-publish-id="019efb06ec5f"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,7 +201,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">58</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">57</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">8</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -215,7 +215,7 @@
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
       <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->38<!-- END GENERATED:glance:A --></td></tr>
-      <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->6<!-- END GENERATED:glance:B --></td></tr>
+      <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->5<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
       <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->12<!-- END GENERATED:glance:E --></td></tr>
@@ -902,7 +902,7 @@
   <!-- B -->
   <section class="group" id="gb">
     <header>
-      <h3 class="gtitle"><span class="gtag">B</span> Local Ollama analyzer only <span class="gcount">6 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">B</span> Local Ollama analyzer only <span class="gcount">5 rows</span></h3>
       <p class="setup">
         A real Ollama daemon and a long (about 110,000 characters) chapter. No TTS engine resident. B1 has a
         <strong>CPU-only sub-case</strong>, the only check here that wants the analyzer off the GPU.
@@ -985,20 +985,6 @@
         <p><b>Proven so far:</b> On 2026-12-29 the whole book was re-analysed on <code>qwen38-cw-iq3-80k</code> (full format, context 32768, build <code>b86e9cb49</code>): 9 of 9 chapters, no errors. Narrator-read spoken spans fell from 23 of 163 to 6 of 143 in chapter 7, from 17 of 170 to 2 of 154 in chapter 8, and from 100 of 2,122 to 33 of 2,019 in the book. Lines given to a character went from 1,794 (84.5% of spoken spans) to 1,737 (86.0%). The parser now counts 103 fewer spans as speech, so part of that fall is quoted fragments that no longer count; how much is not known.</p>
         <p>Setup: a local Ollama analyzer (model recorded), structure engine on, <code>allowCloudFallback</code> off, no TTS. Work on a scratch copy of the workspace; never write to the owner&#39;s library, and never name the book, its author or its path in a comment, a commit or a doc.</p>
         <p class="src">a local Ollama analyzer and the sitting book on a scratch copy of the workspace, no TTS sidecar &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/6028">#6028</a> &#183; replay <a href="https://github.com/dudarenok-maker/Castwright/issues/6031">#6031</a> &#183; <code>docs/testing/6028-embedded-quote-calibration.md</code> &quot;Replay&quot;, <code>docs/testing/5982-ch7-ch8-narrator-spoken.md</code></p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">B115</span><span class="iname">A real stage 2 analysis of a Russian book puts the narration inside dialogue lines on the narrator</span><span class="risk">a real local Ollama analyzer; a Russian book with dash dialogue on a scratch copy of the workspace; no TTS</span><span class="chev">&#8250;</span></summary>
-      <div class="body">
-        <p>The dialogue parser now cuts a Russian dash line where speech and narration meet. That was measured on labelled lines without a model. Only a real analysis shows what is stored in the end, because the model decides how it splits a line, whether it keeps the dashes, and who it names.</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-        <li>Narration between a character&#39;s lines is on the narrator: count the narration pieces on the narrator and on a character, and of the second how many keep their dash.</li>
-        <li>The outer parts of a line are on one character: count the lines where they are and where they are not.</li>
-        <li>A tag that names a cast member still decides the speaker: count the lines with such a tag whose speech is on somebody else.</li>
-        </ul>
-        <p>Setup: a local Ollama analyzer (model recorded), structure engine on, <code>allowCloudFallback</code> off, no TTS, on a build that has PR #6805. Use a present-day Russian novel with dash dialogue, at least 3 chapters. Work on a scratch copy of the workspace; never write to the owner&#39;s library, and never name the book, its author or its path in a comment, a commit or a doc.</p>
-        <p class="src">a local Ollama analyzer and a Russian book with dash dialogue on a scratch copy of the workspace, no TTS sidecar &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/6593">#6593</a> &#183; PR <a href="https://github.com/dudarenok-maker/Castwright/pull/6805">#6805</a> &#183; plan <code>docs/features/318-russian-dash-seams.md</code> &quot;Real-book acceptance&quot;</p>
       </div>
     </details>
   </section>

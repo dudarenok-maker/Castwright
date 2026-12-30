@@ -14,7 +14,7 @@
      npx tsx server/scripts/stage2-format-matrix.ts status
      npx tsx server/scripts/stage2-format-matrix.ts simulate
      npx tsx server/scripts/stage2-format-matrix.ts cards --engine <local|gemini>
-         --lang <de|es|fr|zh|ja|contemporary|library> [--half first|rest] [--dry-run]
+         --lang <de|es|fr|zh|ja|ru|contemporary|library> [--half first|rest] [--dry-run]
      npx tsx server/scripts/stage2-format-matrix.ts cards --reader-test
      npx tsx server/scripts/stage2-format-matrix.ts score --answers <card set folder>
      npx tsx server/scripts/stage2-format-matrix.ts halfway
@@ -38,6 +38,7 @@
    `<engine>-<lang>-rest` from the rest. `halfway` applies the rule to each first
    half and writes the build's halfway file, once: `halfway.json` for the first
    build, `halfway.<build>.json` for a later one. Another build's is not used.
+   An engine and language with no result at all is left out of the file.
    A card set drawn after another build's keeps that set's answers for the cards
    whose text and speakers are unchanged; `--dry-run` counts without writing.
    `cards` writes batches of 40 under `<corpus>/cards/<set>/` and their key under
@@ -564,7 +565,13 @@ async function makeCards(): Promise<number> {
       const { halfCards } =
         await import('../src/analyzer/attribution-eval/format-matrix/halfway.js');
       const made = halfCards(
-        { manifest: lists.manifest, results: resultsOf(engine), prior: before?.prior, ...source },
+        {
+          manifest: lists.manifest,
+          results: resultsOf(engine),
+          prior: before?.prior,
+          halfway: readHalfway(READ_BUILD),
+          ...source,
+        },
         engine,
         lang,
         HALF,

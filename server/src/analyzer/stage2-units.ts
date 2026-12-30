@@ -23,12 +23,14 @@ import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
 import { cutTags, cutTagsWithMap, WORD_TOKEN_RE } from './stage2-compact.js';
 
 /** Languages the units shape is switched on for, per analyzer engine, set from
-    the #6180 test (2026-12-29). `gemini`: ja and zh stay on full text (ja:
-    no time saved, too many replies were rejected and redone; zh: lost
-    more text, and scored -5.19). `openai` (any OpenAI-compatible endpoint) is
-    not measured: it keeps `en` by the owner's decision. */
+    the #6180 test (2026-12-29) and, for Russian on `local`, the #6593
+    comparison (2026-12-30). `gemini`: ja and zh stay on full text (ja: no time
+    saved, too many replies were rejected and redone; zh: lost more text, and
+    scored -5.19), and ru is not measured (its test passages are from private
+    books, which may not be sent to Google). `openai` (any OpenAI-compatible
+    endpoint) is not measured: it keeps `en` by the owner's decision. */
 export const UNIT_LANGUAGES: Record<AnalysisEngine, readonly string[]> = {
-  local: ['en', 'de', 'es', 'fr', 'ja', 'zh'],
+  local: ['en', 'de', 'es', 'fr', 'ja', 'zh', 'ru'],
   gemini: ['en', 'de', 'es', 'fr'],
   openai: ['en'],
 };
@@ -702,42 +704,167 @@ const POSSESSIVE_RE = /['’‘]s(?![\p{L}\p{N}])|s['’‘](?=\s|$)/iu;
 const ARTICLES = new Set(['the', 'a', 'an']);
 
 const idWords = (text: string): string[] => unicodeKebab(text).split('-').filter(Boolean);
-/* A single letter of an alphabet is an initial; a single Han character can be a name. */
-const isGeneric = (word: string): boolean =>
-  /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]$/u.test(word) ||
-  isStopword(word) ||
-  HONORIFICS.has(word) ||
-  OTHER_GENERIC_WORDS.has(word);
 const withoutArticle = (words: string[]): string[] =>
   words.length > 1 && ARTICLES.has(words[0]) ? words.slice(1) : words;
 
 interface ReplyForm {
   words: string[];
-  /* It says whose somebody is (a possessive, `of`): it names its member whole only. */
+  /* It says whose somebody is (a possessive, `of`, a Russian relation before a genitive):
+     it names its member whole only. */
   relational: boolean;
+  /* Its member is written in Cyrillic. */
+  cyrillic: boolean;
 }
 
-const sameWords = (a: string[], b: string[]): boolean =>
-  withoutArticle(a).join('-') === withoutArticle(b).join('-');
-const hasWords = (words: string[], form: string[]): boolean =>
-  words.every((word) => form.includes(word));
+/* #6593 — a reply may write a Cyrillic name in Latin letters, or the reverse (the stage-1
+   prompt asks for romanised ids). Only for this reply-against-roster reading: plan 219
+   keeps transliteration out of `safe-id` and stored-cast matching. */
+const ROMAN: Record<string, string> = Object.fromEntries(
+  (
+    'а=a б=b в=v г=g д=d е=e ё=e ж=zh з=z и=i й=y к=k л=l м=m н=n о=o п=p р=r с=s т=t у=u ' +
+    'ф=f х=kh ц=ts ч=ch ш=sh щ=shch ъ= ы=y ь= э=e ю=yu я=ya і=i ї=yi є=ye ґ=g ў=u'
+  )
+    .split(' ')
+    .map((pair) => pair.split('=')),
+);
+const romanise = (word: string): string =>
+  word.replace(/\p{Script=Cyrillic}/gu, (letter) => ROMAN[letter] ?? letter);
+
+/* #6593 — the Russian words, in Cyrillic with `ё` written `е`. A member written in Cyrillic
+   may spell one in Latin letters, in its id or the reply (`kapitan`), so their romanised
+   spellings count for such a member only: `mat` is a name in an English cast. */
+const russian = (words: string) => {
+  const cyrillic = words.split(' ');
+  return { cyrillic: new Set(cyrillic), latin: new Set(cyrillic.map(romanise)) };
+};
+/* `королёва`, written with its `ё`, is the surname and not the queen. */
+const isRussian = (list: ReturnType<typeof russian>, word: string, latin: boolean): boolean =>
+  list.cyrillic.has(word === 'королёва' ? word : word.replaceAll('ё', 'е')) ||
+  (latin && list.latin.has(word));
+/* An adjective's ending, in Cyrillic or romanised (`Больной ребёнок`, `bolnoy-rebenok`). A
+   bare `-ий` also ends first names (`Василий`). */
+const RU_ADJECTIVE_RE = /(?:ый|ой|ая|яя|[шщжчк]ий|yy|oy|aya|yaya|(?:sh|zh|ch|k)iy)$/;
+
+/* Titles that stand before a surname, as `HONORIFICS`. */
+const RU_HONORIFICS = russian(
+  'господин госпожа барин барыня сударь сударыня мистер миссис мисс сэр леди лорд мадам ' +
+    'мадемуазель месье мсье синьор синьора сеньор сеньора сеньорита герр фрау фройляйн пан ' +
+    'пани дон донья донна товарищ гражданин гражданка',
+);
+/* Relations a genitive name follows (`Мать Веры`). An aunt or a grandfather is left out:
+   the name after those is their own (`Тётя Маша`). */
+const RU_RELATIONS = russian(
+  'муж жена сын дочь дочка отец мать мама папа брат сестра внук внучка племянник племянница ' +
+    'свекровь свекор теща тесть зять невестка сноха жених невеста вдова вдовец друг подруга ' +
+    'приятель подружка сосед соседка слуга служанка мачеха отчим пасынок падчерица правнук ' +
+    'правнучка деверь золовка шурин свояк свояченица кум кума сыночек дочурка братишка ' +
+    'сестренка женушка муженек любовник любовница ученик ученица помощник помощница ' +
+    'напарник заместитель знакомый знакомая адъютант ординарец денщик телохранитель',
+);
+/* Ranks, roles, other relations and words for a person. */
+const RU_GENERIC_WORDS = russian(
+  'капитан лейтенант майор полковник генерал подполковник сержант ефрейтор рядовой матрос ' +
+    'боцман штурман шкипер адмирал командир командующий командор маршал офицер солдат ' +
+    'поручик подпоручик ротмистр есаул атаман староста старшина мичман корнет юнкер курсант ' +
+    'часовой стражник страж охранник князь княгиня княжна княжич граф графиня барон ' +
+    'баронесса герцог герцогиня виконт маркиз маркиза царь царица царевич царевна король ' +
+    'королева принц принцесса император императрица святой святая епископ архиепископ поп ' +
+    'священник монах монахиня игумен игуменья настоятель дьяк батюшка матушка доктор врач ' +
+    'лекарь медсестра санитар профессор учитель учительница директор начальник начальница ' +
+    'шеф хозяин хозяйка лакей дворецкий кучер ямщик извозчик водитель шофер повар кухарка ' +
+    'секретарь президент министр судья инспектор детектив следователь милиционер ' +
+    'полицейский констебль адвокат трактирщик официант официантка продавец продавщица ' +
+    'пассажир сторож дворник няня гувернантка колдун ведьма ведун жрец воин рыцарь вождь ' +
+    'старейшина губернатор мэр посол сынок маменька папенька мамаша папаша родитель ребенок ' +
+    'малыш братец сестрица дед дедушка бабушка баба дядя дядюшка тетя тетушка тетка кузен ' +
+    'мужчина женщина человек старик старуха старушка старичок парень девушка девочка ' +
+    'мальчик мальчишка девчонка юноша дама господа незнакомец незнакомка гость гостья ' +
+    'прохожий голос рассказчик неизвестный неизвестная старый старая молодой молодая ' +
+    'маленький маленькая старший старшая младший младшая бедный бедная первый второй третий ' +
+    'его ее их мой моя фон ван дер де ле ла горничная прапорщик комиссар прокурор участковый ' +
+    'оперативник дежурный надзиратель тюремщик конвоир летчик пилот танкист кок юнга ' +
+    'санитарка фельдшер акушерка аптекарь ветеринар инженер бригадир прораб слесарь токарь ' +
+    'шахтер рабочий крестьянин крестьянка мужик помещик помещица приказчик лавочник булочник ' +
+    'пекарь мясник купец купчиха охотник рыбак пастух почтальон курьер библиотекарь ' +
+    'бухгалтер кассир кассирша уборщица вахтер вахтерша консьерж лифтер таксист машинист ' +
+    'проводник проводница стюардесса журналист репортер редактор писатель поэт художник ' +
+    'актер актриса певец певица музыкант ученый аспирант студент студентка школьник ' +
+    'школьница декан ректор депутат чиновник клерк банкир администратор управляющий ' +
+    'заведующий заведующая ассистент секретарша шериф жандарм городовой урядник пристав ' +
+    'палач разбойник пират вор бандит пленник пленница узник шут паж оруженосец кардинал ' +
+    'патриарх митрополит пастор мулла раввин жрица колдунья волхв маг чародей чародейка ' +
+    'шаман знахарь знахарка прадед прабабушка',
+);
+
+const isHonorific = (word: string, latin: boolean): boolean =>
+  HONORIFICS.has(word) || isRussian(RU_HONORIFICS, word, latin);
+/* A single letter of an alphabet is an initial; a single Han character can be a name. */
+const isCommonWord = (word: string): boolean =>
+  /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]$/u.test(word) ||
+  isStopword(word) ||
+  HONORIFICS.has(word) ||
+  OTHER_GENERIC_WORDS.has(word);
+const isGeneric = (word: string, latin: boolean): boolean =>
+  isCommonWord(word) ||
+  isRussian(RU_HONORIFICS, word, latin) ||
+  isRussian(RU_RELATIONS, word, latin) ||
+  isRussian(RU_GENERIC_WORDS, word, latin);
+
+/* What two words are compared as. Whether a word is a title, an article or generic is read
+   from the word as written, and from the member's word it stands for. */
+type Spelling = (word: string) => string;
+const asWritten: Spelling = (word) => word;
+
+const sameWords = (a: string[], b: string[], spell: Spelling): boolean =>
+  withoutArticle(a).map(spell).join('-') === withoutArticle(b).map(spell).join('-');
+const hasWords = (words: string[], form: string[], spell: Spelling): boolean => {
+  const spelled = new Set(form.map(spell));
+  return words.every((word) => spelled.has(spell(word)));
+};
 
 /* Whether the shortened `words` may name the member one of whose forms is `form`. */
-function namesForm(words: string[], { words: form, relational }: ReplyForm): boolean {
-  if (sameWords(words, form)) return true;
+function namesForm(
+  words: string[],
+  { words: form, relational, cyrillic }: ReplyForm,
+  spell: Spelling,
+): boolean {
+  if (sameWords(words, form, spell)) return true;
   /* A description matches whole only: one that is relational, starts with an article, or
      ends in a relation, a role or a title. */
-  if (relational || ARTICLES.has(form[0]) || isGeneric(form.at(-1) ?? '')) return false;
-  if (!hasWords(words, form) || words.every(isGeneric)) return false;
+  if (relational || ARTICLES.has(form[0])) return false;
+  /* A surname can be a Russian title word (`Иван Князь`), so such a last word makes a
+     description only if it is a relation (`Петров-сын`) or stands behind another generic
+     word or an adjective (`Старший лейтенант`, `Военный врач`). */
+  const last = form.at(-1) ?? '';
+  const describes =
+    isRussian(RU_RELATIONS, last, cyrillic) ||
+    isGeneric(form[0], cyrillic) ||
+    (cyrillic && RU_ADJECTIVE_RE.test(form[0]));
+  if (isCommonWord(last) || (isGeneric(last, cyrillic) && describes)) return false;
+  /* A reply word is generic if it is so itself, or the form's word it stands for is. */
+  const generic = (word: string): boolean =>
+    isGeneric(word, cyrillic) ||
+    form.some((f) => spell(f) === spell(word) && isGeneric(f, cyrillic));
+  if (!hasWords(words, form, spell) || words.every(generic)) return false;
   /* The one name behind a title (`Mr. Weston`) is a family's: it takes a title to name it. */
-  const titled = HONORIFICS.has(form[0]) && form.filter((word) => !isGeneric(word)).length === 1;
-  return !titled || words.some((word) => HONORIFICS.has(word));
+  const titled =
+    isHonorific(form[0], cyrillic) &&
+    form.filter((word) => !isGeneric(word, cyrillic)).length === 1;
+  return !titled || words.some((word) => isHonorific(word, cyrillic));
 }
 
 function replyForms(member: RosterEntry): ReplyForm[] {
+  const cyrillic = [member.name, ...(member.aliases ?? [])].some((raw) =>
+    /\p{Script=Cyrillic}/u.test(raw),
+  );
   const form = (words: string[], raw: string): ReplyForm => ({
     words,
-    relational: POSSESSIVE_RE.test(raw) || words.includes('of'),
+    relational:
+      POSSESSIVE_RE.test(raw) ||
+      words.includes('of') ||
+      /* `Мать Веры`, `Младший брат Орлова`. */
+      words.slice(0, -1).some((word) => isRussian(RU_RELATIONS, word, cyrillic)),
+    cyrillic,
   });
   const named = [member.name, ...(member.aliases ?? [])].map((raw) => form(idWords(raw), raw));
   if (member.id === 'narrator') return named;
@@ -753,7 +880,8 @@ function replyForms(member: RosterEntry): ReplyForm[] {
     aside), or words of a personal name of theirs. No other member may have those words
     in any form, one that could not match included. The narrator is reached by name or alias only. An
     exact id stands, and so does one that names nobody or several. A wrong person is worse
-    than an unknown one.
+    than an unknown one. An id that no member holds as written is read once more with the
+    Cyrillic letters of both sides romanised (#6593).
     This reads a model reply against its own prompt's roster, before anything is saved;
     it is not a matcher for stored cast ids (`buildCastResolver` is). */
 export function resolveReplySpeakers(
@@ -766,11 +894,19 @@ export function resolveReplySpeakers(
     if (ids.has(who) || FIXED_IDS.has(unicodeKebab(who))) return who;
     const words = idWords(who);
     if (!words.length) return who;
-    const holders = members.filter((m) =>
-      m.forms.some((f) => sameWords(words, f.words) || hasWords(words, f.words)),
-    );
+    const holding = (spell: Spelling) =>
+      members.filter((m) =>
+        m.forms.some((f) => sameWords(words, f.words, spell) || hasWords(words, f.words, spell)),
+      );
+    let spell = asWritten;
+    let holders = holding(spell);
+    if (!holders.length && !FIXED_IDS.has(words.map(romanise).join('-'))) {
+      spell = romanise;
+      holders = holding(spell);
+    }
     const [only] = holders;
-    return holders.length === 1 && only.forms.some((f) => namesForm(words, f)) ? only.id : who;
+    const named = holders.length === 1 && only.forms.some((f) => namesForm(words, f, spell));
+    return named ? only.id : who;
   };
   return entries.map(([n, w, who, extras]): Stage2UnitsOutput['u'][number] => {
     if (!extras) return [n, w, resolve(who)];
