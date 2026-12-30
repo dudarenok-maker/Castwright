@@ -31,13 +31,19 @@ import { qwenVoicePtPath, qwenVoiceSidecarPath } from './paths.js';
 import { EMOTIONS } from '../handoff/schemas.js';
 import { readJson, writeJsonAtomic } from './state-io.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
+import { onRecheck } from './rename-optional.js';
+
+/* #6665 -- a voice's json, taken as absent only after a recheck: a write built on
+   "no json" would replace the real one, and a mood read as unrecorded is dropped. */
+const readVoiceJson = (key: string): Promise<Record<string, unknown> | null> =>
+  onRecheck(() => readJson<Record<string, unknown>>(qwenVoiceSidecarPath(key)));
 
 const UNKNOWN = Symbol('unknown');
 type Rev = string | undefined | typeof UNKNOWN;
 
 async function readRevField(key: string, field: 'rev' | 'baseRev'): Promise<Rev> {
   try {
-    const json = await readJson<Record<string, unknown>>(qwenVoiceSidecarPath(key));
+    const json = await readVoiceJson(key);
     const v = json?.[field];
     return typeof v === 'string' && v ? v : undefined;
   } catch {
@@ -55,7 +61,7 @@ const BASE_READ_RETRY_DELAYS_MS = [25, 75, 200];
 export async function readBaseRev(baseKey: string): Promise<string | undefined> {
   for (let attempt = 0; ; attempt++) {
     try {
-      const json = await readJson<Record<string, unknown>>(qwenVoiceSidecarPath(baseKey));
+      const json = await readVoiceJson(baseKey);
       const v = json?.rev;
       return typeof v === 'string' && v ? v : undefined;
     } catch (err) {
@@ -67,7 +73,7 @@ export async function readBaseRev(baseKey: string): Promise<string | undefined> 
 
 async function patchJson(key: string, patch: (json: Record<string, unknown>) => void): Promise<void> {
   const path = qwenVoiceSidecarPath(key);
-  const json = (await readJson<Record<string, unknown>>(path)) ?? {};
+  const json = (await readVoiceJson(key)) ?? {};
   patch(json);
   await writeJsonAtomic(path, json);
 }
@@ -161,10 +167,12 @@ async function stillSameVoice(source: string | undefined, key: string, rev: unkn
 }
 
 export async function recordCopiedFrom(key: string, sourceKey: string, groupRoot?: string): Promise<void> {
-  const copiedFrom = [sourceKey, ...(await readCopiedFrom(sourceKey))];
-  const copiedAt = { ...(await readCopiedAt(sourceKey)), [sourceKey]: new Date().toISOString() };
+  const source = await readVoiceJson(sourceKey).catch(() => null);
+  const from = Array.isArray(source?.copiedFrom) ? source.copiedFrom.filter((k) => typeof k === 'string') : [];
+  const copiedFrom = [sourceKey, ...from];
+  const copiedAt = { ...(source?.copiedAt as Record<string, string> | undefined), [sourceKey]: new Date().toISOString() };
   const path = qwenVoiceSidecarPath(key);
-  const json = await readJson<Record<string, unknown>>(path);
+  const json = await readVoiceJson(key);
   const copiedFor = groupRoot ? { key, row: groupRoot } : undefined;
   await writeJsonAtomic(path, { ...(json ?? {}), copiedFrom, copiedAt, copiedFor });
 }
@@ -239,16 +247,15 @@ export async function dropStaleVariants<T>(rows: T[]): Promise<T[]> {
       if (baseRev === UNKNOWN) return row;
       const kept: Record<string, unknown> = {};
       let dropped = false;
-      for (const [emotion, v] of Object.entries(variants)) {
-        if (v) {
-          const variantRev = await readRevField(`${baseKey}__${emotion}`, 'baseRev');
-          if (variantRev !== UNKNOWN && variantRev !== baseRev) {
-            dropped = true;
-            continue;
-          }
-        }
-        kept[emotion] = v;
-      }
+      /* #6665 -- read together: the absent ones then share one recheck wait. */
+      const entries = Object.entries(variants);
+      const revs = await Promise.all(
+        entries.map(([emotion, v]) => (v ? readRevField(`${baseKey}__${emotion}`, 'baseRev') : UNKNOWN)),
+      );
+      entries.forEach(([emotion, v], i) => {
+        if (revs[i] !== UNKNOWN && revs[i] !== baseRev) dropped = true;
+        else kept[emotion] = v;
+      });
       if (!dropped) return row;
       const nextQwen: Record<string, unknown> = { ...qwen };
       if (Object.keys(kept).length > 0) nextQwen.variants = kept;
