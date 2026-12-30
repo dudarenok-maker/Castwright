@@ -287,6 +287,7 @@ import { parseChapterStructure, type ParseChapterOptions } from '../analyzer/dia
 import { resolveWindows, type WindowRoster } from '../analyzer/dialogue-structure/windows.js';
 import { alignSentences } from '../analyzer/dialogue-structure/aligner.js';
 import { crossExamine } from '../analyzer/dialogue-structure/cross-examine.js';
+import { splitLumpedDashLines } from '../analyzer/dialogue-structure/split-lumped.js';
 import { annotateSceneBreaks } from '../analyzer/scene-breaks.js';
 import { escalateFlaggedWindows } from '../analyzer/dialogue-structure/escalation.js';
 import type { DecisionBucket, EngineReport, LanguageConventions } from '../analyzer/dialogue-structure/types.js';
@@ -3702,26 +3703,41 @@ function buildCloudEscalationAnalyzer(): Analyzer | null {
 
    #6303 — a chapter with wrapped lines is read from its joined text when the lines can
    be joined. The returned `body` is the text every span offset belongs to; the stored
-   body is not. */
+   body is not.
+
+   #6841 — a Russian line that shares one sentence with its tag comes back as several
+   sentences, so the result can be longer than `sentences`; `alignment` and `examined`
+   are of one length. `splitLumped: false` keeps one result a sentence. */
 export function runStructureEngine(args: {
   sentences: SentenceOutput[];
   body: string;
   stage1: Stage1Output;
   conventions: NonNullable<ReturnType<typeof conventionsFor>>;
   structureOptions?: ParseChapterOptions;
+  splitLumped?: boolean;
 }) {
-  const { sentences, stage1, conventions, structureOptions } = args;
+  const { sentences, stage1, conventions, structureOptions, splitLumped = true } = args;
   const { body, wrapped } = structureText(args.body, conventions);
   const index = buildNameIndex(stage1.characters, conventions);
   const paras = parseChapterStructure(body, index, structureOptions);
   const firstPersonId = findFirstPersonCharacter(stage1.characters, conventions);
   resolveWindows(paras, rosterGenderMap(stage1.characters), firstPersonId);
-  const alignment = alignSentences(sentences, paras, body, conventions.dialogueOpen !== null);
+  const modelAlignment = alignSentences(sentences, paras, body, conventions.dialogueOpen !== null);
+  const alignmentFloorPct = 80;
+  /* Only for Russian are the places where speech and narration meet measured. */
+  const split =
+    splitLumped &&
+    conventions.language === 'ru' &&
+    !wrapped &&
+    modelAlignment.alignedPct >= alignmentFloorPct;
+  const alignment = split
+    ? splitLumpedDashLines(modelAlignment, paras, body, conventions)
+    : modelAlignment;
   const rosterIds = new Set(stage1.characters.map((c) => c.id));
   const examined = crossExamine(alignment, {
     rosterIds,
     unknownBucketIds: new Set([MALE_BUCKET_ID, FEMALE_BUCKET_ID]),
-    alignmentFloorPct: 80,
+    alignmentFloorPct,
     /* #2253 — the language's own turn marker, so a merged paragraph (#2254)
        costs the engine its structural evidence but not the speaker. */
     dialogueOpen: conventions.dialogueOpen,
