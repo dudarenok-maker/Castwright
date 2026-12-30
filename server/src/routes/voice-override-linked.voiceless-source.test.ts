@@ -755,8 +755,90 @@ describe('Propose leaves everybody alone whom the window does not name (#6604)',
     const has = voice === 'with an old voice';
     if (has) writePt('qwen-wren', 'OLD-VOICE');
     for (const [i, t] of [ONE, TWO].entries()) writeBook(t, i + 1, [row('wren', has ? old('wren') : {})]);
-    await Promise.all([windowDesign(ONE, 'wren'), windowDesign(TWO, 'wren')]);
+    const both = await Promise.all([windowDesign(ONE, 'wren'), windowDesign(TWO, 'wren')]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
     expect(readRow(ONE).voiceUuid).toBe(readRow(TWO).voiceUuid);
+  });
+
+  /* #6897 -- the two orders the test above reaches only by timing, both on rows without a voice,
+     where the first design gives the other book its uuid only when it lands. */
+  const oneVoice = () => {
+    const uuid = readRow(ONE).voiceUuid;
+    expect(uuid).toBeTruthy();
+    expect(readRow(TWO).voiceUuid).toBe(uuid);
+    expect(voiceFiles().filter((f) => f.endsWith('.pt') && !f.includes('two-uuid'))).toEqual([`qwen-${uuid}.pt`]);
+  };
+  const voiceless = () => {
+    for (const [i, t] of [ONE, TWO].entries()) writeBook(t, i + 1, [row('wren')]);
+  };
+
+  /* The second design (of `id` in Book Two) takes its uuid after the first has minted and before
+     the first has shared it. */
+  const secondMintsBeforeTheShare = async (id: string) => {
+    const { withBookOp } = await import('../workspace/book-op-lock.js');
+    const gate = () => {
+      let open!: () => void;
+      return { opened: new Promise<void>((r) => (open = r)), open };
+    };
+    const renders: ReturnType<typeof gate>[] = [];
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: unknown, init?: { body?: string }) => {
+      if (/design-voice/.test(String(url))) {
+        const held = gate();
+        renders.push(held);
+        await held.opened;
+      }
+      return answer(url, init);
+    });
+    const first = windowDesign(ONE, 'wren').then((r) => r);
+    await vi.waitFor(() => expect(renders).toHaveLength(1));
+    const second = windowDesign(TWO, id).then((r) => r);
+    await vi.waitFor(() => expect(renders).toHaveLength(2));
+    /* The first design's landing needs Book Two's book-op to share: hold it there, its uuid
+       stamped, until the second has taken one. */
+    const landing = gate();
+    const locked = gate();
+    const holding = withBookOp(bookId(TWO), async () => {
+      locked.open();
+      await landing.opened;
+    });
+    await locked.opened;
+    renders[0].open();
+    await vi.waitFor(() => expect(readRow(ONE).voiceUuid).toBeTruthy());
+    renders[1].open();
+    await vi.waitFor(() => expect(readRow(TWO, id).voiceUuid).toBeTruthy());
+    landing.open();
+    await holding;
+
+    expect((await Promise.all([first, second])).map((r) => r.status)).toEqual([200, 200]);
+  };
+
+  it('#6897: a second design that takes its uuid before the first has shared it takes the first\'s', async () => {
+    voiceless();
+    await secondMintsBeforeTheShare('wren');
+    oneVoice();
+  });
+
+  it('#6897: somebody else on the link id does not take the uuid of a first design that is still landing', async () => {
+    writeBook(ONE, 1, [row('wren', { voiceId: 'bob' })]);
+    writeBook(TWO, 2, [row('bob', { name: 'Bob' })]);
+    await secondMintsBeforeTheShare('bob');
+    expect(readRow(TWO, 'bob').voiceUuid).not.toBe(readRow(ONE).voiceUuid);
+  });
+
+  it('#6897: a whole first design during the second one\'s render does not refuse the second', async () => {
+    voiceless();
+    const answer = fetchMock.getMockImplementation()!;
+    let first: number | undefined;
+    fetchMock.mockImplementationOnce(async (url: unknown, init?: { body?: string }) => {
+      first = (await windowDesign(ONE, 'wren')).status;
+      return answer(url, init);
+    });
+
+    const second = await windowDesign(TWO, 'wren');
+
+    expect([first, second.status], JSON.stringify(second.body)).toEqual([200, 200]);
+    oneVoice();
   });
 
   it.each(['with an old voice', 'without a voice'])('leaves a row marked different alone when a second design takes the voice of the first, %s', async (voice) => {

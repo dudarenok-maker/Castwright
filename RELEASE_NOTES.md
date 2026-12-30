@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **Designing a voice for the same new character in two books of a series at once now gives both books one voice.** Before, each book could end up with its own, or the second design could stop with an error. (#6897)
 - **Fix audio and Regenerate now offer a chapter to the right characters as soon as it is generated.** After you moved lines to another character, or merged two, you had to reload the page first. Opening another screen while one is still loading no longer jumps back, and clicking a suggested merge twice no longer says it failed. (#5609)
 - **Buttons, icons, labels and warnings are easier to read, above all in the dark theme.** (#6806, #6801)
 - **The buttons on a voice card now work from the keyboard.** Pressing Enter or Space on one, such as “Assign” or “Generate fresh”, opened the character’s profile instead. You can also tick voices to compare, pick characters in the Cast list, and choose a manuscript file, without a mouse. On a phone or tablet, those tick boxes are easier to tap. (#6840)
