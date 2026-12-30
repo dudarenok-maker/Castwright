@@ -445,22 +445,17 @@ export function ProfileDrawer({
       (ownCardVoice?.ttsVoice?.provider === 'qwen' ? ownCardVoice.ttsVoice.name : null) ??
       null,
   );
-  /* #6609 — the Qwen voice as the drawer opened it, and whether it came through the row's link:
-     the lent mark names it, or the matched card is another row's and has her `voiceUuid`. Read on
-     open, because a design changes the slot and the uuid. When neither says so, it is her own. */
-  const [openedVoice] = useState(() => {
-    const owner = voice?.voiceOwner;
-    return {
-      name: designedVoiceId,
-      lent:
-        (!!designedVoiceId &&
-          character.borrowedVoice?.overrideTtsVoices?.qwen?.name === designedVoiceId) ||
-        (!!owner &&
-          !(owner.bookId === bookId && owner.characterId === character.id) &&
-          !!character.voiceUuid &&
-          voice?.voiceUuid === character.voiceUuid),
-    };
-  });
+  /* #6609 — the Qwen voice as the drawer opened it, null for none. The server decides which other
+     rows a Save reaches, and a design or an assigned voice has replaced this one by then. */
+  const [voiceBefore] = useState(() =>
+    designedVoiceId === null
+      ? null
+      : {
+          voiceUuid: character.voiceUuid ?? ownCardVoice?.voiceUuid,
+          libraryUuid: (character.overrideTtsVoices?.qwen ?? ownCardVoice?.overrideTtsVoices?.qwen)
+            ?.libraryUuid,
+        },
+  );
   /* #6259 — a redesign was approved in this drawer: its voice can have the name of a borrowed one. */
   const redesignApprovedRef = useRef(false);
   /* srv-43: voiceUuid of the just-designed or just-approved voice, seeded
@@ -2447,26 +2442,17 @@ export function ProfileDrawer({
                 !redesignApprovedRef.current;
               if (engineChoice === 'qwen' && qwenVoiceId && bookId && !sharedVoiceUntouched) {
                 /* #6243 — its own id may name another character in another book, so a row
-                   that borrowed its link is written here and nowhere else.
-                   #6609 — so is one whose series write could reach such a character, unless it
-                   shares that voice on purpose: after a first design (the server has saved and
-                   shared it already; a Keep writes no other row), with another's voice id and no
-                   link, or linked with a voice of her own. When unsure, write one row. */
-                const linked = !!character.matchedFrom?.bookId;
-                const designedNotKept = !openedVoice.name && !redesignApprovedRef.current;
-                const foreignId =
-                  !linked && !!character.voiceId && character.voiceId !== character.id;
-                /* By the row, not the card: a row with no slot of its own has no voice of its own. */
-                const linkedOwnVoice = linked && openedWithSlot && !openedVoice.lent;
-                const ownRowOnly =
-                  borrowsLink ||
-                  (!onSharedVoice && (designedNotKept || foreignId || linkedOwnVoice));
+                   that borrowed its link is written here and nowhere else. For any other
+                   row the server passes over whoever is somebody else (#6609). */
+                const ownRowOnly = borrowsLink;
                 if (ownRowOnly) next.sharedVoiceId = undefined; // #6283
                 void api
                   .setVoiceOverride(
                     ownRowOnly ? character.id : (voice?.id ?? character.voiceId ?? character.id),
                     { engine: 'qwen', name: qwenVoiceId },
-                    ownRowOnly ? { scope: 'book', bookId } : { scope: 'series', bookId, characterId: character.id },
+                    ownRowOnly
+                      ? { scope: 'book', bookId }
+                      : { scope: 'series', bookId, characterId: character.id, voiceBefore },
                   )
                   .catch((err: unknown) => {
                     if (ownRowOnly) {

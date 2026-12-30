@@ -2,7 +2,8 @@
    (voice-override-linked.ts), and used by every other series voice write for the
    "Don't reuse" separation and "Not the same character": `inGroup` for the rebaseline's group, `declineApart`
    for two rows that must not share a voice, and `apartFromOrigin` for a write
-   that starts at one row (a design, the drawer's Save, a pick). */
+   that starts at one row (a design, the drawer's Save, a pick). `notWrittenWith`
+   is the rest of the rule for the first two (#6609). */
 
 import { join, resolve } from 'node:path';
 import type { CharacterOutput } from '../handoff/schemas.js';
@@ -13,9 +14,10 @@ import { asRejoining, hasSlot, voiceLinkId, type BorrowableRow } from './borrowe
 import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { BOOKS_ROOT, castJsonPath } from './paths.js';
 import { listDirsStrict } from './scan-blind.js';
-import { notLinkedToPair, samePerson, type ChainOf } from './same-person.js';
+import { notLinkedToPair, samePerson, type ChainOf, type PersonAt, type PersonSide } from './same-person.js';
 import { isDeclineSeparatedVoiceSync, readSplitFromSync } from './separated-voices.js';
 import { readJson } from './state-io.js';
+import { qwenVariantBaseKey } from './variant-base-rev.js';
 import { readBookId, readBookState, readHeldCast } from './voice-uuid-fork.js';
 
 /** The fields the group decision reads. */
@@ -108,6 +110,12 @@ export function inGroup<T extends GroupRow>(
 export interface WriteOrigin {
   bookDir: string;
   characterId: string;
+  /** The request did not name the character: this is the first row on the voice id, which can be
+      somebody else than the one the user changed. */
+  guessed?: true;
+  /** #6609 -- the file of her Qwen voice before the change this write stores, null for no voice.
+      Left out: her voice as it is on disk. */
+  voiceBefore?: string | null;
 }
 
 export type ChainRow = GroupRow & BorrowableRow & { matchedFrom?: { bookId?: string; characterId?: string } | null };
@@ -458,28 +466,76 @@ export async function assignGroup(
   };
 }
 
-/* #6597 -- the test a design's mint applies beside `apartFromOrigin`: is this row (as just read,
-   in `bookDir`) somebody else than the designing one (`samePerson`)? As there, everything async
-   is read here. */
-export async function strangerToOrigin(origin: WriteOrigin): Promise<ApartTest> {
+/* The origin row of a write, and what `samePerson` needs of any row the write meets. Undefined
+   when the row or its book is not there. */
+async function writeStart(origin: WriteOrigin) {
   const originDir = resolve(origin.bookDir);
   const rows = (await readJson<{ characters?: ChainRow[] }>(castJsonPath(originDir)))?.characters ?? [];
   const row = rows.find((c) => c.id === origin.characterId);
   const bookId = row ? await readBookId(originDir) : undefined;
-  if (!row || !bookId) return () => false;
-  const chain = await sourceChain({ row, bookId, bookDir: originDir, rows });
-  const books = new Map(chain.seriesBooks.map((b) => [b.dir, b]));
+  if (!row || !bookId) return undefined;
+  const { chainOf, seriesBooks } = await sourceChain({ row, bookId, bookDir: originDir, rows });
+  const books = new Map(seriesBooks.map((b) => [b.dir, b]));
   const linkIdOf = (c: ChainRow, among: ChainRow[]): string => voiceLinkId(asRejoining(c), among);
+  const self: PersonSide<ChainRow> = { row, bookId, linkId: linkIdOf(row, rows) };
+  return {
+    self,
+    chainOf,
+    /** A row as just read, in `bookDir`. Undefined for the origin row. */
+    otherAt(candidate: object, bookDir: string): PersonSide<ChainRow> | undefined {
+      const c = candidate as ChainRow;
+      const dir = resolve(bookDir);
+      if (dir === originDir && c.id === row.id) return undefined;
+      const book = books.get(dir);
+      return { row: c, bookId: book?.bookId ?? '', linkId: linkIdOf(c, book?.rows ?? [c]) };
+    },
+  };
+}
+
+/* #6597 -- the test a design's mint applies beside `apartFromOrigin`: is this row (as just read,
+   in `bookDir`) somebody else than the designing one (`samePerson`)? As there, everything async
+   is read here. */
+export async function strangerToOrigin(origin: WriteOrigin): Promise<ApartTest> {
+  const start = await writeStart(origin);
+  if (!start) return () => false;
   return (candidate, bookDir) => {
-    const c = candidate as ChainRow;
-    const dir = resolve(bookDir);
-    if (dir === originDir && c.id === row.id) return false;
-    const book = books.get(dir);
-    const candBookId = book?.bookId ?? '';
-    return !samePerson(
-      { row, bookId, linkId: linkIdOf(row, rows) },
-      { row: c, bookId: candBookId, linkId: linkIdOf(c, book?.rows ?? [c]) },
-      chain.chainOf,
-    );
+    const other = start.otherAt(candidate, bookDir);
+    return !!other && !samePerson(start.self, other, start.chainOf);
+  };
+}
+
+/** The file a row's Qwen voice plays, or null when it has none. */
+export const designedKeyOf = (row: BorrowableRow): string | null => (hasSlot(row) ? qwenVariantBaseKey(row) : null);
+
+/* #6609 -- the test the save of a Qwen voice applies beside `apartFromOrigin`, row by row: a
+   stranger to the origin is not written (`strangerToOrigin`). When she is linked and has a voice
+   of her own, her link says who she is but not whose voice she has. Then a row that plays another
+   file, its own or through its link, is not written either; nor is one without a voice that only
+   her link makes the same person. */
+export async function notWrittenWith(origin: WriteOrigin): Promise<ApartTest> {
+  const start = await writeStart(origin);
+  if (!start) return () => false;
+  const { self, chainOf } = start;
+  const now = qwenVariantBaseKey(self.row);
+  const before = origin.voiceBefore === undefined ? designedKeyOf(self.row) : origin.voiceBefore;
+  const hers = new Set([before, now]);
+  /* A uuid alone counts here: a Keep stamps it, and its Save writes the slot. */
+  const playedBy = (rows: PersonAt[]): string | undefined => {
+    const voiced = rows.map((p) => p.row as ChainRow).find((r) => hasSlot(r) || !!r.voiceUuid);
+    return voiced && qwenVariantBaseKey(voiced);
+  };
+  const lent = playedBy(chainOf(self));
+  const sharesOnPurpose = !!self.row.sharedVoiceId && self.row.sharedVoiceId === self.row.voiceId;
+  const ownVoice =
+    before !== null && !!self.row.matchedFrom?.bookId && !sharesOnPurpose && !(lent && hers.has(lent));
+  const withoutHerLink: ChainOf = (from) => (from.row === self.row ? [] : chainOf(from));
+
+  return (candidate, bookDir) => {
+    const other = start.otherAt(candidate, bookDir);
+    if (!other) return false;
+    if (!ownVoice) return !samePerson(self, other, chainOf);
+    const played = playedBy([other, ...chainOf(other)]);
+    if (played && !hers.has(played)) return true;
+    return !samePerson(self, other, played ? chainOf : withoutHerLink);
   };
 }

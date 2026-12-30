@@ -27,6 +27,7 @@
 
 import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { pathForClient } from '../lan-paths.js';
@@ -80,7 +81,7 @@ import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import type { BookStateJson } from '../workspace/scan.js';
 import { borrowsVoiceLink, voiceLinkId, hasSlot, withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
-import { apartFromOrigin, type WriteOrigin } from '../workspace/series-voice-group.js';
+import { apartFromOrigin, notWrittenWith, type ApartTest, type WriteOrigin } from '../workspace/series-voice-group.js';
 import { collectRenderedQwenVoiceNames } from '../audio/segments-io.js';
 import { readCopiedFrom } from '../workspace/variant-base-rev.js';
 import { listVoiceSampleFiles, sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
@@ -758,6 +759,18 @@ const addressedBy =
       ? c.id === voiceId
       : (c.voiceId ?? c.id) === voiceId && !borrowsVoiceLink(c, rows);
 
+/* #6609 -- the rows on the voice id that the save of a Qwen voice leaves alone
+   (series-voice-group.ts). None for another engine or a clear, for a write that names its row, and
+   when nobody said which row the write starts at. */
+const leftAloneBySave = async (
+  engine: TtsEngine | undefined,
+  origin: WriteOrigin | undefined,
+  onlyBook: OnlyBook | undefined,
+): Promise<ApartTest> =>
+  engine === 'qwen' && origin && !origin.guessed && typeof onlyBook !== 'object'
+    ? notWrittenWith(origin)
+    : () => false;
+
 /* Read-only scan: does any confirmed-cast character matching `voiceId`
    (optionally scoped to a series, optionally excluding one engine) carry a
    consented cloned voice? Exported — reused by:
@@ -808,6 +821,10 @@ export async function hasClonedSlotAmongMatches(
       : otherThanEngine
         ? CLONE_ENGINE_LIST.some((e) => e !== otherThanEngine && hasClonedProvenance(c, e))
         : characterHasClonedSlot(c);
+  /* #6609 -- read only once there is a clone to ask about. */
+  let leftAlone: ApartTest | undefined;
+  const reached = async (c: CastCharacter, bookDir: string): Promise<boolean> =>
+    !(leftAlone ??= await leftAloneBySave(otherThanEngine, origin, onlyBook))(c, bookDir);
   const addressed = addressedBy(voiceId, onlyBook);
   const onlyBookDir = onlyBookPath(onlyBook);
 
@@ -821,7 +838,7 @@ export async function hasClonedSlotAmongMatches(
     if (!cast?.characters?.length) return false;
     for (const c of cast.characters) {
       if (!addressed(c, cast.characters)) continue;
-      if (cloned(c, onlyBookDir)) return true;
+      if (cloned(c, onlyBookDir) && (await reached(c, onlyBookDir))) return true;
     }
     return false;
   }
@@ -842,7 +859,7 @@ export async function hasClonedSlotAmongMatches(
         if (!cast?.characters?.length) continue;
         for (const c of cast.characters) {
           if (!addressed(c, cast.characters)) continue;
-          if (cloned(c, bookDir)) return true;
+          if (cloned(c, bookDir) && (await reached(c, bookDir))) return true;
         }
       }
     }
@@ -924,7 +941,13 @@ export async function findClonedVoiceIdsAmongMatches(
    character off a clone carried on the other engine and mutes it silently. */
 voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
   const { voiceId } = req.params;
-  const body = (req.body ?? {}) as { override?: unknown; scope?: unknown; bookId?: unknown; characterId?: unknown };
+  const body = (req.body ?? {}) as {
+    override?: unknown;
+    scope?: unknown;
+    bookId?: unknown;
+    characterId?: unknown;
+    voiceBefore?: unknown;
+  };
   const parsed = parseOverrideField(body.override);
   if (parsed === 'invalid') {
     return res.status(400).json({
@@ -980,7 +1003,7 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
     ): Promise<{ status: number; body?: unknown }> => {
       /* #4948 -- the write starts at the open book's row, whatever the scope. */
       const originDir = onlyBookPath(onlyBook) ?? (bookId ? (await peekBook(bookId))?.bookDir : undefined);
-      const origin = originDir ? await overrideOrigin(originDir, voiceId, scope === 'book' ? voiceId : body.characterId) : undefined;
+      const origin = originDir ? await overrideOrigin(originDir, voiceId, scope === 'book' ? voiceId : body.characterId, body.voiceBefore) : undefined;
       if (
         parsed === null &&
         (await hasClonedSlotAmongMatches(voiceId, filter, undefined, onlyBook, undefined, origin))
@@ -1093,11 +1116,26 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
 
 /* #4948 -- the row of `bookDir` a PUT /override starts at: the character the request names (#6604;
    with scope `book` that is its voice id). Without one that is there: the first row whose link id
-   is the voice id. None: the write has no origin. */
-async function overrideOrigin(bookDir: string, voiceId: string, characterId: unknown): Promise<WriteOrigin | undefined> {
+   is the voice id. None: the write has no origin. #6609 -- `voiceBefore`: the Qwen voice the page
+   opened that character with, null for none; only the page knows it once she has another one. */
+async function overrideOrigin(
+  bookDir: string,
+  voiceId: string,
+  characterId: unknown,
+  voiceBefore: unknown,
+): Promise<WriteOrigin | undefined> {
   const rows = (await readJson<CastJson>(castJsonPath(bookDir)))?.characters ?? [];
-  const row = rows.find((c) => c.id === characterId) ?? rows.find((c) => voiceLinkId(c, rows) === voiceId);
-  return row ? { bookDir, characterId: row.id } : undefined;
+  const named = rows.find((c) => c.id === characterId);
+  if (!named) {
+    const first = rows.find((c) => voiceLinkId(c, rows) === voiceId);
+    return first && { bookDir, characterId: first.id, guessed: true };
+  }
+  const origin: WriteOrigin = { bookDir, characterId: named.id };
+  if (voiceBefore === null) return { ...origin, voiceBefore };
+  if (typeof voiceBefore !== 'object') return origin;
+  const { voiceUuid, libraryUuid } = voiceBefore as { voiceUuid?: unknown; libraryUuid?: unknown };
+  const uuid = [libraryUuid, voiceUuid].find((u): u is string => typeof u === 'string' && !!u);
+  return { ...origin, voiceBefore: qwenStorageKey({ voiceId: named.voiceId, voiceUuid: uuid }, named.id) };
 }
 
 function parseOverrideField(
@@ -1208,13 +1246,12 @@ export async function forEachMatchingCastCharacter(
         if (!addressed(original, before)) continue;
         const next = mutate(original, onlyBookDir, borrowsVoiceLink(original, before));
         cast.characters[i] = next;
-        dirty = true;
+        /* #6609 -- a book none of whose rows changed is not rewritten. */
+        dirty ||= !isDeepStrictEqual(next, original);
         /* A `mutate` that deliberately declines a character (a clone-consent
            skip, e.g.) returns the SAME object by reference — that must NOT
            count as an update, or a caller reading `updated === 0` to detect
-           "every match was skipped" never sees it fire. `dirty` still tracks
-           whether ANY character was touched (an unchanged rewrite is a
-           harmless idempotent write, not worth a second flag). */
+           "every match was skipped" never sees it fire. */
         if (next !== original) updated += 1;
       }
       if (dirty) {
@@ -1274,7 +1311,7 @@ export async function forEachMatchingCastCharacter(
               if (!addressed(original, before)) continue;
               const next = mutate(original, dir, borrowsVoiceLink(original, before));
               cast.characters[i] = next;
-              dirty = true;
+              dirty ||= !isDeepStrictEqual(next, original);
               /* See the onlyBookDir branch above — a declined (same-reference)
                  mutate must not count as an update. */
               if (next !== original) bookUpdated += 1;
@@ -1366,7 +1403,9 @@ export async function applyOverrideToCastFiles(
   keepOwnSlot?: { bookDir: string; characterId: string },
   /* #4948 -- the row the write starts at (a design job, the drawer's Save, the pick). A
      row kept apart from it is neither scanned for a clone nor written, for every engine
-     and for a clear (series-voice-group.ts). Omit: every match, as before. */
+     and for a clear (series-voice-group.ts). #6609 -- for a Qwen voice, nor is a stranger to
+     it, or a row on another voice when hers is not the one her link lent her. Omit: every
+     match, as before. */
   origin?: WriteOrigin,
 ): Promise<{
   updated: number;
@@ -1430,11 +1469,12 @@ export async function applyOverrideToCastFiles(
   }
   const skipped: Array<{ bookDir: string; characterId: string; reason: string }> = [];
   const apart = await apartFromOrigin(origin, !seriesFilter && !!onlyBook);
+  const leftAlone = await leftAloneBySave(override?.engine, origin, onlyBook);
   const updated = await forEachMatchingCastCharacter(
     voiceId,
     seriesFilter,
     (original, dir, borrowed) => {
-      if (apart(original, dir)) return original;
+      if (apart(original, dir) || leftAlone(original, dir)) return original;
       const saved = !!origin && resolve(dir) === resolve(origin.bookDir) && original.id === origin.characterId;
       /* #4948 -- the drawer's Save of a My voices entry on a row that only follows a link: it has
          no voice to be left on, so it takes the slot. */
@@ -1496,7 +1536,7 @@ export async function applyOverrideToCastFiles(
         : CLONE_ENGINE_LIST.some((e) => e !== override.engine && hasClonedProvenance(original, e));
       if (cloned) {
         skipped.push({ bookDir: singleBookDir ?? '(unknown)', characterId: voiceId, reason: 'already_cloned' });
-        return original; // unchanged — dirty=true still fires (harmless idempotent rewrite)
+        return original;
       }
       const normalised = normaliseCastCharacter(original);
       const heldSlot = libraryName ? normalised.overrideTtsVoices?.qwen : undefined;

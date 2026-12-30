@@ -65,7 +65,7 @@ import {
   seriesClonedOnRowsVoice,
   nameUnreadableSeriesBook,
 } from './qwen-voice.js';
-import { designWritesRowOnly } from '../workspace/design-write-scope.js';
+import { designedKeyOf } from '../workspace/series-voice-group.js';
 import { sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
 import {
   applyOverrideToCastFiles,
@@ -779,9 +779,6 @@ async function runDesignJob(
              applyOverrideToCastFiles/persistEmotionVariant — not escape the
              loop and halt the whole job on the first contended character
              (#3027 follow-up, N1). */
-          /* #6609 -- asked just before her design: an earlier one in this job may have changed
-             the casts, and her own changes her slot and uuid. */
-          const rowOnly = !emotion && (await designWritesRowOnly(job.bookDir, character, seriesFilter));
           const { voiceId, fellBackToDesignVoice, fallbackReason, seriesShared } = await designQwenVoiceForCharacter({
             bookId: job.bookId,
             bookDir: job.bookDir,
@@ -804,17 +801,17 @@ async function runDesignJob(
                key is the character's voiceId/id, the name is the `qwen-…` id.
                fs-61 — pass job.bookDir so a standalone (no seriesFilter) writes
                ONLY this book instead of sweeping every book in the workspace
-               sharing the same bare character id (e.g. "narrator").
-               #6609 -- or only her row, by her own id, when the voice id is somebody else's. */
-            const matchKey = rowOnly ? characterId : (character.voiceId ?? character.id);
+               sharing the same bare character id (e.g. "narrator"). */
+            const matchKey = character.voiceId ?? character.id;
             /* F8 — not shared by the core (an unconfirmed book): this book only. */
             const { updated, skipped, keptOwnSlot } = await applyOverrideToCastFiles(
               matchKey,
               { engine: 'qwen', name: voiceId },
-              seriesShared && !rowOnly ? seriesFilter : undefined,
-              rowOnly ? { rowOf: job.bookDir } : job.bookDir,
+              seriesShared ? seriesFilter : undefined,
+              job.bookDir,
               { bookDir: job.bookDir, characterId },
-              { bookDir: job.bookDir, characterId },
+              /* #6609 -- `character` was read before the design. */
+              { bookDir: job.bookDir, characterId, voiceBefore: designedKeyOf(character) },
             );
             /* #4031 -- a voice picked after the landing released its lock: the
                override declined this row under the book's lock. */

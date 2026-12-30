@@ -4973,7 +4973,7 @@ describe('a series write from a row that borrows its link and holds a slot on th
 });
 
 /* #6609 -- Wren carries Bob's voice id (an old Assign or link left it). The save after her design
-   writes her row only, unless she shares that voice or it came through her link. */
+   leaves the rows of other people alone. voice-save-reach.test.ts has the whole rule. */
 describe('the save after a design leaves other people\'s rows alone (#6609)', () => {
   const linkToBob = () => ({
     voiceState: 'reused',
@@ -5094,13 +5094,21 @@ describe('the save after a design leaves other people\'s rows alone (#6609)', ()
     expect(readRow('Book Three', 'wren').ttsEngine).toBe('qwen');
   });
 
-  /* The request the drawer's Save now sends for these rows: her own id, this book only. */
-  const saveFromDrawer = async () => {
+  /* The request the drawer's Save sends: her voice id, the character it is made on, and the voice
+     she had when the drawer opened. */
+  const saveFromDrawer = async (voiceBefore: Row | null = { voiceUuid: 'wren-uuid' }) => {
+    const { voiceId } = readRow('Book Two', 'wren');
     const name = readRow('Book Two', 'wren').overrideTtsVoices.qwen.name;
     const res = await request(app)
-      .put('/api/voices/wren/override')
-      .send({ override: { engine: 'qwen', name }, scope: 'book', bookId: bookId('Book Two') });
-    expect(res.status).toBe(200);
+      .put(`/api/voices/${voiceId ?? 'wren'}/override`)
+      .send({
+        override: { engine: 'qwen', name },
+        scope: 'series',
+        bookId: bookId('Book Two'),
+        characterId: 'wren',
+        voiceBefore,
+      });
+    expect(res.status).toBe(204);
   };
 
   it.each([
@@ -5130,7 +5138,7 @@ describe('the save after a design leaves other people\'s rows alone (#6609)', ()
     await run('single design');
     const bobDesigned = bytes('Book One');
     expect(readRow('Book One', 'bob').voiceUuid).toBe(readRow('Book Two', 'wren').voiceUuid);
-    await saveFromDrawer();
+    await saveFromDrawer(null);
     expect(bytes('Book One')).toBe(bobDesigned);
     expect(bytes('Book Three')).toBe(maraBefore);
   });
@@ -5138,7 +5146,7 @@ describe('the save after a design leaves other people\'s rows alone (#6609)', ()
   it('an ordinary series: design and Save leave both books with the slot and uuid', async () => {
     series(wren({ voiceId: undefined }), bob(), wren({ voiceId: undefined }));
     await run('single design');
-    await saveFromDrawer();
+    await saveFromDrawer(null);
     const [here, there] = [readRow('Book Two', 'wren'), readRow('Book Three', 'wren')];
     expect(here.voiceUuid).toBeTruthy();
     expect(there.voiceUuid).toBe(here.voiceUuid);

@@ -3567,6 +3567,12 @@ paths:
         row is written with `scope: 'book'` + `bookId`: the path parameter is
         then a character id, and only that row of that book is written.
 
+        When a Qwen voice is written and the request names `characterId`
+        (#6609), a row that is not the same person as that character is passed
+        over, also when it has the same `voiceId`. If the character is linked
+        and has a voice of her own, so are the character she is linked to and
+        every row that plays another Qwen voice than hers.
+
         When a repaired book (#3713) is in scope (the series for `scope:
         'series'`, any gated book for the workspace-wide walk), whether or
         not a voice match would write it, and the request lacks the current
@@ -3614,6 +3620,19 @@ paths:
                     out, or not in that book: the first of its characters on
                     the voice id. Not read with `scope: 'book'`, where the
                     path parameter names the character.
+                voiceBefore:
+                  description: |
+                    The Qwen voice `characterId` had before the change this
+                    request stores, null for none (#6609): it tells a voice that
+                    came through her link from one of her own. Left out: her
+                    voice as it is on disk. Not read with `scope: 'book'` or
+                    without `characterId`.
+                  oneOf:
+                    - type: object
+                      properties:
+                        voiceUuid: { type: string }
+                        libraryUuid: { type: string }
+                    - type: 'null'
       responses:
         '204':
           description: >-

@@ -102,3 +102,19 @@ describe('api.setVoiceOverride — the character it starts at (#6604)', () => {
     });
   });
 });
+
+describe('api.setVoiceOverride — the voice she had before (#6609)', () => {
+  it.each([[{ voiceUuid: 'wren-uuid' }], [null]])('sends voiceBefore %j', async (voiceBefore) => {
+    const fetched = vi.fn((_url: string, _init: RequestInit) =>
+      Promise.resolve(new Response(null, { status: 204 })),
+    );
+    vi.stubGlobal('fetch', fetched);
+    const scope = { scope: 'series' as const, bookId: 'b1', characterId: 'wren' };
+    await api.setVoiceOverride('bob', { engine: 'qwen', name: 'qwen-new' }, { ...scope, voiceBefore });
+    expect(JSON.parse(fetched.mock.calls[0]![1].body as string)).toEqual({
+      override: { engine: 'qwen', name: 'qwen-new' },
+      ...scope,
+      voiceBefore,
+    });
+  });
+});
