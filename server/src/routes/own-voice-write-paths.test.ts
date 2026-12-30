@@ -5043,9 +5043,13 @@ describe('the writer\'s own cast.json hidden from each look in turn (#6665)', ()
     return readPt(r.overrideTtsVoices?.qwen?.name ?? `qwen-${r.voiceUuid ?? r.voiceId ?? r.id}`);
   };
 
-  it.each(Object.keys(SHAPES).flatMap((shape) => (['design', 'Keep'] as const).map((route) => [route, shape] as const)))(
-    '%s by %s changes no other voice',
-    async (route, shape) => {
+  /* Every start look, in four parts so that each case fits the default timeout on a busy box. */
+  const SWEEPS = Object.keys(SHAPES).flatMap((shape) =>
+    (['design', 'Keep'] as const).flatMap((route) => [0, 1, 2, 3].map((part) => [route, shape, part] as const)),
+  );
+  it.each(SWEEPS)(
+    '%s by %s changes no other voice (start looks from %i)',
+    async (route, shape, part) => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const error = vi.spyOn(console, 'error').mockImplementation(() => {});
       const { writer, others, make } = SHAPES[shape];
@@ -5053,7 +5057,7 @@ describe('the writer\'s own cast.json hidden from each look in turn (#6665)', ()
       const own = (path: string, body: Row) => post(t, `${id}/${path}`, { modelKey: QWEN_KEY, sampleVoiceId: id, ...body });
       const lost: string[] = [];
       try {
-        for (let skip = 0; ; skip++) {
+        for (let skip = part; ; skip += 4) {
           expect(skip).toBeLessThan(80);
           for (const d of ['books', 'voices', 'voice-library']) {
             rmSync(join(workspaceRoot, d), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -5076,7 +5080,6 @@ describe('the writer\'s own cast.json hidden from each look in turn (#6665)', ()
       }
       expect(lost).toEqual([]);
     },
-    30_000,
   );
 
   /* Reads of the writer's row that the shapes above do not put between a hide and a lost voice. */
