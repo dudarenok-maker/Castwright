@@ -37,7 +37,11 @@ Most of the table rests on that change. Seven of the ten measured languages that
 
 ## Not tested
 
-Russian (#6593), Dutch, Italian, Portuguese, Finnish; modern Chinese and Japanese books; OpenAI-compatible endpoints; Gemini in `schema` mode, except a Japanese trial on 2026-12-29 (29 passages; 5 of 36 short replies rejected against 14 of 37 without it, 53% of the full format's time against 115%; accuracy not measured); other models; text with line breaks inside its paragraphs.
+Dutch, Italian, Portuguese, Finnish (Russian was tested later, below); modern Chinese and Japanese books; OpenAI-compatible endpoints; Gemini in `schema` mode, except a Japanese trial on 2026-12-29 (29 passages; 5 of 36 short replies rejected against 14 of 37 without it, 53% of the full format's time against 115%; accuracy not measured); other models; text with line breaks inside its paragraphs.
+
+## Russian, added 2026-12-30 (#6593)
+
+Russian was compared on its own, on the local model only, after this test: score +1.46 (95% interval -1.20 to +4.78) over 60 passages from 14 present-day books by 13 authors, short format on. It is not in the report below, and the table under "What was decided" gives the outcome of 2026-12-29: `ru` has since joined the local row. Setup, figures and limits: [plan 308, "Russian on the local model"](../features/308-stage2-format-matrix.md#russian-on-the-local-model-2026-12-30-6593).
 
 ---
 

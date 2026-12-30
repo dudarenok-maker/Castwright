@@ -192,9 +192,9 @@ describe('splitUnitSentences on Spanish and French titles (#6180)', () => {
 });
 
 describe('UNIT_LANGUAGES', () => {
-  it('holds the languages the #6180 test switched on, per engine', () => {
+  it('holds the languages the #6180 and #6593 comparisons switched on, per engine', () => {
     expect(UNIT_LANGUAGES).toEqual({
-      local: ['en', 'de', 'es', 'fr', 'ja', 'zh'],
+      local: ['en', 'de', 'es', 'fr', 'ja', 'zh', 'ru'],
       gemini: ['en', 'de', 'es', 'fr'],
       openai: ['en'],
     });
@@ -1577,6 +1577,182 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
       'old-man-gorse',
     ]);
     expect(result.unknownSpeakers).toBe(0);
+  });
+
+  /* #6593: the roster and the reply may write one name in different alphabets. */
+  const RU_CAST = [
+    person('колобов', 'Аркадий Колобов'),
+    person('жанна-щукина', 'Жанна Щукина'),
+    person('mikhail-tsvetkov', 'Mikhail Tsvetkov'),
+  ];
+
+  it.each([
+    ['kolobov', 'колобов'],
+    ['arkadiy', 'колобов'],
+    ['zhanna-shchukina', 'жанна-щукина'],
+    ['kолобов', 'колобов'], // a Latin k
+    ['цветков', 'mikhail-tsvetkov'],
+    ['михаил-цветков', 'mikhail-tsvetkov'],
+  ])('reads %j as %s across the two alphabets', (who, id) => {
+    expect(speakerOf(who, RU_CAST)).toEqual([id, 0]);
+  });
+
+  it('leaves a name two members romanise alike, and keeps what matches as written', () => {
+    const cast = [person('quill', 'Пётр Сёмин'), person('nib', 'Павел Семин')];
+    expect(speakerOf('semin', cast)).toEqual(['semin', 1]);
+    expect(speakerOf('сёмин', cast)).toEqual(['quill', 0]);
+  });
+
+  it('judges a romanised word generic by the word as it was written', () => {
+    const cast = [person('quill', 'Ю. Орехов')];
+    expect(speakerOf('orekhov', cast)).toEqual(['quill', 0]);
+    expect(speakerOf('yu', cast)).toEqual(['yu', 1]); // the initial `ю`
+  });
+
+  it('never reads a fixed id written with a Cyrillic letter as a member', () => {
+    const cast = [person('quill', 'Quill', 'Narrator')];
+    expect(speakerOf('narrаtor', cast)).toEqual(['narrаtor', 1]);
+  });
+
+  it('leaves a Cyrillic name that no member of an English cast has', () => {
+    expect(speakerOf('колобов')).toEqual(['колобов', 1]);
+  });
+
+  it('accepts a reply that names a Cyrillic cast in Latin letters on every line', () => {
+    const u = short.reply.map(([n, w]): Entry => [n, w, 'kolobov']);
+    const result = rebuildWith(RU_CAST, u);
+    expect(result.unknownSpeakers).toBe(0);
+    expect(result.sentences.every((s) => s.characterId === 'колобов')).toBe(true);
+  });
+
+  /* #6593: a Russian title, rank, relation or role is no personal name, in either alphabet. */
+  it.each([
+    ['капитан', 'Капитан Орлов'],
+    ['kapitan', 'Капитан Орлов'],
+    ['господин', 'Господин Орлов'],
+    ['уэстон', 'Миссис Уэстон'], // a surname behind a title is shared by a family
+    ['ueston', 'Миссис Уэстон'],
+    ['мать', 'Мать Веры'],
+    ['mat', 'Мать Веры'],
+    ['веры', 'Мать Веры'], // the name after a relation says whose
+    ['тётя', 'Тётя Маша'],
+    ['тетя', 'Тётя Маша'],
+    ['старик', 'Старик Ефим'],
+  ])('leaves %j, which is no name of the Russian member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual([who, 1]);
+  });
+
+  /* The id is romanised and no name spells it, so it is a form of its own. */
+  it.each([
+    ['kapitan', 'kapitan-orlov', 'Капитан Орлов'],
+    ['mat', 'mat-very', 'Мать Веры'],
+    ['very', 'mat-very', 'Мать Веры'],
+    ['missis', 'missis-ueston', 'Миссис Уэстон'],
+    ['ueston', 'missis-ueston', 'Миссис Уэстон'],
+  ])('leaves %j, though the member %j spells it in the id', (who, id, name) => {
+    expect(speakerOf(who, [person(id, name)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['капитан-орлов', 'Капитан Орлов'],
+    ['kapitan-orlov', 'Капитан Орлов'],
+    ['орлов', 'Капитан Орлов'],
+    ['orlov', 'Капитан Орлов'],
+    ['мать-веры', 'Мать Веры'],
+    ['mat-very', 'Мать Веры'],
+    ['маша', 'Тётя Маша'], // no genitive follows an aunt
+    ['орлов', 'Аркадий Орлов'],
+    ['mat', 'Mat Orlov'], // romanised Russian words count for a member written in Cyrillic
+  ])('reads %j as the one Russian member known as %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
+  });
+
+  it('rejects a reply that gives another captain\'s lines to a bare `kapitan`', () => {
+    const cast = [person('kapitan-orlov', 'Капитан Орлов'), person('vera', 'Вера')];
+    const u = short.reply.map(([n, w], i): Entry => [n, w, i < 2 ? 'kapitan' : 'vera']);
+    const result = rehydrateUnitsStage2(short.body, 7, short.units, stage2UnitsSchema.parse({ u }), cast);
+    expect(rejected(result)).toMatchObject({ reason: 'unknown-speaker', unknownSpeakers: 2 });
+  });
+
+  /* #6593: the Russian words leave a German, French or Spanish name alone. */
+  it.each([
+    ['könig', 'Der König'],
+    ['capitaine', 'Le Capitaine'],
+    ['capitán', 'El Capitán'],
+    ['nina', 'Nina Weber'],
+    ['franz', 'Franz König'],
+    ['könig', 'Franz König'],
+  ])('reads %j as the one member known as %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
+  });
+
+  it.each([
+    ['горничная', 'Горничная Даша'],
+    ['прапорщик', 'Прапорщик Сидоров'],
+    ['комиссар', 'Комиссар Волков'],
+    ['мачеха', 'Мачеха Инга'],
+    ['прокурор', 'Прокурор Волков'],
+    ['prokuror', 'Прокурор Волков'],
+    ['орлова', 'Младший брат Орлова'], // a relation behind another word says whose too
+    ['orlova', 'Младший брат Орлова'],
+    ['князь', 'Иван Князь'],
+    ['лейтенант', 'Старший лейтенант'],
+    ['старший', 'Старший лейтенант'],
+    ['петин', 'Дядя Петин друг'], // the genitive stands before the relation
+  ])('leaves %j, which may be somebody other than the member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['nina', 'Нина Петрова'],
+    ['нина', 'Нина Петрова'],
+    ['франц', 'Франц Король'],
+    ['frants', 'Франц Король'],
+    ['иван', 'Иван Князь'], // the surname is a title word, the first name is not
+    ['даша', 'Горничная Даша'],
+    ['младший-брат-орлова', 'Младший брат Орлова'],
+  ])('still reads %j as the one Russian member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
+  });
+
+  /* #6593: a Russian name that ends in a listed word, behind an adjective or ending in a
+     relation, is a description. */
+  it.each([
+    ['больной', 'Больной ребёнок'],
+    ['bolnoy', 'Больной ребёнок'],
+    ['военный', 'Военный врач'],
+    ['voennyy', 'Военный врач'],
+    ['пожилая', 'Пожилая женщина'],
+    ['высокий', 'Высокий мужчина'],
+    ['петров', 'Петров-сын'],
+    ['petrov', 'Петров-сын'],
+    ['петин', 'Петин друг'],
+    ['ильин', 'Ильин отец'],
+    ['koroleva', 'Анна Королёва'], // Latin letters cannot tell the surname from a queen
+    ['королева', 'Королева Анна'],
+  ])('leaves %j, which describes the member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['bolnoy', 'bolnoy-rebenok', 'Больной ребёнок'],
+    ['petrov', 'petrov-syn', 'Петров-сын'],
+  ])('leaves %j, though the member %j spells it in the id', (who, id, name) => {
+    expect(speakerOf(who, [person(id, name)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['королёва', 'Анна Королёва'],
+    ['королёва', 'Капитан Королёва'],
+    ['кузина', 'Анна Кузина'],
+    ['kuzina', 'Анна Кузина'],
+  ])('reads the surname %j as the one Russian member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
+  });
+
+  it('counts a member as written in Cyrillic when only an alias is', () => {
+    const cast = [person('kapitan-orlov', 'The Stranger', 'Капитан Орлов')];
+    expect(speakerOf('kapitan', cast)).toEqual(['kapitan', 1]);
   });
 
   it('compares tag evidence with the resolved id', () => {

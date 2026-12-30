@@ -48,7 +48,10 @@ describe('probe schema', () => {
     expect(JSON.stringify(largestStageSchema().schema).length).toBe(max.chars);
   });
 
-  it('covers exactly the nine grammar schemas the stage runner sends', () => {
+  /* #6593 — not listed: `stage2UnitsWordGrammarSchema`, sent for a Russian short call. Its
+     `pattern` is dropped by Gemini's adapter, so listing it would label Gemini "schema
+     (partial)" for a grammar Gemini is never sent. */
+  it('covers the nine grammar schemas the Test action reads, not the Russian units one', () => {
     expect(STAGE_GRAMMAR_SCHEMAS.map((s) => s.name).sort()).toEqual([
       'emotionAnnotationSchema',
       'escalationSchema',

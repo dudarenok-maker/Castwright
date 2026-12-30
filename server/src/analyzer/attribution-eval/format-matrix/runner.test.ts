@@ -501,6 +501,31 @@ describe('the halves of a run', () => {
     expect(log).toEqual([]);
   });
 
+  it('refuses the rest where only a language left out of the check remains', async () => {
+    const over = { lists: halvedLists, engine: 'gemini' as const, half: 'rest' as const };
+    const left: Halfway = { build: 'b1', gemini: { en: 'off' } };
+    await expect(runMatrix(options({ ...over, halfway: left }))).rejects.toThrow(
+      'gemini de: not measured at halfway, so there is no rest to run',
+    );
+    expect(log).toEqual([]);
+  });
+
+  it('runs the undecided rest and names a language left out of the check', async () => {
+    const said: string[] = [];
+    await runMatrix(
+      options({
+        lists: halvedLists,
+        engine: 'gemini',
+        half: 'rest',
+        halfway: { build: 'b1', gemini: { en: 'undecided' } },
+        log: (line) => said.push(line),
+      }),
+    );
+    expect(said).toContain('[format-matrix] gemini de: not measured at halfway, so there is no rest to run');
+    expect(log.length).toBeGreaterThan(0);
+    expect(log.some((e) => e.startsWith('de'))).toBe(false);
+  });
+
   it('passes the half on to the run', async () => {
     const list = lists(...german);
     await runMatrix(options({ lists: list, half: 'first' }));

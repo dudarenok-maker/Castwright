@@ -14,7 +14,7 @@ Plan 298 adds a second stage-2 output shape, `analyzer.stage2.outputShape` (`ful
 
 **The default is `compact` since 2026-12-24** (owner decision, ahead of this re-run). B112 now checks a live default instead of gating a flip. **On Gemini** the app did not use the shape from 2026-12-25 to 2026-12-29; since 2026-12-29 it uses it for English, German, Spanish and French. E125 was settled by the #6180 test, which forces the shape (section 5). On the local model the numbered shape was measured by that test and run in the app (section 7). An unset knob means `compact`, so set `full` explicitly wherever a step needs a `full` run.
 
-These rows are run on English only. The language table is `UNIT_LANGUAGES`, one list per analyzer engine (`local`: `en`, `de`, `es`, `fr`, `ja`, `zh`; `gemini`: `en`, `de`, `es`, `fr`; `openai`: `en`); Russian is a follow-up and is only checked here to see it skipped.
+These rows are run on English only. The language table is `UNIT_LANGUAGES`, one list per analyzer engine (`local`: `en`, `de`, `es`, `fr`, `ja`, `zh`, `ru`; `gemini`: `en`, `de`, `es`, `fr`; `openai`: `en`). When these rows were run, on 2026-12-29, Russian was on no list and was only checked to see it skipped; it has been on the `local` list since 2026-12-30 (#6593), so that leg no longer skips on the local model.
 
 There is **no separate control run**: fullB, made inside every `shadow` call, is the control.
 
