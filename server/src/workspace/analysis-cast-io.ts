@@ -36,6 +36,7 @@ import type { CharacterOutput, SentenceOutput } from '../handoff/schemas.js';
 import { StaleRunEpochError } from '../analyzer/errors.js';
 import { currentRunEpochFence, staleRunWriteDropped } from '../store/analysis-run-epoch.js';
 import { readJson, writeJsonAtomic } from './state-io.js';
+import { onRecheck } from './rename-optional.js';
 import { writeJsonAtomicOrdered } from './ordered-write.js';
 import { isSeparatedVoice, markDeclineSeparatedVoice } from './separated-voices.js';
 import { withCastLock } from './cast-lock.js';
@@ -89,14 +90,25 @@ export interface PriorCastSnapshot {
 
 export { PriorCastUnreadableError };
 
+/* #6862 -- absent only when absent at two looks (`onRecheck`): a sync program can hide a file
+   for a moment, and here "absent" means the book has no voices. */
+const readRecheckingAbsence = async (path: string) =>
+  (await onRecheck(async () => {
+    const read = await readJsonWithStatus<{ characters?: Rows }>(path);
+    return read.status === ABSENT ? null : read;
+  })) ?? { value: null, status: ABSENT };
+
 /** The prior cast: cast.json, otherwise the reuse-carryover a Re-parse left - but
     the carryover is used ONLY when cast.json is absent or has `characters: []`;
     an unreadable, unparseable or wrong-shape cast.json throws
-    `PriorCastUnreadableError` (reason `unreadable` | `corrupt`).
+    `PriorCastUnreadableError` (reason `unreadable` | `corrupt`), and so does a
+    carryover that cannot be read (#6862, `unreadable`): "none" would write a cast
+    without the voices that wait in it. Each absent file costs one recheck wait
+    (50 ms) under the lock; a cast.json with rows costs none.
     CALLER HOLDS THE CAST LOCK - this is the lock-free inner read (it moved here
     from `readPriorCastForMerge`, which wraps it in the lock). */
 export async function readPriorCastLockFree(bookDir: string): Promise<PriorCastSnapshot> {
-  const cast = await readJsonWithStatus<{ characters?: Rows }>(castJsonPath(bookDir));
+  const cast = await readRecheckingAbsence(castJsonPath(bookDir));
   if (cast.status === UNREADABLE) throw new PriorCastUnreadableError('unreadable');
   if (cast.status !== ABSENT) {
     // Read, but not a cast: truncated, not JSON, or no `characters` array.
@@ -108,7 +120,10 @@ export async function readPriorCastLockFree(bookDir: string): Promise<PriorCastS
   if (fromCast?.length) {
     return { rows: fromCast, source: 'cast' };
   }
-  const carry = await readJsonWithStatus<{ characters?: Rows }>(castReuseCarryoverJsonPath(bookDir));
+  const carry = await readRecheckingAbsence(castReuseCarryoverJsonPath(bookDir));
+  if (carry.status === UNREADABLE) throw new PriorCastUnreadableError('unreadable', { savedVoices: true });
+  /* A DAMAGED carryover (not JSON, or no `characters`) still counts as none here:
+     stopping to ask first needs a screen change, and is a ticket of its own. */
   const fromCarryover = carry.value?.characters;
   /* #4040 — a reparse carries no emotion variant whose base was redesigned
      since: the merge would write it back into the fresh cast.json. */
@@ -164,7 +179,8 @@ export function sameBookDeclinePredicate(
 
 const isNarratorId = (id: string): boolean => NARRATOR_CHARACTER_IDS.includes(id);
 
-/* The mid-run re-read (snapshot and persist). Absent is an empty cast; a file
+/* The mid-run re-read (snapshot and persist). Absent (at two looks, #6862: a hidden
+   cast.json would lose every row the plan does not add) is an empty cast; a file
    that parses but has no `characters` array is shape-corrupt and throws, the same
    refusal as the run start's (`readPriorCastLockFree`) - overlaying onto `[]`
    would overwrite every user row (#4031 final review I1). Bytes that do not
@@ -173,7 +189,7 @@ const isNarratorId = (id: string): boolean => NARRATOR_CHARACTER_IDS.includes(id
 async function readCurrentCast(bookDir: string): Promise<Rows> {
   let cast: { characters?: Rows } | null;
   try {
-    cast = await readJson<{ characters?: Rows }>(castJsonPath(bookDir));
+    cast = await onRecheck(() => readJson<{ characters?: Rows }>(castJsonPath(bookDir)));
   } catch (err) {
     if (err instanceof SyntaxError) throw new PriorCastUnreadableError('corrupt', { midRun: true });
     throw err;

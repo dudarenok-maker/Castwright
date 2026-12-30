@@ -1199,7 +1199,9 @@ async function readCastRowsForVariants(dir: string): Promise<NonNullable<Variant
   if (cast === UNREADABLE) return UNREADABLE;
   if (cast?.characters?.length) return cast.characters;
   try {
-    return (await readJson<VariantCastFile>(castReuseCarryoverJsonPath(dir)))?.characters ?? [];
+    /* #6862 -- absent only at two looks: the sweep deletes the files of the moods it does not see. */
+    const carried = await onRecheck(() => readJson<VariantCastFile>(castReuseCarryoverJsonPath(dir)));
+    return carried?.characters ?? [];
   } catch (e) {
     console.warn(`[voice-uuid-fork] skipping unreadable cast-reuse-carryover.json in ${dir}: ${(e as Error).message}`);
     return UNREADABLE;

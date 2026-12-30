@@ -475,6 +475,25 @@ describe('reparse handler — reuse/voice carryover (srv-13)', () => {
     expect(readFileSync(carryoverPath(), 'utf8')).toBe(original);
   });
 
+  it('a cast.json hidden for one look still leaves its voices waiting (#6862)', async () => {
+    const old = JSON.stringify({ characters: [{ id: 'wren', voiceId: 'v_old' }] });
+    writeFileSync(carryoverPath(), old);
+    writeFileSync(castPath(), JSON.stringify({ characters: [{ id: 'wren', name: 'Wren', voiceId: 'v_now' }] }));
+    const real = await vi.importActual<typeof import('../workspace/state-io.js')>('../workspace/state-io.js');
+    const { readJson } = await import('../workspace/state-io.js');
+    let looks = 0;
+    const spy = vi.mocked(readJson).mockImplementation(async (p) =>
+      p === castPath() && ++looks === 1 ? null : real.readJson(p),
+    );
+    try {
+      expect((await request(app).post(`/api/books/${bookId}/reparse`)).status).toBe(200);
+    } finally {
+      spy.mockImplementation(real.readJson);
+    }
+    expect(looks).toBe(2);
+    expect(JSON.parse(readFileSync(carryoverPath(), 'utf8')).characters).toMatchObject([{ id: 'wren', voiceId: 'v_now' }]);
+  });
+
   it('keeps designed voices across reparse -> reparse (#4039)', async () => {
     writeFileSync(
       castPath(),

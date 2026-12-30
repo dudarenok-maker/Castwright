@@ -15,7 +15,21 @@ const hooks = vi.hoisted(() => ({
   maxCastDepth: 0,
   bookLockCastDepths: [] as number[],
   libraryProvenance: null as 'cloned' | 'designed' | null,
+  /* The next read of this path finds no file (one look). */
+  hideOnce: null as string | null,
 }));
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const readFile = async (...a: Parameters<typeof actual.readFile>) => {
+    if (a[0] === hooks.hideOnce) {
+      hooks.hideOnce = null;
+      throw Object.assign(new Error('ENOENT: injected'), { code: 'ENOENT' });
+    }
+    return actual.readFile(...a);
+  };
+  return { ...actual, readFile, default: { ...actual, readFile } };
+});
 
 vi.mock('./cast-lock.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./cast-lock.js')>();
@@ -169,6 +183,7 @@ beforeEach(() => {
   mkdirSync(pathJoin(bookDir, '.audiobook'), { recursive: true });
   hooks.castFault = null;
   hooks.libraryProvenance = null;
+  hooks.hideOnce = null;
   hooks.fingerprintFault = false;
   hooks.editsWriteFault = null;
   hooks.castDepth = 0;
@@ -1256,6 +1271,29 @@ describe('fix round 1 (#4031 Task 8 review)', () => {
       expect(out.source).toBe('carryover');
       expect(ids(readCast())).toEqual(['old']);
     });
+  });
+
+  /* #6862 -- mid-run, "no cast.json" would drop every row and voice the overlay does not plan. */
+  it.each([
+    ['writePlanSnapshot', writePlanSnapshot],
+    ['persistPlannedCast', persistPlannedCast],
+  ])('%s: a cast.json hidden for one look keeps every row and voice', async (_name, write) => {
+    const voiced = [row('alice', 'Alice', { voiceUuid: 'U1' }), row('olga', 'Olga', { voiceUuid: 'U2' })];
+    writeCast(voiced);
+    hooks.hideOnce = castJsonPath(bookDir);
+    await write(
+      persistArgs({
+        plan: planOf(join('alice', 'alice'), fresh('dina')),
+        roster: roster(row('alice', 'Alice'), row('dina', 'Dina')),
+        sentences: sentences('alice', 'dina'),
+      }),
+    );
+    expect(hooks.hideOnce).toBeNull();
+    expect(readCast().map((c) => [c.id, c.voiceUuid])).toEqual([
+      ['alice', 'U1'],
+      ['olga', 'U2'],
+      ['dina', undefined],
+    ]);
   });
 
   it('Minor 1: an edits-write failure after cast.json landed still hands the caller the outcome', async () => {

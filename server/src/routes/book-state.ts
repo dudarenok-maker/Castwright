@@ -37,6 +37,7 @@ import {
   stateJsonPath,
 } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
+import { onRecheck } from '../workspace/rename-optional.js';
 import {
   CAST_REVISION_FIELDS,
   CHANGELOG_REVISION_FIELDS,
@@ -1879,9 +1880,13 @@ async function applyReparse(
        that needs the wider Promise.allSettled reshape this ticket
        deliberately doesn't take. */
     withCastLock(bookDir, async () => {
-      const existingCast = await readJson<{
-        characters?: Array<{ id?: string; name?: string } & Record<string, unknown>>;
-      }>(castJsonPath(bookDir)).catch((err) => {
+      /* #6862 -- absent only at two looks: a cast.json hidden for a moment would be deleted
+         below with its voices saved nowhere. */
+      const existingCast = await onRecheck(() =>
+        readJson<{
+          characters?: Array<{ id?: string; name?: string } & Record<string, unknown>>;
+        }>(castJsonPath(bookDir)),
+      ).catch((err) => {
         if (err instanceof SyntaxError || (err as { name?: string })?.name === 'SyntaxError') {
           return null;
         }

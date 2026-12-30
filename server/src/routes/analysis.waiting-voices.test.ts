@@ -1,0 +1,179 @@
+/* #6862 -- after a Re-parse a book's voices wait in cast-reuse-carryover.json. A run that
+   could not read that file once took the voices for "none", wrote a cast without them and
+   finished normally. Driven through the real main and subset jobs with one failed file read.
+   The mock blocks are the ones `__test-helpers__/analysis-job-harness.ts` requires. */
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+/* Before any import binds BOOKS_ROOT: the harness books live in this workspace. */
+const WORKSPACE = vi.hoisted(() => {
+  const fs = process.getBuiltinModule('node:fs');
+  const os = process.getBuiltinModule('node:os');
+  const path = process.getBuiltinModule('node:path');
+  process.env.WORKSPACE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'audiobook-6862-ws-'));
+  return process.env.WORKSPACE_DIR;
+});
+afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+
+/* Read number `nth` of the file called `name` fails with `code`; every other read is real. */
+const fault = vi.hoisted(() => ({ name: '', nth: 0, code: '', reads: 0 }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const readFile = async (...a: Parameters<typeof actual.readFile>) => {
+    if (fault.name && String(a[0]).endsWith(fault.name)) {
+      fault.reads += 1;
+      if (fault.reads === fault.nth) {
+        throw Object.assign(new Error(`${fault.code}: injected, open '${String(a[0])}'`), { code: fault.code });
+      }
+    }
+    return actual.readFile(...a);
+  };
+  return { ...actual, readFile, default: { ...actual, readFile } };
+});
+
+import {
+  NARR,
+  cleanupBook,
+  mkBook,
+  readCast,
+  resetHarness,
+  runJob,
+  setPhase0Hook,
+  type HarnessBook,
+  type Row,
+} from './__test-helpers__/analysis-job-harness.js';
+import {
+  PRIOR_VOICES_UNREADABLE_MESSAGE,
+  PRIOR_VOICES_UNREADABLE_REMEDIATION,
+} from '../workspace/prior-cast-error.js';
+
+/* Passthroughs; the harness installs one-shot failures on top. */
+vi.mock('../workspace/state-io.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/state-io.js')>();
+  return { ...actual, readJson: vi.fn(actual.readJson) };
+});
+vi.mock('../store/cast-id-history.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../store/cast-id-history.js')>();
+  return { ...actual, retireCharacterId: vi.fn(actual.retireCharacterId) };
+});
+vi.mock('./ollama-health.js', () => ({
+  detectOllamaDevice: vi.fn(async () => 'cuda'),
+  unloadResidentOllama: vi.fn(async () => {}),
+}));
+vi.mock('../gpu/analyzer-device-state.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../gpu/analyzer-device-state.js')>()),
+  setLastKnownAnalyzerDevice: vi.fn(),
+}));
+vi.mock('../analyzer/select-analyzer.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../analyzer/select-analyzer.js')>();
+  return {
+    ...actual,
+    selectAnalyzerForPhase: (opts: Parameters<typeof actual.selectAnalyzerForPhase>[0]) =>
+      (opts.phase === 'phase1' && (globalThis as Record<string, unknown>).__single_matcher_phase1) ||
+      actual.selectAnalyzerForPhase(opts),
+    isPerPhaseModelSelectionActive: () => false,
+  };
+});
+
+const CAST = 'cast.json';
+const WAITING = 'cast-reuse-carryover.json';
+
+const voiced = (id: string, name: string): Row => ({
+  id,
+  name,
+  voiceId: `v_${id}`,
+  voiceUuid: `uuid-${id}`,
+  voiceState: 'locked',
+  voiceStyle: `${name}'s persona`,
+  overrideTtsVoices: { qwen: { name: `qwen-uuid-${id}` } },
+});
+/* Wren is in the re-analysed roster ("Wren Ashby"), Olga is not. */
+const VOICES = [voiced('w2', 'Wren'), voiced('olga', 'Olga')];
+
+describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left waiting (%s job)', { timeout: 90_000 }, (kind) => {
+  const books: HarnessBook[] = [];
+  const origRetries = process.env.STAGE2_COVERAGE_RETRIES;
+  const path = (b: HarnessBook, file: string): string => join(b.bookDir, '.audiobook', file);
+  /** A book as a Re-parse leaves it: no cast.json, the voices in the waiting file. */
+  const reparsed = (): HarnessBook => {
+    const b = mkBook([]);
+    books.push(b);
+    rmSync(path(b, CAST));
+    writeFileSync(path(b, WAITING), JSON.stringify({ characters: VOICES }));
+    return b;
+  };
+  const failRead = (name: string, nth: number, code: string): void => {
+    Object.assign(fault, { name, nth, code, reads: 0 });
+  };
+  const expectEveryVoice = (b: HarnessBook): void => {
+    const cast = readCast(b.bookDir);
+    for (const v of VOICES) expect(cast.find((c) => c.id === v.id)).toMatchObject(v);
+  };
+
+  beforeEach(() => {
+    process.env.STAGE2_COVERAGE_RETRIES = '0';
+    failRead('', 0, '');
+  });
+  afterEach(async () => {
+    failRead('', 0, '');
+    vi.restoreAllMocks();
+    resetHarness();
+    if (origRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
+    else process.env.STAGE2_COVERAGE_RETRIES = origRetries;
+    for (const b of books.splice(0)) await cleanupBook(b);
+  });
+
+  /* The run start reads the file twice: for the prior, and again under the lock that writes
+     cast.json (`materialisePriorAtRunStart`). */
+  it.each([1, 2])('busy at read %i: the run stops, writes no cast, leaves the file, and the next run has every voice', async (nth) => {
+    const b = reparsed();
+    const before = readFileSync(path(b, WAITING));
+    const analysed = vi.fn();
+    setPhase0Hook(analysed);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    failRead(WAITING, nth, 'EBUSY');
+
+    const events = await runJob(kind)(b);
+
+    expect(events.some((e) => e.kind === 'result')).toBe(false);
+    expect(fault.reads).toBe(nth); // the fault fired, and nothing read the file after it
+    const errors = events.filter((e) => e.kind === 'error');
+    expect(errors).toMatchObject([
+      {
+        code: 'cast-unreadable',
+        message: PRIOR_VOICES_UNREADABLE_MESSAGE,
+        remediation: PRIOR_VOICES_UNREADABLE_REMEDIATION,
+      },
+    ]);
+    expect(JSON.stringify(errors)).not.toMatch(/EBUSY|\.audiobook|audiobook-6862/);
+    expect(analysed).not.toHaveBeenCalled();
+    expect(existsSync(path(b, CAST))).toBe(false);
+    expect(readFileSync(path(b, WAITING)).equals(before)).toBe(true);
+
+    const next = await runJob(kind)(b);
+    expect(next.some((e) => e.kind === 'result')).toBe(true);
+    expectEveryVoice(b);
+  });
+
+  it.each([1, 2])('hidden for one look (read %i): the run goes on with every voice', async (nth) => {
+    const b = reparsed();
+    failRead(WAITING, nth, 'ENOENT');
+    const events = await runJob(kind)(b);
+    expect(events.some((e) => e.kind === 'result')).toBe(true);
+    expectEveryVoice(b);
+    expect(fault.reads).toBeGreaterThan(nth);
+  });
+
+  /* The waiting file stays after its voices are back in cast.json, so it can hold older ones. */
+  it.each([1, 2])('a cast.json hidden for one look (read %i) is not replaced by the older waiting voices', async (nth) => {
+    const b = reparsed();
+    writeFileSync(path(b, WAITING), JSON.stringify({ characters: [{ id: 'w2', name: 'Wren', voiceId: 'v_old' }] }));
+    writeFileSync(path(b, CAST), JSON.stringify({ characters: [NARR, ...VOICES] }));
+    failRead(CAST, nth, 'ENOENT');
+    const events = await runJob(kind)(b);
+    expect(events.some((e) => e.kind === 'result')).toBe(true);
+    expectEveryVoice(b);
+    expect(fault.reads).toBeGreaterThan(nth);
+  });
+});
