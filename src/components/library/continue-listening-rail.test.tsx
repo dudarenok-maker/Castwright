@@ -86,12 +86,28 @@ describe('ContinueListeningRail', () => {
   });
 
   it('play badge mirrors group-hover with group-active for touch press feedback (fe-39)', () => {
-    render(<ContinueListeningRail items={[item()]} onOpen={noop} onFinish={noop} onHide={noop} />);
+    render(
+      <ContinueListeningRail
+        items={[item()]}
+        covers={{ b1: '/api/books/b1/cover' }}
+        onOpen={noop}
+        onFinish={noop}
+        onHide={noop}
+      />,
+    );
     const card = screen.getByRole('button', { name: /Continue listening to The Coalfall Commission/i });
     const badge = card.querySelector('span.bg-white\\/20');
     expect(badge).not.toBeNull();
     expect(badge!.className).toContain('group-hover:bg-white/35');
     expect(badge!.className).toContain('group-active:bg-white/35');
+  });
+
+  it('#6806 — backs the play icon with a dark fill on the pale no-cover placeholder', () => {
+    render(<ContinueListeningRail items={[item()]} onOpen={noop} onFinish={noop} onHide={noop} />);
+    const card = screen.getByRole('button', { name: /Continue listening to The Coalfall/i });
+    const badge = card.querySelector('svg.text-white')!.parentElement!;
+    expect(badge).toHaveClass('bg-black/35', 'group-hover:bg-black/50', 'group-active:bg-black/50');
+    expect(badge).not.toHaveClass('bg-white/20');
   });
 });
 

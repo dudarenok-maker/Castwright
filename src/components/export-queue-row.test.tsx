@@ -160,3 +160,16 @@ describe('ExportQueueRow — Remove only on a finished export (#6068)', () => {
     expect(screen.getByTitle('Remove')).toBeEnabled();
   });
 });
+
+describe('ExportQueueRow — format badge (#6806)', () => {
+  it('draws the peach M4A badge in on-peach text', () => {
+    render(<ExportQueueRow item={item({ format: 'm4a' })} />);
+    expect(screen.getByText('M4A')).toHaveClass('text-on-peach');
+    expect(screen.getByText('M4A')).not.toHaveClass('text-white');
+  });
+
+  it('keeps white on the darker badges', () => {
+    render(<ExportQueueRow item={item({ format: 'm4b' })} />);
+    expect(screen.getByText('M4B')).toHaveClass('text-white');
+  });
+});

@@ -7,6 +7,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { act, render, screen, within, fireEvent, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { uiSlice } from '../store/ui-slice';
 import { castSlice } from '../store/cast-slice';
 import { analysisSlice, analysisActions } from '../store/analysis-slice';
@@ -957,5 +958,29 @@ describe('ConfirmCastView — a preset row behind a shared card (#6259)', () => 
     expect(screen.getByRole('heading', { name: 'Wren' }).closest('article')!).not.toHaveTextContent(
       'bf_emma',
     );
+  });
+});
+
+/* #6840 — the card's key handler also took keys pressed on its buttons. */
+describe.each([
+  ['Enter', '{Enter}'],
+  ['Space', ' '],
+])('ConfirmCastView — %s on a character card (#6840)', (_, key) => {
+  it('picks "Generate fresh" without opening the profile', async () => {
+    const onOpenProfile = vi.fn();
+    renderView({ onOpenProfile });
+    const tile = screen.getByRole('button', { name: /Generate fresh/ });
+    tile.focus();
+    await userEvent.keyboard(key);
+    expect(tile).toHaveClass('border-peach');
+    expect(onOpenProfile).not.toHaveBeenCalled();
+  });
+
+  it('opens the profile from the card itself', async () => {
+    const onOpenProfile = vi.fn();
+    renderView({ onOpenProfile });
+    screen.getByRole('button', { name: 'Open profile for Marlow' }).focus();
+    await userEvent.keyboard(key);
+    expect(onOpenProfile).toHaveBeenCalledWith('marlow');
   });
 });

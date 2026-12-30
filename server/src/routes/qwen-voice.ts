@@ -39,7 +39,7 @@ import {
   utimesSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { findBookByBookId, requireBookStateLanguage, BookLanguageUnsetError } from '../workspace/scan.js';
+import { findBookByBookId, findStatelessBookDirByBookId, requireBookStateLanguage, BookLanguageUnsetError } from '../workspace/scan.js';
 import { BOOK_GONE, peekBook, withBookOp, withBookOps, type BookHandle } from '../workspace/book-op-lock.js';
 import { runBookJob } from '../workspace/book-jobs.js';
 import { sidecarLanguageName } from '../tts/language.js';
@@ -69,6 +69,7 @@ import {
   withOwnVoice,
   hasSlot,
   slotOnLinkFile,
+  voiceFileGone,
   voiceLinkId,
   withoutQwenSlot,
   withoutVoiceLink,
@@ -120,7 +121,8 @@ import {
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import { createWorkspaceCastLoader, hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
-import { characterHasClonedSlot, hasClonedProvenance } from '../tts/clone-engines.js';
+import type { ReuseHydratable } from '../tts/hydrate-reused-voice.js';
+import { characterHasClonedSlot, hasClonedProvenance, libraryVoiceForEngine } from '../tts/clone-engines.js';
 import { declinesVoice } from '../store/declined-voice.js';
 import {
   type VoiceHolds,
@@ -245,6 +247,69 @@ async function isLentMyVoiceSlot(c: CastCharacter): Promise<boolean> {
 /** Does this row hold a My voice of its own (one a link did not lend it)? */
 export async function hasOwnMyVoiceQwenSlot(c: CastCharacter): Promise<boolean> {
   return hasMyVoiceQwenSlot(c) && !(await isLentMyVoiceSlot(c));
+}
+
+/* #6821 -- the row with the voice its link gives it: a linked row with no Qwen slot speaks with its
+   source's. Any other row is answered as it is, the same object. An emotion is made from that voice,
+   and is refused when it is one from My voices. The result is never saved (`storeLinkedVoice` reads
+   its own). */
+async function withLinkedVoice(c: CastCharacter): Promise<CastCharacter> {
+  return (await hydrateCastReusedVoices([c]))[0];
+}
+
+/* #6821 -- refuse an emotion for a linked row (`stored`; `row` is what `withLinkedVoice` made of it)
+   that has no voice to make it from:
+   - Its slot, or its uuid while it has no slot, names a missing file. The render plays the linked
+     voice meanwhile, and storing that would replace her own for good. A uuid that is only left over
+     looks the same. A My voice that the link lent plays its library file instead (#4948).
+   - Its link gives no voice: the slot the emotion writes would count before the link once that has
+     a voice again. Two rows play a voice of their own that stays: one on its Coqui voice from My
+     voices, and one with a pick in the old format whose linked book or character is gone.
+   A clone has its own refusal. */
+async function refuseIfNoBaseVoice(stored: CastCharacter, row: CastCharacter): Promise<void> {
+  const from = (row as BorrowableRow).matchedFrom as { bookId?: string; characterId?: string } | null | undefined;
+  if (!from?.bookId || characterHasClonedSlot(row)) return;
+  const own = stored.overrideTtsVoices?.qwen;
+  if (!own?.libraryUuid && (own?.name || stored.voiceUuid) && (await voiceFileGone(qwenStorageKey(stored, stored.id)))) {
+    throw new RetryableForkError(
+      `The voice file of "${row.name ?? row.id}" is missing, so the emotion was not saved. ` +
+        'Try again when the file is back, or design a new voice for this character first.',
+    );
+  }
+  const slot = row.overrideTtsVoices?.qwen;
+  if (slot?.name || slot?.libraryUuid) return;
+  if (row.ttsEngine === 'coqui' && libraryVoiceForEngine(row, 'coqui')) return;
+  if (hasSlot(row)) {
+    const located = await findBookByBookId(from.bookId);
+    if (!located && !(await findStatelessBookDirByBookId(from.bookId))) return;
+    const rows = located && (await readJson<CastFile>(castJsonPath(located.bookDir)).catch(() => null))?.characters;
+    if (rows && !rows.some((r) => r.id === from.characterId)) return;
+  }
+  throw new RetryableForkError(await noLinkedVoiceRefusal(row));
+}
+
+/* #6821 -- why the link of `row` gives it no Qwen voice, and what to do. */
+async function noLinkedVoiceRefusal(row: CastCharacter): Promise<string> {
+  const name = row.name ?? row.id;
+  if (libraryVoiceForEngine(row, 'coqui')) {
+    return (
+      `"${name}" has a Coqui voice from My voices and no Qwen voice to make an emotion from, ` +
+      'so the emotion was not saved. Design a voice for this character first.'
+    );
+  }
+  const load = createWorkspaceCastLoader();
+  let source: ReuseHydratable | undefined = row as ReuseHydratable;
+  for (let hop = 0; hop < 8; hop += 1) {
+    const from: ReuseHydratable['matchedFrom'] = source?.matchedFrom;
+    if (!from?.bookId) break;
+    source = (await load(from.bookId))?.find((c) => c.id === from.characterId);
+    if (source && characterHasClonedSlot(source)) return clonedVariantRefusal(name);
+  }
+  return (
+    `"${name}" is linked to a character whose voice cannot be found right now, so the emotion was not saved. ` +
+    'Try again when the linked book is ready, or ' +
+    (row.voiceUuid ? 'save this character first if you designed a new voice for it.' : 'design a voice for this character first.')
+  );
 }
 
 export function myVoiceVariantRefusal(name: string): string {
@@ -385,6 +450,7 @@ async function writeEmotionVariant(
     const scopedUuid = await separatedUuidOf(character);
     const linkId = voiceLinkId(character, cast.characters);
     const apart = await apartFromOrigin({ bookDir, characterId });
+    const isOrigin = (c: CastCharacter, dir: string) => c.id === characterId && resolve(dir) === resolve(bookDir);
     /* #4948 -- which My voice rows were only lent their slot. Read before the write walk, whose
        callback is synchronous. Only an origin on a library key can match one. */
     const lentKey = (c: CastCharacter, dir: string): string => JSON.stringify([dir, c.id, myVoiceLinkOf(c)]);
@@ -407,6 +473,9 @@ async function writeEmotionVariant(
         return c; // unchanged — this book's own write correctly declined
       }
       if (hasMyVoiceQwenSlot(c) && !lent.has(lentKey(c, dir))) return c; // #4948 -- a row's own My voice takes no variant
+      /* #6821 -- a linked row with no slot speaks through its link, and gets the emotion through it
+         too: a slot of its own would count before the link. */
+      if (!c.overrideTtsVoices?.qwen && (c as BorrowableRow).matchedFrom?.bookId && !isOrigin(c, dir)) return c;
       /* #3992 — a variant anchored on one base cannot belong to a row with a
          different base (a declined, forked row still shares the voiceId). Compared
          by storage key, so a legacy row (no uuid) and a separated one never trade
@@ -599,31 +668,75 @@ function familyPath(kind: 'pt' | 'json' | 'wav', name: string): string {
       : qwenVoiceWavPath(name);
 }
 
+const BASE_FAMILY: ReadonlyArray<['pt' | 'json' | 'wav', string]> = [
+  ['pt', ''],
+  ['json', ''],
+  ['pt', '__1.7b'],
+  ['wav', '__master'],
+];
+
+const existsNow = (path: string): Promise<boolean> =>
+  stat(path).then(
+    () => true,
+    (e: NodeJS.ErrnoException) => e.code !== 'ENOENT',
+  );
+
+/* #6677 -- the keys with no base file on two looks, one shared wait between them: voices nobody
+   designed. A key with any base file is not among them, and is copied as if this never ran. */
+async function keysWithoutBaseFiles(keys: string[]): Promise<Set<string>> {
+  let bare = keys;
+  const hasBaseFile = async (key: string): Promise<boolean> =>
+    (
+      await Promise.all(
+        BASE_FAMILY.map(([kind, suffix]) => existsNow(familyPath(kind, `${key}${suffix}`))),
+      )
+    ).some(Boolean);
+  await onRecheck(async () => {
+    const found = await Promise.all(bare.map(hasBaseFile));
+    bare = bare.filter((_, i) => !found[i]);
+    return bare.length === 0;
+  });
+  return new Set(bare);
+}
+
 /* #3992 — copy the base artifact family of `oldKey` to `newKey` (never the
    emotion variants). Returns the files written, for cleanup. Only an ABSENT
-   source (ENOENT) is skipped (a voice nobody designed yet has nothing to copy);
+   source (ENOENT, twice: the absent members get one shared recheck, #6677, and
+   `late` receives those only it saw; `bare`, two looks have already found no file, gets the
+   recheck only if this look finds one) is skipped (a voice nobody designed yet has
+   nothing to copy);
    any other failure (EBUSY, EPERM, ENOSPC, or the destination already existing)
    removes what was copied so far and rethrows, so the caller never stamps a uuid
    whose `.pt` is missing. The rethrown fs error carries an absolute path: every
    route that reaches it curates it through `requestFailureMessageFs`. */
-async function copyBaseFamily(oldKey: string, newKey: string): Promise<string[]> {
-  const family: Array<['pt' | 'json' | 'wav', string]> = [
-    ['pt', ''],
-    ['json', ''],
-    ['pt', '__1.7b'],
-    ['wav', '__master'],
-  ];
+async function copyBaseFamily(
+  oldKey: string,
+  newKey: string,
+  late?: Set<string>,
+  bare = false,
+): Promise<string[]> {
   const copied: string[] = [];
-  for (const [kind, suffix] of family) {
-    const dest = familyPath(kind, `${newKey}${suffix}`);
-    try {
-      await copyFile(familyPath(kind, `${oldKey}${suffix}`), dest, fsConstants.COPYFILE_EXCL);
-      copied.push(dest);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; // source absent
-      await removeFiles(copied);
-      throw e;
+  let pending = BASE_FAMILY;
+  for (let pass = 0; pass < 2 && pending.length > 0; pass++) {
+    if (pass > 0 && bare && copied.length === 0) break;
+    if (pass > 0) await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
+    const absent: Array<(typeof BASE_FAMILY)[number]> = [];
+    for (const [kind, suffix] of pending) {
+      const dest = familyPath(kind, `${newKey}${suffix}`);
+      try {
+        await copyFile(familyPath(kind, `${oldKey}${suffix}`), dest, fsConstants.COPYFILE_EXCL);
+        copied.push(dest);
+        if (pass > 0) late?.add(dest);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+          absent.push([kind, suffix]); // source absent
+          continue;
+        }
+        await removeFiles(copied);
+        throw e;
+      }
     }
+    pending = absent;
   }
   await stampKeyVoiceId(newKey).catch((e) =>
     console.error('[qwen-voice] could not record the copied key in the voice json', e),
@@ -646,35 +759,39 @@ const removeFiles = async (files: string[]): Promise<void> => {
    `__1.7b` / `__master` suffixes are never taken for one. Same contract as
    copyBaseFamily: returns the files written; any failure removes what this call
    copied and rethrows, so the caller never stamps a row whose variants are
-   half-copied. */
+   half-copied. One OneDrive-hidden file can miss the listing or its copy, so both
+   are done again after one shared wait (#6677). */
 async function copyVariantFamilies(oldKey: string, newKey: string): Promise<string[]> {
   const dir = dirname(qwenVoicePtPath(oldKey));
-  const names = new Set<string>();
-  try {
-    const present = new Set(await readdir(dir));
-    for (const e of VARIANT_EMOTIONS) {
-      for (const s of VARIANT_MEMBERS) {
-        if (present.has(`${oldKey}__${e}${s}`)) names.add(`${oldKey}__${e}${s}`);
-      }
-    }
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw e;
-  }
+  const wanted = VARIANT_EMOTIONS.flatMap((e) => VARIANT_MEMBERS.map((s) => `${oldKey}__${e}${s}`));
   const copied: string[] = [];
-  for (const name of names) {
-    const dest = join(dir, `${newKey}${name.slice(oldKey.length)}`);
+  const done = new Set<string>();
+  for (let pass = 0; pass < 2; pass++) {
+    if (pass > 0) await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
+    let present: Set<string>;
     try {
-      await copyFile(join(dir, name), dest, fsConstants.COPYFILE_EXCL);
-      copied.push(dest);
-      /* a copy keeps its source's mtime on Windows: stamp it now so the startup
-         sweep's age guard reads it as the fresh file it is */
-      const now = new Date();
-      await utimes(dest, now, now);
+      present = new Set(await readdir(dir));
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; // removed since the listing
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return copied;
       await removeFiles(copied);
       throw e;
+    }
+    for (const name of wanted) {
+      if (done.has(name) || !present.has(name)) continue;
+      const dest = join(dir, `${newKey}${name.slice(oldKey.length)}`);
+      try {
+        await copyFile(join(dir, name), dest, fsConstants.COPYFILE_EXCL);
+        copied.push(dest);
+        done.add(name);
+        /* a copy keeps its source's mtime on Windows: stamp it now so the startup
+           sweep's age guard reads it as the fresh file it is */
+        const now = new Date();
+        await utimes(dest, now, now);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; // removed since the listing
+        await removeFiles(copied);
+        throw e;
+      }
     }
   }
   return copied;
@@ -702,6 +819,7 @@ export async function mintVoiceCopy(
   withVariants: boolean,
   moved = false,
   groupRoot?: string,
+  bare = false,
 ): Promise<VoiceCopy> {
   const voiceUuid = nanoid();
   const key = `qwen-${voiceUuid}`;
@@ -715,8 +833,11 @@ export async function mintVoiceCopy(
     /* A stamp, not the empty record: a copy is not a "Don't reuse" voice, so a series
        rebaseline still unifies the row it lands on (#6392). */
     await recordSeparatedVoice(voiceUuid, UNNAMED_OWN_STAMP);
-    files = await copyBaseFamily(sourceKey, key);
-    if (withVariants) files = [...files, ...(await copyVariantFamilies(sourceKey, key))];
+    files = await copyBaseFamily(sourceKey, key, undefined, bare);
+    /* #6677 -- with no base `.pt`, looked for twice, the call fails below: no mood pass. */
+    if (withVariants && files.includes(qwenVoicePtPath(key))) {
+      files = [...files, ...(await copyVariantFamilies(sourceKey, key))];
+    }
     const after = savesOf(sourceKey);
     if (before.active > 0 || after.active > 0 || after.begun !== before.begun) {
       throw new RetryableForkError('That voice is being saved right now; try again.');
@@ -750,8 +871,8 @@ export async function mintVoicesForBookCopy(
     /* Not withDeclineMark: that also ends a voice two characters of the copy share. */
     return { ...row, declinedVoiceFrom: from.includes(originalBookId) ? from : [...from, originalBookId] } as MarkedCharacter;
   });
-  /* #6665 -- a miss would copy a My voices voice. Asked of every row at once, so the second
-     looks of a big cast wait together. */
+  /* #6665 -- a miss would copy a My voices voice. Asked of every row at once, so these second
+     looks wait together. */
   const onEntry = await Promise.all(next.map((row) => isLibraryVoiceUuidOnRecheck(row.voiceUuid)));
   const groups = new Map<string, number[]>();
   const cloneKeys = new Set<string>();
@@ -772,12 +893,13 @@ export async function mintVoicesForBookCopy(
     }
   };
   try {
+    /* A clone's file is never copied, whichever row on it asks. */
+    const bare = await keysWithoutBaseFiles([...groups.keys()].filter((key) => !cloneKeys.has(key)));
     for (const [key, members] of groups) {
-      /* A clone's file is never copied, whichever row on it asks. */
       if (cloneKeys.has(key)) continue;
       let copy: Pick<VoiceCopy, 'voiceUuid' | 'key' | 'emotions'>;
       try {
-        const made = await mintVoiceCopy(key, true, true);
+        const made = await mintVoiceCopy(key, true, true, undefined, bare.has(key));
         undos.push(made.undo);
         copy = made;
       } catch (e) {
@@ -898,6 +1020,25 @@ export async function readRowForDesign(
       throw e;
     }
     return next;
+  });
+}
+
+/* #6821 -- an emotion is about to land for a row that speaks through its link: the row takes the
+   linked voice, as a cast save would copy it (book-state.ts), so that its neutral lines keep `key`.
+   When the landing then fails, the row keeps that copy and sounds the same. */
+async function storeLinkedVoice(bookDir: string, characterId: string, key: string): Promise<void> {
+  await withCastLock(bookDir, async () => {
+    const cast = await readJson<CastFile>(castJsonPath(bookDir));
+    const at = cast?.characters?.findIndex((c) => c.id === characterId) ?? -1;
+    if (!cast || at < 0) throw new CharacterGoneError();
+    const [next] = await hydrateCastReusedVoices(
+      [cast.characters[at]],
+      createWorkspaceCastLoader({ failClosed: true }),
+    );
+    const voiced = !!next.overrideTtsVoices?.qwen && !hasMyVoiceQwenSlot(next);
+    if (!voiced || qwenStorageKey(next, characterId) !== key) throw new DesignVoiceChangedError();
+    cast.characters[at] = next;
+    await writeJsonAtomic(castJsonPath(bookDir), cast);
   });
 }
 
@@ -1523,7 +1664,7 @@ function renameSyncWithRetry(src: string, dest: string): void {
     } catch (e) {
       const code = (e as { code?: string }).code;
       if (!code || !RETRYABLE_CODES.has(code) || attempt === delays.length) throw e;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delays[attempt]);
+      sleepSync(delays[attempt]);
     }
   }
 }
@@ -1536,7 +1677,7 @@ const fileSha = (path: string): string | null => {
   }
 };
 function recordMintPrints(prints: Map<string, string | null>, files: string[]): void {
-  for (const f of files) prints.set(f, fileSha(f));
+  for (const f of files) prints.set(f, shaOnRecheck(f));
 }
 function refreshVariantCopies(
   c: CastCharacter,
@@ -1553,20 +1694,32 @@ function refreshVariantCopies(
       src: join(dir, `${oldKey}__${emotion}${s}`),
       dest: join(dir, `${newKey}__${emotion}${s}`),
     }));
-    if (members.some((m) => fileSha(m.dest) !== (prints.get(m.dest) ?? null))) continue; // not the mint's
-    const changed = members.some((m) => {
-      const src = fileSha(m.src);
-      return src !== null && src !== (prints.get(m.dest) ?? null);
-    });
-    if (!changed) continue;
+    let lost = false;
+    const changed = (): boolean =>
+      members.some((m) => {
+        const src = fileSha(m.src);
+        if (src === null && prints.get(m.dest)) lost = true;
+        return src !== null && src !== (prints.get(m.dest) ?? null);
+      });
+    if (!changed()) {
+      /* #6677 -- a source the mint copied and that reads as absent now gets a second look */
+      if (!lost) continue;
+      sleepSync(ABSENT_RECHECK_MS);
+      if (!changed()) continue;
+    }
+    const found = members.map((m) => fileSha(m.dest));
+    if (found.includes(null)) sleepSync(ABSENT_RECHECK_MS); // #6677
+    if (members.some((m, i) => (found[i] ?? fileSha(m.dest)) !== (prints.get(m.dest) ?? null))) continue; // not the mint's
     for (const r of replaceFamilyMembers(members)) {
       if (!prints.has(r.dest) || prints.get(r.dest) === null) copied.push(r.dest);
       prints.set(r.dest, r.sha);
     }
   }
 }
-/* Replace each `dest` with its `src`, a member whose src is absent skipped. Each is
-   staged (copy, stamped fresh) next to its destination, and each destination it
+/* Replace each `dest` with its `src`, a member whose src is absent (at both looks, one
+   shared wait apart, #6677) skipped. A destination gets the same second look before it is
+   taken to have nothing to back up. Each is staged
+   (copy, stamped fresh) next to its destination, and each destination it
    replaces is backed up, before any rename; if a rename still fails after its
    retries, the members already replaced are put back from their backups (or removed,
    when there was none) and the error rethrown, so a failed refresh never leaves a mix
@@ -1579,14 +1732,18 @@ function replaceFamilyMembers(
   const staged: Array<{ tmp: string; dest: string; bak: string | null; sha: string | null }> = [];
   const keepBak = new Set<string>();
   try {
+    const paths = members.flatMap((m) => [m.src, m.dest]);
+    const seen = new Set(paths.filter((p) => existsSync(p)));
+    if (seen.size < paths.length) sleepSync(ABSENT_RECHECK_MS);
+    const there = (p: string): boolean => seen.has(p) || existsSync(p);
     for (const m of members) {
-      if (!existsSync(m.src)) continue;
+      if (!there(m.src)) continue;
       const tmp = `${m.dest}.mint-${nanoid(8)}.tmp`;
-      const bak = existsSync(m.dest) ? `${m.dest}.mint-${nanoid(8)}.tmp` : null;
+      const bak = there(m.dest) ? `${m.dest}.mint-${nanoid(8)}.tmp` : null;
       staged.push({ tmp, dest: m.dest, bak, sha: null });
       copyFileSync(m.src, tmp, fsConstants.COPYFILE_EXCL);
       utimesSync(tmp, new Date(), new Date()); // a copy keeps its source's mtime on Windows
-      staged[staged.length - 1].sha = fileSha(tmp);
+      staged[staged.length - 1].sha = shaOnRecheck(tmp);
       if (bak) {
         copyFileSync(m.dest, bak, fsConstants.COPYFILE_EXCL);
         utimesSync(bak, new Date(), new Date());
@@ -1974,8 +2131,9 @@ export async function separateVoiceLocked(
         : await splitRecord(bookDir, fresh, scan, oldKey, holds),
   );
   let copied: string[];
+  const late = new Set<string>();
   try {
-    copied = await copyBaseFamily(oldKey, `qwen-${newUuid}`);
+    copied = await copyBaseFamily(oldKey, `qwen-${newUuid}`, late);
   } catch (e) {
     await forgetSeparatedVoice(newUuid);
     throw e;
@@ -1985,8 +2143,10 @@ export async function separateVoiceLocked(
      moves onto the empty key like any other, UNLESS a landing, promote or mint of
      that key was saving it across the copy (a first save: absent until its
      rename — a redesign renames over the old file, so its source is whole): then
-     the step fails, retryably, before anything is written. */
-  if (!copied.includes(qwenVoicePtPath(`qwen-${newUuid}`))) {
+     the step fails, retryably, before anything is written. A `.pt` only the recheck
+     saw counts as missing here: it may be that first save landing (#6677). */
+  const newPt = qwenVoicePtPath(`qwen-${newUuid}`);
+  if (!copied.includes(newPt) || late.has(newPt)) {
     const savesAfter = savesOf(oldKey);
     if (savesBefore.active > 0 || savesAfter.active > 0 || savesAfter.begun !== savesBefore.begun) {
       await removeFiles(copied);
@@ -3245,9 +3405,13 @@ async function landStagedDesign(
     mayShare && c?.voiceUuid && (await isOrdinarySeriesVoice(c)) && !(await exists(qwenVoicePtPath(`qwen-${c.voiceUuid}`)))
       ? { linkId: c.voiceId ?? c.id, uuid: c.voiceUuid }
       : undefined;
+  /* #6821 -- a preview of an emotion stores nothing on the row, which may still speak through its
+     link. */
+  const baseKeyOf = async (row: CastCharacter): Promise<string> =>
+    qwenStorageKey(p.emotion ? await withLinkedVoice(row) : row, p.characterId);
   /* Why this design may not land on `row`; decided again under the lock. */
   const refusalOf = async (row: CastCharacter): Promise<Error | undefined> => {
-    const base = qwenStorageKey(row, p.characterId);
+    const base = await baseKeyOf(row);
     if (base !== watcher.key) return new DesignVoiceChangedError();
     if (p.skipIfSlotted && row.overrideTtsVoices?.qwen?.name) return new DesignSlotTakenError();
     /* #4074 -- before anything is written: a refusal here leaves the key, its rev and
@@ -3265,7 +3429,7 @@ async function landStagedDesign(
     if (!row) throw new CharacterGoneError();
     const refusal = await refusalOf(row);
     if (refusal) throw refusal;
-    const base = qwenStorageKey(row, p.characterId);
+    const base = await baseKeyOf(row);
     if (!p.preview && !newKey) await refuseIfGroupAppeared(p, base); // #6597
     const designed = p.emotion ? `${base}__${p.emotion}` : base;
     const voiceId = p.preview ? previewVoiceIdFor(designed, p.bookId, p.characterId) : designed;
@@ -3425,8 +3589,10 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       /* P11-5 — the key this design may land on, read with the anchor under the
          book's cast lock as the span starts (a separation writes under it). */
       const watcher = await withCastLock(p.bookDir, async () => {
-        const start = (await readJson<CastFile>(castJsonPath(p.bookDir)))?.characters?.find((c) => c.id === p.characterId);
-        if (!start) throw new CharacterGoneError();
+        const stored = (await readJson<CastFile>(castJsonPath(p.bookDir)))?.characters?.find((c) => c.id === p.characterId);
+        if (!stored) throw new CharacterGoneError();
+        const start = p.emotion ? await withLinkedVoice(stored) : stored; // #6821
+        if (p.emotion) await refuseIfNoBaseVoice(stored, start);
         baseVoiceId = qwenStorageKey(start, p.characterId);
         const w: DesignWatcher = {
           key: baseVoiceId,
@@ -3463,8 +3629,10 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       /* Before the uuid step: a key some other writer changed during the render
          (a link) would send the mint across the wrong link. */
       const rows = (await readJson<CastFile>(castJsonPath(p.bookDir)))?.characters ?? [];
-      const now = rows.find((c) => c.id === p.characterId);
-      if (!now) throw new CharacterGoneError();
+      const stored = rows.find((c) => c.id === p.characterId);
+      if (!stored) throw new CharacterGoneError();
+      const now = p.emotion ? await withLinkedVoice(stored) : stored; // #6821
+      if (p.emotion) await refuseIfNoBaseVoice(stored, now);
       /* #4072 -- another book's design of this link minted and stamped the row mid-render. */
       if (qwenStorageKey(now, p.characterId) === watcher.mintedTo) watcher.key = watcher.mintedTo;
       if (qwenStorageKey(now, p.characterId) !== watcher.key) throw new DesignVoiceChangedError();
@@ -3485,6 +3653,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       let current = now;
       let movedFrom: string | undefined;
       if (!p.preview && now.voiceId && now.voiceId !== watcher.linkId) throw new DesignVoiceChangedError();
+      if (!p.preview && now !== stored) await storeLinkedVoice(p.bookDir, p.characterId, watcher.key);
       /* #6429 -- one of a group (a row with a voice of its own and the rows that follow it) takes
          the whole group off a file another character renders, a row with a "Don't reuse" mark
          included, so it needs no separation of its own below. Only when the design is about to
@@ -3541,8 +3710,9 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       /* Review pass 3 (D) -- a preview in an unconfirmed book mints and separates
          nothing either: it stages under the row's current key, and Keep
          (isolateForKeep) separates or mints and carries it. So does a preview of a row
-         that borrows its link: the uuid step would move the rows on that link id. */
-      const stagedOnly = !!p.preview && (!confirmed || borrowsVoiceLink(now, rows));
+         that borrows its link: the uuid step would move the rows on that link id. #6821 -- and of a
+         row that speaks through its link, whose uuid is not on disk. */
+      const stagedOnly = !!p.preview && (!confirmed || now !== stored || borrowsVoiceLink(now, rows));
       const step: UuidStep = stagedOnly
         ? { uuid: now.voiceUuid ?? undefined, separated: false }
         : p.emotion
@@ -3781,14 +3951,16 @@ qwenVoiceRouter.post(
       });
     }
     /* #6243 -- drops a borrowed voice link first, so everything below works on the row's own voice. */
-    const character = await readRowForDesign(bookDir, characterId, !!emotion, true);
-    if (!character) {
+    const stored = await readRowForDesign(bookDir, characterId, !!emotion, true);
+    if (!stored) {
       return res.status(404).json({ error: `Character "${characterId}" not found.` });
     }
+    /* #6821 -- the voice an emotion is made from is the one she speaks with, through her link too. */
+    const character = emotion ? await withLinkedVoice(stored) : stored;
 
     /* #4948 -- refused before the persona step, which can write cast.json. A clone keeps its
        own refusal below. */
-    if (emotion && !characterHasClonedSlot(character) && (await hasOwnMyVoiceQwenSlot(character))) {
+    if (emotion && !characterHasClonedSlot(character) && (character === stored ? await hasOwnMyVoiceQwenSlot(stored) : hasMyVoiceQwenSlot(character))) {
       return res.status(409).json({ error: myVoiceVariantRefusal(character.name ?? characterId) });
     }
 
@@ -3799,6 +3971,7 @@ qwenVoiceRouter.post(
     let persona: string;
     try {
       persona = await resolveVariantPersona(character, characterId, personaFromBody, emotion);
+      if (emotion && !persona) await refuseIfNoBaseVoice(stored, character); // the persona may be the linked one's
     } catch (e) {
       if (e instanceof RetryableForkError) return res.status(500).json({ error: requestFailureMessageFs(e, e.message) });
       throw e;
@@ -3880,7 +4053,10 @@ qwenVoiceRouter.post(
            one this write could touch: scan this book only (a torn confirmed mate would
            otherwise refuse the take with a 500). */
         (await seriesClonedOnRowsVoice(character, located.state?.castConfirmed === true ? (seriesInfo ?? undefined) : undefined, bookDir).catch(
-          (e) => nameUnreadableSeriesBook({ bookId, bookDir, characterId, emotion }, e),
+          async (e) => {
+            await refuseIfNoBaseVoice(stored, character); // #6821 -- the book in the way may be the linked one
+            return nameUnreadableSeriesBook({ bookId, bookDir, characterId, emotion }, e);
+          },
         )));
     } catch (e) {
       if (e instanceof RetryableForkError) return res.status(500).json({ error: requestFailureMessageFs(e, e.message) });

@@ -16,6 +16,7 @@ import { changeLogSlice } from './change-log-slice';
 import { revisionsSlice } from './revisions-slice';
 import { notificationsSlice } from './notifications-slice';
 import { queueSlice } from './queue-slice';
+import { bookMetaSlice } from './book-meta-slice';
 import { createStreamRunner, type StreamRunner } from './generation-stream-runner';
 import { loadedBookSlice } from './loaded-book-slice';
 import { holdChapterRows } from './loaded-book-slice.test-helpers';
@@ -62,6 +63,7 @@ function makeStore() {
       notifications: notificationsSlice.reducer,
       loadedBook: loadedBookSlice.reducer,
       queue: queueSlice.reducer,
+      bookMeta: bookMetaSlice.reducer,
     },
   });
 }
@@ -903,5 +905,39 @@ describe('generation-stream-runner — replayed chapter_complete (#6724)', () =>
       [3, false],
       [1, false],
     ]);
+  });
+});
+
+/* #5609 — the read under way may predate the render, and the tick cannot be applied. */
+describe('generation-stream-runner — a chapter finishes for a book the page does not hold', () => {
+  it('marks that book for a full read, once per finished chapter', () => {
+    const { store, runner } = makeRunner();
+    holdChapterRows(store, 'other');
+    runner.open('b1', 'kokoro-v1', { chapterIds: [1], force: true }, { chapterId: 1 });
+    const tick = onTickFor('b1', 1);
+    tick({ type: 'progress', chapterId: 1 } as never);
+    expect(store.getState().bookMeta.needsFullRead).toEqual({});
+    tick({ type: 'chapter_complete', chapterId: 1 } as never);
+    expect(store.getState().bookMeta.needsFullRead).toEqual({ b1: 1 });
+  });
+
+  it('marks it too when the new take is live and only its details are owed', () => {
+    const { store, runner } = makeRunner();
+    holdChapterRows(store, 'other');
+    runner.open('b1', 'kokoro-v1', { chapterIds: [1], force: true }, { chapterId: 1 });
+    const tick = onTickFor('b1', 1);
+    tick({ type: 'chapter_failed', chapterId: 1, code: 'synth' } as never);
+    expect(store.getState().bookMeta.needsFullRead).toEqual({});
+    tick({ type: 'chapter_failed', chapterId: 1, code: 'take_details_pending' } as never);
+    expect(store.getState().bookMeta.needsFullRead).toEqual({ b1: 1 });
+  });
+
+  it('marks nothing while the page holds the book', () => {
+    const { store, runner } = makeRunner();
+    holdChapterRows(store, 'b1');
+    store.dispatch(chaptersSlice.actions.setChapters([ch(1)]));
+    runner.open('b1', 'kokoro-v1', { chapterIds: [1], force: true }, { chapterId: 1 });
+    onTickFor('b1', 1)({ type: 'chapter_complete', chapterId: 1 } as never);
+    expect(store.getState().bookMeta.needsFullRead).toEqual({});
   });
 });

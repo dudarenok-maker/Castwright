@@ -234,7 +234,7 @@ export function VoiceEnginePicker({
               data-testid="qwen-design-voice"
               className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold transition-colors min-h-[44px] fine-pointer:min-h-0 ${
                 designPlaying
-                  ? 'bg-magenta text-white hover:bg-magenta/90'
+                  ? 'bg-magenta text-canvas hover:bg-magenta/90'
                   : 'bg-magenta/10 text-magenta hover:bg-magenta/20 disabled:opacity-50 disabled:cursor-not-allowed'
               }`}
             >

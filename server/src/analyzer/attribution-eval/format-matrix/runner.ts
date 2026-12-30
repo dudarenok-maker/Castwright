@@ -178,6 +178,16 @@ export function halfOf(manifest: Passage[], passage: Passage): Half {
   return firstHalf(manifest).has(passage.id) ? 'first' : 'rest';
 }
 
+/** The languages of these passages the halfway check left out for the engine,
+    having no result of them. Only `en` and the other languages are halved, and
+    local English is not. */
+export function notMeasured(passages: Passage[], engine: Engine, halfway: Halfway): string[] {
+  const halved = passages.filter(
+    (p) => p.group === 'other' || (p.group === 'en' && engine === 'gemini'),
+  );
+  return [...new Set(halved.map((p) => p.language))].filter((l) => !halfway[engine]?.[l]).sort();
+}
+
 /* Whether a passage is run for one half on one engine. The local model had run
    all of English before the halves, so that is not halved. With no `halfway`
    the rest is every language's, which only `status` asks for. */
@@ -646,6 +656,16 @@ export async function runMatrix(opts: RunOptions): Promise<RunSummary> {
 
   if (opts.half === 'rest') requireSameBuild(requireHalfway(opts.halfway), opts.header.build);
   const work = workList(opts.lists, opts.group, opts.engine, opts.half, opts.halfway);
+  if (opts.half === 'rest') {
+    const selected = selectPassages(opts.lists, opts.group);
+    const left = notMeasured(selected, opts.engine, requireHalfway(opts.halfway));
+    if (left.length) {
+      const names = left.map((l) => `${opts.engine} ${l}`).join(', ');
+      const said = `${names}: not measured at halfway, so there is no rest to run`;
+      if (!work.length) throw new SetupError(said);
+      log(`[format-matrix] ${said}`);
+    }
+  }
   const loaded = new Map<string, Loaded>();
   for (const { passage } of work) {
     if (!loaded.has(passage.id)) loaded.set(passage.id, load(passage, opts));

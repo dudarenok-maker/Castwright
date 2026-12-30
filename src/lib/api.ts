@@ -683,6 +683,8 @@ export interface StreamArgs {
         back to a synthetic per-line average. */
     duration?: string;
   }>;
+  /** Mock-only: false once `getChapters` returns another book's rows. */
+  holdsBook?: () => boolean;
   onTick: (ev: GenerationTick & { type: GenerationTick['type'] }) => void;
   /** Mock-only: number of chapters to keep in-flight in parallel. Mirrors the
       server's `GEN_WORKERS` (default 1 — see plan 87 archive). The
@@ -1474,7 +1476,7 @@ export async function mockGetBookState(
       : MOCK_BOOK_STATES.get(bookId) ?? null;
   const withRevisions = stored
     ? {
-        ...stored,
+        ...mockWithSpeakers(stored),
         ...(hasMockRevisions(bookId) ? { revisions: getMockRevisions(bookId) } : {}),
         sliceRevisions: mockSliceRevisions(bookId, stored),
       }
@@ -1957,11 +1959,50 @@ function safeOnTick(onTick: StreamArgs['onTick']): StreamArgs['onTick'] {
   };
 }
 
-function mockStreamGeneration({
+/* The server reads `completedSlugs` from the audio on disk, so a later
+   book-state read has to show a chapter the mock has rendered. */
+function mockMarkRendered(bookId: string, chapterId: number): void {
+  const prev = MOCK_BOOK_STATES.get(bookId);
+  const slug = prev?.state.chapters.find((c) => c.id === chapterId)?.slug;
+  if (!prev || !slug || prev.completedSlugs.includes(slug)) return;
+  MOCK_BOOK_STATES.set(bookId, { ...prev, completedSlugs: [...prev.completedSlugs, slug] });
+}
+
+/* The requested chapters of the mock's own copy of the book, as queued rows. */
+function mockStoredRows(
+  bookId: string,
+  chapterIds: number[] | undefined,
+): ReturnType<NonNullable<StreamArgs['getChapters']>> {
+  return (MOCK_BOOK_STATES.get(bookId)?.state.chapters ?? [])
+    .filter((c) => !c.excluded && chapterIds?.includes(c.id))
+    .map((c) => ({
+      id: c.id,
+      title: c.title,
+      duration: c.duration,
+      state: 'queued' as const,
+      progress: 0,
+      characters: {},
+    }));
+}
+
+/* The server takes who speaks in each chapter from the saved manuscript. */
+function mockWithSpeakers(res: BookStateResponse): BookStateResponse {
+  const sentences = res.manuscriptEdits?.sentences;
+  if (!sentences?.length) return res;
+  const byChapter: Record<number, string[]> = {};
+  for (const s of sentences) {
+    const ids = (byChapter[s.chapterId] ??= []);
+    if (!ids.includes(s.characterId)) ids.push(s.characterId);
+  }
+  return { ...res, chapterCharacters: byChapter };
+}
+
+export function mockStreamGeneration({
   bookId,
   chapterIds,
   review,
   getChapters,
+  holdsBook,
   onTick: rawOnTick,
   mockGenConcurrency,
 }: StreamArgs): () => void {
@@ -2018,8 +2059,23 @@ function mockStreamGeneration({
      chapter; only that chapter's completion is asked about review. */
   const reviewChapterId = review && chapterIds?.length === 1 ? chapterIds[0] : null;
 
+  /* The server renders its own copy of the book, whatever the page shows. While
+     the page shows another book, advance the last rows seen of this one. */
+  let ownRows: ReturnType<NonNullable<StreamArgs['getChapters']>> = [];
+
   const tick = () => {
-    const chapters = getChapters?.() ?? [];
+    const elsewhere = holdsBook?.() === false;
+    /* A stream opened while another book is open has seen no rows of its own. */
+    if (elsewhere && ownRows.length === 0) ownRows = mockStoredRows(bookId, chapterIds);
+    const away = elsewhere && ownRows.length > 0;
+    const rows = away ? ownRows : (getChapters?.() ?? []);
+    if (holdsBook?.()) {
+      ownRows = rows.filter((c) => chapterIds?.includes(c.id)).map((c) => ({ ...c }));
+    }
+    /* The server renders only what was asked for. With more than one worker the
+       mock stands in for the other streams too, so it takes any queued row. */
+    const chapters =
+      targetK === 1 && chapterIds?.length ? rows.filter((c) => chapterIds.includes(c.id)) : rows;
     const inFlight = chapters.filter((c) => c.state === 'in_progress');
     const queued = chapters.filter((c) => c.state === 'queued');
 
@@ -2070,6 +2126,8 @@ function mockStreamGeneration({
          pre-canned duration when present; falls back to a synthetic
          ~5 s-per-line value otherwise. */
       const isComplete = nextProgress >= 1;
+      if (away) Object.assign(active, { progress: nextProgress, state: isComplete ? 'done' : 'in_progress' });
+      if (isComplete) mockMarkRendered(bookId, active.id);
       const mockDurationSec =
         active.duration && active.duration !== '00:00'
           ? parseDuration(active.duration)
@@ -2118,6 +2176,7 @@ function mockStreamGeneration({
     const slotsToFill = Math.max(0, targetK - stillInFlight);
     const toPromote = queued.slice(0, Math.min(slotsToFill, queued.length));
     for (const nextUp of toPromote) {
+      if (away) nextUp.state = 'in_progress';
       onTick({
         type: 'progress',
         chapterId: nextUp.id,
@@ -11016,6 +11075,16 @@ export interface VoiceLibraryUsageEntry {
   characterName: string;
   /** Set when the book uses a saved copy of the deleted clone (#4952). */
   viaCopy?: { voiceUuid: string; name: string };
+  /** Set when the character has no such voice of her own and plays it through her
+      link to this one (#6610). */
+  viaLink?: { bookId: string; characterId: string };
+}
+/** Who uses the voice. A yes sends `usageDigest` back; `listChanged` when the list is
+    no longer the one that was answered (#6610). */
+export interface VoiceLibraryUsageReport {
+  usage: VoiceLibraryUsageEntry[];
+  usageDigest: string;
+  listChanged?: boolean;
 }
 export interface VoiceLibraryPatch {
   name?: string;
@@ -11123,9 +11192,10 @@ export class VoiceLibraryScanBlindError extends Error {
 
 async function realDeleteVoiceLibrary(
   voiceUuid: string,
-  opts?: { confirm?: boolean },
-): Promise<VoiceLibraryDeleteResult | { usage: VoiceLibraryUsageEntry[] }> {
-  const qs = opts?.confirm ? '?confirm=1' : '';
+  opts?: { confirm?: boolean; usageDigest?: string },
+): Promise<VoiceLibraryDeleteResult | VoiceLibraryUsageReport> {
+  const yes = { confirm: '1', ...(opts?.usageDigest ? { usageDigest: opts.usageDigest } : {}) };
+  const qs = opts?.confirm ? `?${new URLSearchParams(yes)}` : '';
   const res = await fetch(`/api/voice-library/${encodeURIComponent(voiceUuid)}${qs}`, {
     method: 'DELETE',
   });
@@ -11500,11 +11570,12 @@ export async function mockRetryCloneEngine(
    409 usage path the real DELETE route returns. */
 export async function mockDeleteVoiceLibrary(
   voiceUuid: string,
-  opts?: { confirm?: boolean },
-): Promise<VoiceLibraryDeleteResult | { usage: VoiceLibraryUsageEntry[] }> {
+  opts?: { confirm?: boolean; usageDigest?: string },
+): Promise<VoiceLibraryDeleteResult | VoiceLibraryUsageReport> {
   await wait(60);
-  if (voiceUuid === 'lib-used' && !opts?.confirm) {
-    return { usage: MOCK_VOICE_LIBRARY_USAGE };
+  const usageDigest = 'mock-usage';
+  if (voiceUuid === 'lib-used' && !(opts?.confirm && opts.usageDigest === usageDigest)) {
+    return { usage: MOCK_VOICE_LIBRARY_USAGE, usageDigest };
   }
   mockVoiceLibraryEntries = mockVoiceLibraryEntries.filter((e) => e.voiceUuid !== voiceUuid);
   return { deleted: true };

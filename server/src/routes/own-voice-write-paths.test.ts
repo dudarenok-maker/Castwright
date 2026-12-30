@@ -741,7 +741,8 @@ it('a name the row with the id still carries holds a row when another row gives 
 });
 
 /* A link to an earlier book, a voice of her own by the mark and no Qwen slot: the row renders the
-   linked voice, so a variant leaves it as main does and only a full design gives her another. */
+   linked voice, so a variant is made from it (#6821), on a copy of her own as with a slot, and only
+   a full design gives her another. */
 const toOwnWithoutSlot: Record<string, () => Promise<unknown>> = {
   'My voices assigned then removed': async () => {
     await post('Book One', 'wren/voice-override-linked', { override: { engine: 'qwen', name: KEY } });
@@ -776,17 +777,19 @@ describe('a design over a linked row with her own voice and no slot (#6283)', ()
   }
   const ways = Object.keys(toOwnWithoutSlot);
 
-  it.each(ways)('%s: a variant is added to the linked voice', async (way) => {
+  it.each(ways)('%s: a variant is made from the voice she speaks with', async (way) => {
     const { before, holder } = await reach(way);
     expect((await variant('angry')).status).toBe(200);
 
     const after = readRow('Book Two', 'wren-sparrow');
-    expect(after).toMatchObject({
-      voiceId: 'wren',
-      matchedFrom: before.matchedFrom,
-      voiceState: before.voiceState,
-    });
-    expect(after.voiceUuid).toBe(before.voiceUuid);
+    expect(after).toMatchObject({ matchedFrom: before.matchedFrom, voiceState: before.voiceState });
+    expect(after).not.toHaveProperty('voiceId');
+    /* My voices leaves her on the shared uuid, which names a file, so the render plays that one. A
+       preset leaves her ids alone (#6798): with no uuid she speaks with the linked voice. */
+    const [uuid, voice] =
+      way === 'My voices assigned then removed' ? ['wren-uuid', 'WREN-VOICE'] : [undefined, 'ZERO-VOICE'];
+    expect(before.voiceUuid).toBe(uuid);
+    expect(readPt(`qwen-${after.voiceUuid}`)).toBe(voice);
     expect(variantNames(after)).toEqual(['angry']);
     expect(readRow('Book One', 'wren')).toEqual(holder);
     expect(readPt(KEY)).toBe('WREN-VOICE');
@@ -824,8 +827,7 @@ describe('a design over a linked row with her own voice and no slot (#6283)', ()
     expect((await variant('sad')).status).toBe(200);
 
     const after = readRow('Book Two', 'wren-sparrow');
-    expect(after).toMatchObject({ voiceId: 'wren', ownVoiceId: 'wren' });
-    expect(after).not.toHaveProperty('voiceUuid');
+    expect(readPt(`qwen-${after.voiceUuid}`)).toBe('ZERO-VOICE');
     expect(variantNames(after)).toEqual(['angry', 'sad']);
   });
 });

@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
@@ -520,6 +520,9 @@ describe('an emotion variant designed after a cast save copied the linked voice 
   };
   /** Open, save a cast edit, design the variant: the rows the tab holds then. */
   const designed = async (S: string, how: string, source: Row): Promise<Row[]> => {
+    const { qwenVoicePtPath } = await import('../workspace/paths.js');
+    mkdirSync(dirname(qwenVoicePtPath('qwen-eliza')), { recursive: true });
+    writeFileSync(qwenVoicePtPath('qwen-eliza'), 'base'); // the voice the emotion is made from (#6821)
     writeBook(S, 'Source', [eliza({ voiceId: 'eliza', voiceStyle: 'a calm alto', ...source })]);
     writeBook(S, 'Later', [eliza(link(S, 'Source'))]);
     const rows = await save(S, 'Later', (await openBook(S, 'Later')).map((r) => ({ ...r, name: 'Eliza B.' })));

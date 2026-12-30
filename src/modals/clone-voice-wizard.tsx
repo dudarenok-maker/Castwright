@@ -153,7 +153,7 @@ export function CloneVoiceWizard({ onClose }: Props) {
                   </button>
                 )}
                 {fidelityWarning && (
-                  <p data-testid="clone-voice-wizard-fidelity-warning" className="text-[11px] text-amber-600 font-medium">
+                  <p data-testid="clone-voice-wizard-fidelity-warning" className="text-[11px] text-amber-700 font-medium">
                     ⚠ {fidelityWarning}
                   </p>
                 )}

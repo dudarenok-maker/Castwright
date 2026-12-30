@@ -8,9 +8,10 @@
    match-source line stacked below. */
 
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { configureStore } from '@reduxjs/toolkit';
+import { configureStore, type Middleware } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { act, render, screen, within, fireEvent, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { uiSlice } from '../store/ui-slice';
 import { castSlice } from '../store/cast-slice';
 import { analysisSlice, analysisActions } from '../store/analysis-slice';
@@ -4301,6 +4302,131 @@ describe('CastView — a rejected merge-suggestion accept re-reads the cast (pla
     ]);
     err.mockRestore();
   });
+
+  it.each(['succeeds', 'fails'])(
+    'sends one accept for two clicks, and offers Merge again when it %s',
+    async (outcome) => {
+    const { manuscriptSlice } = await import('../store/manuscript-slice');
+    const { loadedBookSlice } = await import('../store/loaded-book-slice');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(api.listMergeSuggestions).mockResolvedValueOnce([
+      { sourceId: 'marrow', targetId: 'narrator', reason: 'alias' } as never,
+    ]);
+    vi.mocked(api.acceptMergeSuggestion).mockClear();
+    vi.mocked(api.getBookState).mockClear();
+    let finish!: () => void;
+    vi.mocked(api.acceptMergeSuggestion).mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          finish = () =>
+            outcome === 'succeeds'
+              ? resolve({ characters: [narrator] } as never)
+              : reject(new Error('retirement failed'));
+        }),
+    );
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        castDesign: castDesignSlice.reducer,
+        manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
+        notifications: notificationsSlice.reducer,
+      },
+    });
+    store.dispatch(uiSlice.actions.openBook({ id: 'b_current', status: 'voices_pending' }));
+    store.dispatch(manuscriptSlice.actions.resetForBook('b_current'));
+    store.dispatch(castSlice.actions.hydrateCharacters([narrator, marrow]));
+    render(
+      <Provider store={store}>
+        <CastView
+          characters={[narrator, marrow]}
+          setCharacters={() => {}}
+          library={library}
+          title="The Northern Star"
+          onOpenProfile={() => {}}
+          onShowMatchDetail={() => {}}
+          driftEvents={[]}
+          onShowDrift={() => {}}
+          onContinueToManuscript={() => {}}
+        />
+      </Provider>,
+    );
+    const merge = await screen.findByTestId('merge-suggestion-merge');
+    fireEvent.click(merge);
+    fireEvent.click(merge);
+    expect(api.acceptMergeSuggestion).toHaveBeenCalledTimes(1);
+    expect(merge).toBeDisabled();
+    expect(store.getState().notifications.toasts).toEqual([]);
+
+    await act(async () => {
+      finish();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    if (outcome === 'succeeds') {
+      expect(screen.queryByTestId('merge-suggestion-merge')).toBeNull();
+      expect(store.getState().notifications.toasts).toEqual([]);
+    } else {
+      expect(screen.getByTestId('merge-suggestion-merge')).toBeEnabled();
+    }
+    err.mockRestore();
+    },
+  );
+
+  it('sends no accept while a queued save cannot be sent (#5609)', async () => {
+    const { manuscriptSlice } = await import('../store/manuscript-slice');
+    const { loadedBookSlice } = await import('../store/loaded-book-slice');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(api.listMergeSuggestions).mockResolvedValueOnce([
+      { sourceId: 'marrow', targetId: 'narrator', reason: 'alias' } as never,
+    ]);
+    vi.mocked(api.acceptMergeSuggestion).mockClear();
+    vi.mocked(api.getBookState).mockClear();
+    const unsent: Middleware = () => (next) => (action) =>
+      (action as { type?: string }).type === 'persistence/flushBook'
+        ? Promise.resolve({ failedSlices: ['cast'] })
+        : next(action);
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        castDesign: castDesignSlice.reducer,
+        manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
+        notifications: notificationsSlice.reducer,
+      },
+      middleware: (gDM) => gDM().concat(unsent),
+    });
+    store.dispatch(uiSlice.actions.openBook({ id: 'b_current', status: 'voices_pending' }));
+    store.dispatch(manuscriptSlice.actions.resetForBook('b_current'));
+    store.dispatch(castSlice.actions.hydrateCharacters([narrator, marrow]));
+    render(
+      <Provider store={store}>
+        <CastView
+          characters={[narrator, marrow]}
+          setCharacters={() => {}}
+          library={library}
+          title="The Northern Star"
+          onOpenProfile={() => {}}
+          onShowMatchDetail={() => {}}
+          driftEvents={[]}
+          onShowDrift={() => {}}
+          onContinueToManuscript={() => {}}
+        />
+      </Provider>,
+    );
+    fireEvent.click(await screen.findByTestId('merge-suggestion-merge'));
+    await waitFor(() =>
+      expect(store.getState().notifications.toasts.map((t) => t.message)).toEqual([
+        expect.stringMatching(/weren.t merged/),
+      ]),
+    );
+    expect(api.acceptMergeSuggestion).not.toHaveBeenCalled();
+    expect(api.getBookState).not.toHaveBeenCalled();
+    /* The card stays, so the accept can be tried again. */
+    expect(screen.getByTestId('merge-suggestion-merge')).toBeInTheDocument();
+    err.mockRestore();
+  });
 });
 
 /* Plan 291 (#4031), Task 12 — while the book's cast is read-only (an analysis
@@ -5269,5 +5395,36 @@ describe('CastView — preset rows that share a voiceId (#6259)', () => {
       "This book's language can't use Kokoro voices. Pick a voice from another engine.",
     ]);
     expect(api.setVoiceOverride).not.toHaveBeenCalled();
+  });
+});
+
+/* #6840 — the desktop select box was a span with no tab stop. */
+describe('CastView desktop select box (#6840)', () => {
+  const boxInRow = () =>
+    within(screen.getByTestId('cast-row-narrator')).getByRole('button', {
+      name: /^(Select|Deselect) Narrator$/,
+    });
+
+  it.each([
+    ['Enter', '{Enter}'],
+    ['Space', ' '],
+  ])('toggles once on %s without opening the row', async (_, key) => {
+    const onOpenProfile = vi.fn();
+    renderView({ onOpenProfile });
+    const box = boxInRow();
+    expect(box).toHaveAttribute('aria-pressed', 'false');
+    box.focus();
+    await userEvent.keyboard(key);
+    expect(box).toHaveAttribute('aria-pressed', 'true');
+    expect(box).toHaveAccessibleName('Deselect Narrator');
+    await userEvent.keyboard(key);
+    expect(box).toHaveAttribute('aria-pressed', 'false');
+    expect(onOpenProfile).not.toHaveBeenCalled();
+  });
+
+  it('has a 44px target on touch devices', () => {
+    renderView();
+    expect(boxInRow().className).toContain('coarse-pointer:w-11');
+    expect(boxInRow().className).toContain('coarse-pointer:h-11');
   });
 });

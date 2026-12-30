@@ -51,7 +51,13 @@ import {
 import { promoteCharacterVoice } from '../store/voice-library-slice';
 import { CompareCastModal } from '../modals/compare-cast-modal';
 import { RebaselineModalContainer } from '../modals/rebaseline-modal';
-import { handleCastIdentityBusy, rehydrateCastAfterAnalysis, selectCastIdentityPaused } from '../store/cast-gate';
+import {
+  handleCastIdentityBusy,
+  rehydrateCastAfterAnalysis,
+  selectCastIdentityPaused,
+  mergeKeepingSaves,
+  SAVE_FAILED_BEFORE_MERGE,
+} from '../store/cast-gate';
 import {
   DuplicateReviewModal,
   type DuplicateReviewPair,
@@ -1025,9 +1031,20 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
     if (mergeBusy) return;
     setMergeBusy(true);
     try {
-      const res = await api.mergeCharacters({ bookId, sourceId: source.id, targetId: target.id });
-      if (selectHoldsBook(store.getState(), bookId)) // #3519
-        dispatch(castActions.applyMerge({ characters: res.characters }));
+      await dispatch(
+        mergeKeepingSaves(
+          bookId,
+          () => api.mergeCharacters({ bookId, sourceId: source.id, targetId: target.id }),
+          (res) =>
+            dispatch(
+              castActions.applyMerge({
+                characters: res.characters,
+                sourceId: source.id,
+                targetId: target.id,
+              }),
+            ),
+        ),
+      );
       setSelectedVoiceIds([]);
       dispatch(
         notificationsActions.pushToast({
@@ -1040,13 +1057,17 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
       /* R55 — refused while an analysis runs: the read-only path. */
       if (dispatch(handleCastIdentityBusy(bookId, err))) return;
       console.error('[voices] merge failed', err);
+      /* #5609 — a queued save that cannot be sent stops the merge before the request. */
+      const unsent = (err as Error).message === SAVE_FAILED_BEFORE_MERGE;
       /* Plan 291 (C3) — a failed merge may have finished its other writes:
          re-read the cast. */
-      void dispatch(rehydrateCastAfterAnalysis(bookId));
+      if (!unsent) void dispatch(rehydrateCastAfterAnalysis(bookId));
       dispatch(
         notificationsActions.pushToast({
           kind: 'error',
-          message: `Couldn’t merge "${source.name}" into "${target.name}". Try again.`,
+          message: unsent
+            ? SAVE_FAILED_BEFORE_MERGE
+            : `Couldn’t merge "${source.name}" into "${target.name}". Try again.`,
           dedupeKey: `voices-merge-error:${bookId}:${target.id}`,
         }),
       );
@@ -1160,7 +1181,7 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
               onClick={() => dispatch(uiActions.openRebaselineModal({ bookId: currentBookId }))}
               data-testid="open-rebaseline"
               title="Move the principal cast onto bespoke Qwen voices across the whole series"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-magenta text-white text-sm font-semibold hover:bg-magenta/90 transition-colors min-h-[44px] fine-pointer:min-h-0"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-magenta text-canvas text-sm font-semibold hover:bg-magenta/90 transition-colors min-h-[44px] fine-pointer:min-h-0"
             >
               <IconSparkle className="w-4 h-4" /> Rebaseline the series
             </button>
@@ -1974,7 +1995,7 @@ function VoiceFamilySection({
                       onClick={() => onRebaselineSeries(repBookId)}
                       data-testid={`rebaseline-series-${sg.series}`}
                       title="Move the principal cast onto bespoke Qwen voices across this series"
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-magenta text-white text-[11px] font-semibold hover:bg-magenta/90 transition-colors min-h-[44px] fine-pointer:min-h-0"
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-magenta text-canvas text-[11px] font-semibold hover:bg-magenta/90 transition-colors min-h-[44px] fine-pointer:min-h-0"
                     >
                       <IconSparkle className="w-3.5 h-3.5" /> Rebaseline the series
                     </button>
@@ -2132,7 +2153,7 @@ function QwenStatusSection({
                       onClick={() => onRebaselineSeries(repBookId)}
                       data-testid={`rebaseline-series-${sg.series}`}
                       title="Move the principal cast onto bespoke Qwen voices across this series"
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-magenta text-white text-[11px] font-semibold hover:bg-magenta/90 transition-colors min-h-[44px] fine-pointer:min-h-0"
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-magenta text-canvas text-[11px] font-semibold hover:bg-magenta/90 transition-colors min-h-[44px] fine-pointer:min-h-0"
                     >
                       <IconSparkle className="w-3.5 h-3.5" /> Rebaseline the series
                     </button>

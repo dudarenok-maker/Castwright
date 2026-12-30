@@ -1985,7 +1985,7 @@ function SegmentRow({
                   e.stopPropagation();
                   onShowDetails();
                 }}
-                className="md:hidden inline-flex items-center gap-1 px-3 min-h-11 py-1 rounded-md bg-peach text-ink text-xs font-semibold"
+                className="md:hidden inline-flex items-center gap-1 px-3 min-h-11 py-1 rounded-md bg-peach text-on-peach text-xs font-semibold"
               >
                 Details
               </button>
