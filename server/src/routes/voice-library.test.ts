@@ -1462,6 +1462,81 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
     expect((await pending).status).toBe(200);
   });
 
+  /* Plan 317 row 71 (#6610): the slot has only a name; the render finds the
+     entry's file through the row's voiceUuid. */
+  it('a row that plays the file through its voiceUuid: 409 lists it and nothing changes; confirmed, slot, uuid and file go', async () => {
+    const artifacts = await seedFullVoiceArtifacts('own-file');
+    const bookDir = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-one', [
+      {
+        id: 'char-marlow',
+        name: 'Marlow',
+        voiceUuid: 'own-file',
+        overrideTtsVoices: { qwen: { name: 'qwen-own-file' } },
+      },
+    ]);
+    const files = [join(artifacts.entryDir, 'voice.json'), artifacts.ptPath, paths.castJsonPath(bookDir)];
+    const before = files.map((f) => readFileSync(f, 'utf8'));
+
+    const first = await request(app).delete('/api/voice-library/own-file');
+
+    expect(first.status).toBe(409);
+    expect(first.body.usage).toEqual([
+      { bookId: 'book-one', bookTitle: 'Book One', characterId: 'char-marlow', characterName: 'Marlow' },
+    ]);
+    expect(files.map((f) => readFileSync(f, 'utf8'))).toEqual(before);
+
+    const confirmed = await request(app).delete('/api/voice-library/own-file?confirm=1');
+
+    expect(confirmed.status).toBe(200);
+    expect(JSON.parse(readFileSync(paths.castJsonPath(bookDir), 'utf8')).characters).toEqual([
+      { id: 'char-marlow', name: 'Marlow', overrideTtsVoices: {} },
+    ]);
+    expect(existsSync(artifacts.ptPath)).toBe(false);
+  });
+
+  it("a row that plays a linked copy's file through its voiceUuid is listed with viaCopy", async () => {
+    await seedFullVoiceArtifacts('clone-own');
+    const copy = await seedFullVoiceArtifacts('copy-own');
+    const consent = {
+      personName: 'Dad',
+      relationship: 'family-with-permission' as const,
+      permittedUse: 'personal' as const,
+      attestedAt: '2026-01-01T00:00:00.000Z',
+      attestedBy: 'me',
+    };
+    await vl.updateEntry('clone-own', (e) => (e ? { ...e, provenance: 'cloned', consent } : null));
+    await vl.updateEntry('copy-own', (e) =>
+      e ? { ...e, name: 'Copy', provenance: 'cloned', consent, clonedFrom: 'clone-own' } : null,
+    );
+    const bookDir = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-one', [
+      {
+        id: 'char-marlow',
+        name: 'Marlow',
+        voiceUuid: 'copy-own',
+        overrideTtsVoices: { qwen: { name: 'qwen-copy-own' } },
+      },
+    ]);
+
+    const first = await request(app).delete('/api/voice-library/clone-own');
+
+    expect(first.status).toBe(409);
+    expect(first.body.usage).toEqual([
+      {
+        bookId: 'book-one',
+        bookTitle: 'Book One',
+        characterId: 'char-marlow',
+        characterName: 'Marlow',
+        viaCopy: { voiceUuid: 'copy-own', name: 'Copy' },
+      },
+    ]);
+
+    expect((await request(app).delete('/api/voice-library/clone-own?confirm=1')).status).toBe(200);
+    expect(JSON.parse(readFileSync(paths.castJsonPath(bookDir), 'utf8')).characters).toEqual([
+      { id: 'char-marlow', name: 'Marlow', overrideTtsVoices: {} },
+    ]);
+    expect(existsSync(copy.ptPath)).toBe(false);
+  });
+
   /* #3625 pass 6 (🟠1): a book whose state.json is mid-write (a rotating write
      between its rename-away and rename-in: main absent, the previous state in
      `.bak.1`) still counts as a user of the voice. A plain read saw no book,

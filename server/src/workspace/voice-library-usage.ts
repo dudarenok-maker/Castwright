@@ -6,7 +6,8 @@
    an explicit confirm. Reuses the SAME books/ directory-walk shape as
    `routes/voices.ts`'s `aggregateVoices` (author/series/title, gated on
    `state.castConfirmed`), but reads far less: no voice aggregation, no
-   sample-cache lookups, just a scan for the matching `libraryUuid`. */
+   sample-cache lookups, just a scan for the rows that use the voice
+   (`withoutLibraryVoice`). */
 
 import { join, resolve } from 'node:path';
 import { BOOKS_ROOT, castJsonPath, stateJsonPath } from './paths.js';
@@ -15,6 +16,7 @@ import { withCastLock } from './cast-lock.js';
 import { bookMoveState, withBookOp } from './book-op-lock.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
 import { assertBookDirStillThere, beginMoveGuard, listDirsStrict } from './scan-blind.js';
+import { hasSlot, withoutQwenSlot } from './borrowed-voice-link.js';
 import { markDuplicateBookIds, newWalkTrack, refuseIfMoveHidAnyBook, type WalkTrack } from './move-relist.js';
 import type { BookStateJson } from './scan.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
@@ -80,20 +82,39 @@ async function* walkConfirmedCasts(track?: WalkTrack): AsyncGenerator<{
   else finishMoveGuard();
 }
 
-function referencesVoice(character: CastCharacter, voiceUuid: string): boolean {
-  const overrides = character.overrideTtsVoices;
-  if (!overrides) return false;
-  return Object.values(overrides).some((slot) => slot?.libraryUuid === voiceUuid);
+/** The row without its use of the library voice, or null when it does not use
+    it. The scan and the clearing both ask this, so the list the user confirms is
+    what gets cleared. A row uses the voice when a slot names it by
+    `libraryUuid`, or when the row's `voiceUuid` is the voice's and it has a Qwen
+    slot with no `libraryUuid`: the render then reads the voice's own file
+    (`qwenStorageKey`). The `voiceUuid` goes with the Qwen slot, or the next
+    design would write the deleted voice's file. */
+function withoutLibraryVoice(row: CastCharacter, voiceUuid: string): CastCharacter | null {
+  let next = row;
+  const slots = Object.entries(row.overrideTtsVoices ?? {});
+  const kept = slots.filter(([, slot]) => slot?.libraryUuid !== voiceUuid);
+  if (kept.length < slots.length) next = { ...row, overrideTtsVoices: Object.fromEntries(kept) };
+
+  const ownFile = row.voiceUuid === voiceUuid;
+  if (ownFile && hasSlot(next) && !next.overrideTtsVoices?.qwen?.libraryUuid)
+    next = withoutQwenSlot(next);
+
+  if (next === row) return null;
+  if (ownFile && hasSlot(row) && !hasSlot(next)) {
+    next = { ...next };
+    delete next.voiceUuid;
+  }
+  return next;
 }
 
-/** Every (book, character) pair whose `overrideTtsVoices[*].libraryUuid`
-    references `voiceUuid`. Used by the DELETE route's pre-flight usage
+/** Every (book, character) pair that uses `voiceUuid`
+    (`withoutLibraryVoice`). Used by the DELETE route's pre-flight usage
     report — 409s with this list unless the caller passes `?confirm=1`. */
 export async function scanLibraryVoiceUsage(voiceUuid: string): Promise<LibraryVoiceUsage[]> {
   const out: LibraryVoiceUsage[] = [];
   for await (const { state, cast } of walkConfirmedCasts()) {
     for (const c of cast.characters ?? []) {
-      if (!referencesVoice(c, voiceUuid)) continue;
+      if (!withoutLibraryVoice(c, voiceUuid)) continue;
       out.push({
         bookId: state.bookId,
         bookTitle: state.title,
@@ -105,9 +126,9 @@ export async function scanLibraryVoiceUsage(voiceUuid: string): Promise<LibraryV
   return out;
 }
 
-/** Drops every `overrideTtsVoices[engine]` slot that references `voiceUuid`,
+/** Drops what `withoutLibraryVoice` names from every row that uses `voiceUuid`,
     leaving the character voiceless on that engine (fe-46's gate then
-    surfaces "needs a voice"). Sibling engine slots and every other
+    surfaces "needs a voice"). Other engines' slots and every other
     character/book are left untouched. Only writes a cast.json that
     actually changed. Called by the DELETE route after usage is confirmed
     (or when the voice turns out to be unused, where this is a no-op).
@@ -137,19 +158,10 @@ export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<vo
 
       let dirty = false;
       const characters = (cast.characters ?? []).map((c) => {
-        const overrides = c.overrideTtsVoices;
-        if (!overrides) return c;
-        const next = { ...overrides };
-        let changed = false;
-        for (const engine of Object.keys(overrides) as (keyof typeof overrides)[]) {
-          if (overrides[engine]?.libraryUuid === voiceUuid) {
-            delete next[engine];
-            changed = true;
-          }
-        }
-        if (!changed) return c;
+        const next = withoutLibraryVoice(c, voiceUuid);
+        if (!next) return c;
         dirty = true;
-        return { ...c, overrideTtsVoices: next };
+        return next;
       });
 
       if (dirty) {

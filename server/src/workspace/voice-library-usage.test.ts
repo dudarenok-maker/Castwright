@@ -589,3 +589,107 @@ describe('#2123 — cast.json lock is real, and its read stays inside it', () =>
     );
   });
 });
+
+/* Plan 317 task 11 (#6610): a row also plays a My voice's file through its
+   `voiceUuid`, when its Qwen slot holds only a name. */
+describe('#6610 — a row that plays the voice file through its voiceUuid', () => {
+  const L = 'lib-uuid-own-file';
+  const M = 'lib-uuid-another';
+  const kokoro = { name: 'af_heart' };
+  const byFile = {
+    id: 'by-file',
+    name: 'By File',
+    voiceUuid: L,
+    overrideTtsVoices: { qwen: { name: `qwen-${L}` }, kokoro },
+  };
+  const oldForm = {
+    id: 'old-form',
+    name: 'Old Form',
+    voiceUuid: L,
+    overrideTtsVoice: { engine: 'qwen', name: `qwen-${L}` },
+  };
+  const otherEntry = {
+    id: 'other-entry',
+    name: 'Other Entry',
+    voiceUuid: L,
+    overrideTtsVoices: { qwen: { name: `qwen-${M}`, libraryUuid: M } },
+  };
+  const noSlot = { id: 'no-slot', name: 'No Slot', voiceUuid: L, overrideTtsVoices: { kokoro } };
+  const coquiOnly = {
+    id: 'coqui-only',
+    name: 'Coqui Only',
+    voiceUuid: M,
+    overrideTtsVoices: {
+      coqui: { name: 'c', libraryUuid: L },
+      qwen: { name: `qwen-${M}`, libraryUuid: M },
+    },
+  };
+  const unrelated = { id: 'unrelated', name: 'Unrelated', overrideTtsVoices: { qwen: { name: 'x' } } };
+
+  const put = (characters: object[]) => writeBookOnDisk(dir, 'A', 'S', 'B', 'book-own', characters);
+  const rows = () => readCastFromDisk(dir, 'A', 'S', 'B').characters;
+  const listed = async () => (await usageMod.scanLibraryVoiceUsage(L)).map((u) => u.characterId);
+
+  it('lists a row with a name-only slot, and clears the slot and the voiceUuid but not the Kokoro slot', async () => {
+    put([byFile]);
+
+    expect(await listed()).toEqual(['by-file']);
+    await usageMod.clearLibraryVoiceReferences(L);
+
+    expect(rows()).toEqual([{ id: 'by-file', name: 'By File', overrideTtsVoices: { kokoro } }]);
+  });
+
+  it('does the same for the old single-slot form', async () => {
+    put([oldForm]);
+
+    expect(await listed()).toEqual(['old-form']);
+    await usageMod.clearLibraryVoiceReferences(L);
+
+    expect(rows()).toEqual([{ id: 'old-form', name: 'Old Form' }]);
+  });
+
+  it('neither lists nor changes a row whose Qwen slot is another entry', async () => {
+    put([otherEntry]);
+    const before = castBytes(dir, 'A', 'S', 'B');
+
+    expect(await listed()).toEqual([]);
+    await usageMod.clearLibraryVoiceReferences(L);
+
+    expect(castBytes(dir, 'A', 'S', 'B')).toBe(before);
+  });
+
+  it('neither lists nor changes a row with the voiceUuid and no Qwen slot', async () => {
+    put([noSlot]);
+    const before = castBytes(dir, 'A', 'S', 'B');
+
+    expect(await listed()).toEqual([]);
+    await usageMod.clearLibraryVoiceReferences(L);
+
+    expect(castBytes(dir, 'A', 'S', 'B')).toBe(before);
+  });
+
+  it('removes only the Coqui slot from a row whose Qwen voice and voiceUuid are another entry', async () => {
+    put([coquiOnly]);
+
+    expect(await listed()).toEqual(['coqui-only']);
+    await usageMod.clearLibraryVoiceReferences(L);
+
+    expect(rows()).toEqual([
+      { ...coquiOnly, overrideTtsVoices: { qwen: { name: `qwen-${M}`, libraryUuid: M } } },
+    ]);
+  });
+
+  it('changes exactly the rows that it listed', async () => {
+    const all = [byFile, oldForm, otherEntry, noSlot, coquiOnly, unrelated];
+    put(all);
+
+    const inList = await listed();
+    await usageMod.clearLibraryVoiceReferences(L);
+
+    const changed = rows()
+      .filter((row, i) => JSON.stringify(row) !== JSON.stringify(all[i]))
+      .map((row) => row.id);
+    expect(changed).toEqual(inList);
+    expect(inList).toEqual(['by-file', 'old-form', 'coqui-only']);
+  });
+});
