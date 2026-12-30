@@ -278,9 +278,8 @@ function editedSince(sent: Character, now: Character): Partial<Character> {
 
 /** The cast after a merge: the server's rows (`merged`), with what the page's `rows` hold that
     the server does not. With `sentRows` (the rows when the request went out), an edit, an
-    added character or a removed one made since is kept too (#6866). The page and a save still
-    to be sent both go through here. */
-export function mergedCastRows(
+    added character or a removed one made since is kept too (#6866). */
+function mergedCastRows(
   merged: Character[],
   rows: Character[],
   sourceId: string,
@@ -314,7 +313,8 @@ export function mergedCastRows(
     };
     out.push({
       ...kept,
-      ...(before ? editedSince(before, existing) : {}),
+      /* A row absent when the request went out was added since: all of it is newer. */
+      ...(sentRows ? editedSince(before ?? ({} as Character), existing) : {}),
       notLinkedTo: unionNotLinked(existing.notLinkedTo, inc.notLinkedTo),
       aliases: unionAliases(existing.aliases, inc.aliases),
     });

@@ -35,15 +35,15 @@ import type { Middleware, ThunkAction, UnknownAction } from '@reduxjs/toolkit';
 import { api } from '../lib/api';
 import { castActions, type CastApplyMeta } from './cast-slice';
 import { manuscriptActions, type ManuscriptState } from './manuscript-slice';
-import type { Character } from '../lib/types';
+import type { BookStateResponse, Character, PutStateRequest } from '../lib/types';
 import { selectHeldBookId } from './loaded-book-slice';
 import { selectHoldsBook } from './open-book';
 import { analysisActions, ANALYSIS_STREAM_LIVE_QUERY, type AnalysisStreamSnapshot } from './analysis-slice';
 import {
-  applyMergeToSaves,
   beginFullRead,
   castWrittenSince,
   flushBookPersistence,
+  FLUSH_RETRY_DELAYS_MS,
   learnSliceRevisions,
   type BookFlushOutcome,
 } from './persistence-middleware';
@@ -202,35 +202,156 @@ const asSaved = (value: unknown) =>
       : v,
   );
 
-/* #5609 — the merge moved the manuscript revision, so a re-sent save would be refused.
-   Learned only when the book holds the page's own lines: otherwise another writer's
-   change is on disk, and the refusal protects it. */
-function learnMergedLines(bookId: string): GateThunk<Promise<void>> {
+/* #6866 — what the server's merge writes on the target (`performCastMerge`). */
+const MERGE_FIELDS = [
+  'description',
+  'attributes',
+  'evidence',
+  'tone',
+  'gender',
+  'ageRange',
+] as const;
+const MERGE_UNIONS = ['aliases', 'notLinkedTo'] as const;
+
+/* #6866 — the target row on disk, after a save built before the merge may have been written
+   over it, or the merge over such a save. `was` and `mine` are the page's row when the request
+   went out and when it was answered. A field changed since is applied again where disk holds
+   the merge's value; one the merge changed is put back where disk holds the old one. */
+function correctedTarget(
+  disk: Character,
+  answer: Character,
+  was: Character,
+  mine: Character,
+): Character {
+  const [d, a, s, m] = [disk, answer, was, mine] as unknown as Record<string, unknown>[];
+  const out = { ...d };
+  const same = (x: unknown, y: unknown) => asSaved(x) === asSaved(y);
+  for (const f of MERGE_FIELDS) {
+    if (!same(m[f], s[f])) {
+      if (same(d[f], a[f])) out[f] = m[f];
+    } else if (same(d[f], s[f])) out[f] = a[f];
+  }
+  for (const f of MERGE_UNIONS) {
+    const [onDisk, answered, before] = [d[f], a[f], s[f]].map((v) => (v ?? []) as unknown[]);
+    const added = answered.filter((x) => ![...before, ...onDisk].some((y) => same(x, y)));
+    if (added.length > 0) out[f] = [...onDisk, ...added];
+  }
+  return out as unknown as Character;
+}
+
+interface MergeSeen {
+  sourceId: string;
+  targetId: string;
+  answered: Character[];
+  sentRows?: Character[];
+  answeredAt?: Character[];
+}
+
+/* #6866 — the writes that correct the book `disk` after a merge: only the slices a save built
+   before the merge may have reached, and only where they differ from what is on disk now. */
+function mergeCorrections(
+  disk: BookStateResponse,
+  merge: MergeSeen,
+  late: ('cast' | 'manuscript')[],
+): PutStateRequest[] {
+  const { sourceId, targetId, answered, sentRows, answeredAt } = merge;
+  const out: PutStateRequest[] = [];
+  const revision = (slice: 'cast' | 'manuscript') => disk.sliceRevisions?.[slice];
+  const lines = disk.manuscriptEdits?.sentences as { characterId: string }[] | undefined;
+  if (late.includes('manuscript') && lines?.some((l) => l.characterId === sourceId)) {
+    out.push({
+      slice: 'manuscript',
+      patch: {
+        sentences: lines.map((l) =>
+          l.characterId === sourceId ? { ...l, characterId: targetId } : l,
+        ),
+        mergedAwayKeys: disk.manuscriptEdits?.mergedAwayKeys,
+      },
+      baseRevision: revision('manuscript'),
+    });
+  }
+  const rows = disk.cast?.characters as Character[] | undefined;
+  if (late.includes('cast') && rows) {
+    const answer = answered.find((c) => c.id === targetId);
+    const was = sentRows?.find((c) => c.id === targetId);
+    const mine = answeredAt?.find((c) => c.id === targetId) ?? was;
+    const characters = rows
+      .filter((c) => c.id !== sourceId)
+      .map((c) =>
+        c.id === targetId && answer && was && mine ? correctedTarget(c, answer, was, mine) : c,
+      );
+    /* A merge into a catch-all bucket can create it; an older save has no row for it. */
+    if (answer && !was && !characters.some((c) => c.id === targetId)) characters.push(answer);
+    if (asSaved(characters) !== asSaved(rows))
+      out.push({ slice: 'cast', patch: { characters }, baseRevision: revision('cast') });
+  }
+  return out;
+}
+
+export const MERGE_EDITS_NOT_SAVED =
+  "Changes made while the characters were being merged couldn't be saved. Reload the book and check them.";
+/* Reads of the book per correction: one finds nothing left to write, the rest are retries. */
+const MERGE_CORRECTION_READS = 5;
+
+/* #6866 / #5609 — after a merge. A line or cast save made while the request ran may have been
+   built from the rows before it. It is left to settle, then the book is read and what is wrong
+   on disk is corrected with that read's revision; a refused write reads again. No older value
+   is written. The last read also teaches the manuscript revision (the merge moved it, so a
+   re-sent save would be refused) when the book holds the page's own lines: otherwise another
+   writer's change is on disk, and the refusal protects it. */
+function settleMerge(
+  bookId: string,
+  merge: MergeSeen,
+  late: ('cast' | 'manuscript')[],
+): GateThunk<Promise<void>> {
   return async (dispatch, getState) => {
-    const readSeq = dispatch(beginFullRead(bookId)) as unknown as number;
-    let res;
-    try {
-      res = await api.getBookState(bookId);
-    } catch (err) {
-      console.warn('[cast-gate] post-merge read failed:', (err as Error)?.message);
-      return;
+    if (late.length > 0) await (dispatch(flushBookPersistence(bookId)) as unknown);
+    for (let reads = 1; reads <= MERGE_CORRECTION_READS; reads++) {
+      if (late.length === 0 && !selectHoldsBook(getState(), bookId)) return;
+      const readSeq = dispatch(beginFullRead(bookId)) as unknown as number;
+      try {
+        const res = await api.getBookState(bookId);
+        if (!res) break;
+        const writes = mergeCorrections(res, merge, late);
+        if (writes.length === 0) {
+          if (!selectHoldsBook(getState(), bookId)) return;
+          /* Not open when the request went out: the page's rows are not to be trusted. */
+          if (late.length > 0 && !merge.sentRows)
+            dispatch(bookMetaActions.markNeedsFullRead({ bookId }));
+          const page = (getState() as unknown as { manuscript: ManuscriptState }).manuscript;
+          if (
+            asSaved(res.manuscriptEdits?.sentences) === asSaved(page.sentences) &&
+            asSaved(res.manuscriptEdits?.mergedAwayKeys) === asSaved(page.mergedAwayKeys)
+          )
+            dispatch(learnSliceRevisions(bookId, res.sliceRevisions, readSeq, ['manuscript']));
+          return;
+        }
+        for (const write of writes) await api.putBookState(bookId, write);
+      } catch (err) {
+        console.warn('[cast-gate] post-merge correction failed:', (err as Error)?.message);
+        if (late.length === 0) return;
+        if ((err as { code?: unknown } | null)?.code !== 'stale_revision')
+          await new Promise((resolve) => setTimeout(resolve, FLUSH_RETRY_DELAYS_MS[0]));
+      }
     }
-    if (!res || !selectHoldsBook(getState(), bookId)) return;
-    const page = (getState() as unknown as { manuscript: ManuscriptState }).manuscript;
-    if (
-      asSaved(res.manuscriptEdits?.sentences) !== asSaved(page.sentences) ||
-      asSaved(res.manuscriptEdits?.mergedAwayKeys) !== asSaved(page.mergedAwayKeys)
-    )
-      return;
-    dispatch(learnSliceRevisions(bookId, res.sliceRevisions, readSeq, ['manuscript']));
+    if (late.length === 0) return;
+    dispatch(
+      notificationsActions.pushToast({
+        kind: 'error',
+        message: MERGE_EDITS_NOT_SAVED,
+        dedupeKey: `merge-correction-failed:${bookId}`,
+      }),
+    );
+    dispatch(bookMetaActions.markNeedsFullRead({ bookId }));
   };
 }
 
 /** #5609 — run a merge request. Queued saves are sent first (one sent afterwards would
     write the merged-away id back), and a save that fails stops the merge, as Restructure
-    does. #6866 — saves made while the request runs are rebuilt from the answer, then the
-    page takes it, if the book is still held. A request answered with an error may still
-    have merged, so the book is marked for a full read and its saves are left as they are. */
+    does. The page takes the answer if the book is still held, and the book on disk is then
+    corrected for saves made while the request ran (#6866). A request answered with an error
+    may still have merged, so the book is marked for a full read and its saves are left as
+    they are. */
 export function mergeKeepingSaves<R>(
   bookId: string,
   ids: { sourceId: string; targetId: string },
@@ -238,9 +359,11 @@ export function mergeKeepingSaves<R>(
   answeredRows: (res: R) => Character[],
 ): GateThunk<Promise<void>> {
   return async (dispatch, getState) => {
-    const sentRows = selectHoldsBook(getState(), bookId)
-      ? (getState() as unknown as { cast: { characters: Character[] } }).cast.characters
-      : undefined;
+    const heldRows = () =>
+      selectHoldsBook(getState(), bookId)
+        ? (getState() as unknown as { cast: { characters: Character[] } }).cast.characters
+        : undefined;
+    const sentRows = heldRows();
     const writes = dispatch(flushBookPersistence(bookId)) as unknown;
     if (writes instanceof Promise) {
       const outcome = (await writes) as BookFlushOutcome;
@@ -255,11 +378,20 @@ export function mergeKeepingSaves<R>(
         dispatch(bookMetaActions.markNeedsFullRead({ bookId }));
       throw err;
     }
-    const merge = { ...ids, characters: answeredRows(res), sentRows };
-    dispatch(applyMergeToSaves(bookId, since, merge));
-    if (!selectHoldsBook(getState(), bookId)) return; // #3519
-    dispatch(castActions.applyMerge(merge));
-    void dispatch(learnMergedLines(bookId));
+    /* Asked before the page takes the answer: a save built after that has no old id. */
+    const late = (['manuscript', 'cast'] as const).filter(
+      /* A store without the save queue hands the action back: nothing was saved. */
+      (slice) => (dispatch(castWrittenSince(bookId, since, slice)) as unknown) === true,
+    );
+    const merge = {
+      ...ids,
+      answered: answeredRows(res),
+      sentRows,
+      answeredAt: heldRows(),
+    };
+    if (merge.answeredAt)
+      dispatch(castActions.applyMerge({ ...ids, characters: merge.answered, sentRows }));
+    void dispatch(settleMerge(bookId, merge, late));
   };
 }
 
