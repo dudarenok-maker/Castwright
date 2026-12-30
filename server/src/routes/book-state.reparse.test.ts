@@ -414,6 +414,35 @@ describe('reparse handler — reuse/voice carryover (srv-13)', () => {
     expect(c.evidence).toBeUndefined();
   });
 
+  it('carries the linked-voice mark through the carryover unchanged (#6608)', async () => {
+    const linkedVoice = {
+      from: { bookId: 'b0', characterId: 'wren' },
+      voiceUuid: 'u_wren',
+      ttsEngine: 'qwen' as const,
+      voiceStyle: 'warm, earnest',
+      slots: { qwen: { name: 'qwen-u_wren' }, kokoro: { name: 'af_heart' } },
+    };
+    writeFileSync(castPath(), JSON.stringify({ characters: [{ ...{
+      id: 'wren',
+      name: 'Wren',
+      role: 'character',
+      color: '#abc',
+      voiceUuid: 'u_wren',
+      ttsEngine: 'qwen',
+      voiceStyle: 'warm, earnest',
+      matchedFrom: { bookId: 'b0', characterId: 'wren', bookTitle: 'One', confidence: 1 },
+      overrideTtsVoices: { qwen: { name: 'qwen-u_wren' }, kokoro: { name: 'af_heart' } },
+    }, linkedVoice }] }));
+
+    expect((await request(app).post(`/api/books/${bookId}/reparse`)).status).toBe(200);
+
+    const carry = JSON.parse(readFileSync(carryoverPath(), 'utf8'));
+    expect(carry.characters[0].linkedVoice).toEqual(linkedVoice);
+    const { readPriorCastForMerge } = await import('./analysis.js');
+    const prior = await readPriorCastForMerge(bookDir);
+    expect((prior.rows[0] as Record<string, unknown>).linkedVoice).toEqual(linkedVoice);
+  });
+
   it('refreshes the carryover from the CURRENT cast (no resurrection of a removed link)', async () => {
     // Stale carryover from a prior reparse still has the link…
     writeFileSync(

@@ -2492,3 +2492,43 @@ describe('castSlice — the shared-voice mark (#6283)', () => {
     expect(after(action)).toMatchObject({ voiceId: 'v', sharedVoiceId: 'v' });
   });
 });
+
+/* Plan 317 (#6608) — the server writes which voice values came through a row's link. */
+describe('castSlice — the linked-voice record (#6608)', () => {
+  const linkedVoice = {
+    from: { bookId: 'b0', characterId: 'x' },
+    voiceUuid: 'u',
+    slots: { qwen: { name: 'qwen-u' } },
+  };
+  const marked = makeChar('bob', { voiceId: 'v', voiceUuid: 'u', linkedVoice });
+  const after = (action: Parameters<typeof castSlice.reducer>[1]) =>
+    castSlice.reducer(
+      baseState([structuredClone(marked)]) as unknown as ReturnType<typeof castSlice.reducer>,
+      action,
+    ).characters[0];
+
+  it.each([
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
+    ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
+    ['a chapter snapshot', castActions.mergeCharacters([makeChar('bob')])],
+  ])('%s keeps the record on the row', (_name, action) => {
+    expect(after(action).linkedVoice).toEqual(linkedVoice);
+  });
+
+  it('a copied voice takes the record from the answered row', () => {
+    const row = makeChar('bob', { voiceUuid: 'u' });
+    expect(
+      after(castActions.mirrorCopiedVoice({ characterId: 'bob', row })).linkedVoice,
+    ).toBeUndefined();
+    const next = { ...linkedVoice, voiceUuid: 'w' };
+    expect(
+      after(
+        castActions.mirrorCopiedVoice({
+          characterId: 'bob',
+          row: makeChar('bob', { linkedVoice: next }),
+        }),
+      ).linkedVoice,
+    ).toEqual(next);
+  });
+});
