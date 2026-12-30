@@ -427,7 +427,7 @@ function PlayButton({
         row.loading
           ? 'bg-magenta/10 text-magenta cursor-wait'
           : playing
-            ? 'bg-magenta text-white hover:bg-magenta/90'
+            ? 'bg-magenta text-canvas hover:bg-magenta/90'
             : 'bg-ink/6 text-ink/80 hover:bg-magenta/15 hover:text-magenta'
       }`}
     >

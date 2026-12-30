@@ -421,7 +421,7 @@ export function RevisionDiffPlayer({
               }
               title={disabledReason ?? undefined}
               aria-describedby={disabledReason ? loadingReasonId : undefined}
-              className={`min-h-[44px] fine-pointer:min-h-0 px-4 py-2 rounded-full text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${autoCompare ? 'bg-peach text-ink' : 'bg-ink/4 text-ink hover:bg-ink/8'}`}
+              className={`min-h-[44px] fine-pointer:min-h-0 px-4 py-2 rounded-full text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${autoCompare ? 'bg-peach text-on-peach' : 'bg-ink/4 text-ink hover:bg-ink/8'}`}
             >
               {autoCompare ? (
                 <>
@@ -765,7 +765,7 @@ function SegmentDiffRow({
                 className={`group flex items-center gap-2 p-2 rounded-xl transition-all border text-left disabled:opacity-40 disabled:cursor-not-allowed ${selectedVersion === 'B' ? 'border-peach bg-peach/10' : 'border-ink/10 hover:border-ink/20'}`}
               >
                 <span
-                  className={`w-7 h-7 rounded-full grid place-items-center transition-colors ${isPlayingB ? 'bg-magenta text-white' : 'bg-white border border-ink/15 text-ink/60 group-hover:text-magenta'}`}
+                  className={`w-7 h-7 rounded-full grid place-items-center transition-colors ${isPlayingB ? 'bg-magenta text-canvas' : 'bg-white border border-ink/15 text-ink/60 group-hover:text-magenta'}`}
                 >
                   {isPlayingB ? (
                     <IconPause className="w-3 h-3" />
@@ -782,7 +782,7 @@ function SegmentDiffRow({
                   </span>
                 </span>
                 {selectedVersion === 'B' && (
-                  <span className="w-3.5 h-3.5 rounded-full bg-peach text-ink grid place-items-center">
+                  <span className="w-3.5 h-3.5 rounded-full bg-peach text-on-peach grid place-items-center">
                     <IconCheck className="w-2 h-2" />
                   </span>
                 )}

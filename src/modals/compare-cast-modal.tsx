@@ -532,7 +532,7 @@ function SidePanel({
             rowState.loading
               ? 'bg-magenta/10 text-magenta cursor-wait'
               : isPlayingThis
-                ? 'bg-magenta text-white hover:bg-magenta/90'
+                ? 'bg-magenta text-canvas hover:bg-magenta/90'
                 : 'bg-ink/6 text-ink/80 hover:bg-magenta/15 hover:text-magenta'
           }`}
         >

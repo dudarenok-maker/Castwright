@@ -431,7 +431,7 @@ function ChapterListenRow({
         <div className="flex items-center gap-2 md:contents pl-14 md:pl-0">
           <span className="text-sm tabular-nums text-ink/60 md:text-right flex-1 md:flex-none">
             {!hasAudio ? (
-              <span className={chapter.state === 'failed' ? 'text-rose-500' : 'text-ink/60'}>
+              <span className={chapter.state === 'failed' ? 'text-rose-700' : 'text-ink/60'}>
                 {statusLabel}
               </span>
             ) : isPlaying ? (

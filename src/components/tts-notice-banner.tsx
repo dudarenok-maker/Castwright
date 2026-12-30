@@ -411,7 +411,7 @@ export function TtsNoticeBanner({
             type="button"
             onClick={onDismiss}
             aria-label="Dismiss GPU auto-revert notice"
-            className="ml-1 text-amber-600/70 hover:text-amber-800 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 inline-flex items-center justify-center"
+            className="ml-1 text-amber-700/70 hover:text-amber-800 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 inline-flex items-center justify-center"
           >
             <IconClose className="w-3 h-3" />
           </button>
@@ -429,7 +429,7 @@ export function TtsNoticeBanner({
             type="button"
             onClick={onDismissAsrLoadFailure}
             aria-label="Dismiss Whisper model notice"
-            className="ml-1 text-amber-600/70 hover:text-amber-800 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 inline-flex items-center justify-center"
+            className="ml-1 text-amber-700/70 hover:text-amber-800 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 inline-flex items-center justify-center"
           >
             <IconClose className="w-3 h-3" />
           </button>
