@@ -112,6 +112,15 @@ describe('Checkbox', () => {
     expect(visualBox?.className).not.toContain('bg-magenta');
   });
 
+  it('#6455 — draws the ink check mark in a colour that flips with the ink fill', () => {
+    const { container } = render(
+      <Checkbox checked onChange={() => {}} aria-label="Accept change" accent="ink" />,
+    );
+    const mark = container.querySelector('[aria-hidden="true"] svg');
+    expect(mark?.getAttribute('class')).toContain('text-canvas');
+    expect(mark?.getAttribute('class')).not.toContain('text-white');
+  });
+
   it('lets a caller override the label text styling via labelClassName', () => {
     render(
       <Checkbox

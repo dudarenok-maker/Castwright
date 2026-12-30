@@ -202,3 +202,95 @@ test.describe('fs-16 #/stats dashboard', () => {
     );
   });
 });
+
+/* #6455 — the card's menu button sits on the cover, which does not follow the
+   theme, so its tint must not either. Contrast is read from screenshot pixels,
+   with the icon shown and hidden. Icons need 3:1. */
+const COVERS = ['#000000', '#2a2a2a', '#808080', '#ffffff', null] as const;
+
+async function menuIconContrast(page: import('@playwright/test').Page) {
+  const button = page.getByRole('button', { name: 'Continue-listening options' });
+  const icon = button.locator('svg');
+  const shot = async () => (await button.screenshot()).toString('base64');
+  const shown = await shot();
+  await icon.evaluate((el) => ((el as SVGElement).style.visibility = 'hidden'));
+  const hidden = await shot();
+  await icon.evaluate((el) => ((el as SVGElement).style.visibility = ''));
+  return page.evaluate(
+    async (shots) => {
+      const [a, b] = await Promise.all(
+        shots.map(async (b64) => {
+          const blob = await (await fetch(`data:image/png;base64,${b64}`)).blob();
+          const img = await createImageBitmap(blob);
+          const canvas = new OffscreenCanvas(img.width, img.height);
+          const ctx = canvas.getContext('2d')!;
+          ctx.drawImage(img, 0, 0);
+          return ctx.getImageData(0, 0, img.width, img.height).data;
+        }),
+      );
+      const lum = (d: Uint8ClampedArray, i: number) =>
+        [0.2126, 0.7152, 0.0722].reduce((sum, weight, c) => {
+          const v = d[i + c] / 255;
+          return sum + weight * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        }, 0);
+      let best = 1;
+      for (let i = 0; i < a.length; i += 4) {
+        const [hi, lo] = [lum(a, i), lum(b, i)].sort((x, y) => y - x);
+        best = Math.max(best, (hi + 0.05) / (lo + 0.05));
+      }
+      return Math.round(best * 100) / 100;
+    },
+    [shown, hidden],
+  );
+}
+
+for (const pointer of ['touch', 'mouse'] as const) {
+  test.describe(`#6455 continue-listening menu button on any cover (${pointer})`, () => {
+    test.use({ deviceScaleFactor: 3, hasTouch: pointer === 'touch', isMobile: pointer === 'touch' });
+
+    for (const theme of ['light', 'dark'] as const) {
+      test(`keeps 3:1 in the ${theme} app theme`, async ({ page }) => {
+        await page.addInitScript(
+          ({ seed, theme }) => {
+            (window as unknown as { __SEED_CONTINUE__: unknown }).__SEED_CONTINUE__ = seed;
+            localStorage.setItem(
+              'persist:ui',
+              JSON.stringify({ themeOverride: JSON.stringify(theme) }),
+            );
+          },
+          { seed: CONTINUE_SEED, theme },
+        );
+        await page.goto('/');
+        const card = page.getByRole('button', { name: /Continue listening to Solway Bay/i });
+        await card.waitFor({ state: 'visible', timeout: 25_000 });
+        const button = page.getByRole('button', { name: 'Continue-listening options' });
+        const cover = card.locator(':scope > div').first();
+        const ratios: Record<string, number> = {};
+        /* The gradient placeholder is measured first, before it is painted over. */
+        for (const colour of [null, ...COVERS.filter((c) => c !== null)]) {
+          if (colour) {
+            await cover.evaluate((el, colour) => {
+              el.querySelector(':scope > img, :scope > svg')?.remove();
+              (el as HTMLElement).style.background = colour;
+            }, colour);
+          }
+          const name = colour ?? 'no cover';
+          if (pointer === 'touch') {
+            await expect(button).toHaveCSS('opacity', '0.7');
+            ratios[`${name} at rest`] = await menuIconContrast(page);
+          } else {
+            await card.hover({ position: { x: 20, y: 20 } });
+            await expect(button).toHaveCSS('opacity', '1');
+            ratios[`${name} card hovered`] = await menuIconContrast(page);
+            await button.hover();
+            ratios[`${name} button hovered`] = await menuIconContrast(page);
+          }
+        }
+        console.log(`menu button, ${pointer}, ${theme}: ${JSON.stringify(ratios)}`);
+        for (const [name, ratio] of Object.entries(ratios)) {
+          expect.soft(ratio, name).toBeGreaterThanOrEqual(3);
+        }
+      });
+    }
+  });
+}

@@ -13916,12 +13916,16 @@ def health() -> dict[str, Any]:
     # Composed at read time so engine load/unload and probe completion are
     # order-independent.
     devices = dict(_device_probe)
+    # A loaded torch engine has already imported torch; never import it here.
+    torch_module = sys.modules.get("torch")
     if isinstance(coqui, CoquiEngine) and model_loaded:
-        devices["coqui"] = _normalize_device_family(coqui._resolved_device) or devices["coqui"]
+        devices["coqui"] = (
+            _normalize_device_family(coqui._resolved_device, torch_module) or devices["coqui"]
+        )
     if isinstance(kokoro, KokoroEngine) and kokoro_loaded:
         devices["kokoro"] = _kokoro_session_device(kokoro) or devices["kokoro"]
     if isinstance(qwen, QwenEngine) and qwen_loaded:
-        devices["qwen"] = _normalize_device_family(qwen._device) or devices["qwen"]
+        devices["qwen"] = _normalize_device_family(qwen._device, torch_module) or devices["qwen"]
     return {
         "ok": True,
         "protocol_version": SIDECAR_PROTOCOL_VERSION,

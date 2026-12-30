@@ -147,9 +147,38 @@ describe('GET /api/diagnostics', () => {
     const res = await request(makeApp()).get('/api/diagnostics');
     const gpu = byId(res.body.checks, 'gpu');
     expect(gpu.status).toBe('ok');
-    expect(gpu.detail).toMatch(/cuda/);
+    expect(gpu.detail).toMatch(/^cuda · /);
     expect(gpu.detail).toMatch(/8\.0 GB/);
     expect(gpu.detail).not.toMatch(/CPU/i);
+  });
+
+  it('names an AMD card rocm, not cuda (#6340)', async () => {
+    probeSidecarHealth.mockResolvedValue({
+      status: 'reachable',
+      url: '',
+      proxy: 'sidecar',
+      device: null,
+      vramReservedMb: 0,
+      vramTotalMb: 38633,
+      devices: { kokoro: 'cpu', coqui: 'rocm', qwen: 'rocm' },
+    });
+    const res = await request(makeApp()).get('/api/diagnostics');
+    expect(byId(res.body.checks, 'gpu').detail).toBe('rocm · 0.0 / 37.7 GB reserved');
+  });
+
+  it('names an AMD card rocm with only Qwen on it (#6340)', async () => {
+    probeSidecarHealth.mockResolvedValue({
+      status: 'reachable',
+      url: '',
+      proxy: 'sidecar',
+      device: 'cpu',
+      vramReservedMb: 0,
+      vramTotalMb: 38633,
+      qwenLoaded: true,
+      devices: { kokoro: 'cpu', coqui: 'cpu', qwen: 'rocm' },
+    });
+    const res = await request(makeApp()).get('/api/diagnostics');
+    expect(byId(res.body.checks, 'gpu').detail).toBe('rocm · 0.0 / 37.7 GB reserved');
   });
 
   it('skips the Ollama analyzer check when the engine is Gemini', async () => {

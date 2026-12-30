@@ -21,7 +21,7 @@ On 2026-06-02 a long Qwen run (book `the drowning bell`) silently stalled mid-ch
 
 ## Architectural impact
 
-- **New seams / env flags:** `CHAPTER_NO_PROGRESS_MS` (default 720000), `SIDECAR_ADOPT_MAX_COMMITTED_MB` (default 20000), `SIDECAR_ADOPTED_HEALTH_POLL_MS` (default 20000); sidecar `_MEM_WATCHDOG_SAMPLE_INTERVAL` (15s). `SidecarHealthProbe` gains `committedMb` + `recyclePending`.
+- **New seams / env flags:** `CHAPTER_NO_PROGRESS_MS` (default 720000), `SIDECAR_ADOPT_MAX_COMMITTED_MB` (unset by default: the sidecar's reported `mem_restart_mb` is the limit, see invariant 3), `SIDECAR_ADOPTED_HEALTH_POLL_MS` (default 20000); sidecar `_MEM_WATCHDOG_SAMPLE_INTERVAL` (15s). `SidecarHealthProbe` gains `committedMb` + `recyclePending`.
 - **Invariants preserved:** the discriminated-union queue/job model is untouched; the srv-17c recovery loop, srv-16 done-flip, and the hard `SIDECAR_RESTART_MB` self-exit backstop are unchanged. `controller.abort()` on a fatal cascade still aborts the whole job; the new chapter-scoped controller only *narrows* an abort to one chapter for the watchdog.
 - **Migration story:** none — no on-disk shape change. `.env` is local/gitignored; the recommended values live in `.env.example`.
 - **Reversibility:** each layer is env-gated — `CHAPTER_NO_PROGRESS_MS=0` disables the watchdog, `SIDECAR_ADOPT_MAX_COMMITTED_MB=0` disables the committed adopt check; reverting the watchdog sample interval is a one-line constant.
@@ -30,7 +30,7 @@ On 2026-06-02 a long Qwen run (book `the drowning bell`) silently stalled mid-ch
 
 1. `processOneChapter` (`server/src/routes/generation.ts`) runs its body under a chapter-scoped `AbortController` chained to the job `controller`, raced against a stall guard; a pause/displacement abort still propagates (AbortError → silent return), while a watchdog stall is a `ChapterStallError` → recorded `generationError`.
 2. Progress is bumped on **completions** (`onGroupComplete`, `onBatchComplete`) + `onTitleStart` + assembly milestones — **never** on `onGroupStart` (it re-fires every ~10s via `withHeartbeat` and would mask a wedged synth).
-3. `spawnSidecar` adopts an already-listening sidecar **only** when protocol-fresh **and** fit (`!recycle_pending` and `committed_mb < SIDECAR_ADOPT_MAX_COMMITTED_MB`); otherwise it kills + respawns via the existing stale-sidecar path.
+3. `spawnSidecar` adopts an already-listening sidecar **only** when protocol-fresh **and** fit (`!recycle_pending` and `committed_mb` below the adopt limit); otherwise it kills + respawns via the existing stale-sidecar path. The supervisor's health poll of an adopted sidecar uses the same limit. The limit is `SIDECAR_ADOPT_MAX_COMMITTED_MB` when set (`0` = no check). Else it is the sidecar's reported `mem_restart_mb`, with no margin. A reported `null` means the sidecar's limit is off, so there is no check. Only an older sidecar that omits the field gets 20000 MB (#6793). A healthy Qwen render levels off around 20 GB (0.6B) or 30 GB (1.7B).
 4. The sidecar memory watchdog evaluates the soft/hard ceilings **per sample** (every `_MEM_WATCHDOG_SAMPLE_INTERVAL`), while the log line + gc-reclaim stay throttled to `_MEM_WATCHDOG_INTERVAL`.
 
 ## Test plan
@@ -47,7 +47,7 @@ On 2026-06-02 a long Qwen run (book `the drowning bell`) silently stalled mid-ch
 Real sidecar (Qwen), `WORKSPACE_DIR` pointing at a real book.
 
 1. **Layer 1** — set `CHAPTER_NO_PROGRESS_MS=20000`, point synth at a paused/wedged sidecar → the chapter aborts after ~20 s, the book `state.json` chapter shows `generationState:'failed'` + a "no progress" `generationError`, and it rehydrates as **Failed** (not Queued).
-2. **Layer 2** — start the server while a deliberately bloated sidecar (committed > 20 GB) listens on :9000 → boot log shows a fresh `spawned pid=…`, NOT "current sidecar honoured". Then let a healthy sidecar be adopted and force it over the ceiling mid-run → the supervisor logs a replace + respawn.
+2. **Layer 2** — set `SIDECAR_ADOPT_MAX_COMMITTED_MB` to a low number, below what a running sidecar holds (an engine at its own `mem_restart_mb` exits by itself, so that cannot be staged). Start the server while such a sidecar listens on :9000 → boot log shows a fresh `spawned pid=…`, NOT "current sidecar honoured". Then set the number just above what an idle sidecar holds, let it be adopted, and render until it crosses the number → the supervisor logs a replace + respawn.
 3. **Layer 3** — run a multi-chapter Qwen generation; confirm the periodic memory log shows `committed=…MB (peak …MB)`, and a clean `/recycle` fires between two batches or at a chapter boundary once a batch peak crosses `SIDECAR_RECYCLE_SOFT_MB` — well before committed reaches `SIDECAR_RESTART_MB`.
 
 ## Out of scope
