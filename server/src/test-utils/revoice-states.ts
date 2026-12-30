@@ -271,7 +271,7 @@ export interface SharedFileState {
   changes: string[];
 }
 
-/** #6597 -- Wren of Book Two still has the `voiceUuid` of a file that she does not play herself,
+/** #6597 -- Wren of Book Two still has the `voiceUuid` of a file that she has no slot on,
     and others play that file. `ids`: the book ids of the three books. */
 export function sharedFileStates(ids: string[]): SharedFileState[] {
   const linked = { matchedFrom: { bookId: ids[0], characterId: 'wren', bookTitle: 'Book 1', confidence: 1 } };
