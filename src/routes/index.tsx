@@ -823,7 +823,7 @@ function BookNotLoaded({ notFound = false, listed = false }: { notFound?: boolea
         <button
           type="button"
           onClick={() => navigate('/')}
-          className="px-4 py-2 rounded-full bg-ink text-white text-sm font-medium min-h-[44px] fine-pointer:min-h-0"
+          className="px-4 py-2 rounded-full bg-ink text-canvas text-sm font-medium min-h-[44px] fine-pointer:min-h-0"
         >
           Back to the library
         </button>
