@@ -15,8 +15,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
@@ -79,7 +78,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  for (const id of manuscriptIds) rmSync(join(resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), 'handoff', 'cache',`${id}.json`), { force: true });
+  for (const id of manuscriptIds) rmSync(join(paths.analysisCacheDir(), `${id}.json`), { force: true });
   delete process.env.WORKSPACE_DIR;
 });
 

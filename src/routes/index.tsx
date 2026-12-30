@@ -436,9 +436,18 @@ export function BooksRoute() {
         const importedBook = refreshed?.authors
           .flatMap((a) => a.series.flatMap((s) => s.books))
           .find((b) => b.bookId === result.bookId);
+        const imported = importedBook ? `Imported: ${importedBook.title}` : 'Bundle imported';
+        /* #6396 — say what did not come back. An answer without `restored`
+           (an older server) reads as `complete`. */
+        const missing =
+          result.restored === 'no-cast'
+            ? 'This backup has no cast, so voice choices and text corrections may be missing.'
+            : result.restored === 'not-confirmed'
+              ? "Its cast wasn't confirmed yet, so the book needs to be analysed again."
+              : null;
         pushToast({
           kind: 'info',
-          message: importedBook ? `Imported: ${importedBook.title}` : 'Bundle imported',
+          message: missing ? `${imported}. ${missing}` : imported,
           dedupeKey: 'portable-import-success',
         });
       }}
@@ -814,7 +823,7 @@ function BookNotLoaded({ notFound = false, listed = false }: { notFound?: boolea
         <button
           type="button"
           onClick={() => navigate('/')}
-          className="px-4 py-2 rounded-full bg-ink text-white text-sm font-medium min-h-[44px] fine-pointer:min-h-0"
+          className="px-4 py-2 rounded-full bg-ink text-canvas text-sm font-medium min-h-[44px] fine-pointer:min-h-0"
         >
           Back to the library
         </button>

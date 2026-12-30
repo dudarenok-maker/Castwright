@@ -11,7 +11,12 @@ vi.mock('node:fs/promises', () => ({
   stat: (...args: unknown[]) => statMock(...args),
 }));
 
-const { renameOptionalWithRetry } = await import('./rename-optional.js');
+/* test-setup.ts shortens the wait for the suite; this file pins the production one. */
+const holder = globalThis as { castwrightAbsentRecheckMs?: number };
+const suiteWait = holder.castwrightAbsentRecheckMs;
+delete holder.castwrightAbsentRecheckMs;
+const { renameOptionalWithRetry, ABSENT_RECHECK_MS } = await import('./rename-optional.js');
+holder.castwrightAbsentRecheckMs = suiteWait;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -22,6 +27,17 @@ afterEach(() => {
 function makeErr(code: string): Error {
   return Object.assign(new Error(`mock ${code}`), { code });
 }
+
+describe('the recheck wait (#6665)', () => {
+  it('is 50 ms in production', () => {
+    expect(ABSENT_RECHECK_MS).toBe(50);
+  });
+
+  it('is 1 ms under the server suite, after a module reset too', async () => {
+    vi.resetModules();
+    expect((await import('./rename-optional.js')).ABSENT_RECHECK_MS).toBe(1);
+  });
+});
 
 describe('renameOptionalWithRetry', () => {
   it('an absent source is rechecked once and never renamed', async () => {

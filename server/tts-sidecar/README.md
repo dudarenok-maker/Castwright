@@ -30,15 +30,42 @@ profile** knob (a change rebuilds the venv).
 |---|---|---|---|
 | `nvidia` (default) | `nvidia-cuda.txt` | `cu132` wheel from PyTorch's index | `onnxruntime-gpu` |
 | `cpu` / `apple` | `cpu.txt` / nvidia-cuda | cpu/mps wheel | `onnxruntime` (CPU/CoreML) |
-| `amd` *(experimental preview)* | `amd-rocm.txt` | **ROCm** preview wheels (repo.radeon.com), pre-installed by `install-torch.mjs` | **CPU** — see below |
+| `amd` *(experimental preview)* | `amd-rocm.txt` | **ROCm** build (Windows and the Linux container), pre-installed by `install-torch.mjs` | **CPU** — see below |
 
 **AMD notes:** Qwen/Coqui run on **ROCm** torch (`torch.version.hip` → reported as
 `rocm` in `/health`). Kokoro runs on **CPU**: DirectML was validated on-box and
 **cannot run the Kokoro model** (the `onnxruntime-directml` ConvTranspose op fails;
-see `side-16` / #819). The AMD install is **best-effort with a CPU fallback** — if the
-alpha ROCm wheels fail to install, the bootstrap degrades to a working CPU install
-(writes `.accelerator-fallback.json`, stamps `cpu`) rather than failing. AMD is an
-experimental preview pending beta validation on a ROCm-supported card.
+see `side-16` / #819). A new AMD install is **best-effort with a CPU fallback** — if the
+ROCm build fails to install, the bootstrap degrades to a working CPU install
+(writes `.accelerator-fallback.json`, stamps `cpu`) rather than failing. An update of a
+working AMD runtime that fails before torch changes stops and leaves it as it was. A failure
+after the new torch is installed also keeps the runtime; update again to finish. AMD is
+an experimental preview: tried on Windows on a built-in Radeon 780M, not on a separate AMD
+card. The app installed, designed Qwen voices and rendered a short chapter there, taking
+about 1.4 times as long as the audio lasts
+([results](https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-30/6340-radeon-780m.md)).
+Coqui spoke three test lines there, run directly and not through the app, taking about 8 times as long as the audio lasts.
+
+| AMD install | torch | torchaudio | Source |
+|---|---|---|---|
+| Windows | `2.11.0+rocm7.14.1` | `2.11.0+rocm7.14.1` | `https://repo.amd.com/rocm/whl-multi-arch` |
+| Linux container | `2.14.1+rocm7.14` | `2.11.1+rocm7.14` | `https://download.pytorch.org/whl/rocm7.14` |
+
+Linux outside a container gets no ROCm build.
+
+- **Cards:** Radeon RX 7000 and 9000, some Radeon PRO cards and recent Ryzen AI chips
+  ([AMD's matrix](https://rocm.docs.amd.com/en/docs-7.14.1/compatibility/compatibility-matrix.html)).
+  RX 6000 cards are not on AMD's list, but their files are included, so they may work. RX
+  Vega 56/64, Radeon VII and the graphics in older Ryzen chips run on the CPU.
+- **Drivers:** Windows 11 25H2 with Adrenalin 26.6.4 (older Windows versions may not work;
+  an older driver may still work, as it did here). Linux `amdgpu`
+  30.10.0 to 31.40.1.
+- **Windows path limit:** the runtime's folder may have at most 76 characters, so the
+  Castwright folder may have 51 (git install or plain folder) or 71 (versioned install).
+  Turning on Windows long paths (`LongPathsEnabled` = 1 under
+  `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`) should lift it; not tested.
+- **Disk:** about 11 GB on Windows, about 19 GB in the Linux container. The temporary
+  download cache holds a second copy while it installs (container peak: about 38 GB).
 
 ## Python version
 
@@ -107,10 +134,10 @@ The commands further down that start with `.\.venv\` are run from
 
 ## GPU install (NVIDIA)
 
-XTTS v2 on CPU runs at real-time factor ~3× (one second of audio ≈ three
-seconds of compute). On a modern NVIDIA GPU with the CUDA PyTorch wheel
-plus `COQUI_HALF=1` and `COQUI_DEEPSPEED=1`, RTF drops to ~0.1–0.2× —
-**10–25× faster** for the same code path.
+XTTS v2 on CPU is slow: on one Windows laptop the first line, 7 seconds of
+audio, took 58 seconds, about 18 of them loading the model. On a modern NVIDIA
+GPU with the CUDA PyTorch wheel plus `COQUI_HALF=1` and `COQUI_DEEPSPEED=1`,
+RTF drops to ~0.1–0.2×.
 
 The setup script (see [One-time setup](#one-time-setup)) gives you the CUDA 13.2
 (`cu132`) build of torch. It needs NVIDIA driver
@@ -519,8 +546,19 @@ $resp.Headers['X-Sample-Rate']
 ## Environment
 
 - `COQUI_LANGUAGE` (default `en`) — language code passed to XTTS.
-- `COQUI_DEVICE` (default `auto`) — `cpu`, `cuda`, or `auto`. `auto` picks
-  `cuda` when `torch.cuda.is_available()`, else falls back to `cpu`.
+- `COQUI_DEVICE` (default `auto`) — `cpu`, `cuda`, `cuda:N`, `mps`, or `auto`.
+  `auto` picks `cuda`, then `mps` (Apple Silicon), then `cpu`. With capacity
+  admission on (the default), Coqui is admitted on the processor when the
+  computer has no graphics device and no card is pinned, and always when this is
+  `cpu`, Macs included. A full card, a card that is present but cannot report its
+  memory, a Mac short of memory, or a pin to a card that is missing still answers
+  `noCapacity`. A model already loaded on Apple Silicon asks only for its working
+  memory. Metal's cache of earlier work is emptied when a model is unloaded and,
+  with nothing booked there and no Qwen batch running, before a request is
+  refused. When this is `auto` or `mps`, or `QWEN_DEVICE` is `auto` or names
+  `mps`, the sidecar sets `PYTORCH_ENABLE_MPS_FALLBACK=1`, so an operation
+  Metal lacks runs on the processor. One tester has run
+  Coqui on a Mac, an M5 Pro, on `mps` (#6399).
 - `COQUI_HALF` (default: on when device=cuda, forced off on cpu) — fp16
   weight cast. ~30–50% faster on GPU, no audible quality loss in practice.
   Set `COQUI_HALF=0` to fall back to fp32 if a specific voice degrades.
@@ -528,7 +566,7 @@ $resp.Headers['X-Sample-Rate']
   enables DeepSpeed-inference for the XTTS GPT autoregressive decoder.
   Roughly doubles GPU throughput. Best-effort: if deepspeed isn't installed
   the sidecar logs a warning and continues in vanilla mode.
-- `PRELOAD_COQUI` (default `1`) — load XTTS at startup so the first
+- `PRELOAD_COQUI` (default `0`) — load XTTS at startup so the first
   /synthesize doesn't pay the 30–60s model-load cost on top of the synth.
   Set `0` for lazy load during protocol iteration.
 - `KOKORO_MODEL_PATH` (default `voices/kokoro/kokoro-v1.0.onnx`) —
@@ -555,17 +593,22 @@ $resp.Headers['X-Sample-Rate']
   the committed slope flattens. CPU-only flag — a no-op if the leak is on the CUDA
   allocator side. The `SIDECAR_RESTART_MB` process-recycle remains the backstop
   regardless.
-- `SIDECAR_RECYCLE_SOFT_MB` (default `0`/off) — **side-11 item 2: soft recycle at
-  the chapter boundary.** Once committed-private crosses this threshold the
+- `SIDECAR_RESTART_MB`, `SIDECAR_VRAM_RECYCLE_SOFT_MB`, `SIDECAR_VRAM_RESTART_MB`
+  — the memory guards (committed RAM; reserved VRAM soft and hard). Unset or `0` =
+  automatic (70% of total RAM, at least 32 GB; 90% and 98% of the card), `-1` = off, any other
+  value = MB. The per-card VRAM check (98% of each card) does not read these.
+- `SIDECAR_RECYCLE_SOFT_MB` (default `0`/off) — **side-11 item 2: soft recycle
+  between batches or chapters.** Once committed-private crosses this threshold the
   sidecar sets `recycle_pending: true` in `/health` (it does **not** exit). The
-  generation worker reads that at each chapter boundary and POSTs `/recycle` to
-  trigger a CLEAN recycle (drain → respawn) — so the leak-forced recycle lands
-  *between* chapters and *earlier* than the hard `SIDECAR_RESTART_MB` ceiling
+  generation worker reads that between batches and at each chapter boundary and
+  POSTs `/recycle` to trigger a CLEAN recycle (drain → respawn) — so the
+  leak-forced recycle lands *between* batches or chapters and *earlier* than the
+  hard `SIDECAR_RESTART_MB` ceiling
   (which fires late, after RTF has degraded, and can drain mid-chapter). Set it a
   few GB **below** `SIDECAR_RESTART_MB`. Opt-in (default off) until a live GPU run
   tunes it; the hard ceiling stays the untouched backstop. `POST /recycle` reuses
   the hard watchdog's drain→exit path verbatim (idempotent), and `/health` also
-  carries `committed_mb` for boundary-decision observability.
+  carries `committed_mb` for recycle-decision observability.
 - `SIDECAR_PARENT_PID` / `SIDECAR_PARENT_START_MS` (unset by default; **the server sets them**,
   not an operator) — the pid and start time (ms since the epoch) of the Castwright server that
   spawned this sidecar (#4054). When set, `parent_watch.py` waits on that process. When it dies the

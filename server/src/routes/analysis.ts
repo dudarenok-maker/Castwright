@@ -260,6 +260,7 @@ import { RequestExceedsTpmError } from '../analyzer/rate-limit.js';
 import { namesContextOrTokenLimit } from '../analyzer/limit-400-patterns.js';
 import {
   buildStage2Units,
+  isUnspaced,
   renderUnitLines,
   rehydrateUnitsStage2,
   applyReviewMarks,
@@ -1065,7 +1066,7 @@ function makeRecoveredCharacter(miss: MissingSpeaker): CharacterOutput {
    tagged speaker. `runningRoster` supplies the names/aliases of characters
    already on the book's roster so a returning speaker isn't re-flagged. Shared
    by the main Phase-0a loop and the subset-retry route. */
-async function runStage1Guarded(opts: {
+export async function runStage1Guarded(opts: {
   body: string;
   runningRoster: CharacterOutput[];
   call: () => Promise<Stage1ChapterOutput>;
@@ -3449,9 +3450,22 @@ function stage2RosterEntry(c: Stage1Output['characters'][number]): {
 
 /* #2366 — what closes the instructions of both builders' units variant, in place
    of the `chapterId` sentence: that shape carries no chapter id. */
-const STAGE2_UNITS_CLOSING = `Reply in the numbered-units shape, \`{"u":[[n,w,who],…]}\`: one tuple per
-numbered line, in order, where \`n\` is the line's number and \`w\` echoes that line's first word. Return ONLY a
-JSON object matching the schema. No prose, no code fences.`;
+function stage2UnitsClosing(language: string | undefined): string {
+  /* A Chinese or Japanese "word" would be a whole clause, for the echo and for
+     the skill's "first three words" of a split (#6180). */
+  const unspaced = isUnspaced(language ? conventionsFor(language)?.language : undefined);
+  const echo = unspaced ? 'first two characters' : 'first word';
+  const split = unspaced
+    ? `
+These lines have no spaces between words, so do not count words for a split:
+\`split.start\` is the first six characters of the second part, copied exactly from
+the line (all of the part if it is shorter; more if those six occur twice in the
+line).`
+    : '';
+  return `Reply in the numbered-units shape, \`{"u":[[n,w,who],…]}\`: one tuple per
+numbered line, in order, where \`n\` is the line's number and \`w\` echoes that line's ${echo}. Return ONLY a
+JSON object matching the schema. No prose, no code fences.${split}`;
+}
 
 /* #6294 — the units prompt's text part: the section as the book prints it, then the
    same text as numbered units. The wording is the measured one; a change to it needs a
@@ -3477,6 +3491,7 @@ export function buildStage2ChapterInbox(
   chapter: { id: number; title: string; body: string },
   firstPersonId: string | null,
   unitLines?: string,
+  language?: string,
 ): string {
   const firstPersonBlock = firstPersonId
     ? `## First-person narrator
@@ -3504,7 +3519,7 @@ JSON object matching the schema. No prose, no code fences.`
 entry for each numbered unit, naming the speaking character (or 'narrator' for
 non-dialogue prose), as a single JSON object.
 
-${STAGE2_UNITS_CLOSING}`
+${stage2UnitsClosing(language)}`
 }
 
 ## Manuscript
@@ -3555,6 +3570,7 @@ export function buildStage2ChunkInbox(
   firstPersonId: string | null,
   lastSpeakerId: string | null,
   unitLines?: string,
+  language?: string,
 ): string {
   const contextBlock = precedingContext
     ? `## Preceding context (already attributed — do NOT include in your output)
@@ -3604,7 +3620,7 @@ split into numbered units, one per line. Return one entry for each numbered unit
 naming the speaking character (or 'narrator' for non-dialogue prose), as a single
 JSON object.
 
-${STAGE2_UNITS_CLOSING}`
+${stage2UnitsClosing(language)}`
 }
 
 ## Manuscript
@@ -4034,7 +4050,7 @@ export async function attributeChapterStage2(opts: {
           opts.outputShapeOverride,
         );
   /* Read off the whole body, so every chunk of the chapter agrees. */
-  let wrapped = hasWrappedLines(opts.chapter.body);
+  let wrapped = hasWrappedLines(opts.chapter.body, fpConventions?.language);
   /* #6301 — the chapter every step below reads, and `opts.chapter` must not be read for
      its body again: with its lines joined when it gets the short format, else as stored.
      A later full-text call of the chapter (fallback, knob change) reads the same text. */
@@ -4083,6 +4099,7 @@ export async function attributeChapterStage2(opts: {
             chapter,
             firstPersonId,
             unitLines,
+            opts.stageCall.language,
           )
         : buildStage2ChunkInbox(
             opts.manuscriptId,
@@ -4094,6 +4111,7 @@ export async function attributeChapterStage2(opts: {
             firstPersonId,
             lastSpeakerId,
             unitLines,
+            opts.stageCall.language,
           );
     /* #2324 — carry this call's sequence so the analyzer keys its handoff
        forensics per call. Spread rather than mutate: `stageCall` is created

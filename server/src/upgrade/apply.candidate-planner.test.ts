@@ -1,7 +1,8 @@
 /* #5809 step 2 — the in-app upgrade loads the CANDIDATE release's install planner
    as its own named step, fails loudly there, and takes the install profile from it. */
 
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { execSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,7 +22,7 @@ vi.mock('../../tts-sidecar/scripts/venv-migration.mjs', async (importOriginal) =
   };
 });
 
-import { resolveRequired } from '../../tts-sidecar/scripts/venv-migration.mjs';
+import { resolveRequired, writeStamp } from '../../tts-sidecar/scripts/venv-migration.mjs';
 import { applyUpgrade, createApplySteps, type ApplyContext, type ApplySteps } from './apply.js';
 import { CandidatePlannerError } from './candidate-planner.js';
 import { installCandidatePlanner } from './test-support/candidate-fixture.js';
@@ -486,5 +487,121 @@ describe('createApplySteps: an unsupported Mac', () => {
     overrideExport(h.rel, 'mac-support.mjs', 'macRefusal', `() => ${JSON.stringify(SENTENCE)}`);
     await expect(h.steps.loadPlanner(h.rel)).rejects.toThrow(SENTENCE);
     expect(h.run).not.toHaveBeenCalled();
+  });
+});
+
+/* ---- #6340: an in-app update to the new AMD torch installs it, or stops before pip ---- */
+
+describe('createApplySteps: AMD on Windows, the real candidate planners (#6340)', () => {
+  const PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  const ORIGINAL_VENV_DIR = process.env.SIDECAR_VENV_DIR;
+  // 3 + 74 = 77 characters, one more than AMD's files allow.
+  const LONG_VENV_DIR = `C:\\${'v'.repeat(74)}`;
+  const SENTENCE =
+    'The folder of the voice engine runtime has a path of 77 characters. ' +
+    "AMD's files need 76 or fewer. Move Castwright to a folder with a shorter path, " +
+    'or turn on long paths in Windows, then try again. The voice engine was not changed.';
+  const REG_QUERY = 'reg query HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem /v LongPathsEnabled';
+
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { ...PLATFORM, value: 'win32' });
+    delete process.env.SIDECAR_VENV_DIR;
+    vi.mocked(execSync).mockClear();
+  });
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', PLATFORM);
+    if (ORIGINAL_VENV_DIR === undefined) delete process.env.SIDECAR_VENV_DIR;
+    else process.env.SIDECAR_VENV_DIR = ORIGINAL_VENV_DIR;
+  });
+
+  it("the first pip call installs AMD's torch from the planner's wheels list, in order", async () => {
+    const h = pipHarness('amd', { markerDel: () => {}, markerWrite: () => {} });
+    await h.steps.loadPlanner(h.rel);
+    await h.steps.pipInstall(h.rel);
+    expect(h.calls[0]).toEqual([
+      '-m',
+      'pip',
+      'install',
+      '--no-cache-dir',
+      'torch[device-all]==2.11.0+rocm7.14.1',
+      'torchaudio==2.11.0+rocm7.14.1',
+      '--index-url',
+      'https://repo.amd.com/rocm/whl-multi-arch',
+      '--timeout',
+      '120',
+    ]);
+  });
+
+  it('a runtime folder of 77 characters: loadPlanner rejects with the sentence, and pip never runs', async () => {
+    expect(LONG_VENV_DIR).toHaveLength(77);
+    process.env.SIDECAR_VENV_DIR = LONG_VENV_DIR;
+    const h = pipHarness('amd', { markerDel: () => {}, markerWrite: () => {} });
+    await expect(h.steps.loadPlanner(h.rel)).rejects.toThrow(SENTENCE);
+    expect(h.run).not.toHaveBeenCalled();
+    // The candidate's own registry read reached the mock: no real `reg` decided this.
+    expect(execSync).toHaveBeenCalledWith(REG_QUERY, expect.anything());
+  });
+
+  it('a runtime folder of 77 characters: applyUpgrade stops at load-planner and keeps the old release', async () => {
+    process.env.ACCELERATOR = 'amd';
+    process.env.SIDECAR_VENV_DIR = LONG_VENV_DIR;
+    const releasesDir = mkdtempSync(join(tmpdir(), 'cand-plan-releases-'));
+    dirs.push(releasesDir);
+    installCandidatePlanner(join(releasesDir, 'v1.6.0'));
+    const run = vi.fn(async () => {});
+    const real = createApplySteps(
+      { venvDir: join(tmpdir(), 'cand-plan-nonexistent-venv'), log: () => {} },
+      { run, markerDel: () => {}, markerWrite: () => {} },
+    );
+    const steps = fakeSteps([], { loadPlanner: real.loadPlanner, pipInstall: real.pipInstall });
+    const res = await applyUpgrade({ ...ctx(), releasesDir }, steps);
+    expect(res.ok).toBe(false);
+    expect(res.phase).toBe('load-planner');
+    expect(res.error).toContain(SENTENCE);
+    expect(res.errorLan).toBe(LAN_SENTENCE);
+    expect(res.errorLan).not.toContain('vvvv');
+    expect(run).not.toHaveBeenCalled();
+    expect(steps.flipPointer).not.toHaveBeenCalled();
+    expect(execSync).toHaveBeenCalledWith(REG_QUERY, expect.anything());
+  });
+
+  it('after a fallback to the CPU, the update installs the cpu requirements and does not ask for a reinstall', async () => {
+    const venvDir = mkdtempSync(join(tmpdir(), 'cand-plan-fallback-venv-'));
+    dirs.push(venvDir);
+    writeStamp(venvDir, { pythonTag: 'cp312', profile: 'cpu', reqHash: 'old' });
+    writeFileSync(
+      join(venvDir, '.accelerator-fallback.json'),
+      JSON.stringify({ requested: 'amd', effective: 'cpu', reason: 'card-unsupported' }),
+    );
+    process.env.ACCELERATOR = 'amd';
+    process.env.SIDECAR_VENV_DIR = venvDir;
+    const releasesDir = mkdtempSync(join(tmpdir(), 'cand-plan-releases-'));
+    dirs.push(releasesDir);
+    const candidate = join(releasesDir, 'v1.6.0');
+    installCandidatePlanner(candidate);
+    const req = join(scriptsOf(candidate), '..', 'requirements');
+    mkdirSync(req, { recursive: true });
+    for (const f of ['cpu.txt', 'amd-rocm.txt']) writeFileSync(join(req, f), 'foo>=1\n');
+    const run = vi.fn(async (_py: string, _args: string[]) => {});
+    const real = createApplySteps(
+      { venvDir, log: () => {} },
+      { run, markerDel: () => {}, markerWrite: () => {}, holdSidecar: (fn: () => Promise<unknown>) => fn() } as never,
+    );
+    const steps = fakeSteps([], {
+      loadPlanner: real.loadPlanner,
+      readStamp: real.readStamp,
+      resolveRequired: real.resolveRequired,
+      pipInstall: real.pipInstall,
+    });
+
+    const res = await applyUpgrade({ ...ctx(), releasesDir }, steps);
+
+    expect(res.phase).not.toBe('needs-reinstall');
+    expect(res.ok).toBe(true);
+    expect(vi.mocked(resolveRequired).mock.calls.map((c) => c[1])).toEqual(['cpu']);
+    const args = run.mock.calls.flatMap((c) => c[1]);
+    expect(args.some((a) => a.endsWith('cpu.txt'))).toBe(true);
+    expect(args.some((a) => a.endsWith('amd-rocm.txt') || a.includes('rocm'))).toBe(false);
   });
 });

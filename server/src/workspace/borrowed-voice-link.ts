@@ -1,10 +1,11 @@
 /* #6243: a voice link that an old "Assign" left on a row. It names another character's voice but
    holds no voice, and a design of the row would write to that character's voice through it. */
-import { opendir, stat } from 'node:fs/promises';
+import { opendir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { hasClonedProvenance } from '../tts/clone-engines.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { qwenVoicePtPath } from './paths.js';
+import { existsOnRecheck } from './rename-optional.js';
 
 export interface BorrowableRow {
   id: string;
@@ -113,12 +114,7 @@ export function withoutQwenSlot<T extends BorrowableRow>(row: T): T {
     folder itself away (a drive not mounted yet, a broken junction) every voice is "not found". */
 export async function voiceFileGone(key: string): Promise<boolean> {
   const file = qwenVoicePtPath(key);
-  try {
-    await stat(file);
-    return false;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return false;
-  }
+  if (await existsOnRecheck(file)) return false; // #6665
   try {
     await (await opendir(dirname(file))).close();
     return true;

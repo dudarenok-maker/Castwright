@@ -11,6 +11,9 @@
    - an alias taken off the holder that alone tied the row to it takes the row off the share.
    A link to an earlier book stays wherever main keeps it.
 
+   #6604 changed the eight `rebaseline from the row itself` `no-slot` lines from a 207 refusal to
+   the outcome of the same row with a slot: the holder of the shared id plays the named voice.
+
    #6392 changed the sixteen `linked own` / `unlinked own` lines (with and without `holder-here`)
    of the design paths. Each row has a slot on the holder's uuid:
    - `single design` and `JSON design`: `uuid=wren ... shared file rewritten` is now `uuid=NEW`;
@@ -473,33 +476,33 @@ export const EXPECTED: Record<string, string> = {
   "rebaseline from the row itself | linked own holder-here":
     "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=- | holder: id=wren shared=- own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "rebaseline from the row itself | linked own no-slot":
-    "207 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=-",
+    "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=- | holder: id=wren shared=- own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "rebaseline from the row itself | linked own no-slot holder-here":
-    "207 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=-",
+    "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=- | holder: id=wren shared=- own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "rebaseline from the row itself | linked shared":
     "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=- | holder: id=wren shared=- own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "rebaseline from the row itself | linked shared holder-here":
     "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=- | holder: id=wren shared=- own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "rebaseline from the row itself | linked shared no-slot":
-    "207 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=-",
+    "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=- | holder: id=wren shared=- own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "rebaseline from the row itself | linked shared no-slot holder-here":
-    "207 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=-",
+    "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=- | holder: id=wren shared=- own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "rebaseline from the row itself | unlinked own":
     "200 | id=wren shared=wren own=- from=- factors=- state=tuned uuid=wren qwen=wren kokoro=- | holder: id=wren shared=- own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "rebaseline from the row itself | unlinked own holder-here":
     "200 | id=wren-sparrow shared=- own=- from=- factors=- state=tuned uuid=wren qwen=wren kokoro=- | holder: id=wren-sparrow shared=wren-sparrow own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "rebaseline from the row itself | unlinked own no-slot":
-    "207 | id=wren shared=- own=wren from=- factors=- state=tuned uuid=- qwen=- kokoro=-",
+    "200 | id=wren shared=wren own=- from=- factors=- state=tuned uuid=wren qwen=wren kokoro=- | holder: id=wren shared=- own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "rebaseline from the row itself | unlinked own no-slot holder-here":
-    "207 | id=wren shared=- own=wren from=- factors=- state=tuned uuid=- qwen=- kokoro=-",
+    "200 | id=wren-sparrow shared=- own=- from=- factors=- state=tuned uuid=wren qwen=wren kokoro=- | holder: id=wren-sparrow shared=wren-sparrow own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "rebaseline from the row itself | unlinked shared":
     "200 | id=wren shared=wren own=- from=- factors=- state=tuned uuid=wren qwen=wren kokoro=- | holder: id=wren shared=- own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "rebaseline from the row itself | unlinked shared holder-here":
     "200 | id=wren shared=wren own=- from=- factors=- state=tuned uuid=wren qwen=wren kokoro=- | holder: id=wren shared=- own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "rebaseline from the row itself | unlinked shared no-slot":
-    "207 | id=wren shared=wren own=- from=- factors=- state=tuned uuid=- qwen=- kokoro=-",
+    "200 | id=wren shared=wren own=- from=- factors=- state=tuned uuid=wren qwen=wren kokoro=- | holder: id=wren shared=- own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "rebaseline from the row itself | unlinked shared no-slot holder-here":
-    "207 | id=wren shared=wren own=- from=- factors=- state=tuned uuid=- qwen=- kokoro=-",
+    "200 | id=wren shared=wren own=- from=- factors=- state=tuned uuid=wren qwen=wren kokoro=- | holder: id=wren shared=- own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "second rebaseline | linked own":
     "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=- | holder: id=wren shared=- own=- from=- factors=- state=- uuid=wren qwen=wren kokoro=-",
   "second rebaseline | linked own holder-here":

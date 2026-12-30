@@ -32,6 +32,7 @@
  * must inject `spawnFn` and `findPythonFn`.
  */
 
+import { RAM_LIMIT_ADVICE } from './restart-breadcrumb.js';
 import { spawn as realSpawn, type ChildProcess } from 'node:child_process';
 import { join } from 'node:path';
 import {
@@ -155,12 +156,13 @@ type BootstrapSupervisor = Pick<
 >;
 
 /** The sentence bootstrap-venv.mjs prints when it refuses this machine, or null:
-    an NVIDIA driver that is too old (nvidia-driver.mjs, #6319), or an
-    unsupported Mac (mac-support.mjs, #6562). A job shows it alone.
+    an NVIDIA driver that is too old (nvidia-driver.mjs, #6319), an
+    unsupported Mac (mac-support.mjs, #6562), or a runtime folder whose path is
+    too long for AMD's files (accelerator-profile.mjs, #6340). A job shows it alone.
     `\x27` is the apostrophe: spawn-windows-hide.test.ts rejects a bare one in a regex. */
 function driverRefusal(stderr: string): string | null {
   const m = stderr.match(
-    /^\[bootstrap-venv\] ((?:Your NVIDIA driver is version|This Mac\x27s macOS is older than version|This is an Intel Mac\.) .*)$/m,
+    /^\[bootstrap-venv\] ((?:Your NVIDIA driver is version|This Mac\x27s macOS is older than version|This is an Intel Mac\.|The folder of the voice engine runtime has a path of) .*)$/m,
   );
   return m ? m[1].trim() : null;
 }
@@ -432,11 +434,14 @@ export class VenvBootstrap {
        reading then choosing would race. A refusal rejects before `fn`. */
     await supervisor.withSidecarHeld(fn, { fenceIfDown: true });
 
-    if (supervisor.tripEvent()) {
+    const trip = supervisor.tripEvent();
+    if (trip) {
       /* resetAndRespawn() would clear the trip, which is kept on purpose. */
       return (
         'Done. Venv ready. The voice engine stays held down after repeated crash-loop exits — ' +
-        'fix the device assignment and restart the server.'
+        (trip.ramLimit
+          ? `the last one was the RAM limit. ${RAM_LIMIT_ADVICE}`
+          : 'fix the device assignment and restart the server.')
       );
     }
     if (supervisor.exhaustedEvent()) {
@@ -561,8 +566,8 @@ export class VenvBootstrap {
   }
 
   /** `bootstrap-venv.mjs --check`: rejects only when it refuses the NVIDIA driver
-      (#6319) or the Mac (#6562). Any other failure to run the check is logged and
-      the job goes on. */
+      (#6319), the Mac (#6562) or the path length for AMD (#6340). Any other
+      failure to run the check is logged and the job goes on. */
   private checkDriver(job: VenvBootstrapJob): Promise<void> {
     return new Promise((resolve, reject) => {
       const goOn = (why: string): void => {
@@ -607,6 +612,12 @@ export class VenvBootstrap {
       let stderrTail = '';
       const onStdout = (b: Buffer): void => {
         for (const line of b.toString('utf8').split('\n')) {
+          /* For the log only (#6340): the error can hold an absolute path, and
+             the job is served over the LAN. */
+          if (line.includes('[amd-card-check]')) {
+            console.warn(`[venv-bootstrap] ${line.trim()}`);
+            continue;
+          }
           const m = line.match(/\[bootstrap-venv\]\s*(.+)/);
           if (m) this.update(job, { step: m[1].trim() });
         }

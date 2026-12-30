@@ -1017,6 +1017,34 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
     expect(double.units).not.toHaveBeenCalled();
   });
 
+  /* #6682 — `“` closes German dialogue. German is not on the unit list yet, so the
+     `units` override takes the chapter to the gate. */
+  const german = async (body: string) => {
+    const double = unitsDouble();
+    await run(double.analyzer, { ...wrappedChapter, body }, {
+      outputShapeOverride: 'units',
+      stageCall: { language: 'de' } as StageCall,
+    });
+    return double;
+  };
+
+  it('does not take German dialogue, one paragraph per line, for wrapped text', async () => {
+    const body = Array.from({ length: 12 }, (_, i) => `„Die Lampe Nummer ${10 + i} brennt noch.“`);
+    const double = await german(body.join('\n'));
+
+    expect(skipLines()).toEqual([]);
+    expect(double.units).toHaveBeenCalled();
+  });
+
+  it('runs German text broken in mid-sentence as full text', async () => {
+    const double = await german(Array(14).fill('und die Boote schlugen leise gegen die').join('\n'));
+
+    expect(skipLines()).toEqual([
+      '[analysis:stage2-units] skipped: line breaks inside paragraphs ch=7 (language)',
+    ]);
+    expect(double.units).not.toHaveBeenCalled();
+  });
+
   it('gates `shadow` the same way', async () => {
     vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'shadow');
     const double = unitsDouble();
@@ -1208,6 +1236,15 @@ describe('attributeChapterStage2 — a chapter with its wrapped lines joined', (
     expect(lines('skipped:')).toEqual([]);
   });
 
+  it('joins an English chapter that Gemini serves, and asks for the short format', async () => {
+    const double = unitsDouble();
+    await run(double.analyzer, chapter(WRAPPED), { analyzerEngine: 'gemini' });
+
+    expect(double.units).toHaveBeenCalledTimes(1);
+    expect(double.full).not.toHaveBeenCalled();
+    expect(lines(joinedLine)).toHaveLength(1);
+  });
+
   it('puts the scene break after a sentence with a word broken at a line end', async () => {
     const body = [
       WRAPPED,
@@ -1325,7 +1362,11 @@ describe('attributeChapterStage2 — a chapter with its wrapped lines joined', (
     ['the knob is `full`', {}, { STAGE2_OUTPUT_SHAPE: 'full' }],
     ['the caller pins `full`', { outputShapeOverride: 'full' }, {}],
     ['the book is Russian', { stageCall: { language: 'ru' } as StageCall }, {}],
-    ['Gemini serves the chapter', { analyzerEngine: 'gemini' }, {}],
+    [
+      'Gemini serves a Japanese chapter',
+      { analyzerEngine: 'gemini', stageCall: { language: 'ja' } as StageCall },
+      {},
+    ],
     ['the structure engine is off', {}, { STRUCTURE_ENGINE: 'false' }],
   ])('sends the present long prompt, unjoined, when %s', async (_name, options, env) => {
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);

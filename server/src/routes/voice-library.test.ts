@@ -40,8 +40,10 @@ const fsFault = vi.hoisted(() => ({
   lockedTimes: 0,
   hidden: '',
   hiddenTimes: 1,
+  /* Let this many looks at the hidden file through first. */
+  skip: 0,
   hide(path: unknown): boolean {
-    if (!this.hidden || !String(path).endsWith(this.hidden)) return false;
+    if (!this.hidden || !String(path).endsWith(this.hidden) || this.skip-- > 0) return false;
     if (--this.hiddenTimes <= 0) Object.assign(this, { hidden: '', hiddenTimes: 1 });
     return true;
   },
@@ -4557,8 +4559,21 @@ describe('POST /api/voice-library/design + redesign/promote/discard (Task 9)', (
       request(app).post('/api/voice-library/promo-lock/redesign/promote').send({});
     const instruct = () => JSON.parse(readFileSync(real('.json'), 'utf8')).instruct;
     afterEach(() => {
-      Object.assign(fsFault, { locked: '', lockedTimes: 0, hidden: '' });
+      Object.assign(fsFault, { locked: '', lockedTimes: 0, hidden: '', skip: 0 });
     });
+
+    it.each(['.pt', '.json'].flatMap((s) => [0, 1, 2, 3, 4].map((n) => [s, n] as const)))(
+      'the live %s hidden at look %i still lands the redesign',
+      async (suffix, n) => {
+        await stageOldAndNew();
+        Object.assign(fsFault, { hidden: `qwen-promo-lock${suffix}`, skip: n });
+        const res = await keep();
+        fsFault.hidden = '';
+        expect(res.status).toBe(200);
+        expect(instruct()).toBe('new');
+        expect(typeof JSON.parse(readFileSync(real('.json'), 'utf8')).rev).toBe('string');
+      },
+    );
 
     it('a briefly locked reference clip is retried and lands', async () => {
       await stageOldAndNew();
@@ -6688,8 +6703,12 @@ describe('POST /api/voice-library/:voiceUuid/assign — the same person across a
       return (await entries()).map((e) => e.bookId).sort();
     };
 
-    it('by shared voice id', async () => {
-      expect(await listed({ voiceId: 'v_m' }, [['other', stranger({ voiceId: 'v_m' })]])).toEqual(['other']);
+    it('not by an equal voice id alone', async () => {
+      expect(await listed({ voiceId: 'v_m' }, [['other', stranger({ voiceId: 'v_m' })]])).toEqual([]);
+    });
+    it('by a voice id both share on purpose', async () => {
+      const shared = { voiceId: 'v_m', sharedVoiceId: 'v_m' };
+      expect(await listed(shared, [['other', stranger(shared)]])).toEqual(['other']);
     });
     it('by alias', async () => {
       expect(await listed({}, [['other', stranger({ aliases: ['Marlow'] })]])).toEqual(['other']);

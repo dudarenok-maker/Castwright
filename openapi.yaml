@@ -2510,6 +2510,14 @@ paths:
                 modelKey: { type: string }
                 preview: { type: boolean }
                 emotion: { type: string }
+                moveOffUnreadable:
+                  type: boolean
+                  description: |
+                    #6601 -- sent by the series re-voice window. When a book of the series cannot
+                    be read and may use the voice this base design would overwrite, the character
+                    (with the rows that follow it) first moves to a copy, so that book's voice file
+                    is left as it is. Without it such a design answers 500 and names the book
+                    (#6429). No effect on a variant or a preview.
       responses:
         '200':
           description: The designed voice
@@ -3596,6 +3604,16 @@ paths:
                     scope, or the one book of `scope: 'book'`. Required for
                     both. With `book` or `workspace` it also names the book whose
                     `castVoices` the answer carries (#6259).
+                characterId:
+                  type: string
+                  description: |
+                    The character of `bookId` the write starts at (#6604).
+                    Two characters of a book can be on one voice id, and a
+                    character marked "Not the same character" as this one, or
+                    kept apart from it by "Don't reuse", is not written. Left
+                    out, or not in that book: the first of its characters on
+                    the voice id. Not read with `scope: 'book'`, where the
+                    path parameter names the character.
       responses:
         '204':
           description: >-
@@ -3674,8 +3692,8 @@ paths:
       description: |
         Name/alias-aware series voice write used by the rebaseline approve
         (plan 122). Writes the override to every member book of the
-        character's group. 207 when any book failed; the other books' writes
-        stand. A book with a consented cloned voice on a targeted row is
+        character's group. 207 when any book failed, or a book that is or may
+        be in the series cannot be read; the other books' writes stand. A book with a consented cloned voice on a targeted row is
         refused whole and reported with `reason: clone_protected`.
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
@@ -3700,7 +3718,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/LinkedVoiceOverrideResponse' }
         '207':
-          description: At least one book failed; see the failed entries
+          description: At least one book failed (see failed) or could not be read (see unreadableBooks)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LinkedVoiceOverrideResponse' }
@@ -3709,7 +3727,7 @@ paths:
         '404':
           description: Book or character not found
         '409':
-          description: Source book has no cast yet, or a repaired book needs a reload (book_repaired_reload)
+          description: Source book has no cast yet or its cast cannot be read, or a repaired book needs a reload (book_repaired_reload)
 
   # --- Voice library (fs-38 Wave 1) --------------------------------
   /api/voice-library:
@@ -4758,28 +4776,37 @@ paths:
 
   /api/books/{bookId}/export/portable:
     get:
-      summary: Stream the portable book bundle (plan 75)
+      summary: Download the portable book bundle (plan 75)
       operationId: exportPortableBook
       description: |
-        Plan 75 — returns a single `.zip` containing every artifact needed
-        to re-create the book on another machine: `state.json` +
-        manuscript file + every chapter's audio + cover image +
-        change-log + a `MANIFEST.json` envelope with schemaVersion +
-        hashes. Excludes the private `listen-progress.json` and any
+        Plan 75 — returns a single `.zip` backup of one book:
+        `state.json`, the manuscript file, each chapter's audio with its
+        segments and peaks, the cover, the change log, the restructured
+        chapter bodies (`manuscript-hints.json`), the cast files, the
+        text corrections (`manuscript-edits.json`) and a `MANIFEST.json`
+        envelope with schemaVersion and sha256 hashes of `state.json`,
+        the manuscript and the cover. Voice files and voice samples are
+        not in it. Excludes the private `listen-progress.json` and any
         `.previous.*` rollback files.
 
-        Internal layout:
+        Internal layout (entry names are relative to the root of the zip):
         ```
-        portable-book/
-          MANIFEST.json
-          state.json
-          manuscript.<ext>
-          cover.<ext>           (optional)
-          change-log.json       (optional)
-          audio/
-            <slug>.mp3
-            <slug>.peaks.json
-            <slug>.segments.json
+        MANIFEST.json
+        state.json
+        manuscript.<ext>
+        cover.jpg             (optional)
+        change-log.json       (optional)
+        manuscript-hints.json (optional)
+        cast.json             (optional)
+        cast-id-history.json  (optional)
+        cast-merges.json      (optional)
+        cast-merge-suggestions.json (optional)
+        cast-reuse-carryover.json   (optional)
+        manuscript-edits.json (optional — the text corrections)
+        audio/
+          <chapter-slug>.mp3         (or .m4a / .ogg, mirroring disk)
+          <chapter-slug>.segments.json
+          <chapter-slug>.peaks.json  (when present)
         ```
 
         Response `Content-Disposition` carries an `attachment` filename
@@ -4800,6 +4827,18 @@ paths:
               schema: { type: string, format: binary }
         '404':
           description: Book not found
+        '409':
+          description: >-
+            An interrupted chapter change of this book could not be finished
+            first. No bundle was built; try again in a moment.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, message]
+                properties:
+                  error: { type: string, enum: [restructure_pending] }
+                  message: { type: string }
         '500':
           description: Build failed (manuscript missing, etc.)
 
@@ -4812,7 +4851,9 @@ paths:
         field carrying a `.zip` bundle produced by
         `GET /api/books/:bookId/export/portable`. The MANIFEST.json
         envelope must declare a `schemaVersion` this server understands
-        (currently 1).
+        (currently 1). The upload limit is 4 GB (413 above it); the file
+        is held on disk, not in memory, and the server allows one hour
+        for a request to arrive.
 
         Conflict handling (when a book directory already exists at the
         author/series/title path the bundle's state.json declares):
@@ -4823,13 +4864,29 @@ paths:
                                 imported bundle's state.json is rewritten
                                 with the new title and bookId so the
                                 library scan picks up a distinct entry.
-        - `overwrite` — writes into the existing directory, preserving
-                        files not in the bundle (e.g. the user's
-                        listen-progress.json).
-        - `fail`      — returns 409 without touching disk.
+        - `overwrite` — writes into the existing directory, which keeps
+                        its bookId, replacing files by path. Each chapter the
+                        bundle carries audio for has its take replaced whole.
+                        Other files not in the bundle are left in place (the
+                        user's listen-progress.json survives), with these
+                        exceptions. A local manuscript-hints.json the bundle
+                        does not carry is deleted. A bundle with cast.json or
+                        cast-reuse-carryover.json replaces the cast files as a
+                        set, removing the ones it does not carry. A bundle
+                        with a cast or text corrections removes the local
+                        pending script review, clears the analysis cache, and
+                        removes local text corrections it does not carry.
+                        Returns 409 (`book_busy`) while a long job runs on
+                        the book.
+        - `fail`      — returns 409 and imports nothing; the existing
+                        book is not changed.
 
-        Per-file atomic write: each entry lands in a `.tmp-<pid>-<ts>`
-        sibling before being renamed over its final path.
+        Every file the import keeps is first written under
+        `<workspace>/.staging/`. A new book is put in place by one folder
+        rename. An overwrite renames the staged files over the live ones
+        one by one and installs each chapter's audio take through the
+        take module, so it is not atomic as a whole: after a crash
+        part-way, import again with `onConflict=overwrite`.
       requestBody:
         required: true
         content:
@@ -4853,7 +4910,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [bookId, targetPath, importedFiles]
+                required: [bookId, targetPath, importedFiles, restored]
                 properties:
                   bookId: { type: string }
                   targetPath:
@@ -4865,6 +4922,13 @@ paths:
                     properties:
                       strategy: { type: string, enum: [rename, overwrite, fail] }
                       renamedTo: { type: string }
+                  restored:
+                    type: string
+                    enum: [complete, no-cast, not-confirmed]
+                    description: >-
+                      How complete the restore is. `no-cast`: the book's cast was
+                      confirmed but the bundle has no cast.json. `not-confirmed`:
+                      the cast was not confirmed, so the book is analysed again.
         '400':
           description: Bundle is malformed or missing required entries
           content:
@@ -4887,6 +4951,10 @@ paths:
             files that cannot be moved into place. A fixed, path-free sentence;
             nothing was replaced. Close any program using the book's folder,
             check free disk space and the folder's permissions, and retry.
+            Also `{ error: import_retry, message }` (#6396) when the bundle is
+            imported as a copy of a book in the library and one of the voices it
+            needs a copy of is being saved, or the library changed twice during
+            the import. Nothing was imported.
           content:
             application/json:
               schema:
@@ -4894,6 +4962,16 @@ paths:
                 properties:
                   error: { type: string }
                   code: { type: string, enum: [book_busy, take_repair_pending] }
+                  message: { type: string }
+        '413':
+          description: The bundle is larger than 4 GB. Nothing was imported.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, message]
+                properties:
+                  error: { type: string, enum: [bundle_too_large] }
                   message: { type: string }
         '500':
           description: |
@@ -7702,6 +7780,22 @@ components:
               description: >-
                 ISO date of the Test that recorded `outcome` (A2: a merged record holds
                 verdicts from more than one Test). Absent when `outcome` is absent.
+            shortReply:
+              type: object
+              required: [mode, label]
+              description: >-
+                #6658 — the short stage-2 reply's mode, present only when it is not `mode`
+                (Gemini's `auto` setting on a `gemini-` model).
+              properties:
+                mode: { type: string, enum: [schema, json, 'off'] }
+                label: { type: string }
+                outcome:
+                  type: string
+                  enum: [enforced, ignored, rejected, accepted]
+                  description: The Test action's recorded outcome for this mode at the level a run sends.
+                outcomeTestedAt:
+                  type: string
+                  description: ISO date of the Test that recorded `outcome`.
         requestControlLabelParts:
           type: array
           items: { type: string }
@@ -8961,8 +9055,9 @@ components:
             chapters keep flowing. See plan `docs/features/archive/102-global-queue-modal.md`.
             `scoring_started` / `scoring_progress` / `scoring_complete` (srv-36
             hardening) surface the voice-match background scoring pass:
-            `scoring_started` fires once when a scoreBook run begins, carrying
-            `charactersOnRoster`; `scoring_progress` fires once per character
+            `scoring_started` fires at most once per scoreBook run, before any
+            character is scored (not at all when there is nobody to score),
+            carrying `charactersOnRoster`; `scoring_progress` fires once per character
             resolved, carrying `characterId` (reusing the existing field above)
             plus updated `charactersChecked`/`charactersOnRoster`;
             `scoring_complete` fires once at the end, carrying final
@@ -9453,6 +9548,10 @@ components:
       required: [canonicalVoiceId, updated, failed]
       properties:
         canonicalVoiceId: { type: string }
+        unreadableBooks:
+          type: array
+          items: { type: string }
+          description: Titles of books that are, or may be, in the series and were not changed because they cannot be read.
         updated:
           type: array
           items:
@@ -11960,8 +12059,9 @@ components:
                 chapter, but a plain re-render with the check off does not;
                 the attempted marker is what flags such a chapter as
                 couldn't-be-embedded. Unlike
-                charactersChecked (the roster minus too-short verdicts, so a
-                never-scored book reports it whole) and charactersPending
+                charactersChecked (the roster characters with a measured line,
+                minus too-short verdicts, so a never-scored book can report it
+                whole; #6716) and charactersPending
                 (read from the book-level centroids file, which outlives a
                 restructure). #4454.
             charactersOnRoster: { type: integer }
@@ -11979,6 +12079,8 @@ components:
                 "charactersChecked < charactersOnRoster", which also stays
                 true forever for a terminally too-short character (nothing
                 left to resume for those). Frozen snapshot keys.
+                A character with no measured line (no usable embedding row in
+                any chapter) is never listed (#6716).
             charactersNeedingRerender:
               type: array
               items: { type: string }
@@ -11991,6 +12093,8 @@ components:
                 marker the cast no longer supports is in charactersPending
                 instead. The marker is per key, so a merged character's other
                 keys can be healthy. See #3680.
+                A key with no measured line is never listed, whatever marker it
+                holds (#6716).
             charactersNeedingRerenderChapters:
               type: object
               additionalProperties:
@@ -12454,13 +12558,14 @@ components:
         needsRebuild:
           type: string
           nullable: true
-          enum: [python, card, null]
+          enum: [python, card, torch, null]
           description: |
             `python`: the runtime was built for another Python, or its
-            interpreter is gone. `card`: in a container only, the installed
-            profile differs from `wantedProfile`. Null when neither applies.
-            A `fallback` naming `wantedProfile` suppresses `card` only; `python`
-            is still reported.
+            interpreter is gone. `torch`: on Windows only, an AMD runtime holds
+            a torch older than 2.10, which has a known security hole; nothing is
+            blocked. `card`: in a container only, the installed profile differs
+            from `wantedProfile`. Null when none applies. A `fallback` naming
+            `wantedProfile` suppresses `card` only; `python` is still reported.
         fallback:
           type: object
           nullable: true

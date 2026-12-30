@@ -17,10 +17,42 @@ describe('paragraph-recovery — splitEvidencedInteriorTurns (on by default, con
     expect(out).toBe('Он вошёл.\n— Привет, — сказал Антон.');
   });
 
+  it.each([
+    ['Дверь скрипнула. — Снег! — сказал Антон.', 'Дверь скрипнула.\n— Снег! — сказал Антон.'],
+    ['Дверь скрипнула. — Снег?.. — сказал я.', 'Дверь скрипнула.\n— Снег?.. — сказал я.'],
+    ['Дверь скрипнула. — Снег… — сказал Антон. — Опять!', 'Дверь скрипнула.\n— Снег… — сказал Антон. — Опять!'],
+    [
+      'Дверь скрипнула. — Снег! — сказал Антон. — Много? — спросила Ольга.',
+      'Дверь скрипнула.\n— Снег! — сказал Антон.\n— Много? — спросила Ольга.',
+    ],
+    // The tag is not a turn of its own, whatever follows it.
+    [
+      'Дверь скрипнула. — Снег! — сказал Антон, — и много, — сказал Антон.',
+      'Дверь скрипнула.\n— Снег! — сказал Антон, — и много, — сказал Антон.',
+    ],
+  ])('splits a turn whose speech ends in ! ? or … (#6593): %s', (body, out) => {
+    expect(splitEvidencedInteriorTurns(body, idx)).toBe(out);
+  });
+
+  it.each([
+    'Дверь скрипнула. — Снег! — сказал он.',
+    'Дверь скрипнула. — Снег! — Антон сказал это потом.',
+    'Дверь скрипнула! — сказал Антон.',
+  ])('leaves a line with no such turn alone (#6593): %s', (body) => {
+    expect(splitEvidencedInteriorTurns(body, idx)).toBe(body);
+  });
+
   it('does NOT split a narration tail prefixed by a dash (no tag → no evidence)', () => {
     const body = 'Выну… — Толик отличался запасливостью, выработанной за долгие годы.';
     const out = splitEvidencedInteriorTurns(body, idx);
     expect(out).toBe(body); // unchanged: no fabrication
+  });
+
+  it('looks for a verb at the start of a word, as the parser does (#6681)', () => {
+    const esIdx = buildNameIndex([{ id: 'ana', name: 'Ana' }], conventionsFor('es')!);
+    const body = 'Era tarde. — La puerta crujió, — encontró Ana la llave.';
+    expect(splitEvidencedInteriorTurns(body, esIdx)).toBe(body);
+    expect(speechOf(parseChapterStructure(body, esIdx))).toHaveLength(0);
   });
 
   it('does NOT split an apposition dash (no sentence end before it)', () => {

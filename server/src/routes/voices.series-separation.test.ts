@@ -627,6 +627,18 @@ describe("a drawer Save naming a My voices entry, beside a book on another My vo
     expect(row.overrideTtsVoices.qwen).toMatchObject({ name: 'qwen-L1', libraryUuid: 'L1' });
   });
 
+  it('gives it to such a row by its own id, for this book only', async () => {
+    const olya = { id: 'olya', name: 'Olya', voiceId: 'wren', voiceUuid: 'u_link' };
+    writeBook('Book One', 1, one, wren());
+    writeBook('Book Two', 2, two, wren({ ...olya, matchedFrom: { bookId: one, characterId: 'wren' } }));
+    await assignPlain([['L1', one]]);
+    const res = await request(app)
+      .put('/api/voices/olya/override')
+      .send({ override: { engine: 'qwen', name: 'qwen-L1' }, scope: 'book', bookId: two });
+    expect(res.status).toBeLessThan(300);
+    expect(readRow('Book Two').overrideTtsVoices?.qwen).toMatchObject({ libraryUuid: 'L1' });
+  });
+
   it('"All books" does not spread a uuid that names an entry', async () => {
     writeBook('Book One', 1, one, wren());
     writeBook('Book Two', 2, two, wren());
@@ -834,5 +846,109 @@ describe('after "Only this book" from My voices', () => {
     });
     expect(kept(readRow('Book One'))).toEqual(kept(picked));
     expect(picked.declinedVoiceFrom).toEqual([two]);
+  });
+});
+
+/* PR #6738 review pass 3: the drawer names the character it is open on, so the write starts at her
+   row and not at the first row of the book on her link id. Two characters of Book Two are linked to
+   Olga in Book One, and the second of them, Olya, is open. */
+describe('a write from the second of two characters on one link id (#6604)', () => {
+  type Row = Record<string, any>;
+  const PETROVNA = 'olga-petrovna';
+  const kokoro = { engine: 'kokoro', name: 'am_adam' };
+  const mark = (bookId: string, characterId: string) => ({ notLinkedTo: [{ bookId, characterId, origin: 'user' }] });
+  function seed({ olga = {}, petrovna = {}, olya = {} }: { olga?: Row; petrovna?: Row; olya?: Row } = {}) {
+    const linked = { voiceId: 'olga', matchedFrom: { bookId: one, characterId: 'olga', confidence: 1 } };
+    writeBook('Book One', 1, one, { ...wren(), id: 'olga', name: 'Olga', voiceId: undefined, ...olga });
+    writeBook('Book Two', 2, two, {});
+    const characters = [
+      { ...wren(), id: PETROVNA, name: 'Olga Petrovna', ...linked, ...petrovna },
+      { ...wren(), id: 'olya', name: 'Olya', ...linked, ...olya },
+    ];
+    writeFileSync(castPath('Book Two'), JSON.stringify({ characters }));
+  }
+  const rows = (): Record<string, Row> =>
+    Object.fromEntries(
+      ['Book One', 'Book Two'].flatMap((t) =>
+        JSON.parse(readFileSync(castPath(t), 'utf8')).characters.map((c: Row) => [c.id, c]),
+      ),
+    );
+  const send = (override: object | null, extra: Row = { characterId: 'olya' }) =>
+    request(app)
+      .put('/api/voices/olga/override')
+      .send({ override, bookId: two, ...extra });
+  const onAdam = () =>
+    Object.values(rows())
+      .filter((c) => c.overrideTtsVoices?.kokoro?.name === 'am_adam')
+      .map((c) => c.id);
+  const notEachOther = { petrovna: mark('', 'olya'), olya: mark('', PETROVNA) };
+  beforeEach(() => {
+    notEachOther.petrovna = mark(two, 'olya');
+    notEachOther.olya = mark(two, PETROVNA);
+  });
+
+  it.each([
+    ['a pick', {}],
+    ['a Save', { scope: 'series' }],
+  ])('%s reaches her, and not the first one she is marked different from', async (_what, extra) => {
+    seed(notEachOther);
+    const before = rows();
+    expect((await send(kokoro, { characterId: 'olya', ...extra })).status).toBeLessThan(300);
+    expect(onAdam()).toEqual(['olga', 'olya']);
+    expect(rows()[PETROVNA]).toEqual(before[PETROVNA]);
+  });
+
+  it('a clear reaches her, and not the first one she is marked different from', async () => {
+    const voice = { overrideTtsVoices: { kokoro: { name: 'af_sky' } } };
+    seed({ petrovna: { ...notEachOther.petrovna, ...voice }, olya: { ...notEachOther.olya, ...voice } });
+    expect((await send(null)).status).toBeLessThan(300);
+    expect(rows().olya.overrideTtsVoices).toBeUndefined();
+    expect(rows()[PETROVNA].overrideTtsVoices).toEqual(voice.overrideTtsVoices);
+  });
+
+  it('a Save of her own design is not refused because the first one has another voice', async () => {
+    const plays = (uuid: string) => ({
+      voiceUuid: uuid,
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: `qwen-${uuid}` } },
+    });
+    seed({
+      olga: plays('u_olga'),
+      petrovna: { ...notEachOther.petrovna, ...plays('u_petrovna') },
+      olya: { ...notEachOther.olya, ...plays('u_olya') },
+    });
+    const res = await send({ engine: 'qwen', name: 'qwen-u_olya' }, { characterId: 'olya', scope: 'series' });
+    expect(res.status).toBe(204);
+  });
+
+  it('a mark between the first one and Book One does not stop her pick', async () => {
+    seed({ petrovna: mark(one, 'olga') });
+    expect((await send(kokoro)).status).toBeLessThan(300);
+    expect(onAdam()).toEqual(['olga', PETROVNA, 'olya']);
+  });
+
+  it('her own mark against Book One holds for her pick', async () => {
+    seed({ olya: mark(one, 'olga') });
+    const before = rows();
+    expect((await send(kokoro)).status).toBeLessThan(300);
+    /* Olga Petrovna speaks through her link to Book One, so she stays with it. */
+    expect(onAdam()).toEqual(['olya']);
+    expect(rows().olga).toEqual(before.olga);
+  });
+
+  it.each([PETROVNA, 'olya'])('two linked characters nobody marked still change together, opened on %s', async (characterId) => {
+    seed();
+    expect((await send(kokoro, { characterId })).status).toBeLessThan(300);
+    expect(onAdam()).toEqual(['olga', PETROVNA, 'olya']);
+  });
+
+  it.each([
+    ['no character id', {}],
+    ['one that is not in the book', { characterId: 'gone' }],
+    ['one that is not a string', { characterId: 7 }],
+  ])('a request with %s starts at the first one, as before', async (_what, extra) => {
+    seed(notEachOther);
+    expect((await send(kokoro, extra)).status).toBeLessThan(300);
+    expect(onAdam()).toEqual(['olga', PETROVNA]);
   });
 });

@@ -1,0 +1,16 @@
+{
+  "passages": [
+    {"id":"pilot-pdnc-Persuasion-std","group":"en","language":"en","bookId":"pdnc-Persuasion","sha256":"36b11a8d89d02f53523580ed6540e4894279a51a80af09bd493be8b15bb4ad7a","roster":"pdnc-Persuasion","start":348747,"end":353644,"long":false},
+    {"id":"pilot-pdnc-TheSportOfTheGods-long","group":"en","language":"en","bookId":"pdnc-TheSportOfTheGods","sha256":"eb6266fed4a0bca1a4dd23852987ae6b955aa3f1b251867aee0cd9a93ad6d75a","roster":"pdnc-TheSportOfTheGods","start":167188,"end":178968,"long":true},
+    {"id":"pilot-de-65661-std","group":"other","language":"de","bookId":"de-65661","sha256":"a0103cc6d8b6bb207fa5a38880a2f1a9f9502b144bdae91f70b63a2980a86831","roster":"pilot-de-65661-std","start":159552,"end":164072,"long":false},
+    {"id":"pilot-de-28042-long","group":"other","language":"de","bookId":"de-28042","sha256":"0f690a8aad0b41ba53db1f417c016fc667705195d436db62629fe9f0af932a28","roster":"pilot-de-28042-long","start":528088,"end":539889,"long":true},
+    {"id":"pilot-es-55514-std","group":"other","language":"es","bookId":"es-55514","sha256":"82d9dc31b11cd25213d5b588d667bf7f6b1dddeccbd6101a91bb4352930f0dac","roster":"pilot-es-55514-std","start":326497,"end":331538,"long":false},
+    {"id":"pilot-es-23236-long","group":"other","language":"es","bookId":"es-23236","sha256":"eb13fc7682abc0965979309b7fd38931aca689efcc7d1b9b67e85f03fde3ebbc","roster":"pilot-es-23236-long","start":662982,"end":674384,"long":true},
+    {"id":"pilot-fr-32854-std","group":"other","language":"fr","bookId":"fr-32854","sha256":"3ed43f5a9cbd924f4238c4e5264ef14a4e552a7778c71987e5e105b396c03c2b","roster":"pilot-fr-32854-std","start":94999,"end":100170,"long":false},
+    {"id":"pilot-fr-4791-long","group":"other","language":"fr","bookId":"fr-4791","sha256":"d02a4f11a127080bba40b8ae88bdd1b415451c62093d6176495c176cdbdc4c8b","roster":"pilot-fr-4791-long","start":83944,"end":95927,"long":true},
+    {"id":"pilot-zh-25128-std","group":"other","language":"zh","bookId":"zh-25128","sha256":"b00271679a608b11b6e80256d8ee0907deebb474721fc3caab0f06a65be4b93e","roster":"pilot-zh-25128-std","start":203617,"end":206453,"long":false},
+    {"id":"pilot-zh-23863-long","group":"other","language":"zh","bookId":"zh-23863","sha256":"eff7cb499c9d79355a179dd48ebde166747c7bfc3277c0acf77cd20eab1581c2","roster":"pilot-zh-23863-long","start":348663,"end":360459,"long":true},
+    {"id":"pilot-ja-32941-std","group":"other","language":"ja","bookId":"ja-32941","sha256":"60f8979d20cfa8633811e06b9f05d3b067b2f159b5752135380b57348db29547","roster":"pilot-ja-32941-std","start":208405,"end":210854,"long":false},
+    {"id":"pilot-ja-33307-long","group":"other","language":"ja","bookId":"ja-33307","sha256":"e61a1e9ba5126cf066731f7d3fa347f5f4c9de4aa96319ee8e6a89242e945770","roster":"pilot-ja-33307-long","start":47939,"end":59624,"long":true}
+  ]
+}

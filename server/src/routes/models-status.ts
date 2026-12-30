@@ -23,6 +23,7 @@ import { probePython312Cached } from './setup-diagnosis.js';
 import { probeSidecarHealth, type SidecarHealthResult } from './sidecar-health.js';
 import { getActiveSupervisor } from '../tts/sidecar-supervisor.js';
 import { getDeviceTotalVramMb } from '../gpu/device-total.js';
+import { gpuLineLabel } from '../gpu/engine-device-state.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
@@ -54,8 +55,9 @@ function gpuDetail(health: Partial<SidecarHealthResult>, bootTotalMb: number | n
     const reserved = health.vramReservedMb ?? null;
     const cuda = health.device === 'cuda' || total != null;
     if (!cuda) return health.device ? `device: ${health.device}` : 'CPU — no GPU detected';
-    if (reserved != null && total != null) return `cuda · ${gb(reserved)} / ${gb(total)} GB reserved`;
-    return total != null ? `cuda · ${gb(total)} GB` : `device: ${health.device}`;
+    const label = gpuLineLabel(health.devices);
+    if (reserved != null && total != null) return `${label} · ${gb(reserved)} / ${gb(total)} GB reserved`;
+    return total != null ? `${label} · ${gb(total)} GB` : `device: ${health.device}`;
   }
   // Sidecar down — fall back to the boot nvidia-smi total (sidecar-independent).
   return bootTotalMb != null ? `GPU · ~${gb(bootTotalMb)} GB (voice engine offline)` : 'CPU — no GPU detected';

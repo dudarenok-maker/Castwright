@@ -4,6 +4,7 @@ import { breaksAreWraps, hasWrappedLines, joinWrappedLines, structureText } from
 import { conventionsFor } from './dialogue-structure/lang/index.js';
 import { parsePdf } from '../parsers/pdf.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
+import { wrapLines } from '../test-utils/wrap-lines.js';
 
 const en = conventionsFor('en')!;
 
@@ -492,5 +493,109 @@ describe('joinWrappedLines: marks that are no list', () => {
   it('joins a list item with a hanging indent', () => {
     const body = [...BASE, '- every cask the master had counted and\n  written down.', P1].join('\n');
     expect((join(body) as string[])[3]).toBe('- every cask the master had counted and written down.');
+  });
+});
+
+describe('hasWrappedLines: Chinese and Japanese line ends (#6180)', () => {
+  /* One finished paragraph per line. Each row ends every line on one mark, so
+     dropping that mark from the list turns its row red. */
+  it.each([
+    ['ja', '。', (n: number) => `${n}番目の窓は朝から開いていた。`],
+    ['ja', '！', (n: number) => `${n}番目の鐘がもう鳴っている！`],
+    ['ja', '？', (n: number) => `${n}番目の鍵はどこに置いたのか？`],
+    ['ja', '」', (n: number) => `「${n}番目の舟で帰ります」`],
+    ['ja', '』', (n: number) => `『${n}番目の庭の物語』`],
+    ['zh', '。', (n: number) => `第${n}扇窗从早上起就开着。`],
+    ['zh', '！', (n: number) => `第${n}口钟已经响了！`],
+    ['zh', '？', (n: number) => `第${n}把钥匙放在哪里了？`],
+    ['zh', '）', (n: number) => `他数了数灯（一共${n}盏）`],
+    ['zh', '】', (n: number) => `【第${n}号通知】`],
+    ['zh', '》', (n: number) => `她昨晚读完了《第${n}座桥》`],
+  ])('is false for %s lines that end on %s', (_language, mark, line) => {
+    const lines = Array.from({ length: 12 }, (_, i) => line(i + 1));
+    expect(lines.every((text) => text.endsWith(mark))).toBe(true);
+    expect(hasWrappedLines(lines.join('\n'))).toBe(false);
+  });
+
+  it('is true for a ja paragraph hard-wrapped mid-sentence', () => {
+    const lines = [
+      '朝の早いうちに港へ出かけた老人は、古い',
+      '舟の底にたまった水を一杯ずつ汲み出しな',
+      'がら、向こう岸に住んでいる孫のことを考',
+      'えていたのだが、そのうちに風が強くなっ',
+      'て波が高くなり、舟をつないでいた綱がき',
+      'しむ音を立てはじめたので、仕方なく道具',
+      'を片づけて小屋へ戻ることにしたのであり',
+      'しかし戸口まで来たところで、帽子を舟の',
+      '中に置き忘れてきたことに気がついて、も',
+      'う一度だけ坂道を下りていくと、そこには',
+      '見知らぬ犬が一匹、帽子のそばに座って静',
+      'かにこちらを見上げていた。',
+    ];
+    expect(hasWrappedLines(lines.join('\n'))).toBe(true);
+  });
+});
+
+/* #6682 — `“` and `«` close German dialogue. In English `“` opens it. */
+describe('a German line that ends in a closing mark', () => {
+  const de = conventionsFor('de')!;
+  const marks: [string, string][] = [
+    ['„', '“'],
+    ['»', '«'],
+  ];
+  const dialogue = (open: string, close: string, behind = '') =>
+    Array.from(
+      { length: 12 },
+      (_, i) => `${behind}${open}Die Lampe Nummer ${10 + i} brennt noch.${close}${behind}`,
+    ).join('\n');
+
+  it.each(marks)('is finished with `de`: %s…%s', (open, close) => {
+    for (const body of [dialogue(open, close), dialogue(open, close, '_')]) {
+      expect(hasWrappedLines(body, 'de')).toBe(false);
+      expect(breaksAreWraps(body, 'de')).toBe(false);
+    }
+  });
+
+  it.each(marks)('stays unended without a language and in English: %s…%s', (open, close) => {
+    for (const body of [dialogue(open, close), dialogue(open, close, '_')]) {
+      for (const language of [undefined, 'en']) {
+        expect(hasWrappedLines(body, language)).toBe(true);
+        expect(breaksAreWraps(body, language)).toBe(true);
+      }
+    }
+  });
+
+  it('leaves German text broken in mid-sentence wrapped', () => {
+    const body = Array(14).fill('und die Boote schlugen leise gegen die').join('\n');
+    expect(hasWrappedLines(body, 'de')).toBe(true);
+    expect(breaksAreWraps(body, 'de')).toBe(true);
+    expect(structureText(body, de)).toEqual({ body, wrapped: true });
+  });
+
+  it.each(marks)('is not wrapped for structureText: %s…%s', (open, close) => {
+    const body = dialogue(open, close);
+    expect(structureText(body, de)).toEqual({ body, wrapped: false });
+  });
+
+  it('finds the wraps among many short replies, so structureText marks the chapter wrapped', () => {
+    const narration = [
+      'Die Lampe im Hafenamt hatte seit vier Uhr gebrannt, und niemand war gekommen, um sie vor der Abendwache zu löschen.',
+      'Draußen war die Flut gekommen, und die Boote schlugen leise gegen die Mauer am alten Kai, wo seit dem Winter keiner gearbeitet hatte.',
+      'Marta legte das Buch auf den Tisch und suchte mit dem Finger, bis sie den Namen gefunden hatte, den sie seit dem Morgen suchte.',
+      'Sie zählte die Schiffe, die am Morgen hinausgefahren waren, und schrieb jeden Namen langsam und sorgfältig in die letzte Spalte.',
+      'Am Ende blieb nur ein Name übrig, und den kannte im ganzen Hafen jeder, auch wenn ihn seit dem Unglück keiner mehr laut gesagt hatte.',
+      'Der Wind hatte nachgelassen, und über den Dächern stand der Rauch aus den Schornsteinen gerade in der kalten Luft des Abends.',
+    ];
+    const replies = ['„Nein.“', '„Gut.“', '„Ja.“', '„Und?“', '„Bald.“', '„Wann?“', '„Still.“', '„Komm.“'];
+    const spoken = '„Ich habe an der Treppe auf dich gewartet, bis es im ganzen Hafen dunkel war.“';
+    const paragraphs = narration.flatMap((p) => [p, ...replies]);
+    const body = wrapLines([...paragraphs, spoken].join('\n\n'), [60], '\n');
+    expect(structureText(body, de)).toEqual({ body, wrapped: true });
+  });
+
+  it('keeps an English line that ends in an opening mark unended', () => {
+    const body = Array(12).fill('Then Marta said to the man at the desk, “').join('\n');
+    expect(hasWrappedLines(body, 'en')).toBe(true);
+    expect(breaksAreWraps(body, 'en')).toBe(true);
   });
 });

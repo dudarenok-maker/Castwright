@@ -37,6 +37,7 @@
    `writeOverride`/`resetAndRespawn` left `lastTripStatus` however it was
    before the trip (`null` on a first-ever trip, or a stale prior outcome),
    never reflecting the failure. */
+import { RAM_LIMIT_ADVICE } from '../tts/restart-breadcrumb.js';
 import { writeConfigOverride } from '../workspace/user-settings.js';
 import { getKnob } from '../config/registry.js';
 import { resolveKnob } from '../config/resolver.js';
@@ -87,6 +88,8 @@ export interface AutoRevertTrip {
       revert through the no-data 'cpu' fallback regardless of what cards
       were actually available. */
   devices?: RevertDevice[];
+  /** The trip's last exit was the hard RAM limit: no device pin to move (#6775). */
+  ramLimit?: boolean;
 }
 
 /** True only when `card` is a shape `selectRevertTarget` can actually key
@@ -216,6 +219,13 @@ export interface RunAutoRevertDeps {
 export async function runAutoRevert(trip: AutoRevertTrip, deps: RunAutoRevertDeps): Promise<TripStatus> {
   const { writeOverride = writeConfigOverride, getDevices = fetchLiveDevices, resetAndRespawn, warn = console.warn } =
     deps;
+
+  if (trip.ramLimit) {
+    return record({
+      status: 'unrevertable',
+      toast: `Voice engine kept restarting on its RAM limit. ${RAM_LIMIT_ADVICE}`,
+    });
+  }
 
   if (!isTrippedCardIdx(trip.card)) {
     return record({

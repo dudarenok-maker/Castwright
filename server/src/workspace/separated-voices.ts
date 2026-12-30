@@ -7,11 +7,13 @@
    the decline marker; this record is what covers the rest.
 
    One file per uuid (paths.ts separatedVoicePath): a uuid is minted once, so a separation, an
-   isolation or an unconfirmed mint writes the file only as it mints the uuid. The one later writer is a decline
-   of a row already on it (markDeclineSeparatedVoice), which flags an existing record, or
-   creates the empty one for a uuid that has none (any uuid a series mint made), under the
-   decliner's book-op and cast locks; every holder of the uuid is in that decliner's chain, so
-   those writes are serialised. Nothing in a cast.json changes, so re-analysis and the analyzer grammar
+   isolation or an unconfirmed mint writes the file only as it mints the uuid. Later writers:
+   markDeclineSeparatedVoice, which flags an existing record, or creates the empty one for a
+   uuid that has none (any uuid a series mint made), and a design before Confirm by the uuid's
+   only holder (clearSplitFrom). A decline of a row already on the uuid and that design each hold
+   the row's book-op and cast locks; every holder of the uuid is in the decliner's chain, so those
+   writes are serialised. The series rebaseline (voice-override-linked) also calls the first, on
+   the new uuid it gives a "Don't reuse" voice. Nothing in a cast.json changes, so re-analysis and the analyzer grammar
    never see it. It survives a restart.
 
    Review pass 4 (🟠1) -- WHO a record vouches for. The file is empty for a
@@ -29,10 +31,11 @@
    voices. The rebaseline (voice-override-linked) keeps apart only a "Don't reuse" voice,
    never one first designed before Confirm, so it reads isDeclineSeparatedVoiceSync: an
    empty record (every "Don't reuse" separation, then and now), or an OwnStamp carrying
-   `declined: true`. Two writers set the flag: a decline of a row already on an OwnStamp
-   uuid adds it (markDeclineSeparatedVoice; that decline mints nothing, so it writes no
-   record of its own), and an unconfirmed mint or isolation writes it straight away when
-   the row it moves already carries the decline marker (PR #4109 review pass 4). So an
+   `declined: true`. What sets the flag: a decline of a row already on an OwnStamp
+   uuid (markDeclineSeparatedVoice; that decline mints nothing, so it writes no
+   record of its own); an unconfirmed mint of a row that carries the decline marker, and an
+   isolation of one that does or that leaves a "Don't reuse" voice (PR #4109 review pass 4,
+   #6712); and the app's own copies and splits of a "Don't reuse" voice (#6601, #6712). So an
    OwnStamp without the flag held by a decline-marked row is one written before the flag
    existed, or one whose row got its marker without a decline (a legacy marker): it cannot say whether a decline followed it, so the caller answers that from
    the cast (a row on the uuid carrying the decline marker), and without one it is not a
@@ -59,7 +62,7 @@ export const UNNAMED_OWN_STAMP = { ownStamp: true } as const;
 
 export async function recordSeparatedVoice(
   voiceUuid: string,
-  own?: (OwnStamp | typeof UNNAMED_OWN_STAMP) & { declined?: true },
+  own?: ((OwnStamp | typeof UNNAMED_OWN_STAMP) & { declined?: true }) | { declined: true; splitFrom: string[] },
 ): Promise<void> {
   const p = separatedVoicePath(voiceUuid);
   await mkdir(dirname(p), { recursive: true });
@@ -109,8 +112,15 @@ export function isSeparatedVoiceSync(voiceUuid: string): boolean {
    voice. No record: an empty one. An OwnStamp: the same stamp plus `declined: true`, so
    isOwnSeparatedVoice still reads it. Anything else (already a "Don't reuse" record, or
    one that cannot be read, which already reads as one) is left alone. Returns the undo
-   for a failed write after it, or undefined when nothing changed. */
-export async function markDeclineSeparatedVoice(voiceUuid: string): Promise<(() => Promise<void>) | undefined> {
+   for a failed write after it, or undefined when nothing changed.
+   `splitFrom` (#6712), for a copy just made: the keys the other rows of the character are left
+   on, as a book of the series could not be read (read back by splitChainTest,
+   series-voice-group.ts). Only a split the app makes in a book whose cast is confirmed writes it,
+   never a voice the user gives. */
+export async function markDeclineSeparatedVoice(
+  voiceUuid: string,
+  splitFrom?: string[],
+): Promise<(() => Promise<void>) | undefined> {
   const p = separatedVoicePath(voiceUuid);
   let found: { body: string } | null;
   try {
@@ -134,7 +144,7 @@ export async function markDeclineSeparatedVoice(voiceUuid: string): Promise<(() 
   const { body } = found;
   const stamp = parseRecord(body);
   if (!stamp || stamp.declined === true) return undefined;
-  await writeFile(p, JSON.stringify({ ...stamp, declined: true }));
+  await writeFile(p, JSON.stringify({ ...stamp, declined: true, ...(splitFrom?.length ? { splitFrom } : {}) }));
   return () => writeFile(p, body).catch(() => {});
 }
 
@@ -154,6 +164,27 @@ export function isDeclineSeparatedVoiceSync(voiceUuid: string, heldByDecliner: b
   const stamp = parseRecord(body);
   if (!stamp) return true;
   return stamp.declined === true || heldByDecliner;
+}
+
+/* #6712 -- the keys `voiceUuid` was split from, nearest first; none for any other voice. A record
+   that cannot be read names none, or throws with `strict`. */
+export function readSplitFromSync(voiceUuid: string | null | undefined, strict = false): string[] {
+  if (!voiceUuid) return [];
+  try {
+    const { splitFrom } = (parseRecord(readFileSync(separatedVoicePath(voiceUuid), 'utf8')) ?? {}) as { splitFrom?: unknown };
+    return Array.isArray(splitFrom) ? splitFrom.filter((k): k is string => typeof k === 'string') : [];
+  } catch (e) {
+    if (strict && (e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    return [];
+  }
+}
+
+/* #6712 -- takes `splitFrom` off the record, so no re-voice joins `voiceUuid` to what it left. The
+   rest stays: a "Don't reuse" voice is one still. */
+export async function clearSplitFrom(voiceUuid: string): Promise<void> {
+  const p = separatedVoicePath(voiceUuid);
+  const record = parseRecord(await readFile(p, 'utf8'));
+  if (record) await writeFile(p, JSON.stringify({ ...record, splitFrom: undefined }));
 }
 
 /* A non-empty record's stamp, or null when it is not a JSON object. */

@@ -9,7 +9,7 @@
    This regression test pins the binary-preservation behaviour. */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -20,6 +20,7 @@ import request from 'supertest';
 import { detectManuscriptLanguage } from '../tts/detect-language.js';
 import { buildEmptyHrefEpub, buildEpub } from '../test-utils/empty-href-epub.js';
 import { buildMinimalMobi } from '../test-utils/minimal-mobi.js';
+import { buildTocMobi } from '../test-utils/toc-mobi.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
 import { extractEpubCover } from '../parsers/epub-cover.js';
 import { getStaging } from '../store/import-staging.js';
@@ -1355,5 +1356,111 @@ describe('POST /api/import — the EPUB embedded cover (#4013)', () => {
       .send({ text: '# One\n\nSome prose.', fileName: 'plain.md' });
     expect(res.status).toBe(200);
     expect(res.body.hasEmbeddedCover).toBe(false);
+  });
+});
+
+/* #6733: version 13 no longer titles a chapter "Contents", so the contents page is
+   found by the parser's mark instead. */
+describe('a legacy MOBI contents page (#6733)', () => {
+  const importMobi = (buffer: Buffer) =>
+    request(app)
+      .post('/api/import')
+      .attach('file', buffer, { filename: 'book.mobi', contentType: 'application/x-mobipocket-ebook' });
+
+  it('is pre-ticked on import and excluded on save, past the 150-word rule', async () => {
+    const page = '<p>Contents</p>' + '<p>Chapter 1 The Lamp at Dusk</p>'.repeat(60);
+    const importRes = await importMobi(buildTocMobi(['Contents', 'The Long Tide'], [page, '<p>Body.</p>']));
+    expect(importRes.status).toBe(200);
+    const chapter = importRes.body.candidate.chapters[2];
+    expect(chapter.title).toBe('Chapter 3');
+    expect(chapter.wordCount).toBeGreaterThan(150);
+    expect(chapter.isLikelyFrontMatter).toBe(true);
+    expect(chapter).not.toHaveProperty('frontMatterLabel');
+
+    const confirmRes = await request(app).post('/api/books').send({
+      tempId: importRes.body.tempId,
+      author: 'Contents Author',
+      title: 'Contents Book',
+      isStandalone: true,
+    });
+    expect(confirmRes.status).toBe(201);
+    const statePath = join(confirmRes.body.paths.bookDir, '.audiobook', 'state.json');
+    const state = JSON.parse(readFileSync(statePath, 'utf8'));
+    expect(state.chapters[2].excluded).toBe(true);
+    expect(state.chapters[2]).not.toHaveProperty('frontMatterLabel');
+  });
+
+  /* A label over 100 code points is dropped as a title; what it begins with still
+     says whether the page is front matter. */
+  it.each([
+    ['Copyright © 2008 by Jane Example. All rights reserved. Published in', true],
+    ['Об авторе. Иван Пример родился в 1970 году в Москве, окончил', true],
+    ['Also by Jane Example: The Lamp at Dusk, The Long Tide, The Berth at', true],
+    ['The lighthouse keeper climbed the narrow stairs every evening and', false],
+  ])('a long label beginning "%s" leaves the page out: %s', async (start, leftOut) => {
+    const label = `${start} ${'and so on '.repeat(8)}`.trim();
+    expect([...label].length).toBeGreaterThan(100);
+    const page = '<p>Chapter 1 The Lamp at Dusk</p>'.repeat(60);
+    const importRes = await importMobi(buildTocMobi([label, 'The Long Tide'], [page, '<p>Body.</p>']));
+    const chapter = importRes.body.candidate.chapters[2];
+    expect(chapter.title).toBe('Chapter 3');
+    expect(chapter.wordCount).toBeGreaterThan(150);
+    expect(chapter.isLikelyFrontMatter).toBe(leftOut);
+
+    const confirmRes = await request(app).post('/api/books').send({
+      tempId: importRes.body.tempId,
+      author: 'Long Label Author',
+      title: start.slice(0, 20),
+      isStandalone: true,
+    });
+    expect(confirmRes.status).toBe(201);
+    const statePath = join(confirmRes.body.paths.bookDir, '.audiobook', 'state.json');
+    const state = JSON.parse(readFileSync(statePath, 'utf8'));
+    expect(state.chapters[2].excluded === true).toBe(leftOut);
+  });
+
+  /* An English contents page larger than the one Russian chapter after it. */
+  const englishContentsRussianBook = () => {
+    const english =
+      'The lighthouse keeper climbed the narrow stairs every evening and lit the great lamp before ' +
+      'the fishing boats came home across the darkening water of the bay. ';
+    const russian = readFileSync(FIXTURE_RU_MD, 'utf8')
+      .split(/\r?\n/)
+      .filter((line) => line.trim() && !line.startsWith('#'))
+      .slice(0, 12);
+    return buildTocMobi(
+      ['Contents', 'The Long Tide'],
+      [`<p>${english}</p>`.repeat(30), russian.map((line) => `<p>${line}</p>`).join('')],
+    );
+  };
+
+  it('does not vote on the book language', async () => {
+    const res = await importMobi(englishContentsRussianBook());
+    expect(res.status).toBe(200);
+    expect(res.body.candidate.chapters[3].wordCount).toBeGreaterThan(150);
+    expect(res.body.candidate.language).toBe('ru');
+  });
+
+  /* The saved book's in-memory record carries the mark too: attribution health
+     guesses the language from it for a book whose state.json names none. */
+  it('does not vote on the language guessed for a saved book with none', async () => {
+    const importRes = await importMobi(englishContentsRussianBook());
+    const confirmRes = await request(app).post('/api/books').send({
+      tempId: importRes.body.tempId,
+      author: 'No Language Author',
+      title: 'No Language Book',
+      isStandalone: true,
+    });
+    expect(confirmRes.status).toBe(201);
+    const { bookDir } = confirmRes.body.paths;
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const state = JSON.parse(readFileSync(statePath, 'utf8'));
+    delete state.language;
+    writeFileSync(statePath, JSON.stringify(state));
+
+    const { getManuscript } = await import('../store/manuscripts.js');
+    const { resolveBookLanguage } = await import('../store/attribution-health-io.js');
+    const hints = getManuscript(confirmRes.body.manuscriptId)!.chapterHints;
+    expect(await resolveBookLanguage(bookDir, hints)).toEqual({ language: 'ru', languageSource: 'detected' });
   });
 });

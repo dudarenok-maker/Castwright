@@ -15,8 +15,7 @@ let makeBookId: typeof import('./paths.js').makeBookId;
 let saveAnalysisCache: typeof import('../store/analysis-cache.js').saveAnalysisCache;
 let clearAnalysisCache: typeof import('../store/analysis-cache.js').clearAnalysisCache;
 /* Track every manuscriptId we seed a cache for so afterAll can sweep them.
-   Cache files live at server/handoff/cache/<id>.json — outside the workspace
-   tempdir, so the tempdir rmSync won't catch them. */
+   Cache files live at <library>/.analysis-cache/<id>.json. */
 const seededManuscriptIds: string[] = [];
 
 /* A finished analysis of `chapterIds`: Phase 0's stage1 plus a worded take per
@@ -131,7 +130,7 @@ afterAll(async () => {
   if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   /* Clean up any cache fixtures we seeded — they live outside the tempdir
-     in server/handoff/cache/ and would otherwise leak across runs. */
+     in <library>/.analysis-cache/ and would otherwise leak across runs. */
   for (const id of seededManuscriptIds) {
     await clearAnalysisCache(id).catch(() => {});
   }

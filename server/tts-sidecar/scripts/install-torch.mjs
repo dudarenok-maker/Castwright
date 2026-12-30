@@ -13,8 +13,11 @@
 // and refuse the upgrade at load-planner when there are none (a pin inside an -r include is not read).
 // The one exception is amd on linux in a container, whose recipe carries its own `specs`; the in-app
 // upgrade is off there, so no older release plans it.
+// amd on win32 is NOT an install-index plan, although it installs from an index: v1.17 and v1.18
+// ignore the plan's `specs` for one, read the pins from amd-rocm.txt, find none, and refuse the
+// update. They pass an `install` plan's `wheels` list to pip unchanged, options included.
 // install-torch.mjs — pre-install torch BEFORE the engine packages, so
-// coqui-tts / qwen-tts-hf see it already satisfied: ROCm wheels for amd on win32,
+// coqui-tts / qwen-tts-hf see it already satisfied: ROCm torch from AMD's index for amd on win32,
 // torch with the CUDA libraries from the cu132 index for nvidia, and a dedicated
 // index for cpu on linux and amd in a container (ROCm). No-op otherwise, where
 // torch is pulled from PyPI via the overlay.
@@ -28,7 +31,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { installRecipe } from './accelerator-profile.mjs';
+import { installRecipe, amdPathProblem } from './accelerator-profile.mjs';
 import { assertNvidiaDriver } from './nvidia-driver.mjs';
 import { assertMacSupported } from './mac-support.mjs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
@@ -37,8 +40,8 @@ import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
  * Decide whether torch must be pre-installed BEFORE the requirements overlay for
  * this (profile, platform), and how:
  *   - from explicit `{wheels:[…]}`, passed to pip as they are → `install`:
- *     amd on win32 (alpha ROCm previews), and nvidia (torch, torchaudio and the
- *     CUDA libraries with their `--index-url`).
+ *     amd on win32 (ROCm torch and torchaudio with their `--index-url`), and
+ *     nvidia (torch, torchaudio and the CUDA libraries with theirs).
  *   - from a torch-only `{source:'index', url}` → `install-index`: cpu on linux
  *     and amd in a container. The specs are the plan's `specs` when it has them,
  *     else read from the overlay by the caller.
@@ -47,17 +50,26 @@ import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
  * For every profile it first refuses a Mac that the new torch cannot run on
  * (#6562), judged by the host, not by the `platform` argument.
  * For nvidia it then asks nvidia-smi for the driver version and throws one
- * sentence when the driver is too old for CUDA 13 (#6319). The updaters of v1.17
- * and v1.18 call this before their first pip call, so both refusals stop them
- * there. No other profile starts a process. `probe` and `mac` (the host values
- * of macRefusal) are injectable for tests.
+ * sentence when the driver is too old for CUDA 13 (#6319). For amd on win32 it
+ * throws one sentence when the runtime's folder path is too long for AMD's files
+ * (#6340). The updaters of v1.17 and v1.18 call this before their first pip call,
+ * with SIDECAR_VENV_DIR set, so all three refusals stop them there. Only nvidia,
+ * and amd with a folder that is too long, start a process. `probe`, `mac` (the
+ * host values of macRefusal), `venvDir` and `longPathProbe` are injectable for
+ * tests.
  * @returns {{action:'skip', reason:string}
  *   | {action:'install', wheels:string[]}
  *   | {action:'install-index', url:string, specs?:string[]}}
  */
-export function planTorchPreinstall(profile, platform, { probe, mac } = {}) {
+export function planTorchPreinstall(
+  profile,
+  platform,
+  { probe, mac, venvDir = process.env.SIDECAR_VENV_DIR, longPathProbe } = {},
+) {
   assertMacSupported(mac);
   if (profile === 'nvidia') assertNvidiaDriver({ probe });
+  const pathProblem = amdPathProblem({ profile, platform, venvDir, longPathProbe });
+  if (pathProblem) throw new Error(pathProblem);
   const recipe = installRecipe(profile, platform);
   const pre = recipe.torchPreinstall;
   if (pre && Array.isArray(pre.wheels) && pre.wheels.length > 0) {
@@ -90,7 +102,7 @@ if (isDirectlyInvoked(import.meta.url)) {
   try {
     plan = planTorchPreinstall(profile, process.platform);
   } catch (err) {
-    // The Mac or driver refusal: the sentence alone, no stack trace.
+    // The Mac, driver or AMD path refusal: the sentence alone, no stack trace.
     process.stderr.write(`[install-torch] ${err instanceof Error ? err.message : err}\n`);
     process.exit(1);
   }

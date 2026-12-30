@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import {
   setLastKnownEngineDevices,
   getLastKnownEngineDevice,
+  gpuLineLabel,
   _resetEngineDevicesForTests,
 } from './engine-device-state.js';
 
@@ -45,6 +46,19 @@ describe('engine-device-state', () => {
     setLastKnownEngineDevices({ kokoro: 'cuda', coqui: 'cuda', qwen: 'cuda' });
     setLastKnownEngineDevices(undefined);
     expect(getLastKnownEngineDevice('kokoro')).toBe('cuda');
+  });
+});
+
+describe('gpuLineLabel (#6340)', () => {
+  it.each([
+    ['both torch engines loaded on AMD', { kokoro: 'cpu', coqui: 'rocm', qwen: 'rocm' }, 'rocm'],
+    ['Coqui on cpu, Qwen loaded on AMD', { kokoro: 'cpu', coqui: 'cpu', qwen: 'rocm' }, 'rocm'],
+    ['both torch engines loaded on NVIDIA', { kokoro: 'cpu', coqui: 'cuda', qwen: 'cuda' }, 'cuda'],
+    ['every engine on cpu', { kokoro: 'cpu', coqui: 'cpu', qwen: 'cpu' }, 'GPU'],
+    ['probe still pending', { kokoro: null, coqui: null, qwen: null }, 'GPU'],
+    ['no devices map', null, 'cuda'],
+  ] as const)('%s', (_name, devices, label) => {
+    expect(gpuLineLabel(devices)).toBe(label);
   });
 });
 

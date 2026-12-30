@@ -363,7 +363,7 @@ def test_batch_load_that_does_not_fit_runs_with_a_warning(monkeypatch, batch_cli
 
     assert r.status_code == 200
     assert batch_client.fake_qwen.batch_calls == 1
-    assert [m for m in caplog.messages if "soft recycle threshold" in m]
+    assert [m for m in caplog.messages if "loading anyway" in m]
     assert main._inflight_synth == inflight_before
 
 
@@ -483,6 +483,8 @@ def test_batch_flag_off_takes_no_reservation(monkeypatch, batch_client):
 # memory follows which tiers are resident.
 
 _CTX_MB, _BASE_MB, _BASE17_MB = 400, 1800, 4200
+# Taken before the fixture stubs it, for the one test that wants the real helper.
+_REAL_FOREIGN_PID = main.PlacementController._foreign_pid_holds_device
 
 
 class _TierQwen(_FakeLoadQwen):
@@ -510,6 +512,8 @@ class _TierQwen(_FakeLoadQwen):
 def tier_client(monkeypatch):
     monkeypatch.delenv("QWEN_DEVICE", raising=False)
     monkeypatch.delenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", raising=False)
+    # NVML ignores CUDA_VISIBLE_DEVICES, so an unstubbed call reads the real card.
+    monkeypatch.setattr(main.PlacementController, "_foreign_pid_holds_device", staticmethod(lambda key: None))
     fake = _TierQwen()
     fake._device = "cuda:0"
     monkeypatch.setitem(main.ENGINES, "qwen", fake)
@@ -578,8 +582,76 @@ def test_load_keeps_the_other_qwen_tier(monkeypatch, tier_client, caplog, first,
 
     assert r.status_code == 200
     assert fake._base is not None and fake._base17 is not None
-    assert [m for m in caplog.messages if "soft recycle threshold" in m]
+    assert [m for m in caplog.messages if "beside the loaded Qwen" in m]
     assert _live_reservations() == []
+
+
+def _load_beside_the_other_tier(monkeypatch, client, caplog, resident: str, second: dict, total_mb: int) -> str:
+    """Load `second` beside the resident tier (refused, then admitted on the
+    retry) and return the one "beside the loaded Qwen" warning."""
+    fake = client.fake_qwen
+    _tier_card(monkeypatch, fake, total_mb=total_mb)
+    fake._ensure_base17_loaded() if resident == "1.7b" else fake._ensure_base_loaded()
+
+    assert client.post("/load", json={"engine": "qwen", **second}).status_code == 503
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = client.post("/load", json={"engine": "qwen", **second}, headers=_RETRY)
+
+    assert r.status_code == 200
+    [line] = [m for m in caplog.messages if "beside the loaded Qwen" in m]
+    return line
+
+
+def test_a_06b_load_beside_the_17b_names_its_model(monkeypatch, tier_client, caplog):
+    line = _load_beside_the_other_tier(monkeypatch, tier_client, caplog, "1.7b", {}, 6144)
+
+    assert "model=0.6b" in line
+    assert "model=None" not in line
+
+
+def test_a_17b_load_beside_the_06b_still_names_17b(monkeypatch, tier_client, caplog):
+    line = _load_beside_the_other_tier(monkeypatch, tier_client, caplog, "0.6b", {"model": "1.7b"}, 8188)
+
+    assert "model=1.7b" in line
+
+
+@pytest.mark.parametrize(
+    "engine,model,label",
+    [
+        ("qwen", None, " model=0.6b"),
+        ("qwen", "", " model=0.6b"),
+        ("qwen", "1.7b", " model=1.7b"),
+        ("coqui", None, ""),
+        ("kokoro", "v1", " model=v1"),
+    ],
+    ids=["qwen-none", "qwen-empty", "qwen-17b", "coqui", "named"],
+)
+def test_admission_model_label(engine, model, label):
+    assert main._admission_model_label(engine, model) == label
+
+
+def test_a_06b_load_over_the_soft_threshold_names_its_model(monkeypatch, tier_client, caplog):
+    _tier_card(monkeypatch, tier_client.fake_qwen, total_mb=8188)
+    monkeypatch.setattr(main._placement.ledger, "_soft_capacity_mib", lambda total: 100)
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = tier_client.post("/load", json={"engine": "qwen"})
+
+    assert r.status_code == 200
+    [line] = [m for m in caplog.messages if "soft recycle threshold" in m]
+    assert "loading model=0.6b over" in line
+
+
+def test_a_06b_batch_that_does_not_fit_names_its_model(monkeypatch, batch_client, caplog):
+    # The route requires a model name, so a 0.6B batch arrives as "0.6b".
+    _fake_card(monkeypatch, free_mb=_NO_ROOM_MB, total_mb=8000)
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = _post_batch(batch_client)
+
+    assert r.status_code == 200
+    [line] = [m for m in caplog.messages if "loading anyway" in m]
+    assert "loading model=0.6b:" in line
 
 
 @pytest.mark.parametrize("model,total_mb", [("0.6b", 6144), ("1.7b", 8188)])
@@ -596,7 +668,7 @@ def test_warm_synth_keeps_the_other_qwen_tier(monkeypatch, tier_client, caplog, 
 
     assert r.status_code == 200
     assert fake._base is not None and fake._base17 is not None
-    assert [m for m in caplog.messages if "soft recycle threshold" in m]
+    assert [m for m in caplog.messages if "beside the loaded Qwen" in m]
     assert _live_reservations() == []
 
 
@@ -1059,6 +1131,162 @@ def test_outside_usage_refuses_first_then_the_retry_names_it(monkeypatch, tier_c
     [line] = [m for m in caplog.messages if "beside the loaded Qwen 1.7B model" in m]
     assert "~4200 MiB" in line and "~2400 MiB" in line
     assert _live_reservations() == []
+
+
+def _retry_beside_the_17b(monkeypatch, client, caplog, route) -> str:
+    """Pass 3's case again; returns the "beside the loaded Qwen" warning of the retry."""
+    _tier_card(monkeypatch, client.fake_qwen, total_mb=8188, outside_mb=2000)
+    client.fake_qwen._ensure_base17_loaded()
+    _post_qwen(client, route, "0.6b")
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        assert _post_qwen_retry(client, route, "0.6b").status_code == 200
+    [line] = [m for m in caplog.messages if "beside the loaded Qwen 1.7B model" in m]
+    assert "~4200 MiB" in line and "~2400 MiB" in line
+    return line
+
+
+def _stub_foreign_pid(monkeypatch, answer) -> None:
+    monkeypatch.setattr(main.PlacementController, "_foreign_pid_holds_device", staticmethod(lambda key: answer))
+
+
+@pytest.mark.parametrize("route", ["load", "synthesize"])
+def test_own_overhead_is_not_blamed_on_other_programs(monkeypatch, tier_client, caplog, route):
+    _stub_foreign_pid(monkeypatch, False)
+    line = _retry_beside_the_17b(monkeypatch, tier_client, caplog, route)
+    assert "no other compute program is listed on the card" in line
+    assert "probably this sidecar's own CUDA context, cache and other models" in line
+    assert "display programs and unlisted ones cannot be ruled out" in line
+
+
+@pytest.mark.parametrize("route", ["load", "synthesize"])
+def test_a_foreign_process_is_still_named(monkeypatch, tier_client, caplog, route):
+    _stub_foreign_pid(monkeypatch, True)
+    line = _retry_beside_the_17b(monkeypatch, tier_client, caplog, route)
+    assert "this sidecar's own CUDA context, cache and other models, and possibly other programs" in line
+    assert "another process is listed on the card, but not how much it uses" in line
+
+
+@pytest.mark.parametrize("route", ["load", "synthesize"])
+def test_unknown_attribution_says_so(monkeypatch, tier_client, caplog, route):
+    _stub_foreign_pid(monkeypatch, None)
+    line = _retry_beside_the_17b(monkeypatch, tier_client, caplog, route)
+    assert "(could be this sidecar itself or other programs)" in line
+    assert "CUDA" not in line
+
+
+def test_the_kept_tier_warning_names_no_soft_threshold_that_is_off(monkeypatch, tier_client, caplog):
+    monkeypatch.setenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", "-1")
+    _stub_foreign_pid(monkeypatch, None)
+    line = _retry_beside_the_17b(monkeypatch, tier_client, caplog, "load")
+    assert "loading model=0.6b is over the usual booking limit on cuda:0: needs 3072 MiB beside the loaded" in line
+    assert "soft" not in line
+
+
+def test_a_loaded_06b_needs_only_what_it_has_not_loaded(monkeypatch, tier_client, caplog):
+    """A159's figures on a 10 GB card: 3563 MiB free, both tiers loaded."""
+    fake = tier_client.fake_qwen
+    fake._ensure_base_loaded()
+    fake._ensure_base17_loaded()
+    fake._base_weights_mb, fake._base17_weights_mb = 1744, 3678
+    card = {"kind": "cuda", "index": 0, "label": "g0", "totalMb": 10240, "freeMb": 3563}
+    monkeypatch.setattr(main._placement, "probe", lambda: [dict(card)])
+    _stub_foreign_pid(monkeypatch, None)
+
+    assert _post_qwen(tier_client, "synthesize", "0.6b").status_code == 503
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = _post_qwen_retry(tier_client, "synthesize", "0.6b")
+
+    assert r.status_code == 200
+    [line] = [m for m in caplog.messages if "beside the loaded Qwen" in m]
+    assert (
+        "running model=0.6b is over the usual booking limit on cuda:0: needs 1328 MiB beside the loaded "
+        "Qwen 1.7B model (~3678 MiB)" in line
+    )
+    assert "~1255 MiB more in use" in line
+
+
+def test_the_batch_warning_names_the_card_it_does_not_fit(monkeypatch, batch_client, caplog):
+    _fake_card(monkeypatch, free_mb=_NO_ROOM_MB, total_mb=8000)
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = _post_batch(batch_client)
+
+    assert r.status_code == 200
+    [line] = [m for m in caplog.messages if "loading anyway" in m]
+    assert "needs 3072 MiB and does not fit cuda:0; loading anyway" in line
+
+
+def test_the_batch_warning_with_no_graphics_card_names_none(monkeypatch, batch_client, caplog):
+    _fake_card(monkeypatch, free_mb=_NO_ROOM_MB)
+    host = {"kind": "cpu", "index": 0, "label": "cpu", "totalMb": 32000, "freeMb": 16000}
+    monkeypatch.setattr(main._placement, "probe", lambda: [dict(host)])
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = _post_batch(batch_client)
+
+    assert r.status_code == 200
+    [line] = [m for m in caplog.messages if "loading anyway" in m]
+    assert "needs 3072 MiB and no graphics card is listed; loading anyway" in line
+    assert "None" not in line
+
+
+def test_the_batch_warning_names_no_soft_threshold_that_is_off(monkeypatch, batch_client, caplog):
+    monkeypatch.setenv("SIDECAR_VRAM_RECYCLE_SOFT_MB", "-1")
+    _fake_card(monkeypatch, free_mb=_NO_ROOM_MB, total_mb=8000)
+
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        r = _post_batch(batch_client)
+
+    assert r.status_code == 200
+    [line] = [m for m in caplog.messages if "loading anyway" in m]
+    assert "admission (qwen): loading model=0.6b: needs " in line
+    assert "soft" not in line
+
+
+def test_a_mac_makes_no_cuda_claim(monkeypatch, tier_client, caplog):
+    """The mps row counts the whole machine's memory, and NVML has no answer."""
+    fake = tier_client.fake_qwen
+    fake._device = "mps"
+    # The fake is not a QwenEngine, so name its card as a real one on mps would.
+    monkeypatch.setattr(main, "_own_qwen_card", lambda qwen: "mps:0")
+    monkeypatch.setattr(main.PlacementController, "_foreign_pid_holds_device", staticmethod(_REAL_FOREIGN_PID))
+    monkeypatch.setattr(main, "_load_pynvml", lambda: pytest.fail("NVML asked about an mps card"))
+
+    def probe():
+        free = 16384 - 10500
+        free -= _BASE_MB if fake._base is not None else 0
+        free -= _BASE17_MB if fake._base17 is not None else 0
+        return [{"kind": "mps", "index": 0, "label": "apple-mps", "totalMb": 16384, "freeMb": max(free, 0)}]
+
+    monkeypatch.setattr(main._placement, "probe", probe)
+    fake._ensure_base17_loaded()
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        _post_qwen(tier_client, "load", "0.6b")
+        assert _post_qwen_retry(tier_client, "load", "0.6b").status_code == 200
+
+    [line] = [m for m in caplog.messages if "beside the loaded Qwen 1.7B model" in m]
+    assert "on mps:0" in line
+    assert "more in use on the card (could be this sidecar itself or other programs)" in line
+    assert "CUDA" not in line
+
+
+@pytest.mark.parametrize("route", ["load", "synthesize"])
+def test_attribution_is_asked_for_the_admitted_card(monkeypatch, tier_client, caplog, route):
+    asked: list = []
+    seen_at_warning: list = []
+    real_warning = main.log.warning
+
+    def spy_warning(msg, *args, **kwargs):
+        # Later callers ask too; only what was asked by the time of the line counts.
+        if "beside the loaded Qwen" in msg:
+            seen_at_warning.append(list(asked))
+        real_warning(msg, *args, **kwargs)
+
+    monkeypatch.setattr(main.PlacementController, "_foreign_pid_holds_device", staticmethod(asked.append))
+    monkeypatch.setattr(main.log, "warning", spy_warning)
+    _retry_beside_the_17b(monkeypatch, tier_client, caplog, route)
+
+    assert seen_at_warning == [["cuda:0"]]
 
 
 def test_a_batch_is_admitted_beside_the_other_tier_at_once(monkeypatch, tier_client, caplog):

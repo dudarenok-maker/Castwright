@@ -1,7 +1,7 @@
 /* "Try the GPU again" (#6170, plan 311) through the DEFAULT /api/kokoro
    bootstrap: it asks the server's own CPU-reason reader whether an install that
    is already on disk still needs its GPU support. Offline: the reader, the
-   disk probe and the sidecar probe are mocked. */
+   disk probe, the sidecar probe and the runtime-version check are mocked. */
 
 import { describe, it, expect, vi } from 'vitest';
 import express from 'express';
@@ -20,6 +20,12 @@ vi.mock('./sidecar-health.js', async (importOriginal) => ({
 vi.mock('../tts/kokoro-install-detect.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../tts/kokoro-install-detect.js')>()),
   detectKokoroInstalledOnDisk: () => true,
+}));
+/* It reads the stamp of this computer's sidecar venv; an outdated one ends the
+   job before the generation gate (#6319). */
+vi.mock('../../tts-sidecar/scripts/install-ort.mjs', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ortSwapFitsRuntime: () => true,
 }));
 
 async function runInstall() {

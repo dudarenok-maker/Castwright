@@ -319,6 +319,25 @@ describe('GET /api/voices — aggregation', () => {
     }
   });
 
+  it('#6601: one book with a damaged state.json and no backup is skipped, the rest of the library is returned', async () => {
+    writeBookOnDisk(workspaceRoot, 'Broken Author', 'Broken Series', 'Broken Book', 'b_broken', [
+      { id: 'ghost', name: 'Ghost', role: 'extra', color: 'amber' },
+    ]);
+    const statePath = join(workspaceRoot, 'books', 'Broken Author', 'Broken Series', 'Broken Book', '.audiobook', 'state.json');
+    writeFileSync(statePath, '{ not json');
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await request(app).get('/api/voices');
+      expect(res.status).toBe(200);
+      expect(res.body.voices.find((v: { id: string }) => v.id === 'v_brann')).toBeDefined();
+      expect(JSON.stringify(res.body)).not.toContain(workspaceRoot);
+      expect(errSpy.mock.calls.some((args) => String(args[0]).includes('Broken Book'))).toBe(true);
+    } finally {
+      errSpy.mockRestore();
+      rmSync(join(workspaceRoot, 'books', 'Broken Author'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
   it('#5426: a folder the Voices list cannot list is skipped with a warning naming it, the rest still answers 200', async () => {
     const { makeBookId } = await import('../workspace/paths.js');
     const firstId = makeBookId('Listing First Author', 'Standalones', 'Listing First Book');

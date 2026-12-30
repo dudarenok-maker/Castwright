@@ -451,6 +451,12 @@ test('stepTouchedByDiff: docs/testing/6028-embedded-quote-calibration.md diff ma
   assert.equal(stepTouchedByDiff(stepByName['test:server'], diff), true);
 });
 
+test('stepTouchedByDiff: a stale-chapters.ts / audio-tags.ts diff matches test:server via extraFiles (analysis-cache-rebuild.test.ts loads them at runtime, #6708)', () => {
+  for (const f of ['src/lib/stale-chapters.ts', 'src/lib/audio-tags.ts']) {
+    assert.equal(stepTouchedByDiff(stepByName['test:server'], [f]), true, f);
+  }
+});
+
 test('stepTouchedByDiff: a frontend diff is in scope for test, not test:server', () => {
   const diff = ['src/views/listen.tsx'];
   assert.equal(stepTouchedByDiff(stepByName['test'], diff), true);
@@ -678,6 +684,10 @@ test('stepTouchedByDiff: a scripts/*.mts diff matches test:hooks via globs (#221
 for (const file of [
   'server/tts-sidecar/scripts/mac-support.mjs',
   'server/tts-sidecar/scripts/nvidia-driver.mjs',
+  'server/tts-sidecar/scripts/accelerator-profile.mjs',
+  // #6548 — run-step.js imports the first; its test reads the second's RUNTIME_ENTRIES.
+  'server/tts-sidecar/scripts/venv-migration.mjs',
+  'server/src/diagnostics/venv.ts',
   'scripts/git-env.mjs',
   'server/.env.example',
   'public/icon-512.png',

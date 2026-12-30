@@ -164,6 +164,18 @@ describe('PUT /api/config', () => {
     delete process.env.STAGE2_MIN_COVERAGE;
   });
 
+  it.each(['sidecar.restartMb', 'sidecar.vramRecycleSoftMb', 'sidecar.vramRestartMb'])(
+    'PUT %s accepts 0 (auto) and -1 (off), and nothing lower (#6775)',
+    async (key) => {
+      for (const value of [0, -1]) {
+        const res = await request(app).put('/api/config').send({ [key]: value });
+        expect(res.status).toBe(200);
+        expect(res.body.values[key].effective).toBe(value);
+      }
+      expect((await request(app).put('/api/config').send({ [key]: -2 })).status).toBe(400);
+    },
+  );
+
   it('PUT rejects an unknown key with 400', async () => {
     const res = await request(app).put('/api/config').send({ 'no.such.knob': 1 });
     expect(res.status).toBe(400);

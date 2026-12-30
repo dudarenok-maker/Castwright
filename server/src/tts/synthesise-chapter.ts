@@ -105,7 +105,8 @@ const DEFAULT_SENTENCE_CONCURRENCY = 1;
    user-settings cache is still cold and only the shipped default resolves); `=1` is an
    instant per-call kill-switch (every Qwen sentence becomes a single synth,
    byte-identical to pre-112). When `QWEN_BATCH_TOKEN_BUDGET` is on (the default
-   now), this is the HARD width cap the token budget clamps to. Default 32 —
+   now), this is the HARD width cap the token budget clamps to. Default 4 on a
+   Mac (#6703, `platformDefaults` in the registry), else 32 —
    adopted 2026-05-30 after the plan-136 live A/B on the 8 GB box (cap 32 /
    budget 3600); lower it (or the budget) if a smaller card OOMs. Only Qwen
    batches; Coqui/Kokoro/Gemini sentences always synth one-per-call. */
@@ -309,6 +310,8 @@ export interface CastCharacter {
             find every character referencing a given library voice for the
             DELETE usage report + confirm flow. */
         libraryUuid?: string;
+        /** #6601: see voice-mapping.ts. */
+        designUuid?: string;
         /** Mirrors the library entry's own `provenance` at assignment time. */
         provenance?: 'designed' | 'cloned' | 'imported';
         variants?: Partial<Record<Emotion, { name: string }>>;
@@ -779,7 +782,7 @@ export interface SynthesiseChapterOpts {
   callTimeoutMs?: number;
   /** How many Qwen sentences to pack per batched synth call (plan 112).
       Defaults to the `tts.batch.size` knob, read per render (env `QWEN_BATCH_SIZE`,
-      default 32). `=1` disables batching (every Qwen sentence is its own
+      default 32, 4 on a Mac). `=1` disables batching (every Qwen sentence is its own
       call). Mainly an explicit value for tests, which exercise packing /
       splitting without touching process env. Clamped to >= 1. Only Qwen
       sentences are ever batched — see the dispatch partition below. */
@@ -790,7 +793,7 @@ export interface SynthesiseChapterOpts {
       a card smaller than that mid-forward → recycle storm, so lower it there. The
       packer applies this to the 1.7B bucket only; 0.6B groups keep `qwenBatchSize`.
       Defaults to the `tts.batch.size17b` knob, read per render (env
-      `QWEN_BATCH_SIZE_17B`, default 32). Clamped to >= 1. */
+      `QWEN_BATCH_SIZE_17B`, default 32, 4 on a Mac). Clamped to >= 1. */
   qwenBatchSize17b?: number;
   /** Token-budget for the 1.7B tier only. Defaults to the
       `tts.batch.tokenBudget17b` knob, read per render (env
@@ -855,6 +858,14 @@ export interface SynthesiseChapterOpts {
       in-loop recovery: a transient bubbles out unchanged (pre-C1 behaviour, the
       passthrough every existing caller/test relies on). */
   onRecoverRecycle?: (e: { engine: TtsEngine; attempt: number }) => Promise<void>;
+  /** #6728 — a step run between two body work items (a single group or a batch),
+      for maintenance that must not wait for the chapter boundary. Awaited before
+      every work item except the first of each batch-loop call, only while no
+      other work item is in flight, and no item starts until it settles, so with
+      `sentenceConcurrency > 1` the pool runs one item at a time. `nextEngine` is
+      the engine of the item about to start. An AbortError propagates; any other
+      error is logged and the chapter goes on. ABSENT → the loop is unchanged. */
+  betweenBatches?: (e: { nextEngine: TtsEngine }) => Promise<void>;
   /** Max in-loop recycle recoveries SHARED across all groups/workers of this
       chapter. Mirrors generation.ts `MAX_RECYCLE_RECOVERIES` (2). Exceeding it
       throws `RecycleStormError` so the chapter fails fast (no infinite grind).
@@ -1415,6 +1426,7 @@ export async function synthesiseChapter(
     onSegmentRerecord,
     asr,
     onRecoverRecycle,
+    betweenBatches,
     maxRecycleRecoveries = 2,
     cloneResolverDepsOverride,
     designedResolverDepsOverride,
@@ -2958,41 +2970,79 @@ export async function synthesiseChapter(
     let nextItem = 0;
     const effectiveWidth = Math.min(poolWidth, Math.max(1, workItems.length));
     const workers: Promise<void>[] = [];
+    const runItem = async (item: WorkItem): Promise<void> => {
+      if (item.kind === 'single') {
+        const r = await withRecycleRecovery(resolveGroup(item.group).route.engine, () =>
+          synthGroup(item.group),
+        );
+        out.set(item.group.index, r);
+        onDone?.(item.group, r);
+      } else {
+        const res = await withRecycleRecovery(resolveGroup(item.groups[0]).route.engine, () =>
+          synthBatch(item.groups),
+        );
+        /* Scatter each batched chunk back to ITS OWN group index — this is
+           what keeps the index-order concat below identical to the per-call
+           path. */
+        item.groups.forEach((g, k) => {
+          const r: GroupResult = {
+            pcm: res.pcms[k],
+            sampleRate: res.sampleRate,
+            ...(res.capHits?.includes(k) ? { decodeCapHit: true } : {}),
+          };
+          out.set(g.index, r);
+          onDone?.(g, r);
+        });
+      }
+    };
+    const throwIfAborted = (): void => {
+      if (signal?.aborted) {
+        throw new DOMException('synthesiseChapter aborted', 'AbortError');
+      }
+    };
+    const runBetweenBatches = async (item: WorkItem): Promise<void> => {
+      const lead = item.kind === 'single' ? item.group : item.groups[0];
+      throwIfAborted();
+      try {
+        await betweenBatches?.({ nextEngine: resolveGroup(lead).route.engine });
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError' || signal?.aborted) throw err;
+        console.warn(
+          `[synthesiseChapter] between-batches step failed in chapter ${sentences[0]?.chapterId}: ${String(err)}`,
+        );
+      }
+      throwIfAborted();
+    };
+    /* #6728 — used only with `betweenBatches`: items start one at a time in claim
+       order, each after the first once the pool has drained and the hook has
+       settled. A rejected hook leaves the gate rejected, so nothing else starts. */
+    let startGate: Promise<void> = Promise.resolve();
+    const started: Promise<void>[] = [];
     for (let w = 0; w < effectiveWidth; w++) {
       workers.push(
         (async () => {
           for (;;) {
             /* Cheap abort check before claiming the next item. The provider also
                receives the signal so a mid-call abort is honoured. */
-            if (signal?.aborted) {
-              throw new DOMException('synthesiseChapter aborted', 'AbortError');
-            }
+            throwIfAborted();
             const i = nextItem++;
             if (i >= workItems.length) return;
             const item = workItems[i];
-            if (item.kind === 'single') {
-              const r = await withRecycleRecovery(resolveGroup(item.group).route.engine, () =>
-                synthGroup(item.group),
-              );
-              out.set(item.group.index, r);
-              onDone?.(item.group, r);
-            } else {
-              const res = await withRecycleRecovery(resolveGroup(item.groups[0]).route.engine, () =>
-                synthBatch(item.groups),
-              );
-              /* Scatter each batched chunk back to ITS OWN group index — this is
-                 what keeps the index-order concat below identical to the per-call
-                 path. */
-              item.groups.forEach((g, k) => {
-                const r: GroupResult = {
-                  pcm: res.pcms[k],
-                  sampleRate: res.sampleRate,
-                  ...(res.capHits?.includes(k) ? { decodeCapHit: true } : {}),
-                };
-                out.set(g.index, r);
-                onDone?.(g, r);
-              });
+            if (!betweenBatches) {
+              await runItem(item);
+              continue;
             }
+            let running: Promise<void> | undefined;
+            startGate = startGate.then(async () => {
+              if (i > 0) {
+                await Promise.allSettled(started);
+                await runBetweenBatches(item);
+              }
+              running = runItem(item);
+              started.push(running);
+            });
+            await startGate;
+            await running;
           }
         })(),
       );

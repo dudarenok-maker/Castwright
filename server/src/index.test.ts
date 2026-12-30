@@ -788,7 +788,7 @@ describe('boot and auto-start (#433)', () => {
     expect(log).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['card', null] as const)('does not park for needsRebuild %s', (needs) => {
+  it.each(['card', 'torch', null] as const)('does not park for needsRebuild %s', (needs) => {
     vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
     const park = vi.fn();
     bootParkForPythonRebuild({ park }, needs, () => {});
@@ -1364,5 +1364,31 @@ describe('bootStartSidecarAfterCoquiExtras and the Whisper graphics card library
       Object.assign(async () => {}, { runtimeUpdate: async () => outcome }),
     );
     await vi.waitFor(() => expect(startLibrary).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('main() picks up the analysis cache first (#6599)', () => {
+  /* main() cannot run here (it binds a port), so pin the order in its source. */
+  const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+
+  it.each([
+    'runUpgradeCoordinator({',
+    'bootRepairDuplicateBookIds();',
+    'fsckAllBooks()',
+    'replayAllRestructureEditsJournals()',
+    'listenWithAutoRebind(server',
+  ])('awaits the pick-up before %s', (later) => {
+    const main = source.slice(source.indexOf('async function main()'));
+    const pickup = main.indexOf('await pickUpAnalysisCache(repoRoot,');
+    expect(pickup, 'main() must await pickUpAnalysisCache(repoRoot)').toBeGreaterThan(-1);
+    expect(main.indexOf(later)).toBeGreaterThan(pickup);
+  });
+
+  /* Without it the pick-up falls back to the highest release below this one,
+     which is the wrong folder after a held-back update. */
+  it('tells the pick-up which version ran last', () => {
+    expect(source).toMatch(
+      /await pickUpAnalysisCache\(repoRoot, \{\s*readLastRunVersion: async \(\) => \(await readUserSettings\(\)\)\.lastSeenAppVersion,\s*\}\);/,
+    );
   });
 });

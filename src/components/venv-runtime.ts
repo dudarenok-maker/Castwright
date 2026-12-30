@@ -15,7 +15,7 @@ export const RUNTIME_NAME: Record<RuntimeProfile, string> = {
 
 const RUNTIME_SIZE: Record<RuntimeProfile, string> = {
   nvidia: 'about 8 GB',
-  amd: 'about 16 GB',
+  amd: 'up to about 19 GB',
   apple: 'about 2 GB',
   cpu: 'about 2 GB',
 };
@@ -46,7 +46,7 @@ export function runtimeSizeSentence(profile: RuntimeProfile | undefined): string
   if (profile && profile in RUNTIME_SIZE) {
     return `The ${RUNTIME_NAME[profile]} runtime takes ${RUNTIME_SIZE[profile]} of disk space.`;
   }
-  return 'The runtime takes about 8 GB of disk space for NVIDIA, 16 GB for AMD and 2 GB for CPU.';
+  return 'The runtime takes about 8 GB of disk space for NVIDIA, up to 19 GB for AMD and 2 GB for CPU.';
 }
 
 /** The optional engines whose package sits inside the runtime folder, so a

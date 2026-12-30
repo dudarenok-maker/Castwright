@@ -32,7 +32,7 @@ import {
   existsSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 import { withCapacityRetry } from '../gpu/capacity-retry.js';
@@ -84,21 +84,51 @@ vi.mock('../workspace/cast-lock.js', async (importOriginal) => {
    EBUSY, `hidden` fails its first stat or rename with ENOENT (OneDrive). */
 const { fsFault } = vi.hoisted(() => ({
   /* `destGone` counts refused renames that found nothing left at the destination. */
-  fsFault: { locked: '', lockedTimes: 0, hidden: '', destGone: 0 },
+  fsFault: {
+    locked: '',
+    lockedTimes: 0,
+    hidden: '',
+    /* Let this many looks at the hidden file through first. */
+    skip: 0,
+    destGone: 0,
+    hide(path: unknown): boolean {
+      if (!this.hidden || !String(path).endsWith(this.hidden) || this.skip-- > 0) return false;
+      this.hidden = '';
+      return true;
+    },
+  },
 }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const existsSync = (path: Parameters<typeof actual.existsSync>[0]) =>
+    actual.existsSync(path) && !fsFault.hide(path);
+  const readFileSync = ((...args: Parameters<typeof actual.readFileSync>) => {
+    const found = actual.readFileSync(...args);
+    if (fsFault.hide(args[0])) throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    return found;
+  }) as typeof actual.readFileSync;
+  const statSync = ((...args: Parameters<typeof actual.statSync>) => {
+    const found = actual.statSync(...args);
+    if (fsFault.hide(args[0])) throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    return found;
+  }) as typeof actual.statSync;
+  return { ...actual, existsSync, readFileSync, statSync };
+});
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const fail = (code: string) => Object.assign(new Error(`mock ${code}`), { code });
   const hide = (path: unknown) => {
-    if (!fsFault.hidden || !String(path).endsWith(fsFault.hidden)) return;
-    fsFault.hidden = '';
-    throw fail('ENOENT');
+    if (fsFault.hide(path)) throw fail('ENOENT');
   };
   return {
     ...actual,
     stat: async (...args: Parameters<typeof actual.stat>) => {
       hide(args[0]);
       return actual.stat(...args);
+    },
+    copyFile: async (...args: Parameters<typeof actual.copyFile>) => {
+      hide(args[0]);
+      return actual.copyFile(...args);
     },
     rename: async (...args: Parameters<typeof actual.rename>) => {
       hide(args[0]);
@@ -3158,5 +3188,199 @@ describe('progress token threading (design-progress AR2)', () => {
     const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(sent.progressToken).toBe('tok2');
     expect(sent.progressUrl).toBe('http://127.0.0.1:8080/api/internal/design-progress');
+  });
+});
+
+/* #6665 -- one look at a voice file that finds nothing is not proof it is gone. Each case hides
+   one file from the Nth look at it, for every N the route can reach. */
+describe('#6665 -- a voice file hidden for one look', () => {
+  const qwenDir = () => join(workspaceRoot, 'voices', 'qwen');
+  const real = (s: string) => join(qwenDir(), `qwen-v_maerin${s}`);
+  const designIt = () =>
+    request(app).post(`/api/books/${bookId}/cast/maerin/design-voice`).send(designBody);
+  const keepIt = () =>
+    request(app)
+      .post(`/api/books/${bookId}/cast/maerin/promote-voice`)
+      .send({ previewVoiceId: PREVIEW, sampleVoiceId: 'v_maerin', modelKey: QWEN_KEY });
+  const variantRow = {
+    id: 'c1',
+    voiceId: 'v_maerin',
+    overrideTtsVoices: { qwen: { variants: { angry: { name: 'qwen-v_maerin__angry' } } } },
+  };
+  function seedOld() {
+    mkdirSync(qwenDir(), { recursive: true });
+    writeFileSync(real('.pt'), 'OLD-EMBEDDING');
+    writeFileSync(real('.json'), JSON.stringify({ voiceId: 'qwen-v_maerin', instruct: 'old' }));
+    writeFileSync(real('__angry.json'), JSON.stringify({ voiceId: 'qwen-v_maerin__angry' }));
+  }
+  function stagePreview() {
+    writeFileSync(join(qwenDir(), `${PREVIEW}.pt`), 'EMBEDDING');
+    writeFileSync(join(qwenDir(), `${PREVIEW}.json`), JSON.stringify({ voiceId: PREVIEW, instruct: 'new' }));
+  }
+  async function expectRedesigned() {
+    const manifest = JSON.parse(readFileSync(real('.json'), 'utf8'));
+    expect(manifest.instruct).toBe('new');
+    expect(typeof manifest.rev).toBe('string');
+    const { dropStaleVariants } = await import('../workspace/variant-base-rev.js');
+    expect((await dropStaleVariants([variantRow]))[0].overrideTtsVoices.qwen.variants).toBeUndefined();
+  }
+  afterEach(() => {
+    Object.assign(fsFault, { locked: '', lockedTimes: 0, hidden: '', skip: 0 });
+  });
+
+  const CASES = ['.pt', '.json'].flatMap((s) => [0, 1, 2, 3, 4].map((n) => [s, n] as const));
+
+  it.each(CASES)('Keep: the live %s hidden at look %i still lands the redesign', async (suffix, n) => {
+    seedOld();
+    stagePreview();
+    Object.assign(fsFault, { hidden: `qwen-v_maerin${suffix}`, skip: n });
+    const res = await keepIt();
+    fsFault.hidden = '';
+    expect(res.status).toBe(200);
+    expect(readFileSync(real('.pt'), 'utf8')).toBe('EMBEDDING');
+    await expectRedesigned();
+  });
+
+  it.each(CASES)('design: the live %s hidden at look %i still lands the redesign', async (suffix, n) => {
+    seedOld();
+    fetchMock.mockImplementationOnce(async (_url: unknown, init: { body: string }) => {
+      const { voiceId } = JSON.parse(init.body);
+      writeFileSync(join(qwenDir(), `${voiceId}.json`), JSON.stringify({ voiceId, instruct: 'new' }));
+      Object.assign(fsFault, { hidden: `qwen-v_maerin${suffix}`, skip: n });
+      return okSidecarResponse();
+    });
+    const res = await designIt();
+    fsFault.hidden = '';
+    expect(res.status).toBe(200);
+    await expectRedesigned();
+  });
+
+  it.each(['.pt', '.json', '__master.wav'])(
+    'a staged %s that stays locked fails the design',
+    async (suffix) => {
+      seedOld();
+      fetchMock.mockImplementationOnce(async (_url: unknown, init: { body: string }) => {
+        const { voiceId } = JSON.parse(init.body);
+        writeFileSync(join(qwenDir(), `${voiceId}.json`), JSON.stringify({ voiceId, instruct: 'new' }));
+        writeFileSync(join(qwenDir(), `${voiceId}__master.wav`), 'NEW-CLIP');
+        Object.assign(fsFault, { locked: `${voiceId}${suffix}`, lockedTimes: Infinity });
+        return okSidecarResponse();
+      });
+      const res = await designIt();
+      expect(res.status).toBeGreaterThanOrEqual(500);
+      if (suffix === '.pt') expect(readFileSync(real('.pt'), 'utf8')).toBe('OLD-EMBEDDING');
+    },
+    20_000,
+  );
+
+  /* The page plays the URL the Keep answers with. */
+  async function auditions() {
+    const file = (res: { body: { url: string } }) => join(audioDir, res.body.url.split('/').pop() as string);
+    const live = file(await designIt());
+    const preview = file(
+      await request(app)
+        .post(`/api/books/${bookId}/cast/maerin/design-voice`)
+        .send({ ...designBody, preview: true }),
+    );
+    writeFileSync(live, 'OLD-AUDITION');
+    writeFileSync(preview, 'NEW-AUDITION');
+    return { live, preview };
+  }
+
+  it('Keep: a preview audition hidden for one look still replaces the old one', async () => {
+    const { live, preview } = await auditions();
+    fsFault.hidden = basename(preview);
+    expect((await keepIt()).status).toBe(200);
+    expect(fsFault.hidden).toBe(''); // the fault fired
+    expect(readFileSync(live, 'utf8')).toBe('NEW-AUDITION');
+  });
+
+  it('Keep: with no preview audition the old voice’s one is not left to be played', async () => {
+    const { live, preview } = await auditions();
+    rmSync(preview);
+    expect((await keepIt()).status).toBe(200);
+    expect(existsSync(live)).toBe(false);
+  });
+
+  it('the move of a waiting preview’s row is recorded though its manifest is hidden once', async () => {
+    const { notePreviewRowMoved, previewVoiceIdFor } = await import('./qwen-voice.js');
+    mkdirSync(qwenDir(), { recursive: true });
+    const id = previewVoiceIdFor('qwen-a', bookId, 'maerin');
+    const manifest = join(qwenDir(), `${id}.json`);
+    writeFileSync(manifest, JSON.stringify({ instruct: 'waiting' }));
+    fsFault.hidden = `${id}.json`;
+    await notePreviewRowMoved('qwen-a', 'qwen-b', bookId, 'maerin');
+    expect(fsFault.hidden).toBe('');
+    expect(JSON.parse(readFileSync(manifest, 'utf8'))).toMatchObject({ instruct: 'waiting', rowMovedTo: 'qwen-b' });
+  });
+
+  it.each(
+    ['qwen-v_maerin.pt', 'qwen-minted-1.pt', 'qwen-minted-1__angry.pt'].flatMap((name) =>
+      [0, 1].map((n) => [name, n] as const),
+    ),
+  )('a mood follows a mint though %s is hidden at look %i', async (name, n) => {
+    const bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, BOOK);
+    const castPath = join(bookDir, '.audiobook', 'cast.json');
+    const cast = JSON.parse(readFileSync(castPath, 'utf8'));
+    Object.assign(cast.characters.find((c: { id: string }) => c.id === 'maerin'), {
+      voiceId: 'v_maerin',
+      voiceUuid: 'minted-1',
+    });
+    writeFileSync(castPath, JSON.stringify(cast));
+    mkdirSync(qwenDir(), { recursive: true });
+    writeFileSync(real('.pt'), 'BASE');
+    writeFileSync(join(qwenDir(), 'qwen-minted-1.pt'), 'BASE');
+    writeFileSync(real('__angry.pt'), 'TAKE');
+    const { persistEmotionVariant } = await import('./qwen-voice.js');
+    Object.assign(fsFault, { hidden: name, skip: n });
+    const outcome = await persistEmotionVariant(bookDir, 'maerin', 'angry', 'qwen-v_maerin__angry');
+    fsFault.hidden = '';
+    expect(outcome).toBe('applied');
+  });
+
+  /* maerin re-keyed to `qwen-minted-1` while a take of hers was rendering on the legacy key. */
+  async function minted() {
+    const bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, BOOK);
+    const castPath = join(bookDir, '.audiobook', 'cast.json');
+    const cast = JSON.parse(readFileSync(castPath, 'utf8'));
+    Object.assign(cast.characters.find((c: { id: string }) => c.id === 'maerin'), {
+      voiceId: 'v_maerin',
+      voiceUuid: 'minted-1',
+    });
+    writeFileSync(castPath, JSON.stringify(cast));
+    mkdirSync(qwenDir(), { recursive: true });
+    writeFileSync(real('.pt'), 'BASE');
+    writeFileSync(join(qwenDir(), 'qwen-minted-1.pt'), 'BASE');
+    writeFileSync(real('__angry.pt'), 'STALE');
+    const { persistEmotionVariant } = await import('./qwen-voice.js');
+    const run = () => persistEmotionVariant(bookDir, 'maerin', 'angry', 'qwen-v_maerin__angry');
+    const dest = join(qwenDir(), 'qwen-minted-1__angry.pt');
+    return { run, dest };
+  }
+
+  it.each(
+    ['qwen-minted-1.json', 'qwen-minted-1__angry.json', 'qwen-minted-1__angry.pt'].flatMap((name) =>
+      [0, 1].map((n) => [name, n] as const),
+    ),
+  )('a stale take does not replace the current one though %s is hidden at look %i', async (name, n) => {
+    const { run, dest } = await minted();
+    writeFileSync(join(qwenDir(), 'qwen-minted-1.json'), JSON.stringify({ rev: 'r2' }));
+    writeFileSync(join(qwenDir(), 'qwen-minted-1__angry.json'), JSON.stringify({ baseRev: 'r2' }));
+    writeFileSync(real('__angry.json'), JSON.stringify({ baseRev: 'r1' }));
+    writeFileSync(dest, 'CURRENT');
+    Object.assign(fsFault, { hidden: name, skip: n });
+    await run();
+    fsFault.hidden = '';
+    expect(readFileSync(dest, 'utf8')).toBe('CURRENT');
+  });
+
+  it('a take is not written over a separated voice whose record is hidden once', async () => {
+    const { run, dest } = await minted();
+    const { recordSeparatedVoice, UNNAMED_OWN_STAMP } = await import('../workspace/separated-voices.js');
+    await recordSeparatedVoice('minted-1', UNNAMED_OWN_STAMP);
+    fsFault.hidden = join('separated', 'minted-1');
+    await run();
+    expect(fsFault.hidden).toBe(''); // the fault fired
+    expect(existsSync(dest)).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 import type { LanguageConventions } from '../types.js';
+import { AUDIO_TAG_RUN } from '../../../parsers/audio-tags.js';
 
 /* Russian dash-dialogue: „— speech, — tag. — speech." Case endings are stripped
    so roster names match their inflected forms. Verb stems are lowercase prefixes. */
@@ -19,7 +20,7 @@ export const ru: LanguageConventions = {
      reason — see the design spec's Appendix B finding 1.) Same reasoning
      covers the `DASH` constants in dialogue-structure/{parser,legibility}.ts
      and aligner.ts's 7-char atom. */
-  dialogueOpen: /^\s*(?:&mdash;|&ndash;|[-–—])\s*/iu,
+  dialogueOpen: new RegExp(`^\\s*${AUDIO_TAG_RUN}(?:&mdash;|&ndash;|[-–—])\\s*`, 'iu'),
   quotePairs: [['«', '»'], ['„', '“'], ['“', '”'], ['"', '"']],
   // #2279 — `‘…’` added for texts typeset with Western smart singles.
   // Secondary tier (#2288 M2): only fills gaps between primary runs.
@@ -33,6 +34,10 @@ export const ru: LanguageConventions = {
     'поправи', 'перебил', 'вмеша', 'призна', 'усмехн', 'хмыкн', 'фыркн', 'засмея', 'смеял',
   ],
   beatVerbStems: ['кивн', 'улыбн', 'вздохн', 'нахмур', 'помолча', 'пожа', 'покача'],
+  determiners: [
+    'его', 'её', 'ее', 'их', 'мой', 'моя', 'мои', 'твой', 'твоя', 'наш', 'наша', 'ваш', 'ваша',
+    'свой', 'своя', 'этот', 'эта', 'тот', 'та',
+  ],
   nameStemmer: (t) => t.replace(CASE_ENDINGS, ''),
   minStemLength: 3,
   pronouns: {
