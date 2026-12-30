@@ -468,7 +468,9 @@ export function probeListening(host: string, port: number): Promise<boolean> {
     };
     socket.setTimeout(PROBE_TIMEOUT_MS);
     socket.once('connect', () => finish(true));
-    socket.once('timeout', () => finish(false));
+    // A held-up process runs this timer before it reads the network, so give a
+    // finished connect one more loop turn to count (#6509).
+    socket.once('timeout', () => setImmediate(finish, false));
     socket.once('error', () => finish(false));
     socket.connect(port, host);
   });

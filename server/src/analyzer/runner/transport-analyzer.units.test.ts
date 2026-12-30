@@ -1,9 +1,14 @@
 /* #2366 (plan 298 task 6) — what the units call hands the stage runner. */
 
 import { describe, it, expect, vi } from 'vitest';
+import { z } from 'zod';
 import { TransportAnalyzer } from './transport-analyzer.js';
 import type { StageRunner } from './stage-runner.js';
-import { stage2UnitsGrammarSchema, stage2UnitsSchema } from '../../handoff/schemas.js';
+import {
+  stage2UnitsGrammarSchema,
+  stage2UnitsSchema,
+  stage2UnitsWordGrammarSchema,
+} from '../../handoff/schemas.js';
 import type { StageCall } from '../types.js';
 
 const REPLY = { u: [[1, 'Leave', 'oduvan']] };
@@ -31,6 +36,31 @@ describe('TransportAnalyzer.runStage2ChapterUnits', () => {
 
   it('numbers the key from stage2CallSeq', async () => {
     expect((await unitsSpec({ stage2CallSeq: 2 })).key).toBe('c2-ch3-c2');
+  });
+});
+
+/* #6593 - only a Russian call constrains the strings; the other languages' accuracy was
+   measured with the grammar below, so theirs must not move by a byte. */
+describe('TransportAnalyzer.runStage2ChapterUnits grammar by language', () => {
+  const UNCONSTRAINED =
+    '{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"u":{"type":"array","items":{"minItems":3,"maxItems":4,"type":"array","items":{"anyOf":[{"type":"integer","minimum":-9007199254740991,"maximum":9007199254740991},{"type":"string"},{"type":"object","properties":{"e":{"type":"string","enum":["neutral","whisper","angry","excited","sad"]},"c":{"type":"number","minimum":0,"maximum":1},"split":{"type":"object","properties":{"start":{"type":"string"},"who":{"type":"string"},"e":{"type":"string","enum":["neutral","whisper","angry","excited","sad"]},"c":{"type":"number","minimum":0,"maximum":1}},"required":["start","who"],"additionalProperties":false}},"additionalProperties":false}]}}}},"required":["u"],"additionalProperties":false}';
+  const wire = (schema: z.ZodType<unknown>) =>
+    JSON.stringify(z.toJSONSchema(schema, { target: 'draft-07', reused: 'inline' }));
+
+  it.each([undefined, 'en', 'en-GB', 'de', 'es', 'fr', 'ja', 'zh'])(
+    'sends the unchanged grammar for %s',
+    async (language) => {
+      const spec = await unitsSpec({ language });
+      expect(spec.grammarSchema).toBe(stage2UnitsGrammarSchema);
+      expect(wire(spec.grammarSchema)).toBe(UNCONSTRAINED);
+    },
+  );
+
+  it.each(['ru', 'ru-RU', 'RU'])('sends the word grammar for %s', async (language) => {
+    const spec = await unitsSpec({ language });
+    expect(spec.grammarSchema).toBe(stage2UnitsWordGrammarSchema);
+    expect(wire(spec.grammarSchema)).toContain('"pattern"');
+    expect(spec.validationSchema).toBe(stage2UnitsSchema);
   });
 });
 

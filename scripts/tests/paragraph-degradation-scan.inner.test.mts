@@ -49,6 +49,10 @@ import {
 } from '../../server/src/analyzer/dialogue-structure/legibility.ts';
 import { conventionsFor } from '../../server/src/analyzer/dialogue-structure/lang/index.ts';
 
+/** Safety stop for a child that hangs, not a performance assertion: one child took about
+    100 s with every core busy, so 20 s and 60 s limits expired (#6509). */
+const CHILD_BACKSTOP_MS = 600_000;
+
 function tempDir(label: string): string {
   return mkdtempSync(join(tmpdir(), `pds-${label}-`));
 }
@@ -92,7 +96,7 @@ test('a parser crash from a bare callback is reported with its message, and the 
   writeFileSync(join(lib, 'crash.epub'), 'x');
   const rep = scanLibrary(lib, {
     parserModule: writeParser(aux, join(aux, 'marker.txt')),
-    timeoutMs: 120_000, // per-file hang backstop, not a performance assertion: 20 s expired under load (#4983)
+    timeoutMs: CHILD_BACKSTOP_MS,
   });
   const crash = byName(rep.entries, 'crash.epub');
   assert.equal(crash.status, 'unparsed');
@@ -118,8 +122,7 @@ test('a linked folder is listed as a skipped link, not followed and not silently
     return;
   }
   try {
-    // per-file hang backstop, not a performance assertion: 20 s expired under load (#4983)
-    const rep = scanLibrary(lib, { parserModule: writeParser(aux, join(aux, 'm.txt')), timeoutMs: 120_000 });
+    const rep = scanLibrary(lib, { parserModule: writeParser(aux, join(aux, 'm.txt')), timeoutMs: CHILD_BACKSTOP_MS });
     assert.equal(byName(rep.entries, 'linked-folder').status, 'link');
     assert.equal(byName(rep.entries, 'real.md').status, 'parsed');
     assert.ok(!rep.entries.some((e) => e.path.endsWith('inside.md')), 'the link must not be followed');
@@ -149,11 +152,13 @@ test('a parse that never settles is reported timed out and the scan goes on', ()
   writeFileSync(join(lib, 'ok.md'), 'x');
   const rep = scanLibrary(lib, {
     parserModule: writeParser(aux, join(aux, 'm.txt')),
-    timeoutMs: 90_000, // per-file hang backstop; hang.md spends all of it, ok.md must fit inside: 8 s expired under load (#4983)
+    timeoutMs: CHILD_BACKSTOP_MS,
+    // hang.md never settles, so a short limit is right however busy the computer is (#6509)
+    timeoutMsFor: (file) => (file.endsWith('hang.md') ? 5000 : undefined),
   });
   const hang = byName(rep.entries, 'hang.md');
   assert.equal(hang.status, 'unparsed');
-  assert.match(hang.reason ?? '', /timed out after 90 s/);
+  assert.match(hang.reason ?? '', /timed out after 5 s/);
   assert.equal(byName(rep.entries, 'ok.md').status, 'parsed');
   rmSync(lib, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(aux, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -166,7 +171,7 @@ test('a child that hard-exits without reporting is unparsed with its exit code',
   writeFileSync(join(lib, 'ok.md'), 'x');
   const rep = scanLibrary(lib, {
     parserModule: writeParser(aux, join(aux, 'm.txt')),
-    timeoutMs: 120_000, // per-file hang backstop, not a performance assertion: 20 s expired under load (#4983)
+    timeoutMs: CHILD_BACKSTOP_MS,
   });
   const e = byName(rep.entries, 'exit.md');
   assert.equal(e.status, 'unparsed');
@@ -186,8 +191,7 @@ test('an .fb2 file is listed unsupported and never spawned; reports go only unde
   writeFileSync(join(lib, 'sub', 'book.fb2'), 'x');
   writeFileSync(join(lib, 'notes.docx'), 'x');
   writeFileSync(join(lib, 'good.md'), 'x');
-  // per-file hang backstop, not a performance assertion: 20 s expired under load (#4983)
-  const rep = scanLibrary(lib, { parserModule: writeParser(aux, marker), timeoutMs: 120_000 });
+  const rep = scanLibrary(lib, { parserModule: writeParser(aux, marker), timeoutMs: CHILD_BACKSTOP_MS });
   const fb2 = byName(rep.entries, 'book.fb2');
   assert.equal(fb2.status, 'unsupported');
   assert.equal(fb2.extension, 'fb2');
@@ -622,7 +626,7 @@ function scanEpubs(
   const lib = tempDir('lib');
   const out = join(tempDir('out'), 'scratch');
   for (const [name, buf] of Object.entries(files)) writeFileSync(join(lib, name), buf);
-  const rep = scanLibrary(lib, { parserModule, outDir: out, timeoutMs: 60_000 });
+  const rep = scanLibrary(lib, { parserModule, outDir: out, timeoutMs: CHILD_BACKSTOP_MS });
   return { entries: rep.entries, out, lib };
 }
 
@@ -644,7 +648,7 @@ test('a <div>-paragraphed EPUB is labelled extractor-merged (#4217), and the lab
     'divs.epub': await buildEpub([DIV_CHAPTER, CLEAN_CHAPTER], { navLabels: ['Диалог', 'Тишина'] }),
   });
   const e = byName(entries, 'divs.epub');
-  assert.equal(e.status, 'parsed');
+  assert.equal(e.status, 'parsed', e.reason);
   const w = whatIf(e);
   assert.equal(w.status, 'paired');
   assert.ok((w.closersInserted ?? 0) >= 12, `closers ${w.closersInserted}`);
@@ -722,7 +726,7 @@ test('a MOBI is what-if not computed, per book', () => {
   const rep = scanLibrary(lib, {
     parserModule: writeMobiParser(aux),
     outDir: join(aux, 'out'),
-    timeoutMs: 20_000,
+    timeoutMs: CHILD_BACKSTOP_MS,
   });
   assert.equal(whatIf(byName(rep.entries, 'book.mobi')).status, 'not computed');
   assert.match(renderSummary(rep, {}), /book\.mobi: what-if not computed/);
@@ -734,7 +738,7 @@ test('an EPUB that never parses gets no what-if and never stops the scan', () =>
   const lib = tempDir('lib');
   writeFileSync(join(lib, 'ok.md'), '# Hi\n\ntext\n');
   writeFileSync(join(lib, 'a.epub'), 'not a zip');
-  const rep = scanLibrary(lib, { outDir: join(tempDir('out'), 'scratch'), timeoutMs: 60_000 });
+  const rep = scanLibrary(lib, { outDir: join(tempDir('out'), 'scratch'), timeoutMs: CHILD_BACKSTOP_MS });
   assert.equal(byName(rep.entries, 'a.epub').status, 'unparsed');
   assert.equal(byName(rep.entries, 'a.epub').result, undefined);
   assert.equal(byName(rep.entries, 'ok.md').status, 'parsed');
@@ -800,7 +804,7 @@ function runDump(args: string[]): { status: number | null; json: Record<string, 
     /* The workspace is pointed at the fixture so a dump that wrongly goes through the
        book lookup would find (and heal) this very book. */
     env: childEnv({ WORKSPACE_DIR: join(args[0], '..', '..', '..', '..') }),
-    timeout: 60_000,
+    timeout: CHILD_BACKSTOP_MS,
   });
   const line = r.stdout.trim().split('\n').filter(Boolean).pop();
   return { status: r.status, json: line ? (JSON.parse(line) as Record<string, unknown>) : null };
@@ -820,7 +824,7 @@ function healViaFindBook(root: string): void {
   const r = spawnSync(process.execPath, [TSX_CLI, helper], {
     encoding: 'utf8',
     env: childEnv({ WORKSPACE_DIR: root }),
-    timeout: 60_000,
+    timeout: CHILD_BACKSTOP_MS,
   });
   assert.equal(r.status, 0, r.stderr);
 }

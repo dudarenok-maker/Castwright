@@ -17,6 +17,7 @@ import {
   escalationSchema,
   stage2UnitsSchema,
   stage2UnitsGrammarSchema,
+  stage2UnitsWordGrammarSchema,
 } from './schemas.js';
 
 /* The Ollama analyzer (server/src/analyzer/ollama.ts) feeds these per-stage
@@ -178,6 +179,34 @@ describe('analyzer grammar schemas — required tone (Task 6)', () => {
       expect(key in analyzerCharacterSchema.shape).toBe(false);
     },
   );
+
+  it('keeps the server-owned linkedVoice (#6608) out of the analyzer grammar', () => {
+    const linkedVoice = {
+      from: { bookId: 'b0', characterId: 'wren' },
+      voiceUuid: 'u_wren',
+      ttsEngine: 'qwen' as const,
+      voiceStyle: 'warm, earnest',
+      slots: { qwen: { name: 'qwen-u_wren' }, kokoro: { name: 'af_heart' } },
+    };
+    const parsed = characterSchema.safeParse({ ...charWithoutTone, linkedVoice });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.linkedVoice).toEqual(linkedVoice);
+    expect('linkedVoice' in analyzerCharacterSchema.shape).toBe(false);
+    const grammar = JSON.stringify(
+      [stage1GrammarSchema, stage1ChapterGrammarSchema].map((s) => z.toJSONSchema(s, JSON_SCHEMA_OPTS)),
+    );
+    expect(grammar).not.toContain('linkedVoice');
+    expect(grammar).not.toContain('byHand');
+  });
+
+  it.each([
+    ['an empty bookId', { from: { bookId: '', characterId: 'wren' } }],
+    ['an empty characterId', { from: { bookId: 'b0', characterId: '' } }],
+    ['no from', { voiceStyle: 'warm' }],
+    ['an unknown engine', { from: { bookId: 'b0', characterId: 'wren' }, slots: { nope: { name: 'x' } } }],
+  ])('characterSchema rejects a linkedVoice with %s', (_label, linkedVoice) => {
+    expect(characterSchema.safeParse({ ...charWithoutTone, linkedVoice }).success).toBe(false);
+  });
 
   it('characterSchema still accepts a character with NO tone (validation tolerant)', () => {
     expect(characterSchema.safeParse(charWithoutTone).success).toBe(true);
@@ -562,5 +591,49 @@ describe('stage-2 units schemas (#2366)', () => {
     const keys = allKeys(json);
     expect(keys.has('additionalItems')).toBe(false);
     expect(keys.has('prefixItems')).toBe(false);
+  });
+});
+
+/* #6593 — the grammar a Russian call sends: a string in a tuple cannot be the line's dash. */
+describe('stage2UnitsWordGrammarSchema', () => {
+  /* Built from code points, so no look-alike character can slip in: the pattern holds
+     the characters themselves, not escapes. */
+  const ch = (code: number) => String.fromCharCode(code);
+  const range = (from: number, to: number) => `${ch(from)}-${ch(to)}`;
+  const refused =
+    ' -/:-@[-`{-~' +
+    range(0xa0, 0xbf) +
+    range(0x2010, 0x2027) +
+    range(0x2030, 0x205e) +
+    range(0x2500, 0x257f) +
+    range(0x3000, 0x303f) +
+    range(0xff01, 0xff0f);
+  const expected = '^[^' + refused + ']' + String.raw`[^"\\\n\r\t]*$`;
+  const emitted = () => z.toJSONSchema(stage2UnitsWordGrammarSchema, JSON_SCHEMA_OPTS);
+  const stringMember = () =>
+    (
+      emitted() as unknown as {
+        properties: { u: { items: { items: { anyOf: { type: string; pattern?: string }[] } } } };
+      }
+    ).properties.u.items.items.anyOf[1];
+
+  it('puts exactly this pattern on the string member', () => {
+    expect(stringMember()).toEqual({ type: 'string', pattern: expected });
+  });
+
+  it('is otherwise the grammar every other language sends', () => {
+    const json = JSON.parse(JSON.stringify(emitted()));
+    delete json.properties.u.items.items.anyOf[1].pattern;
+    expect(JSON.stringify(json)).toBe(
+      JSON.stringify(z.toJSONSchema(stage2UnitsGrammarSchema, JSON_SCHEMA_OPTS)),
+    );
+  });
+
+  it.each([ch(0x2013), ch(0x2014), '« Да', '...', ' Да', '-', '"Да"'])('refuses %j', (text) => {
+    expect(new RegExp(stringMember().pattern!, 'u').test(text)).toBe(false);
+  });
+
+  it.each(['Именно!', 'narrator', 'дядя-яник', "It's", '42', 'Miss Smith'])('accepts %j', (text) => {
+    expect(new RegExp(stringMember().pattern!, 'u').test(text)).toBe(true);
   });
 });

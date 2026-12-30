@@ -677,6 +677,35 @@ describe('persistPlannedCast', () => {
     expect(ids(readCast())).not.toContain('bob');
   });
 
+  it('a re-analysis leaves the linked-voice mark of a row unchanged (#6608)', async () => {
+    const linkedVoice = {
+      from: { bookId: 'b0', characterId: 'wren' },
+      voiceUuid: 'u_wren',
+      ttsEngine: 'qwen' as const,
+      voiceStyle: 'warm, earnest',
+      slots: { qwen: { name: 'qwen-u_wren' }, kokoro: { name: 'af_heart' } },
+    };
+    writeCast([{ ...{
+      id: 'wren',
+      name: 'Wren',
+      role: 'character',
+      color: '#abc',
+      voiceUuid: 'u_wren',
+      ttsEngine: 'qwen',
+      voiceStyle: 'warm, earnest',
+      matchedFrom: { bookId: 'b0', characterId: 'wren', bookTitle: 'One', confidence: 1 },
+      overrideTtsVoices: { qwen: { name: 'qwen-u_wren' }, kokoro: { name: 'af_heart' } },
+    }, linkedVoice }]);
+    await persistPlannedCast(
+      persistArgs({
+        plan: planOf(join('wren', 'wren')),
+        roster: roster(row('wren', 'Wren')),
+        sentences: sentences('wren'),
+      }),
+    );
+    expect(readCast().find((c) => c.id === 'wren')?.linkedVoice).toEqual(linkedVoice);
+  });
+
   describe('the narrator is exempt from rule 13 (#4100)', () => {
     const edits = () =>
       JSON.parse(readFileSync(manuscriptEditsJsonPath(bookDir), 'utf8')).sentences as Array<{
