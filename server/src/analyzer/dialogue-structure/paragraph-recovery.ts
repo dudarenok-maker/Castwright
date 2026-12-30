@@ -59,6 +59,9 @@ const TAG_OPEN = new RegExp(String.raw`([,!?…]|\.{3})\s*${DASH}\s*(?=\p{Ll})`,
 /** #6593 — the same behind the Russian `?..` and `!..`. */
 const RU_TAG_OPEN = new RegExp(String.raw`([,!?…]|\.{3}|[!?]\.\.)\s*${DASH}\s*(?=\p{Ll})`, 'gu');
 
+/** #6593, #6804 — languages where a dash behind `!` `?` `…` may open the turn's own tag. */
+const TAG_DASH_LANGUAGES = new Set(['ru', 'es', 'fr']);
+
 /** Terminal punctuation that ends a clause/segment (a tag runs to the next one). */
 const CLAUSE_END = /[.!?…]\s*/u;
 
@@ -114,7 +117,7 @@ export function splitEvidencedInteriorTurns(body: string, index: NameIndex): str
         dash: (m.index ?? 0) + punctLen + dashRel,
         start,
         mayBeTag:
-          conv.language === 'ru' &&
+          TAG_DASH_LANGUAGES.has(conv.language) &&
           /(?:[!?…]|\.\.)$/u.test(line.slice(0, (m.index ?? 0) + punctLen)) &&
           /^\p{Ll}/u.test(line.slice(start)),
       });

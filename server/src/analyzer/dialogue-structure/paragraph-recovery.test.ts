@@ -42,6 +42,47 @@ describe('paragraph-recovery — splitEvidencedInteriorTurns (on by default, con
     expect(splitEvidencedInteriorTurns(body, idx)).toBe(body);
   });
 
+  const esCast = buildNameIndex(
+    [{ id: 'ana', name: 'Ana' }, { id: 'luis', name: 'Luis' }],
+    conventionsFor('es')!,
+  );
+  const frCast = buildNameIndex(
+    [{ id: 'anne', name: 'Anne' }, { id: 'luc', name: 'Luc' }],
+    conventionsFor('fr')!,
+  );
+
+  it.each([
+    ['Ana miró. —¡Nieve! —dijo Ana. Luego calló.', 'Ana miró.\n—¡Nieve! —dijo Ana. Luego calló.'],
+    ['Ana miró. —¿Nieve? —preguntó Ana—. Es tarde.', 'Ana miró.\n—¿Nieve? —preguntó Ana—. Es tarde.'],
+    ['Ana miró. —Nieve… —dijo Ana. Luego calló.', 'Ana miró.\n—Nieve… —dijo Ana. Luego calló.'],
+    ['Ana miró. —Nieve... —dijo Ana. Luego calló.', 'Ana miró.\n—Nieve... —dijo Ana. Luego calló.'],
+  ])('splits a Spanish turn whose speech ends in ! ? or … (#6804): %s', (body, out) => {
+    const got = splitEvidencedInteriorTurns(body, esCast);
+    expect(got).toBe(out);
+    expect(got).toHaveLength(body.length);
+  });
+
+  it.each([
+    ['Anne regarda. — De la neige ! — dit Anne. Puis rien.', 'Anne regarda.\n— De la neige ! — dit Anne. Puis rien.'],
+    ['Anne regarda. — De la neige… — murmura Anne. Puis rien.', 'Anne regarda.\n— De la neige… — murmura Anne. Puis rien.'],
+    [
+      'Anne regarda. — De la neige ! — dit Anne. — Allons, — dit Luc.',
+      'Anne regarda.\n— De la neige ! — dit Anne.\n— Allons, — dit Luc.',
+    ],
+  ])('splits a French turn whose speech ends in ! ? or … (#6804): %s', (body, out) => {
+    const got = splitEvidencedInteriorTurns(body, frCast);
+    expect(got).toBe(out);
+    expect(got).toHaveLength(body.length);
+  });
+
+  it.each([
+    'Ana miró. —¡Nieve! —gritó ella. Luego calló.',
+    '¡Nieve! —dijo Ana.',
+    '¡Qué frío! —pensaba en su casa— y Ana dijo que no.',
+  ])('leaves a Spanish line with no such turn alone (#6804): %s', (body) => {
+    expect(splitEvidencedInteriorTurns(body, esCast)).toBe(body);
+  });
+
   it('does NOT split a narration tail prefixed by a dash (no tag → no evidence)', () => {
     const body = 'Выну… — Толик отличался запасливостью, выработанной за долгие годы.';
     const out = splitEvidencedInteriorTurns(body, idx);
