@@ -419,3 +419,18 @@ describe('UploadView — re-upload mode (plan 74)', () => {
     });
   });
 });
+
+/* #6840 — the dropzone is the only way to the file picker, and took no key. */
+describe('UploadView — the dropzone from the keyboard (#6840)', () => {
+  it.each([
+    ['Enter', '{Enter}'],
+    ['Space', ' '],
+  ])('opens the file picker on %s', async (_, key) => {
+    const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+    renderUpload(makeStore());
+    screen.getByTestId('dropzone').focus();
+    await userEvent.keyboard(key);
+    expect(picker).toHaveBeenCalledTimes(1);
+    picker.mockRestore();
+  });
+});

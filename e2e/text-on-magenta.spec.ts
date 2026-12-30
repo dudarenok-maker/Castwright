@@ -315,3 +315,36 @@ test('#6840 — "Generate fresh" is picked from the keyboard', async ({ page }) 
   await expect(tile).toHaveClass(/(^| )border-peach( |$)/);
   await expect(page.getByRole('dialog', { name: / profile$/ })).toHaveCount(0);
 });
+
+/* #6840 — two more controls the keyboard could not work. */
+async function tabTo(page: Page, target: Locator) {
+  await expect(target).toBeVisible();
+  for (let i = 0; i < 60; i++) {
+    await page.keyboard.press('Tab');
+    if (await target.evaluate((el) => el === document.activeElement)) return;
+  }
+  throw new Error('Tab never reached the control');
+}
+
+test('#6840 — a voice is picked for compare from the keyboard', async ({ page }) => {
+  await page.goto('/#/voices');
+  await waitForRouteReady(page);
+  const box = page.getByLabel(/^(Select voice for compare|Deselect voice)$/).first();
+  await tabTo(page, box);
+  await expect(box).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('Enter');
+  await expect(box).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Space');
+  await expect(box).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('#6840 — the file picker opens from the keyboard', async ({ page }) => {
+  await page.goto('/#/new');
+  await waitForRouteReady(page);
+  await tabTo(page, page.getByTestId('dropzone'));
+  for (const key of ['Enter', 'Space']) {
+    const picker = page.waitForEvent('filechooser', { timeout: 3000 });
+    await page.keyboard.press(key);
+    await picker;
+  }
+});

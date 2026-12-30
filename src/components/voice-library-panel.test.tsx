@@ -1173,3 +1173,33 @@ describe.each([
     expect(spies.open).toHaveBeenCalledWith('marlow');
   });
 });
+
+/* #6840 — the compare box was a span with no tab stop. */
+describe('VoiceCard — the compare box from the keyboard (#6840)', () => {
+  it.each([
+    ['Enter', '{Enter}'],
+    ['Space', ' '],
+  ])('is reached with Tab and toggled with %s', async (_, key) => {
+    const onToggleSelect = vi.fn();
+    const onSelect = vi.fn();
+    render(
+      <VoiceCard
+        voice={makeVoice('v_marlow', 'Marlow')}
+        draggingVoiceId={null}
+        setDraggingVoiceId={vi.fn()}
+        selected={false}
+        onToggleSelect={onToggleSelect}
+        onSelect={onSelect}
+      />,
+    );
+    const box = screen.getByLabelText('Select voice for compare');
+    /* Past the card itself, which comes first. */
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(box).toHaveFocus();
+    expect(box).toHaveAttribute('aria-pressed', 'false');
+    await userEvent.keyboard(key);
+    expect(onToggleSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+});

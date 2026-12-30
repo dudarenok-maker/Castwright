@@ -512,13 +512,15 @@ export function VoiceCard({
       className={`group flex items-start gap-3 p-3 rounded-2xl border bg-canvas hover:bg-white border-ink/10 ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''} transition-all ${isDragging ? 'opacity-40 scale-[0.98]' : ''} ${selectable && selected ? 'bg-peach/4' : ''}`}
     >
       {selectable && (
-        <span
+        <button
+          type="button"
+          aria-pressed={selected}
           onClick={(e) => {
             e.stopPropagation();
             onToggleSelect!(voice);
           }}
           onMouseDown={(e) => e.stopPropagation()}
-          className="grid place-items-center pt-0.5"
+          className="grid place-items-center pt-0.5 cursor-[inherit]"
           aria-label={selected ? 'Deselect voice' : 'Select voice for compare'}
         >
           <span
@@ -526,7 +528,7 @@ export function VoiceCard({
           >
             {selected && <IconCheck className="w-3 h-3 text-on-peach" />}
           </span>
-        </span>
+        </button>
       )}
       <span onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
         <VoiceSwatch
