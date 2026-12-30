@@ -155,22 +155,27 @@ export function preserveDeclinedVoiceFromOnCastWrite<T extends { id: string }>(
    above: the whole-roster cast PUT takes them from disk, absent included.
    #6413 — a design drops a row's `voiceId` with its own-voice mark, and an open page still
    sends both: that `voiceId` is dropped here, or it would come back unmarked. So is a
-   `voiceUuid` the stored row no longer has, or the next design would write that voice's file. */
+   `voiceUuid` the stored row no longer has, or the next design would write that voice's file.
+   #6608 — `linkedVoice` is taken from disk too, and a row that is not on disk, an empty cast
+   included, loses the one the client sent: without the record its values count as its own. */
 export function preserveSharedVoiceIdOnCastWrite<T extends { id: string }>(
   existing: ReadonlyArray<{ id: string } & Record<string, unknown>>,
   incoming: T[],
 ): T[] {
-  if (!existing.length) return incoming;
   const byId = new Map(existing.map((c) => [c.id, c]));
   return incoming.map((inc) => {
     const old = byId.get(inc.id);
-    if (!old) return inc;
+    if (!old) {
+      const unmarked = { ...(inc as Record<string, unknown>) };
+      delete unmarked.linkedVoice;
+      return unmarked as T;
+    }
     const merged = { ...(inc as Record<string, unknown>) };
     if (old.voiceId === undefined && merged.voiceId !== undefined && merged.voiceId === merged.ownVoiceId) {
       delete merged.voiceId;
       if (old.voiceUuid === undefined) delete merged.voiceUuid;
     }
-    for (const key of ['sharedVoiceId', 'ownVoiceId']) {
+    for (const key of ['sharedVoiceId', 'ownVoiceId', 'linkedVoice']) {
       if (old[key] === undefined) delete merged[key];
       else merged[key] = old[key];
     }

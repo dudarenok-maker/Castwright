@@ -73,6 +73,23 @@ export const characterSchema = z
     /* #6283 — the own-voice mark: while it equals `voiceId`, the row has left the
      share and no write to that id reaches it. Server-owned, like the above. */
     ownVoiceId: z.string().optional(),
+    /* Plan 317 (#6608) — which voice values on this row came through its link
+     (`LinkedVoice`, `workspace/linked-voice.ts`). Server-owned. Optional + additive. */
+    linkedVoice: z
+      .object({
+        from: z.object({ bookId: z.string().min(1), characterId: z.string().min(1) }).strict(),
+        voiceUuid: z.string().optional(),
+        ttsEngine: z.enum(['coqui', 'piper', 'kokoro', 'gemini', 'qwen']).optional(),
+        voiceStyle: z.string().optional(),
+        slots: z
+          .partialRecord(
+            z.enum(['coqui', 'piper', 'kokoro', 'gemini', 'qwen']),
+            z.object({ name: z.string().optional(), libraryUuid: z.string().optional() }).strict(),
+          )
+          .optional(),
+      })
+      .strict()
+      .optional(),
     tone: toneSchema.optional(),
     /* Optional voice-shaping hints. The skill prompt asks for these so the
      TTS picker doesn't have to scrape pronouns out of the description. Kept
@@ -256,16 +273,30 @@ export const stage2UnitsSchema = z
 /* What the engines are sent as grammar. Not the tuple: its draft-07 form is
    array-form `items`, which the Gemini adapter cannot carry. Positions are
    validated by `stage2UnitsSchema` above. */
-export const stage2UnitsGrammarSchema = z
-  .object({
-    u: z.array(
-      z
-        .array(z.union([z.number().int(), z.string(), stage2UnitsExtrasSchema]))
-        .min(3)
-        .max(4),
-    ),
-  })
-  .strict();
+const stage2UnitsGrammar = (text: z.ZodString) =>
+  z
+    .object({
+      u: z.array(
+        z
+          .array(z.union([z.number().int(), text, stage2UnitsExtrasSchema]))
+          .min(3)
+          .max(4),
+      ),
+    })
+    .strict();
+export const stage2UnitsGrammarSchema = stage2UnitsGrammar(z.string());
+
+/* #6593 — the Russian grammar: a tuple string cannot begin with a space or punctuation, so
+   the first-word echo cannot be the dash that opens the line. Traps in Ollama's converter
+   (0.40.26): `\s` in a class is silently dropped ("accepting any string"), `\u0000` escapes
+   fail the request with 400, and `.` lets the model run out of the string. So the pattern
+   holds the characters themselves, and goes through `meta`: `.regex()` would send
+   `RegExp.source`, which escapes some of them. */
+const NOT_A_WORD_START =
+  ' -/:-@[-`{-~\u00a0-\u00bf\u2010-\u2027\u2030-\u205e\u2500-\u257f\u3000-\u303f\uff01-\uff0f';
+export const stage2UnitsWordGrammarSchema = stage2UnitsGrammar(
+  z.string().meta({ pattern: `^[^${NOT_A_WORD_START}][^"\\\\\\n\\r\\t]*$` }),
+);
 
 /* fs-33 — the emotion-only backfill pass. The analyzer reads a chapter's
    already-attributed sentences and returns ONLY {sentenceId, emotion} for the
@@ -337,8 +368,15 @@ export const analyzerCharacterSchema = characterSchema
      writer); the analyzer is never asked for it, so it stays out of the grammar.
      #4988 — same for a notLinkedTo entry's `origin`: only server code (the plan
      overlay and the not-linked-to route) writes it, so the grammar's entry shape
-     omits it. #6283 — `sharedVoiceId` and `ownVoiceId` are server-owned too. */
-  .omit({ declinedVoiceFrom: true, declinedVoiceUuids: true, sharedVoiceId: true, ownVoiceId: true })
+     omits it. #6283 — `sharedVoiceId` and `ownVoiceId` are server-owned too, and so
+     is `linkedVoice` (#6608). */
+  .omit({
+    declinedVoiceFrom: true,
+    declinedVoiceUuids: true,
+    sharedVoiceId: true,
+    ownVoiceId: true,
+    linkedVoice: true,
+  })
   .extend({
     tone: requiredToneSchema,
     gender: z.enum(['male', 'female', 'neutral']),

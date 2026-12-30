@@ -61,7 +61,7 @@ describe('resolveStage2Shape', () => {
     ['local', 'fr', 'units'],
     ['local', 'ja', 'units'],
     ['local', 'zh', 'units'],
-    ['local', 'ru', 'full'],
+    ['local', 'ru', 'units'],
     ['gemini', 'en', 'units'],
     ['gemini', 'de', 'units'],
     ['gemini', 'es', 'units'],
@@ -105,9 +105,9 @@ describe('resolveStage2Shape', () => {
 
   it('skips a language outside UNIT_LANGUAGES, logging once per latch', async () => {
     const latch = createStage2ShapeLatch();
-    await expect(resolveStage2Shape('compact', 'ru', 'local', true, latch)).resolves.toBe('full');
-    await expect(resolveStage2Shape('compact', 'ru', 'local', true, latch)).resolves.toBe('full');
-    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru engine=local']);
+    await expect(resolveStage2Shape('compact', 'ru', 'gemini', true, latch)).resolves.toBe('full');
+    await expect(resolveStage2Shape('compact', 'ru', 'gemini', true, latch)).resolves.toBe('full');
+    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru engine=gemini']);
     expect(readPromptMock).not.toHaveBeenCalled();
   });
 
@@ -151,17 +151,17 @@ describe('resolveStage2Shape', () => {
   });
 
   it('logs again on a second latch', async () => {
-    await resolveStage2Shape('compact', 'ru', 'local', true, createStage2ShapeLatch());
-    await resolveStage2Shape('compact', 'ru', 'local', true, createStage2ShapeLatch());
+    await resolveStage2Shape('compact', 'ru', 'gemini', true, createStage2ShapeLatch());
+    await resolveStage2Shape('compact', 'ru', 'gemini', true, createStage2ShapeLatch());
     expect(skipLines()).toEqual([
-      '[analysis:stage2-units] skipped: language=ru engine=local',
-      '[analysis:stage2-units] skipped: language=ru engine=local',
+      '[analysis:stage2-units] skipped: language=ru engine=gemini',
+      '[analysis:stage2-units] skipped: language=ru engine=gemini',
     ]);
   });
 
   it('reports only the language reason when the structure engine is also off', async () => {
-    await resolveStage2Shape('compact', 'ru', 'local', false, createStage2ShapeLatch());
-    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru engine=local']);
+    await resolveStage2Shape('compact', 'ru', 'gemini', false, createStage2ShapeLatch());
+    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru engine=gemini']);
   });
 });
 

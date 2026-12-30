@@ -31,7 +31,12 @@ import {
   reconcileSlug,
 } from './chapter-take.js';
 import { writeJsonAtomic } from './state-io.js';
-import { readStateJsonWithRecovery, writeStateJsonAtomic } from './state-migrate.js';
+import {
+  readStateJsonOnRecheck,
+  readStateJsonWithRecovery,
+  writeStateJsonAtomic,
+} from './state-migrate.js';
+import { onRecheck } from './rename-optional.js';
 import { withStateJsonLock } from './file-lock.js';
 import { mintEditEpoch } from './slice-revision.js';
 import type { BookStateJson } from './scan.js';
@@ -118,7 +123,7 @@ export async function backupBook(
      nothing parses (a SyntaxError) is there no snapshot worth keeping. */
   let value: unknown;
   try {
-    value = await readStateJsonWithRecovery(stateJsonPath(book.bookDir));
+    value = await readStateJsonOnRecheck(stateJsonPath(book.bookDir));
   } catch (err) {
     if (err instanceof SyntaxError) return null;
     throw err;
@@ -163,25 +168,34 @@ async function enumerateBooks(): Promise<Array<{ bookId: string; bookDir: string
     }
     return kept;
   };
+  let pending: string[] = [];
   for (const author of await dirsIn(BOOKS_ROOT)) {
     const authorDir = join(BOOKS_ROOT, author);
     for (const series of await dirsIn(authorDir)) {
       const seriesDir = join(authorDir, series);
-      for (const title of await dirsIn(seriesDir)) {
-        const bookDir = join(seriesDir, title);
-        try {
-          /* The recovering read (#3625 pass 6): a book mid-write has no main
-             state.json for a moment, and must not drop out of the sweep. */
-          const parsed = (await readStateJsonWithRecovery(stateJsonPath(bookDir))) as { bookId?: unknown } | null;
-          if (parsed && typeof parsed.bookId === 'string' && parsed.bookId) {
-            out.push({ bookId: parsed.bookId, bookDir });
-          }
-        } catch {
-          /* corrupt state.json — the in-place .bak chain guards it; skip here */
-        }
-      }
+      for (const title of await dirsIn(seriesDir)) pending.push(join(seriesDir, title));
     }
   }
+  /* #6714 -- the folders that showed no state.json are all asked again after one
+     wait, so a file briefly hidden does not drop its book from the sweep. */
+  await onRecheck(async () => {
+    const missed: string[] = [];
+    for (const bookDir of pending) {
+      try {
+        /* The recovering read (#3625 pass 6): a book mid-write has no main
+           state.json for a moment, and must not drop out of the sweep. */
+        const parsed = (await readStateJsonWithRecovery(stateJsonPath(bookDir))) as { bookId?: unknown } | null;
+        if (!parsed) missed.push(bookDir);
+        else if (typeof parsed.bookId === 'string' && parsed.bookId) {
+          out.push({ bookId: parsed.bookId, bookDir });
+        }
+      } catch {
+        /* corrupt state.json — the in-place .bak chain guards it; skip here */
+      }
+    }
+    pending = missed;
+    return missed.length === 0;
+  });
   return out;
 }
 

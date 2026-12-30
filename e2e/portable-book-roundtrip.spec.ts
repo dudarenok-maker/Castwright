@@ -35,6 +35,25 @@ test.describe('plan 75 — portable book bundle round-trip', () => {
     expect(download.suggestedFilename()).toMatch(/\.portable\.zip$/);
   });
 
+  test('Listen view: a backup without the confirmed cast warns after the download (#6714)', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      (window as unknown as { __mockPortableMissingCast?: string }).__mockPortableMissingCast =
+        'older-copy-kept';
+    });
+    await page.goto('/#/books/sb/listen');
+    await page
+      .getByTestId('download-tile-portable')
+      .getByRole('button', { name: /Download/i })
+      .click();
+    await expect(
+      page.getByText(
+        'This backup has no cast, so voice choices are missing. Your earlier backup was kept.',
+      ),
+    ).toBeVisible();
+  });
+
   test('Library view: Import portable bundle button surfaces and fires on file pick', async ({
     page,
   }) => {

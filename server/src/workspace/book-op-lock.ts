@@ -252,9 +252,12 @@ function unreadableState(err: unknown): BookStateUnreadableError {
  *  no bookId anyone can resolve). Any other read failure (EBUSY / EPERM / EIO,
  *  which #3625's reader rethrows on purpose) is NOT absence: it is logged in
  *  full and rethrown as the path-free `BookStateUnreadableError`. */
-export async function readBookStateOrThrow(dir: string): Promise<BookStateJson | null> {
+export async function readBookStateOrThrow(
+  dir: string,
+  read = readStateJsonWithRecovery,
+): Promise<BookStateJson | null> {
   try {
-    return await readStateJsonWithRecovery(stateJsonPath(dir));
+    return await read(stateJsonPath(dir));
   } catch (err) {
     if (err instanceof SyntaxError) return null;
     throw unreadableState(err);

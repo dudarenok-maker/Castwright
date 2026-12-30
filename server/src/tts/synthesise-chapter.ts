@@ -16,7 +16,11 @@ import {
 } from './voice-mapping.js';
 import { resolveInstructForGroup } from './resolve-instruct.js';
 import type { TtsEngine, TtsModelKey, TtsProvider, SynthesizeBatchOutput } from './index.js';
-import { resolveCharacterEngine, resolveCharacterQwenTier } from './per-character-engine.js';
+import {
+  qwenFallbackEngine,
+  resolveCharacterEngine,
+  resolveCharacterQwenTier,
+} from './per-character-engine.js';
 import { normaliseForTts, stripAudioTags } from './text-normalize.js';
 import { normaliseBookLanguage } from './language.js';
 import { NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
@@ -1582,22 +1586,15 @@ export async function synthesiseChapter(
        Coqui is eligible for this book's language, fall back there instead of
        failing; only a still-unsupported language (coquiEligible=false) fails
        loudly so the user designs the missing voice. */
-    if (forbidKokoroFallback) {
-      if (coquiEligible && resolveForEngine) {
-        const coqui = resolveForEngine('coqui');
-        return {
-          route: { engine: 'coqui', provider: coqui.provider, modelKey: coqui.modelKey },
-          voiceName: pickVoiceForEngine('coqui', toVoiceLike(c), buildHintFromCast(c)),
-          renderedFallbackEngine: 'coqui',
-        };
-      }
+    const fallback = qwenFallbackEngine(forbidKokoroFallback, coquiEligible);
+    if (!fallback) {
       throw new MissingDesignedVoiceError(c.name ?? c.id, bookLanguage ?? 'non-English', detail);
     }
-    const kokoro = resolveForEngine('kokoro');
+    const { provider: fallbackProvider, modelKey: fallbackModelKey } = resolveForEngine(fallback);
     return {
-      route: { engine: 'kokoro', provider: kokoro.provider, modelKey: kokoro.modelKey },
-      voiceName: pickVoiceForEngine('kokoro', toVoiceLike(c), buildHintFromCast(c)),
-      renderedFallbackEngine: 'kokoro',
+      route: { engine: fallback, provider: fallbackProvider, modelKey: fallbackModelKey },
+      voiceName: pickVoiceForEngine(fallback, toVoiceLike(c), buildHintFromCast(c)),
+      renderedFallbackEngine: fallback,
     };
   };
 

@@ -119,8 +119,9 @@ function renderView(
   } = {},
 ) {
   const handlers = baseHandlers();
+  const store = makeStore();
   render(
-    <Provider store={makeStore()}>
+    <Provider store={store}>
       <ListenView
         bookId="demo__sa__test"
         chapters={overrides.chapters ?? chapters}
@@ -136,7 +137,7 @@ function renderView(
       />
     </Provider>,
   );
-  return handlers;
+  return { ...handlers, store };
 }
 
 describe('ListenView — top section reads from bookMeta', () => {
@@ -483,6 +484,25 @@ describe('ListenView — coming-soon affordances', () => {
     expect(screen.getByTestId('download-tile-captions').querySelector('button')).toBeEnabled();
     const disabled = downloads.filter((b) => b.hasAttribute('disabled'));
     expect(disabled.length).toBe(0);
+  });
+
+  it.each([
+    ['older-copy-kept', ['This backup has no cast, so voice choices are missing. Your earlier backup was kept.']],
+    ['no-older-copy', ['This backup has no cast, so voice choices are missing.']],
+    [undefined, []],
+  ] as const)('warns after a portable export flagged %s (#6714)', async (missingCast, messages) => {
+    const exportPortable = vi
+      .spyOn(api, 'exportPortable')
+      .mockResolvedValue({ blob: new Blob(['zip']), missingCast });
+    URL.createObjectURL = vi.fn(() => 'blob:x');
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const { store } = renderView();
+    fireEvent.click(screen.getByTestId('download-tile-portable').querySelector('button')!);
+    await waitFor(() => expect(click).toHaveBeenCalled());
+    expect(store.getState().notifications.toasts.map((t) => t.message)).toEqual(messages);
+    exportPortable.mockRestore();
+    click.mockRestore();
   });
 
   it('keeps the "Play from the start" button enabled when chapters exist', () => {
