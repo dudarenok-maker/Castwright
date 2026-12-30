@@ -24,7 +24,7 @@ import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { buildCharacterHint } from '../lib/build-character-hint';
 import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
 import { gradientForTtsVoice } from '../lib/voice-palette';
-import { onOwnMyVoice } from '../lib/voice-status';
+import { onMyVoice } from '../lib/voice-status';
 import { useMarkCharacterStaleIfRendered } from '../lib/stale-chapters';
 import { IconPlay, IconSpinner, IconTrash } from '../lib/icons';
 import type { Character, Emotion, TtsModelKey, Voice } from '../lib/types';
@@ -141,7 +141,8 @@ export function EmotionVariantDesigner({
     );
   }
 
-  if (onOwnMyVoice(character)) {
+  /* A saved one can only be removed here (#6867). */
+  if (onMyVoice(character) && Object.keys(variants ?? {}).length === 0) {
     return (
       <p data-testid="variant-my-voice-hint" className="text-xs text-ink/60 mt-2">
         {character.name} uses a voice from My voices, so emotion variants are unavailable. Design a

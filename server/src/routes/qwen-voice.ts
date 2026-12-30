@@ -221,37 +221,12 @@ export function clonedVariantRefusal(name: string): string {
   );
 }
 
-/* #4948 -- a Qwen slot assigned from My voices. Its file is `qwen-<libraryUuid>`, so a
-   variant keyed off the row's uuid would name a file that does not exist. A cloned slot also
-   has a libraryUuid: callers refuse a clone first. */
-function hasMyVoiceQwenSlot(c: { overrideTtsVoices?: CastCharacter['overrideTtsVoices'] }): boolean {
+/** #4948 -- a Qwen slot assigned from My voices. Its file is `qwen-<libraryUuid>`, so a
+   variant keyed off the row's uuid would name a file that does not exist. That holds too for a
+   slot that a cast save copied from the linked source (#6867). A cloned slot also has a
+   libraryUuid: callers refuse a clone first. */
+export function hasMyVoiceQwenSlot(c: { overrideTtsVoices?: CastCharacter['overrideTtsVoices'] }): boolean {
   return !!c.overrideTtsVoices?.qwen?.libraryUuid;
-}
-
-/* #4948 -- the cast save copies a linked source's slot, `libraryUuid` included, onto the row
-   (book-state.ts), and nothing records that it did. So a slot counts as lent while the row's
-   `matchedFrom` source holds the same `libraryUuid` and the row has no shared-voice mark. Two
-   accepted gaps (docs/features/312), until #6391 records the copy on the row. */
-function myVoiceLinkOf(c: CastCharacter) {
-  const row = c as CastCharacter & BorrowableRow;
-  const from = row.matchedFrom as { bookId?: string; characterId?: string } | null | undefined;
-  const libraryUuid = c.overrideTtsVoices?.qwen?.libraryUuid;
-  if (!libraryUuid || row.ownVoiceId || row.sharedVoiceId || !from?.bookId || !from.characterId) return null;
-  return { libraryUuid, bookId: from.bookId, characterId: from.characterId };
-}
-
-/* Takes no cast lock, so it is safe inside this book's. Anything that cannot be read says "own". */
-async function isLentMyVoiceSlot(c: CastCharacter): Promise<boolean> {
-  const link = myVoiceLinkOf(c);
-  if (!link || (await separatedUuidOf(c))) return false;
-  const rows = await createWorkspaceCastLoader()(link.bookId);
-  const source = rows?.find((r) => r.id === link.characterId);
-  return source?.overrideTtsVoices?.qwen?.libraryUuid === link.libraryUuid;
-}
-
-/** Does this row hold a My voice of its own (one a link did not lend it)? */
-export async function hasOwnMyVoiceQwenSlot(c: CastCharacter): Promise<boolean> {
-  return hasMyVoiceQwenSlot(c) && !(await isLentMyVoiceSlot(c));
 }
 
 /* #6821 -- the row with the voice its link gives it: a linked row with no Qwen slot speaks with its
@@ -425,7 +400,7 @@ async function writeEmotionVariant(
        reused, not reimplemented". */
     const stillCloned = await seriesClonedOnRowsVoice(character, seriesFilter, bookDir);
     if (stillCloned) return 'skippedClone';
-    if (await hasOwnMyVoiceQwenSlot(character)) return 'skippedMyVoice'; // #4948
+    if (hasMyVoiceQwenSlot(character)) return 'skippedMyVoice'; // #4948
   }
 
   if (seriesFilter && !rowOnly) {
@@ -456,18 +431,6 @@ async function writeEmotionVariant(
     const linkId = voiceLinkId(character, cast.characters);
     const apart = await apartFromOrigin({ bookDir, characterId });
     const isOrigin = (c: CastCharacter, dir: string) => c.id === characterId && resolve(dir) === resolve(bookDir);
-    /* #4948 -- which My voice rows were only lent their slot. Read before the write walk, whose
-       callback is synchronous. Only an origin on a library key can match one. */
-    const lentKey = (c: CastCharacter, dir: string): string => JSON.stringify([dir, c.id, myVoiceLinkOf(c)]);
-    const lent = new Set<string>();
-    if (hasMyVoiceQwenSlot(character)) {
-      const linked: Array<[CastCharacter, string]> = [];
-      await forEachMatchingCastCharacter(linkId, seriesFilter, (c, dir) => {
-        if (myVoiceLinkOf(c)) linked.push([c, dir]);
-        return c;
-      });
-      for (const [c, dir] of linked) if (await isLentMyVoiceSlot(c)) lent.add(lentKey(c, dir));
-    }
     const updated = await forEachMatchingCastCharacter(linkId, seriesFilter, (c, dir) => {
       if (apart(c, dir)) return c; // #4948 -- kept apart from the row the variant was designed for
       /* A separated row's variant lands only on rows holding its uuid (the scan above
@@ -477,7 +440,7 @@ async function writeEmotionVariant(
         residualSkip = true;
         return c; // unchanged — this book's own write correctly declined
       }
-      if (hasMyVoiceQwenSlot(c) && !lent.has(lentKey(c, dir))) return c; // #4948 -- a row's own My voice takes no variant
+      if (hasMyVoiceQwenSlot(c)) return c; // #4948 -- a My voice takes no variant
       /* #6821 -- a linked row with no slot speaks through its link, and gets the emotion through it
          too: a slot of its own would count before the link. */
       if (!c.overrideTtsVoices?.qwen && (c as BorrowableRow).matchedFrom?.bookId && !isOrigin(c, dir)) return c;
@@ -522,7 +485,7 @@ async function writeEmotionVariant(
     if (!fresh || idx === -1) return 'notFound';
     const freshCharacter = fresh.characters[idx];
     if (characterHasClonedSlot(freshCharacter)) return 'skippedClone';
-    if (await hasOwnMyVoiceQwenSlot(freshCharacter)) return 'skippedMyVoice'; // #4948
+    if (hasMyVoiceQwenSlot(freshCharacter)) return 'skippedMyVoice'; // #4948
     const baseVoiceId = qwenStorageKey(freshCharacter, characterId);
     /* #4037 — moved since the variant landed: by a mint (the take follows it), by "Don't reuse"
        (#6867 -- it copied the take along), or by anything else (not this row's). */
@@ -3598,7 +3561,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
   if (p.emotion && characterHasClonedSlot(p.character)) {
     throw new Error(clonedVariantRefusal(p.character.name ?? p.characterId));
   }
-  if (p.emotion && (await hasOwnMyVoiceQwenSlot(p.character))) {
+  if (p.emotion && hasMyVoiceQwenSlot(p.character)) {
     throw new Error(myVoiceVariantRefusal(p.character.name ?? p.characterId));
   }
   /* The base a variant anchors on (read, never written; re-read when the span
@@ -3988,7 +3951,7 @@ qwenVoiceRouter.post(
 
     /* #4948 -- refused before the persona step, which can write cast.json. A clone keeps its
        own refusal below. */
-    if (emotion && !characterHasClonedSlot(character) && (character === stored ? await hasOwnMyVoiceQwenSlot(stored) : hasMyVoiceQwenSlot(character))) {
+    if (emotion && !characterHasClonedSlot(character) && hasMyVoiceQwenSlot(character)) {
       return res.status(409).json({ error: myVoiceVariantRefusal(character.name ?? characterId) });
     }
 

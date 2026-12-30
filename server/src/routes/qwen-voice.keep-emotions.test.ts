@@ -616,3 +616,72 @@ describe('"Don\'t reuse" while an emotion is being saved (#6867)', () => {
     expect(readRow('Book Two')).toEqual(designed('x'));
   });
 });
+
+/* A voice from My voices that her link gives her: its file is not on her own key, where an emotion
+   would be saved. */
+describe('an emotion for a row that plays a My voice through her link (#6867)', () => {
+  const my = { qwen: { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' } };
+  const oneEmotion = () => design('Book Two', { emotion: 'sad' });
+  const fullCast = () =>
+    request(app)
+      .post(`/api/books/${bookId('Book Two')}/cast/design`)
+      .send({
+        scope: 'variants',
+        variantTasks: ['wren', 'finch'].map((characterId) => ({ characterId, emotions: ['sad'] })),
+        modelKey: QWEN_KEY,
+      });
+  const rendered = () => fetchMock.mock.calls.filter((c) => /mint-variant|design-voice/.test(String(c[0])));
+
+  const seed = (uuid: Row) => {
+    writePt('qwen-lib', 'MY-VOICE');
+    const saved = row({ ttsEngine: 'qwen', overrideTtsVoices: my, ...uuid });
+    writeBook('Book One', 1, [saved]);
+    writeBook('Book Two', 2, [{ ...saved, ...linkTo('Book One') }, designed('f', { id: 'finch', name: 'Finch', voiceId: 'finch' })]);
+    writePt('qwen-f', 'FINCH');
+  };
+  const STATES: Array<[string, Row]> = [
+    ['her source had a designed voice before', { voiceUuid: 'k' }],
+    ['her source never had one', {}],
+  ];
+
+  it.each(STATES)('%s: refused, and nothing is made or saved', async (_label, uuid) => {
+    seed(uuid);
+    const before = { files: qwenFiles(), one: readRows('Book One'), two: readRows('Book Two') };
+
+    const res = await oneEmotion();
+
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body.error).toContain('"Wren" uses a voice from My voices');
+    expect(rendered()).toHaveLength(0);
+    expect({ files: qwenFiles(), one: readRows('Book One'), two: readRows('Book Two') }).toEqual(before);
+    expect(await plays('Book Two', 'sad')).toBe('MY-VOICE');
+  });
+
+  it.each(STATES)('%s: "Design full cast" says why and goes on with the next character', async (_label, uuid) => {
+    seed(uuid);
+    const before = readRow('Book Two');
+
+    const res = await fullCast();
+
+    expect(res.status, res.text).toBe(200);
+    expect(res.text).toContain('uses a voice from My voices');
+    expect(rendered()).toHaveLength(1);
+    expect(readRow('Book Two')).toEqual(before);
+    expect(readRow('Book Two', 'finch').overrideTtsVoices.qwen.variants).toEqual({ sad: { name: 'qwen-f__sad' } });
+  });
+
+  it.each<[string, () => Row, Row]>([
+    ['a designed voice of her own', () => ({}), {}],
+    ['a designed voice of her own, on the 1.7B model', () => ({}), { modelKey: 'qwen3-tts-1.7b' }],
+    ['a designed voice, while she is on a preset', () => ({ ttsEngine: 'kokoro' }), {}],
+    ['a designed voice that her link gave her', () => linkTo('Book One'), {}],
+  ])('%s: not refused', async (_label, extra, body) => {
+    writeBook('Book One', 1, [designed('k')]);
+    writeBook('Book Two', 2, [designed('k', extra())]);
+
+    const res = await design('Book Two', { emotion: 'sad', ...body });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readRow('Book Two').overrideTtsVoices.qwen.variants).toEqual({ sad: { name: 'qwen-k__sad' } });
+  });
+});

@@ -150,10 +150,8 @@ describe('fs-25 — EmotionVariantDesigner', () => {
       expect(screen.queryByTestId('variant-designer')).toBeNull();
     });
 
-    it('does not gate a plain DESIGNED voice-library assignment', () => {
-      /* Guard against over-refusing: `provenance: 'designed'` is not a clone,
-         and its variant flow is untouched by this fix. A row that a link may have
-         lent the slot (`matchedFrom`): on its own My voice it has no variants (#4948). */
+    it('says why a DESIGNED voice from My voices has no variants, also when a link gave it to her (#6867)', () => {
+      /* `provenance: 'designed'` is not a clone, so it does not get the clone's hint. */
       const designedFromLibrary = {
         id: 'wren',
         name: 'Wren',
@@ -177,6 +175,30 @@ describe('fs-25 — EmotionVariantDesigner', () => {
         </Provider>,
       );
       expect(screen.queryByTestId('variant-cloned-hint')).toBeNull();
+      expect(screen.getByTestId('variant-my-voice-hint')).toBeTruthy();
+      expect(screen.queryByTestId('variant-designer')).toBeNull();
+    });
+
+    it('keeps the list for an emotion saved earlier on a voice from My voices, so it can be removed (#6867)', () => {
+      const variants = { sad: { name: 'qwen-k__sad' } };
+      const wren = {
+        id: 'wren',
+        name: 'Wren',
+        attributes: [],
+        overrideTtsVoices: { qwen: { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed', variants } },
+      };
+      render(
+        <Provider store={makeStore([wren])}>
+          <EmotionVariantDesigner
+            bookId="b1"
+            character={wren as never}
+            sampleVoiceId="v1"
+            modelKey="qwen3-tts-0.6b"
+            baseDesigned
+            variants={variants}
+          />
+        </Provider>,
+      );
       expect(screen.getByTestId('variant-designer')).toBeTruthy();
     });
 
