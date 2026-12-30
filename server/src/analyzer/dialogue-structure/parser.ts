@@ -1218,10 +1218,42 @@ const TERM_AHEAD_RE = /(?:名曰|匾[额額]?|上[写寫]|[写寫][着著])$/u;
 const WRITTEN_RE =
   /(?:(?:[写寫书書刻题題贴貼印绣繡看盯]|认[得识]|認[得識])[着著了过過见見到下上]?)(?:[这這那]?[一二两兩三四五六七八九十几幾数數]*[个個]?大?)?$/u;
 
+/* #6720 — three more signs in front of a `…字`: a pointing word, a word of thinking or
+   mentioning, and what stands on a thing one writes on. `说起` is left out: it holds a
+   verb of saying. `提起`, `提到` and `解释` are left out too: they are done aloud. A pointing
+   word counts where it follows such a word (or `以为` and the like): after any other verb
+   (`甩下那个“滚”字`) the piece may well be said. One that only opens its clause
+   (`那“滚”字出了口`) may be followed by any wording, so it counts only before `用得`, a
+   remark on the word itself. Voices come from a door, a wall, a cloth or a screen (and
+   `布` ends `瀑布`), so none of them counts; `里` counts for paper, a letter and a cover. */
+const MENTION_WORDS = '讲起|講起|想起|记起|記起|忘了|懂得|不懂';
+const POINTING_WORD = '(?:[这這那](?:个|個)?|此)';
+const MENTIONED_RE = new RegExp(
+  `(?:(?:${MENTION_WORDS}|以为|以為|觉得|覺得|认为|認為)${POINTING_WORD}` +
+    `|${MENTION_WORDS}` +
+    '|(?:(?:[纸紙信]|封面)[上里裡裏]|[碑牌]上)(?:只有|仍是|有|是))$',
+  'u',
+);
+const OPENING_POINTER_RE = new RegExp(`(?:^|[，,。！？!?；;：:\\n])\\s*${POINTING_WORD}$`, 'u');
+const REMARK_ON_WORD_RE = /^用[得的]/u;
+/* A sound let out in the same sentence voices the piece, whatever it points at. No 叫出: 叫
+   is a verb of saying. */
+const VOICED_RE = /(?:[发發]|迸|吐|[挤擠]|蹦|喝|[念唸])了?出|[脱脫]口|嚷|吼/u;
+
+/* The end of `text` behind its last `stop` mark. A loop: `/[^…]*$/` starts again at every
+   character, which is quadratic on a long clause. */
+function tailAfter(text: string, stop: RegExp): string {
+  let at = text.length;
+  while (at > 0 && !stop.test(text[at - 1])) at--;
+  return text.slice(at);
+}
+
 /** #6720 — a term quoted inside narration. It takes a positive sign of one: the narrator
     reads a term, and a spoken line taken for a term overrules a model that had it right,
-    so whatever shows no sign stays speech. */
-function isQuotedTerm(line: string, run: QuoteRun, index: NameIndex): boolean {
+    so whatever shows no sign stays speech. A `…字` known by a new sign alone is only
+    `mentioned`: it stays in the narration, and still ends the tag of the line beside it, as
+    the quoted piece did before. One with a written sign bounds nothing. */
+function isQuotedTerm(line: string, run: QuoteRun, index: NameIndex): 'written' | 'mentioned' | false {
   const conv = index.conventions;
   const interior = line.slice(run.start + run.openLen, run.end - run.closeLen);
   if (!conv.quotedTermMaxChars || interior.length > conv.quotedTermMaxChars) return false;
@@ -1233,13 +1265,27 @@ function isQuotedTerm(line: string, run: QuoteRun, index: NameIndex): boolean {
   if (!/\p{L}$/u.test(left) || !/^[\p{L}。、]/u.test(right)) return false;
   const sign = TERM_BEHIND_RE.exec(right)?.[0];
   if (!sign && !TERM_AHEAD_RE.test(left)) return false;
-  const before = /[^。！？!?；;\n」』”]*$/u.exec(left)![0];
+  const before = tailAfter(left, /[。！？!?；;\n」』”]/u);
   const behind = /^[^。！？!?；;\n「『“]*/u.exec(right)![0];
   const counted = sign?.endsWith('字') && !/^[字][样樣]/u.test(right.slice(sign.length - 1));
-  if (counted && !WRITTEN_RE.test(left) && !TERM_AHEAD_RE.test(left)) return false;
+  const clauseBefore = tailAfter(before, /[，,。！？!?；;：:]/u);
+  const clauseBehind = /^[^，,。！？!?；;：:]*/u.exec(behind)![0];
+  const pointedAt = (): boolean =>
+    MENTIONED_RE.test(left) ||
+    (OPENING_POINTER_RE.test(left) && REMARK_ON_WORD_RE.test(right.slice(sign!.length)));
+  const mentioned = counted && pointedAt() && !VOICED_RE.test(`${before} ${behind}`);
+  const written = WRITTEN_RE.test(left) || TERM_AHEAD_RE.test(left);
+  if (counted && !mentioned && !written) return false;
   /* The opening mark stays in, so `却说“…”` is not read as a storyteller's opener. */
-  const rest = `${before}${line.slice(run.start, run.start + run.openLen)} ${behind}`;
-  return !hasStem(rest, [...conv.speechVerbStems, ...conv.beatVerbStems], index);
+  const mark = line.slice(run.start, run.start + run.openLen);
+  if (hasStem(`${before}${mark} ${behind}`, conv.speechVerbStems, index)) return false;
+  /* Beside one of the new signs, a smile or a nod in another clause says nothing about
+     the piece (`王明笑了，这“好人”二字用得妙`). */
+  const beside = mentioned
+    ? `${clauseBefore}${mark} ${clauseBehind}`
+    : `${before}${mark} ${behind}`;
+  if (hasStem(beside, conv.beatVerbStems, index)) return false;
+  return counted && !written ? 'mentioned' : 'written';
 }
 
 /** Quote-language (en, de) + embedded-quote (ru/fr «…») narration branch:
@@ -1269,18 +1315,43 @@ function parseQuoteParagraph(
   const spans: SpanEvidence[] = [];
   let cursor = 0;
   let emitted = 0;
+  /* The line as the verb and name searches read it: a mentioned term stays in its gap, but
+     is no verb and names nobody. Same length, so every offset holds. */
+  let read = line;
+  /* The same spans with each mentioned term still cutting the narration, as a piece of
+     speech that is not emitted: who speaks a line is searched here. The lines are the same
+     objects in both lists. */
+  const search: SpanEvidence[] = [];
+  let searched = 0;
+  const searchUpTo = (end: number): void => {
+    if (end > searched) search.push({ kind: 'narration', start: base + searched, end: base + end });
+  };
   for (const run of runs) {
     /* #6028: an embedded fragment stays inside the surrounding narration span —
        `cursor` does not advance, so the next gap starts where this one did. */
-    if (isEmbeddedNarrationQuote(line, run, conv) || isQuotedTerm(line, run, index)) continue;
+    if (isEmbeddedNarrationQuote(line, run, conv)) continue;
+    const term = isQuotedTerm(line, run, index);
+    const from = run.start + run.openLen;
+    const to = run.end - run.closeLen;
+    if (term) {
+      read = read.slice(0, from) + '□'.repeat(to - from) + read.slice(to);
+      if (term === 'mentioned') {
+        searchUpTo(run.start);
+        search.push({ kind: 'speech', start: base + from, end: base + to });
+        searched = run.end;
+      }
+      continue;
+    }
     emitted++;
     if (run.start > cursor) spans.push({ kind: 'narration', start: base + cursor, end: base + run.start });
-    const interiorStart = run.start + run.openLen;
-    const interiorEnd = run.end - run.closeLen;
-    spans.push(...parseDialogueSpans(line.slice(interiorStart, interiorEnd), base + interiorStart, 0, index));
-    cursor = run.end;
+    const inside = parseDialogueSpans(line.slice(from, to), base + from, 0, index);
+    spans.push(...inside);
+    searchUpTo(run.start);
+    search.push(...inside);
+    cursor = searched = run.end;
   }
   if (cursor < line.length) spans.push({ kind: 'narration', start: base + cursor, end: base + line.length });
+  searchUpTo(line.length);
 
   // Only a gap ADJACENT TO A REAL QUOTE RUN may be reclassified `narration`→`tag`.
   // When no run was emitted (none found, or every one skipped as embedded),
@@ -1289,9 +1360,9 @@ function parseQuoteParagraph(
   // reclassified, however many verb/beat stems ("smiled", "added", …) it
   // happens to contain.
   if (emitted > 0) {
-    for (const s of spans) {
+    for (const s of [...spans, ...search]) {
       if (s.kind !== 'narration') continue;
-      const gap = line.slice(s.start - base, s.end - base);
+      const gap = read.slice(s.start - base, s.end - base);
       const hasSpeechVerb = hasStem(gap, conv.speechVerbStems, index);
       const hasBeatVerb = hasStem(gap, conv.beatVerbStems, index);
       if (!hasSpeechVerb && !hasBeatVerb) continue;
@@ -1302,7 +1373,7 @@ function parseQuoteParagraph(
       if (!hasSpeechVerb) (s as SpanEvidence & { weakTag?: boolean }).weakTag = true;
     }
   }
-  anchorSpansFromTags(spans, line, base, index);
+  anchorSpansFromTags(search, read, base, index);
 
   const kind = spans.some((s) => s.kind === 'speech') ? 'dialogue' : 'narration';
   return { start: base, end: base + line.length, kind, spans };

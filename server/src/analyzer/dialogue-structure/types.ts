@@ -51,9 +51,14 @@ export interface LanguageConventions {
       道). They are taken out of a text before it is searched for a verb. */
   nonSpeechWords?: string[];
   /** #6720, Chinese: a storyteller's words that open a new matter (`却说`) and hold a verb
-      character. Taken out only where one opens a text or sentence, a cast name or the
-      like follows, and the text ends in no colon: `话说出口` keeps its verb. */
+      character. Taken out only where one opens a text or sentence, a cast name (with or
+      without a surname), a day or the reader follows, and the text ends in no colon:
+      `话说出口` keeps its verb. */
   storyOpeners?: string[];
+  /** #6720, Chinese: the days and times such an opener may stand before. */
+  storyTimeWords?: string[];
+  /** #6720, Chinese: surnames that may stand between such an opener and a cast name. */
+  storySurnames?: string[];
   /** #6681, German: the verb stems added for the start-of-word rule. A verb
       only these match takes the first name of its sentence, not the nearest. */
   firstNameVerbStems?: string[];
