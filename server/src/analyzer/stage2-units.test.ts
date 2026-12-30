@@ -1674,50 +1674,44 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
     expect(rejected(result)).toMatchObject({ reason: 'unknown-speaker', unknownSpeakers: 2 });
   });
 
+  /* #6593: the Russian words leave a German, French or Spanish name alone. */
   it.each([
-    ['hauptmann', 'Hauptmann Weber', 'weber'],
-    ['mutter', 'Mutter Weber', 'weber'],
-    ['capitaine', 'Capitaine Moreau', 'moreau'],
-    ['mère', 'La Mère Moreau', 'moreau'],
-    ['capitán', 'Capitán Salas', 'salas'],
-    ['madre', 'La Madre Salas', 'salas'],
-  ])('leaves %j for the member %j, and reads %j', (title, name, surname) => {
-    const cast = [person('quill', name)];
-    expect(speakerOf(title, cast)).toEqual([title, 1]);
-    expect(speakerOf(surname, cast)).toEqual(['quill', 0]);
+    ['könig', 'Der König'],
+    ['capitaine', 'Le Capitaine'],
+    ['capitán', 'El Capitán'],
+    ['nina', 'Nina Weber'],
+    ['franz', 'Franz König'],
+    ['könig', 'Franz König'],
+  ])('reads %j as the one member known as %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
   });
 
-  /* #6593: a German, French or Spanish relation before a particle says whose. */
   it.each([
-    ['vera', 'Mutter von Vera'],
-    ['vera', 'La mère de Vera'],
-    ['vera', 'Madre de Vera'],
-    ['hélène', "L'ami d'Hélène"],
-    ['helene', 'L’amie d’Hélène'],
-    ['mullers', 'Die Frau des Müllers'],
-    ['braut', 'Die Mutter der Braut'],
-    ['vera', 'Der Freund vom Vater von Vera'],
-    ['vera', 'La grand-mère de Vera'],
-    ['vera', 'Großmutter von Vera'],
-    ['molinero', 'El hijo del molinero'],
-    ['voisin', 'La femme du voisin'],
-  ])('does not take %j for the member known as %j', (who, name) => {
+    ['горничная', 'Горничная Даша'],
+    ['прапорщик', 'Прапорщик Сидоров'],
+    ['комиссар', 'Комиссар Волков'],
+    ['мачеха', 'Мачеха Инга'],
+    ['прокурор', 'Прокурор Волков'],
+    ['prokuror', 'Прокурор Волков'],
+    ['орлова', 'Младший брат Орлова'], // a relation behind another word says whose too
+    ['orlova', 'Младший брат Орлова'],
+    ['князь', 'Иван Князь'],
+    ['лейтенант', 'Старший лейтенант'],
+    ['старший', 'Старший лейтенант'],
+    ['петин', 'Дядя Петин друг'], // the genitive stands before the relation
+  ])('leaves %j, which may be somebody other than the member %j', (who, name) => {
     expect(speakerOf(who, [person('quill', name)])).toEqual([who, 1]);
   });
 
   it.each([
-    ['die-mutter-von-vera', 'Die Mutter von Vera'],
-    ['mutter-von-vera', 'Die Mutter von Vera'], // its article aside
-    ['mère-de-vera', 'La mère de Vera'],
-    ['dubois', 'Tante Marie Dubois'], // a relation with no particle behind it
-    ['stein', 'Hans von Stein'],
-    ['cruz', 'Juan de la Cruz'],
-    ['gaulle', 'Charles de Gaulle'],
-    ['stein', 'Graf von Stein'], // a rank before a particle is a title and its place
-    ['rochefort', 'Comte de Rochefort'],
-    ['alba', 'Duque de Alba'],
-    ['frau-stein', 'Frau von Stein'], // a title here, a wife only after an article
-  ])('reads %j as the one member with a particle, %j', (who, name) => {
+    ['nina', 'Нина Петрова'],
+    ['нина', 'Нина Петрова'],
+    ['франц', 'Франц Король'],
+    ['frants', 'Франц Король'],
+    ['иван', 'Иван Князь'], // the surname is a title word, the first name is not
+    ['даша', 'Горничная Даша'],
+    ['младший-брат-орлова', 'Младший брат Орлова'],
+  ])('still reads %j as the one Russian member %j', (who, name) => {
     expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
   });
 

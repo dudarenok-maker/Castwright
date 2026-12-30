@@ -694,25 +694,7 @@ const OTHER_GENERIC_WORDS = new Set(
     'butler waiter porter driver coachman clerk cook solicitor lawyer landlord keeper ' +
     'policeman secretary president gentleman stranger unknown male female narrator old young ' +
     'little elder junior senior late poor dear first second third fourth his her my their ' +
-    'of and van der den de la le du von y ' +
-    /* German, French and Spanish ranks, relations and roles (#6593). Not among the titles
-       above, so a surname alone still names `Hauptmann Weber`. `koch`, `richter` and `mari`
-       are left out: they are more often names. */
-    'hauptmann leutnant oberst feldwebel unteroffizier gefreiter soldat kommandant arzt ' +
-    'pfarrer priester polizist wachtmeister kommissar burgermeister graf grafin baronin ' +
-    'herzog herzogin furst furstin konig konigin prinzessin kaiser kaiserin mutter vater ' +
-    'sohn tochter bruder schwester onkel tante großmutter großvater oma opa ehemann ehefrau ' +
-    'fremde fremder diener magd kutscher kochin lehrer lehrerin alte alter wirtin ' +
-    'capitaine sergent caporal commandant docteur medecin cure abbe pere mere fils fille ' +
-    'frere soeur sœur oncle maman femme epouse enfant garcon homme vieux vieille jeune ' +
-    'inconnu inconnue comte comtesse duc duchesse roi reine princesse marquis marquise ' +
-    'vicomte maitre maitresse domestique servante valet cocher cuisiniere juge maire ' +
-    'commissaire inspecteur ' +
-    'capitan teniente coronel sargento cabo comandante medico cura padre madre hijo hija ' +
-    'hermano hermana tio tia abuelo abuela esposo esposa marido mujer nino nina chico chica ' +
-    'hombre viejo vieja joven desconocido desconocida conde condesa duque duquesa rey reina ' +
-    'principe princesa marques marquesa criado criada cochero cocinera maestro maestra juez ' +
-    'alcalde'
+    'of and van der den de la le du von y'
   ).split(' '),
 );
 /* Ids that are never read as some other member. */
@@ -727,8 +709,8 @@ const withoutArticle = (words: string[]): string[] =>
 
 interface ReplyForm {
   words: string[];
-  /* It says whose somebody is (a possessive, `of`, a relation before a genitive or a
-     particle): it names its member whole only. */
+  /* It says whose somebody is (a possessive, `of`, a Russian relation before a genitive):
+     it names its member whole only. */
   relational: boolean;
   /* Its member is written in Cyrillic. */
   cyrillic: boolean;
@@ -769,7 +751,10 @@ const RU_HONORIFICS = russian(
 const RU_RELATIONS = russian(
   'муж жена сын дочь дочка отец мать мама папа брат сестра внук внучка племянник племянница ' +
     'свекровь свекор теща тесть зять невестка сноха жених невеста вдова вдовец друг подруга ' +
-    'приятель подружка сосед соседка слуга служанка',
+    'приятель подружка сосед соседка слуга служанка мачеха отчим пасынок падчерица правнук ' +
+    'правнучка деверь золовка шурин свояк свояченица кум кума сыночек дочурка братишка ' +
+    'сестренка женушка муженек любовник любовница ученик ученица помощник помощница ' +
+    'напарник заместитель знакомый знакомая адъютант ординарец денщик телохранитель',
 );
 /* Ranks, roles, other relations and words for a person. */
 const RU_GENERIC_WORDS = russian(
@@ -791,45 +776,32 @@ const RU_GENERIC_WORDS = russian(
     'мальчик мальчишка девчонка юноша дама господа незнакомец незнакомка гость гостья ' +
     'прохожий голос рассказчик неизвестный неизвестная старый старая молодой молодая ' +
     'маленький маленькая старший старшая младший младшая бедный бедная первый второй третий ' +
-    'его ее их мой моя фон ван дер де ле ла',
+    'его ее их мой моя фон ван дер де ле ла горничная прапорщик комиссар прокурор участковый ' +
+    'оперативник дежурный надзиратель тюремщик конвоир летчик пилот танкист кок юнга ' +
+    'санитарка фельдшер акушерка аптекарь ветеринар инженер бригадир прораб слесарь токарь ' +
+    'шахтер рабочий крестьянин крестьянка мужик помещик помещица приказчик лавочник булочник ' +
+    'пекарь мясник купец купчиха охотник рыбак пастух почтальон курьер библиотекарь ' +
+    'бухгалтер кассир кассирша уборщица вахтер вахтерша консьерж лифтер таксист машинист ' +
+    'проводник проводница стюардесса журналист репортер редактор писатель поэт художник ' +
+    'актер актриса певец певица музыкант ученый аспирант студент студентка школьник ' +
+    'школьница декан ректор депутат чиновник клерк банкир администратор управляющий ' +
+    'заведующий заведующая ассистент секретарша шериф жандарм городовой урядник пристав ' +
+    'палач разбойник пират вор бандит пленник пленница узник шут паж оруженосец кардинал ' +
+    'патриарх митрополит пастор мулла раввин жрица колдунья волхв маг чародей чародейка ' +
+    'шаман знахарь знахарка прадед прабабушка',
 );
-
-/* #6593 — a German, French or Spanish relation before a particle says whose (`Mutter von
-   Vera`, `L'ami d'Hélène`), as `idWords` spells them. A particle alone does not: `Hans von
-   Stein` and `Duque de Alba` are names. */
-const RELATIONS = new Set(
-  (
-    'mutter vater sohn tochter bruder schwester onkel tante großmutter grossmutter großvater ' +
-    'grossvater oma opa mama papa frau ehefrau gattin ehemann gatte mann witwe witwer freund ' +
-    'freundin nachbar nachbarin diener dienerin magd knecht vetter cousin cousine neffe ' +
-    'nichte enkel enkelin braut brautigam schwiegermutter schwiegervater kind ' +
-    'mere pere fils fille frere soeur sœur oncle maman femme mari epouse enfant ami amie ' +
-    'voisin voisine servante domestique valet neveu niece veuve veuf fiance fiancee ' +
-    'madre padre hijo hija hermano hermana tio tia abuelo abuela esposo esposa marido mujer ' +
-    'nino nina amigo amiga vecino vecina criado criada sirviente sirvienta primo prima ' +
-    'sobrino sobrina nieto nieta viuda viudo novio novia suegro suegra yerno nuera'
-  ).split(' '),
-);
-/* `grand-mère`, `belle-mère`, `petit-fils`: two words here. */
-const RELATION_PREFIXES = new Set(['grand', 'petit', 'petite', 'beau', 'belle']);
-const FOREIGN_ARTICLES = new Set('der die das ein eine le la les l un une el los las una'.split(' '));
-const PARTICLES = new Set('von vom des der eines einer de du d del'.split(' '));
-const saysWhose = (words: string[]): boolean => {
-  let at = FOREIGN_ARTICLES.has(words[0]) ? 1 : 0;
-  if (RELATION_PREFIXES.has(words[at])) at++;
-  /* `Frau von Stein` is a title and a name; `die Frau von Stein` is his wife. */
-  if (at === 0 && words[0] === 'frau' && words[1] === 'von') return false;
-  return RELATIONS.has(words[at]) && PARTICLES.has(words[at + 1]);
-};
 
 const isHonorific = (word: string, latin: boolean): boolean =>
   HONORIFICS.has(word) || isRussian(RU_HONORIFICS, word, latin);
 /* A single letter of an alphabet is an initial; a single Han character can be a name. */
-const isGeneric = (word: string, latin: boolean): boolean =>
+const isCommonWord = (word: string): boolean =>
   /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]$/u.test(word) ||
   isStopword(word) ||
-  isHonorific(word, latin) ||
-  OTHER_GENERIC_WORDS.has(word) ||
+  HONORIFICS.has(word) ||
+  OTHER_GENERIC_WORDS.has(word);
+const isGeneric = (word: string, latin: boolean): boolean =>
+  isCommonWord(word) ||
+  isRussian(RU_HONORIFICS, word, latin) ||
   isRussian(RU_RELATIONS, word, latin) ||
   isRussian(RU_GENERIC_WORDS, word, latin);
 
@@ -854,7 +826,12 @@ function namesForm(
   if (sameWords(words, form, spell)) return true;
   /* A description matches whole only: one that is relational, starts with an article, or
      ends in a relation, a role or a title. */
-  if (relational || ARTICLES.has(form[0]) || isGeneric(form.at(-1) ?? '', cyrillic)) return false;
+  if (relational || ARTICLES.has(form[0])) return false;
+  /* A surname can be a Russian title word (`Иван Князь`), so such a last word makes a
+     description only behind another generic word (`Старший лейтенант`). */
+  const last = form.at(-1) ?? '';
+  if (isCommonWord(last) || (isGeneric(last, cyrillic) && isGeneric(form[0], cyrillic)))
+    return false;
   /* A reply word is generic if it is so itself, or the form's word it stands for is. */
   const generic = (word: string): boolean =>
     isGeneric(word, cyrillic) ||
@@ -876,16 +853,11 @@ function replyForms(member: RosterEntry): ReplyForm[] {
     relational:
       POSSESSIVE_RE.test(raw) ||
       words.includes('of') ||
-      saysWhose(words) ||
-      (words.length > 1 && isRussian(RU_RELATIONS, words[0], cyrillic)),
+      /* `Мать Веры`, `Младший брат Орлова`. */
+      words.slice(0, -1).some((word) => isRussian(RU_RELATIONS, word, cyrillic)),
     cyrillic,
   });
-  /* Such a description is matched whole, its article aside. */
-  const named = [member.name, ...(member.aliases ?? [])].flatMap((raw) => {
-    const words = idWords(raw);
-    const bare = FOREIGN_ARTICLES.has(words[0]) && saysWhose(words) ? [words.slice(1)] : [];
-    return [words, ...bare].map((spelled) => form(spelled, raw));
-  });
+  const named = [member.name, ...(member.aliases ?? [])].map((raw) => form(idWords(raw), raw));
   if (member.id === 'narrator') return named;
   /* An id that a name or alias spells is covered by that form, which kept its
      apostrophes. */

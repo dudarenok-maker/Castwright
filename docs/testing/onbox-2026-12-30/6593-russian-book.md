@@ -17,6 +17,8 @@ The analysis finished in 22 min 45 s: 1,651 sentences, 17 cast entries.
 - 1 `unknown-speaker`: an id one letter away from a cast id;
 - 1 `shifted`: tag evidence, with 165 of 166 first words in step.
 
+The run predates the rule that a Russian title is no name. The 14 saved short replies were put through the resolver of the code that ships (no model call): every speaker id comes out as in the run, so 12 are still accepted.
+
 **Dash lines:** 464, of which 255 with narration. All were measured and read.
 
 **Narration pieces inside dialogue lines:** 273.
