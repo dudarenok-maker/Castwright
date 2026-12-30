@@ -54,7 +54,7 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
       </span>
     ),
     failed: (
-      <span className="inline-flex items-center gap-1.5 text-rose-600">
+      <span className="inline-flex items-center gap-1.5 text-rose-700">
         <IconWarning className="w-3.5 h-3.5" /> Failed
       </span>
     ),
@@ -86,7 +86,7 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
         <span className="min-w-0 col-start-2 @[784px]:col-start-auto">
           <span className="block font-semibold text-ink truncate">{item.filename}</span>
           {item.errorReason ? (
-            <span className="block text-[11px] text-rose-600 whitespace-normal break-words @[784px]:truncate mt-0.5">
+            <span className="block text-[11px] text-rose-700 whitespace-normal break-words @[784px]:truncate mt-0.5">
               {item.errorReason}
             </span>
           ) : item.warning ? (

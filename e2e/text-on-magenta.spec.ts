@@ -131,9 +131,21 @@ function check(label: string, ratio: number, floor: number) {
 }
 
 type Store = {
-  getState: () => { chapters: { chapters: { state: string }[] } };
+  getState: () => {
+    chapters: { chapters: { state: string }[] };
+    bookMeta: { saved: Record<string, unknown> };
+    exports: { byBookId: Record<string, unknown> };
+  };
   dispatch: (action: { type: string; payload: unknown }) => void;
 };
+
+/* The page's own reads replace the slices a test seeds, so wait them out. */
+async function bookRead(page: Page, bookId: string) {
+  await page.waitForFunction(
+    (id) => !!(window as unknown as { __store__: Store }).__store__.getState().bookMeta.saved[id],
+    bookId,
+  );
+}
 
 for (const theme of ['light', 'dark'] as const) {
   test(`#6806 — the swatch play icon and the assign Cancel button, ${theme}`, async ({
@@ -180,6 +192,7 @@ for (const theme of ['light', 'dark'] as const) {
     const badge = page.getByText('M4A', { exact: true }).first();
     await expect(badge).toBeVisible();
     const tile = page.getByTestId('listener-app-bookplayer').getByText('BP', { exact: true });
+    await bookRead(page, 'sb');
     /* No mock chapter has failed, so fail the first one. */
     await page.evaluate(() => {
       const store = (window as unknown as { __store__: Store }).__store__;
@@ -200,10 +213,40 @@ for (const theme of ['light', 'dark'] as const) {
       await faded(page);
       check(`${theme} ${contrast} failed on hovered row`, (await sample(failed)).ratio, AA);
     });
+
+    /* The export queue's rows darken on hover too. The queue's read of past
+       exports replaces the list, so it goes first. */
+    await page.waitForFunction(
+      () => !!(window as unknown as { __store__: Store }).__store__.getState().exports.byBookId.sb,
+    );
+    await page.evaluate(() => {
+      (window as unknown as { __store__: Store }).__store__.dispatch({
+        type: 'exports/exportStarted',
+        payload: {
+          id: 'failed-6806',
+          bookId: 'sb',
+          filename: 'failed-6806.m4b',
+          format: 'm4b',
+          destination: 'download',
+          status: 'failed',
+          errorReason: 'Disk full 6806',
+          createdAt: new Date().toISOString(),
+        },
+      });
+    });
+    const reason = page.getByText('Disk full 6806');
+    const status = reason.locator('xpath=../..').getByText('Failed', { exact: true });
+    await inBothContrasts(page, async (contrast) => {
+      await reason.hover();
+      await faded(page);
+      check(`${theme} ${contrast} export error on hovered row`, (await sample(reason)).ratio, AA);
+      check(`${theme} ${contrast} export "Failed" on hovered row`, (await sample(status)).ratio, AA);
+    });
   });
 
   test(`#6806 — the "Voice tuned" icon, ${theme}`, async ({ context, page }) => {
     await openIn(context, page, theme, '/#/books/ns/log');
+    await bookRead(page, 'ns');
     await page.evaluate(() => {
       (window as unknown as { __store__: Store }).__store__.dispatch({
         type: 'changeLog/appendLogEvent',
