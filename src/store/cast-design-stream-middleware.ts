@@ -87,7 +87,7 @@ export function createCastDesignMiddleware(): Middleware {
 
     /* #4067 — mirror the uuid a single design landed on. `separated` is the server
        saying it separated a declined row first (new uuid, qwen slot renamed to
-       `qwen-<uuid>`): mirror that without its old variants, even for a row that had
+       `qwen-<uuid>`): mirror that without its old variants (the answer's `castVoices` bring those that moved with it), even for a row that had
        no uuid before, which the uuid alone cannot distinguish from a first mint.
        Otherwise a first mint keeps the legacy name. */
     const mirrorVoiceUuid = (characterId: string, voiceUuid: string, separated?: boolean): void => {
@@ -295,10 +295,14 @@ export function createCastDesignMiddleware(): Middleware {
            is satisfied by 'done', so it will dispatch clear() as before. */
         dispatch(castDesignActions.settle({ bookId, lastTickAt: Date.now() }));
       },
-      onPreviewReady: ({ characterId: cid, name, previewVoiceId, previewUrl, persona, voiceUuid, separated }) => {
+      onPreviewReady: ({ characterId: cid, name, previewVoiceId, previewUrl, persona, voiceUuid, separated, castVoices }) => {
         /* #3992 — the server forks a declined row's shared uuid BEFORE the preview,
            so a Cancel (which never approves) must still learn the new uuid here. */
-        if (voiceUuid && holdsBook(bookId)) mirrorVoiceUuid(cid, voiceUuid, separated);
+        if (voiceUuid && holdsBook(bookId)) {
+          (dispatch as AppDispatch)(
+            takeCastVoices(before, castVoices, () => mirrorVoiceUuid(cid, voiceUuid, separated)),
+          );
+        }
         dispatch(
           castDesignActions.previewReady({
             bookId,
@@ -334,10 +338,14 @@ export function createCastDesignMiddleware(): Middleware {
           }
         }, SUMMARY_LINGER_MS);
       },
-      onError: ({ code, message, characterId: cid, voiceUuid, separated }) => {
+      onError: ({ code, message, characterId: cid, voiceUuid, separated, castVoices }) => {
         /* #4074 — a refused design whose uuid step had separated the row: the server
            kept the separation, so mirror it as a `designed` would. */
-        if (cid && voiceUuid && separated && holdsBook(bookId)) mirrorVoiceUuid(cid, voiceUuid, separated);
+        if (cid && voiceUuid && separated && holdsBook(bookId)) {
+          (dispatch as AppDispatch)(
+            takeCastVoices(before, castVoices, () => mirrorVoiceUuid(cid, voiceUuid, separated)),
+          );
+        }
         const fail = (): void => {
           dispatch(castDesignActions.halt({ bookId, lastTickAt: Date.now() }));
           dispatch(

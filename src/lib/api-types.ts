@@ -4339,7 +4339,7 @@ export interface components {
              *     `voiceUuid` and renamed the row's qwen slot to `qwen-<voiceUuid>`. Its
              *     emotion variants moved with it; a new base design then replaces them. The
              *     client mirrors the new uuid and name when true and takes the variants from
-             *     `castVoices`; absent or
+             *     `castVoices`, which all three then carry; absent or
              *     false, a `voiceUuid` the row had none of before is a plain first mint and
              *     the slot keeps its name (#4067).
              */
@@ -4348,7 +4348,7 @@ export interface components {
             voiceId?: string;
             /** @description designed only. */
             url?: string;
-            /** @description designed only (#6429) — the voices of the book's rows after the design, which may have moved other rows. Absent when they could not be read back. */
+            /** @description designed (#6429), and preview_ready / error with `separated: true` (#6867) — the voices of the book's rows after the design, which may have moved other rows. Absent when they could not be read back. */
             castVoices?: components["schemas"]["CastVoice"][];
             /**
              * @description error only. `language_unset` (Task 6, #2246) fires when the

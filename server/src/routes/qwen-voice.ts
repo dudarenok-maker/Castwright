@@ -452,8 +452,8 @@ async function writeEmotionVariant(
       /* #6867 -- "Don't reuse" moved this row after the variant landed, and copied it along.
          #4037 — a mint re-keyed this row after the variant landed on the legacy key. */
       const followed =
-        variantCopiedAlong(c, baseVoiceId, emotion, variantVoiceId) ??
-        variantOnMintedKey(c, baseVoiceId, emotion, variantVoiceId);
+        variantOnMintedKey(c, baseVoiceId, emotion, variantVoiceId) ??
+        variantCopiedAlong(c, baseVoiceId, emotion, variantVoiceId);
       return followed ? addVariant(c, qwenStorageKey(c, c.id), followed) : c;
     });
     if (residualSkip) {
@@ -492,8 +492,8 @@ async function writeEmotionVariant(
     const followed =
       baseVoiceId === landedBase
         ? variantVoiceId
-        : (variantCopiedAlong(freshCharacter, landedBase, emotion, variantVoiceId) ??
-          variantOnMintedKey(freshCharacter, landedBase, emotion, variantVoiceId));
+        : (variantOnMintedKey(freshCharacter, landedBase, emotion, variantVoiceId) ??
+          variantCopiedAlong(freshCharacter, landedBase, emotion, variantVoiceId));
     if (!followed) return 'notFound';
     fresh.characters[idx] = addVariant(freshCharacter, baseVoiceId, followed);
     await writeJsonAtomic(castJsonPath(bookDir), fresh);
@@ -503,7 +503,8 @@ async function writeEmotionVariant(
 
 /* #6867 -- the name of the variant on the row's own key, when that key holds a copy of both the voice
    it landed on and the variant itself: the row moved after the landing (`separateVoiceLocked`), and
-   only the entry is missing. Null for any other row. */
+   only the entry is missing. Null for any other row. Asked after variantOnMintedKey, which also
+   repairs a take that a mint copied half. */
 function variantCopiedAlong(c: CastCharacter, landedBase: string, emotion: string, variantVoiceId: string): string | null {
   const key = qwenStorageKey(c, c.id);
   const dest = `${key}__${emotion}`;
@@ -3004,8 +3005,8 @@ export interface DesignQwenVoiceResult {
   /** The row's voiceUuid when the design landed. */
   voiceUuid?: string;
   /** #4067 — this design first separated a declined row onto a voice of its own
-      (the uuid step's separation, which also renamed its qwen slot and dropped its
-      variants). A client cannot tell that from a first mint by the uuid alone. */
+      (the uuid step's separation, which also renamed its qwen slot and took its
+      emotion variants along). A client cannot tell that from a first mint by the uuid alone. */
   separated?: boolean;
   /** F8 — the design was shared with the series (its book's cast is confirmed); a
       caller propagating the slot uses the series scope only then. */
@@ -3133,15 +3134,23 @@ export async function sweepOrphanVariantFiles(
    the embedding being replaced) goes too, as the sidecar's own design does.
    PR #4007 pass 12, Y2 — a missing staged `.pt` (the sidecar answered but its file
    is gone, e.g. another server's sweep) fails the landing: it never answers 200
-   having moved nothing. */
-async function moveStaged(staging: string, target: string): Promise<void> {
+   having moved nothing.
+   `redesign` -- the `.pt` replaces a base: it is marked as redesigned also when a later
+   file of the family cannot be moved (#6867). */
+async function moveStaged(staging: string, target: string, redesign = false): Promise<void> {
   if (!(await exists(qwenVoicePtPath(staging)))) {
     throw new RetryableForkError('The designed voice was not saved; design it again.');
   }
   await rm(qwenVoicePtPath(`${target}__1.7b`), { force: true });
-  for (const [kind, suffix] of STAGED_FAMILY) {
+  const move = ([kind, suffix]: (typeof STAGED_FAMILY)[number]) =>
     /* #6665 — skipped only if still absent on a recheck. */
-    await renameOptionalWithRetry(familyPath(kind, `${staging}${suffix}`), familyPath(kind, `${target}${suffix}`));
+    renameOptionalWithRetry(familyPath(kind, `${staging}${suffix}`), familyPath(kind, `${target}${suffix}`));
+  const [pt, ...rest] = STAGED_FAMILY;
+  await move(pt);
+  try {
+    for (const member of rest) await move(member);
+  } finally {
+    if (redesign) await markBaseRedesigned(target);
   }
 }
 
@@ -3156,14 +3165,24 @@ async function stampLandedVoiceId(staging: string, voiceId: string, voiceUuid: s
 
 /* #4040 — the base at `baseKey` was redesigned: give it a fresh `rev`, which makes
    every emotion variant designed against the old base stale in every book on the
-   key (variant-base-rev.ts). Best-effort after the move: the redesign has landed,
-   so a failed write is logged (those variants then stay in use until the next
-   redesign) and never fails the request. */
+   key (variant-base-rev.ts). When that json cannot be written, each variant's own json is
+   given a `baseRev` that no base has, which makes it stale too (#6867). Best-effort after
+   the move: the redesign has landed, so a variant whose json cannot be written either is
+   logged (it stays in use until the next redesign) and never fails the request. */
 export async function markBaseRedesigned(baseKey: string): Promise<void> {
   try {
     await stampBaseRedesign(baseKey);
   } catch (e) {
-    console.error('[qwen-voice] could not mark a redesigned base voice; its old emotion variants stay in use', e);
+    console.error('[qwen-voice] could not mark a redesigned base voice; marking its old emotion variants instead', e);
+    await Promise.all(
+      VARIANT_EMOTIONS.map(async (emotion) => {
+        const variant = `${baseKey}__${emotion}`;
+        if (!(await exists(qwenVoicePtPath(variant)))) return;
+        await stampVariantBaseRev(variant, nanoid()).catch((err) =>
+          console.error('[qwen-voice] could not mark an old emotion variant; it stays in use', err),
+        );
+      }),
+    );
   }
 }
 
@@ -3448,8 +3467,7 @@ async function landStagedDesign(
       await stampLandedVoiceId(staging, voiceId, row.voiceUuid ?? undefined).catch((e) =>
         console.error('[qwen-voice] could not record the landed key in the voice json', e),
       );
-      await moveStaged(staging, voiceId); // P11-2
-      if (redesign) await markBaseRedesigned(voiceId);
+      await moveStaged(staging, voiceId, redesign); // P11-2
       /* #6429 -- a design of its own: no longer the voice it was copied from. */
       if (!p.emotion && !p.preview) {
         await clearCopiedFrom(voiceId).catch((e) =>
@@ -4316,32 +4334,33 @@ qwenVoiceRouter.post(
       }
       /* Nothing at the real key yet: this promote writes its first real file. */
       const firstFile = !(await exists(qwenVoicePtPath(realVoiceId)));
-      /* P11-2 — the real key is saving during its rename. */
-      await whileSaving(realVoiceId, () =>
-        renameWithRetry(qwenVoicePtPath(previewVoiceId), qwenVoicePtPath(realVoiceId)),
-      );
-      /* Best-effort: a preview with no `.json` (absent even on a recheck, #6665)
-         drops the old one rather than pairing the new embedding with the old voice's
-         manifest. One that cannot be moved keeps the old one, unlike the clip below.
-         A stale clip is the OLD voice's audio, and a later re-derive would rebuild
-         that voice from it, so no clip is better. The manifest holds the `refText`
-         that re-derive needs for the NEW clip (the design's calibration line, usually
-         the same for both) and the language; removing it would leave only the `rev`
-         written below. The cost is an out-of-date `instruct`. */
-      await renameOptionalWithRetry(qwenVoiceSidecarPath(previewVoiceId), qwenVoiceSidecarPath(realVoiceId))
-        .then((there) => (there ? undefined : rm(qwenVoiceSidecarPath(realVoiceId), { force: true })))
-        .catch(() => {});
-      await stampKeyVoiceId(realVoiceId).catch((e) =>
-        console.error('[qwen-voice] could not record the promoted key in the voice json', e),
-      );
-      /* #4040 — a promote over an existing base is a redesign: a fresh `rev` makes
-         every variant designed against the old base stale. A first file has no
-         variants of its own to invalidate. */
-      if (!firstFile) await markBaseRedesigned(realVoiceId);
-      /* #6429 -- a design of its own: no longer the voice it was copied from. */
-      await clearCopiedFrom(realVoiceId).catch((e) =>
-        console.error('[qwen-voice] could not drop the copy record from a kept voice', e),
-      );
+      /* P11-2 — the real key is saving until its json and the mark of a redesign are written
+         too: a copy made in between would pair the new voice with the old emotions (#6867). */
+      await whileSaving(realVoiceId, async () => {
+        await renameWithRetry(qwenVoicePtPath(previewVoiceId), qwenVoicePtPath(realVoiceId));
+        /* Best-effort: a preview with no `.json` (absent even on a recheck, #6665)
+           drops the old one rather than pairing the new embedding with the old voice's
+           manifest. One that cannot be moved keeps the old one, unlike the clip below.
+           A stale clip is the OLD voice's audio, and a later re-derive would rebuild
+           that voice from it, so no clip is better. The manifest holds the `refText`
+           that re-derive needs for the NEW clip (the design's calibration line, usually
+           the same for both) and the language; removing it would leave only the `rev`
+           written below. The cost is an out-of-date `instruct`. */
+        await renameOptionalWithRetry(qwenVoiceSidecarPath(previewVoiceId), qwenVoiceSidecarPath(realVoiceId))
+          .then((there) => (there ? undefined : rm(qwenVoiceSidecarPath(realVoiceId), { force: true })))
+          .catch(() => {});
+        await stampKeyVoiceId(realVoiceId).catch((e) =>
+          console.error('[qwen-voice] could not record the promoted key in the voice json', e),
+        );
+        /* #4040 — a promote over an existing base is a redesign: a fresh `rev` makes
+           every variant designed against the old base stale. A first file has no
+           variants of its own to invalidate. */
+        if (!firstFile) await markBaseRedesigned(realVoiceId);
+        /* #6429 -- a design of its own: no longer the voice it was copied from. */
+        await clearCopiedFrom(realVoiceId).catch((e) =>
+          console.error('[qwen-voice] could not drop the copy record from a kept voice', e),
+        );
+      });
       /* Fix wave (consent-erasure gap) — carry the preview's retained reference
          clip (§2.3, written by the sidecar's design_voice) onto the real key too.
          Best-effort like the .json above (only the .pt is required): a voice

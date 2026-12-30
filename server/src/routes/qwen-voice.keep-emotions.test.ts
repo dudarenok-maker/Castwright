@@ -22,9 +22,9 @@ vi.mock('../gpu/gpu-load.js', () => ({
   },
 }));
 
-/* The next `left` calls of `op` that meet a voice file named like `name` fail with `code`, or for a
-   listing do not name it. */
-const fault = vi.hoisted(() => ({ op: '', name: /^$/, code: 'ENOENT', left: 0, then: undefined as undefined | (() => void) }));
+/* The next `left` calls of `op` that meet a voice file named like `name` (a rename: its new name)
+   fail with `code`, or for a listing do not name it. */
+const fault = vi.hoisted(() => ({ op: '', name: /^$/, code: 'ENOENT', left: 0, then: undefined as undefined | (() => unknown) }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const hits = (op: string, path: unknown) => {
@@ -44,7 +44,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     fault.left -= 1;
     return names.filter((n) => !fault.name.test(n));
   }) as typeof actual.readdir;
-  return { ...actual, default: { ...actual, copyFile, readdir }, copyFile, readdir };
+  const rename = async (...args: Parameters<typeof actual.rename>) => {
+    if (!hits('rename', args[1])) return actual.rename(...args);
+    await fault.then?.();
+    if (fault.code) throw Object.assign(new Error(`${fault.code}: mocked, rename`), { code: fault.code });
+    return actual.rename(...args);
+  };
+  return { ...actual, default: { ...actual, copyFile, readdir, rename }, copyFile, readdir, rename };
 });
 
 const AUTHOR = 'Della Renwick';
@@ -234,7 +240,7 @@ const qwenFiles = (): Record<string, string> => {
 /** Everything of Book One: her cast file, and the files of her voice. */
 const bookOne = () => ({
   cast: readFileSync(castPath('Book One'), 'utf8'),
-  files: Object.fromEntries(Object.entries(qwenFiles()).filter(([n]) => n.startsWith('qwen-k'))),
+  files: Object.fromEntries(Object.entries(qwenFiles()).filter(([n]) => /^qwen-k(\.|__)/.test(n))),
 });
 const variantsOf = (t: string) => Object.keys(readRow(t).overrideTtsVoices?.qwen?.variants ?? {}).sort();
 
@@ -472,6 +478,126 @@ describe('a new base voice: the emotions of the old one go (#6867)', () => {
 
     expect(res.status, res.text).toBe(200);
     await gone(before);
+  });
+
+  /* The emotions left the voice they were made from, but the record of that cannot be written. */
+  it.each(
+    Object.keys(WAYS).flatMap((way) => [true, false].map((recorded) => [way, recorded] as const)),
+  )('through %s, also when the json of the new voice cannot be written (the old voice has one: %s)', async (way, recorded) => {
+    start();
+    if (recorded) {
+      writeJson('qwen-k', { rev: 'r1' });
+      writeJson('qwen-k__angry', { baseRev: 'r1' });
+    }
+    const before = bookOne();
+    const jsonOfHerVoice = () => `qwen-${readRow('Book Two').voiceUuid}.json`;
+    Object.assign(fault, { op: 'rename', name: { test: (n: string) => n === jsonOfHerVoice() }, code: 'ENOSPC', left: 1 });
+
+    const res = await WAYS[way]();
+
+    expect(res.status, res.text).toBe(200);
+    expect(fault.left).toBe(0);
+    /* Nothing is written for an emotion she never had. */
+    expect(Object.keys(qwenFiles()).filter((n) => /__/.test(n.replace('__angry', '')))).toEqual([]);
+    await gone(before);
+  });
+
+  it('also when the json of the design itself cannot be moved, and the design fails', async () => {
+    start();
+    writeJson('qwen-k', { rev: 'r1' });
+    writeJson('qwen-k__angry', { baseRev: 'r1' });
+    const usual = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: unknown, init?: { body?: string }) => {
+      if (String(url).includes('/qwen/design-voice')) writeJson(JSON.parse(init!.body!).voiceId, { instruct: 'new' });
+      return usual(url, init);
+    });
+    const jsonOfHerVoice = () => `qwen-${readRow('Book Two').voiceUuid}.json`;
+    Object.assign(fault, { op: 'rename', name: { test: (n: string) => n === jsonOfHerVoice() }, code: 'ENOSPC', left: 1 });
+
+    expect((await design('Book Two', {})).status).toBe(502);
+
+    expect(fault.left).toBe(0);
+    const { dropStaleVariants } = await import('../workspace/variant-base-rev.js');
+    const [hers] = await dropStaleVariants(readRows('Book Two'));
+    expect(await plays('Book Two')).toBe('NEW-VOICE');
+    expect(hers.overrideTtsVoices.qwen.variants).toBeUndefined();
+  });
+
+  it('a design that never landed leaves her emotions', async () => {
+    start();
+    Object.assign(fault, {
+      op: 'rename',
+      name: { test: (n: string) => n === `qwen-${readRow('Book Two').voiceUuid}.pt` },
+      code: 'ENOSPC',
+      left: 1,
+    });
+
+    expect((await design('Book Two', {})).status).toBe(502);
+
+    expect(fault.left).toBe(0);
+    expect(await plays('Book Two')).toBe('K-VOICE');
+    expect(await plays('Book Two', 'angry')).toBe('ANGRY K-VOICE');
+  });
+});
+
+describe('"Don\'t reuse" while a preview renders in the drawer (#6867)', () => {
+  it('the answer brings the emotions that moved with her', async () => {
+    writeBook('Book One', 1, [withEmotions('k', ['angry'])]);
+    writeBook('Book Two', 2, [HERS['a saved voice']()]);
+    const usual = fetchMock.getMockImplementation()!;
+    let declined = 0;
+    fetchMock.mockImplementation(async (url: unknown, init?: { body?: string }) => {
+      if (String(url).includes('/qwen/design-voice')) declined = (await decline('Book Two', 'Book One')).status;
+      return usual(url, init);
+    });
+
+    const res = await request(app)
+      .post(`/api/books/${bookId('Book Two')}/cast/wren/design-voice/stream`)
+      .send({ persona: 'a bright voice', sampleVoiceId: 'wren', modelKey: QWEN_KEY, preview: true });
+
+    expect(declined).toBe(200);
+    const events = res.text.split('\n').flatMap((l) => (l.startsWith('data: ') ? [JSON.parse(l.slice(6))] : []));
+    const ready = events.find((e) => e.type === 'preview_ready');
+    const { voiceUuid, overrideTtsVoices } = readRow('Book Two');
+    expect(ready, res.text).toMatchObject({ separated: true, voiceUuid });
+    expect(Object.keys(overrideTtsVoices.qwen.variants)).toEqual(['angry']);
+    expect(ready.castVoices).toEqual([expect.objectContaining({ id: 'wren', voiceUuid, overrideTtsVoices })]);
+  });
+});
+
+describe('Keep in one book while another copies the voice (#6867)', () => {
+  it.each([
+    ['the move of its json', { instruct: 'new' }, 1],
+    ['the mark that the emotions are old', undefined, 1],
+  ])('before %s: refused, and a second try has the new voice alone', async (_label, json, left) => {
+    writeJson('qwen-k', { rev: 'r1' });
+    writeJson('qwen-k__angry', { baseRev: 'r1' });
+    writeBook('Book One', 1, [withEmotions('k', ['angry'])]);
+    writeBook('Book Two', 2, [HERS['a saved voice']()]);
+    const cast = readFileSync(castPath('Book Two'), 'utf8');
+    const preview = await design('Book One', { preview: true });
+    if (json) writeJson(preview.body.voiceId, json);
+    let meanwhile: { status: number; text: string } | undefined;
+    Object.assign(fault, {
+      op: 'rename',
+      name: /^qwen-k\.json$/,
+      code: '',
+      left,
+      then: async () => {
+        meanwhile = await decline('Book Two', 'Book One');
+      },
+    });
+
+    const kept = await request(app)
+      .post(`/api/books/${bookId('Book One')}/cast/wren/promote-voice`)
+      .send({ previewVoiceId: preview.body.voiceId, sampleVoiceId: 'wren', modelKey: QWEN_KEY });
+
+    expect(kept.status, kept.text).toBe(200);
+    expect(meanwhile?.status, meanwhile?.text).toBe(500);
+    expect(meanwhile!.text).toContain('is being saved right now; try again');
+    expect(readFileSync(castPath('Book Two'), 'utf8')).toBe(cast);
+    expect((await decline('Book Two', 'Book One')).status).toBe(200);
+    for (const emotion of [undefined, 'angry']) expect(await plays('Book Two', emotion)).toBe('NEW-VOICE');
   });
 });
 

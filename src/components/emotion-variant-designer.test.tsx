@@ -179,7 +179,7 @@ describe('fs-25 — EmotionVariantDesigner', () => {
       expect(screen.queryByTestId('variant-designer')).toBeNull();
     });
 
-    it('keeps the list for an emotion saved earlier on a voice from My voices, so it can be removed (#6867)', () => {
+    it('for an emotion saved earlier on a voice from My voices: the reason and a way to remove it, but no design (#6867)', () => {
       const variants = { sad: { name: 'qwen-k__sad' } };
       const wren = {
         id: 'wren',
@@ -199,7 +199,11 @@ describe('fs-25 — EmotionVariantDesigner', () => {
           />
         </Provider>,
       );
-      expect(screen.getByTestId('variant-designer')).toBeTruthy();
+      expect(screen.getByTestId('variant-my-voice-hint')).toBeTruthy();
+      expect(screen.getByTestId('variant-remove-sad')).toBeTruthy();
+      expect(screen.queryByText('Design all remaining')).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Design/ })).toBeNull();
+      expect(screen.queryByText('Angry')).toBeNull();
     });
 
     it('replaces the designer with an actionable hint when clonedElsewhereInSeries is true, even with no book-local clone', () => {
