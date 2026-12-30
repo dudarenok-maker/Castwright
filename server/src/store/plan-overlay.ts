@@ -6,7 +6,14 @@
 import { createHash } from 'node:crypto';
 import { NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
 import { isDefaultNarratorName } from '../tts/language-registry.js';
-import { surerSeriesLink, unionNotLinkedTo } from './cast-name-match.js';
+import {
+  SERIES_VOICE_FIELDS,
+  hasVoiceSlot,
+  surerSeriesLink,
+  takeSeriesVoice,
+  unionNotLinkedTo,
+  type SeriesPeople,
+} from './cast-name-match.js';
 import type {
   DedupConstraints,
   HistoryStatus,
@@ -200,8 +207,12 @@ export function planConstraintsFor(a: {
   prior: ReadonlyArray<PriorRow>;
   history: MatchHistory;
   currentBookId?: string;
+  /** #6853 — from the series linker, handed to the dedup as it is. */
+  seriesPeople?: SeriesPeople;
 }): DedupConstraints {
-  const { roster, plan, prior, history, currentBookId } = a;
+  const { roster, plan, prior, history, currentBookId, seriesPeople } = a;
+  const priorById = new Map(prior.map((p) => [p.id, p as Rec]));
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
   const adj = new Map<string, Set<string>>();
   const link = (x: string, y: string): void => {
     if (x === y) return;
@@ -248,9 +259,11 @@ export function planConstraintsFor(a: {
       inheritedDeclines: inheritedOf(news),
       declinedIds: [...declined].sort(),
       matchedFrom: row.matchedFrom,
+      declinedVoiceFrom: [...new Set(candidates.flatMap((c) => strings(priorById.get(c)?.declinedVoiceFrom)))],
+      declinedVoiceUuids: [...new Set(candidates.flatMap((c) => strings(priorById.get(c)?.declinedVoiceUuids)))],
     });
   }
-  return { planned, currentBookId };
+  return { planned, currentBookId, seriesPeople };
 }
 
 /** Overlay the plan-applied roster onto the cast as re-read under the lock. Every
@@ -402,7 +415,14 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
        deleted meanwhile), and the uuid that went with the slot stays off with it. */
     const qwenOf = (r: Rec) => (r.overrideTtsVoices as { qwen?: unknown } | null | undefined)?.qwen;
     const slotOff = !!qwenOf(row) && !!cur.overrideTtsVoices && !qwenOf(cur);
+    /* #6853 - two rows merged into one, each with its own voice: nothing of the other's is
+       filled into the one this row holds. */
+    const otherVoice = untouched && hasVoiceSlot(cur) && hasVoiceSlot(row) && cur.voiceId !== row.voiceId;
+    /* The row the snapshot wrote unlinked takes the link and voice its namesake had - before
+       the loop below, which would fill the voice and leave the link behind. */
+    if (untouched && !NARRATOR_CHARACTER_IDS.includes(target)) takeSeriesVoice(out, row);
     for (const [k, v] of Object.entries(row)) {
+      if (otherVoice && (SERIES_VOICE_FIELDS as readonly string[]).includes(k)) continue;
       if (k === 'id' || k === 'name' || k === 'aliases' || k === 'notLinkedTo' || k === 'matchedFrom') continue;
       if (k === 'voiceUuid' && slotOff) continue;
       if ((ANALYSIS_OWNED as readonly string[]).includes(k)) continue;

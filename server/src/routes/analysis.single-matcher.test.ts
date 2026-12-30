@@ -348,6 +348,120 @@ describe('#4031 analysis-job harness', { timeout: LOADED_BOX_TIMEOUT_MS }, () =>
     });
   });
 
+  /* #6853 — the same person has a row in each earlier book, so two new rows can be linked to
+     different books; and the linker, unlike the merge, does not ignore accents or joined words. */
+  describe.each(['main', 'subset'] as const)('#6853 (%s): one name across several earlier books', (kind) => {
+    const BODY_PELL = 'The hall was quiet.\n\nNothing moved.';
+    const siblings: string[] = [];
+    afterEach(() => {
+      for (const d of siblings.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    });
+    const found = (id: string, gender: string, name = 'Pell Arden'): typeof WREN_FRESH =>
+      ({ ...WREN_FRESH, id, name, gender, evidence: [{ quote: 'The hall was quiet' }] }) as typeof WREN_FRESH;
+    const voiced = (id: string, gender: string, over: Row = {}): Row => ({
+      id,
+      name: 'Pell Arden',
+      gender,
+      voiceState: 'tuned',
+      voiceId: 'pell-voice',
+      overrideTtsVoices: { qwen: { name: 'v' } },
+      ...over,
+    });
+    const link = (bookId: string, characterId: string) => ({ bookId, characterId, bookTitle: 'B', confidence: 1 });
+    const BOOKS = [
+      { title: 'Book A', position: 0.25 },
+      { title: 'Book B', position: 0.5 },
+      { title: 'Book C', position: 0.75 },
+    ];
+    /* Each book's rows are built from the ids of the books before it. */
+    const library = (...books: Array<(earlier: string[]) => Row[]>) => {
+      const b = seed([], undefined, BODY_PELL);
+      const ids: string[] = [];
+      books.forEach((rows, i) => ids.push(mkSibling(b, rows(ids), siblings, BOOKS[i])));
+      return b;
+    };
+    const castOf = (b: ReturnType<typeof seed>) =>
+      readCast(b.bookDir)
+        .filter((c) => c.id !== 'narrator')
+        .map((c) => {
+          const voices = c.overrideTtsVoices as { qwen?: { name: string } } | undefined;
+          return [c.id, c.gender, !!c.matchedFrom, voices?.qwen?.name ?? null];
+        });
+    const thrice = async (
+      b: ReturnType<typeof seed>,
+      rows: Array<typeof WREN_FRESH>,
+      expected: unknown[],
+      questions = 0,
+    ) => {
+      for (let i = 0; i < 3; i++) {
+        await run(b.manuscriptId, b.bookDir, kind, { roster: [NARR, ...rows], speakerId: rows.map((r) => r.id) });
+        expect(castOf(b)).toEqual(expected);
+        expect(readSuggestions(b.bookDir)).toHaveLength(questions);
+      }
+    };
+
+    it.each([
+      ['the earlier rows agree on the gender', 'male'],
+      ['the first book left the gender open', 'neutral'],
+    ])('two books, the second linked to the first, %s: one male entry with the voice', async (_l, first) => {
+      const b = library(
+        () => [voiced('pell-arden', first)],
+        ([a]) => [voiced('pell-arden', 'male', { voiceState: 'reused', matchedFrom: link(a, 'pell-arden') })],
+      );
+      await thrice(b, [found('pell-arden', 'neutral'), found('pell-arden-2', 'male')], [['pell-arden', 'male', true, 'v']]);
+    });
+
+    it('three books in a chain: one entry', async () => {
+      const back = (id: string, book: string) => ({ voiceState: 'reused', matchedFrom: link(book, id) });
+      const b = library(
+        () => [voiced('pell-a', 'neutral')],
+        ([a]) => [voiced('pell-mid', 'male', back('pell-a', a))],
+        ([, mid]) => [voiced('pell-b', 'male', back('pell-mid', mid))],
+      );
+      await thrice(b, [found('pell-a', 'neutral'), found('pell-b', 'male')], [['pell-a', 'male', true, 'v']]);
+    });
+
+    const apart = [
+      ['pell-a', 'neutral', true, 'v'],
+      ['pell-b', 'male', true, 'w'],
+    ];
+    const other = { voiceId: 'other-voice', overrideTtsVoices: { qwen: { name: 'w' } } };
+
+    it('earlier characters that are not linked to each other: two entries and one question', async () => {
+      const b = library(
+        () => [voiced('pell-a', 'neutral')],
+        () => [voiced('pell-b', 'male', other)],
+      );
+      await thrice(b, [found('pell-a', 'neutral'), found('pell-b', 'male')], apart, 1);
+    });
+
+    it('the user marked the two earlier characters as different people: that wins over the link', async () => {
+      const b = library(
+        () => [voiced('pell-a', 'neutral')],
+        ([a]) => [
+          voiced('pell-b', 'male', {
+            ...other,
+            matchedFrom: link(a, 'pell-a'),
+            notLinkedTo: [{ bookId: a, characterId: 'pell-a' }],
+          }),
+        ],
+      );
+      await thrice(b, [found('pell-a', 'neutral'), found('pell-b', 'male')], apart, 1);
+    });
+
+    it.each([
+      ['an accent', 'Renee Vall', 'Renée Vall'],
+      ['joined words', 'Mac Pell', 'MacPell'],
+    ])('only one row is linked (%s): the entry has its link and voice, in either order', async (_l, plain, linked) => {
+      for (const names of [[plain, linked], [linked, plain]]) {
+        const b = library(() => [voiced('old', 'male', { name: linked })]);
+        const rows = [found('pell-a', 'neutral', names[0]), found('pell-b', 'male', names[1])];
+        await thrice(b, rows, [['pell-a', 'male', true, 'v']]);
+        for (const d of siblings.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
+    });
+  });
+
   /* #6853 — a run finished by another job: the merged entry still takes the known gender. */
   describe('#6853: one name, neutral and known, across two jobs', () => {
     const BODY_PELL = 'The hall was quiet.\n\nNothing moved.';
@@ -2430,22 +2544,27 @@ function editLinesOrEmpty(b: HarnessBook): Record<string, number> {
 
 /** A sibling book earlier in b's series, with the given confirmed cast; its dir is pushed onto
     `cleanup` for the caller's afterEach. */
-function mkSibling(b: HarnessBook, characters: Row[], cleanup: string[]): string {
+function mkSibling(
+  b: HarnessBook,
+  characters: Row[],
+  cleanup: string[],
+  { title = 'Book One', position = 1 }: { title?: string; position?: number } = {},
+): string {
   const seriesDir = dirname(b.bookDir);
   const series = basename(seriesDir);
-  const dir = join(seriesDir, 'Book One');
-  const sibId = makeBookId('Author', series, 'Book One');
+  const dir = join(seriesDir, title);
+  const sibId = makeBookId('Author', series, title);
   mkdirSync(join(dir, '.audiobook'), { recursive: true });
   writeFileSync(
     join(dir, '.audiobook', 'state.json'),
     JSON.stringify({
       bookId: sibId,
       manuscriptId: `sib-${sibId}`,
-      title: 'Book One',
+      title,
       author: 'Author',
       language: 'en',
       series,
-      seriesPosition: 1,
+      seriesPosition: position,
       isStandalone: false,
       manuscriptFile: 'manuscript.md',
       castConfirmed: true,

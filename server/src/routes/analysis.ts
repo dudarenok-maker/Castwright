@@ -223,6 +223,7 @@ import {
   staleReuseLinkKeys,
   type LinkSeriesReuseOptions,
 } from '../workspace/series-reuse-link.js';
+import type { SeriesPerson } from '../store/cast-name-match.js';
 import {
   normaliseForMatch as normaliseForMatchShared,
   matchQuoteInSource,
@@ -1658,9 +1659,10 @@ async function planRunCastIdentity(a: {
   }
   let characters = applyMatchPlan(raw, plan, prior).characters;
 
+  const seriesPeople = new Map<string, SeriesPerson>();
   if (record.bookId) {
     try {
-      const linked = await linkSeriesReuseOnNewRows(record.bookId, characters, plan, undefined, prior);
+      const linked = await linkSeriesReuseOnNewRows(record.bookId, characters, plan, { people: seriesPeople }, prior);
       if (linked > 0) {
         log(
           0,
@@ -1711,7 +1713,7 @@ async function planRunCastIdentity(a: {
 
   return {
     characters,
-    constraints: planConstraintsFor({ roster: characters, plan, prior, history, currentBookId }),
+    constraints: planConstraintsFor({ roster: characters, plan, prior, history, currentBookId, seriesPeople }),
     protectIds: planProtectIdsOf(plan),
     idMap,
     ownLedger: ledgers.kind === 'subset' ? ledgers.own : {},
@@ -2688,6 +2690,7 @@ async function collapseMidRunMerges(a: {
   prior: PriorRow[];
   plan: MatchPlan | undefined;
   currentBookId: string | undefined;
+  seriesPeople?: DedupConstraints['seriesPeople'];
 }): Promise<{
   roster: CharacterOutput[];
   sentences: SentenceOutput[];
@@ -2725,7 +2728,14 @@ async function collapseMidRunMerges(a: {
     roster,
     sentences: remapSentenceIds(a.sentences, idMap),
     plan,
-    constraints: planConstraintsFor({ roster, plan, prior: a.prior, history, currentBookId: a.currentBookId }),
+    constraints: planConstraintsFor({
+      roster,
+      plan,
+      prior: a.prior,
+      history,
+      currentBookId: a.currentBookId,
+      seriesPeople: a.seriesPeople,
+    }),
     protectIds: planProtectIdsOf(plan),
   };
 }
@@ -9365,6 +9375,7 @@ async function runMainAnalyzerJobBody(
       prior: priorCastForMerge as PriorRow[],
       plan: cache.matchPlan,
       currentBookId: recordRef.bookId ?? undefined,
+      seriesPeople: planConstraints.seriesPeople,
     });
     if (collapsed) {
       stage1.characters = collapsed.roster;
@@ -9453,6 +9464,7 @@ async function runMainAnalyzerJobBody(
       prior: priorCastForMerge as PriorRow[],
       plan: cache.matchPlan,
       currentBookId: recordRef.bookId ?? undefined,
+      seriesPeople: planConstraints.seriesPeople,
     });
     if (collapsedAgain) {
       stage1.characters = collapsedAgain.roster;
@@ -11726,6 +11738,7 @@ async function runSubsetAnalyzerJobBody(
       prior: priorCastForMerge as PriorRow[],
       plan: cache.matchPlan,
       currentBookId: record.bookId ?? undefined,
+      seriesPeople: planConstraints.seriesPeople,
     });
     if (collapsed) {
       stage1.characters = collapsed.roster;
@@ -11808,6 +11821,7 @@ async function runSubsetAnalyzerJobBody(
       prior: priorCastForMerge as PriorRow[],
       plan: cache.matchPlan,
       currentBookId: record.bookId ?? undefined,
+      seriesPeople: planConstraints.seriesPeople,
     });
     if (collapsedAgain) {
       stage1.characters = collapsedAgain.roster;

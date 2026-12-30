@@ -5,7 +5,13 @@ import { diminutiveCanonical } from './ru-diminutives.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
 import type { DedupConstraints, NotLinkedEntry, StoredSuggestion } from '../store/reanalysis-types.js';
 import { pairKey } from '../store/cast-merge-suggestions.js';
-import { sameSeriesLink, surerSeriesLink } from '../store/cast-name-match.js';
+import {
+  linksToOnePerson,
+  seriesLinkKey,
+  seriesPersonOf,
+  surerSeriesLink,
+  takeSeriesVoice,
+} from '../store/cast-name-match.js';
 
 const NARRATOR_ID = 'narrator';
 
@@ -79,6 +85,8 @@ interface NodeState {
   declinedIds: Set<string>;
   inherited: NotLinkedEntry[];
   matchedFrom: unknown;
+  declinedVoiceFrom: string[];
+  declinedVoiceUuids: string[];
 }
 
 const compareIds = (x: string, y: string): number =>
@@ -118,7 +126,7 @@ export function dedupeRosterByName(
     state.set(
       ch,
       info?.kind === 'join'
-        ? { priorId: info.priorId, minted: false, members: new Set([ch.id]), candidates: new Set(), declinedIds: new Set(), inherited: [], matchedFrom: undefined }
+        ? { priorId: info.priorId, minted: false, members: new Set([ch.id]), candidates: new Set(), declinedIds: new Set(), inherited: [], matchedFrom: undefined, declinedVoiceFrom: [], declinedVoiceUuids: [] }
         : {
             priorId: null,
             minted: info?.minted ?? false,
@@ -127,6 +135,8 @@ export function dedupeRosterByName(
             declinedIds: new Set(info?.declinedIds ?? []),
             inherited: [...(info?.inheritedDeclines ?? [])],
             matchedFrom: info?.matchedFrom,
+            declinedVoiceFrom: [...(info?.declinedVoiceFrom ?? [])],
+            declinedVoiceUuids: [...(info?.declinedVoiceUuids ?? [])],
           },
     );
   }
@@ -143,7 +153,13 @@ export function dedupeRosterByName(
       [...x.declinedIds].some((id) => holds(y, id)) ||
       x.inherited.some((e) => sameBook(e) && holds(y, typeof e === 'string' ? e : e.characterId)) ||
       (mf != null &&
-        x.inherited.some((e) => typeof e !== 'string' && e.bookId === mf.bookId && e.characterId === mf.characterId))
+        x.inherited.some(
+          (e) =>
+            typeof e !== 'string' &&
+            ((e.bookId === mf.bookId && e.characterId === mf.characterId) ||
+              (e.bookId !== undefined &&
+                !!seriesPersonOf(mf, constraints.seriesPeople)?.rows.includes(seriesLinkKey(e.bookId, e.characterId)))),
+        ))
     );
   };
   /** Why two nodes may not merge, or null when they may. */
@@ -155,12 +171,13 @@ export function dedupeRosterByName(
       return 'join-vs-new';
     }
     if (declines(x, y) || declines(y, x)) return 'declined';
-    /* #6853 — a series link names an earlier character; its confidence may differ between two
-       rows of one name (it counts the gender). `null` is no link, as the series linker reads it. */
+    /* #6853 — two series links conflict only when they lead to different earlier people: the
+       same person has a row in each earlier book, and the confidence counts the gender.
+       `null` is no link, as the series linker reads it. */
     if (
       x.matchedFrom != null &&
       y.matchedFrom != null &&
-      !sameSeriesLink(x.matchedFrom, y.matchedFrom) &&
+      !linksToOnePerson(x.matchedFrom, y.matchedFrom, constraints.seriesPeople) &&
       JSON.stringify(x.matchedFrom) !== JSON.stringify(y.matchedFrom)
     ) {
       return 'matched-from-conflict';
@@ -224,8 +241,14 @@ export function dedupeRosterByName(
     for (const m of sv.declinedIds) sb.declinedIds.add(m);
     sb.priorId = sb.priorId ?? sv.priorId;
     sb.minted = winnerMinted;
+    sb.declinedVoiceFrom.push(...sv.declinedVoiceFrom);
+    sb.declinedVoiceUuids.push(...sv.declinedVoiceUuids);
     /* #6853 — of two links to one earlier character, the merged row keeps the surer one. */
-    if (surerSeriesLink(sb.matchedFrom, sv.matchedFrom)) {
+    /* #6853 — only one of the two may have been linked (the linker does not ignore accents or
+       joined words): its link and voice come across as one set. */
+    if (takeSeriesVoice(base, victim, { from: sb.declinedVoiceFrom, uuids: sb.declinedVoiceUuids })) {
+      sb.matchedFrom = base.matchedFrom ?? sb.matchedFrom;
+    } else if (surerSeriesLink(sb.matchedFrom, sv.matchedFrom)) {
       sb.matchedFrom = sv.matchedFrom;
       base.matchedFrom = sv.matchedFrom as CharacterOutput['matchedFrom'];
     } else sb.matchedFrom = sb.matchedFrom ?? sv.matchedFrom;

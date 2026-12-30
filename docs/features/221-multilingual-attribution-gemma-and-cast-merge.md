@@ -234,8 +234,11 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > `male` and `female`. `neutral` means the text did not say: the group merges and the known gender
 > wins (`mergeCharacterFields`, so also across chapters for one id; the narrator keeps `neutral`).
 > Tier-2a, Tier-3 and the suggestions still treat `neutral` against `male`/`female` as a conflict.
-> A series link refuses a merge only when the two rows are linked to different earlier characters
-> (`bookId` + `characterId`; confidence does not count, `null` is no link, and the surer link is kept).
+> A series link refuses a merge only when the two rows are linked to different earlier people: the
+> linker follows each earlier row's own `matchedFrom` (`SeriesPeople`), and two links are one person
+> when their chains meet and no "not the same person" mark crosses them. Voice ids do not count
+> (#6243). Confidence does not count, `null` is no link. The merged row takes the other's link and
+> voice as one set when it has no voice of its own (`takeSeriesVoice`), never a declined one.
 > The run-start heal of the prior cast (`dedupePriorCastByName`) follows the same split: a group
 > holding both `male` and `female` is left alone (before #6853 it was merged, losing one person).
 > A `neutral` and a known-gender row are still merged there, and the survivor keeps the gender it

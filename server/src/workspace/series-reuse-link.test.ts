@@ -724,3 +724,53 @@ describe('staleReuseLinkKeys / applyStaleLinkPrune', () => {
     expect(reread[1].matchedFrom?.bookId).toBe('some__other__book');
   });
 });
+
+/* #6853 — the earlier rows each link stands for, read from the casts the linker loads. */
+describe('linkSeriesReuseAtAnalysis: the people a link stands for', () => {
+  const key = (book: string, id: string) => `${book}\u0000${id}`;
+  const row = (bookId: string, id: string, over: Record<string, unknown> = {}): LibraryCharacterRecord => ({
+    bookId,
+    bookTitle: bookId,
+    character: { id, name: id, ...over } as LibraryCharacterRecord['character'],
+  });
+  const to = (bookId: string, characterId?: string) => ({ matchedFrom: { bookId, characterId } });
+  const peopleFor = async (library: LibraryCharacterRecord[], bookId: string, characterId: string) => {
+    const people = new Map<string, { rows: readonly string[]; declined: readonly string[] }>();
+    await linkSeriesReuseAtAnalysis(
+      BOOK2,
+      [{ id: 'new', name: 'New', matchedFrom: { bookId, characterId } }],
+      baseOptions({
+        scanLibrary: async () => library,
+        positions: async () => new Map([...library.map((r) => [r.bookId, 1] as const), [BOOK2, 2] as const]),
+        people,
+      }),
+    );
+    return people.get(key(bookId, characterId));
+  };
+
+  it('follows the chain any length back', async () => {
+    const library = [row('c', 'x', to('b', 'y')), row('b', 'y', to('a', 'z')), row('a', 'z')];
+    expect((await peopleFor(library, 'c', 'x'))?.rows).toEqual([key('c', 'x'), key('b', 'y'), key('a', 'z')]);
+  });
+
+  it('stops at a cycle, and keeps the key of a missing row', async () => {
+    const cycle = [row('b', 'x', to('a', 'x')), row('a', 'x', to('b', 'x'))];
+    expect((await peopleFor(cycle, 'b', 'x'))?.rows).toEqual([key('b', 'x'), key('a', 'x')]);
+    expect((await peopleFor([row('b', 'x', to('gone', 'x'))], 'b', 'x'))?.rows).toEqual([
+      key('b', 'x'),
+      key('gone', 'x'),
+    ]);
+  });
+
+  it('reads a link with no character id as the same id', async () => {
+    expect((await peopleFor([row('b', 'x', to('a'))], 'b', 'x'))?.rows).toEqual([key('b', 'x'), key('a', 'x')]);
+  });
+
+  it.each([
+    ['the row declined the voice of that book', row('b', 'x', { ...to('a', 'x'), declinedVoiceFrom: ['a'] }), row('a', 'x')],
+    ['the row is marked as someone else', row('b', 'x', { ...to('a', 'x'), notLinkedTo: [{ bookId: 'a', characterId: 'x' }] }), row('a', 'x')],
+    ['the earlier row is', row('b', 'x', to('a', 'x')), row('a', 'x', { notLinkedTo: [{ bookId: 'b', characterId: 'x' }] })],
+  ])('does not follow a step when %s', async (_label, later, earlier) => {
+    expect((await peopleFor([later, earlier], 'b', 'x'))?.rows).toEqual([key('b', 'x')]);
+  });
+});

@@ -81,8 +81,13 @@ export type PlannedRowInfo =
       inheritedDeclines: readonly NotLinkedEntry[];
       declinedIds: readonly string[];
       matchedFrom?: unknown;
+      /** #3992 "Don't reuse" of the row's candidates: the books and voice uuids declined. */
+      declinedVoiceFrom?: readonly string[];
+      declinedVoiceUuids?: readonly string[];
     };
 export interface DedupConstraints {
   planned: ReadonlyMap<string, PlannedRowInfo>;
   currentBookId?: string;
+  /** #6853 — per series link, the earlier rows it stands for (`SeriesPeople`, cast-name-match.ts). */
+  seriesPeople?: ReadonlyMap<string, { rows: readonly string[]; declined: readonly string[] }>;
 }

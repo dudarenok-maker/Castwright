@@ -694,6 +694,44 @@ describe('dedupeRosterByName — merge refusals (#4031)', () => {
     expect(r.characters.map((x) => (x as any).matchedFrom)).toEqual([link('x', 0.75)]);
   });
 
+  it('#6853: links to two rows of one earlier person merge, unless a row declined one of them', () => {
+    const people = new Map([['b2\u0000x', { rows: ['b2\u0000x', 'b1\u0000x'], declined: [] }]]);
+    const merge = (over: Partial<Extract<PlannedRowInfo, { kind: 'new' }>> = {}) =>
+      dedupeRosterByName(
+        [c({ id: 'a1', name: 'Pell', gender: 'neutral' }), c({ id: 'a2', name: 'Pell', gender: 'male' })] as any,
+        [],
+        {
+          constraints: {
+            ...planned(
+              { a1: newRow({ matchedFrom: link('x', 0.6), ...over }), a2: newRow({ matchedFrom: link('x', 0.6, 'b2') }) },
+              'cur',
+            ),
+            seriesPeople: people,
+          },
+        },
+      );
+    expect(merge().characters).toHaveLength(1);
+    // The row declines the OTHER's link, or a row further back in its chain.
+    for (const bookId of ['b2', 'b1']) {
+      const r = merge({ inheritedDeclines: [{ bookId, characterId: 'x' }] });
+      expect(r.characters).toHaveLength(2);
+      expect(r.refused[0].why).toBe('declined');
+    }
+  });
+
+  it('#6853: a voice the candidates declined does not come across with the merge', () => {
+    const second = { id: 'a2', name: 'Pell', gender: 'male', matchedFrom: link('x', 1), voiceUuid: 'u', overrideTtsVoices: { qwen: { name: 'q' } } };
+    const voiceOf = (over: Partial<Extract<PlannedRowInfo, { kind: 'new' }>>) =>
+      (
+        dedupeRosterByName([c({ id: 'a1', name: 'Pell', gender: 'male' }), c({ ...second })] as any, [], {
+          constraints: planned({ a1: newRow(over), a2: newRow({ matchedFrom: link('x', 1) }) }),
+        }).characters[0] as any
+      ).overrideTtsVoices;
+    expect(voiceOf({})).toEqual(second.overrideTtsVoices);
+    expect(voiceOf({ declinedVoiceFrom: ['b1'] })).toBeUndefined();
+    expect(voiceOf({ declinedVoiceUuids: ['u'] })).toBeUndefined();
+  });
+
   it('item 1: two new rows whose candidates hold a notSamePerson record stay separate', () => {
     const chars = [c({ id: 'a1', name: 'Анна', gender: 'female' }), c({ id: 'a2', name: 'Анна', gender: 'female' })];
     const r = dedupeRosterByName(chars as any, [], {

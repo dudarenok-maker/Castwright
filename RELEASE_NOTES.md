@@ -2,7 +2,7 @@
 
 **What's new in 1.19.0**
 
-- **One character no longer turns up twice in your cast under the same name.** It happened when Castwright could tell that a character was a man or a woman in one part of the book, but not in another. Analyse a new book and you get one entry with one voice. If a book you analysed before shows one as neutral, you can set it on the character’s profile. (#6853)
+- **One character no longer turns up twice in your cast under the same name.** It happened when Castwright could tell that a character was a man or a woman in one part of the book, but not in another. Analyse a new book and you get one entry with one voice, unless earlier books in the series list them as two different characters. If a book you analysed before shows one as neutral, you can set it on the character’s profile. (#6853)
 - **Analysing a book again no longer folds a man and a woman with the same name into one character.** One of them used to lose their voice, and their lines could go to the other person. (#6853)
 - **Fix audio and Regenerate now offer a chapter to the right characters as soon as it is generated.** After you moved lines to another character, or merged two, you had to reload the page first. Opening another screen while one is still loading no longer jumps back, and clicking a suggested merge twice no longer says it failed. (#5609)
 - **Buttons, icons, labels and warnings are easier to read, above all in the dark theme.** (#6806, #6801)
