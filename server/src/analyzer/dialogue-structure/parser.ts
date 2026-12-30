@@ -1232,8 +1232,10 @@ function tailAfter(text: string, stop: RegExp): string {
 
 /** #6720 — a term quoted inside narration. It takes a positive sign of one: the narrator
     reads a term, and a spoken line taken for a term overrules a model that had it right,
-    so whatever shows no sign stays speech. */
-function isQuotedTerm(line: string, run: QuoteRun, index: NameIndex): boolean {
+    so whatever shows no sign stays speech. A `…字` known by a new sign alone is only
+    `mentioned`: it stays in the narration, and still ends the tag of the line beside it, as
+    the quoted piece did before. One with a written sign bounds nothing. */
+function isQuotedTerm(line: string, run: QuoteRun, index: NameIndex): 'written' | 'mentioned' | false {
   const conv = index.conventions;
   const interior = line.slice(run.start + run.openLen, run.end - run.closeLen);
   if (!conv.quotedTermMaxChars || interior.length > conv.quotedTermMaxChars) return false;
@@ -1254,7 +1256,8 @@ function isQuotedTerm(line: string, run: QuoteRun, index: NameIndex): boolean {
     MENTIONED_RE.test(left) ||
     (OPENING_POINTER_RE.test(left) && REMARK_ON_WORD_RE.test(right.slice(sign!.length)));
   const mentioned = counted && pointedAt() && !VOICED_RE.test(`${before} ${behind}`);
-  if (counted && !mentioned && !WRITTEN_RE.test(left) && !TERM_AHEAD_RE.test(left)) return false;
+  const written = WRITTEN_RE.test(left) || TERM_AHEAD_RE.test(left);
+  if (counted && !mentioned && !written) return false;
   /* The opening mark stays in, so `却说“…”` is not read as a storyteller's opener. */
   const mark = line.slice(run.start, run.start + run.openLen);
   if (hasStem(`${before}${mark} ${behind}`, conv.speechVerbStems, index)) return false;
@@ -1263,7 +1266,8 @@ function isQuotedTerm(line: string, run: QuoteRun, index: NameIndex): boolean {
   const beside = mentioned
     ? `${clauseBefore}${mark} ${clauseBehind}`
     : `${before}${mark} ${behind}`;
-  return !hasStem(beside, conv.beatVerbStems, index);
+  if (hasStem(beside, conv.beatVerbStems, index)) return false;
+  return counted && !written ? 'mentioned' : 'written';
 }
 
 /** Quote-language (en, de) + embedded-quote (ru/fr «…») narration branch:
@@ -1296,24 +1300,40 @@ function parseQuoteParagraph(
   /* The line as the verb and name searches read it: a mentioned term stays in its gap, but
      is no verb and names nobody. Same length, so every offset holds. */
   let read = line;
+  /* The same spans with each mentioned term still cutting the narration, as a piece of
+     speech that is not emitted: who speaks a line is searched here. The lines are the same
+     objects in both lists. */
+  const search: SpanEvidence[] = [];
+  let searched = 0;
+  const searchUpTo = (end: number): void => {
+    if (end > searched) search.push({ kind: 'narration', start: base + searched, end: base + end });
+  };
   for (const run of runs) {
     /* #6028: an embedded fragment stays inside the surrounding narration span —
        `cursor` does not advance, so the next gap starts where this one did. */
     if (isEmbeddedNarrationQuote(line, run, conv)) continue;
-    if (isQuotedTerm(line, run, index)) {
-      const from = run.start + run.openLen;
-      const to = run.end - run.closeLen;
+    const term = isQuotedTerm(line, run, index);
+    const from = run.start + run.openLen;
+    const to = run.end - run.closeLen;
+    if (term) {
       read = read.slice(0, from) + '□'.repeat(to - from) + read.slice(to);
+      if (term === 'mentioned') {
+        searchUpTo(run.start);
+        search.push({ kind: 'speech', start: base + from, end: base + to });
+        searched = run.end;
+      }
       continue;
     }
     emitted++;
     if (run.start > cursor) spans.push({ kind: 'narration', start: base + cursor, end: base + run.start });
-    const interiorStart = run.start + run.openLen;
-    const interiorEnd = run.end - run.closeLen;
-    spans.push(...parseDialogueSpans(line.slice(interiorStart, interiorEnd), base + interiorStart, 0, index));
-    cursor = run.end;
+    const inside = parseDialogueSpans(line.slice(from, to), base + from, 0, index);
+    spans.push(...inside);
+    searchUpTo(run.start);
+    search.push(...inside);
+    cursor = searched = run.end;
   }
   if (cursor < line.length) spans.push({ kind: 'narration', start: base + cursor, end: base + line.length });
+  searchUpTo(line.length);
 
   // Only a gap ADJACENT TO A REAL QUOTE RUN may be reclassified `narration`→`tag`.
   // When no run was emitted (none found, or every one skipped as embedded),
@@ -1322,7 +1342,7 @@ function parseQuoteParagraph(
   // reclassified, however many verb/beat stems ("smiled", "added", …) it
   // happens to contain.
   if (emitted > 0) {
-    for (const s of spans) {
+    for (const s of [...spans, ...search]) {
       if (s.kind !== 'narration') continue;
       const gap = read.slice(s.start - base, s.end - base);
       const hasSpeechVerb = hasStem(gap, conv.speechVerbStems, index);
@@ -1335,7 +1355,7 @@ function parseQuoteParagraph(
       if (!hasSpeechVerb) (s as SpanEvidence & { weakTag?: boolean }).weakTag = true;
     }
   }
-  anchorSpansFromTags(spans, read, base, index);
+  anchorSpansFromTags(search, read, base, index);
 
   const kind = spans.some((s) => s.kind === 'speech') ? 'dialogue' : 'narration';
   return { start: base, end: base + line.length, kind, spans };

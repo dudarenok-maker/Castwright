@@ -3386,3 +3386,68 @@ describe('parser — review of PR #6863', () => {
     expect(speech(body)).toEqual([]);
   });
 });
+
+describe('parser — a mentioned term bounds the search for who speaks (PR #6863)', () => {
+  const idx = buildNameIndex(
+    [
+      { id: 'wang', name: '王明' },
+      { id: 'li', name: '李华', aliases: ['李華'] },
+    ],
+    conventionsFor('zh')!,
+  );
+  const speech = (body: string) =>
+    spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId ?? 'nobody');
+
+  it.each([
+    /* The verb of saying beside the line answers, and a later name does not. */
+    ['li', '“他死了。”李华说。她想起“娘”字，王明点了点头。'],
+    ['li', '「他死了。」李華說。她想起「娘」字，王明點了點頭。'],
+    ['nobody', '“这是谁？”少年问。她想起“娘”字，王明点了点头。'],
+    ['nobody', '「這是誰？」少年問。她想起「娘」字，王明點了點頭。'],
+    /* Two terms in one gap: the first one bounds it. */
+    ['li', '“他死了。”李华说。她想起“娘”字，又想起“爹”字，王明点了点头。'],
+    ['li', '「他死了。」李華說。她想起「娘」字，又想起「爹」字，王明點了點頭。'],
+    /* The term directly behind the narration's first word. */
+    ['li', '“他死了。”李华说。想起“娘”字，王明点了点头。'],
+    ['li', '「他死了。」李華說。想起「娘」字，王明點了點頭。'],
+    /* Nothing beside the line names anybody, so a name behind the term does not either. */
+    ['nobody', '“走。”她想起“娘”字，王明点了点头。'],
+    ['nobody', '「走。」她想起「娘」字，王明點了點頭。'],
+    ['nobody', '“走。”她想起“娘”字。李华说道。'],
+    ['nobody', '「走。」她想起「娘」字。李華說道。'],
+    ['nobody', '“走。”想起“娘”字。王明点了点头。'],
+    ['nobody', '「走。」想起「娘」字。王明點了點頭。'],
+    /* A nod in front of the term still names, though the same name stands behind it. */
+    ['wang', '“走。”王明笑了，想起“娘”字。李华说道。'],
+    ['wang', '「走。」王明笑了，想起「娘」字。李華說道。'],
+    /* A tag in front of a line: the stretch behind the last term. */
+    ['li', '王明想起“娘”字。李华道：“走。”'],
+    ['li', '王明想起「娘」字。李華道：「走。」'],
+    ['nobody', '李华说。王明想起“娘”字：“走。”'],
+    ['nobody', '李華說。王明想起「娘」字：「走。」'],
+    ['li', '王明想起“娘”字。想起“爹”字。李华道：“走。”'],
+    ['li', '王明想起「娘」字。想起「爹」字。李華道：「走。」'],
+    /* A written word does not bound the search: the narrator's sentence runs on. */
+    ['wang', '“走。”看着“滚”字。王明笑了。'],
+    ['wang', '「走。」看著「滾」字。王明笑了。'],
+  ])('who speaks, with a term in the narration (%s): %s', (who, body) => {
+    expect(speech(body)).toEqual([who]);
+  });
+
+  /* A verb of saying in the term's own sentence: the piece is speech, not a term. */
+  it.each([
+    '“走。”王明看着“滚”字说。',
+    '「走。」王明看著「滾」字說。',
+    '王明想起“娘”字道：“走。”',
+    '王明想起「娘」字道：「走。」',
+  ])('a tag across a quoted word keeps it speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(2);
+  });
+
+  it('the narration is still one span across the term', () => {
+    const [p] = parseChapterStructure('“他死了。”李华说。她想起“娘”字，王明点了点头。', idx);
+    expect(p.spans.map((s) => s.kind)).toEqual(['speech', 'tag']);
+  });
+});
