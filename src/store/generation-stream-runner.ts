@@ -339,6 +339,7 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
          store, not over any view's props, so generation continues after the
          Generate view unmounts. */
       getChapters: () => store.getState().chapters.chapters,
+      holdsBook: () => selectHoldsChapterRows(store.getState(), bookId),
       /* Each stream binds its own composite key so a tick is always
          attributable to the right (book, chapter) even with several streams
          running. */

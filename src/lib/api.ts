@@ -680,6 +680,8 @@ export interface StreamArgs {
         back to a synthetic per-line average. */
     duration?: string;
   }>;
+  /** Mock-only: false once `getChapters` returns another book's rows. */
+  holdsBook?: () => boolean;
   onTick: (ev: GenerationTick & { type: GenerationTick['type'] }) => void;
   /** Mock-only: number of chapters to keep in-flight in parallel. Mirrors the
       server's `GEN_WORKERS` (default 1 — see plan 87 archive). The
@@ -1952,11 +1954,21 @@ function safeOnTick(onTick: StreamArgs['onTick']): StreamArgs['onTick'] {
   };
 }
 
+/* The server reads `completedSlugs` from the audio on disk, so a later
+   book-state read has to show a chapter the mock has rendered. */
+function mockMarkRendered(bookId: string, chapterId: number): void {
+  const prev = MOCK_BOOK_STATES.get(bookId);
+  const slug = prev?.state.chapters.find((c) => c.id === chapterId)?.slug;
+  if (!prev || !slug || prev.completedSlugs.includes(slug)) return;
+  MOCK_BOOK_STATES.set(bookId, { ...prev, completedSlugs: [...prev.completedSlugs, slug] });
+}
+
 function mockStreamGeneration({
   bookId,
   chapterIds,
   review,
   getChapters,
+  holdsBook,
   onTick: rawOnTick,
   mockGenConcurrency,
 }: StreamArgs): () => void {
@@ -2013,8 +2025,16 @@ function mockStreamGeneration({
      chapter; only that chapter's completion is asked about review. */
   const reviewChapterId = review && chapterIds?.length === 1 ? chapterIds[0] : null;
 
+  /* The server renders its own copy of the book, whatever the page shows. While
+     the page shows another book, advance the last rows seen of this one. */
+  let ownRows: ReturnType<NonNullable<StreamArgs['getChapters']>> = [];
+
   const tick = () => {
-    const chapters = getChapters?.() ?? [];
+    const away = holdsBook?.() === false && ownRows.length > 0;
+    const chapters = away ? ownRows : (getChapters?.() ?? []);
+    if (holdsBook?.()) {
+      ownRows = chapters.filter((c) => chapterIds?.includes(c.id)).map((c) => ({ ...c }));
+    }
     const inFlight = chapters.filter((c) => c.state === 'in_progress');
     const queued = chapters.filter((c) => c.state === 'queued');
 
@@ -2065,6 +2085,8 @@ function mockStreamGeneration({
          pre-canned duration when present; falls back to a synthetic
          ~5 s-per-line value otherwise. */
       const isComplete = nextProgress >= 1;
+      if (away) Object.assign(active, { progress: nextProgress, state: isComplete ? 'done' : 'in_progress' });
+      if (isComplete) mockMarkRendered(bookId, active.id);
       const mockDurationSec =
         active.duration && active.duration !== '00:00'
           ? parseDuration(active.duration)
@@ -2113,6 +2135,7 @@ function mockStreamGeneration({
     const slotsToFill = Math.max(0, targetK - stillInFlight);
     const toPromote = queued.slice(0, Math.min(slotsToFill, queued.length));
     for (const nextUp of toPromote) {
+      if (away) nextUp.state = 'in_progress';
       onTick({
         type: 'progress',
         chapterId: nextUp.id,
