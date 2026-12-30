@@ -191,6 +191,17 @@ const libraryEntry = (provenance = 'designed') =>
     tags: [],
     pinned: false,
     engines: {},
+    ...(provenance === 'cloned'
+      ? {
+          consent: {
+            personName: 'Ada',
+            relationship: 'self',
+            permittedUse: 'personal',
+            attestedBy: 'user',
+            attestedAt: '2026-01-01T00:00:00.000Z',
+          },
+        }
+      : {}),
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
   });
@@ -220,11 +231,12 @@ beforeAll(async () => {
   const { qwenVoiceRouter } = await import('./qwen-voice.js');
   const { voicesRouter } = await import('./voices.js');
   const { voiceLibraryRouter } = await import('./voice-library.js');
+  const { bookStateRouter } = await import('./book-state.js');
   ({ writeEntry } = await import('../workspace/voice-library.js'));
   ({ makeBookId, qwenVoicePtPath: ptPath } = await import('../workspace/paths.js'));
   app = express();
   app.use(express.json());
-  for (const router of [castDesignRouter, singleDesignRouter, qwenVoiceRouter]) app.use('/api/books', router);
+  for (const router of [castDesignRouter, singleDesignRouter, qwenVoiceRouter, bookStateRouter]) app.use('/api/books', router);
   app.use('/api/voices', voicesRouter);
   app.use('/api/voice-library', voiceLibraryRouter);
 });
@@ -626,6 +638,75 @@ describe('a Save that finishes what an earlier one did not', () => {
       }
     },
   );
+});
+
+/* #6886 -- what the drawer sends after a Keep over a My voice (profile-drawer.test.tsx, "a voice
+   chosen with Keep"): its cast save, right away or, over a clone, after the unassign. */
+describe('Keep over a My voice', () => {
+  /** The autosave: the rows as the page got them, with one changed. `drop`: the unassigned entry. */
+  async function castSave(t: string, id: string, kept: { voiceId: string; voiceUuid?: string }, drop?: string) {
+    const read = await request(app).get(`/api/books/${bookId(t)}/state`);
+    const characters = (read.body.cast.characters as Row[]).map((c) => {
+      if (c.id !== id) return c;
+      const slots = Object.entries(c.overrideTtsVoices as Row).filter(([, slot]) => slot.libraryUuid !== drop);
+      const borrowedVoice = c.borrowedVoice && { ...c.borrowedVoice, overrideTtsVoices: {} };
+      return { ...c, borrowedVoice, voiceUuid: kept.voiceUuid ?? c.voiceUuid, overrideTtsVoices: { ...Object.fromEntries(slots), qwen: { name: kept.voiceId } } };
+    });
+    return request(app).put(`/api/books/${bookId(t)}/state`).send({ slice: 'cast', patch: { characters } });
+  }
+  const shown = async (t: string, id: string) => {
+    const read = await request(app).get(`/api/books/${bookId(t)}/state`);
+    return (read.body.cast.characters as Row[]).find((c) => c.id === id)!.overrideTtsVoices.qwen;
+  };
+  const start = async (provenance: 'designed' | 'cloned', wrens: Row) => {
+    await libraryEntry(provenance);
+    writePt('qwen-lib-1', 'LIBRARY-VOICE');
+    writeBook(ONE, [bob(onLibrary('lib-1'))]);
+    writeBook(TWO, [wren(wrens)]);
+  };
+  const cases = [
+    ['her own', () => onLibrary('lib-1')],
+    ['her own, linked', () => ({ ...onLibrary('lib-1'), ...follows(ONE, 'bob') })],
+    ['lent by the link', () => follows(ONE, 'bob')],
+  ] as const;
+
+  it.each(cases)('counts without a Save: %s', async (_label, row) => {
+    await start('designed', row());
+    const kept = await keep(TWO, 'wren');
+    expect((await castSave(TWO, 'wren', kept)).status).toBe(200);
+    expect(played(TWO, 'wren')).toBe(NEW);
+    expect(await shown(TWO, 'wren')).toEqual({ name: kept.voiceId });
+    expect(played(ONE, 'bob')).toBe('LIBRARY-VOICE');
+    expect(readPt('qwen-lib-1')).toBe('LIBRARY-VOICE');
+  });
+
+  it.each(cases.slice(1))('a Save after it still reaches the others: %s', async (_label, row) => {
+    await start('designed', row());
+    const kept = await keep(TWO, 'wren');
+    await castSave(TWO, 'wren', kept);
+    await save(TWO, 'wren', { libraryUuid: 'lib-1' }, kept.voiceId);
+    expect((await castSave(TWO, 'wren', kept)).status).toBe(200);
+    expect([played(ONE, 'bob'), played(TWO, 'wren')]).toEqual([NEW, NEW]);
+  });
+
+  it('a clone of her own: Save takes it off before the two writes', async () => {
+    const slots = { ...onLibrary('lib-1').overrideTtsVoices, coqui: { name: 'xtts-lib-1', libraryUuid: 'lib-1', provenance: 'cloned' } };
+    slots.qwen.provenance = 'cloned';
+    await start('cloned', { ttsEngine: 'qwen', overrideTtsVoices: slots });
+    const kept = await keep(TWO, 'wren');
+    expect((await castSave(TWO, 'wren', kept, 'lib-1')).status).toBe(409);
+    expect(played(TWO, 'wren')).toBe('LIBRARY-VOICE');
+
+    const off = await request(app).delete('/api/voice-library/lib-1/assign').query({ bookId: bookId(TWO), characterId: 'wren' });
+    expect(off.body).toEqual({ cleared: ['qwen', 'coqui'] });
+    await save(TWO, 'wren', { libraryUuid: 'lib-1' }, kept.voiceId);
+    expect(readRow(TWO, 'wren')).toMatchObject({ ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: kept.voiceId } } });
+    const page = await request(app).get(`/api/books/${bookId(TWO)}/state`);
+    expect((await request(app).put(`/api/books/${bookId(TWO)}/state`).send({ slice: 'cast', patch: page.body.cast })).status).toBe(200);
+    expect(readRow(TWO, 'wren').overrideTtsVoices).toEqual({ qwen: { name: kept.voiceId } });
+    expect(played(TWO, 'wren')).toBe(NEW);
+    expect(readPt('qwen-lib-1')).toBe('LIBRARY-VOICE');
+  });
 });
 
 describe('the edges of the write', () => {

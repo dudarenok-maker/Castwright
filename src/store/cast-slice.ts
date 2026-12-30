@@ -400,7 +400,8 @@ export const castSlice = createSlice({
        redux so the cast row flips "Needs voice" → "Designed" live as the bulk
        job streams each `character_designed` event (the server already persisted
        it to cast.json). No-op for an unknown character; preserves any existing
-       variants under the qwen slot. */
+       variants under the qwen slot. #6886 — a My voice in the slot is replaced, as the
+       server does (`applyOverrideToCastFiles`); a clone keeps its marks there and here. */
     setQwenOverrideName: (s, a: PayloadAction<{ characterId: string; voiceId: string }>) => {
       const { characterId, voiceId } = a.payload;
       const c = s.characters.find((x) => x.id === characterId);
@@ -409,6 +410,10 @@ export const castSlice = createSlice({
       const otv = (c.overrideTtsVoices ??= {});
       const qwen = (otv.qwen ??= { name: '' });
       qwen.name = voiceId;
+      if (qwen.provenance !== 'cloned' && voiceId !== `qwen-${qwen.libraryUuid}`) {
+        delete qwen.libraryUuid;
+        delete qwen.provenance;
+      }
     },
     /* fs-38 Wave 3c Task 26 — engine-parameterised sibling of
        setQwenOverrideName. The "use a My-voices entry" assign flow (profile

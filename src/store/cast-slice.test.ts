@@ -2305,6 +2305,17 @@ describe('castSlice — a row that borrows a linked book\'s voice (#6259)', () =
     });
   });
 
+  it.each([
+    ['a My voice', 'designed' as const, 'qwen-new', { name: 'qwen-new' }],
+    ['the same My voice', 'designed' as const, 'qwen-lib', { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' }],
+    ['a clone', 'cloned' as const, 'qwen-new', { name: 'qwen-new', libraryUuid: 'lib', provenance: 'cloned' }],
+  ])('a designed voice over %s, as the server writes it (#6886)', (_label, provenance, voiceId, qwen) => {
+    const own = makeChar('bob', { overrideTtsVoices: { qwen: { name: 'qwen-lib', libraryUuid: 'lib', provenance } } });
+    const state = baseState([own]) as unknown as ReturnType<typeof castSlice.reducer>;
+    const next = castSlice.reducer(state, castActions.setQwenOverrideName({ characterId: 'bob', voiceId }));
+    expect(next.characters[0].overrideTtsVoices).toEqual({ qwen });
+  });
+
   it('a first uuid is no fork, whichever of the two arrives first', () => {
     const bob = after(
       castActions.setCharacterVoiceUuid({ characterId: 'bob', voiceUuid: 'u-new' }),

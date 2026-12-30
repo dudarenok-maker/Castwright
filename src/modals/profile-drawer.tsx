@@ -239,6 +239,12 @@ const AGE_OPTIONS: Array<{ value: CharAgeRange; label: string }> = [
   { value: 'elderly', label: 'Elderly' },
 ];
 
+/** A cloned Qwen voice assigned to the row itself, not lent by its link. */
+const ownClone = (c: Character | undefined) => {
+  const slot = c?.borrowedVoice?.overrideTtsVoices?.qwen ? undefined : c?.overrideTtsVoices?.qwen;
+  return slot?.provenance === 'cloned' ? slot : undefined;
+};
+
 export function ProfileDrawer({
   character,
   voice,
@@ -404,6 +410,9 @@ export function ProfileDrawer({
   const [persona, setPersona] = useState<string>(character.voiceStyle ?? '');
   const personaRef = useRef(persona);
   personaRef.current = persona;
+  /* The caller's onSave writes the whole cast: after a wait, use the one of the latest render. */
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
   const [personaBusy, setPersonaBusy] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
   /* #6243 — an old "Assign" left some rows with another character's voice id and
@@ -661,8 +670,9 @@ export function ProfileDrawer({
          when the qwen slot is the one that just went, or the drawer keeps
          offering Play/redesign against a voice this character no longer has.
          Guarded on the slot having actually pointed at THIS voice, matching
-         the reducer's own predicate. */
-      if (character.overrideTtsVoices?.qwen?.libraryUuid === voiceUuid) {
+         the reducer's own predicate. #6886 — and still the voice in this drawer:
+         a Keep over a clone stays chosen when the clone is removed. */
+      if (character.overrideTtsVoices?.qwen?.libraryUuid === voiceUuid && !keptOver(voiceUuid)) {
         setDesignedVoiceId(null);
         setStagedVoiceUuid(undefined);
       }
@@ -1176,20 +1186,18 @@ export function ProfileDrawer({
      voiceId into local state so the card flips to "designed" and the sample
      unblocks. (v1 does NOT auto-play the audition — the user clicks "Play 12s
      sample".) Ignore `-preview` names (those belong to a staged re-design that
-     the A/B compare resolves). */
+     the A/B compare resolves).
+     #6886 — only when the store's name CHANGES: run on a change of
+     `designedVoiceId` too, this put the old voice back right after a Keep. */
   const qwenOverrideName = useAppSelector(
     (s) =>
       s.cast.characters.find((c) => c.id === character.id)?.overrideTtsVoices?.qwen?.name ?? null,
   );
   useEffect(() => {
-    if (
-      qwenOverrideName &&
-      qwenOverrideName !== designedVoiceId &&
-      !qwenOverrideName.endsWith('-preview')
-    ) {
+    if (qwenOverrideName && !qwenOverrideName.endsWith('-preview')) {
       setDesignedVoiceId(qwenOverrideName);
     }
-  }, [qwenOverrideName, designedVoiceId]);
+  }, [qwenOverrideName]);
 
   /* Re-design completion: when the slice flips to `ready-to-compare` for this
      character, open the A/B compare seeded from the staged preview. */
@@ -1202,6 +1210,44 @@ export function ProfileDrawer({
       });
     }
   }, [singleDesign, voiceCompareInitial]);
+
+  /* #6886 — Keep over a designed voice replaces the file the row plays, so it counts without a
+     Save. A row whose slot names another voice (a My voice, a voice under an older name) gets the
+     same here: its slot takes the kept voice, and the autosave writes it. A row with no voice
+     waits for Save, and so does a clone of the row's own (`takeCloneOff`). */
+  function keepInRow(voiceId: string, voiceUuid: string | undefined) {
+    const row = () => store.getState().cast.characters.find((c) => c.id === character.id);
+    const slot = row()?.overrideTtsVoices?.qwen;
+    if (!slot?.name || (slot.name === voiceId && !slot.libraryUuid) || ownClone(row())) return;
+    dispatch(castActions.setQwenOverrideName({ characterId: character.id, voiceId }));
+    const kept = row()!;
+    dispatch(castActions.updateCharacter({ ...kept, voiceUuid: voiceUuid ?? kept.voiceUuid }));
+  }
+
+  /* #6886 — was a voice kept in this drawer, and is it still chosen, not this My voice? */
+  function keptOver(libraryUuid: string) {
+    return redesignApprovedRef.current && designedVoiceId !== `qwen-${libraryUuid}`;
+  }
+
+  /* #6886 — a Save of a voice kept over a clone. The server leaves a clone on its row until it is
+     unassigned: it refuses a cast save that replaces one, and its series write keeps it. False when
+     that failed, and then nothing is saved. */
+  async function takeCloneOff(libraryUuid: string): Promise<boolean> {
+    if (!bookId || libraryActionBusy) return false;
+    setLibraryActionError(null);
+    setLibraryActionBusy('unassign');
+    try {
+      await dispatch(
+        unassignVoice({ voiceUuid: libraryUuid, bookId, characterId: character.id }),
+      ).unwrap();
+      return true;
+    } catch (e) {
+      setLibraryActionError((e as Error).message || 'Could not remove the cloned voice.');
+      return false;
+    } finally {
+      setLibraryActionBusy(null);
+    }
+  }
 
   function onSelectEngine(next: EngineChoice) {
     setEngineChoice(next);
@@ -1691,6 +1737,7 @@ export function ProfileDrawer({
                       dispatch(
                         castActions.clearCharacterEmotionVariants({ characterId: character.id }),
                       );
+                      keepInRow(voiceId, approvedUuid);
                     }
                     if (bookId) void dispatch(refreshEmotionVariants(bookId, character.id));
                     setVoiceCompareInitial(null);
@@ -2352,7 +2399,7 @@ export function ProfileDrawer({
             variant="dark"
             softDisabled={readOnly}
             title={readOnly ? CAST_EDITS_PAUSED_TOOLTIP : undefined}
-            onClick={() => {
+            onClick={async () => {
               if (readOnly) return;
               /* Per-character engine (plan 108): 'default' clears the
                  field (use the project default); a real engine pins it. */
@@ -2375,6 +2422,9 @@ export function ProfileDrawer({
                 engineChoice === 'qwen' && !keepsBorrowedVoice
                   ? (designedVoiceId ?? undefined)
                   : undefined;
+              const cloneId = qwenVoiceId && ownClone(character)?.libraryUuid;
+              const cloneOff = cloneId && keptOver(cloneId) ? cloneId : undefined;
+              if (cloneOff && !(await takeCloneOff(cloneOff))) return;
               /* A picked voice is the row's own, so nothing borrowed stays beside it. */
               const base = qwenVoiceId ? withoutBorrowedVoice(character) : character;
               const next: Character = {
@@ -2391,14 +2441,22 @@ export function ProfileDrawer({
                   (engineChoice === 'qwen' || lockedToQwen) ? (charModelKey ?? null) : null,
               };
               if (engineChoice === 'qwen' && qwenVoiceId) {
+                /* #6886 — the slots the server cleared with the clone. */
+                const slots = cloneOff
+                  ? Object.fromEntries(
+                      Object.entries(base.overrideTtsVoices ?? {}).filter(
+                        ([, slot]) => slot?.libraryUuid !== cloneOff,
+                      ),
+                    )
+                  : base.overrideTtsVoices;
                 next.overrideTtsVoices = {
-                  ...(base.overrideTtsVoices ?? {}),
+                  ...(slots ?? {}),
                   /* Preserve the existing qwen slot (esp. designed emotion
                      `variants`, fs-25/fs-34) when re-pinning the base name —
                      a bare `{ name: qwenVoiceId }` dropped variants, and the
                      onSave → setCharacters persist then erased them from
                      cast.json (the server-written variant clobbered on Save). */
-                  qwen: { ...(base.overrideTtsVoices?.qwen ?? {}), name: qwenVoiceId },
+                  qwen: { ...(slots?.qwen ?? {}), name: qwenVoiceId },
                 };
                 /* srv-43 — stagedVoiceUuid (seeded on design/tune approve,
                    line ~1105) was previously ONLY read by the in-drawer
@@ -2505,7 +2563,7 @@ export function ProfileDrawer({
                     );
                   });
               }
-              onSave(next, { hadConflict: hasConflict });
+              onSaveRef.current(next, { hadConflict: hasConflict });
             }}
           >
             Save changes
