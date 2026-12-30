@@ -474,7 +474,7 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
       mkdirSync(localDir(), { recursive: true });
       writeFileSync(local(), 'older copy');
     };
-    beforeEach(() => rmSync(localDir(), { recursive: true, force: true }));
+    beforeEach(() => rmSync(localDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
     it('still downloads, keeps the older copy and says so', async () => {
       olderCopy();

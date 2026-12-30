@@ -745,7 +745,7 @@ describe('buildPortableBundle: cast and text corrections (#6396)', () => {
 
   it('backs up a book with none of the optional files (#6714)', async () => {
     const { dir, state } = book([]);
-    rmSync(audioDir(dir), { recursive: true, force: true });
+    rmSync(audioDir(dir), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     const result = await buildPortableBundle(dir, state);
     expect(result.entries).toEqual(['MANIFEST.json', 'state.json', 'manuscript.txt']);
   });
