@@ -416,8 +416,9 @@ describe('envCleanupCandidateKeysFromFileContent — ambient-shadowing fix (#219
     }
   });
 
-  it('#6658 - keeps an explicit Gemini structured-output line at the default: removing it changes short replies', () => {
+  it('#6658 - a Gemini structured-output json line is a chosen mode; only an auto line is redundant', () => {
     expect(envCleanupCandidateKeysFromFileContent('ANALYZER_GEMINI_STRUCTURED_OUTPUT=json\n')).toEqual([]);
+    expect(envCleanupCandidateKeysFromFileContent('ANALYZER_GEMINI_STRUCTURED_OUTPUT=auto\n')).toEqual(['analyzer.gemini.structuredOutput']);
   });
 
   it('marks as candidate when file value equals default', () => {

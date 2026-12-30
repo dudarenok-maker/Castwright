@@ -22,10 +22,23 @@ export function describeTestOutcome(entry: AnalyzerCatalogEntry): string | null 
      'configured'-scope Test, then the endpoint switched mode), so the line must not claim
      it was. `tested` is the date of the Test that recorded that verdict (`outcomeTestedAt`,
      5.4-D2), which a merged record can hold older than its newest `testedAt`. */
-  const { mode, outcome, label } = entry.structuredOutput;
+  const { mode, outcome, label, shortReply } = entry.structuredOutput;
   if (!outcome) return `${mode} · not tested in this mode · last test ${record.testedAt.slice(0, 10)}`;
   const testedAt = (entry.structuredOutput.outcomeTestedAt ?? record.testedAt).slice(0, 10);
-  return `${outcome === 'rejected' ? `${mode} · rejected` : label} · tested ${testedAt}`;
+  /* #6658 — with two modes `label` is the run label, which is not a Test verdict: the main part
+     names `mode` alone and the short reply gets its own verdict. */
+  const main = outcome === 'rejected' ? `${mode} · rejected` : shortReply ? mode : label;
+  return `${main} · tested ${testedAt}${shortReply ? ` · ${describeShortReply(shortReply, testedAt)}` : ''}`;
+}
+
+function describeShortReply(
+  short: NonNullable<AnalyzerCatalogEntry['structuredOutput']['shortReply']>,
+  mainTestedAt: string,
+): string {
+  if (!short.outcome) return `short replies: ${short.mode} not tested`;
+  const text = short.outcome === 'rejected' ? `${short.mode} rejected, sent as json` : short.label;
+  const testedAt = short.outcomeTestedAt?.slice(0, 10);
+  return `short replies: ${text}${testedAt && testedAt !== mainTestedAt ? ` (tested ${testedAt})` : ''}`;
 }
 
 export function ModelTestButton({ entry, label }: { entry: AnalyzerCatalogEntry; label: string }) {

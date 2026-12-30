@@ -4917,6 +4917,19 @@ export interface components {
                 outcome?: "enforced" | "ignored" | "rejected" | "accepted";
                 /** @description ISO date of the Test that recorded `outcome` (A2: a merged record holds verdicts from more than one Test). Absent when `outcome` is absent. */
                 outcomeTestedAt?: string;
+                /** @description #6658 — the short stage-2 reply's mode, present only when it is not `mode` (Gemini's `auto` setting on a `gemini-` model). */
+                shortReply?: {
+                    /** @enum {string} */
+                    mode: "schema" | "json" | "off";
+                    label: string;
+                    /**
+                     * @description The Test action's recorded outcome for this mode at the level a run sends.
+                     * @enum {string}
+                     */
+                    outcome?: "enforced" | "ignored" | "rejected" | "accepted";
+                    /** @description ISO date of the Test that recorded `outcome`. */
+                    outcomeTestedAt?: string;
+                };
             };
             /** @description Run-label parts from the custom payload, e.g. "+ custom params", "max output set by custom params" (#3084 wave 5) */
             requestControlLabelParts?: string[];

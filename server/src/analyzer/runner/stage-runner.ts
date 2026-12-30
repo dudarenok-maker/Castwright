@@ -284,9 +284,9 @@ export class StageRunner {
     /* #3084 wave 2b — warm whatever settings resolution reads synchronously
        (the Gemini model catalog behind Auto max output tokens) BEFORE reading
        settings, on every request. The caller's signal lets pause release a
-       warm-up (P26). structuredOutput() reads settings().structuredOutput
-       before the first send without this await, so that field must never
-       depend on prepare(). */
+       warm-up (P26). runStage() and runSingleAttempt() read the structured-output
+       mode from settings() before the first send, without this await, so neither
+       structuredOutput nor shortReplyStructuredOutput may depend on prepare(). */
     await this.transport.prepare?.(call.signal);
     const settings = this.settings();
     /* D9: a payload temperature sets attempt 1 only; on the validation retry the retry policy's

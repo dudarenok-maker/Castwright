@@ -22,7 +22,10 @@ const { OllamaAnalyzer } = await import('./ollama.js');
 const { GeminiAnalyzer } = await import('./gemini.js');
 const { geminiRateLimiter } = await import('./rate-limit.js');
 const { _setUserSettingsCacheForTest, _resetUserSettingsCache } = await import('../workspace/user-settings.js');
-const { AnalyzerInvalidOutputError } = await import('./errors.js');
+const { AnalyzerInvalidOutputError, AnalyzerCapabilityRejectedError } = await import('./errors.js');
+const { modelTestDepsFor } = await import('./model-test-deps.js');
+const { runModelTest, assertAnalyzerTargetUsable } = await import('./capabilities.js');
+const { DEFAULT_USER_SETTINGS } = await import('../workspace/user-settings.js');
 
 const HANDOFF_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'handoff');
 const ID = 'm_structured_output_settings';
@@ -115,7 +118,7 @@ describe('analyzer.gemini.structuredOutput reaches generateContentStream config'
     })();
   const config = () => (generateContentStream.mock.calls[0][0] as { config: Record<string, unknown> }).config;
 
-  it('default (json) sends responseMimeType only — today\'s request', async () => {
+  it('default (auto) sends responseMimeType only on a long call — today\'s request', async () => {
     generateContentStream.mockResolvedValue(stream());
     await new GeminiAnalyzer({ apiKey: 'k', model: 'gemini-3.5-flash-lite' }).runStage1Chapter(ID, 1, '# p', {});
     expect(config().responseMimeType).toBe('application/json');
@@ -225,6 +228,57 @@ describe('short stage-2 replies on Gemini (#6658)', () => {
     expect(short).toMatchObject({ structuredOutputMode: 'schema' });
     const long = await analyzer.runStage2Chapter(ID, 1, '# p', {}).catch((e: unknown) => e);
     expect(long).toMatchObject({ structuredOutputMode: 'json' });
+  });
+
+  it('treats auto set by hand like the unset default', async () => {
+    process.env.ANALYZER_GEMINI_STRUCTURED_OUTPUT = 'auto';
+    expect(await units()).toHaveProperty('responseJsonSchema');
+    generateContentStream.mockReset();
+    reply(FULL);
+    await new GeminiAnalyzer({ apiKey: 'k', model: MODEL }).runStage2Chapter(ID, 1, '# p', {});
+    expect(config().responseMimeType).toBe('application/json');
+    expect(config()).not.toHaveProperty('responseJsonSchema');
+  });
+
+  it('a normal Test probes both modes; a refused schema keeps short replies on json, and the next Test probes it again', async () => {
+    process.env.GEMINI_API_KEY = 'k';
+    try {
+      generateContentStream.mockImplementation(async (req: { config: Record<string, unknown> }) => {
+        if (req.config.responseJsonSchema) throw Object.assign(new Error('schema refused'), { status: 400 });
+        return (async function* () {
+          yield {
+            text: '{"ok": true}',
+            candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"ok": true}' }] } }],
+            usageMetadata: { promptTokenCount: 10 },
+          };
+        })();
+      });
+      const test = () => runModelTest({ modelId: MODEL, scope: 'configured' }, modelTestDepsFor(MODEL, DEFAULT_USER_SETTINGS));
+      const record = await test();
+      expect(record.structuredOutput).toEqual({ json: { 'model-default': 'accepted' }, schema: { 'model-default': 'rejected' } });
+      _setUserSettingsCacheForTest({ analyzerCapabilitiesByModel: { [MODEL]: record as never } });
+      generateContentStream.mockReset();
+      expect(await units()).not.toHaveProperty('responseJsonSchema');
+      expect(modelTestDepsFor(MODEL, DEFAULT_USER_SETTINGS).shortReplyMode).toBe('schema');
+    } finally {
+      delete process.env.GEMINI_API_KEY;
+    }
+  });
+
+  it('refuses a run before it starts when json was recorded rejected, as before', () => {
+    const settings = {
+      ...DEFAULT_USER_SETTINGS,
+      analyzerCapabilitiesByModel: {
+        [MODEL]: {
+          serverUrl: 'gemini',
+          testedAt: '2026-09-11T10:00:00.000Z',
+          control: { ok: true as const },
+          structuredOutput: { json: { 'model-default': 'rejected' as const } },
+          reasoning: {},
+        },
+      },
+    };
+    expect(() => assertAnalyzerTargetUsable({ modelId: MODEL, source: 'settings', engine: 'gemini' }, settings)).toThrow(AnalyzerCapabilityRejectedError);
   });
 
   it("does not change Ollama's short call", async () => {

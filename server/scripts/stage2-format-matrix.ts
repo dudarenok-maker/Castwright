@@ -328,9 +328,10 @@ async function run(offline = false): Promise<number> {
     return 1;
   }
   const level = reasoning.resolveReasoningSetting(settings.getCachedUserSettings(), { engine, model });
-  const mode = configValue<string>(
-    engine === 'local' ? 'analyzer.ollama.structuredOutput' : 'analyzer.gemini.structuredOutput',
-  );
+  const mode =
+    engine === 'local'
+      ? configValue<string>('analyzer.ollama.structuredOutput')
+      : capabilities.geminiStructuredModes(model).mode;
   /* #6658 — the short arm of a Gemini run can go out in another mode than the full one. */
   const unitsMode =
     engine === 'gemini'

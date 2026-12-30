@@ -47,6 +47,18 @@ describe('describeTestOutcome (#3084 W3c)', () => {
     expect(describeTestOutcome(e)).toBe('schema · tested 2026-09-10');
   });
 
+  it('#6658 - names the short-reply mode only with what was probed for it', () => {
+    const short = (shortReply: NonNullable<AnalyzerCatalogEntry['structuredOutput']['shortReply']>) =>
+      describeTestOutcome(entry({ mode: 'json', label: `json (short replies: ${shortReply.label})`, outcome: 'accepted', shortReply }));
+    expect(short({ mode: 'schema', label: 'schema' })).toBe('json · tested 2026-10-09 · short replies: schema not tested');
+    expect(short({ mode: 'schema', label: 'schema', outcome: 'enforced' })).toBe('json · tested 2026-10-09 · short replies: schema');
+    expect(short({ mode: 'schema', label: 'schema (not enforced)', outcome: 'ignored' })).toBe('json · tested 2026-10-09 · short replies: schema (not enforced)');
+    expect(short({ mode: 'schema', label: 'schema', outcome: 'rejected' })).toBe('json · tested 2026-10-09 · short replies: schema rejected, sent as json');
+    expect(short({ mode: 'schema', label: 'schema', outcome: 'enforced', outcomeTestedAt: '2026-09-10T00:00:00.000Z' })).toBe(
+      'json · tested 2026-10-09 · short replies: schema (tested 2026-09-10)',
+    );
+  });
+
   it('does not claim a mode was tested when the record has no outcome for it — reverting to `${label} · tested` reddens this', () => {
     expect(describeTestOutcome(entry({ mode: 'json', label: 'json' }))).toBe('json · not tested in this mode · last test 2026-10-09');
   });

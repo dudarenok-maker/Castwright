@@ -8,13 +8,11 @@ import { GeminiTransport } from './transports/gemini-transport.js';
 import { TransportAnalyzer } from './runner/transport-analyzer.js';
 import { StageRunner } from './runner/stage-runner.js';
 import { adaptSchemaForGemini } from './runner/schema-adapters.js';
-import type { StructuredOutputMode } from './runner/transport.js';
 import { GEMINI_RETRY_POLICY } from './runner/retry-policy.js';
-import { configValue } from '../config/resolver.js';
 import { resolveGeminiMaxOutputTokens } from './capacity.js';
 import { getCachedUserSettings } from '../workspace/user-settings.js';
 import { resolveReasoningSetting } from './reasoning.js';
-import { geminiShortReplyMode } from './capabilities.js';
+import { geminiShortReplyMode, geminiStructuredModes } from './capabilities.js';
 import { requestMaxOutputTokens, resolveExtraParamsSetting } from './runner/extra-params.js';
 
 /* Re-exports for backward compatibility — callers and tests that imported
@@ -42,13 +40,13 @@ export class GeminiAnalyzer extends TransportAnalyzer {
       new StageRunner({
         transport: new GeminiTransport({ apiKey: opts.apiKey, model: opts.model }),
         policy: GEMINI_RETRY_POLICY,
-        /* The mode is read per request (analyzer.gemini.structuredOutput).
+        /* The modes are resolved per request (analyzer.gemini.structuredOutput).
            maxOutputTokens reads the catalog the transport's prepare() warmed. */
         settings: () => {
           const extraParams = resolveExtraParamsSetting(getCachedUserSettings(), { engine: 'gemini' });
           const reasoning = resolveReasoningSetting(getCachedUserSettings(), { engine: 'gemini', model: opts.model });
           return {
-            structuredOutput: configValue<StructuredOutputMode>('analyzer.gemini.structuredOutput'),
+            structuredOutput: geminiStructuredModes(opts.model).mode,
             shortReplyStructuredOutput: geminiShortReplyMode(getCachedUserSettings(), opts.model, reasoning),
             /* P19 — the model's output limit, or the payload's own cap. */
             maxOutputTokens: requestMaxOutputTokens('gemini', extraParams, () => resolveGeminiMaxOutputTokens(opts.model)),

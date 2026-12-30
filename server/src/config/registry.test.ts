@@ -70,8 +70,8 @@ describe('config registry', () => {
       key: 'analyzer.gemini.structuredOutput',
       group: 'analyzer-sampling',
       type: 'enum',
-      options: ['schema', 'json', 'off'],
-      default: 'json',
+      options: ['auto', 'schema', 'json', 'off'],
+      default: 'auto',
       apply: 'live',
     });
   });

@@ -7780,6 +7780,22 @@ components:
               description: >-
                 ISO date of the Test that recorded `outcome` (A2: a merged record holds
                 verdicts from more than one Test). Absent when `outcome` is absent.
+            shortReply:
+              type: object
+              required: [mode, label]
+              description: >-
+                #6658 — the short stage-2 reply's mode, present only when it is not `mode`
+                (Gemini's `auto` setting on a `gemini-` model).
+              properties:
+                mode: { type: string, enum: [schema, json, 'off'] }
+                label: { type: string }
+                outcome:
+                  type: string
+                  enum: [enforced, ignored, rejected, accepted]
+                  description: The Test action's recorded outcome for this mode at the level a run sends.
+                outcomeTestedAt:
+                  type: string
+                  description: ISO date of the Test that recorded `outcome`.
         requestControlLabelParts:
           type: array
           items: { type: string }

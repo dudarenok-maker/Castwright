@@ -277,15 +277,45 @@ describe('buildAnalyzerCatalog', () => {
     expect(other.capability).toBeUndefined();
   });
 
-  it('#6658 - a gemini- entry label says short replies use schema, only while no mode is chosen', async () => {
-    const labels = async () => {
+  it('#6658 - a gemini- entry under auto names both modes and plans a probe for each; a chosen mode does not', async () => {
+    const models = async (over: Partial<UserSettings> = {}) => {
       _resetCatalogCacheForTest();
-      const d = deps({ geminiApiKey: () => 'k', listGemini: vi.fn(async () => [{ id: 'gemini-3.6-flash' }, { id: 'gemma-4-31b-it' }]) });
-      return (await buildAnalyzerCatalog({ refresh: true }, d)).groups[1].models.map((m) => m.structuredOutput.label);
+      const d = deps({
+        geminiApiKey: () => 'k',
+        settings: () => settings(over),
+        listGemini: vi.fn(async () => [{ id: 'gemini-3.6-flash' }, { id: 'gemma-4-31b-it' }]),
+      });
+      return (await buildAnalyzerCatalog({ refresh: true }, d)).groups[1].models;
     };
-    expect(await labels()).toEqual(['json (short replies: schema)', 'json']);
+    const [gemini, gemma] = await models();
+    expect(gemini.structuredOutput).toEqual({ mode: 'json', dropped: [], label: 'json (short replies: schema)', shortReply: { mode: 'schema', label: 'schema' } });
+    expect(gemini.testPlan).toMatchObject({ configured: 3, all: 3 + gemini.offeredReasoningLevels.length - 1 });
+    expect(gemma.structuredOutput).toEqual({ mode: 'json', dropped: [], label: 'json' });
+    expect(gemma.testPlan.configured).toBe(2);
+
+    const tested = (schema: 'ignored' | 'rejected') => ({
+      analyzerCapabilitiesByModel: {
+        'gemini-3.6-flash': {
+          serverUrl: 'gemini',
+          testedAt: '2026-09-11T10:00:00.000Z',
+          control: { ok: true as const },
+          structuredOutput: { json: { 'model-default': 'accepted' as const }, schema: { 'model-default': schema } },
+          reasoning: {},
+        },
+      },
+    });
+    const [ignored] = await models(tested('ignored'));
+    expect(ignored.structuredOutput).toMatchObject({
+      label: 'json (short replies: schema (not enforced))',
+      shortReply: { label: 'schema (not enforced)', outcome: 'ignored', outcomeTestedAt: '2026-09-11T10:00:00.000Z' },
+    });
+    const [rejected] = await models(tested('rejected'));
+    expect(rejected.structuredOutput).toMatchObject({ label: 'json', shortReply: { mode: 'schema', outcome: 'rejected' } });
+
     vi.stubEnv('ANALYZER_GEMINI_STRUCTURED_OUTPUT', 'json');
-    expect(await labels()).toEqual(['json', 'json']);
+    const [chosen] = await models();
+    expect(chosen.structuredOutput).toEqual({ mode: 'json', dropped: [], label: 'json' });
+    expect(chosen.testPlan.configured).toBe(2);
     vi.unstubAllEnvs();
   });
 
