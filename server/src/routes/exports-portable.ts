@@ -32,6 +32,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { buildPortableBundle, readPortableSnapshot } from '../export/build-portable-book.js';
+import { PORTABLE_EDITS_FILE } from '../workspace/portable-files.js';
 import {
   BundleConflictError,
   InvalidBundleError,
@@ -103,6 +104,10 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
             files = await readPortableSnapshot(book.bookDir, state.chapters);
             /* The replay missed the journal too: the edits are still the old ones. */
             if (files.pendingJournal) throw new PendingRestructureJournalError();
+            /* A journal is only written when there were edits, so none means hidden. */
+            if (!files.portableFiles.some((f) => f.name === PORTABLE_EDITS_FILE)) {
+              throw new PendingRestructureJournalError();
+            }
           }
           return { bookDir: book.bookDir, state, files };
         });

@@ -34,6 +34,8 @@ const fsMock = vi.hoisted(() => ({
   beforeRead: null as null | ((path: string) => Promise<void>),
   /* #6714: the next `times` reads of a path ending in `name` miss it (OneDrive). */
   hidden: { name: '', times: 0, skip: 0 },
+  /* A scanner's lock: every read of a path ending in this name fails EBUSY. */
+  locked: '',
   /* The same for `stat`, counted apart. */
   statHidden: { name: '', times: 0 },
   hide(path: unknown): boolean {
@@ -55,6 +57,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   fsMock.writeFile.mockImplementation(actual.writeFile as never);
   const readFile = async (...args: Parameters<typeof actual.readFile>) => {
     if (fsMock.hide(args[0])) throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    if (fsMock.locked && String(args[0]).endsWith(fsMock.locked)) {
+      throw Object.assign(new Error('mock EBUSY'), { code: 'EBUSY' });
+    }
     const bytes = await actual.readFile(...args);
     await fsMock.beforeRead?.(String(args[0]));
     return bytes;
@@ -360,6 +365,7 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
     fsMock.beforeRead = null;
     jobMock.afterRegistration = null;
     fsMock.hidden = { name: '', times: 0, skip: 0 };
+    fsMock.locked = '';
     rmSync(file('state.json.bak.1'), { force: true });
     for (const name of NAMES) rmSync(file(name), { force: true });
     writeFileSync(file('state.json'), stateBefore);
@@ -565,6 +571,33 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
       expect(res.status).toBe(409);
       expect(res.body.error).toBe('restructure_pending');
       expect(existsSync(localDir())).toBe(false);
+    });
+
+    it('refuses when the edits are missed only after the replay, then succeeds', async () => {
+      /* The journal gone says the replay is over. */
+      fsMock.beforeRead = async (path) => {
+        if (!path.endsWith('state.json') || existsSync(journal())) return;
+        fsMock.beforeRead = null;
+        fsMock.hidden = { name: 'manuscript-edits.json', times: Infinity, skip: 0 };
+      };
+      const res = await exportZip();
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: 'restructure_pending', message: PENDING });
+      expect(existsSync(localDir())).toBe(false);
+      fsMock.hidden = { name: '', times: 0, skip: 0 };
+      await expectCorrectBackup(await exportZip());
+    });
+
+    it('refuses and keeps a journal that is locked, then succeeds', async () => {
+      const before = snapshotBook();
+      fsMock.locked = 'restructure-edits-journal.json';
+      const res = await exportZip();
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: 'restructure_pending', message: PENDING });
+      expect(existsSync(localDir())).toBe(false);
+      fsMock.locked = '';
+      expect(snapshotBook()).toEqual(before);
+      await expectCorrectBackup(await exportZip());
     });
 
     /* A stated limit: with the journal unseen nothing says a change is pending. */

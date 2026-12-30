@@ -43,12 +43,14 @@
 
    A file that cannot be read at both looks is hidden (OneDrive, antivirus), not
    changed: the journal is only written when there were edits. So missing edits,
-   or a main state.json that is not there while the older copy does not match,
-   KEEP the journal (#6856). Only an analysis registration discards it then, so a
-   book whose file is gone for good can still be analysed again.
+   a main state.json that is not there while the older copy does not match, or a
+   journal whose read fails with anything but ENOENT, KEEP the journal (#6856).
+   Only an analysis registration discards it then, so a book whose file is gone
+   for good can still be analysed again.
 
    Replay guards. Applying the remap to anything but its own input would corrupt
-   the edits, so every other case discards the journal:
+   the edits, so every other case, and a journal that does not parse, discards
+   the journal:
      c. state.json's `[id, uuid]` chapter sequence must equal `chapters`. It
         proves the restructured list is the one on disk now: if the state write
         never landed the old list is there, and a legacy book's old list had no
@@ -229,7 +231,8 @@ export async function replayRestructureEditsJournal(
         text = await readFile(restructureEditsJournalPath(bookDir), 'utf8');
       } catch (err) {
         if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') return 'none';
-        return discard('journal unreadable');
+        /* A locked journal may still be good: only a parse failure proves it is not. */
+        return keepOrDiscard('the journal cannot be read');
       }
       const journal = parseJournal(text);
       if (!journal) return discard('journal unreadable');
@@ -316,8 +319,8 @@ export class PendingRestructureJournalError extends Error {
 
 /** #3506 pass 3 — consume the book's pending journal (replay it, or discard it
     when a guard fails) before an analysis run registers. Only that registration
-    passes `discardMissing`; without it a missing file keeps the journal and
-    refuses (#6856). Only an analysis run
+    passes `discardMissing`; without it a missing file, or a locked journal,
+    keeps the journal and refuses (#6856). Only an analysis run
     writes chapter-keyed cache records, and it may first clear or create the
     cache, dropping the nonce; a replay after that would remap records already
     on the new ids. Consumed here, the journal is gone before the run's first

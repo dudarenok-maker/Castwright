@@ -17,6 +17,7 @@ const spy = vi.hoisted(() => ({
   journalFail: false,
   journalUnlinkFail: false,
   editsHidden: false,
+  journalLocked: false,
 }));
 /* #3506 pass 2 -- an unlink of the journal that fails (EBUSY), as on a Windows box
    with the file held open, so the route's best-effort clear leaves it behind. */
@@ -27,6 +28,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     readFile: (async (...args: Parameters<typeof real.readFile>) => {
       if (spy.editsHidden && String(args[0]).endsWith('manuscript-edits.json')) {
         throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+      }
+      if (spy.journalLocked && String(args[0]).endsWith('restructure-edits-journal.json')) {
+        throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
       }
       return real.readFile(...args);
     }) as typeof real.readFile,
@@ -167,6 +171,7 @@ beforeEach(async () => {
   spy.journalFail = false;
   spy.journalUnlinkFail = false;
   spy.editsHidden = false;
+  spy.journalLocked = false;
   seedState();
   seedManuscriptEdits();
   rmSync(journalPath(), { force: true });
@@ -185,13 +190,16 @@ afterEach(() => {
 const merge12 = () =>
   request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [1, 2] });
 
-describe('a chapter change over a pending journal and hidden edits (#6856)', () => {
-  /* Red when: the change goes on over a kept journal. */
+describe('a chapter change over a pending journal it cannot finish (#6856)', () => {
+  /* Red when: the change goes on over a kept journal, or a locked one is discarded. */
   it.each([
-    ['merge', { chapterIds: [1, 2] }],
-    ['reorder', { order: [2, 1] }],
-    ['exclude', { chapterIds: [1], excluded: true }],
-  ])('%s answers 409 and changes no file, then goes through', async (op, body) => {
+    ['merge', 'editsHidden', { chapterIds: [1, 2] }],
+    ['reorder', 'editsHidden', { order: [2, 1] }],
+    ['exclude', 'editsHidden', { chapterIds: [1], excluded: true }],
+    ['merge', 'journalLocked', { chapterIds: [1, 2] }],
+    ['reorder', 'journalLocked', { order: [2, 1] }],
+    ['exclude', 'journalLocked', { chapterIds: [1], excluded: true }],
+  ] as const)('%s (%s) answers 409 and changes no file, then goes through', async (op, fault, body) => {
     spy.editsFail = true;
     expect((await merge12()).status).toBe(500);
     spy.editsFail = false;
@@ -199,16 +207,16 @@ describe('a chapter change over a pending journal and hidden edits (#6856)', () 
     const before = files();
     const post = () => request(app).post(`/api/books/${bookId}/chapters/${op}`).send(body);
 
-    spy.editsHidden = true;
+    spy[fault] = true;
     const refused = await post();
     expect(refused.status).toBe(409);
     expect(refused.body).toEqual({
       error: "This book's last chapter change could not be finished. Try again in a moment.",
       code: 'restructure_pending',
     });
+    spy[fault] = false;
     expect(files()).toEqual(before);
 
-    spy.editsHidden = false;
     expect((await post()).status).toBe(200);
     expect(existsSync(journalPath())).toBe(false);
     const ids = new Set(readState().chapters.map((c) => c.id));
