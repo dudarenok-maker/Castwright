@@ -41,6 +41,12 @@
    bundle overwrite, the overlay rebuilds) writes no chapter-keyed record, so a
    later replay over it remaps nothing that a run put there.
 
+   A file that cannot be read at both looks is hidden (OneDrive, antivirus), not
+   changed: the journal is only written when there were edits. So missing edits,
+   or a main state.json that is not there while the older copy does not match,
+   KEEP the journal (#6856). Only an analysis registration discards it then, so a
+   book whose file is gone for good can still be analysed again.
+
    Replay guards. Applying the remap to anything but its own input would corrupt
    the edits, so every other case discards the journal:
      c. state.json's `[id, uuid]` chapter sequence must equal `chapters`. It
@@ -87,7 +93,7 @@ import {
 } from './restructure.js';
 import { writeJsonAtomic } from './state-io.js';
 import { onRecheck } from './rename-optional.js';
-import { readStateJsonOnRecheck } from './state-migrate.js';
+import { readMainStateJsonOnRecheck, readStateJsonOnRecheck } from './state-migrate.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
 import type { BookStateJson } from './scan.js';
 
@@ -188,9 +194,14 @@ function parseJournal(text: string): RestructureEditsJournal | null {
   return raw as RestructureEditsJournal;
 }
 
-type Outcome = 'none' | 'replayed' | 'discarded';
+/** `kept`: a file the replay needs could not be read; nothing was written. */
+type Outcome = 'none' | 'replayed' | 'discarded' | 'kept';
 
-export async function replayRestructureEditsJournal(bookDir: string, bookId: string): Promise<Outcome> {
+export async function replayRestructureEditsJournal(
+  bookDir: string,
+  bookId: string,
+  opts: { discardMissing?: boolean } = {},
+): Promise<Outcome> {
   if (!existsSync(restructureEditsJournalPath(bookDir))) return 'none';
 
   return withBookLock(bookId, async () => {
@@ -203,6 +214,12 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
       console.warn(`[restructure-edits-journal] discarding the journal for ${bookDir}: ${reason}`);
       await clearRestructureEditsJournal(bookDir);
       return 'discarded';
+    };
+
+    const keepOrDiscard = async (reason: string): Promise<Outcome> => {
+      if (opts.discardMissing) return discard(reason);
+      console.warn(`[restructure-edits-journal] keeping the journal for ${bookDir}: ${reason}`);
+      return 'kept';
     };
 
     const outcome = await withStateJsonLock(stateJsonPath(bookDir), async (): Promise<Outcome> => {
@@ -218,22 +235,28 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
       if (!journal) return discard('journal unreadable');
 
       // b. state.json
-      /* #6714 -- both reads below look twice: one missed file discards the
-         journal for good, and a backup then ships the old edits. */
-      const state = await readBookStateOrThrow(bookDir, readStateJsonOnRecheck);
+      /* #6714 -- both reads below look twice: one missed file is not a change. */
+      let state = await readBookStateOrThrow(bookDir, readStateJsonOnRecheck);
       if (!state) return 'none';
 
       // c. did the restructured state land, and is it still that state?
-      const landed =
-        state.chapters.length === journal.chapters.length &&
-        state.chapters.every((c, i) => c.id === journal.chapters[i]!.id && c.uuid === journal.chapters[i]!.uuid);
-      if (!landed) return discard('state.json did not land or chapters changed');
+      const matches = (s: BookStateJson): boolean =>
+        s.chapters.length === journal.chapters.length &&
+        s.chapters.every((c, i) => c.id === journal.chapters[i]!.id && c.uuid === journal.chapters[i]!.uuid);
+      if (!matches(state)) {
+        /* #6856 -- the list judged above may be the older `.bak.1`. */
+        const main = await readBookStateOrThrow(bookDir, readMainStateJsonOnRecheck);
+        if (!main) return keepOrDiscard('state.json is missing and the older copy does not match');
+        if (!matches(main)) return discard('state.json did not land or chapters changed');
+        state = main;
+      }
 
       // d. are the edits still the pre-restructure ones?
       const editsRead = (await onRecheck(async () => {
         const read = await readEditsForHintsCheck(bookDir);
-        return read.kind === 'absent' ? null : read;
-      })) ?? { kind: 'absent' as const };
+        return read.kind === 'absent' || read.kind === 'unreadable' ? null : read;
+      })) ?? null;
+      if (!editsRead) return keepOrDiscard('the edits cannot be read');
       if (editsRead.kind !== 'ok' || editsRead.sha256 !== journal.editsSha256) {
         return discard('edits rewritten or replaced since');
       }
@@ -281,10 +304,9 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
   });
 }
 
-/** #3506 pass 3 — why an analysis run was not registered: the book's pending
-    journal could not be consumed. Path-free, but neither analysis route shows it: both answer the generic
-    "Could not start the analysis.", so this sentence reaches only the server
-    log. */
+/** The book's pending journal could not be consumed. Path-free. The export and
+    the chapter changes answer it as a 409 `restructure_pending`; the analysis
+    routes answer their generic sentence, so there it reaches only the log. */
 export class PendingRestructureJournalError extends Error {
   constructor() {
     super("This book's last chapter change could not be finished. Try again in a moment.");
@@ -293,7 +315,9 @@ export class PendingRestructureJournalError extends Error {
 }
 
 /** #3506 pass 3 — consume the book's pending journal (replay it, or discard it
-    when a guard fails) before an analysis run registers. Only an analysis run
+    when a guard fails) before an analysis run registers. Only that registration
+    passes `discardMissing`; without it a missing file keeps the journal and
+    refuses (#6856). Only an analysis run
     writes chapter-keyed cache records, and it may first clear or create the
     cache, dropping the nonce; a replay after that would remap records already
     on the new ids. Consumed here, the journal is gone before the run's first
@@ -305,18 +329,17 @@ export class PendingRestructureJournalError extends Error {
     book-op -> restructure-gate -> book -> state-json, as for the boot sweep. A
     registered analysis job refuses the gate; it consumed any journal when it
     registered and none can have been written since, so that is refused too. */
-export async function consumeRestructureEditsJournal(book: {
-  bookId: string;
-  bookDir: string;
-  state: BookStateJson;
-}): Promise<void> {
+export async function consumeRestructureEditsJournal(
+  book: { bookId: string; bookDir: string; state: BookStateJson },
+  opts: { discardMissing?: boolean } = {},
+): Promise<void> {
   if (!existsSync(restructureEditsJournalPath(book.bookDir))) return;
   const { manuscriptId } = book.state;
   if (!manuscriptId || isRestructuring(manuscriptId) || !beginRestructure(manuscriptId)) {
     throw new PendingRestructureJournalError();
   }
   try {
-    await replayRestructureEditsJournal(book.bookDir, book.bookId);
+    await replayRestructureEditsJournal(book.bookDir, book.bookId, opts);
   } finally {
     endRestructure(manuscriptId);
   }
@@ -326,7 +349,7 @@ export async function consumeRestructureEditsJournal(book: {
 export interface ReplayAllResult {
   replayed: string[];
   discarded: string[];
-  /** bookIds: a job or the restructure gate was busy */
+  /** bookIds: a job or the restructure gate was busy, or a file was missing and the journal kept */
   skipped: string[];
   errors: Array<{ bookId: string; message: string }>;
 }
@@ -357,7 +380,7 @@ export async function replayAllRestructureEditsJournals(): Promise<ReplayAllResu
         }
       });
       if (res === BOOK_GONE || res === 'none') continue;
-      out[res].push(bookId);
+      out[res === 'kept' ? 'skipped' : res].push(bookId);
     } catch (e) {
       out.errors.push({ bookId, message: (e as Error).message });
     }

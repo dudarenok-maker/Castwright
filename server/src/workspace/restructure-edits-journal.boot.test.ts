@@ -145,6 +145,30 @@ describe('replayAllRestructureEditsJournals (#4227)', () => {
     expect(existsSync(b.journalPath)).toBe(false);
   });
 
+  it('B1a hidden edits keep the journal for the next sweep (#6856). Red if: missing edits discard it', async () => {
+    const b = crashedBook();
+    const bytes = readFileSync(b.editsPath);
+    rmSync(b.editsPath);
+    const r = await mod.replayAllRestructureEditsJournals();
+    expect(r.skipped).toContain(b.bookId);
+    expect(r.discarded).not.toContain(b.bookId);
+    expect(existsSync(b.journalPath)).toBe(true);
+    writeFileSync(b.editsPath, bytes);
+    const again = await mod.replayAllRestructureEditsJournals();
+    expect(again.replayed).toContain(b.bookId);
+    expect(readEdits(b)).toEqual({ sentences: b.result.sentences });
+  });
+
+  it('B1b an analysis run still starts on a book whose edits are gone (#6856). Red if: its registration keeps the journal', async () => {
+    const b = crashedBook();
+    rmSync(b.editsPath);
+    const { runBookJob } = await import('./book-jobs.js');
+    const registered = await runBookJob(b.bookId, 'analysis', async () => 'ran');
+    expect(registered).not.toBe(locks.BOOK_GONE);
+    await expect((registered as { done: Promise<string> }).done).resolves.toBe('ran');
+    expect(existsSync(b.journalPath)).toBe(false);
+  });
+
   it('B2 a held gate defers it. Red if: the beginRestructure check is deleted', async () => {
     const b = crashedBook();
     const before = readFileSync(b.editsPath);

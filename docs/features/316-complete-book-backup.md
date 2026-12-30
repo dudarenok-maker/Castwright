@@ -46,11 +46,13 @@ Still left out: `revisions.json` (it points at earlier takes that do not travel)
 An autosave can land between two reads. The export job opens one short `withBookOpRetry(bookId)` span (a chapter commit can hold the book longer than one wait). In it:
 
 - `consumeRestructureEditsJournal(book)`, so an interrupted chapter change is finished first. If a journal exists and another job is registered for the book, or the journal is still there afterwards, the export answers 409 with the sentence of `PendingRestructureJournalError`;
-- the parsed `state.json` from the handle (never its raw bytes: recovery and migration would be lost), and the bytes of the cast files, the edits, `change-log.json` and `manuscript-hints.json`.
+- the parsed `state.json` (never its raw bytes: recovery and migration would be lost; after a replay it is read again, from the main file only), and the bytes of the cast files, the edits, `change-log.json` and `manuscript-hints.json`.
 
 The cover is read and the audio files are listed inside the span; sizing and reading the audio, reading the manuscript and building the zip stay outside it. `BOOK_GONE` answers 404. The 409 is decided before the route's catch-all, which turns everything else into its fixed 500.
 
 `cast.json` or `manuscript-edits.json` that fails its check fails the export: a backup never drops them silently and never contains what the import would refuse. The other files ship as they are, with a warning in the log when they are not JSON.
+
+**An unfinished chapter change and a hidden file (#6856).** While the journal is there, the export never falls back to an older `state.json`: missing at both looks is the 409. A replay that cannot read the edits, or finds only an older `state.json` that does not match, keeps the journal. Chapter changes then answer 409 `restructure_pending`, the startup sweep leaves the journal for the next start, and the automatic backup takes no snapshot from the older copy. Registering an analysis run still discards it, so a book whose edits are gone for good can be analysed again. Limit: a journal that is itself hidden for the whole request cannot be told from no journal.
 
 **Files briefly hidden, and a missing cast (#6714, owner decision 2026-12-29).** Every optional file that one look misses is looked for once more, all of them after one wait, and `state.json` is asked for again. When `state.castConfirmed` is true and there is still no `cast.json`, the export still serves the download, writes no copy into `exports/` (an earlier one stays byte for byte) and sets `X-Backup-Missing-Cast: older-copy-kept | no-older-copy`.
 

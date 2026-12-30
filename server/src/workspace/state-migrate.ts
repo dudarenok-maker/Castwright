@@ -199,6 +199,19 @@ export async function readStateJsonOnRecheck(path: string): Promise<BookStateJso
   return readStateJsonWithRecovery(path);
 }
 
+/** Main `state.json` only, asked twice (#6856): `null` when it cannot be read at
+ *  both looks, so a caller that must not act on the older `.bak.1` can tell. A
+ *  corrupt main still recovers from the backups. */
+export async function readMainStateJsonOnRecheck(path: string): Promise<BookStateJson | null> {
+  const text = await onRecheck(() => readFile(path, 'utf8').catch(() => null));
+  if (text === null) return null;
+  try {
+    return JSON.parse(text.startsWith('\ufeff') ? text.slice(1) : text) as BookStateJson;
+  } catch {
+    return readStateJsonWithRecovery(path);
+  }
+}
+
 /** The options of that read, shared with the one reader that must not go through
  *  `readStateJsonWithRecovery` itself (move-relist.ts's duplicate-bookId count,
  *  #5552: tests observe the walk's own reads on it) yet must agree with it on

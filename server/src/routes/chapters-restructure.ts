@@ -90,6 +90,7 @@ import { sliceRevision } from '../workspace/slice-revision.js';
 import {
   clearRestructureEditsJournal,
   replayRestructureEditsJournal,
+  PendingRestructureJournalError,
   writeRestructureEditsJournal,
 } from '../workspace/restructure-edits-journal.js';
 import { judgeParsePairing as judgeHintsPairing } from '../workspace/hints-mismatch.js';
@@ -530,7 +531,10 @@ async function settleRestructureSlugs(
     const none: Step0Outcome = { pairing: undefined, settled: null };
     /* The pairing check below reads the edits file an interrupted restructure's journal rewrites
        (#4227), so the replay precedes it here as it does in the closure (a no-op there). */
-    await replayRestructureEditsJournal(book.bookDir, book.bookId);
+    /* #6856 -- refused before step 0 writes anything. */
+    if ((await replayRestructureEditsJournal(book.bookDir, book.bookId)) === 'kept') {
+      throw new PendingRestructureJournalError();
+    }
     const record = await getOrHydrateManuscript(manuscriptId);
     if (!record) return none;
     const freshState = await readBookStateOrThrow(bookDir);
@@ -642,6 +646,12 @@ async function settleRestructureSlugs(
   return { pairing: planned.pairing, settled: { plan, reads } };
 }
 
+/** #6856 -- a kept journal: going on would leave the sentences on the chapter ids
+    of two changes ago for good. */
+function pendingJournalResponse(err: PendingRestructureJournalError): { status: number; body: unknown } {
+  return { status: 409, body: { error: err.message, code: 'restructure_pending' } };
+}
+
 /** The route's answer for a refused step 0. `error` is the sentence (the app shows it as is); `code` is the machine name. */
 function takeRefusalResponse(err: TakeEntryRefusal): { status: number; body: unknown } {
   return err.status === 409
@@ -725,6 +735,7 @@ async function applyRestructure(
       step0 = await settleRestructureSlugs(book, prep, manuscriptId, transform, opKind, includeIds, resetOldIds);
     } catch (err) {
       if (err instanceof TakeEntryRefusal) return takeRefusalResponse(err);
+      if (err instanceof PendingRestructureJournalError) return pendingJournalResponse(err);
       throw err;
     }
     return await withBookLock(book.bookId, () =>
@@ -753,7 +764,9 @@ async function applyRestructureClaimed(
      precede the pairing check and the closure's sha backstop (judgeParsePairing,
      the edits-sha 409 check), because it rewrites the file they read. Lock nesting:
      book-op -> gate -> book -> state-json. */
-  await replayRestructureEditsJournal(book.bookDir, book.bookId);
+  if ((await replayRestructureEditsJournal(book.bookDir, book.bookId)) === 'kept') {
+    return pendingJournalResponse(new PendingRestructureJournalError());
+  }
   /* PR #3714 review passes 4-5 -- the record is the current one for the
      manuscript the LOCKED state names (`manuscriptId` is `book.state`'s, resolved
      under book-op), never the one `prepareRestructure` hydrated: an op this one

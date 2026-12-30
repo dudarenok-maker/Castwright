@@ -2,7 +2,7 @@
    outcome on a temp book folder. The journal is built from a REAL applyMerge. */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -10,13 +10,13 @@ import { join } from 'node:path';
 
 const writeFlag = vi.hoisted(() => ({ fail: false }));
 /* #6714 -- the next `times` reads of a path ending in `name` miss it (OneDrive). */
-const { fsFault } = vi.hoisted(() => ({ fsFault: { name: '', times: 0 } }));
+const { fsFault } = vi.hoisted(() => ({ fsFault: { name: '', times: 0, code: 'ENOENT' } }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs/promises')>();
   const readFile = (async (...args: Parameters<typeof real.readFile>) => {
     if (fsFault.times && String(args[0]).endsWith(fsFault.name)) {
       fsFault.times--;
-      throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+      throw Object.assign(new Error(`mock ${fsFault.code}`), { code: fsFault.code });
     }
     return real.readFile(...args);
   }) as typeof real.readFile;
@@ -268,11 +268,55 @@ describe('restructure edits journal replay (#4227)', () => {
 
   it('J9 returns none and keeps the journal when state.json is absent. Red if: absent state discards', async () => {
     const f = await fixture();
-    const { rmSync } = await import('node:fs');
     rmSync(f.statePath);
     expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('none');
     expect(existsSync(f.journalPath)).toBe(true);
   });
+
+  it('J12 keeps the journal when the edits are missing (#6856). Red if: missing edits discard it', async () => {
+    const f = await fixture();
+    landState(f);
+    rmSync(f.editsPath);
+    expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('kept');
+    expect(existsSync(f.journalPath)).toBe(true);
+    expect(existsSync(f.editsPath)).toBe(false);
+    writeFileSync(f.editsPath, f.editsBytes);
+    expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('replayed');
+  });
+
+  it('J13 keeps the journal when the edits cannot be read at both looks (#6856). Red if: an unreadable file discards it', async () => {
+    const f = await fixture();
+    landState(f);
+    Object.assign(fsFault, { name: 'manuscript-edits.json', times: 2, code: 'EBUSY' });
+    expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('kept');
+    expect(fsFault.times).toBe(0);
+    fsFault.code = 'ENOENT';
+    expect(existsSync(f.journalPath)).toBe(true);
+  });
+
+  it('J14 keeps the journal when only the older state copy is there (#6856). Red if: the .bak list decides the discard', async () => {
+    const f = await fixture();
+    rmSync(f.statePath);
+    writeFileSync(`${f.statePath}.bak.1`, JSON.stringify(f.oldState));
+    expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('kept');
+    expect(existsSync(f.journalPath)).toBe(true);
+  });
+
+  it.each(['manuscript-edits.json', 'state.json'])(
+    'J15 an analysis registration still discards over a missing %s (#6856). Red if: it keeps the journal and locks the book',
+    async (name) => {
+      const f = await fixture();
+      landState(f);
+      if (name === 'state.json') {
+        writeFileSync(`${f.statePath}.bak.1`, JSON.stringify(f.oldState));
+        rmSync(f.statePath);
+      } else rmSync(f.editsPath);
+      expect(
+        await mod.replayRestructureEditsJournal(f.dir, 'test-book', { discardMissing: true }),
+      ).toBe('discarded');
+      expect(existsSync(f.journalPath)).toBe(false);
+    },
+  );
 
   it('J10 write and clear helpers. Red if: the schema stamp is dropped or clear throws on ENOENT', async () => {
     const f = await fixture();

@@ -103,6 +103,24 @@ describe('backupBook + retention', () => {
     expect(snaps[0].file > snaps[snaps.length - 1].file).toBe(true); // newest first
   });
 
+  it('takes no snapshot from the older copy while a chapter change is pending (#6856)', async () => {
+    const { bookId, bookDir } = bookDirFor('pending');
+    await seedBook(bookId, bookDir, { v: 2 });
+    const state = paths.stateJsonPath(bookDir);
+    await writeFile(`${state}.bak.1`, JSON.stringify(makeState(bookId, { v: 1 })), 'utf8');
+    await writeFile(paths.restructureEditsJournalPath(bookDir), '{}', 'utf8');
+    const snap = () => mod.backupBook({ bookId, bookDir }, { keep: 5, now: new Date() });
+
+    Object.assign(fsFault, { path: state, times: 2 });
+    await expect(snap()).resolves.toBeNull();
+    expect(fsFault.times).toBe(0);
+
+    /* One missed look is not missing. */
+    Object.assign(fsFault, { path: state, times: 1 });
+    const file = await snap();
+    expect(JSON.parse(await readFile(join(paths.bookBackupsDir(bookId), file!), 'utf8')).v).toBe(2);
+  });
+
   it('returns null when there is no state.json', async () => {
     const { bookId, bookDir } = bookDirFor('nostate');
     await mkdir(bookDir, { recursive: true });

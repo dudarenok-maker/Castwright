@@ -17,7 +17,7 @@
 import { mkdir, readdir, readFile, stat, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { BOOKS_ROOT, bookBackupsDir, stateJsonPath } from './paths.js';
+import { BOOKS_ROOT, bookBackupsDir, restructureEditsJournalPath, stateJsonPath } from './paths.js';
 import { readEditsForHintsCheck } from './hints-proof-io.js';
 import { swapLeavesStaleEvidence } from './stale-evidence.js';
 import { safeSegment, assertContained, sanitizeIdSegment } from '../util/safe-path.js';
@@ -32,6 +32,7 @@ import {
 } from './chapter-take.js';
 import { writeJsonAtomic } from './state-io.js';
 import {
+  readMainStateJsonOnRecheck,
   readStateJsonOnRecheck,
   readStateJsonWithRecovery,
   writeStateJsonAtomic,
@@ -123,7 +124,12 @@ export async function backupBook(
      nothing parses (a SyntaxError) is there no snapshot worth keeping. */
   let value: unknown;
   try {
-    value = await readStateJsonOnRecheck(stateJsonPath(book.bookDir));
+    /* #6856 -- while a chapter change is pending the older copy holds the list
+       from before it, which the sentences no longer fit: take no snapshot then. */
+    const read = existsSync(restructureEditsJournalPath(book.bookDir))
+      ? readMainStateJsonOnRecheck
+      : readStateJsonOnRecheck;
+    value = await read(stateJsonPath(book.bookDir));
   } catch (err) {
     if (err instanceof SyntaxError) return null;
     throw err;
