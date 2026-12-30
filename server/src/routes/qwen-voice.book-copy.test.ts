@@ -32,6 +32,19 @@ vi.mock('../gpu/gpu-load.js', () => ({
 }));
 vi.mock('../gpu/sidecar-vram-sample.js', () => ({ maybeSampleSidecarEngine: async () => {} }));
 vi.mock('../gpu/capacity-retry.js', () => ({ withCapacityRetry: vi.fn() }));
+/* #6665 -- the next look that would find this My voices entry's folder finds nothing. */
+const entryFault = vi.hoisted(() => ({ uuid: '' }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const existsSync = (path: Parameters<typeof actual.existsSync>[0]) => {
+    const found = actual.existsSync(path);
+    const uuid = entryFault.uuid;
+    if (!found || !uuid || !new RegExp(`voice-library[\\\\/]${uuid}$`).test(String(path))) return found;
+    entryFault.uuid = '';
+    return false;
+  };
+  return { ...actual, default: { ...actual, existsSync }, existsSync };
+});
 /* Pass-through, so a test can make one step of an undo throw. */
 const { recordSpy, forgetSpy } = vi.hoisted(() => ({ recordSpy: vi.fn(), forgetSpy: vi.fn() }));
 vi.mock('../workspace/separated-voices.js', async (importOriginal) => {
@@ -240,6 +253,16 @@ describe.each([
       expect(out[id].overrideTtsVoices, id).toEqual(before[id].overrideTtsVoices);
     }
     /* uuidonly (base + angry), ownid and neither; nothing else is new. */
+    expect(voiceFiles().filter((f) => f.endsWith('.pt'))).toHaveLength(VOICES.length + 4);
+  });
+
+  it('copies nothing of a My voices voice whose entry is hidden for one look (#6665)', async () => {
+    seedVoices();
+    entryFault.uuid = 'u_entry2';
+    const out = byId((await run()).rows);
+    expect(entryFault.uuid).toBe(''); // the fault fired
+    expect(out.entrynolib.voiceUuid).toBe('u_entry2');
+    expect(out.entrynolib.overrideTtsVoices).toEqual(byId(cast()).entrynolib.overrideTtsVoices);
     expect(voiceFiles().filter((f) => f.endsWith('.pt'))).toHaveLength(VOICES.length + 4);
   });
 
