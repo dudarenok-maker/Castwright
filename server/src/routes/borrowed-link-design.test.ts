@@ -31,6 +31,19 @@ vi.mock('../gpu/gpu-load.js', () => ({
     code = 'GPU_BUSY';
   },
 }));
+/* #6677 -- the first copy of a source ending so does not see the file. */
+const hidden = vi.hoisted(() => ({ copy: '' }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const copyFile = async (src: unknown, dest: unknown, mode?: number) => {
+    if (hidden.copy && String(src).endsWith(hidden.copy)) {
+      hidden.copy = '';
+      throw Object.assign(new Error('ENOENT: injected, copyfile'), { code: 'ENOENT' });
+    }
+    return actual.copyFile(src as string, dest as string, mode);
+  };
+  return { ...actual, default: { ...actual, copyFile }, copyFile };
+});
 /* Lets one test time out the next cast lock, with the real error class. */
 const lockFault = vi.hoisted(() => ({ armed: false }));
 vi.mock('../workspace/cast-lock.js', async (importOriginal) => {
@@ -770,6 +783,20 @@ describe('readRowForDesign on a slot with no uuid (#6243)', () => {
     expect(readPt(key)).toBe('OLD-VOICE');
     expect(readPt(`${key}__sad`)).toBe('OLD-SAD');
     expect(readPt('qwen-narrator')).toBe('OLD-VOICE');
+  });
+
+  it('keeps the slot when the first copy misses the base .pt (#6677)', async () => {
+    writePt('qwen-narrator', 'OLD-VOICE');
+    writeBook('Book One', 1, [
+      row('narrator', { voiceId: 'narrator' }),
+      row('bob', borrowedSlot({ overrideTtsVoices: { qwen: { name: 'qwen-narrator' } } })),
+    ]);
+    hidden.copy = 'qwen-narrator.pt';
+    await readRowForDesign(bookDir('Book One'), 'bob');
+    expect(hidden.copy).toBe(''); // the fault fired
+    const bob = readRow('Book One', 'bob');
+    expect(bob.overrideTtsVoices?.qwen?.name).toBe(`qwen-${bob.voiceUuid}`);
+    expect(readPt(`qwen-${bob.voiceUuid}`)).toBe('OLD-VOICE');
   });
 
   it('keeps the voice of a row in the old override format', async () => {

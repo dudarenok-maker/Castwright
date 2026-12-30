@@ -39,6 +39,7 @@ vi.mock('../workspace/paths.js', async (importOriginal) => {
 
 import { createWorkspaceCastLoader, hydrateCastReusedVoices } from './hydrate-reused-voice-workspace.js';
 import { hydrateCharacterVoice, type ReuseHydratable } from './hydrate-reused-voice.js';
+import { markLinkedCloneSlots } from './mark-linked-clone-slots.js';
 
 type Slot = NonNullable<NonNullable<ReuseHydratable['overrideTtsVoices']>['qwen']>;
 
@@ -224,5 +225,31 @@ describe('workspace cast loader relabels linked clone copies (#5811)', () => {
     const out = await hydrateCastReusedVoices([reuser('r1'), reuser('r2')]);
     expect(out.map((c) => c.overrideTtsVoices?.qwen?.name)).toEqual(['qwen-lib-copy', 'qwen-lib-copy']);
     expect(findBookByBookId).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* #6677 */
+describe('the second look for the bytes of voices with no entry', () => {
+  it('is one for the whole cast, and still finds bytes that come back', async () => {
+    const rows = ['a', 'b', 'c'].map((libraryUuid) => ({
+      overrideTtsVoices: { qwen: { libraryUuid } as Slot },
+    }));
+    const looks: string[] = [];
+    const unreadable: string[] = [];
+    const noEntry: string[] = [];
+    await markLinkedCloneSlots(rows, async () => null, {
+      failClosed: true,
+      onUnreadable: (u) => unreadable.push(u),
+      onNoEntry: (u) => noEntry.push(u),
+      /* c is there; b is hidden for the first look at the cast */
+      bytesExist: (u) => {
+        looks.push(u);
+        return u === 'c' || (u === 'b' && looks.filter((x) => x === 'b').length > 1);
+      },
+    });
+    expect(looks).toEqual(['a', 'b', 'c', 'a', 'b']);
+    expect(rows.map((r) => r.overrideTtsVoices.qwen.provenance)).toEqual([undefined, 'cloned', 'cloned']);
+    expect(unreadable).toEqual(['b', 'c']);
+    expect(noEntry).toEqual(['a']);
   });
 });
