@@ -97,6 +97,9 @@ export function walkLibrary(dir: string, links: string[] = []): string[] {
 export interface ParseOptions {
   parserModule?: string;
   timeoutMs?: number;
+  /** One file's own limit, so a test can give a hanging file a short one and
+      leave the others a long one (#6509). `undefined` keeps `timeoutMs`. */
+  timeoutMsFor?: (file: string) => number | undefined;
   /** The scan's --out dir: the only place a what-if copy is ever written. Absent:
       no what-if is computed. */
   outDir?: string;
@@ -114,8 +117,11 @@ export function parseInIsolation(file: string, opts: ParseOptions = {}): ScanEnt
   return entry;
 }
 
-function parseOne(file: string, opts: ParseOptions): ScanEntry {
-  const timeoutMs = opts.timeoutMs ?? PER_FILE_TIMEOUT_MS;
+function limitFor(file: string, opts: ParseOptions): number {
+  return opts.timeoutMsFor?.(file) ?? opts.timeoutMs ?? PER_FILE_TIMEOUT_MS;
+}
+
+function parseOne(file: string, opts: ParseOptions, timeoutMs = limitFor(file, opts)): ScanEntry {
   const base: Pick<ScanEntry, 'path' | 'extension'> = { path: file, extension: extensionOf(file) };
   const args = [TSX_CLI, SCRIPT_PATH, '--child', file];
   if (opts.parserModule) args.push('--parser-module', opts.parserModule);
@@ -191,7 +197,7 @@ function whatIfFor(
     return { status: 'not computed', reason: "MOBI's HTML sits inside a compressed binary" };
   }
   if (format !== 'epub' || !opts.outDir) return undefined;
-  const timeoutMs = opts.timeoutMs ?? PER_FILE_TIMEOUT_MS;
+  const timeoutMs = limitFor(file, opts);
   const dir = join(opts.outDir, 'whatif', createHash('sha1').update(file).digest('hex').slice(0, 12));
   mkdirSync(dir, { recursive: true });
   const copy = join(dir, basename(file));
@@ -208,7 +214,8 @@ function whatIfFor(
       reason: `copy not written: ${String(rwPayload?.error ?? `exit ${rw.status}`)}`,
     };
   }
-  const copyEntry = parseOne(copy, opts);
+  // the copy runs under its book's limit, not one looked up by the scratch path
+  const copyEntry = parseOne(copy, opts, timeoutMs);
   if (copyEntry.status !== 'parsed' || !copyEntry.result) {
     return { status: 'failed', reason: `copy did not parse: ${copyEntry.reason ?? 'unknown'}` };
   }

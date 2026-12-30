@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as net from 'node:net';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
@@ -107,5 +108,46 @@ branch refs/heads/x
 
     expect(res.status).toBe(500);
     expect(res.body.error).toBe(FS_FAILURE_REQUEST_ERROR);
+  });
+});
+
+/* #6509 -- a held-up process runs the probe's overdue timer before it reads the network. */
+describe('worktrees route -- port probe on a held-up process', () => {
+  it('still reports a listening port when the event loop is blocked past the time limit', async () => {
+    const { probePort } = await import('./worktrees.js');
+    const server = net.createServer((socket) => socket.destroy());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = server.address() as net.AddressInfo;
+      const answers: boolean[] = [];
+      for (let round = 0; round < 4; round += 1) {
+        // Start from setImmediate so the timer is the next thing the loop reaches.
+        await new Promise((r) => setImmediate(r));
+        const answer = probePort(port);
+        await new Promise((r) => process.nextTick(r)); // the connect is sent before the hold
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700);
+        answers.push(await answer);
+      }
+      expect(answers).toEqual(Array(4).fill(true));
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+  });
+});
+
+describe('worktrees route -- port probe time limit', () => {
+  it('gives up on a connection that never answers', async () => {
+    const { probePort } = await import('./worktrees.js');
+    const connect = vi.spyOn(net.Socket.prototype, 'connect').mockImplementation(function (this: net.Socket) {
+      return this; // never connects
+    });
+    let guard: NodeJS.Timeout | undefined;
+    try {
+      const noAnswer = new Promise((r) => (guard = setTimeout(r, 5000, 'no answer')));
+      expect(await Promise.race([probePort(1), noAnswer])).toBe(false);
+    } finally {
+      clearTimeout(guard);
+      connect.mockRestore();
+    }
   });
 });

@@ -300,7 +300,7 @@ export function ListenView({
              anchor too so Firefox / Safari pick it up reliably. */
           void api
             .exportPortable(bookId)
-            .then((blob) => {
+            .then(({ blob, missingCast }) => {
               const url = URL.createObjectURL(blob);
               const a = document.createElement('a');
               a.href = url;
@@ -312,6 +312,17 @@ export function ListenView({
                  download is already initiated, so revoking the
                  URL straight away doesn't cancel it. */
               setTimeout(() => URL.revokeObjectURL(url), 1000);
+              if (missingCast) {
+                const kept =
+                  missingCast === 'older-copy-kept' ? ' Your earlier backup was kept.' : '';
+                dispatch(
+                  notificationsActions.pushToast({
+                    kind: 'warn',
+                    message: `This backup has no cast, so voice choices are missing.${kept}`,
+                    dedupeKey: 'portable-export-no-cast',
+                  }),
+                );
+              }
             })
             .catch((err) => {
               dispatch(

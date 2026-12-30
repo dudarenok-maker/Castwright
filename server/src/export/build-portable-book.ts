@@ -54,6 +54,7 @@ import {
   coverImagePath,
   dotAudiobook,
   manuscriptHintsJsonPath,
+  restructureEditsJournalPath,
 } from '../workspace/paths.js';
 import type { BookStateJson } from '../workspace/scan.js';
 import {
@@ -63,7 +64,8 @@ import {
   checkPortableEdits,
   isPortableJson,
 } from '../workspace/portable-files.js';
-import { liveTakeParts } from '../workspace/chapter-take.js';
+import { liveTakeParts, type LiveTakePart } from '../workspace/chapter-take.js';
+import { onRecheck } from '../workspace/rename-optional.js';
 
 /** Bundle MANIFEST schema version. Bump on incompatible shape changes; the
     import path refuses bundles with `schemaVersion` it doesn't know. */
@@ -162,23 +164,25 @@ function coverExtFromPath(path: string): string {
     in EXT_PROBE_ORDER), and a `<slug>.opus` file is not a take part (it is
     not in the suffix table, §4.2/§4.3), so it is not shipped. A clean book's
     bundle is unchanged. */
-function listAudioAssets(root: string, slug: string): string[] {
+function listAudioAssets(root: string, slug: string): LiveTakePart[] {
   if (!existsSync(root)) return [];
   const shipped = new Set<string>(['audio', 'segments', 'peaks']);
-  /* Deterministic order keeps round-trip checksums stable. */
-  return liveTakeParts(root, slug)
-    .filter((p) => shipped.has(p.part))
-    .map((p) => p.name)
-    .sort();
+  return liveTakeParts(root, slug).filter((p) => shipped.has(p.part));
 }
 
-/** The files that are edited while a book is in use. The export route reads
-    them in one `book-op` span, so they are all from the same moment. */
+/** Every file of the bundle that may legitimately be absent. The export route
+    reads them in one `book-op` span, so the edited ones are all from the same
+    moment. */
 export interface PortableSnapshot {
   changeLog: Buffer | null;
   manuscriptHints: Buffer | null;
   /** Cast files in list order, then the edits; only the ones on disk. */
   portableFiles: Array<{ name: string; buf: Buffer }>;
+  cover: Buffer | null;
+  /** Take-part file names under audio/, in chapter-id order. */
+  audioFiles: string[];
+  /** An unfinished chapter change was on disk: the edits may be stale. */
+  pendingJournal: boolean;
 }
 
 async function readIfPresent(path: string): Promise<Buffer | null> {
@@ -192,11 +196,50 @@ async function readIfPresent(path: string): Promise<Buffer | null> {
 
 /** Throws when `cast.json` or the edits fail their check: a backup never drops
     them silently and never contains what the import would refuse. The other
-    files ship as they are. */
-export async function readPortableSnapshot(bookDir: string): Promise<PortableSnapshot> {
+    files ship as they are.
+
+    #6714 -- OneDrive or an antivirus scan can hide a file briefly, so whatever
+    one look misses is looked for once more after a short wait, all of it
+    together: one wait per backup. */
+export async function readPortableSnapshot(
+  bookDir: string,
+  chapters: BookStateJson['chapters'],
+): Promise<PortableSnapshot> {
+  const castAndEdits = [...PORTABLE_CAST_FILES, PORTABLE_EDITS_FILE];
+  const optional = new Map<string, string>([
+    ...castAndEdits.map((name) => [name, join(dotAudiobook(bookDir), name)] as const),
+    ['change-log.json', changeLogJsonPath(bookDir)],
+    ['manuscript-hints.json', manuscriptHintsJsonPath(bookDir)],
+  ]);
+  const coverJpg = coverImagePath(bookDir);
+  const audioRoot = audioDir(bookDir);
+  const sortedChapters = [...chapters].sort((a, b) => a.id - b.id);
+
+  const found = new Map<string, Buffer>();
+  const takes = sortedChapters.map(() => new Map<LiveTakePart['part'], string>());
+  let cover: Buffer | null = null;
+  let pendingJournal = false;
+  const look = async (): Promise<void> => {
+    pendingJournal ||= existsSync(restructureEditsJournalPath(bookDir));
+    for (const [name, path] of optional) {
+      if (found.has(name)) continue;
+      const buf = await readIfPresent(path);
+      if (buf) found.set(name, buf);
+    }
+    if (!cover && existsSync(coverJpg)) cover = await readIfPresent(coverJpg);
+    sortedChapters.forEach((ch, i) => {
+      for (const p of listAudioAssets(audioRoot, ch.slug)) takes[i].set(p.part, p.name);
+    });
+  };
+  /* Always both looks: the journal, at least, is nearly always absent. */
+  await onRecheck(async () => {
+    await look();
+    return false;
+  });
+
   const portableFiles: PortableSnapshot['portableFiles'] = [];
-  for (const name of [...PORTABLE_CAST_FILES, PORTABLE_EDITS_FILE]) {
-    const buf = await readIfPresent(join(dotAudiobook(bookDir), name));
+  for (const name of castAndEdits) {
+    const buf = found.get(name);
     if (!buf) continue;
     const check =
       name === 'cast.json'
@@ -208,8 +251,8 @@ export async function readPortableSnapshot(bookDir: string): Promise<PortableSna
     if (problem) throw new Error(`portable_export_failed: ${name} ${problem}`);
     portableFiles.push({ name, buf });
   }
-  const changeLog = await readIfPresent(changeLogJsonPath(bookDir));
-  const manuscriptHints = await readIfPresent(manuscriptHintsJsonPath(bookDir));
+  const changeLog = found.get('change-log.json') ?? null;
+  const manuscriptHints = found.get('manuscript-hints.json') ?? null;
   for (const file of [
     ...portableFiles,
     { name: 'change-log.json', buf: changeLog },
@@ -219,21 +262,29 @@ export async function readPortableSnapshot(bookDir: string): Promise<PortableSna
       console.warn(`[portable-export] ${file.name} is not valid JSON; packed as it is`);
     }
   }
-  return { changeLog, manuscriptHints, portableFiles };
+  return {
+    changeLog,
+    manuscriptHints,
+    portableFiles,
+    cover,
+    /* Deterministic order keeps round-trip checksums stable. */
+    audioFiles: takes.flatMap((parts) => [...parts.values()].sort()),
+    pendingJournal,
+  };
 }
 
 /** Build the bundle for the book rooted at `bookDir`. Caller already has
     the state.json in hand (e.g. from `findBookByBookId`), so we don't
     re-read it here — that also guarantees the bytes hashed into the
-    MANIFEST match what we just packed. Without a `snapshot` the editable
+    MANIFEST match what we just packed. Without a `snapshot` the optional
     files are read here, unlocked. */
 export async function buildPortableBundle(
   bookDir: string,
   state: BookStateJson,
   snapshot?: PortableSnapshot,
 ): Promise<BuildPortableBundleResult> {
-  const { changeLog, manuscriptHints, portableFiles } =
-    snapshot ?? (await readPortableSnapshot(bookDir));
+  const { changeLog, manuscriptHints, portableFiles, cover, audioFiles } =
+    snapshot ?? (await readPortableSnapshot(bookDir, state.chapters));
 
   /* Serialise state.json deterministically (sorted-output not needed — JSON
      object key order is preserved in modern Node and the round-trip test
@@ -252,12 +303,13 @@ export async function buildPortableBundle(
 
   /* Cover — optional. Only the workspace's canonical cover.jpg is read. When
      the bytes are missing the bundle simply omits cover.*. */
-  let coverEntry: { name: string; buf: Buffer; hash: string } | null = null;
-  const coverJpg = coverImagePath(bookDir);
-  if (existsSync(coverJpg)) {
-    const buf = readFileSync(coverJpg);
-    coverEntry = { name: `cover.${coverExtFromPath(coverJpg)}`, buf, hash: sha256Hex(buf) };
-  }
+  const coverEntry = cover
+    ? {
+        name: `cover.${coverExtFromPath(coverImagePath(bookDir))}`,
+        buf: cover,
+        hash: sha256Hex(cover),
+      }
+    : null;
 
   /* Change-log — optional but very small when present. */
   const changeLogEntry = changeLog ? { name: 'change-log.json', buf: changeLog } : null;
@@ -270,26 +322,39 @@ export async function buildPortableBundle(
     ? { name: 'manuscript-hints.json', buf: manuscriptHints }
     : null;
 
-  /* Audio assets — enumerated in chapter-id order. Excluded chapters are
-     skipped (no audio on disk) but we DO ship excluded-but-rendered audio
-     in case the operator later un-excludes the chapter and wants the bytes
-     back without re-rendering. Excluded chapters are filtered out by
-     listing only chapter slugs that appear in state.chapters. */
+  /* Audio assets — in chapter-id order. Excluded chapters are skipped (no
+     audio on disk) but we DO ship excluded-but-rendered audio in case the
+     operator later un-excludes the chapter and wants the bytes back without
+     re-rendering. Excluded chapters are filtered out by listing only chapter
+     slugs that appear in state.chapters. */
   const audioRoot = audioDir(bookDir);
   const audioFilesByEntry: Array<{ entryName: string; diskPath: string; size: number }> = [];
-  const sortedChapters = [...state.chapters].sort((a, b) => a.id - b.id);
   let audioCount = 0;
-  for (const ch of sortedChapters) {
-    for (const fileName of listAudioAssets(audioRoot, ch.slug)) {
-      const diskPath = join(audioRoot, fileName);
-      const st = await stat(diskPath);
-      audioFilesByEntry.push({
-        entryName: `audio/${fileName}`,
-        diskPath,
-        size: st.size,
-      });
-      if (/\.(mp3|m4a|ogg|opus)$/i.test(fileName)) audioCount += 1;
+  /* #6714 -- a listed file can be hidden again by now: all that are missed are
+     asked for once more after one wait. Still missing fails the export. */
+  const sizes = new Map<string, number>();
+  let missed: unknown;
+  await onRecheck(async () => {
+    missed = undefined;
+    for (const fileName of audioFiles) {
+      if (sizes.has(fileName)) continue;
+      try {
+        sizes.set(fileName, (await stat(join(audioRoot, fileName))).size);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+        missed = err;
+      }
     }
+    return !missed;
+  });
+  if (missed) throw missed;
+  for (const fileName of audioFiles) {
+    audioFilesByEntry.push({
+      entryName: `audio/${fileName}`,
+      diskPath: join(audioRoot, fileName),
+      size: sizes.get(fileName)!,
+    });
+    if (/\.(mp3|m4a|ogg|opus)$/i.test(fileName)) audioCount += 1;
   }
 
   /* Total-bytes ledger for the MANIFEST — sum of uncompressed sizes of

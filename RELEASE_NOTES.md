@@ -8,6 +8,7 @@
 - **Fewer lines go to the wrong character.** Castwright reads "he said" tags better, in English most of all: names with apostrophes, shared titles and "Tom, turning to Alice, said" are handled, and traditional Chinese tags are now read. More quoted Chinese terms stay with the narrator. Analyse a book again to get this. (#6700, #6701, #6705, #6713, #6717, #6718, #6720)
 - **In Russian books, the narrator now reads most of the narration between a character's lines.** The character's voice often read it before. Analyse a book again to get this. (#6593)
 - **A book backup now brings back your cast, voice choices and text corrections.** Large backups, up to 4 GB, can now be imported. Backups made before v1.19.0 do not have the cast, so make a new one. Designed and cloned voices are not in a backup. (#6396, #6462)
+- **A book backup no longer leaves out your cast, corrections, cover or audio because another program, such as OneDrive or a virus scanner, was busy with the file for a moment.** If the cast really is missing, you still get the download, Castwright tells you, and it keeps your earlier saved backup. (#6714)
 - **The voice check now counts lines made before a voice was copied.** When a character gets its own copy of a voice inside a book, Castwright no longer treats the lines made before as a different voice. (#6707)
 - **The quality report no longer asks you to re-record a character it never checked.** A restored backup does not bring the voice check's measurements with it. Chapters from a backup stay unchecked until you generate them again. (#6716)
 - **Coqui no longer adds stray sounds after some lines of dialogue.** It could try to read a closing quote mark aloud when the speech had started in an earlier line. The same fix removes a stray sound before some lines that open with a dash, for example in French and Spanish books. Generate a chapter again to fix it. (#6758)
@@ -116,6 +117,7 @@
 - **The Qwen 1.7B model no longer unloads a few seconds after you load it.** It now stays for its usual idle time, two minutes by default. (#6727)
 - **Captions now export for chapters that have voice tags such as [sighs], and the tags no longer appear in them.** Chapters with a double space or a line break inside a sentence export too. (#6722)
 - **On a graphics card with little memory, a long chapter that uses both Qwen voice sizes no longer stops for about three minutes to restart the voice engine.** It restarts it between two lines, which takes a minute or two, and keeps what it already made. (#6728)
+- **On a busy computer, the launcher no longer takes a running Castwright for a stopped one, and a second voice engine is no longer started over one already running.** (#6509)
 
 # Castwright 1.18.0
 

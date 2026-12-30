@@ -57,3 +57,15 @@ describe.each(calls)('a refused portable $name', ({ run, fallback }) => {
     },
   );
 });
+
+it.each([
+  [{ 'X-Backup-Missing-Cast': 'older-copy-kept' }, 'older-copy-kept'],
+  [{ 'X-Backup-Missing-Cast': 'no-older-copy' }, 'no-older-copy'],
+  [{}, undefined],
+])('reads the missing-cast flag of an export answered with %j (#6714)', async (headers, flag) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response('zip', { headers: headers as Record<string, string> })),
+  );
+  expect((await api.exportPortable('b1')).missingCast).toBe(flag);
+});

@@ -20,6 +20,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { killTree, isStopSummarySuppressed, main, resolveRunDirs } from '../stop-app.mjs';
@@ -378,4 +379,83 @@ test('main: a live pid started more than 5 s after the pid file is skipped, not 
   const { killed, out } = await reuseGuard((w) => w + 6000);
   assert.deepEqual(killed, []);
   assert.match(out, /\[SKIP\] server pid=1111 was started after its pid file was written/);
+});
+
+// #6509 — a busy computer: stop is held up past the port probe's time limit, so
+// the overdue timer runs before node reads the network. A listener must still be
+// warned about, not reported as "nothing to stop". PORT / LOCAL_TTS_PORT point
+// the sweep at test ports only.
+test('main: a listener is still warned about when the event loop is blocked past the probe time limit', async (t) => {
+  const listen = async () => {
+    const server = net.createServer((socket) => socket.destroy());
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    return server;
+  };
+  const server = await listen();
+  const { port } = server.address();
+  // A closed port below every system's ephemeral range, so no listen(0) in a test
+  // file running alongside is given it.
+  let closed;
+  do {
+    closed = 20000 + Math.floor(Math.random() * 10000);
+  } while (
+    await new Promise((resolve) => {
+      const socket = net.connect(closed, '127.0.0.1');
+      socket.once('error', () => resolve(false));
+      socket.once('connect', () => {
+        socket.destroy();
+        resolve(true);
+      });
+    })
+  );
+  const runDir = mkdtempSync(join(tmpdir(), 'stop-app-probe-'));
+  const before = { PORT: process.env.PORT, LOCAL_TTS_PORT: process.env.LOCAL_TTS_PORT };
+  t.after(async () => {
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await new Promise((r) => server.close(r));
+  });
+  process.env.PORT = String(port);
+  process.env.LOCAL_TTS_PORT = String(closed);
+
+  const lines = [];
+  // Start from setImmediate so the timer is the next thing the loop reaches.
+  await new Promise((r) => setImmediate(r));
+  const run = main({ runDirPath: runDir, log: (l) => lines.push(l), exit: () => {} });
+  await new Promise((r) => process.nextTick(r)); // the connect is sent before the hold
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700);
+  await run;
+
+  assert.match(lines.join('\n'), new RegExp(`still listening on :${port} `));
+});
+
+test('main: the port sweep gives up on a connection that never answers', async (t) => {
+  const runDir = mkdtempSync(join(tmpdir(), 'stop-app-limit-'));
+  const before = { PORT: process.env.PORT, LOCAL_TTS_PORT: process.env.LOCAL_TTS_PORT };
+  t.mock.method(net.Socket.prototype, 'connect', function () {
+    return this; // never connects
+  });
+  // The socket's own timer does not keep the event loop alive.
+  const alive = setInterval(() => {}, 1000);
+  let guard;
+  const noAnswer = new Promise((r) => (guard = setTimeout(r, 5000, 'no answer')));
+  t.after(() => {
+    clearInterval(alive);
+    clearTimeout(guard);
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  process.env.PORT = '1';
+  process.env.LOCAL_TTS_PORT = '2';
+
+  const lines = [];
+  const run = main({ runDirPath: runDir, log: (l) => lines.push(l), exit: () => {} });
+  assert.equal(await Promise.race([run.then(() => 'answered'), noAnswer]), 'answered');
+  assert.deepEqual(lines, ['[OK] nothing to stop']);
 });
