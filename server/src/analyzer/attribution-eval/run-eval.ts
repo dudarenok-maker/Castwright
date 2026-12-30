@@ -250,6 +250,26 @@ export async function captureChapterStages(opts: {
   };
 }
 
+/** #6841 — one reason per sentence of the model's reply. The structure engine can store such
+    a sentence in pieces; it then gets the reason of a sentence that holds speech and tag. */
+export function reasonsPerReplySentence(
+  raw: Array<{ text: string }>,
+  stored: Array<{ text: string }>,
+  reasons: CapturedStages['reasons'],
+): CapturedStages['reasons'] {
+  if (raw.length === stored.length) return reasons;
+  const size = (text: string): number => text.replace(/\s/gu, '').length;
+  let next = 0;
+  return raw.map(({ text }, index) => {
+    const from = next++;
+    let left = size(text) - size(stored[from]?.text ?? '');
+    while (left > 0 && next < stored.length) left -= size(stored[next++].text);
+    return next === from + 1
+      ? { ...reasons[from], index }
+      : { index, reason: 'lumped', bucket: 'lumped' };
+  });
+}
+
 export async function evalFixture(opts: {
   analyzer: Analyzer;
   escalationAnalyzer?: Analyzer | null;
@@ -291,7 +311,12 @@ export async function evalFixture(opts: {
   const aliasMap = rosterAliasMap(opts.roster);
   const base: FixtureResult = {
     fixture: opts.fixtureName ?? `chapter-${opts.chapterId}`,
-    raw: scoreStage(opts.truth, stages.raw, reasons, aliasMap),
+    raw: scoreStage(
+      opts.truth,
+      stages.raw,
+      reasonsPerReplySentence(stages.raw, stages.deterministic, reasons),
+      aliasMap,
+    ),
     deterministic: scoreStage(opts.truth, stages.deterministic, reasons, aliasMap),
     final: scoreStage(opts.truth, result.sentences, reasons, aliasMap),
   };

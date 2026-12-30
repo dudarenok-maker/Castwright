@@ -194,7 +194,8 @@ full commit history):
 5. **`lumped` entries are never auto-corrected.** When one model sentence spans both a speech
    span and a tag/beat span, the engine cannot un-lump it (retagging the whole entry to the
    speaker would voice the tag words too) — it keeps the model's id, flags it, and stamps
-   `LUMPED_FLAG` (0.65). See `decideSentence`'s `as.lumped` branch (`cross-examine.ts:239-244`).
+   `LUMPED_FLAG` (0.65). In Russian most such dash lines are cut into speech and narration before
+   this step (#6841, plan [318](318-russian-dash-seams.md)). See `decideSentence`'s `as.lumped` branch (`cross-examine.ts:239-244`).
 6. **In Chinese a tag that ends in a colon introduces the speech after it (#6491).** Chinese
    names the speaker first (`X道：“…”`). For a language that sets `colonAddresseeMarkers` (only
    Chinese), `anchorSpansFromTags` does this with such a tag:
