@@ -1342,15 +1342,9 @@ export function CastView({
       await dispatch(
         mergeKeepingSaves(
           bookId,
+          { sourceId, targetId },
           () => api.acceptMergeSuggestion(bookId, sourceId, targetId),
-          (res) =>
-            dispatch(
-              castActions.applyMerge({
-                characters: res?.characters ?? characters.filter((c) => c.id !== sourceId),
-                sourceId,
-                targetId,
-              }),
-            ),
+          (res) => res?.characters ?? characters.filter((c) => c.id !== sourceId),
         ),
       );
     } catch (err) {

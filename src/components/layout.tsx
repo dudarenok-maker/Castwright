@@ -2966,22 +2966,16 @@ export function Layout() {
                         await dispatch(
                           mergeKeepingSaves(
                             bookId,
+                            { sourceId, targetId },
                             () => api.mergeCharacters({ bookId, sourceId, targetId }),
-                            (res) => {
-                              dispatch(
-                                castActions.applyMerge({
-                                  characters: res.characters,
-                                  sourceId,
-                                  targetId,
-                                }),
-                              );
-                              /* Source character has just disappeared from the cast — drop
-                                 the drawer so React doesn't try to render a profile for a
-                                 missing id on the next pass. */
-                              dispatch(uiActions.setOpenProfileId(null));
-                            },
+                            (res) => res.characters,
                           ),
                         );
+                        /* Source character has just disappeared from the cast — drop the
+                           drawer so React doesn't try to render a profile for a missing
+                           id on the next pass. */
+                        if (selectHoldsBook(store.getState(), bookId))
+                          dispatch(uiActions.setOpenProfileId(null));
                       } catch (err) {
                         /* #5609 — nothing was sent: the drawer shows why, and the kept
                            save stays. */

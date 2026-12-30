@@ -1034,15 +1034,9 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
       await dispatch(
         mergeKeepingSaves(
           bookId,
+          { sourceId: source.id, targetId: target.id },
           () => api.mergeCharacters({ bookId, sourceId: source.id, targetId: target.id }),
-          (res) =>
-            dispatch(
-              castActions.applyMerge({
-                characters: res.characters,
-                sourceId: source.id,
-                targetId: target.id,
-              }),
-            ),
+          (res) => res.characters,
         ),
       );
       setSelectedVoiceIds([]);

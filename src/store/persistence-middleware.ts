@@ -15,7 +15,7 @@
    the round-trip works for design fixtures and jsdom tests. */
 
 import type { Middleware } from '@reduxjs/toolkit';
-import { castActions, type CastState } from './cast-slice';
+import { castActions, type CastState, mergedCastRows } from './cast-slice';
 import type { ManuscriptState } from './manuscript-slice';
 import { selectHeldBookId, type LoadedBookState } from './loaded-book-slice';
 import type { UiState } from './ui-slice';
@@ -438,6 +438,23 @@ export const dropRetainedSaves = (bookId: string, onFullRead = false) => ({
   onFullRead,
 });
 
+/* #6866 — a merge has been answered. A line or cast save built from the rows before it still
+   names the merged-away id: one still queued, one in transit, or one that landed after
+   `since` (a `beginFullRead` stamp taken before the request), which the server may have
+   written over the merge. Each is rebuilt from the answer and sent at once, as a newer build
+   of that save. It works on the saved value, so it also covers a book the page has left.
+   A save the server refused is gone and stays gone. Not a reducer action. */
+const APPLY_MERGE_TO_SAVES = 'persistence/applyMergeToSaves';
+export interface MergeAnswer {
+  sourceId: string;
+  targetId: string;
+  characters: Character[];
+  sentRows?: Character[];
+}
+export const applyMergeToSaves = (bookId: string, since: number, merge: MergeAnswer) => ({
+  type: APPLY_MERGE_TO_SAVES,
+  payload: { bookId, since, merge },
+});
 /* Plan 289 (D6) — a re-sent save carries the revision it was built against, so
    the server can refuse it if the book changed since. The middleware learns
    each field's token from its own PUT 200s that carried the field and from
@@ -536,6 +553,8 @@ export const persistenceMiddleware: Middleware = (store) => {
   /* Per field, the `clock` reading of the latest PUT 200 that carried it; a full
      read stamped before that teaches nothing for the field. */
   const landedAt = new Map<FlushKey, Record<string, number>>();
+  /* #6866 — the last line and cast save the server took, and when. */
+  const lastLanded = new Map<FlushKey, { value: unknown; tick: number }>();
   /* Plan 291 — per book, the `clock` reading at which its era was last cleared. */
   const eraClearedAt = new Map<string, number>();
   let clock = 0;
@@ -606,6 +625,35 @@ export const persistenceMiddleware: Middleware = (store) => {
     }
   };
 
+  const withMerge = (slice: 'manuscript' | 'cast', value: unknown, merge: MergeAnswer) => {
+    const { sourceId, targetId, characters, sentRows } = merge;
+    if (slice === 'cast') {
+      const rows = (value as { characters: Character[] }).characters;
+      return { characters: mergedCastRows(characters, rows, sourceId, sentRows) };
+    }
+    const lines = value as { sentences: { characterId: string }[] };
+    return {
+      ...lines,
+      sentences: lines.sentences.map((s) =>
+        s.characterId === sourceId ? { ...s, characterId: targetId } : s,
+      ),
+    };
+  };
+  const rewriteSaves = (bookId: string, since: number, merge: MergeAnswer) => {
+    for (const slice of ['manuscript', 'cast'] as const) {
+      const key = flushKey(bookId, slice);
+      const queued = outbox.get(key)?.get(WHOLE);
+      const landed = lastLanded.get(key);
+      const value = queued?.value ?? (landed && landed.tick > since ? landed.value : undefined);
+      if (value === undefined) continue;
+      boxOf(key).set(WHOLE, { value: withMerge(slice, value, merge), handler: queued?.handler });
+      clearTimeout(timers.get(key));
+      timers.delete(key);
+      /* A running flight sends it next. */
+      if (!dropKeptCast(bookId, slice)) pump(bookId, slice);
+    }
+  };
+
   /* #4013 — a save that carried a rendered field may have re-rendered the
      designed cover: read its new URL into the library. Best-effort; the next
      library read carries it anyway. */
@@ -664,6 +712,7 @@ export const persistenceMiddleware: Middleware = (store) => {
            queued newer commit keeps its snapshot, now based on the newest
            landed value (#2230 N7, #3827). */
         const tick = ++clock;
+        if (sent.has(WHOLE)) lastLanded.set(key, { value: sent.get(WHOLE)!.value, tick });
         const kn = { ...known.get(key) };
         const la = landedAt.get(key) ?? {};
         const landed = new Map<PersistFailureHandler, { values: Record<string, unknown>; settled: string[] }>();
@@ -853,6 +902,12 @@ export const persistenceMiddleware: Middleware = (store) => {
     }
 
     if (type === BEGIN_FULL_READ) return ++clock;
+
+    if (type === APPLY_MERGE_TO_SAVES) {
+      const p = a.payload as { bookId: string; since: number; merge: MergeAnswer };
+      rewriteSaves(p.bookId, p.since, p.merge);
+      return result;
+    }
 
     if (type === KNOWN_REVISION) {
       const { bookId: readBook, slice } = a.payload as { bookId: string; slice: StateSlice };

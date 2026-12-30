@@ -260,6 +260,72 @@ const initialState: CastState = {
   analysisEraSeq: {},
 };
 
+/* The server recounts these, so an older page value is never an edit. */
+const SERVER_COUNTS = new Set(['lines', 'scenes']);
+
+/* #6866 — what was changed on a row after the merge request went out: the answer does not
+   hold it, so it wins over the answer. */
+function editedSince(sent: Character, now: Character): Partial<Character> {
+  const out: Record<string, unknown> = {};
+  const was = sent as unknown as Record<string, unknown>;
+  const is = now as unknown as Record<string, unknown>;
+  for (const key of new Set([...Object.keys(was), ...Object.keys(is)])) {
+    if (!SERVER_COUNTS.has(key) && JSON.stringify(was[key]) !== JSON.stringify(is[key]))
+      out[key] = is[key];
+  }
+  return out as Partial<Character>;
+}
+
+/** The cast after a merge: the server's rows (`merged`), with what the page's `rows` hold that
+    the server does not. With `sentRows` (the rows when the request went out), an edit, an
+    added character or a removed one made since is kept too (#6866). The page and a save still
+    to be sent both go through here. */
+export function mergedCastRows(
+  merged: Character[],
+  rows: Character[],
+  sourceId: string,
+  sentRows?: Character[],
+): Character[] {
+  /* Preserve voice-design + reuse fields on each surviving character —
+     those are local-only or library-derived and the server's character
+     list doesn't carry them (srv-13: the merge response previously dropped
+     the designed voice, persona, not-linked decisions and aliases). */
+  const byId = new Map(rows.map((c) => [c.id, c]));
+  const sent = new Map((sentRows ?? []).map((c) => [c.id, c]));
+  const out: Character[] = [];
+  for (const inc of merged) {
+    const existing = byId.get(inc.id);
+    const before = sent.get(inc.id);
+    if (!existing) {
+      if (!before) out.push(inc);
+      continue;
+    }
+    const kept: Character = {
+      ...inc,
+      voiceId: existing.voiceId ?? inc.voiceId,
+      matchedFrom: existing.matchedFrom ?? inc.matchedFrom,
+      matchFactors: existing.matchFactors ?? inc.matchFactors,
+      voiceState: existing.voiceState ?? inc.voiceState,
+      overrideTtsVoices: existing.overrideTtsVoices ?? inc.overrideTtsVoices,
+      ttsEngine: existing.ttsEngine ?? inc.ttsEngine,
+      voiceStyle: existing.voiceStyle ?? inc.voiceStyle,
+      ...keptBorrowed(existing, inc),
+      ...keptMark(existing),
+    };
+    out.push({
+      ...kept,
+      ...(before ? editedSince(before, existing) : {}),
+      notLinkedTo: unionNotLinked(existing.notLinkedTo, inc.notLinkedTo),
+      aliases: unionAliases(existing.aliases, inc.aliases),
+    });
+  }
+  if (sentRows) {
+    const answered = new Set(merged.map((c) => c.id));
+    out.push(...rows.filter((c) => c.id !== sourceId && !sent.has(c.id) && !answered.has(c.id)));
+  }
+  return out;
+}
+
 export const castSlice = createSlice({
   name: 'cast',
   initialState,
@@ -663,34 +729,18 @@ export const castSlice = createSlice({
        against the persisted state. */
     applyMerge: (
       s,
-      /* #5609 — the ids also rename the speaker in the chapter rows (chapters slice). */
-      a: PayloadAction<{ characters: Character[]; sourceId: string; targetId: string }>,
+      /* #5609 — the ids also rename the speaker in the chapter rows (chapters slice).
+         #6866 — `sentRows`: the rows when the request went out (see `mergedCastRows`). */
+      a: PayloadAction<{
+        characters: Character[];
+        sourceId: string;
+        targetId: string;
+        sentRows?: Character[];
+      }>,
     ) => {
-      const { characters } = a.payload;
+      const { characters, sourceId, sentRows } = a.payload;
       if (!characters) return;
-      /* Preserve voice-design + reuse fields on each surviving character —
-         those are local-only or library-derived and the server's character
-         list doesn't carry them (srv-13: the merge response previously dropped
-         the designed voice, persona, not-linked decisions and aliases). */
-      const byId = new Map(s.characters.map((c) => [c.id, c]));
-      s.characters = characters.map((inc) => {
-        const existing = byId.get(inc.id);
-        if (!existing) return inc;
-        return {
-          ...inc,
-          voiceId: existing.voiceId ?? inc.voiceId,
-          matchedFrom: existing.matchedFrom ?? inc.matchedFrom,
-          matchFactors: existing.matchFactors ?? inc.matchFactors,
-          voiceState: existing.voiceState ?? inc.voiceState,
-          overrideTtsVoices: existing.overrideTtsVoices ?? inc.overrideTtsVoices,
-          ttsEngine: existing.ttsEngine ?? inc.ttsEngine,
-          voiceStyle: existing.voiceStyle ?? inc.voiceStyle,
-          ...keptBorrowed(existing, inc),
-          ...keptMark(existing),
-          notLinkedTo: unionNotLinked(existing.notLinkedTo, inc.notLinkedTo),
-          aliases: unionAliases(existing.aliases, inc.aliases),
-        };
-      });
+      s.characters = mergedCastRows(characters, s.characters, sourceId, sentRows);
     },
     /* From POST /api/books/:bookId/cast/add-from-roster — the user
        picked a prior series-mate's character from the manuscript-view

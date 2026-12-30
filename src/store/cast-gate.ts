@@ -35,10 +35,12 @@ import type { Middleware, ThunkAction, UnknownAction } from '@reduxjs/toolkit';
 import { api } from '../lib/api';
 import { castActions, type CastApplyMeta } from './cast-slice';
 import { manuscriptActions, type ManuscriptState } from './manuscript-slice';
+import type { Character } from '../lib/types';
 import { selectHeldBookId } from './loaded-book-slice';
 import { selectHoldsBook } from './open-book';
 import { analysisActions, ANALYSIS_STREAM_LIVE_QUERY, type AnalysisStreamSnapshot } from './analysis-slice';
 import {
+  applyMergeToSaves,
   beginFullRead,
   castWrittenSince,
   flushBookPersistence,
@@ -226,19 +228,25 @@ function learnMergedLines(bookId: string): GateThunk<Promise<void>> {
 
 /** #5609 — run a merge request. Queued saves are sent first (one sent afterwards would
     write the merged-away id back), and a save that fails stops the merge, as Restructure
-    does. `apply` mirrors the answer while the book is still held. A request answered with
-    an error may still have merged, so the book is marked for a full read. */
+    does. #6866 — saves made while the request runs are rebuilt from the answer, then the
+    page takes it, if the book is still held. A request answered with an error may still
+    have merged, so the book is marked for a full read and its saves are left as they are. */
 export function mergeKeepingSaves<R>(
   bookId: string,
+  ids: { sourceId: string; targetId: string },
   send: () => Promise<R>,
-  apply: (res: R) => void,
+  answeredRows: (res: R) => Character[],
 ): GateThunk<Promise<void>> {
   return async (dispatch, getState) => {
+    const sentRows = selectHoldsBook(getState(), bookId)
+      ? (getState() as unknown as { cast: { characters: Character[] } }).cast.characters
+      : undefined;
     const writes = dispatch(flushBookPersistence(bookId)) as unknown;
     if (writes instanceof Promise) {
       const outcome = (await writes) as BookFlushOutcome;
       if (outcome.failedSlices.length > 0) throw new Error(SAVE_FAILED_BEFORE_MERGE);
     }
+    const since = dispatch(beginFullRead(bookId)) as unknown as number;
     let res: R;
     try {
       res = await send();
@@ -247,8 +255,10 @@ export function mergeKeepingSaves<R>(
         dispatch(bookMetaActions.markNeedsFullRead({ bookId }));
       throw err;
     }
+    const merge = { ...ids, characters: answeredRows(res), sentRows };
+    dispatch(applyMergeToSaves(bookId, since, merge));
     if (!selectHoldsBook(getState(), bookId)) return; // #3519
-    apply(res);
+    dispatch(castActions.applyMerge(merge));
     void dispatch(learnMergedLines(bookId));
   };
 }
