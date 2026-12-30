@@ -174,6 +174,21 @@ test.describe('My voices card → Delete on a phone (390 x 844, touch)', () => {
     });
   }
 
+  test('shows how many characters lose the voice without scrolling', async ({ page }) => {
+    await openMyVoices(page);
+    await page.getByTestId(`voice-library-delete-${USED}`).click();
+    await page.getByTestId('delete-voice-confirm').click();
+    const sentence = page.getByText('will lose this voice:');
+    for (const [width, height] of [
+      [390, 844],
+      [667, 375],
+      [568, 320],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await expect(sentence).toBeInViewport({ ratio: 1 });
+    }
+  });
+
   test('keeps the window on screen and the card buttons inside their cards', async ({ page }) => {
     await openMyVoices(page);
     expect(await page.evaluate(() => window.matchMedia('(pointer: coarse)').matches)).toBe(true);

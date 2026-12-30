@@ -28,13 +28,12 @@ const PLAIN_BUTTON =
 const SEEN_MS = 1000;
 
 interface Line {
-  key: string;
-  characterKey: string;
-  text: string;
+  name: string;
+  notes: Set<string>;
 }
 
-/* Grouped by book in the order of the answer; a character listed twice in a book with the
-   same note is shown once. Two folders can hold one book id (a copied book), so the names
+/* Grouped by book in the order of the answer; a character listed twice in a book is shown
+   once, with every note, so that there are as many lines as characters. Two folders can hold one book id (a copied book), so the names
    count too: every title and name in the answer is shown. */
 function byBook(usage: VoiceLibraryUsageEntry[]) {
   const books = new Map<string, { title: string; lines: Map<string, Line> }>();
@@ -42,19 +41,19 @@ function byBook(usage: VoiceLibraryUsageEntry[]) {
     const bookKey = JSON.stringify([u.bookId, u.bookTitle]);
     const book = books.get(bookKey) ?? { title: u.bookTitle, lines: new Map<string, Line>() };
     books.set(bookKey, book);
-    const notes = [
-      u.viaCopy ? `uses the copy "${u.viaCopy.name}"` : null,
-      u.viaLink ? "follows another character's voice" : null,
-    ].filter(Boolean);
-    const text = [u.characterName, notes.join(', ')].filter(Boolean).join(' — ');
-    const who = [u.characterId, u.characterName];
-    const key = JSON.stringify([who, notes]);
-    book.lines.set(key, { key, characterKey: JSON.stringify([bookKey, who]), text });
+    const who = JSON.stringify([u.characterId, u.characterName]);
+    const line = book.lines.get(who) ?? { name: u.characterName, notes: new Set<string>() };
+    book.lines.set(who, line);
+    if (u.viaCopy) line.notes.add(`uses the copy "${u.viaCopy.name}"`);
+    if (u.viaLink) line.notes.add("follows another character's voice");
   }
   return [...books].map(([key, b]) => ({
     key,
     title: b.title,
-    lines: [...b.lines.values()],
+    lines: [...b.lines].map(([who, l]) => ({
+      key: who,
+      text: [l.name, [...l.notes].join(', ')].filter(Boolean).join(' — '),
+    })),
   }));
 }
 
@@ -168,7 +167,8 @@ export function DeleteLibraryVoiceDialog({ entry, onClose }: Props) {
     );
   } else if (usage) {
     const books = byBook(usage);
-    const one = new Set(books.flatMap((b) => b.lines.map((l) => l.characterKey))).size === 1;
+    const count = books.reduce((n, b) => n + b.lines.length, 0);
+    const one = count === 1;
     body = (
       <>
         {listChanged && (
@@ -177,7 +177,7 @@ export function DeleteLibraryVoiceDialog({ entry, onClose }: Props) {
           </p>
         )}
         <p className="font-semibold text-ink">
-          {one ? 'This character' : 'These characters'} will lose this voice:
+          {one ? 'This character' : `These ${count} characters`} will lose this voice:
         </p>
         {books.map((b) => (
           <div key={b.key}>

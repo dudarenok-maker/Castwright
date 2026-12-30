@@ -182,6 +182,20 @@ describe('a voice in use', () => {
     use('Tides', 'Bram', { viaLink: { bookId: 'ebb', characterId: 'oak' } }),
     use('Tides', 'Wren'),
   ];
+  const named = () => dialog().textContent!.match(/These (\d+) characters will lose this voice:/)?.[1];
+
+  it('says how many characters lose it, as many as it names', async () => {
+    const usage = Array.from({ length: 41 }, (_, i) => use(`Book ${i % 5}`, `Person ${i}`));
+    /* The same character again, through a copy: named once, with the note. */
+    usage.push(use('Book 0', 'Person 0', { viaCopy: { voiceUuid: 'lib-c', name: 'Mum (old)' } }));
+    deleteVoiceLibrary.mockResolvedValueOnce({ usage, usageDigest: 'd1' });
+    await mount(designed);
+    openDelete();
+    await press();
+    expect(named()).toBe('41');
+    expect(listed()).toHaveLength(41);
+    expect(listed()[0]).toBe('Person 0 — uses the copy "Mum (old)"');
+  });
 
   it('deletes nothing before the second yes, and lists who loses the voice', async () => {
     deleteVoiceLibrary.mockResolvedValueOnce({ usage: two, usageDigest: 'd1' });
@@ -192,7 +206,7 @@ describe('a voice in use', () => {
     expect(deleteVoiceLibrary).toHaveBeenCalledTimes(1);
     expect(sent(0)).toEqual({});
     expect(dialog()).toHaveTextContent('Delete Harbour?');
-    expect(dialog()).toHaveTextContent('These characters will lose this voice:');
+    expect(named()).toBe('3');
     expect(
       within(dialog())
         .getAllByRole('heading', { level: 4 })
@@ -263,7 +277,7 @@ describe('a voice in use', () => {
       'The list has changed since you opened this window. Check it once more.',
     );
     expect(listed()).toEqual(['Wren', 'Oak']);
-    expect(dialog()).toHaveTextContent('These characters will lose this voice:');
+    expect(named()).toBe('2');
 
     await press();
     expect(sent(2)).toEqual({ confirm: true, usageDigest: 'd2' });
@@ -383,7 +397,7 @@ describe('two books with one id', () => {
         .map((h) => h.textContent),
     ).toEqual(['Tides', 'Tides (copy)']);
     expect(listed()).toEqual(['Wren', 'Wrennie', 'Wrenna']);
-    expect(dialog()).toHaveTextContent('These characters will lose this voice:');
+    expect(dialog()).toHaveTextContent('These 3 characters will lose this voice:');
   });
 });
 
