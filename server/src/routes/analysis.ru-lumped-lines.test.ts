@@ -286,6 +286,89 @@ describe('ru: what stays whole, as before (#6841)', () => {
   });
 });
 
+describe('ru: a sentence that only touches the span beside it (#6841)', () => {
+  const LINE = '— Идём, — сказала Вера. — Уже поздно.';
+  const decided = (answers: Answer[], lines = [LINE], language = 'ru') => {
+    const { sentences, reasons, flags } = engine(lines, answers, language).examined;
+    return {
+      ids: sentences.map((s) => s.characterId),
+      reasons: reasons.map((r) => r.reason),
+      flagged: flags.map((f) => f.index),
+    };
+  };
+
+  it('is plain speech when it ends in the dash of its tag', () => {
+    const { ids, reasons, flagged } = decided([
+      ['— Идём, —', 'vera'],
+      ['сказала Вера.', 'narrator'],
+      ['— Уже поздно.', 'vera'],
+    ]);
+    expect(ids).toEqual(['vera', 'narrator', 'vera']);
+    expect(reasons[0]).toBe(reasons[2]);
+    expect(reasons[0]).not.toBe('lumped');
+    expect(flagged).toEqual([]);
+  });
+
+  it('is filled from its tag when the model gave it to the narrator', () => {
+    const { ids } = decided([
+      ['— Идём, —', 'narrator'],
+      ['сказала Вера. —', 'narrator'],
+      ['Уже поздно.', 'narrator'],
+    ]);
+    expect(ids).toEqual(['vera', 'narrator', 'vera']);
+  });
+
+  it('is plain narration when it ends in the dash of the speech behind it', () => {
+    const { ids, reasons } = decided([
+      ['— Идём,', 'vera'],
+      ['сказала Вера. —', 'vera'],
+      ['Уже поздно.', 'vera'],
+    ]);
+    expect(ids).toEqual(['vera', 'narrator', 'vera']);
+    expect(reasons[1]).toBe('tag-span-narrator');
+  });
+
+  it('is plain narration when it starts with a mark of the speech', () => {
+    const { reasons } = decided([
+      ['— Идём', 'vera'],
+      [', — сказала Вера.', 'narrator'],
+      ['— Уже поздно.', 'vera'],
+    ]);
+    expect(reasons[1]).toBe('tag-span-narrator');
+  });
+
+  it('keeps the numbers of a chapter in which nothing is cut', () => {
+    const answers: Answer[] = [['— Идём, —', 'vera', { id: 7 }], ['сказала Вера.', 'narrator', { id: 9 }]];
+    expect(engine([LINE], answers).examined.sentences.map((s) => s.id)).toEqual([7, 9]);
+  });
+
+  it('is still marked when its words are not the chapter’s', () => {
+    const line = '— Идём скорее к старой лодке у берега, — сказала Вера.';
+    const { reasons } = decided(
+      [['— Идём скорее к старой лодке к берегу, —', 'vera'], ['сказала Вера.', 'narrator']],
+      [line],
+    );
+    expect(reasons[0]).toBe('lumped');
+  });
+
+  it('is still marked when it holds no word at all', () => {
+    const { reasons } = decided([['— Идём', 'vera'], [', —', 'vera'], ['сказала Вера.', 'narrator']]);
+    expect(reasons[1]).toBe('lumped');
+  });
+
+  it('is still marked under the alignment floor', () => {
+    const { alignment } = engine([LINE], [['— Идём, —', 'vera'], ['Ничего такого в главе нет.', 'narrator']]);
+    expect(alignment.aligned[0].lumped).toBe(true);
+  });
+
+  it.each([
+    ['es', '—Vamos —dijo Vera—. Ya es tarde.', '—Vamos —'],
+    ['fr', '— Viens, — dit Vera. — Il est tard.', '— Viens, —'],
+  ])('is still marked in %s', (language, line, text) => {
+    expect(decided([[text, 'vera']], [line], language).reasons).toEqual(['lumped']);
+  });
+});
+
 describe('every other language keeps the sentence whole (#6841)', () => {
   it.each([
     ['en', 'Vera', '“Come,” said Vera. “It is late.”'],

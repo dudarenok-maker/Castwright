@@ -7,12 +7,14 @@ import {
   type AlignedSentence,
   type AlignmentResult,
 } from './aligner.js';
-import type { LanguageConventions, ParagraphEvidence } from './types.js';
+import type { LanguageConventions, ParagraphEvidence, SpanEvidence } from './types.js';
 
 /* #6841 — in the full stage-2 format the model often returns a Russian line and its tag as
    one sentence (`— Идём, — сказала Вера.`), so the tag is read in the character's voice.
    Such a sentence is cut here where speech and narration meet, at the places where the
-   short format cuts (`paragraphUnits`), and the narration goes to the narrator. Pure. */
+   short format cuts (`paragraphUnits`), and the narration goes to the narrator. A sentence
+   that holds only a dash or a mark of the span beside it (`— Идём, —`) is not lumped: it
+   is speech or narration alone. Pure. */
 
 const WORD_RE = /[\p{L}\p{N}]/u;
 const VOICE_CUES_RE = new RegExp(`(?=\\[)${AUDIO_TAG_RUN}`, 'giu');
@@ -165,6 +167,14 @@ function cutText(
   });
 }
 
+/** The spans of which the text from `start` to `end` holds a letter or digit. */
+function spansWithWords(spans: SpanEvidence[], body: string, start: number, end: number): SpanEvidence[] {
+  return spans.filter((s) => WORD_RE.test(body.slice(Math.max(s.start, start), Math.min(s.end, end))));
+}
+
+const holdsBoth = (spans: SpanEvidence[]): boolean =>
+  spans.some((s) => s.kind === 'speech') && spans.some((s) => s.kind !== 'speech');
+
 /** The narration's own copy of a sentence: what says how a character speaks stays behind. */
 function withoutDelivery(sentence: SentenceOutput): SentenceOutput {
   const { emotion: _emotion, instruct: _instruct, vocalization: _vocalization, ...rest } = sentence;
@@ -172,7 +182,8 @@ function withoutDelivery(sentence: SentenceOutput): SentenceOutput {
 }
 
 /** The alignment with every lumped sentence of a dash line cut into speech and narration,
-    and the ids numbered anew. Returned as it is when nothing is cut. */
+    and one that only touches the span beside it no longer lumped. The ids are numbered
+    anew when something is cut. */
 export function splitLumpedDashLines(
   alignment: AlignmentResult,
   paras: ParagraphEvidence[],
@@ -191,23 +202,19 @@ export function splitLumpedDashLines(
   const aligned = alignment.aligned.flatMap((as, i): AlignedSentence[] => {
     const range = ranges[i];
     if (!as.lumped || !range) return [as];
-    const para = paras.find((p) => range.start >= p.start && range.end <= p.end);
-    if (!para || !dialogueOpen.test(body.slice(para.start, para.end))) return [as];
     /* The aligner's fuzzy search can have put it elsewhere. */
     if (!as.spans.every((s) => s.start < range.end && s.end > range.start)) return [as];
+    const own = spansWithWords(as.spans, body, range.start, range.end);
+    if (own.length > 0 && !holdsBoth(own)) return [{ ...as, spans: own, lumped: false }];
+    const para = paras.find((p) => range.start >= p.start && range.end <= p.end);
+    if (!para || !dialogueOpen.test(body.slice(para.start, para.end))) return [as];
     const line = lines.get(para) ?? stretchesOf(body, para, language, byI);
     lines.set(para, line);
     const pieces = cutText(as.sentence.text, range, line, body);
     if (!pieces || pieces.length < 2) return [as];
     return pieces.map(({ start, end, speech, text }, n) => {
       const { sceneBreakBefore, ...sentence } = as.sentence;
-      /* The dash at the end of a piece can be all it holds of the span behind it. */
-      const spans = as.spans.filter(
-        (s) =>
-          s.start < end &&
-          s.end > start &&
-          WORD_RE.test(body.slice(Math.max(s.start, start), Math.min(s.end, end))),
-      );
+      const spans = spansWithWords(as.spans, body, start, end);
       return {
         sentence: {
           ...(speech ? sentence : withoutDelivery(sentence)),
@@ -220,7 +227,7 @@ export function splitLumpedDashLines(
       };
     });
   });
-  if (aligned.length === alignment.aligned.length) return alignment;
+  if (aligned.length === alignment.aligned.length) return { ...alignment, aligned };
   return {
     ...alignment,
     aligned: aligned.map((as, i) => ({ ...as, sentence: { ...as.sentence, id: i + 1 } })),

@@ -60,6 +60,8 @@ In the full stage-2 format the model often returns `— Идём, — сказа
 
 **What is cut.** Only a Russian sentence that spans speech and narration, stands in one dash line, and whose text is exactly the chapter's. The chapter must be at or above the 80% alignment floor and have no line breaks inside its paragraphs. Everything else stays whole and marked for review, as before.
 
+**What was never lumped.** A sentence that holds only a dash or a mark of the span beside it, and no letter or digit of it (`— Идём, —` with `сказала Вера.` behind it), counted as speech and narration in one. Under the same conditions, in any Russian paragraph, it is now decided as speech or narration alone: it is not marked for that dash, and speech that the model gave to the narrator is filled from its tag.
+
 **How.**
 
 - The cuts are those of the short format (`paragraphUnits` in `stage2-units.ts`). The text is the model's own, cut and never rewritten. A piece without a letter or digit goes with its neighbour. A voice cue between two pieces stays with the speech.
@@ -83,11 +85,15 @@ In the full stage-2 format the model often returns `— Идём, — сказа
 | Wrong cuts, by reading each one the short reply has on a character | 1 (0.5%) | 1 (0.9%) | 0 |
 | Speech words the parser reads as speech, moved to the narrator | 0 | 0 | not counted |
 | Speech pieces with another speaker than before | 0 | 1, better | not counted |
-| Lines left whole | 6 of 223 | 87 of 203 | 10 of 30 |
+| Dash-line sentences that counted as both | 223 | 203 | 30 |
+| Of these only touching the span beside them, no longer marked as both | 19 | 68 | 0 |
+| Left whole and marked | 0 | 26 | 4 |
+| Sentences marked for review, with the cuts, before and after the rule for touching sentences | 1092, 1081 | 1007, 967 | 58, 58 |
 
 - For the two sections "real" is by hand: 38 pieces, of which 9 are retold and 1 is a miscount. None of the 9 was cut. The on-box notes counted 2 on the narrator before, this count 3.
 - Of the 24 real pieces still missing in the set-aside books, 20 are in one passage under the floor (75.9% aligned).
-- Most lines left whole hold no narration: the sentence only ends in the dash of the tag behind it.
+- The 26 left whole are all in that same passage. In the two sections, 4 sentences and the rest of a fifth hold the 10 pieces left.
+- Of the sentences that only touch the span beside them, some are still marked for another reason, such as speech without a tag. The rule filled the speech of 1 sentence that the model gave to the narrator, with the speaker the short reply has too. No other speaker changed.
 - Both wrong cuts are places where the parser reads speech behind a dash as narration.
 
 ## Measurements
@@ -172,7 +178,7 @@ A second check on the set-aside books: 336 cuts that the old rule did not make, 
   - the model changed the text, or the sentence covers more than one paragraph;
   - it looks retold but is a real tag: `— «Чайка», — сказала Вера.`, or `— Идём, — сказал я.` in a chapter where few or no plain paragraphs have a first-person word.
 - A retold dialogue with a full tag and no quotation marks (`— Он пришёл. — Уходи, — сказал старик. — Я и ушёл.`) is cut as if the tag were the narrator's.
-- Quotations in guillemets inside a narration paragraph, and other sentences outside dash lines that hold speech and narration, are not cut (39 in the 60 passages).
+- Quotations in guillemets inside a narration paragraph, and other sentences outside dash lines that hold speech and narration, are not cut (24 in the 60 passages).
 - By the code, rule 13's gap also exists in Spanish and French ([#6804](https://github.com/dudarenok-maker/Castwright/issues/6804)).
 
 ## Test plan
@@ -182,7 +188,7 @@ A second check on the set-aside books: 336 cuts that the old rule did not make, 
 - `server/src/analyzer/dialogue-structure/ru-dash-seams.test.ts`: where narration starts, where speech resumes, what stays speech, the tag behind a pause, voice cues inside a line, who speaks, turn-taking, and what the structure engine makes of the model's answers.
 - `server/src/analyzer/dialogue-structure/tagged-dash-lines.test.ts`: voice cues beside the dash in ru, es and fr, for every reader of such a line.
 - `server/src/analyzer/dialogue-structure/paragraph-recovery.test.ts`: turns ending in `!`, `?`, `…` and `?..`, and lines that must stay whole.
-- `server/src/routes/analysis.ru-lumped-lines.test.ts`: full replies with speech and tag in one sentence: where they are cut, ids and fields, what stays whole, six other languages, and a chapter through `attributeChapterStage2`.
+- `server/src/routes/analysis.ru-lumped-lines.test.ts`: full replies with speech and tag in one sentence: where they are cut, ids and fields, what stays whole, sentences that only touch their tag, six other languages, and a chapter through `attributeChapterStage2`.
 - `server/src/analyzer/attribution-eval/run-eval.test.ts` and `scripts/tests/paragraph-degradation-ab.inner.test.mts`: the two tools that pair the reply with the stored sentences.
 - `server/src/analyzer/dialogue-structure/parser.test.ts`: the older Russian cases. Two of them changed their expected spans.
 - `src/lib/api.mock-import-notice.test.ts`: the mock import counts turns beside a voice cue.

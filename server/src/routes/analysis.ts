@@ -3707,7 +3707,8 @@ function buildCloudEscalationAnalyzer(): Analyzer | null {
 
    #6841 — a Russian line that shares one sentence with its tag comes back as several
    sentences, so the result can be longer than `sentences`; `alignment` and `examined`
-   are of one length. `splitLumped: false` keeps one result a sentence. */
+   are of one length. One that only touches its tag with a dash is no longer lumped.
+   `splitLumped: false` leaves out both and keeps one result a sentence. */
 export function runStructureEngine(args: {
   sentences: SentenceOutput[];
   body: string;

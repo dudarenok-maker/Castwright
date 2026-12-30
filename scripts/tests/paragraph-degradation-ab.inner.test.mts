@@ -914,6 +914,11 @@ test('1A replay: a line the model returned with its tag does not shift the pairs
   assert.ok(apart.replay.changed.length > 0);
   const plain = (r: typeof apart) => r.replay.changed.map(({ index, text, onId, offId, cls }) => ({ index, text, onId, offId, cls }));
   assert.deepEqual(plain(lumped), plain(apart));
+  /* One that only ends in the dash of its tag is filled by the engine; that is no effect of recovery. */
+  const touching = await replayOf([['narrator', '— Ты уверен, что это сработает? —'], ...MERGED_SENTENCES.slice(1)]);
+  assert.equal(touching.saved.deterministic[0]!.characterId, 'anton');
+  assert.equal(touching.replay.control.status, 'pass');
+  assert.deepEqual(plain(touching), plain(apart));
   /* The one more confident decision is the tag, given to the narrator. */
   const sum = (c: Record<string, number>) => Object.values(c).reduce((a, b) => a + b, 0);
   const total = (r: typeof apart) => Object.values(r.replay.confident).reduce((n, c) => n + sum(c), 0);

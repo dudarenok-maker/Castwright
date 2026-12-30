@@ -692,9 +692,9 @@ function firstDifference(control: EngineRun, saved: SavedCapture): ControlVoid |
     `deterministic`, `final`, `reasons` and `flags`, count the pieces; on and off are compared a sentence of `raw`. */
 export function replayChapter(saved: SavedCapture, stored: string, conventions: Conventions, status: ChapterStatus): ChapterReplay {
   const args = () => ({ sentences: structuredClone(saved.raw), body: stored, stage1: saved.stage1, conventions });
-  const control = runStructureEngine(args()); // recovery on; the "on" arm is this same output, reused if nothing was cut
+  const control = runStructureEngine(args()); // recovery on
   const pieces = control.alignment.aligned.map((a) => a.sentence);
-  const on = pieces.length === saved.raw.length ? control : runStructureEngine({ ...args(), splitLumped: false });
+  const on = runStructureEngine({ ...args(), splitLumped: false });
   const body = control.body; // every offset below belongs to this text, not to `stored` (#6708)
   const off = runStructureEngine({ ...args(), splitLumped: false, structureOptions: { recoverMidParagraphTurns: false } });
   const diff = firstDifference(control, saved);
@@ -747,7 +747,7 @@ export function replayChapter(saved: SavedCapture, stored: string, conventions: 
   }
   const piecesOn: ParseView = { paras: control.paras, aligned: control.alignment.aligned };
   const piecesOff: ParseView =
-    on === control
+    pieces.length === saved.raw.length
       ? offView
       : { paras: off.paras, aligned: alignSentences(pieces, off.paras, body, conventions.dialogueOpen !== null).aligned };
   for (let i = 0; i < pieces.length; i++) {
