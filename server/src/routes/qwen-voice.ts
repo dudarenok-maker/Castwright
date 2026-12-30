@@ -599,27 +599,59 @@ function familyPath(kind: 'pt' | 'json' | 'wav', name: string): string {
       : qwenVoiceWavPath(name);
 }
 
+const BASE_FAMILY: ReadonlyArray<['pt' | 'json' | 'wav', string]> = [
+  ['pt', ''],
+  ['json', ''],
+  ['pt', '__1.7b'],
+  ['wav', '__master'],
+];
+
+const existsNow = (path: string): Promise<boolean> =>
+  stat(path).then(
+    () => true,
+    (e: NodeJS.ErrnoException) => e.code !== 'ENOENT',
+  );
+
+/* #6677 -- the keys with no base file on two looks, one shared wait between them: voices nobody
+   designed. A key with any base file is not among them, and is copied as if this never ran. */
+async function keysWithoutBaseFiles(keys: string[]): Promise<Set<string>> {
+  let bare = keys;
+  const hasBaseFile = async (key: string): Promise<boolean> =>
+    (
+      await Promise.all(
+        BASE_FAMILY.map(([kind, suffix]) => existsNow(familyPath(kind, `${key}${suffix}`))),
+      )
+    ).some(Boolean);
+  await onRecheck(async () => {
+    const found = await Promise.all(bare.map(hasBaseFile));
+    bare = bare.filter((_, i) => !found[i]);
+    return bare.length === 0;
+  });
+  return new Set(bare);
+}
+
 /* #3992 — copy the base artifact family of `oldKey` to `newKey` (never the
    emotion variants). Returns the files written, for cleanup. Only an ABSENT
    source (ENOENT, twice: the absent members get one shared recheck, #6677, and
-   `late` receives those only it saw) is skipped (a voice nobody designed yet has
+   `late` receives those only it saw; `bare`, two looks have already found no file, gets the
+   recheck only if this look finds one) is skipped (a voice nobody designed yet has
    nothing to copy);
    any other failure (EBUSY, EPERM, ENOSPC, or the destination already existing)
    removes what was copied so far and rethrows, so the caller never stamps a uuid
    whose `.pt` is missing. The rethrown fs error carries an absolute path: every
    route that reaches it curates it through `requestFailureMessageFs`. */
-async function copyBaseFamily(oldKey: string, newKey: string, late?: Set<string>): Promise<string[]> {
-  const family: Array<['pt' | 'json' | 'wav', string]> = [
-    ['pt', ''],
-    ['json', ''],
-    ['pt', '__1.7b'],
-    ['wav', '__master'],
-  ];
+async function copyBaseFamily(
+  oldKey: string,
+  newKey: string,
+  late?: Set<string>,
+  bare = false,
+): Promise<string[]> {
   const copied: string[] = [];
-  let pending = family;
+  let pending = BASE_FAMILY;
   for (let pass = 0; pass < 2 && pending.length > 0; pass++) {
+    if (pass > 0 && bare && copied.length === 0) break;
     if (pass > 0) await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
-    const absent: typeof family = [];
+    const absent: Array<(typeof BASE_FAMILY)[number]> = [];
     for (const [kind, suffix] of pending) {
       const dest = familyPath(kind, `${newKey}${suffix}`);
       try {
@@ -718,6 +750,7 @@ export async function mintVoiceCopy(
   withVariants: boolean,
   moved = false,
   groupRoot?: string,
+  bare = false,
 ): Promise<VoiceCopy> {
   const voiceUuid = nanoid();
   const key = `qwen-${voiceUuid}`;
@@ -731,8 +764,11 @@ export async function mintVoiceCopy(
     /* A stamp, not the empty record: a copy is not a "Don't reuse" voice, so a series
        rebaseline still unifies the row it lands on (#6392). */
     await recordSeparatedVoice(voiceUuid, UNNAMED_OWN_STAMP);
-    files = await copyBaseFamily(sourceKey, key);
-    if (withVariants) files = [...files, ...(await copyVariantFamilies(sourceKey, key))];
+    files = await copyBaseFamily(sourceKey, key, undefined, bare);
+    /* #6677 -- with no base `.pt`, looked for twice, the call fails below: no mood pass. */
+    if (withVariants && files.includes(qwenVoicePtPath(key))) {
+      files = [...files, ...(await copyVariantFamilies(sourceKey, key))];
+    }
     const after = savesOf(sourceKey);
     if (before.active > 0 || after.active > 0 || after.begun !== before.begun) {
       throw new RetryableForkError('That voice is being saved right now; try again.');
@@ -766,8 +802,8 @@ export async function mintVoicesForBookCopy(
     /* Not withDeclineMark: that also ends a voice two characters of the copy share. */
     return { ...row, declinedVoiceFrom: from.includes(originalBookId) ? from : [...from, originalBookId] } as MarkedCharacter;
   });
-  /* #6665 -- a miss would copy a My voices voice. Asked of every row at once, so the second
-     looks of a big cast wait together. */
+  /* #6665 -- a miss would copy a My voices voice. Asked of every row at once, so these second
+     looks wait together. */
   const onEntry = await Promise.all(next.map((row) => isLibraryVoiceUuidOnRecheck(row.voiceUuid)));
   const groups = new Map<string, number[]>();
   const cloneKeys = new Set<string>();
@@ -788,12 +824,13 @@ export async function mintVoicesForBookCopy(
     }
   };
   try {
+    /* A clone's file is never copied, whichever row on it asks. */
+    const bare = await keysWithoutBaseFiles([...groups.keys()].filter((key) => !cloneKeys.has(key)));
     for (const [key, members] of groups) {
-      /* A clone's file is never copied, whichever row on it asks. */
       if (cloneKeys.has(key)) continue;
       let copy: Pick<VoiceCopy, 'voiceUuid' | 'key' | 'emotions'>;
       try {
-        const made = await mintVoiceCopy(key, true, true);
+        const made = await mintVoiceCopy(key, true, true, undefined, bare.has(key));
         undos.push(made.undo);
         copy = made;
       } catch (e) {

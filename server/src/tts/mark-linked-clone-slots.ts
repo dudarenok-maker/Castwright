@@ -68,6 +68,8 @@ export async function markLinkedCloneSlots(
   readEntry: (uuid: string) => Promise<VoiceLibraryEntry | null> = readLibraryEntry,
   { failClosed = false, onUnreadable, onNoEntry, bytesExist = ptOnDisk }: MarkLinkedCloneOptions = {},
 ): Promise<void> {
+  /* Slots under `failClosed` whose entry cannot be read: the bytes decide. */
+  const unread: Array<{ slot: { provenance?: 'designed' | 'cloned' | 'imported' }; uuid: string }> = [];
   for (const c of cast) {
     const slot = c.overrideTtsVoices?.qwen;
     if (!slot || slot.provenance === 'cloned') continue;
@@ -77,13 +79,21 @@ export async function markLinkedCloneSlots(
     if (entry?.provenance === 'cloned') {
       slot.provenance = 'cloned';
     } else if (failClosed && !entry) {
-      // #6677 -- OneDrive can hide the bytes for a moment
-      if (await onRecheck(async () => bytesExist(uuid))) {
-        slot.provenance = 'cloned';
-        onUnreadable?.(uuid);
-      } else {
-        onNoEntry?.(uuid);
-      }
+      unread.push({ slot, uuid });
+    }
+  }
+  /* #6677 -- OneDrive can hide the bytes for a moment; one second look for the whole cast */
+  let missing = unread;
+  await onRecheck(async () => {
+    missing = missing.filter((m) => !bytesExist(m.uuid));
+    return missing.length === 0;
+  });
+  for (const m of unread) {
+    if (missing.includes(m)) {
+      onNoEntry?.(m.uuid);
+    } else {
+      m.slot.provenance = 'cloned';
+      onUnreadable?.(m.uuid);
     }
   }
 }

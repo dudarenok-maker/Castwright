@@ -944,7 +944,6 @@ describe('a variant recorded after the mint re-keyed the rows follows the mint (
     expect(read(`qwen-${uuid}__excited.pt`)).toBe('EXCITED-PT');
   });
 
-  /* #6677 -- one hidden look while the take follows the mint. */
   it('a standalone book follows its own mint too', async () => {
     rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
