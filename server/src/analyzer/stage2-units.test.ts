@@ -1687,6 +1687,40 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
     expect(speakerOf(surname, cast)).toEqual(['quill', 0]);
   });
 
+  /* #6593: a German, French or Spanish relation before a particle says whose. */
+  it.each([
+    ['vera', 'Mutter von Vera'],
+    ['vera', 'La mère de Vera'],
+    ['vera', 'Madre de Vera'],
+    ['hélène', "L'ami d'Hélène"],
+    ['helene', 'L’amie d’Hélène'],
+    ['mullers', 'Die Frau des Müllers'],
+    ['braut', 'Die Mutter der Braut'],
+    ['vera', 'Der Freund vom Vater von Vera'],
+    ['vera', 'La grand-mère de Vera'],
+    ['vera', 'Großmutter von Vera'],
+    ['molinero', 'El hijo del molinero'],
+    ['voisin', 'La femme du voisin'],
+  ])('does not take %j for the member known as %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['die-mutter-von-vera', 'Die Mutter von Vera'],
+    ['mutter-von-vera', 'Die Mutter von Vera'], // its article aside
+    ['mère-de-vera', 'La mère de Vera'],
+    ['dubois', 'Tante Marie Dubois'], // a relation with no particle behind it
+    ['stein', 'Hans von Stein'],
+    ['cruz', 'Juan de la Cruz'],
+    ['gaulle', 'Charles de Gaulle'],
+    ['stein', 'Graf von Stein'], // a rank before a particle is a title and its place
+    ['rochefort', 'Comte de Rochefort'],
+    ['alba', 'Duque de Alba'],
+    ['frau-stein', 'Frau von Stein'], // a title here, a wife only after an article
+  ])('reads %j as the one member with a particle, %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
+  });
+
   it('compares tag evidence with the resolved id', () => {
     const who = (i: number) => (i % 2 ? 'claypole' : 'harriet');
     const units = short.units.map((unit, i) => ({

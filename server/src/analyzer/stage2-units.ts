@@ -727,8 +727,8 @@ const withoutArticle = (words: string[]): string[] =>
 
 interface ReplyForm {
   words: string[];
-  /* It says whose somebody is (a possessive, `of`, a Russian relation before a genitive):
-     it names its member whole only. */
+  /* It says whose somebody is (a possessive, `of`, a relation before a genitive or a
+     particle): it names its member whole only. */
   relational: boolean;
   /* Its member is written in Cyrillic. */
   cyrillic: boolean;
@@ -794,6 +794,34 @@ const RU_GENERIC_WORDS = russian(
     'его ее их мой моя фон ван дер де ле ла',
 );
 
+/* #6593 — a German, French or Spanish relation before a particle says whose (`Mutter von
+   Vera`, `L'ami d'Hélène`), as `idWords` spells them. A particle alone does not: `Hans von
+   Stein` and `Duque de Alba` are names. */
+const RELATIONS = new Set(
+  (
+    'mutter vater sohn tochter bruder schwester onkel tante großmutter grossmutter großvater ' +
+    'grossvater oma opa mama papa frau ehefrau gattin ehemann gatte mann witwe witwer freund ' +
+    'freundin nachbar nachbarin diener dienerin magd knecht vetter cousin cousine neffe ' +
+    'nichte enkel enkelin braut brautigam schwiegermutter schwiegervater kind ' +
+    'mere pere fils fille frere soeur sœur oncle maman femme mari epouse enfant ami amie ' +
+    'voisin voisine servante domestique valet neveu niece veuve veuf fiance fiancee ' +
+    'madre padre hijo hija hermano hermana tio tia abuelo abuela esposo esposa marido mujer ' +
+    'nino nina amigo amiga vecino vecina criado criada sirviente sirvienta primo prima ' +
+    'sobrino sobrina nieto nieta viuda viudo novio novia suegro suegra yerno nuera'
+  ).split(' '),
+);
+/* `grand-mère`, `belle-mère`, `petit-fils`: two words here. */
+const RELATION_PREFIXES = new Set(['grand', 'petit', 'petite', 'beau', 'belle']);
+const FOREIGN_ARTICLES = new Set('der die das ein eine le la les l un une el los las una'.split(' '));
+const PARTICLES = new Set('von vom des der eines einer de du d del'.split(' '));
+const saysWhose = (words: string[]): boolean => {
+  let at = FOREIGN_ARTICLES.has(words[0]) ? 1 : 0;
+  if (RELATION_PREFIXES.has(words[at])) at++;
+  /* `Frau von Stein` is a title and a name; `die Frau von Stein` is his wife. */
+  if (at === 0 && words[0] === 'frau' && words[1] === 'von') return false;
+  return RELATIONS.has(words[at]) && PARTICLES.has(words[at + 1]);
+};
+
 const isHonorific = (word: string, latin: boolean): boolean =>
   HONORIFICS.has(word) || isRussian(RU_HONORIFICS, word, latin);
 /* A single letter of an alphabet is an initial; a single Han character can be a name. */
@@ -848,10 +876,16 @@ function replyForms(member: RosterEntry): ReplyForm[] {
     relational:
       POSSESSIVE_RE.test(raw) ||
       words.includes('of') ||
+      saysWhose(words) ||
       (words.length > 1 && isRussian(RU_RELATIONS, words[0], cyrillic)),
     cyrillic,
   });
-  const named = [member.name, ...(member.aliases ?? [])].map((raw) => form(idWords(raw), raw));
+  /* Such a description is matched whole, its article aside. */
+  const named = [member.name, ...(member.aliases ?? [])].flatMap((raw) => {
+    const words = idWords(raw);
+    const bare = FOREIGN_ARTICLES.has(words[0]) && saysWhose(words) ? [words.slice(1)] : [];
+    return [words, ...bare].map((spelled) => form(spelled, raw));
+  });
   if (member.id === 'narrator') return named;
   /* An id that a name or alias spells is covered by that form, which kept its
      apostrophes. */
