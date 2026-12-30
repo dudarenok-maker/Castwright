@@ -654,9 +654,12 @@ describe('a design over a linked row with her own voice and no slot (#6283)', ()
     const after = readRow('Book Two', 'wren-sparrow');
     expect(after).toMatchObject({ matchedFrom: before.matchedFrom, voiceState: before.voiceState });
     expect(after).not.toHaveProperty('voiceId');
-    /* Her uuid names a file, so the render plays that one. */
-    expect(before.voiceUuid).toBe('wren-uuid');
-    expect(readPt(`qwen-${after.voiceUuid}`)).toBe('WREN-VOICE');
+    /* My voices leaves her on the shared uuid, which names a file, so the render plays that one. A
+       preset leaves her ids alone (#6798): with no uuid she speaks with the linked voice. */
+    const [uuid, voice] =
+      way === 'My voices assigned then removed' ? ['wren-uuid', 'WREN-VOICE'] : [undefined, 'ZERO-VOICE'];
+    expect(before.voiceUuid).toBe(uuid);
+    expect(readPt(`qwen-${after.voiceUuid}`)).toBe(voice);
     expect(variantNames(after)).toEqual(['angry']);
     expect(readRow('Book One', 'wren')).toEqual(holder);
     expect(readPt(KEY)).toBe('WREN-VOICE');
