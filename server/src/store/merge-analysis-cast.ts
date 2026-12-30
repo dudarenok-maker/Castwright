@@ -19,6 +19,7 @@ export const PRESERVED_VOICE_FIELDS = [
   'voiceId',
   'sharedVoiceId',
   'ownVoiceId',
+  'linkedVoice',
   'voiceUuid',
   'voiceState',
   'matchedFrom',

@@ -856,6 +856,72 @@ describe('book-state PUT cast — sharedVoiceId is server-owned (#6283)', () => 
   });
 });
 
+/* #6608 — `linkedVoice` is server-owned too, and a row the disk lacks loses the client's one. */
+describe('book-state PUT cast — linkedVoice is server-owned (#6608)', () => {
+  const MARK = {
+    from: { bookId: 'b0', characterId: 'wren' },
+    voiceUuid: 'u_wren',
+    ttsEngine: 'qwen' as const,
+    voiceStyle: 'warm, earnest',
+    slots: { qwen: { name: 'qwen-u_wren' }, kokoro: { name: 'af_heart' } },
+  };
+  const wren = (extra: Record<string, unknown> = {}) => ({
+    ...{
+      id: 'wren',
+      name: 'Wren',
+      role: 'character',
+      color: '#abc',
+      voiceUuid: 'u_wren',
+      ttsEngine: 'qwen',
+      voiceStyle: 'warm, earnest',
+      matchedFrom: { bookId: 'b0', characterId: 'wren', bookTitle: 'One', confidence: 1 },
+      overrideTtsVoices: { qwen: { name: 'qwen-u_wren' }, kokoro: { name: 'af_heart' } },
+    },
+    ...extra,
+  });
+  const put = (characters: object[]) =>
+    request(app)
+      .put(`/api/books/${bookId}/state`)
+      .set('Content-Type', 'application/json')
+      .send({ slice: 'cast', patch: { characters } });
+
+  it('keeps the on-disk mark when the client omits it', async () => {
+    writeBook(bookDir, bookId, [wren({ linkedVoice: MARK })]);
+    const res = await put([wren({ name: 'Renamed' })]);
+    expect(res.status).toBe(200);
+    expect(onDiskCast().characters[0].name).toBe('Renamed');
+    expect(onDiskCast().characters[0].linkedVoice).toEqual(MARK);
+  });
+
+  it.each([{ from: { bookId: 'b9', characterId: 'bob' } }, null, {}])(
+    'ignores a client that changes or clears the mark (%j)',
+    async (value) => {
+      writeBook(bookDir, bookId, [wren({ linkedVoice: MARK })]);
+      const res = await put([wren({ linkedVoice: value })]);
+      expect(res.status).toBe(200);
+      expect(onDiskCast().characters[0].linkedVoice).toEqual(MARK);
+    },
+  );
+
+  it('cannot add a mark to a row that has none', async () => {
+    writeBook(bookDir, bookId, [wren()]);
+    const res = await put([wren({ linkedVoice: MARK })]);
+    expect(res.status).toBe(200);
+    expect(onDiskCast().characters[0]).not.toHaveProperty('linkedVoice');
+  });
+
+  it.each([
+    ['beside other rows', [{ id: 'bob', name: 'Bob', role: 'character', color: '#abc' }]],
+    ['and the cast on disk is empty', []],
+  ])('cannot add a mark on a new row %s', async (_label, onDisk) => {
+    writeBook(bookDir, bookId, onDisk);
+    const res = await put([wren({ linkedVoice: MARK })]);
+    expect(res.status).toBe(200);
+    expect(onDiskCast().characters[0].id).toBe('wren');
+    expect(onDiskCast().characters[0]).not.toHaveProperty('linkedVoice');
+  });
+});
+
 /* #3992 pass-3 — a fork drops the forked row's qwen `variants` on disk, but the
    redux row the client still holds carries them. The whole-roster cast PUT must
    not write them back under the NEW uuid (the render key `qwen-<new>__<emotion>`
