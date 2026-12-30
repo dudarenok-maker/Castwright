@@ -158,6 +158,40 @@ describe('StaleAudioBanner', () => {
     expect(state.changeLog.events.some((e) => e.type === 'regenerate')).toBe(false);
   });
 
+  describe('after her voice was deleted (#6857)', () => {
+    const lose = () =>
+      sharedStore.dispatch(
+        uiSlice.actions.setStaleAudio({
+          characterId: 'halloran',
+          characterName: 'Halloran',
+          chapterIds: [1, 2],
+          lostVoice: true,
+        }),
+      );
+
+    it('asks for another voice, and does not offer to render without one', () => {
+      lose();
+      renderBanner();
+      expect(screen.getByTestId('stale-audio-banner')).toHaveTextContent(
+        'Halloran no longer has a voice. 2 chapters still play the deleted one. Choose another voice before you make them again.',
+      );
+      expect(screen.queryByRole('button', { name: /Regenerate/i })).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Dismiss stale-audio banner')).toBeInTheDocument();
+    });
+
+    it('offers it again once there is a voice', () => {
+      sharedStore.dispatch(
+        castSlice.actions.setCharacters([
+          { ...halloran, ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-new' } } },
+        ]),
+      );
+      lose();
+      renderBanner();
+      expect(screen.getByTestId('stale-audio-banner')).toHaveTextContent('Audio is stale for');
+      expect(screen.getByRole('button', { name: /Regenerate/i })).toBeInTheDocument();
+    });
+  });
+
   it('Dismiss clears the slice flag without dispatching regenerate', () => {
     sharedStore.dispatch(
       uiSlice.actions.setStaleAudio({

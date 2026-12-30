@@ -1,8 +1,8 @@
 /* #6857 — the Delete window of My voices. It is opened through MyVoicesSection and runs the
    real flow over a mocked api, so what each press sends is what the route would receive. */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { configureStore } from '@reduxjs/toolkit';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { configureStore, type Middleware } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { axe, toHaveNoViolations } from 'jest-axe';
@@ -77,14 +77,23 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+/* An open book whose unsaved cast changes cannot be saved. */
+let openBook: string | null;
+let saveFails: boolean;
+const save: Middleware = () => (next) => (action) =>
+  (action as { type: string }).type === 'persistence/flushBook'
+    ? Promise.resolve({ failedSlices: saveFails ? ['cast'] : [] })
+    : next(action);
+
 async function mount(...entries: VoiceLibraryEntry[]) {
   voices = entries;
   const store = configureStore({
     reducer: {
       ui: uiSlice.reducer,
       voiceLibrary: voiceLibrarySlice.reducer,
-      loadedBook: (s: { loadedBookId: string | null } = { loadedBookId: null }) => s,
+      loadedBook: (s: { loadedBookId: string | null } = { loadedBookId: openBook }) => s,
     },
+    middleware: (getDefault) => getDefault().concat(save),
   });
   const utils = render(
     <Provider store={store}>
@@ -100,8 +109,14 @@ const openDelete = (uuid = 'lib-1') => fireEvent.click(cardButton(uuid));
 const dialog = () => screen.getByTestId('delete-voice-dialog');
 const yes = () => screen.getByTestId('delete-voice-confirm');
 const no = () => screen.getByTestId('delete-voice-cancel');
-const press = async (button: HTMLElement = yes()) => {
+const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+const pressNow = async (button: HTMLElement = yes()) => {
   await act(async () => void fireEvent.click(button));
+};
+/* Someone who read the window first: it takes no yes in the first second. */
+const press = async () => {
+  await wait(1000);
+  await pressNow();
 };
 const sent = (call: number) => deleteVoiceLibrary.mock.calls[call][1];
 const closed = () => expect(screen.queryByTestId('delete-voice-dialog')).not.toBeInTheDocument();
@@ -111,8 +126,15 @@ const listed = () =>
     .map((li) => li.textContent);
 
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+  openBook = null;
+  saveFails = false;
   deleteVoiceLibrary.mockReset().mockImplementation(gone('lib-1'));
   listVoiceLibrary.mockReset().mockImplementation(async () => ({ voices }));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('a voice nobody uses', () => {
@@ -249,6 +271,122 @@ describe('a voice in use', () => {
   });
 });
 
+describe('the second press of a double press', () => {
+  const list = { usage: [use('Tides', 'Wren')], usageDigest: 'd1' };
+  const changed = {
+    usage: [use('Tides', 'Wren'), use('Ebb', 'Oak')],
+    usageDigest: 'd2',
+    listChanged: true,
+  };
+
+  it.each([0, 120, 450, 900])('is no yes to a list that is %i ms old', async (gap) => {
+    deleteVoiceLibrary.mockResolvedValueOnce(list);
+    await mount(designed);
+    openDelete();
+    await press();
+    await wait(gap);
+    await pressNow();
+    expect(deleteVoiceLibrary).toHaveBeenCalledTimes(1);
+    expect(yes()).toHaveAttribute('aria-disabled', 'true');
+
+    await press();
+    expect(sent(1)).toEqual({ confirm: true, usageDigest: 'd1' });
+    closed();
+  });
+
+  it('is no yes to a list that has just changed', async () => {
+    deleteVoiceLibrary.mockResolvedValueOnce(list).mockResolvedValueOnce(changed);
+    await mount(designed);
+    openDelete();
+    await press();
+    await press();
+    await wait(450);
+    await pressNow();
+    expect(deleteVoiceLibrary).toHaveBeenCalledTimes(2);
+    expect(listed()).toEqual(['Wren', 'Oak']);
+  });
+
+  it('starts the second again, so a burst of presses is no yes either', async () => {
+    deleteVoiceLibrary.mockResolvedValueOnce(list);
+    await mount(designed);
+    openDelete();
+    await press();
+    for (let i = 0; i < 6; i++) {
+      await wait(300);
+      await pressNow();
+    }
+    expect(deleteVoiceLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  it('on the card does not delete a voice nobody uses', async () => {
+    await mount(designed);
+    openDelete();
+    await wait(300);
+    await pressNow();
+    expect(deleteVoiceLibrary).not.toHaveBeenCalled();
+  });
+});
+
+describe('what a new answer does to the window', () => {
+  it('moves the focus from the button to the list, in a region that is read out', async () => {
+    const request = deferred<unknown>();
+    deleteVoiceLibrary.mockReturnValueOnce(request.promise);
+    await mount(designed);
+    openDelete();
+    const region = within(dialog()).getByText('Castwright first checks', { exact: false })
+      .parentElement!;
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    yes().focus();
+    await press();
+    /* Still on the button: only a focus that moves is announced. */
+    expect(yes()).toHaveFocus();
+    await act(async () => request.resolve({ usage: [use('Tides', 'Wren')], usageDigest: 'd1' }));
+    expect(dialog()).toHaveFocus();
+    expect(region).toHaveTextContent('Wren');
+  });
+
+  it('shows it from the top, with an error above the list', async () => {
+    deleteVoiceLibrary
+      .mockResolvedValueOnce({ usage: [use('Tides', 'Wren')], usageDigest: 'd1' })
+      .mockRejectedValueOnce(new Error('The next book is busy.'));
+    await mount(designed);
+    openDelete();
+    await press();
+    const region = screen.getByRole('list').closest('[aria-live]')!;
+    region.scrollTop = 400;
+    await press();
+    expect(region.scrollTop).toBe(0);
+    expect(
+      screen.getByRole('alert').compareDocumentPosition(screen.getByRole('list')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+});
+
+describe('two books with one id', () => {
+  it('shows every title, and every name behind one id', async () => {
+    const twin = { bookId: 'b', characterId: 'c' };
+    deleteVoiceLibrary.mockResolvedValueOnce({
+      usage: [
+        use('Tides', 'Wren', twin),
+        use('Tides', 'Wrennie', twin),
+        use('Tides (copy)', 'Wrenna', twin),
+      ],
+      usageDigest: 'd1',
+    });
+    await mount(designed);
+    openDelete();
+    await press();
+    expect(
+      within(dialog())
+        .getAllByRole('heading', { level: 4 })
+        .map((h) => h.textContent),
+    ).toEqual(['Tides', 'Tides (copy)']);
+    expect(listed()).toEqual(['Wren', 'Wrennie', 'Wrenna']);
+    expect(dialog()).toHaveTextContent('These characters will lose this voice:');
+  });
+});
+
 describe('when it fails', () => {
   const blind = 'The book "Ebb" could not be read, so nothing was deleted.';
   const lost = 'Some of these characters may already have lost the voice.';
@@ -266,13 +404,45 @@ describe('when it fails', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(blind);
     expect(screen.getByRole('alert')).toHaveTextContent(lost);
     expect(listed()).toEqual(['Wren']);
-    expect(yes()).toBeEnabled();
     expect(dialog()).toHaveFocus();
 
     await press();
     expect(sent(2)).toEqual({});
     expect(listed()).toEqual(['Oak']);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('claims nobody lost the voice when the cast could not be saved and nothing was sent', async () => {
+    openBook = 'tides';
+    deleteVoiceLibrary.mockResolvedValueOnce({
+      usage: [use('Tides', 'Wren')],
+      usageDigest: 'd1',
+    });
+    await mount(designed);
+    openDelete();
+    await press();
+    saveFails = true;
+    await press();
+    expect(deleteVoiceLibrary).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('alert')).toHaveTextContent('could not be saved');
+    expect(screen.getByRole('alert')).not.toHaveTextContent(lost);
+  });
+
+  it('drops that claim once a new list was read', async () => {
+    openBook = 'tides';
+    deleteVoiceLibrary
+      .mockResolvedValueOnce({ usage: [use('Tides', 'Wren')], usageDigest: 'd1' })
+      .mockRejectedValueOnce(new Error('The next book is busy.'))
+      .mockResolvedValueOnce({ usage: [use('Ebb', 'Oak')], usageDigest: 'd2' });
+    await mount(designed);
+    openDelete();
+    await press();
+    await press();
+    expect(screen.getByRole('alert')).toHaveTextContent(lost);
+    await press();
+    saveFails = true;
+    await press();
+    expect(screen.getByRole('alert')).not.toHaveTextContent(lost);
   });
 
   it('keeps the first step after a failed check, and claims nobody lost the voice', async () => {
@@ -311,12 +481,11 @@ describe('while a request runs', () => {
     openDelete();
     await press();
 
-    expect(yes()).toBeDisabled();
+    expect(yes()).toHaveAttribute('aria-disabled', 'true');
     expect(no()).toBeDisabled();
     expect(within(dialog()).getByRole('button', { name: 'Close' })).toBeDisabled();
     expect(yes()).toHaveTextContent('Deleting…');
 
-    /* Twice in one batch, past what `disabled` stops. */
     await press();
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.click(screen.getByTestId('delete-voice-backdrop'));
@@ -331,6 +500,7 @@ describe('while a request runs', () => {
     deleteVoiceLibrary.mockReturnValue(new Promise(() => {}));
     await mount(designed);
     openDelete();
+    await wait(1000);
     const button = yes();
     await act(async () => {
       button.click();

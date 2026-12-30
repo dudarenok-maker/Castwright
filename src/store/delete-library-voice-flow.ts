@@ -19,7 +19,8 @@ import { deleteEntry, fetchVoiceLibrary } from './voice-library-slice';
 export type DeleteLibraryVoiceOutcome =
   | { kind: 'deleted'; incomplete?: boolean }
   | { kind: 'confirm'; usage: VoiceLibraryUsageEntry[]; usageDigest: string; listChanged?: boolean }
-  | { kind: 'failed'; message: string };
+  /* `sent`: a request left, so a yes may have cleared a book before it failed. */
+  | { kind: 'failed'; message: string; sent: boolean };
 
 const SAVE_FAILED_BEFORE_DELETE =
   'Your last changes to the cast could not be saved, so the voice was not deleted. Try again.';
@@ -32,8 +33,10 @@ export function deleteLibraryVoiceFlow(args: {
   const { voiceUuid, usageDigest } = args;
   return async (dispatch, getState) => {
     const held = getState().loadedBook.loadedBookId;
+    /* Deleting a clone deletes its saved copies too. Asked now: afterwards they are gone. */
+    const copies = getState().voiceLibrary.entries.filter((e) => e.clonedFrom === voiceUuid);
     if (held && !(await dispatch(saveCastBeforeAssign(held)))) {
-      return { kind: 'failed', message: SAVE_FAILED_BEFORE_DELETE };
+      return { kind: 'failed', message: SAVE_FAILED_BEFORE_DELETE, sent: false };
     }
 
     let outcome: DeleteLibraryVoiceOutcome;
@@ -52,13 +55,13 @@ export function deleteLibraryVoiceFlow(args: {
         await dispatch(fetchVoiceLibrary());
         outcome = { kind: 'deleted' };
       } else {
-        outcome = { kind: 'failed', message: message! };
+        outcome = { kind: 'failed', message: message!, sent: true };
       }
     }
 
     /* A first ask that failed cleared nothing. A yes that failed may have cleared a book. */
     if (held && (outcome.kind === 'deleted' || usageDigest)) {
-      await dispatch(takeOpenCastVoices(held));
+      await dispatch(takeOpenCastVoices(held, [voiceUuid, ...copies.map((e) => e.voiceUuid)]));
     }
     return outcome;
   };
@@ -67,9 +70,12 @@ export function deleteLibraryVoiceFlow(args: {
 const voiceOf = (c: Character) =>
   JSON.stringify([c.ttsEngine ?? null, c.voiceUuid ?? null, c.overrideTtsVoices ?? null]);
 
-/* The answer does not name the rows that were cleared, so read them. */
+/* The answer does not name the rows that were cleared, so read them. A row can also differ for
+   another reason (changed in another tab): it is taken as it is on disk, but only one that
+   played a deleted voice has lost it. */
 function takeOpenCastVoices(
   bookId: string,
+  deleted: string[],
 ): (dispatch: AppDispatch, getState: () => RootState) => Promise<void> {
   return async (dispatch, getState) => {
     if (!selectHoldsBook(getState(), bookId)) return;
@@ -87,7 +93,9 @@ function takeOpenCastVoices(
     if (changed.length === 0) return;
     for (const row of changed) {
       dispatch(castActions.mirrorCopiedVoice({ characterId: row.id, row }));
-      dispatch(markRenderedChaptersStale(row.id, row.name));
+      if (deleted.some((uuid) => shown.get(row.id)!.includes(uuid) && !voiceOf(row).includes(uuid))) {
+        dispatch(markRenderedChaptersStale(row.id, row.name, { lostVoice: true }));
+      }
     }
     await dispatch(refreshVoiceCards(bookId, engineForModelKey(getState().ui.ttsModelKey)));
   };

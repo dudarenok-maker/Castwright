@@ -23,7 +23,7 @@ import { castSlice, castActions } from './cast-slice';
 import { chaptersSlice } from './chapters-slice';
 import { uiSlice } from './ui-slice';
 import { voicesSlice } from './voices-slice';
-import { voiceLibrarySlice } from './voice-library-slice';
+import { fetchVoiceLibrary, voiceLibrarySlice } from './voice-library-slice';
 import { notificationsSlice } from './notifications-slice';
 import { manuscriptSlice, manuscriptActions } from './manuscript-slice';
 import { loadedBookSlice } from './loaded-book-slice';
@@ -175,7 +175,11 @@ describe('deleteLibraryVoiceFlow', () => {
   it('fails with the exact sentence when a book cannot be read', async () => {
     const sentence = 'Could not read the cast of “Two”, so nothing was deleted. Try again.';
     await answerFromServer(409, { error: sentence, code: 'scan_blind' });
-    await expect(run(makeStore(null))).resolves.toEqual({ kind: 'failed', message: sentence });
+    await expect(run(makeStore(null))).resolves.toEqual({
+      kind: 'failed',
+      message: sentence,
+      sent: true,
+    });
   });
 
   it('shows only the sentence of a 500 with a JSON body', async () => {
@@ -183,6 +187,7 @@ describe('deleteLibraryVoiceFlow', () => {
     await expect(run(makeStore(null))).resolves.toEqual({
       kind: 'failed',
       message: 'The disk is full.',
+      sent: true,
     });
   });
 
@@ -192,6 +197,7 @@ describe('deleteLibraryVoiceFlow', () => {
     await expect(run(makeStore(null))).resolves.toEqual({
       kind: 'failed',
       message: 'The voice could not be deleted. Try again.',
+      sent: true,
     });
   });
 
@@ -222,6 +228,7 @@ describe('deleteLibraryVoiceFlow', () => {
       characterId: 'wren',
       characterName: 'Wren',
       chapterIds: [1],
+      lostVoice: true,
     });
     expect(getVoices).toHaveBeenCalledWith({ currentBookId: 'b1', engine: 'qwen' });
     expect(putBookState).not.toHaveBeenCalled();
@@ -238,10 +245,42 @@ describe('deleteLibraryVoiceFlow', () => {
     await expect(run(store, 'd-1')).resolves.toEqual({
       kind: 'failed',
       message: 'The next book is busy.',
+      sent: true,
     });
     expect(rows(store)[0]).not.toHaveProperty('voiceUuid');
     expect(rows(store)[0].overrideTtsVoices).toEqual({ coqui: coquiSlot });
     expect(store.getState().ui.staleAudio?.chapterIds).toEqual([1]);
+  });
+
+  it('takes a row that changed for another reason, but names only the one who lost the voice', async () => {
+    const elsewhere = { ...other, overrideTtsVoices: { qwen: { name: 'qwen-new' } } };
+    getBookState.mockResolvedValue({ cast: { characters: [cleared, elsewhere] } });
+    const store = makeStore();
+    store.dispatch(
+      chaptersSlice.actions.setChapters([chapter(1, 'done', 'wren'), chapter(2, 'done', 'oak')]),
+    );
+    await run(store, 'd-1');
+    expect(rows(store)[1].overrideTtsVoices).toEqual(elsewhere.overrideTtsVoices);
+    expect(store.getState().ui.staleAudio?.characterId).toBe('wren');
+  });
+
+  it('counts a character on a copy of the deleted clone', async () => {
+    const store = makeStore();
+    store.dispatch(
+      castActions.hydrateCharacters([
+        {
+          ...wren,
+          voiceUuid: undefined,
+          overrideTtsVoices: { qwen: { name: 'x', libraryUuid: 'copy' } },
+        },
+        other,
+      ]),
+    );
+    listVoiceLibrary.mockResolvedValue({ voices: [{ voiceUuid: 'copy', clonedFrom: 'lib-1' }] });
+    await store.dispatch(fetchVoiceLibrary());
+    listVoiceLibrary.mockResolvedValue({ voices: [] });
+    await run(store, 'd-1');
+    expect(store.getState().ui.staleAudio?.characterId).toBe('wren');
   });
 
   it('keeps the outcome when the cast cannot be read back', async () => {
@@ -271,6 +310,7 @@ describe('deleteLibraryVoiceFlow', () => {
       kind: 'failed',
       message:
         'Your last changes to the cast could not be saved, so the voice was not deleted. Try again.',
+      sent: false,
     });
     expect(deleteVoiceLibrary).not.toHaveBeenCalled();
   });

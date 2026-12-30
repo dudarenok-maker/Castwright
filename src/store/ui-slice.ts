@@ -109,6 +109,8 @@ export interface UiState {
     characterId: string;
     characterName: string;
     chapterIds: number[];
+    /** #6857 — the voice these chapters play was deleted from My voices. */
+    lostVoice?: boolean;
   } | null;
   /** Plan 55 — when truthy, the revision-history modal is mounted. The
       value carries `chapterId` (null = cross-chapter view) so the modal

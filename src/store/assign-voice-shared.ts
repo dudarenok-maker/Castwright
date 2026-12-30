@@ -55,6 +55,7 @@ export function saveVoiceOverride(
 export function markRenderedChaptersStale(
   characterId: string,
   characterName: string,
+  opts?: { lostVoice?: boolean },
 ): (dispatch: AppDispatch, getState: () => RootState) => void {
   return (dispatch, getState) => {
     const chapterIds = renderedChaptersForCharacter(
@@ -62,7 +63,7 @@ export function markRenderedChaptersStale(
       getState().chapters?.chapters ?? [],
     );
     if (chapterIds.length > 0) {
-      dispatch(uiActions.setStaleAudio({ characterId, characterName, chapterIds }));
+      dispatch(uiActions.setStaleAudio({ characterId, characterName, chapterIds, ...opts }));
     }
   };
 }

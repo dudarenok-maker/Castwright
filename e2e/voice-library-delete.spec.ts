@@ -12,6 +12,8 @@ import { MOCK_VOICE_LIBRARY_USAGE } from '../src/mocks/voice-library';
  *
  * Mock fixtures: `lib-used` is in use (the delete asks with a list), `lib-stale`
  * is not. Each test loads the app afresh, which resets the mock library.
+ *
+ * The window takes no yes in its first second; `click` waits for the button by itself.
  */
 
 const USED = 'lib-used';
@@ -31,6 +33,32 @@ async function tabTo(page: Page, target: Locator) {
     if (await target.evaluate((el) => el === document.activeElement)) return;
   }
   throw new Error('Tab never reached the control');
+}
+
+/** Opens the Delete window with the page's clock in the test's hands, so that the time between
+    two presses does not depend on the machine. The window is long enough open to take a yes. */
+async function openDeleteOnHeldClock(page: Page) {
+  await page.clock.install();
+  await openMyVoices(page);
+  await page.getByTestId(`voice-library-delete-${USED}`).click();
+  await expect(page.getByTestId('delete-voice-dialog')).toBeVisible();
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 5_000);
+  await expect(page.getByTestId('delete-voice-confirm')).toBeEnabled();
+}
+
+/** Lets the mock answer, then `ms` pass with the list on screen. On a held clock what the answer
+    sets off gets no time of its own, so the two are separate steps. */
+async function showListFor(page: Page, ms: number) {
+  await page.clock.runFor(60);
+  await expect(page.getByRole('button', { name: 'Keep voice' })).toBeEnabled();
+  await page.clock.runFor(ms);
+}
+
+/** The list is still there to read, and so is the voice, well after the last press. */
+async function expectNothingDeleted(page: Page) {
+  await page.clock.runFor(500);
+  await expect(page.getByTestId('delete-voice-dialog').getByRole('listitem')).not.toHaveCount(0);
+  await expect(page.getByTestId(`voice-library-card-${USED}`)).toBeVisible();
 }
 
 test.describe('My voices card → Delete', () => {
@@ -84,12 +112,28 @@ test.describe('My voices card → Delete', () => {
     const dialog = page.getByTestId('delete-voice-dialog');
     await expect(dialog).toBeFocused();
     await tabTo(page, dialog.getByTestId('delete-voice-confirm'));
+    await expect(dialog.getByTestId('delete-voice-confirm')).toBeEnabled();
     await page.keyboard.press('Enter');
 
     await expect(dialog).toBeHidden();
     await expect(card).toHaveCount(0);
     /* The button it came from is gone, so the section takes the focus. */
     await expect(page.getByTestId('my-voices-section')).toBeFocused();
+  });
+
+  test('a second Enter or Space right after the list appears deletes nothing', async ({ page }) => {
+    await openDeleteOnHeldClock(page);
+    const dialog = page.getByTestId('delete-voice-dialog');
+    const confirm = dialog.getByTestId('delete-voice-confirm');
+    await confirm.focus();
+    await page.keyboard.press('Enter');
+    await showListFor(page, 200);
+    /* The list takes the focus, so the key has nothing to press; nor when it is put back. */
+    await expect(dialog).toBeFocused();
+    await page.keyboard.press('Enter');
+    await confirm.focus();
+    await page.keyboard.press('Space');
+    await expectNothingDeleted(page);
   });
 });
 
@@ -114,6 +158,20 @@ test.describe('My voices card → Delete on a phone (390 x 844, touch)', () => {
         if (part !== dialog) expect(box.height).toBeGreaterThanOrEqual(43.5);
       }).toPass({ timeout: 5_000 });
     }
+  }
+
+  /* The window fills the phone, so the button that asked is still under the finger when the
+     list appears. */
+  for (const gap of [120, 200, 300, 450]) {
+    test(`a second tap ${gap} ms after the list came up is no yes to it`, async ({ page }) => {
+      await openDeleteOnHeldClock(page);
+      const box = (await page.getByTestId('delete-voice-confirm').boundingBox())!;
+      const tap = () => page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      await tap();
+      await showListFor(page, gap);
+      await tap();
+      await expectNothingDeleted(page);
+    });
   }
 
   test('keeps the window on screen and the card buttons inside their cards', async ({ page }) => {

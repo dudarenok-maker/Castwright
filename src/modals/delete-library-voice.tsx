@@ -22,6 +22,11 @@ interface Props {
 const PLAIN_BUTTON =
   'px-4 py-2 rounded-full border border-ink/10 bg-white text-sm font-medium text-ink/70 hover:text-ink disabled:opacity-50 min-h-[44px] fine-pointer:min-h-0';
 
+/* A question takes a yes only when nothing was pressed for this long since it appeared, so the
+   second press of a double press never answers a list that came up under it. Longer than the
+   slowest double-click setting (900 ms on Windows). */
+const SEEN_MS = 1000;
+
 interface Line {
   key: string;
   characterKey: string;
@@ -29,22 +34,25 @@ interface Line {
 }
 
 /* Grouped by book in the order of the answer; a character listed twice in a book with the
-   same note is shown once. */
+   same note is shown once. Two folders can hold one book id (a copied book), so the names
+   count too: every title and name in the answer is shown. */
 function byBook(usage: VoiceLibraryUsageEntry[]) {
   const books = new Map<string, { title: string; lines: Map<string, Line> }>();
   for (const u of usage) {
-    const book = books.get(u.bookId) ?? { title: u.bookTitle, lines: new Map<string, Line>() };
-    books.set(u.bookId, book);
+    const bookKey = JSON.stringify([u.bookId, u.bookTitle]);
+    const book = books.get(bookKey) ?? { title: u.bookTitle, lines: new Map<string, Line>() };
+    books.set(bookKey, book);
     const notes = [
       u.viaCopy ? `uses the copy "${u.viaCopy.name}"` : null,
       u.viaLink ? "follows another character's voice" : null,
     ].filter(Boolean);
     const text = [u.characterName, notes.join(', ')].filter(Boolean).join(' — ');
-    const key = JSON.stringify([u.characterId, notes]);
-    book.lines.set(key, { key, characterKey: JSON.stringify([u.bookId, u.characterId]), text });
+    const who = [u.characterId, u.characterName];
+    const key = JSON.stringify([who, notes]);
+    book.lines.set(key, { key, characterKey: JSON.stringify([bookKey, who]), text });
   }
-  return [...books].map(([bookId, b]) => ({
-    bookId,
+  return [...books].map(([key, b]) => ({
+    key,
     title: b.title,
     lines: [...b.lines.values()],
   }));
@@ -62,7 +70,10 @@ export function DeleteLibraryVoiceDialog({ entry, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mayHaveLost, setMayHaveLost] = useState(false);
+  const [waiting, setWaiting] = useState(true);
+  const [earlyPresses, setEarlyPresses] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   /* `busy` is only seen after a redraw; two presses can land before it. */
   const running = useRef(false);
 
@@ -77,10 +88,20 @@ export function DeleteLibraryVoiceDialog({ entry, onClose }: Props) {
     };
   }, [entry.voiceUuid]);
 
-  /* On open, and on each step (the pressed button was disabled, so focus left it). */
+  /* On open, and on each answer, shown from its top. Until then the focus stays on the pressed
+     button: a screen reader only announces a focus that moves. */
   useEffect(() => {
+    if (busy) return;
     panelRef.current?.focus();
-  }, [usage, incomplete, busy]);
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, [busy]);
+
+  /* `remove` sets `waiting`, so no answer is ever on screen without it. */
+  useEffect(() => {
+    if (busy) return;
+    const timer = setTimeout(() => setWaiting(false), SEEN_MS);
+    return () => clearTimeout(timer);
+  }, [busy, earlyPresses]);
 
   /* Nothing closes the window while a request runs: its answer is shown. */
   useEffect(() => {
@@ -95,6 +116,7 @@ export function DeleteLibraryVoiceDialog({ entry, onClose }: Props) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
+    setWaiting(true);
     setError(null);
     let outcome: DeleteLibraryVoiceOutcome;
     try {
@@ -103,7 +125,11 @@ export function DeleteLibraryVoiceDialog({ entry, onClose }: Props) {
       );
     } catch (err) {
       console.error('[voices] delete failed', err);
-      outcome = { kind: 'failed', message: 'The voice could not be deleted. Try again.' };
+      outcome = {
+        kind: 'failed',
+        message: 'The voice could not be deleted. Try again.',
+        sent: true,
+      };
     }
     running.current = false;
     setBusy(false);
@@ -111,12 +137,13 @@ export function DeleteLibraryVoiceDialog({ entry, onClose }: Props) {
     if (outcome.kind === 'failed') {
       setError(outcome.message);
       /* A yes may have cleared a book before it failed: start again from the check. */
-      if (digest) setMayHaveLost(true);
+      if (digest && outcome.sent) setMayHaveLost(true);
       setDigest(undefined);
     } else if (outcome.kind === 'confirm') {
       setUsage(outcome.usage);
       setDigest(outcome.usageDigest);
       setListChanged(!!outcome.listChanged);
+      setMayHaveLost(false);
       setIncomplete(false);
     } else if (outcome.incomplete) {
       setIncomplete(true);
@@ -153,7 +180,7 @@ export function DeleteLibraryVoiceDialog({ entry, onClose }: Props) {
           {one ? 'This character' : 'These characters'} will lose this voice:
         </p>
         {books.map((b) => (
-          <div key={b.bookId}>
+          <div key={b.key}>
             <h4 className="font-semibold text-ink break-words">{b.title}</h4>
             <ul className="list-disc pl-5">
               {b.lines.map((l) => (
@@ -226,14 +253,18 @@ export function DeleteLibraryVoiceDialog({ entry, onClose }: Props) {
             </button>
           </div>
 
-          <div className="px-6 py-5 space-y-3 overflow-y-auto flex-1 min-h-0 text-sm text-ink/80">
-            {body}
+          <div
+            ref={bodyRef}
+            aria-live="polite"
+            className="px-6 py-5 space-y-3 overflow-y-auto flex-1 min-h-0 text-sm text-ink/80"
+          >
             {error && (
               <div role="alert" className="text-red-600 font-medium">
                 <p>{error}</p>
                 {mayHaveLost && <p>Some of these characters may already have lost the voice.</p>}
               </div>
             )}
+            {body}
           </div>
 
           <div className="px-6 py-4 border-t border-ink/10 flex flex-wrap items-center justify-end gap-3">
@@ -249,9 +280,11 @@ export function DeleteLibraryVoiceDialog({ entry, onClose }: Props) {
             <button
               type="button"
               data-testid="delete-voice-confirm"
-              onClick={() => void remove()}
-              disabled={busy}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50 min-h-[44px] fine-pointer:min-h-0"
+              aria-disabled={waiting || undefined}
+              onClick={() => (waiting ? setEarlyPresses((n) => n + 1) : void remove())}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-red-600 text-white text-sm font-semibold min-h-[44px] fine-pointer:min-h-0 ${
+                waiting ? 'opacity-50 cursor-not-allowed' : 'hover:bg-red-700'
+              }`}
             >
               {busy && <IconSpinner className="w-4 h-4" />}
               {busy ? 'Deleting…' : 'Delete voice'}
