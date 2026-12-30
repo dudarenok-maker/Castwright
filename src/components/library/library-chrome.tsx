@@ -316,7 +316,7 @@ function WorkspacePathRow({ info }: { info: WorkspaceInfo }) {
       }
       className={`mt-2 inline-flex items-center gap-2 text-xs font-mono ${fromDefault ? 'text-amber-700' : 'text-ink/60'}`}
     >
-      <IconFolder className={`w-3.5 h-3.5 ${fromDefault ? 'text-amber-600' : 'text-ink/45'}`} />
+      <IconFolder className={`w-3.5 h-3.5 ${fromDefault ? 'text-amber-700' : 'text-ink/45'}`} />
       <span className="truncate max-w-[calc(100vw-10rem)] sm:max-w-[520px]">{info.root}</span>
       <button
         onClick={onCopy}

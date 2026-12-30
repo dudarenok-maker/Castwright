@@ -128,7 +128,8 @@ describe('dark-mode CSS overrides (styles.css)', () => {
     /* Amber hover fills and text alphas, each its own selector. */
     { selector: '.hover\\:bg-amber-100:hover', label: 'hover amber-100 (dismiss, ffmpeg buttons)', value: 'rgba(245, 158, 11, 0.18)' },
     { selector: '.hover\\:bg-amber-200:hover', label: 'hover amber-200 (amber pills)', value: 'rgba(245, 158, 11, 0.22)' },
-    { selector: '.text-amber-600\\/70', label: 'amber-600 /70 (TTS notice dismiss)', value: '#fbbf24' },
+    { selector: '.text-amber-700\\/70', label: 'amber-700 /70 (TTS notice dismiss)', value: '#fbbf24' },
+    { selector: '.text-green-700', label: 'green-700 trend mark (admin)', value: '#4ade80' },
     { selector: '.text-amber-700\\/60', label: 'amber-700 /60 (prosody hint dismiss)', value: '#fbbf24' },
     { selector: '.text-amber-700\\/80', label: 'amber-700 /80 (status popover diagnosis)', value: '#fbbf24' },
     { selector: '.text-amber-800\\/90', label: 'amber-800 /90 (stall and drift banner body)', value: '#fbbf24' },
@@ -241,9 +242,6 @@ const PALETTE_TEXT =
 
 /* Keyed by class (fine wherever it is used) or by `file class`. */
 const NO_DARK_RULE_NEEDED: Record<string, string> = {
-  'text-amber-600': '5.3:1 on the dark card',
-  'text-green-600': '5.3:1 on the dark card',
-  'text-rose-500': '4.55:1 on the dark card',
   'components/mini-player.tsx text-amber-300': 'ruled by .mini-player-issue-button',
   'components/setup/step-voice.tsx text-sky-800': 'on bg-sky-100, which stays light',
   'components/stale-audio-banner.tsx text-amber-50': 'on bg-amber-900, dark in the dark theme',
