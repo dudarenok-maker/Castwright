@@ -1579,6 +1579,52 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
     expect(result.unknownSpeakers).toBe(0);
   });
 
+  /* #6593: the roster and the reply may write one name in different alphabets. */
+  const RU_CAST = [
+    person('колобов', 'Аркадий Колобов'),
+    person('жанна-щукина', 'Жанна Щукина'),
+    person('mikhail-tsvetkov', 'Mikhail Tsvetkov'),
+  ];
+
+  it.each([
+    ['kolobov', 'колобов'],
+    ['arkadiy', 'колобов'],
+    ['zhanna-shchukina', 'жанна-щукина'],
+    ['kолобов', 'колобов'], // a Latin k
+    ['цветков', 'mikhail-tsvetkov'],
+    ['михаил-цветков', 'mikhail-tsvetkov'],
+  ])('reads %j as %s across the two alphabets', (who, id) => {
+    expect(speakerOf(who, RU_CAST)).toEqual([id, 0]);
+  });
+
+  it('leaves a name two members romanise alike, and keeps what matches as written', () => {
+    const cast = [person('quill', 'Пётр Сёмин'), person('nib', 'Павел Семин')];
+    expect(speakerOf('semin', cast)).toEqual(['semin', 1]);
+    expect(speakerOf('сёмин', cast)).toEqual(['quill', 0]);
+  });
+
+  it('judges a romanised word generic by the word as it was written', () => {
+    const cast = [person('quill', 'Ю. Орехов')];
+    expect(speakerOf('orekhov', cast)).toEqual(['quill', 0]);
+    expect(speakerOf('yu', cast)).toEqual(['yu', 1]); // the initial `ю`
+  });
+
+  it('never reads a fixed id written with a Cyrillic letter as a member', () => {
+    const cast = [person('quill', 'Quill', 'Narrator')];
+    expect(speakerOf('narrаtor', cast)).toEqual(['narrаtor', 1]);
+  });
+
+  it('leaves a Cyrillic name that no member of an English cast has', () => {
+    expect(speakerOf('колобов')).toEqual(['колобов', 1]);
+  });
+
+  it('accepts a reply that names a Cyrillic cast in Latin letters on every line', () => {
+    const u = short.reply.map(([n, w]): Entry => [n, w, 'kolobov']);
+    const result = rebuildWith(RU_CAST, u);
+    expect(result.unknownSpeakers).toBe(0);
+    expect(result.sentences.every((s) => s.characterId === 'колобов')).toBe(true);
+  });
+
   it('compares tag evidence with the resolved id', () => {
     const who = (i: number) => (i % 2 ? 'claypole' : 'harriet');
     const units = short.units.map((unit, i) => ({

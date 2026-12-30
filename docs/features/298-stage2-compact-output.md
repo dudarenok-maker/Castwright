@@ -119,6 +119,19 @@ Measured on the saved English, German, Spanish and French replies of #6180 (Chin
 - Speakers moved by one line over a stretch are caught, over all accepted replies, in 97.8% of cases at 3 lines (base 98.6%), 99.8% at 5 (base 99.8%) and 100% at 10. On the newly accepted replies alone: 91.5% at 3 lines and 100% at 5 and 10.
 - The 10 versions of saved Spanish and French replies with speakers moved inside a long run of quote-mark echoes are all rejected.
 
+## Revision 2026-12-30: names in the other alphabet (#6593)
+
+On real Russian runs with a local model, a roster id was Cyrillic and the model wrote it in Latin letters, or half in each. Both spellings are natural, because the stage-1 prompt asks for romanised ids. A reply with more than `echoStrayLimit(N)` such lines was rejected `unknown-speaker` and redone in the full format; under the limit the unknown id was kept as the speaker.
+
+`resolveReplySpeakers` now reads such an id a second time, with the Cyrillic letters of both the reply's words and the roster's forms romanised (English style: ж zh, х kh, ц ts, ч ch, ш sh, щ shch, ю yu, я ya, й and ы y, ё and э e, ъ and ь nothing; Ukrainian і i, ї yi, є ye, ґ g; Belarusian ў u). The rules of "A shortened name is read first" (#6489) are unchanged, and:
+
+- The second reading happens only when no member holds the id's words as written. An id that resolves as written, or that several members hold, is not read again.
+- Two members whose names romanise alike (`Сёмин`, `Семин`) leave the id unknown.
+- Whether a word is a title, an article, a relation or an initial is read from the word as written, on both sides: `yu` does not name the initial `Ю.`.
+- No other script is romanised, and there is no fuzzy match. Another romanisation (`yekaterina` for `Екатерина`, `bely` for `Белый`) stays unknown.
+
+Stored cast ids are not matched this way: `server/src/util/safe-id.ts` and `buildCastResolver` are unchanged, and plan 219's choice against transliteration there stands. Not measured on a model or on saved replies.
+
 ## All dialogue given to the narrator (#6494)
 
 Now and then a reply gives every spoken line of a passage to `narrator`, in either format. The #2325 guard cannot see it where dialogue is quoted, because it needs a dash marker. A second measure now sits beside it (`server/src/analyzer/stage2-quoted-speech.ts`). It is not part of the coverage verdict: it buys one second opinion. The dash guard, its numbers and its tests are unchanged.
@@ -497,14 +510,14 @@ On the five chapters that fit in one call (541 units), after the structure engin
 
 **U2, widened.** After the blank check, count the units whose `who` or `split.who` is not a roster id, compared exactly. More than `echoStrayLimit(N)` rejects the reply `unknown-speaker` with the first unit and id.
 
-**A shortened name is read first (#6489).** Before the echo, shift and unknown checks, each `who` and `split.who` that is not a roster id (`harriet` for `harriet-smith`) is replaced by the one member of the call's roster it names (`resolveReplySpeakers`; words as `unicodeKebab` splits them). The resolved id is what the sentences hold, what the tag evidence is compared with (EV-RUN) and what `shadow` compares, where the two long replies are resolved the same way, for the comparison only. A wrong person is worse than an unknown one, because an unknown one is counted and a wrong one is not, so a doubtful form matches whole or not at all.
+**A shortened name is read first (#6489).** Before the echo, shift and unknown checks, each `who` and `split.who` that is not a roster id (`harriet` for `harriet-smith`) is replaced by the one member of the call's roster it names (`resolveReplySpeakers`; words as `unicodeKebab` splits them; since #6593 also across the Cyrillic and Latin alphabets, see "Revision 2026-12-30: names in the other alphabet"). The resolved id is what the sentences hold, what the tag evidence is compared with (EV-RUN) and what `shadow` compares, where the two long replies are resolved the same way, for the comparison only. A wrong person is worse than an unknown one, because an unknown one is counted and a wrong one is not, so a doubtful form matches whole or not at all.
 
 - An exact id stands.
 - A member is named by a **whole** id, name or alias (a leading article aside: `waiter` for `The Waiter`), or by **part** of a personal name of theirs: all the words in one form, at least one of which is not a title, relation or role.
 - A form is no personal name, so it matches whole only, when it says whose somebody is (`Sam Brace's Wife`, `James' wife`, `Friend of Harriet`), starts with an article, or ends in a relation, role or title (`Mr Collins Father`). A middle initial S is not a possessive.
 - The one name behind a title needs a title: `weston` is not `Mr. Weston`, while `mr-weston` is.
 - The word lists (titles, relations, roles) cover English and some French, German, Italian and Spanish titles.
-- Another member who has all the words in any form makes them ambiguous, though that form could not match: `anne` with Anne of Cleves and Anne Boleyn in the cast, or `sam` with Sam Brace and Sam Brace's Wife, stays unknown. Nobody, or more than one member: unchanged, and counted unknown.
+- Another member who has all the words in any form makes them ambiguous, though that form could not match: `anne` with Anne of Cleves and Anne Boleyn in the cast, or `sam` with Sam Brace and Sam Brace's Wife, stays unknown. Nobody (after the second reading of #6593), or more than one member: unchanged, and counted unknown.
 - The narrator is reached through its name or an alias, not its id. `narrator`, `unknown-male` and `unknown-female` are never read as someone else.
 
 This reads a model reply against its own prompt's roster, before anything is saved. It is not a matcher for stored cast ids (`buildCastResolver`). The long format still gives an unknown id to the narrator.

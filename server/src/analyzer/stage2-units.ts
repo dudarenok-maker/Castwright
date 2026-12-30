@@ -717,18 +717,46 @@ interface ReplyForm {
   relational: boolean;
 }
 
-const sameWords = (a: string[], b: string[]): boolean =>
-  withoutArticle(a).join('-') === withoutArticle(b).join('-');
-const hasWords = (words: string[], form: string[]): boolean =>
-  words.every((word) => form.includes(word));
+/* #6593 — a reply may write a Cyrillic name in Latin letters, or the reverse (the stage-1
+   prompt asks for romanised ids). Only for this reply-against-roster reading: plan 219
+   keeps transliteration out of `safe-id` and stored-cast matching. */
+const ROMAN: Record<string, string> = Object.fromEntries(
+  (
+    'а=a б=b в=v г=g д=d е=e ё=e ж=zh з=z и=i й=y к=k л=l м=m н=n о=o п=p р=r с=s т=t у=u ' +
+    'ф=f х=kh ц=ts ч=ch ш=sh щ=shch ъ= ы=y ь= э=e ю=yu я=ya і=i ї=yi є=ye ґ=g ў=u'
+  )
+    .split(' ')
+    .map((pair) => pair.split('=')),
+);
+const romanise = (word: string): string =>
+  word.replace(/\p{Script=Cyrillic}/gu, (letter) => ROMAN[letter] ?? letter);
+
+/* What two words are compared as. Whether a word is a title, an article or generic is
+   always read from the word as written. */
+type Spelling = (word: string) => string;
+const asWritten: Spelling = (word) => word;
+
+const sameWords = (a: string[], b: string[], spell: Spelling): boolean =>
+  withoutArticle(a).map(spell).join('-') === withoutArticle(b).map(spell).join('-');
+const hasWords = (words: string[], form: string[], spell: Spelling): boolean => {
+  const spelled = new Set(form.map(spell));
+  return words.every((word) => spelled.has(spell(word)));
+};
 
 /* Whether the shortened `words` may name the member one of whose forms is `form`. */
-function namesForm(words: string[], { words: form, relational }: ReplyForm): boolean {
-  if (sameWords(words, form)) return true;
+function namesForm(
+  words: string[],
+  { words: form, relational }: ReplyForm,
+  spell: Spelling,
+): boolean {
+  if (sameWords(words, form, spell)) return true;
   /* A description matches whole only: one that is relational, starts with an article, or
      ends in a relation, a role or a title. */
   if (relational || ARTICLES.has(form[0]) || isGeneric(form.at(-1) ?? '')) return false;
-  if (!hasWords(words, form) || words.every(isGeneric)) return false;
+  /* A reply word is generic if it is so itself, or the form's word it stands for is. */
+  const generic = (word: string): boolean =>
+    isGeneric(word) || form.some((f) => spell(f) === spell(word) && isGeneric(f));
+  if (!hasWords(words, form, spell) || words.every(generic)) return false;
   /* The one name behind a title (`Mr. Weston`) is a family's: it takes a title to name it. */
   const titled = HONORIFICS.has(form[0]) && form.filter((word) => !isGeneric(word)).length === 1;
   return !titled || words.some((word) => HONORIFICS.has(word));
@@ -753,7 +781,8 @@ function replyForms(member: RosterEntry): ReplyForm[] {
     aside), or words of a personal name of theirs. No other member may have those words
     in any form, one that could not match included. The narrator is reached by name or alias only. An
     exact id stands, and so does one that names nobody or several. A wrong person is worse
-    than an unknown one.
+    than an unknown one. An id that no member holds as written is read once more with the
+    Cyrillic letters of both sides romanised (#6593).
     This reads a model reply against its own prompt's roster, before anything is saved;
     it is not a matcher for stored cast ids (`buildCastResolver` is). */
 export function resolveReplySpeakers(
@@ -766,11 +795,19 @@ export function resolveReplySpeakers(
     if (ids.has(who) || FIXED_IDS.has(unicodeKebab(who))) return who;
     const words = idWords(who);
     if (!words.length) return who;
-    const holders = members.filter((m) =>
-      m.forms.some((f) => sameWords(words, f.words) || hasWords(words, f.words)),
-    );
+    const holding = (spell: Spelling) =>
+      members.filter((m) =>
+        m.forms.some((f) => sameWords(words, f.words, spell) || hasWords(words, f.words, spell)),
+      );
+    let spell = asWritten;
+    let holders = holding(spell);
+    if (!holders.length && !FIXED_IDS.has(words.map(romanise).join('-'))) {
+      spell = romanise;
+      holders = holding(spell);
+    }
     const [only] = holders;
-    return holders.length === 1 && only.forms.some((f) => namesForm(words, f)) ? only.id : who;
+    const named = holders.length === 1 && only.forms.some((f) => namesForm(words, f, spell));
+    return named ? only.id : who;
   };
   return entries.map(([n, w, who, extras]): Stage2UnitsOutput['u'][number] => {
     if (!extras) return [n, w, resolve(who)];
