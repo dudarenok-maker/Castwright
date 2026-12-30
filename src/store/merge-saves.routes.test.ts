@@ -22,12 +22,12 @@ beforeAll(async () => {
   const express = (await import('../../server/node_modules/express/index.js' as string)).default;
   const { bookStateRouter } = await import('../../server/src/routes/book-state' as string);
   const { castMergeRouter } = await import('../../server/src/routes/cast-merge' as string);
-  const { castCreateRouter } = await import('../../server/src/routes/cast-create' as string);
+  const { castAliasesRouter } = await import('../../server/src/routes/cast-aliases' as string);
   const app = express();
   app.use(express.json({ limit: '10mb' }));
   app.use('/api/books', bookStateRouter);
   app.use('/api/books', castMergeRouter);
-  app.use('/api/books', castCreateRouter);
+  app.use('/api/books', castAliasesRouter);
   await new Promise<void>((r) => {
     const s = app.listen(0, () => {
       base = `http://127.0.0.1:${s.address().port}`;
@@ -40,7 +40,8 @@ beforeAll(async () => {
     const go = () => realFetch(url.startsWith('/') ? base + url : url, init);
     return gate ? gate(url, init?.method ?? 'GET', go) : go();
   });
-});
+  /* The routes' first import is slow on a loaded machine. */
+}, 60_000);
 afterAll(() => {
   server?.close();
   rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -54,7 +55,7 @@ async function book() {
   const bookId = makeBookId('A', 'Standalones', title);
   const dir = join(root, 'books', 'A', 'Standalones', title);
   mkdirSync(join(dir, '.audiobook'), { recursive: true });
-  const ch = (id: string) => ({ id, name: id, role: '', color: 'narrator' });
+  const ch = (id: string) => ({ id, name: id, role: '', color: 'narrator', attributes: [id] });
   writeFileSync(
     join(dir, '.audiobook', 'state.json'),
     JSON.stringify({
@@ -76,7 +77,7 @@ async function book() {
   writeFileSync(join(dir, 'manuscript.txt'), 'x');
   writeFileSync(
     join(dir, '.audiobook', 'cast.json'),
-    JSON.stringify({ characters: ['amy', 'wren', 'marcus'].map(ch) }),
+    JSON.stringify({ characters: ['amy', 'wren', 'marcus', 'bob'].map(ch) }),
   );
   writeFileSync(
     join(dir, '.audiobook', 'manuscript-edits.json'),
@@ -92,10 +93,14 @@ async function book() {
       readFileSync(join(dir, '.audiobook', 'manuscript-edits.json'), 'utf8'),
     ).sentences.map((s: any) => [s.characterId, s.emotion ?? '']),
     cast: JSON.parse(readFileSync(join(dir, '.audiobook', 'cast.json'), 'utf8')).characters.map(
-      (c: any) => [c.id, c.color],
+      (c: any) => [c.id, c.color, c.voiceStyle ?? ''],
     ),
   });
-  return { bookId, disk };
+  const marcus = () =>
+    JSON.parse(readFileSync(join(dir, '.audiobook', 'cast.json'), 'utf8')).characters.find(
+      (c: any) => c.id === 'marcus',
+    );
+  return { bookId, disk, marcus };
 }
 
 async function open(bookId: string, autosaveDebounceMs: number) {
@@ -139,34 +144,77 @@ async function open(bookId: string, autosaveDebounceMs: number) {
     }),
   );
   d(cast.castActions.hydrateCharacters(res.cast.characters));
+  const marcus = () =>
+    (store.getState() as any).cast.characters.find((c: any) => c.id === 'marcus');
+  const merge = (sourceId = 'wren') =>
+    d(
+      gatem.mergeKeepingSaves(
+        bookId,
+        () => api.mergeCharacters({ bookId, sourceId, targetId: 'marcus' }),
+        (r: any) =>
+          d(
+            cast.castActions.applyMerge({
+              characters: r.characters,
+              sourceId,
+              targetId: 'marcus',
+            }),
+          ),
+      ),
+    ) as Promise<void>;
   return {
-    merge: () =>
-      d(
-        gatem.mergeKeepingSaves(
-          bookId,
-          { sourceId: 'wren', targetId: 'marcus' },
-          () => api.mergeCharacters({ bookId, sourceId: 'wren', targetId: 'marcus' }),
-          (r: any) => r.characters,
-        ),
-      ) as Promise<void>,
+    merge,
+    /* What work already running leaves behind: a line's emotion and a voice field. */
+    finish() {
+      d(ms.manuscriptActions.setSentenceEmotion({ chapterId: 1, sentenceId: 1, emotion: 'angry' }));
+      d(cast.castActions.setVoiceStyle({ characterId: 'marcus', voiceStyle: 'warm' }));
+      d(cast.castActions.updateCharacter(marcus()));
+    },
     edit() {
       d(ms.manuscriptActions.setSentenceEmotion({ chapterId: 1, sentenceId: 1, emotion: 'angry' }));
-      const m = (store.getState() as any).cast.characters.find((c: any) => c.id === 'marcus');
-      d(cast.castActions.updateCharacter({ ...m, color: 'peach' }));
+      d(cast.castActions.updateCharacter({ ...marcus(), color: 'peach' }));
     },
+    dropTrait: (trait: string) =>
+      d(
+        cast.castActions.updateCharacter({
+          ...marcus(),
+          attributes: marcus().attributes.filter((a: string) => a !== trait),
+        }),
+      ),
+    /* The alias chip: Wren becomes a character again and takes her line back. */
+    async undo() {
+      const res = await api.unlinkAlias({ bookId, sourceCharacterId: 'marcus', aliasName: 'wren' });
+      d(
+        cast.castActions.applyUnlinkAlias({
+          sourceCharacterId: 'marcus',
+          aliasName: 'wren',
+          newCharacter: res.newCharacter,
+        }),
+      );
+      d(
+        ms.manuscriptActions.setSentenceCharacter({
+          chapterId: 1,
+          sentenceId: 2,
+          characterId: res.newCharacter.id,
+        }),
+      );
+      return res.newCharacter.id;
+    },
+    saved: () => d(pm.flushBookPersistence(bookId)) as Promise<unknown>,
   };
 }
 
-const WANT = {
+/* `peach`: the user's edit before the merge. `warm`: what running work left. */
+const want = (color: string, voiceStyle: string) => ({
   lines: [
     ['amy', 'angry'],
     ['marcus', ''],
   ],
   cast: [
-    ['amy', 'narrator'],
-    ['marcus', 'peach'],
+    ['amy', 'narrator', ''],
+    ['marcus', color, voiceStyle],
+    ['bob', 'narrator', ''],
   ],
-};
+});
 
 const latch = () => {
   let open!: () => void;
@@ -175,65 +223,78 @@ const latch = () => {
 };
 const until = (check: () => void) => vi.waitFor(check, { timeout: 10_000, interval: 10 });
 
-it.each([
-  'queued',
-  'saved before the server merged',
-  'saved after the server merged',
-  'in transit',
-  'saved, then a character created on the server',
-])(
-  'real routes: an edit %s',
+it.each(['at the click', 'before the server merged', 'after the server merged'])(
+  'real routes: a change saved %s is on disk with the new id, and the old id is gone',
   async (stage) => {
     const b = await book();
-    /* A queued edit is still waiting out its delay when the answer lands. */
-    const page = await open(b.bookId, stage === 'queued' ? 60_000 : 1);
+    const page = await open(b.bookId, 1);
     const answer = latch();
-    const puts = latch();
     let arrived = false;
-    let started = 0;
-    let landed = 0;
-    const creates = stage === 'saved, then a character created on the server';
     gate = async (url, method, go) => {
-      if (method === 'POST' && url.endsWith('/cast/merge')) {
-        const before = stage === 'saved before the server merged';
-        if (!before) {
-          const res = await go();
-          arrived = true;
-          await answer.passed;
-          return res;
-        }
+      if (method !== 'POST' || !url.endsWith('/cast/merge')) return go();
+      if (stage === 'after the server merged') {
+        const res = await go();
         arrived = true;
         await answer.passed;
-        return go();
-      }
-      if (method === 'PUT') {
-        started++;
-        if (stage === 'in transit') await puts.passed;
-        const res = await go();
-        landed++;
         return res;
       }
+      arrived = true;
+      await answer.passed;
       return go();
     };
+    const clicked = stage === 'at the click';
+    if (clicked) page.edit();
     const merging = page.merge();
     await until(() => expect(arrived).toBe(true));
-    page.edit();
-    if (stage === 'in transit') await until(() => expect(started).toBeGreaterThan(0));
-    else if (stage !== 'queued') await until(() => expect(landed).toBe(2));
-    const want = structuredClone(WANT);
-    if (creates) {
-      await realFetch(`${base}/api/books/${b.bookId}/cast/create`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'Zed' }),
-      });
-      want.cast.push(['zed', expect.anything() as never]);
-    }
+    if (!clicked) page.finish();
     answer.open();
-    puts.open();
     await merging;
-    await until(() => expect(b.disk()).toEqual(want));
+    await until(() =>
+      expect(b.disk()).toEqual(clicked ? want('peach', '') : want('narrator', 'warm')),
+    );
     gate = null;
   },
   30_000,
 );
+
+it('real routes: a second merge into the same character waits, and keeps the first', async () => {
+  const b = await book();
+  const page = await open(b.bookId, 1);
+  const first = page.merge('wren');
+  await page.merge('bob'); // refused: one merge at a time
+  await first;
+  await page.merge('bob');
+  page.edit();
+  await page.saved();
+
+  expect(b.marcus().attributes).toEqual(['marcus', 'wren', 'bob']);
+  expect(b.disk().cast).toEqual([
+    ['amy', 'narrator', ''],
+    ['marcus', 'peach', ''],
+  ]);
+}, 30_000);
+
+it('real routes: a trait taken off after the answer stays off', async () => {
+  const b = await book();
+  const page = await open(b.bookId, 1);
+  await page.merge();
+  page.dropTrait('wren');
+  await page.saved();
+
+  expect(b.marcus().attributes).toEqual(['marcus']);
+}, 30_000);
+
+it('real routes: a merge undone after the answer stays undone', async () => {
+  const b = await book();
+  const page = await open(b.bookId, 1);
+  page.edit();
+  await page.merge();
+  const restored = await page.undo();
+  await page.saved();
+
+  expect(b.disk().lines).toEqual([
+    ['amy', 'angry'],
+    [restored, ''],
+  ]);
+  expect(b.disk().cast.map(([id]: string[]) => id)).toContain(restored);
+}, 30_000);

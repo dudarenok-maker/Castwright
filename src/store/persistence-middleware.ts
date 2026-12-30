@@ -477,7 +477,7 @@ export const landedFieldsSince = (bookId: string, readSeq: number) => ({
   type: LANDED_SINCE,
   payload: { bookId, readSeq },
 });
-/* #3916 — has the book's cast slice (or, for a merge, #6866, the manuscript) a write a read stamped at `readSeq` could not
+/* #3916 — has the book's cast slice a write a read stamped at `readSeq` could not
    have seen: one still queued (outbox entry or debounce timer), one in flight, or
    one that landed after the stamp. Owner decision (2026-10-30): Confirm's entry
    re-read waits for queued saves and never overwrites a save made while it was
@@ -485,9 +485,9 @@ export const landedFieldsSince = (bookId: string, readSeq: number) => ({
    could post-date what it read; it follows `landedFieldsSince`. Not a reducer
    action. */
 const CAST_WRITTEN_SINCE = 'persistence/castWrittenSince';
-export const castWrittenSince = (bookId: string, readSeq: number, slice: StateSlice = 'cast') => ({
+export const castWrittenSince = (bookId: string, readSeq: number) => ({
   type: CAST_WRITTEN_SINCE,
-  payload: { bookId, readSeq, slice },
+  payload: { bookId, readSeq },
 });
 /* Plan 291 (#4031, round 2) — has the cast gate cleared the book's analysis
    era since a read stamped at `readSeq` was issued? Then the gate's own read
@@ -500,6 +500,14 @@ const CAST_ERA_CLEARED_SINCE = 'persistence/castEraClearedSince';
 export const castEraClearedSince = (bookId: string, readSeq: number) => ({
   type: CAST_ERA_CLEARED_SINCE,
   payload: { bookId, readSeq },
+});
+/* #6866 — the merge is over: build and queue the saves held while it ran. `unsure`: it was
+   answered with an error and may have landed, so each carries the revision the page knew before
+   it, and the server refuses it if the merge did move the book. Not a reducer action. */
+const RELEASE_MERGE_SAVES = 'persistence/releaseMergeSaves';
+export const releaseMergeSaves = (bookId: string, unsure: boolean) => ({
+  type: RELEASE_MERGE_SAVES,
+  payload: { bookId, unsure },
 });
 const LEARNED_SLICES: StateSlice[] = ['state', 'cast', 'manuscript', 'changeLog'];
 
@@ -539,6 +547,17 @@ export const persistenceMiddleware: Middleware = (store) => {
   /* Plan 291 — per book, the `clock` reading at which its era was last cleared. */
   const eraClearedAt = new Map<string, number>();
   let clock = 0;
+  /* #6866 — the cast and manuscript saves made while the book's characters are being merged.
+     Built at once they would hold the merged-away character, so each is built when the merge
+     is over, or when something else needs it sent. `early` is the build of the time, for a
+     book the slices no longer hold by then. */
+  type Held = {
+    bookId: string;
+    rule: (typeof PERSIST_RULES)[string];
+    early: unknown;
+    handler?: PersistFailureHandler;
+  };
+  const heldSaves = new Map<FlushKey, Held>();
 
   /* The token fields a unit's value carries: its own name on `state`, the
      build's defined fields on a whole-slice unit. An undefined value is not
@@ -595,6 +614,7 @@ export const persistenceMiddleware: Middleware = (store) => {
      debounce, kept saves first. A running flight carries what is queued on its
      next attempt or its follow-up. */
   const flushBookNow = (bookId: string, sendKeptCast = false) => {
+    releaseHeld(bookId);
     pumpKept(bookId, sendKeptCast);
     for (const slice of LEARNED_SLICES) {
       const key = flushKey(bookId, slice);
@@ -603,6 +623,59 @@ export const persistenceMiddleware: Middleware = (store) => {
       clearTimeout(timer);
       timers.delete(key);
       pump(bookId, slice);
+    }
+  };
+
+  /* Merge one build into the key's outbox and (re)start its debounce. */
+  const queue = (
+    bookId: string,
+    slice: StateSlice,
+    built: Record<string, unknown>,
+    handler?: PersistFailureHandler,
+    base?: SliceRevision,
+  ) => {
+    const key = flushKey(bookId, slice);
+    /* C1 — merge the build into the outbox, newest value per unit. A changed
+       unit is a live edit: it replaces the entry with no base. An unchanged
+       one keeps its entry, base included — `commitDraft` re-sends every field
+       typed since the last accepted save, and a notes commit must not strip a
+       kept title's base. `confirmCast` and `commitDraft` thereby combine (#3784). The
+       failure handler is sticky: a bulk reassignment still unsent owns the
+       unit's toast even when a plain edit rode along. */
+    const box = boxOf(key);
+    const units: [string, unknown][] = slice === 'state' ? Object.entries(built) : [[WHOLE, built]];
+    for (const [unit, value] of units) {
+      const prev = box.get(unit);
+      const same =
+        !!prev &&
+        (unit === WHOLE
+          ? Object.keys(built).every((f) => Object.is((prev.value as Record<string, unknown>)[f], built[f]))
+          : Object.is(prev.value, value));
+      box.set(unit, same ? { ...prev!, handler: handler ?? prev!.handler } : { value, base, handler: handler ?? prev?.handler });
+    }
+    /* C2 — a timer that fires sends the book's kept saves first, then this key;
+       while the key's flight runs it does nothing, and the flight's own end
+       sends what is queued. */
+    const prev = timers.get(key);
+    if (prev) clearTimeout(prev);
+    timers.set(
+      key,
+      setTimeout(() => {
+        pumpKept(bookId);
+        timers.delete(key);
+        pump(bookId, slice);
+      }, debounceMs(store.getState() as PersistableRootState)),
+    );
+  };
+  const releaseHeld = (bookId: string, unsure = false) => {
+    const now = store.getState() as PersistableRootState;
+    const holds = (selectHeldBookId(now) ?? bookIdFromState(now)) === bookId;
+    for (const [key, h] of heldSaves) {
+      if (h.bookId !== bookId) continue;
+      heldSaves.delete(key);
+      const built = holds ? h.rule.build(now, bookId) : h.early;
+      const base = unsure ? { ...known.get(key) } : undefined;
+      queue(bookId, h.rule.slice, built as Record<string, unknown>, h.handler, base);
     }
   };
 
@@ -852,6 +925,12 @@ export const persistenceMiddleware: Middleware = (store) => {
       lastBookId = bookId;
     }
 
+    if (type === RELEASE_MERGE_SAVES) {
+      const { bookId: merged, unsure } = a.payload as { bookId: string; unsure: boolean };
+      releaseHeld(merged, unsure);
+      return result;
+    }
+
     if (type === BEGIN_FULL_READ) return ++clock;
 
     if (type === KNOWN_REVISION) {
@@ -866,12 +945,9 @@ export const persistenceMiddleware: Middleware = (store) => {
     }
 
     if (type === CAST_WRITTEN_SINCE) {
-      const { bookId: readBook, readSeq, slice } = a.payload as {
-        bookId: string;
-        readSeq: number;
-        slice: StateSlice;
-      };
-      const key = flushKey(readBook, slice);
+      const { bookId: readBook, readSeq } = a.payload as { bookId: string; readSeq: number };
+      const key = flushKey(readBook, 'cast');
+      if (heldSaves.has(key)) return true;
       if ((outbox.get(key)?.size ?? 0) > 0 || timers.has(key) || flights.has(key)) return true;
       return Object.values(landedAt.get(key) ?? {}).some((tick) => tick > readSeq);
     }
@@ -1002,38 +1078,15 @@ export const persistenceMiddleware: Middleware = (store) => {
 
     const key = flushKey(bookId, rule.slice);
     const built = rule.build(after, bookId) as Record<string, unknown>;
-    /* C1 — merge the build into the outbox, newest value per unit. A changed
-       unit is a live edit: it replaces the entry with no base. An unchanged
-       one keeps its entry, base included — `commitDraft` re-sends every field
-       typed since the last accepted save, and a notes commit must not strip a
-       kept title's base. `confirmCast` and `commitDraft` thereby combine (#3784). The
-       failure handler is sticky: a bulk reassignment still unsent owns the
-       unit's toast even when a plain edit rode along. */
-    const box = boxOf(key);
     const handler = TOAST_ON_PERSIST_FAILURE[type];
-    const units: [string, unknown][] = rule.slice === 'state' ? Object.entries(built) : [[WHOLE, built]];
-    for (const [unit, value] of units) {
-      const prev = box.get(unit);
-      const same =
-        !!prev &&
-        (unit === WHOLE
-          ? Object.keys(built).every((f) => Object.is((prev.value as Record<string, unknown>)[f], built[f]))
-          : Object.is(prev.value, value));
-      box.set(unit, same ? { ...prev!, handler: handler ?? prev!.handler } : { value, handler: handler ?? prev?.handler });
+    if (
+      (rule.slice === 'cast' || rule.slice === 'manuscript') &&
+      after.ui.mergingBookId === bookId
+    ) {
+      heldSaves.set(key, { bookId, rule, early: built, handler: handler ?? heldSaves.get(key)?.handler });
+      return result;
     }
-    /* C2 — a timer that fires sends the book's kept saves first, then this key;
-       while the key's flight runs it does nothing, and the flight's own end
-       sends what is queued. */
-    const prev = timers.get(key);
-    if (prev) clearTimeout(prev);
-    timers.set(
-      key,
-      setTimeout(() => {
-        pumpKept(bookId);
-        timers.delete(key);
-        pump(bookId, rule.slice);
-      }, debounceMs(after)),
-    );
+    queue(bookId, rule.slice, built, handler);
     return result;
   };
 };

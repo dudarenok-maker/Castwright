@@ -14,12 +14,19 @@ import { bookMetaSlice } from './book-meta-slice';
 import { castActions, castSlice } from './cast-slice';
 import { changeLogSlice } from './change-log-slice';
 import { chaptersSlice } from './chapters-slice';
-import { mergeKeepingSaves, SAVE_FAILED_BEFORE_MERGE } from './cast-gate';
+import {
+  MERGE_TIMED_OUT,
+  MERGE_TIMEOUT_MS,
+  mergeKeepingSaves,
+  SAVE_FAILED_BEFORE_MERGE,
+} from './cast-gate';
 import { loadedBookSlice } from './loaded-book-slice';
 import { manuscriptActions, manuscriptSlice } from './manuscript-slice';
 import { notificationsSlice } from './notifications-slice';
 import {
   beginFullRead,
+  castWrittenSince,
+  flushBookPersistence,
   learnSliceRevisions,
   persistenceMiddleware,
 } from './persistence-middleware';
@@ -46,12 +53,10 @@ function setup() {
   });
   const onDisk = () => disk.books.get('b')!.manuscript!.sentences as Line[];
   putBookState.mockImplementation((id: string, req: never) => disk.serve(id, req));
-  const read = async () => ({
-    cast: structuredClone(disk.books.get('b')!.cast),
+  getBookState.mockImplementation(async () => ({
     manuscriptEdits: structuredClone(disk.books.get('b')!.manuscript),
     sliceRevisions: disk.revisions('b'),
-  });
-  getBookState.mockImplementation(read);
+  }));
   const store = configureStore({
     reducer: combineReducers({
       ui: uiSlice.reducer,
@@ -90,11 +95,14 @@ function setup() {
   });
   const merge = (request: () => Promise<{ characters: never[] }> = send) =>
     dispatch(
-      mergeKeepingSaves(
-        'b',
-        { sourceId: 'wren', targetId: 'marcus' },
-        request,
-        (res) => res.characters,
+      mergeKeepingSaves('b', request, (res) =>
+        dispatch(
+          castActions.applyMerge({
+            characters: res.characters,
+            sourceId: 'wren',
+            targetId: 'marcus',
+          }),
+        ),
       ),
     ) as Promise<void>;
   const move = (sentenceId: number) =>
@@ -102,19 +110,18 @@ function setup() {
       manuscriptActions.setSentenceCharacter({ chapterId: 1, sentenceId, characterId: 'marcus' }),
     );
   return {
-    disk,
+    store,
     dispatch,
-    pageCast: () => store.getState().cast.characters.map((c) => [c.id, c.color]),
-    read,
+    /* A line edit no user made: work already running when the merge started. */
+    emote: (sentenceId: number) =>
+      dispatch(
+        manuscriptActions.setSentenceEmotion({ chapterId: 1, sentenceId, emotion: 'angry' }),
+      ),
+    onDiskLines: () => onDisk().map((s) => [s.characterId, (s as { emotion?: string }).emotion]),
+    disk,
     send,
     merge,
     move,
-    toasts: () => store.getState().notifications.toasts.map((n) => n.message),
-    pageRow: (id: string) =>
-      store.getState().cast.characters.find((c) => c.id === id) as unknown as Record<
-        string,
-        unknown
-      >,
     recolour: () => dispatch(castActions.updateCharacter({ ...amy, color: 'peach' } as never)),
     onDisk,
     mergeOnDisk,
@@ -206,7 +213,7 @@ describe('mergeKeepingSaves (#5609)', () => {
     expect(t.speakers()[0]).toBe('zed');
   });
 
-  it("leaves the cast revision alone, so a re-sent cast save keeps another tab's change", async () => {
+  it('leaves the cast revision alone, so a re-sent cast save keeps another tab\'s change', async () => {
     const t = setup();
     await t.merge(async () => {
       t.mergeOnDisk();
@@ -250,445 +257,306 @@ describe('mergeKeepingSaves (#5609)', () => {
   });
 });
 
-/* #6866 — an edit made while the merge request runs: its save was built from the rows before the
-   merge, so whether it is queued, in transit or already answered, it names the merged-away id. */
-describe('an edit made while a merge request runs (#6866)', () => {
-  const roster = [
-    { id: 'amy', name: 'Amy', role: '', color: 'narrator' },
-    { id: 'wren', name: 'Wren', role: '', color: 'narrator' },
-    { id: 'marcus', name: 'Marcus', role: '', color: 'narrator' },
-  ];
-
-  /* The server merges while handling the request and answers when `answer` is called. */
-  function merging() {
-    const t = setup();
-    t.disk.write('b', 'cast', { characters: structuredClone(roster) });
-    t.dispatch(castActions.hydrateCharacters(structuredClone(roster) as never));
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    const done = t.merge(async () => {
-      t.mergeOnDisk();
-      const characters = (t.disk.books.get('b')!.cast!.characters as typeof roster).filter(
-        (c) => c.id !== 'wren',
-      );
-      t.disk.write('b', 'cast', { characters });
-      const answered = structuredClone(characters) as never[];
-      await gate;
-      return { characters: answered };
-    });
-    const answer = async () => {
-      release();
-      await advance(10_000);
-      await done;
-    };
-    return { ...t, answer, done, release };
-  }
-
-  const emote = (t: ReturnType<typeof setup>, sentenceId = 2) =>
-    t.dispatch(
-      manuscriptActions.setSentenceEmotion({ chapterId: 1, sentenceId, emotion: 'angry' }),
-    );
-  const recolour = (t: ReturnType<typeof setup>, id = 'marcus') =>
-    t.dispatch(
-      castActions.updateCharacter({
-        ...roster.find((c) => c.id === id)!,
-        color: 'peach',
-      } as never),
-    );
-  const diskCast = (t: ReturnType<typeof setup>) =>
-    (t.disk.books.get('b')!.cast!.characters as typeof roster).map((c) => [c.id, c.color]);
-  const diskEmotion = (t: ReturnType<typeof setup>) =>
-    (t.onDisk() as unknown as { emotion?: string }[])[1].emotion;
-
-  const MERGED_LINES = ['amy', 'marcus', 'amy'];
-  const EDITED_CAST = [
-    ['amy', 'narrator'],
-    ['marcus', 'peach'],
-  ];
-
-  /* How far the edit's save has got when the merge answer lands. */
-  const STAGES = ['queued', 'in transit', 'answered'] as const;
-  async function reach(
-    t: ReturnType<typeof merging>,
-    stage: (typeof STAGES)[number],
-    edit: () => void,
-  ) {
-    await advance(0);
-    const letGo = stage === 'in transit' ? t.disk.hold() : undefined;
-    edit();
-    if (stage !== 'queued') await advance(600);
-    if (!letGo) return t.answer();
-    t.release();
-    await advance(0);
-    letGo();
-    await advance(10_000);
-    await t.done;
-  }
-
-  it.each(STAGES)('keeps a line edit whose save is %s, without the old id', async (stage) => {
-    const t = merging();
-    await reach(t, stage, () => emote(t));
-
-    expect(t.speakers()).toEqual(MERGED_LINES);
-    expect(diskEmotion(t)).toBe('angry');
-  });
-
-  it.each(STAGES)('keeps a cast edit whose save is %s, without the old row', async (stage) => {
-    const t = merging();
-    await reach(t, stage, () => recolour(t));
-
-    expect(diskCast(t)).toEqual(EDITED_CAST);
-    expect(t.pageCast()).toEqual(EDITED_CAST);
-  });
-
-  it('keeps a character added while the request runs', async () => {
-    const t = merging();
-    await reach(t, 'queued', () => {
-      t.dispatch(castActions.addCharacter({ ...roster[0], id: 'zed', name: 'Zed' } as never));
-      recolour(t);
-    });
-
-    expect(diskCast(t).map(([id]) => id)).toEqual(['amy', 'marcus', 'zed']);
-  });
-
-  it.each([
-    ['is being retried', 1, 600],
-    ['was given up on', 4, 20_000],
-  ])(
-    'refuses, with the notice, a line edit whose save failed and %s',
-    async (_, failures, wait) => {
-      const t = merging();
-      await advance(0);
-      t.disk.failNext(failures);
-      emote(t);
-      await advance(wait);
-      await t.answer();
-
-      /* The re-send carries the revision from before the merge. */
-      expect(t.speakers()).toEqual(MERGED_LINES);
-      expect(diskEmotion(t)).toBeUndefined();
-      expect(t.toasts().some((m) => m.includes('saved'))).toBe(true);
-      expect(t.marks()).toBeGreaterThan(0);
-    },
+/* A merge request that waits for the test. */
+function held(t: ReturnType<typeof setup>) {
+  let answer!: () => void;
+  let fail!: (e: unknown) => void;
+  const request = vi.fn(
+    () =>
+      new Promise<{ characters: never[] }>((resolve, reject) => {
+        answer = () => {
+          t.mergeOnDisk();
+          resolve({ characters: [] });
+        };
+        fail = reject;
+      }),
   );
+  return { request, answer: () => answer(), fail: (e: unknown) => fail(e) };
+}
 
-  it('sends nothing more when nothing was saved while the request ran', async () => {
+/* What the page lock does to the page, seen from outside it. */
+function probe() {
+  const outside = document.createElement('div');
+  document.body.append(outside);
+  const shortcut = vi.fn();
+  window.addEventListener('keydown', shortcut);
+  return {
+    blocked() {
+      shortcut.mockClear();
+      outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true }));
+      const keys = shortcut.mock.calls.length === 0;
+      expect(outside.hasAttribute('inert')).toBe(keys);
+      return keys;
+    },
+    remove() {
+      window.removeEventListener('keydown', shortcut);
+      outside.remove();
+    },
+  };
+}
+
+describe('mergeKeepingSaves blocks the page (#6866)', () => {
+  let page: ReturnType<typeof probe>;
+  beforeEach(() => {
+    page = probe();
+  });
+  afterEach(() => page.remove());
+  const merging = (t: ReturnType<typeof setup>) => t.store.getState().ui.mergingBookId;
+
+  it('blocks, saves a half-typed field, then sends the merge, and unblocks after the answer', async () => {
     const t = setup();
+    const field = document.createElement('input');
+    document.body.append(field);
+    field.focus();
+    const seen: string[] = [];
+    field.addEventListener('blur', () => {
+      seen.push('blur');
+      t.move(3);
+    });
+    putBookState.mockImplementationOnce(async (id: string, req: never) => {
+      seen.push('save');
+      return t.disk.serve(id, req);
+    });
+    const request = held(t);
+    const done = t.merge(() => {
+      seen.push(page.blocked() ? 'merge, blocked' : 'merge, open');
+      return request.request();
+    });
+    await advance(0);
+
+    expect(seen).toEqual(['blur', 'save', 'merge, blocked']);
+    expect(merging(t)).toBe('b');
+    request.answer();
+    await done;
+    await advance(0);
+    expect(page.blocked()).toBe(false);
+    expect(merging(t)).toBeNull();
+    expect(t.speakers()).toEqual(['amy', 'marcus', 'marcus']);
+    expect(document.activeElement).toBe(field);
+    field.remove();
+  });
+
+  it('is blocked while the queued save is still being sent', async () => {
+    const t = setup();
+    const release = t.disk.hold(() => true);
     t.move(3);
-    await advance(10_000);
-    await t.merge();
-    await advance(10_000);
+    const done = t.merge();
 
-    expect(t.disk.log).toHaveLength(1);
-    expect(getBookState).toHaveBeenCalledTimes(1);
-  });
-
-  it('corrects the book that was left, and leaves the one opened instead alone', async () => {
-    const t = merging();
+    expect(page.blocked()).toBe(true);
     await advance(0);
-    emote(t);
-    recolour(t);
-    t.dispatch(uiSlice.actions.openBook({ id: 'c', status: 'cast_pending' }));
-    t.dispatch(manuscriptActions.resetForBook('c'));
-    t.dispatch(castActions.hydrateCharacters([roster[0]] as never));
-    await t.answer();
-
-    expect(t.speakers()).toEqual(MERGED_LINES);
-    expect(diskEmotion(t)).toBe('angry');
-    expect(diskCast(t).map(([id]) => id)).toEqual(['amy', 'marcus']);
-    expect(putBookState.mock.calls.every(([id]) => id === 'b')).toBe(true);
-    expect(t.pageCast()).toEqual([['amy', 'narrator']]);
-  });
-
-  it('leaves the queued edits as they were when the request fails', async () => {
-    const t = setup();
-    let fail!: (e: Error) => void;
-    const failed = expect(
-      t.merge(() => new Promise((_, reject) => (fail = reject))),
-    ).rejects.toThrow('nope');
+    release();
     await advance(0);
-    emote(t);
-    fail(new Error('nope'));
-    await advance(10_000);
-    await failed;
-
-    expect(t.speakers()).toEqual(['amy', 'wren', 'amy']);
-    expect(diskEmotion(t)).toBe('angry');
-  });
-
-  type Row = Record<string, unknown> & { id: string };
-  const rows = (t: ReturnType<typeof setup>) => t.disk.books.get('b')!.cast!.characters as Row[];
-  const row = (t: ReturnType<typeof setup>, id: string) => rows(t).find((c) => c.id === id);
-  /* A server route writing the cast, which no save of the page's carries. */
-  const serverCast = (t: ReturnType<typeof setup>, change: (cast: Row[]) => Row[]) =>
-    t.disk.write('b', 'cast', { characters: change(structuredClone(rows(t))) });
-  const createZed = (t: ReturnType<typeof setup>) => {
-    serverCast(t, (cast) => [...cast, { id: 'zed', name: 'Zed', role: '', color: 'peach' }]);
-    t.disk.write('b', 'manuscript', { sentences: [...t.onDisk(), line(4, 'zed')] });
-  };
-  const patchRow = (t: ReturnType<typeof setup>, id: string, patch: Record<string, unknown>) =>
-    serverCast(t, (cast) => cast.map((c) => (c.id === id ? { ...c, ...patch } : c)));
-  const edit = (t: ReturnType<typeof setup>) => {
-    emote(t);
-    recolour(t);
-  };
-  const corrected = (t: ReturnType<typeof setup>) => {
-    expect(t.speakers().slice(0, 3)).toEqual(MERGED_LINES);
-    expect(diskEmotion(t)).toBe('angry');
-    expect(row(t, 'marcus')!.color).toBe('peach');
-    expect(row(t, 'wren')).toBeUndefined();
-  };
-
-  it('keeps a character the server created after the edit was saved, with its line', async () => {
-    const t = merging();
-    await advance(0);
-    edit(t);
-    await advance(600);
-    createZed(t);
-    await t.answer();
-
-    corrected(t);
-    expect(row(t, 'zed')).toBeDefined();
-    expect(t.speakers()[3]).toBe('zed');
-    expect(t.toasts()).toEqual([]);
+    await done;
+    expect(page.blocked()).toBe(false);
   });
 
   it.each([
-    ['a persona the server wrote', { voiceStyle: 'gravelly' }],
-    ["another tab's rename", { name: 'Amy from another tab' }],
-    ['a voice link the user removed', { matchedFrom: null }],
-  ])('keeps %s after the edit was saved', async (_, patch) => {
-    const t = merging();
-    await advance(0);
-    patchRow(t, 'amy', { matchedFrom: { bookId: 'a', characterId: 'amy' } });
-    edit(t);
-    await advance(600);
-    patchRow(t, 'amy', patch);
-    await t.answer();
-
-    corrected(t);
-    expect(row(t, 'amy')).toMatchObject(patch);
-  });
-
-  it('keeps a server write when the book was left before the answer', async () => {
-    const t = merging();
-    await advance(0);
-    edit(t);
-    t.dispatch(uiSlice.actions.openBook({ id: 'c', status: 'cast_pending' }));
-    t.dispatch(manuscriptActions.resetForBook('c'));
-    t.dispatch(castActions.hydrateCharacters([roster[0]] as never));
-    await advance(600);
-    createZed(t);
-    await t.answer();
-
-    corrected(t);
-    expect(row(t, 'zed')).toBeDefined();
-  });
-
-  it.each([
-    [
-      'a line',
-      (t: ReturnType<typeof setup>) =>
-        t.disk.write('b', 'manuscript', { sentences: [...t.onDisk(), line(4, 'zed')] }),
-      (t: ReturnType<typeof setup>) => expect(t.speakers()[3]).toBe('zed'),
-    ],
-    [
-      'the cast',
-      (t: ReturnType<typeof setup>) =>
-        serverCast(t, (cast) => [...cast, { id: 'zed', name: 'Zed', role: '', color: 'peach' }]),
-      (t: ReturnType<typeof setup>) => expect(row(t, 'zed')).toBeDefined(),
-    ],
-  ])(
-    'reads again, without a notice, when %s changes under the correction',
-    async (_, change, kept) => {
-      const t = merging();
-      await advance(0);
-      edit(t);
-      await advance(600);
-      getBookState.mockImplementationOnce(async () => {
-        const res = await t.read();
-        change(t);
-        return res;
-      });
-      await t.answer();
-
-      corrected(t);
-      kept(t);
-      expect(t.toasts()).toEqual([]);
-    },
-  );
-
-  it('shows no notice when a merge with nothing saved during it cannot be read back', async () => {
+    ['the request fails', new Error('retirement failed')],
+    ['the server is busy', Object.assign(new Error('busy'), { code: 'book_busy' })],
+  ])('unblocks when %s', async (_, error) => {
     const t = setup();
-    getBookState.mockRejectedValue(new Error('offline'));
-    await t.merge();
-    await advance(10_000);
+    const request = held(t);
+    const done = expect(t.merge(request.request)).rejects.toBe(error);
+    await advance(0);
+    expect(page.blocked()).toBe(true);
+    request.fail(error);
+    await done;
 
-    expect(getBookState).toHaveBeenCalledTimes(1);
-    expect(t.toasts()).toEqual([]);
+    expect(page.blocked()).toBe(false);
+    expect(merging(t)).toBeNull();
+  });
+
+  it('unblocks when the queued save cannot be sent', async () => {
+    const t = setup();
+    t.disk.failNext(4);
+    t.move(3);
+    const done = expect(t.merge()).rejects.toThrow(SAVE_FAILED_BEFORE_MERGE);
+    await advance(20_000);
+    await done;
+
+    expect(page.blocked()).toBe(false);
+    expect(merging(t)).toBeNull();
+  });
+
+  it('unblocks when the book was closed meanwhile', async () => {
+    const t = setup();
+    const request = held(t);
+    const done = t.merge(request.request);
+    await advance(0);
+    t.dispatch(manuscriptActions.resetForBook('other'));
+    request.answer();
+    await done;
+
+    expect(page.blocked()).toBe(false);
+    expect(merging(t)).toBeNull();
+  });
+
+  it('unblocks when applying the answer throws', async () => {
+    const t = setup();
+    const done = expect(
+      t.dispatch(
+        mergeKeepingSaves('b', t.send, () => {
+          throw new Error('apply');
+        }),
+      ) as Promise<void>,
+    ).rejects.toThrow('apply');
+    await advance(0);
+    await done;
+
+    expect(page.blocked()).toBe(false);
+    expect(merging(t)).toBeNull();
+  });
+
+  it('gives up on a request that never answers, and ignores a late answer', async () => {
+    const t = setup();
+    const request = held(t);
+    const done = expect(t.merge(request.request)).rejects.toThrow(MERGE_TIMED_OUT);
+    await advance(MERGE_TIMEOUT_MS - 1);
+    expect(page.blocked()).toBe(true);
+    await advance(1);
+    await done;
+
+    expect(MERGE_TIMEOUT_MS).toBe(60_000);
+    expect(page.blocked()).toBe(false);
+    expect(merging(t)).toBeNull();
+    expect(t.marks()).toBe(1);
+    request.answer();
+    await advance(0);
+    expect(t.speakers().at(1)).toBe('marcus');
+    expect(t.store.getState().manuscript.sentences[1].characterId).toBe('wren');
+  });
+
+  it('gives up on a queued save that never answers, without sending the merge', async () => {
+    const t = setup();
+    t.disk.hold(() => true);
+    t.move(3);
+    const done = expect(t.merge()).rejects.toThrow(SAVE_FAILED_BEFORE_MERGE);
+    await advance(MERGE_TIMEOUT_MS);
+    await done;
+
+    expect(t.send).not.toHaveBeenCalled();
+    expect(page.blocked()).toBe(false);
     expect(t.marks()).toBeUndefined();
   });
 
-  it('says so when the correction is refused every time', async () => {
-    const t = merging();
-    await advance(0);
-    edit(t);
-    await advance(600);
-    let n = 0;
-    getBookState.mockImplementation(async () => {
-      const res = await t.read();
-      patchRow(t, 'amy', { name: `Amy ${++n}` });
-      t.disk.write('b', 'manuscript', {
-        sentences: t.onDisk().map((s) => (s.id === 1 ? { ...s, text: `t${n}` } : s)),
-      });
-      return res;
-    });
-    await t.answer();
-
-    expect(row(t, 'amy')!.name).toBe(`Amy ${n}`);
-    expect(t.toasts()).toEqual([expect.stringContaining("couldn't be saved")]);
-    expect(t.marks()).toBeGreaterThan(0);
-  });
-
-  /* The server merges when `answer` is called, so the edit's save lands first and the merge
-     writes over it. */
-  it('applies a description edit of the target again when the merge replaced it', async () => {
+  it('does not start a second merge while one runs', async () => {
     const t = setup();
-    const cast = roster.map((c) => ({
-      ...c,
-      description: c.id === 'wren' ? 'a much longer description of Wren' : 'short',
-    }));
-    t.disk.write('b', 'cast', { characters: structuredClone(cast) });
-    t.dispatch(castActions.hydrateCharacters(structuredClone(cast) as never));
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    const done = t.merge(async () => {
-      await gate;
-      t.mergeOnDisk();
-      serverCast(t, (on) =>
-        on
-          .filter((c) => c.id !== 'wren')
-          .map((c) =>
-            c.id === 'marcus'
-              ? { ...c, description: 'a much longer description of Wren', aliases: ['Wren'] }
-              : c,
-          ),
-      );
-      return { characters: structuredClone(rows(t)) as never[] };
-    });
+    const request = held(t);
+    const first = t.merge(request.request);
     await advance(0);
-    t.dispatch(castActions.updateCharacter({ ...cast[2], description: 'mine' } as never));
-    await advance(600);
-    release();
+    const second = vi.fn(async () => ({ characters: [] as never[] }));
+    await t.merge(second);
+
+    expect(second).not.toHaveBeenCalled();
+    expect(page.blocked()).toBe(true);
+    request.answer();
+    await first;
+    await t.merge(second);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a save made while a merge runs (#6866)', () => {
+  const during = async (t: ReturnType<typeof setup>) => {
+    const request = held(t);
+    const done = t.merge(request.request);
+    await advance(0);
+    return { ...request, done };
+  };
+
+  it('is built after the answer, without the merged-away character', async () => {
+    const t = setup();
+    const merge = await during(t);
+    t.emote(1);
     await advance(10_000);
-    await done;
-
-    expect(row(t, 'marcus')).toMatchObject({ description: 'mine', aliases: ['Wren'] });
-    expect(t.pageRow('marcus').description).toBe('mine');
-  });
-
-  it('restores what the merge added to the target when a later save dropped it', async () => {
-    const t = setup();
-    t.disk.write('b', 'cast', { characters: structuredClone(roster) });
-    t.dispatch(castActions.hydrateCharacters(structuredClone(roster) as never));
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    const done = t.merge(async () => {
-      t.mergeOnDisk();
-      serverCast(t, (on) =>
-        on
-          .filter((c) => c.id !== 'wren')
-          .map((c) => (c.id === 'marcus' ? { ...c, aliases: ['Wren'], gender: 'female' } : c)),
-      );
-      const characters = structuredClone(rows(t)) as never[];
-      await gate;
-      return { characters };
-    });
-    await advance(0);
-    recolour(t);
-    await advance(600);
-    release();
+    expect(t.disk.log).toEqual([]);
+    merge.answer();
+    await merge.done;
     await advance(10_000);
-    await done;
 
-    expect(row(t, 'marcus')).toMatchObject({ color: 'peach', aliases: ['Wren'], gender: 'female' });
+    expect(t.onDiskLines()).toEqual([
+      ['amy', 'angry'],
+      ['marcus', undefined],
+      ['amy', undefined],
+    ]);
   });
 
-  it('keeps the edits of a book opened while its merge ran', async () => {
+  it('counts as a write a read cannot have seen', async () => {
     const t = setup();
-    t.disk.write('b', 'cast', { characters: structuredClone(roster) });
-    const open = () => {
-      t.dispatch(uiSlice.actions.openBook({ id: 'b', status: 'cast_pending' }));
-      t.dispatch(manuscriptActions.resetForBook('b'));
-      t.dispatch(
-        manuscriptActions.hydrateFromBookState({
-          state: { bookId: 'b', manuscriptId: 'm', title: 'The Northern Star' } as never,
-          sentences: structuredClone(t.onDisk()) as never,
-        }),
-      );
-      t.dispatch(castActions.hydrateCharacters(structuredClone(rows(t)) as never));
-    };
-    t.dispatch(uiSlice.actions.openBook({ id: 'c', status: 'cast_pending' }));
-    t.dispatch(manuscriptActions.resetForBook('c'));
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    const done = t.merge(async () => {
-      t.mergeOnDisk();
-      serverCast(t, (on) => on.filter((c) => c.id !== 'wren'));
-      const characters = structuredClone(rows(t)) as never[];
-      await gate;
-      return { characters };
-    });
-    await advance(0);
-    open();
-    recolour(t, 'amy');
-    await advance(600);
-    release();
+    const merge = await during(t);
+    const seq = t.dispatch(beginFullRead('b')) as number;
+    t.recolour();
+
+    expect(t.dispatch(castWrittenSince('b', seq))).toBe(true);
+    merge.answer();
+    await merge.done;
+  });
+
+  it('is still sent when the merge fails without having landed', async () => {
+    const t = setup();
+    const merge = await during(t);
+    t.emote(1);
+    const failed = expect(merge.done).rejects.toThrow('no');
+    merge.fail(new Error('no'));
+    await failed;
     await advance(10_000);
-    await done;
 
-    expect(row(t, 'amy')!.color).toBe('peach');
-    expect(row(t, 'wren')).toBeUndefined();
-    expect(t.marks()).toBeGreaterThan(0);
+    expect(t.onDiskLines()[0]).toEqual(['amy', 'angry']);
+    expect(t.speakers()).toEqual(['amy', 'wren', 'amy']);
   });
 
-  it('keeps an edit to a character the answer already holds', async () => {
+  it('is refused, with a notice, when the failed merge did land', async () => {
     const t = setup();
-    const zed = { id: 'zed', name: 'Zed', role: '', color: 'narrator' };
-    t.disk.write('b', 'cast', { characters: structuredClone(roster) });
-    t.dispatch(castActions.hydrateCharacters(structuredClone(roster) as never));
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    const done = t.merge(async () => {
-      await gate;
-      t.mergeOnDisk();
-      return {
-        characters: structuredClone([roster[0], roster[2], zed]) as never[],
-      };
-    });
-    await advance(0);
-    t.dispatch(castActions.addCharacter(zed as never));
-    t.dispatch(castActions.updateCharacter({ ...zed, color: 'peach' } as never));
-    release();
+    const merge = await during(t);
+    t.emote(1);
+    const failed = expect(merge.done).rejects.toThrow('lost');
+    t.mergeOnDisk();
+    merge.fail(new Error('lost'));
+    await failed;
     await advance(10_000);
-    await done;
 
-    expect(t.pageRow('zed').color).toBe('peach');
-    expect(row(t, 'zed')!.color).toBe('peach');
+    expect(t.speakers()).toEqual(['amy', 'marcus', 'amy']);
+    expect(t.disk.log.map((p) => [p.base, p.outcome])).toEqual([[true, '409']]);
+    expect(t.store.getState().notifications.toasts).toHaveLength(1);
   });
 
-  it('does not bring back a character the page removed while the request ran', () => {
+  it('is sent with no condition after a refused merge', async () => {
     const t = setup();
-    const bob = { id: 'bob', name: 'Bob', role: '', color: 'narrator' };
-    t.dispatch(
-      castActions.applyMerge({
-        sourceId: 'wren',
-        targetId: 'amy',
-        characters: [amy, bob] as never,
-        sentRows: [amy, bob] as never,
-      }),
-    );
+    const merge = await during(t);
+    t.emote(1);
+    const busy = Object.assign(new Error('busy'), { code: 'book_busy' });
+    const failed = expect(merge.done).rejects.toBe(busy);
+    merge.fail(busy);
+    await failed;
+    await advance(10_000);
 
-    expect(t.pageCast()).toEqual([['amy', 'narrator']]);
+    expect(t.disk.log.map((p) => [p.base, p.outcome])).toEqual([[false, 'ok']]);
+  });
+
+  it('is sent as it was made when the book was closed meanwhile', async () => {
+    const t = setup();
+    const merge = await during(t);
+    t.emote(1);
+    t.dispatch(manuscriptActions.resetForBook('other'));
+    merge.answer();
+    await merge.done;
+    await advance(10_000);
+
+    expect(t.onDiskLines()).toEqual([
+      ['amy', 'angry'],
+      ['wren', undefined],
+      ['amy', undefined],
+    ]);
+  });
+
+  it('goes out at once when the book is flushed meanwhile', async () => {
+    const t = setup();
+    const merge = await during(t);
+    t.emote(1);
+    await (t.dispatch(flushBookPersistence('b')) as Promise<unknown>);
+
+    expect(t.disk.log.map((p) => p.outcome)).toEqual(['ok']);
+    merge.answer();
+    await merge.done;
   });
 });
