@@ -1,6 +1,14 @@
 /* #6608, plan 317 part 2 and its state table. Expected values are written by hand from the plan. */
 import { describe, expect, it } from 'vitest';
-import { carryLent, lentOf, ownValue, takeFromLink, type LinkedVoice } from './linked-voice.js';
+import {
+  carryLent,
+  dropLink,
+  lentOf,
+  oldLent,
+  ownValue,
+  takeFromLink,
+  type LinkedVoice,
+} from './linked-voice.js';
 
 const WREN = { bookId: 'one', characterId: 'wren' };
 const BOB = { bookId: 'two', characterId: 'bob' };
@@ -248,6 +256,168 @@ describe('carryLent', () => {
     const before = lentA({ voiceUuid: 't', overrideTtsVoices: { qwen: T } });
     const moved = { ...before, voiceUuid: 'm', overrideTtsVoices: { qwen: { name: 'qwen-m' } } };
     expect(lentOf(carryLent(before, moved)).slots).toEqual([]);
+  });
+});
+
+/** A row saved before the mark: linked to the old Wren, on the same designed file as that row. */
+const unmarked = (over: Partial<Row> & { voiceState?: string } = {}): Row =>
+  lentA({ linkedVoice: undefined, ...over });
+
+/** The row of the character `unmarked` is linked to. */
+const oldWren = (over: Partial<Row> = {}): Row => ({
+  id: 'wren',
+  voiceUuid: 'a',
+  ttsEngine: 'qwen',
+  voiceStyle: 'old persona',
+  overrideTtsVoices: { qwen: A, kokoro: { name: 'af_old' } },
+  ...over,
+});
+
+describe('oldLent', () => {
+  const onlyB = bob({ overrideTtsVoices: { qwen: B } });
+
+  it('row 10: same file, so the equal Kokoro slot, engine and persona are lent too', () => {
+    const row = unmarked();
+    const mark = oldLent(row, oldWren());
+    expect(mark).toEqual({
+      from: WREN,
+      voiceUuid: 'a',
+      ttsEngine: 'qwen',
+      voiceStyle: 'old persona',
+      slots: { qwen: A, kokoro: { name: 'af_old' } },
+    });
+    const next = link({ ...row, linkedVoice: mark }, onlyB);
+    expect(next.overrideTtsVoices).toEqual({ qwen: B });
+    expect(next.voiceStyle).toBe('bob persona');
+    expect(lentOf(next)).toEqual(ALL_OF_B);
+  });
+
+  it('row 11: another file is hers', () => {
+    const row = unmarked({ voiceUuid: 't', overrideTtsVoices: { qwen: T } });
+    expect(oldLent(row, oldWren())).toBeUndefined();
+    const next = link(row, onlyB);
+    expect(next.overrideTtsVoices).toEqual({ qwen: T });
+    expect(next.voiceUuid).toBe('t');
+    expect(next.voiceStyle).toBe('old persona');
+  });
+
+  it('row 11: an equal ready-made voice alone proves nothing', () => {
+    const slots = { kokoro: { name: 'af_old' } };
+    const row = unmarked({ voiceUuid: undefined, overrideTtsVoices: slots });
+    const source = oldWren({ voiceUuid: undefined, overrideTtsVoices: slots });
+    expect(oldLent(row, source)).toBeUndefined();
+    const next = link(row, bob({ overrideTtsVoices: { kokoro: { name: 'am_p' } } }));
+    expect(next.overrideTtsVoices).toEqual(slots);
+    expect(next.voiceStyle).toBe('old persona');
+  });
+
+  it('row 11: an equal My voice (libraryUuid) alone proves nothing', () => {
+    const mine = { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' as const };
+    const row = unmarked({ voiceUuid: 'lib', overrideTtsVoices: { qwen: mine } });
+    const source = oldWren({ voiceUuid: 'lib', overrideTtsVoices: { qwen: mine } });
+    expect(oldLent(row, source)).toBeUndefined();
+    const next = link(row, onlyB);
+    expect(next.overrideTtsVoices).toEqual({ qwen: mine });
+    expect(next.voiceUuid).toBe('lib');
+  });
+
+  it.each(['row', 'source'])('a My voice on the %s only gives no mark', (side) => {
+    const mine = { qwen: { ...A, libraryUuid: 'a' } };
+    const row = unmarked(side === 'row' ? { overrideTtsVoices: mine } : {});
+    const source = oldWren(side === 'source' ? { overrideTtsVoices: mine } : {});
+    expect(oldLent(row, source)).toBeUndefined();
+  });
+
+  it('row 9: a locked row on the same file gets no mark', () => {
+    expect(oldLent(unmarked({ voiceState: 'locked' }), oldWren())).toBeUndefined();
+  });
+
+  it('a row with the own-voice mark on the same file gets no mark', () => {
+    expect(oldLent(unmarked({ ownVoiceId: 'wren' }), oldWren())).toBeUndefined();
+  });
+
+  it.each(['row', 'source'])('a cloned Qwen slot on the %s gives no mark', (side) => {
+    const clone = { qwen: { ...A, provenance: 'cloned' as const } };
+    const row = unmarked(side === 'row' ? { overrideTtsVoices: clone } : {});
+    const source = oldWren(side === 'source' ? { overrideTtsVoices: clone } : {});
+    expect(oldLent(row, source)).toBeUndefined();
+  });
+
+  it.each(['row', 'source'])('a cloned Coqui slot on the %s is not lent', (side) => {
+    const plain = { qwen: A, coqui: { name: 'xtts-c' } };
+    const clone = { qwen: A, coqui: { name: 'xtts-c', provenance: 'cloned' as const } };
+    const row = unmarked({ overrideTtsVoices: side === 'row' ? clone : plain });
+    const source = oldWren({ overrideTtsVoices: side === 'source' ? clone : plain });
+    expect(oldLent(row, source)?.slots).toEqual({ qwen: A });
+  });
+
+  it.each([{ from: WREN }, { from: WREN, voiceUuid: 'a', slots: { qwen: A } }])(
+    'a row that has a mark already gets no other one (%o)',
+    (linkedVoice) => {
+      expect(oldLent(lentA({ linkedVoice }), oldWren())).toBeUndefined();
+    },
+  );
+
+  it.each([null, { bookId: 'one' }, { characterId: 'wren' }])(
+    'a row without a full link gets no mark (%o)',
+    (matchedFrom) => {
+      expect(oldLent(unmarked({ matchedFrom }), oldWren())).toBeUndefined();
+    },
+  );
+
+  it('same file, another Kokoro slot, engine and persona: only the Qwen voice is lent', () => {
+    const row = unmarked({
+      ttsEngine: 'kokoro',
+      voiceStyle: 'her persona',
+      overrideTtsVoices: { qwen: A, kokoro: { name: 'af_mine' } },
+    });
+    expect(oldLent(row, oldWren())).toEqual({ from: WREN, voiceUuid: 'a', slots: { qwen: A } });
+  });
+
+  it('two rows without a voiceUuid whose voiceId names one file are lent', () => {
+    const row = unmarked({ voiceUuid: undefined });
+    const source = oldWren({ voiceUuid: undefined, voiceId: 'wren' });
+    const mark = oldLent(row, source);
+    expect(mark?.slots?.qwen).toEqual(A);
+    expect(mark).not.toHaveProperty('voiceUuid');
+    expect(lentOf({ ...row, linkedVoice: mark }).slots).toEqual(['qwen', 'kokoro']);
+  });
+
+  it('reads the old field overrideTtsVoice on both rows', () => {
+    const old: Partial<Row> = {
+      overrideTtsVoices: undefined,
+      overrideTtsVoice: { engine: 'qwen', name: 'qwen-a' },
+    };
+    expect(oldLent(unmarked(old), oldWren(old))?.slots).toEqual({ qwen: A });
+  });
+});
+
+describe('dropLink', () => {
+  it.each([
+    ['with a voiceId', 'bob', 'bob'],
+    ['without a voiceId', undefined, 'x'],
+  ])('%s: the voice stays and is her own', (_name, voiceId, expected) => {
+    const row = lentA({ voiceId, sharedVoiceId: 'bob' });
+    const next = dropLink(row);
+    expect(next.voiceId).toBe(expected);
+    expect(next.ownVoiceId).toBe(expected);
+    expect(next).not.toHaveProperty('linkedVoice');
+    expect(next.overrideTtsVoices).toEqual(row.overrideTtsVoices);
+    expect(next.voiceUuid).toBe('a');
+    expect(next.ttsEngine).toBe('qwen');
+    expect(next.voiceStyle).toBe('old persona');
+    expect(next.sharedVoiceId).toBe('bob');
+    expect(next.matchedFrom).toEqual(WREN);
+  });
+});
+
+describe('purity of oldLent and dropLink', () => {
+  it('neither changes its input', () => {
+    const inputs = [unmarked(), oldWren(), lentA()];
+    const copies = structuredClone(inputs);
+    oldLent(inputs[0], inputs[1]);
+    dropLink(inputs[2]);
+    expect(inputs).toEqual(copies);
   });
 });
 
