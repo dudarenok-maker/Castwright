@@ -936,7 +936,8 @@ restores that pair's edges.
 `opts: { openSuggestions; notSamePerson; skipIds }`. It refuses to heal when:
 - either member has an open suggestion;
 - the two members share a dismissal record;
-- a member is in `skipIds`.
+- a member is in `skipIds`;
+- the group holds both a `male` and a `female` row (added by #6853; `neutral` alone does not refuse).
 
 Call sites `:4823` and `:8491` pass empty `skipIds` until Task 15.
 

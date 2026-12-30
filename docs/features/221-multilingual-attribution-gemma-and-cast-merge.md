@@ -234,8 +234,11 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > `male` and `female`. `neutral` means the text did not say: the group merges and the known gender
 > wins (`mergeCharacterFields`, so also across chapters for one id; the narrator keeps `neutral`).
 > Tier-2a, Tier-3 and the suggestions still treat `neutral` against `male`/`female` as a conflict.
-> The run-start heal of the prior cast (`dedupePriorCastByName`) never looked at gender: two
-> established same-name rows are merged there, and the survivor keeps the gender it holds.
+> The run-start heal of the prior cast (`dedupePriorCastByName`) follows the same split: a group
+> holding both `male` and `female` is left alone (before #6853 it was merged, losing one person).
+> A `neutral` and a known-gender row are still merged there, and the survivor keeps the gender it
+> holds, so it can stay `neutral`: changing it raises `Gender` drift on rendered chapters, and
+> what to do about that is not decided.
 >
 > **Shipped fix** (subagent-driven TDD, 12 tasks, 3× adversarially reviewed spec +
 > opus whole-branch review): a finalization `dedupeRosterByName` pass — **Tier-1**

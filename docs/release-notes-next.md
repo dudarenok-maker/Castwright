@@ -37,6 +37,7 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 ### One character called `neutral` in one place no longer gets two cast entries
 
 - **Entries with exactly the same name now merge when one is `neutral` and the other `male` or `female` (#6853).** The merged entry has the known gender and all the lines. `male` and `female` under one name stay two entries, also with a `neutral` one beside them. Short forms of a name and aliases keep their rules, with three knock-on effects: an alias the `neutral` entry carried now counts for the merged one, a short form with no gender can join it, and a `neutral` short form no longer joins a name that became `male` or `female`. The same rule applies when chapters disagree about one entry: a known gender replaces `neutral`, except on the narrator. A new analysis of a book that already has both entries merged them before this change and still does; the surviving entry keeps the gender it already holds, so change it on the profile if it says neutral.
+- **A new analysis no longer merges a `male` and a `female` entry that share a name (#6853).** The run-start clean-up of an existing cast ignored gender, so one of the two was retired into the other: their voice was dropped and their lines could move to the narrator. Both now stay, with their own id and voice. An entry already merged this way is not split again.
 
 ### A re-recorded line takes the new render's stamps
 

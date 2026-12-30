@@ -286,6 +286,81 @@ describe('#4031 analysis-job harness', { timeout: LOADED_BOX_TIMEOUT_MS }, () =>
     },
   );
 
+  /* #6853 — a book that already holds a male and a female row under one name. */
+  describe.each(['main', 'subset'] as const)('#6853 (%s): male and female under one name', (kind) => {
+    const BODY_PELL = 'The hall was quiet.\n\nNothing moved.';
+    const found = (id: string, gender: 'male' | 'female' | 'neutral'): typeof WREN_FRESH => ({
+      ...WREN_FRESH,
+      id,
+      name: 'Pell Arden',
+      gender,
+      evidence: [{ quote: 'The hall was quiet' }],
+    });
+    const prior = (id: string, gender: string, voice: string) => ({
+      id,
+      name: 'Pell Arden',
+      gender,
+      voiceState: 'tuned',
+      overrideTtsVoices: { qwen: { name: voice } },
+    });
+    const analyse = async (...rows: Array<typeof WREN_FRESH>) => {
+      const b = seed(
+        [{ ...NARR }, prior('pell-m', 'male', 'mv'), prior('pell-f', 'female', 'fv')],
+        undefined,
+        BODY_PELL,
+      );
+      await run(b.manuscriptId, b.bookDir, kind, {
+        roster: [NARR, ...rows],
+        speakerId: rows.map((r) => r.id),
+      });
+      const cast = readCast(b.bookDir)
+        .filter((c) => c.id !== 'narrator')
+        .map((c) => {
+          const voices = c.overrideTtsVoices as { qwen?: { name: string } } | undefined;
+          return [c.id, c.gender, voices?.qwen?.name ?? null, c.lines];
+        });
+      return { cast, speakers: [...new Set(readEdits(b.bookDir).map((s) => s.characterId))].sort(), b };
+    };
+
+    it('both found again: both rows keep their id, voice and lines', async () => {
+      const r = await analyse(found('pell-m', 'male'), found('pell-f', 'female'));
+      expect(r.cast).toEqual([
+        ['pell-m', 'male', 'mv', 5],
+        ['pell-f', 'female', 'fv', 4],
+      ]);
+      expect(r.speakers).toEqual(['pell-f', 'pell-m']);
+    });
+
+    it('only one found: the other row stays, and keeps her id and voice', async () => {
+      const r = await analyse(found('pell-f', 'female'));
+      expect(r.cast).toEqual([
+        ['pell-m', 'male', 'mv', 0],
+        ['pell-f', 'female', 'fv', 3],
+      ]);
+    });
+
+    it('found and called neutral: the row keeps its gender and voice', async () => {
+      const r = await analyse(found('pell-m', 'neutral'));
+      expect(r.cast).toEqual([
+        ['pell-m', 'male', 'mv', 3],
+        ['pell-f', 'female', 'fv', 0],
+      ]);
+    });
+
+    it('found under a new id: a new row, suggested against both, and neither is merged', async () => {
+      const r = await analyse(found('pell-x', 'neutral'));
+      expect(r.cast).toEqual([
+        ['pell-m', 'male', 'mv', 0],
+        ['pell-f', 'female', 'fv', 0],
+        ['pell-x', 'neutral', null, 3],
+      ]);
+      expect(readSuggestions(r.b.bookDir).map((s) => [s.sourceId, s.targetId])).toEqual([
+        ['pell-x', 'pell-f'],
+        ['pell-x', 'pell-m'],
+      ]);
+    });
+  });
+
   it('readers: linesById, readSuggestions and readCache read the surfaces back', async () => {
     const b = seed([{ ...NARR, lines: 4 }, { ...PRIOR_WREN, lines: 7 }]);
     expect(linesById(b.bookDir)).toEqual({ narrator: 4, [PRIOR_ID]: 7 });
