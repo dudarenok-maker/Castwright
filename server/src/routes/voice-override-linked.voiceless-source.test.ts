@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
-import { linkedSeries, revoiceStates, type RevoiceRow, type RevoiceState } from '../test-utils/revoice-states.js';
+import { linkedSeries, revoiceStates, sharedFileStates, type RevoiceRow, type RevoiceState } from '../test-utils/revoice-states.js';
 
 vi.mock('undici', async (importOriginal) => {
   const actual = await importOriginal<typeof import('undici')>();
@@ -668,6 +668,25 @@ describe('characters linked to one and the same other character, sent for real (
     const after = await sounds(casts);
     expect(Object.keys(after).filter((k) => after[k] === 'DESIGN-1').sort()).toEqual([...members, ...also].sort());
     expect(Object.values(after).filter((v) => v && v !== 'DESIGN-1')).toEqual([]);
+  });
+});
+
+describe('others on the file of a row that does not play it, sent for real (#6597)', () => {
+  const titles = [ONE, TWO, THREE];
+
+  it.each(sharedFileStates(['1', '2', '3']).map((s) => [s.name, s.changes] as const))('%s: the design changes %j', async (name, changes) => {
+    designsDiffer();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { casts } = sharedFileStates(titles.map((t) => bookId(t))).find((s) => s.name === name)!;
+    casts.forEach((rows, i) => writeBook(titles[i], i + 1, rows.map((r) => row(r.id, r))));
+    writePt('qwen-k', 'K-VOICE');
+    writePt('qwen-a', 'A-VOICE');
+    const [{ id }] = casts[2];
+    expect(heard(THREE, id)).toBe('K-VOICE');
+
+    expect((await windowDesign(TWO, 'wren')).status).toBe(200);
+
+    expect(heard(THREE, id)).toBe(changes.length ? 'DESIGN-1' : 'K-VOICE');
   });
 });
 

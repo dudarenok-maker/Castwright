@@ -263,3 +263,59 @@ export function linkedSeries(ids: string[]): LinkedSeries[] {
     },
   ];
 }
+
+export interface SharedFileState {
+  name: string;
+  casts: Row[][];
+  /** The other characters whose voice a new design of `2:wren` replaces, as `<book number>:<id>`. */
+  changes: string[];
+}
+
+/** #6597 -- Wren of Book Two still has the `voiceUuid` of a file that she does not play herself,
+    and others play that file. `ids`: the book ids of the three books. */
+export function sharedFileStates(ids: string[]): SharedFileState[] {
+  const linked = { matchedFrom: { bookId: ids[0], characterId: 'wren', bookTitle: 'Book 1', confidence: 1 } };
+  const notWren = { notLinkedTo: ids.slice(0, 2).map((bookId) => ({ bookId, characterId: 'wren' })) };
+  const wren = { id: 'wren', name: 'Wren', voiceId: 'wren' };
+  const on = (uuid: string) => ({
+    voiceUuid: uuid,
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name: `qwen-${uuid}` } },
+  });
+  const myVoice = {
+    voiceUuid: 'k',
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name: 'qwen-lib-2', libraryUuid: 'lib-2', provenance: 'designed' } },
+  };
+  const wrens = [
+    { kind: 'both Wrens on a My voice', one: { ...wren, ...myVoice }, two: { ...wren, ...linked, ...myVoice } },
+    {
+      kind: 'Wren with no voice, linked to one on another file',
+      one: { ...wren, ...on('a') },
+      two: { ...wren, ...linked, voiceUuid: 'k' },
+    },
+  ];
+  const zed = { id: 'zed', name: 'Zed', ...on('k') };
+  const others: Array<{ kind: string; row: Row; changes: boolean }> = [
+    { kind: 'Zed on the file', row: { ...zed, voiceId: 'zed' }, changes: true },
+    { kind: 'Zed on the file and on her link id', row: { ...zed, voiceId: 'wren' }, changes: true },
+    { kind: 'Zed on the file, marked different', row: { ...zed, voiceId: 'zed', ...notWren }, changes: true },
+    {
+      kind: 'Zed on the file and on her link id, marked different',
+      row: { ...zed, voiceId: 'wren', ...notWren },
+      changes: true,
+    },
+    {
+      kind: 'Gwen on the file, left behind by the first Wren',
+      row: { id: 'gwen', name: 'Gwen', voiceId: 'gwen', ...linked, ...on('k'), ...notWren },
+      changes: false,
+    },
+  ];
+  return wrens.flatMap(({ kind, one, two }) =>
+    others.map((o) => ({
+      name: `${kind}; ${o.kind}`,
+      casts: [[one], [two], [o.row]],
+      changes: o.changes ? [`3:${o.row.id}`] : [],
+    })),
+  );
+}

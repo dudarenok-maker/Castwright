@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { mergeSeriesCast } from './merge-series-cast';
 import type { Character } from './types';
-import { linkedSeries } from '../../server/src/test-utils/revoice-states';
+import { linkedSeries, sharedFileStates } from '../../server/src/test-utils/revoice-states';
 
 const char = (over: Partial<Character> & { id: string }): Character =>
   ({ name: over.id, role: 'role', color: 'narrator', lines: 0, ...over }) as Character;
@@ -930,5 +930,19 @@ describe('mergeSeriesCast — characters linked to one and the same other charac
     expect(out.map((c) => ({ members: keys(c.members), also: keys(c.alsoReaches) }))).toEqual(
       rows.map(({ members, also }) => ({ members, also })),
     );
+  });
+});
+
+/* The server's half: voice-override-linked.voiceless-source.test.ts runs the same table. */
+describe('mergeSeriesCast: others on the file of a row that does not play it (#6597)', () => {
+  const BOOKS = ['b1', 'b2', 'b3'];
+
+  it.each(sharedFileStates(BOOKS).map((s) => [s.name, s] as const))('%s', (_name, { casts, changes }) => {
+    const [one, two, three] = casts.map(([c], i) =>
+      char({ ...c, ...(i === 1 ? {} : { sourceBookId: BOOKS[i] }) } as Partial<Character> & { id: string }),
+    );
+    const wren = mergeSeriesCast([two], [one, three], 'b2').find((r) => r.members!.some((m) => m.id === 'wren' && !m.sourceBookId))!;
+    const named = (wren.designReaches ?? []).filter((c) => c.sourceBookId === 'b3').map((c) => `3:${c.id}`);
+    expect(named).toEqual(changes);
   });
 });
