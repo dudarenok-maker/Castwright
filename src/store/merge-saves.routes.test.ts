@@ -43,7 +43,7 @@ beforeAll(async () => {
 });
 afterAll(() => {
   server?.close();
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 let n = 0;
