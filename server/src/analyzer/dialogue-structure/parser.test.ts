@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { hasStem } from './verb-stems.js';
 import { stripHtml } from '../../parsers/html-utils.js';
 import { conventionsFor } from './lang/index.js';
 import { buildNameIndex } from './name-matcher.js';
@@ -2891,5 +2892,83 @@ describe('parser — review pass 3 of #6720', () => {
   });
   it('still names the member beside odd names', () => {
     expect(read('zh', ODD, '“走吧。”王明说。')).toEqual(['王明']);
+  });
+});
+
+describe('parser — a storyteller opener before a day or a full name (#6720)', () => {
+  const idx = buildNameIndex(
+    [
+      { id: 'wang', name: '王明' },
+      { id: 'dai', name: '黛玉' },
+      { id: 'kong', name: '孔明' },
+    ],
+    conventionsFor('zh')!,
+  );
+  const speech = (body: string) =>
+    spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId);
+
+  const OPENERS = ['却说', '卻說', '话说', '話說', '且说', '且說'];
+
+  it.each([
+    '“走。”话说这一日，王明回到家中。',
+    '“走。”却说次日，王明回到家中。',
+    '“走。”却说林黛玉回到家中。',
+  ])('names nobody: %s', (body) => {
+    expect(speech(body)).toEqual([undefined]);
+  });
+
+  it.each(
+    OPENERS.flatMap((o) =>
+      [
+        '这一日', '這一日', '这日', '這日', '这一天', '這一天', '那一日', '那日', '那一天', '次日',
+        '翌日', '次早', '次晨', '当夜', '當夜', '当晚', '當晚', '当下', '當下', '当日', '當日',
+        '林黛玉', '那林黛玉', '这林黛玉', '這林黛玉', '诸葛孔明', '諸葛孔明',
+      ].map((told) => `${o}${told}，王明回到家中。`),
+    ),
+  )('the opener is no verb: %s', (tag) => {
+    expect(speech(`“走。”${tag}`)).toEqual([undefined]);
+  });
+
+  it('keeps the verb where there is no cast', () => {
+    const none = buildNameIndex([], conventionsFor('zh')!);
+    expect(hasStem('话说出口。', ['说'], none)).toBe(true);
+    expect(hasStem('话说次日。', ['说'], none)).toBe(false);
+  });
+
+  it('keeps the real tag behind an opener', () => {
+    expect(speech('却说次日，王明道：“走。”')).toEqual(['wang']);
+    expect(speech('“走。”却说林黛玉道。')).toEqual(['dai']);
+  });
+
+  it.each([
+    '话说出口，王明走了。',
+    '话说重了，王明低头。',
+    '话说完王明就走了。',
+    '王明把话说这一遍。',
+    '话说这么多，王明也累了。',
+    '话说到这里，王明停住了。',
+    '话说回来，王明还是走了。',
+    '却说不出话来，王明低下头。',
+    '且说且走，王明回了家。',
+    '话说一日也说不完，王明摆了摆手。',
+    '话说当时痛快，王明事后后悔了。',
+    '却说是夜里丢的，王明只好认了。',
+    '却说这日子没法过了，王明叹气。',
+    '却说当晚饭吃，王明把饼收了。',
+    '却说当夜宵吃，王明把饼收了。',
+    '话说当日记写下来，王明点了头。',
+    '话说王家的事，王明闭口不提。',
+    '话说谢王明一声就够了。',
+    '话说许王明走，就让他走。',
+    '话说和王明无关。',
+    '话说过王明好几回了。',
+    // Inside a sentence: the opener's condition is what keeps these.
+    '王明却说次日再来。',
+    '王明且说这一日的事。',
+    '王明把话说林黛玉听。',
+  ])('a real verb stays a verb: %s', (tag) => {
+    expect(speech(`“走。”${tag}`)).toEqual(['wang']);
   });
 });
