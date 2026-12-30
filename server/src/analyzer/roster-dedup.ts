@@ -272,9 +272,10 @@ export function dedupeRosterByName(
   for (const group of byKey.values()) {
     if (group.length < 2) continue;
 
-    // Gender conflict → leave the whole group un-merged (conservative).
-    const genders = new Set(group.map((g) => g.gender).filter(Boolean));
-    if (genders.size > 1) continue;
+    // Gender conflict → leave the whole group un-merged (conservative). Only male
+    // against female conflicts here: `neutral` is not evidence of a second person (#6853).
+    const genders = new Set(group.map((g) => g.gender));
+    if (genders.has('male') && genders.has('female')) continue;
 
     // A non-narrator row named "Narrator" must never be merged (as before #4031).
     if (safeId(group[0].name) === NARRATOR_ID) continue;

@@ -230,6 +230,13 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > id + one Latin-transliterated id (`ольга`/`olga`, `ilya`/`илья`, `semen`/`семен`,
 > `тигренок`/`tigrenok`). Root cause is model-INDEPENDENT: the analyzer's emitted
 > character `id` is trusted verbatim and `mergeRosterChapter` merges by exact id only.
+> **Gender gate, as of #6853:** Tier-1 leaves a same-name group alone only when it holds both
+> `male` and `female`. `neutral` means the text did not say: the group merges and the known gender
+> wins (`mergeCharacterFields`, so also across chapters for one id; the narrator keeps `neutral`).
+> Tier-2a, Tier-3 and the suggestions still treat `neutral` against `male`/`female` as a conflict.
+> The run-start heal of the prior cast (`dedupePriorCastByName`) never looked at gender: two
+> established same-name rows are merged there, and the survivor keeps the gender it holds.
+>
 > **Shipped fix** (subagent-driven TDD, 12 tasks, 3× adversarially reviewed spec +
 > opus whole-branch review): a finalization `dedupeRosterByName` pass — **Tier-1**
 > exact normalized-name auto-merge (gender-gated, narrator-safe, canonical id =

@@ -756,3 +756,96 @@ describe('dedupeRosterByName — every suggestion targets the established row (#
     expect(r.suggestions[0]).toMatchObject({ sourceId: 'ольга', targetId: 'olya' });
   });
 });
+
+/* #6853 — the analyzer says `neutral` where the text does not say, so it is not
+   evidence of a second person. */
+describe('dedupeRosterByName Tier-1 - neutral with a known gender (#6853)', () => {
+  const row = (id: string, gender?: string, over: Record<string, unknown> = {}) =>
+    c({ id, name: 'Pell Arden', ...(gender ? { gender } : {}), ...over });
+  const run = (chars: unknown[], sentences: Array<{ characterId: string }> = [], constraints = none) =>
+    dedupeRosterByName(chars as any, sentences, { constraints });
+
+  for (const known of ['male', 'female']) {
+    for (const order of [['neutral', known], [known, 'neutral']]) {
+      it(`${order.join(' + ')}: one entry, ${known}, every line on one id`, () => {
+        const sentences = [...sent('pell-a', 7), ...sent('pell-b', 23)];
+        const r = run([row('pell-a', order[0]), row('pell-b', order[1])], sentences);
+        expect(r.characters).toHaveLength(1);
+        expect(r.characters[0]).toMatchObject({ id: 'pell-a', gender: known });
+        expect(sentences.map((s) => r.rewrites[s.characterId] ?? s.characterId)).toEqual(Array(30).fill('pell-a'));
+      });
+    }
+  }
+
+  it('two neutral and one male: one male entry', () => {
+    const r = run([row('pell-a', 'neutral'), row('pell-b', 'neutral'), row('pell-c', 'male')]);
+    expect(r.characters.map((x) => [x.id, x.gender])).toEqual([['pell-a', 'male']]);
+    expect(r.rewrites).toEqual({ 'pell-b': 'pell-a', 'pell-c': 'pell-a' });
+  });
+
+  it('male + female stay apart, also with a neutral present', () => {
+    for (const genders of [['male', 'female'], ['male', 'female', 'neutral'], ['neutral', 'male', 'female']]) {
+      const r = run(genders.map((g, i) => row(`pell-${i}`, g)));
+      expect(r.characters.map((x) => x.gender)).toEqual(genders);
+      expect(r.rewrites).toEqual({});
+      expect(r.suggestions).toEqual([]);
+    }
+  });
+
+  it('a declined neutral + male pair is not merged; it becomes a suggestion', () => {
+    const r = run([row('pell-a', 'neutral'), row('pell-b', 'male')], [], planned({
+      'pell-a': newRow({ declinedIds: ['pell-b'] }),
+      'pell-b': newRow(),
+    }));
+    expect(r.characters.map((x) => x.gender)).toEqual(['neutral', 'male']);
+    expect(r.refused).toEqual([{ a: 'pell-a', b: 'pell-b', why: 'declined' }]);
+    expect(r.suggestions).toHaveLength(1);
+  });
+
+  it('rows joined to two established priors: a suggestion, not a merge', () => {
+    const r = run([row('pell-a', 'neutral'), row('pell-b', 'male')], [], planned({
+      'pell-a': joined('prior-a'),
+      'pell-b': joined('prior-b'),
+    }));
+    expect(r.characters).toHaveLength(2);
+    expect(r.refused).toEqual([{ a: 'pell-a', b: 'pell-b', why: 'different-prior' }]);
+    expect(r.suggestions).toHaveLength(1);
+  });
+
+  it('the prompt call (no sentences) and the post-stage-2 call keep the same id', () => {
+    const chars = [row('pell-b', 'male'), row('pell-a', 'neutral')];
+    const prompt = run(chars);
+    const final = run(chars, [...sent('pell-b', 40), ...sent('pell-a', 1)]);
+    expect(prompt.characters.map((x) => x.id)).toEqual(['pell-a']);
+    expect(final.rewrites).toEqual(prompt.rewrites);
+  });
+
+  /* The later tiers keep today's `neutral` vs known rule; these pin what a
+     Tier-1 merge changes for them. */
+  it('a neutral short form does not join the entry that became male', () => {
+    const r = run([row('pell-a', 'neutral'), row('pell-b', 'male'), c({ id: 'pell', name: 'Pell', gender: 'neutral' })]);
+    expect(r.characters.map((x) => [x.id, x.gender])).toEqual([['pell-a', 'male'], ['pell', 'neutral']]);
+  });
+
+  it('a gender-less short form sees one full name instead of two, and joins it', () => {
+    const r = run([row('pell-a', 'neutral'), row('pell-b', 'male'), c({ id: 'pell', name: 'Pell' })]);
+    expect(r.characters.map((x) => [x.id, x.gender])).toEqual([['pell', 'male']]);
+  });
+
+  it('a neutral alias row does not join a male namesake of the alias', () => {
+    const r = run([
+      c({ id: 'pell-a', name: 'Pell Arden', gender: 'male' }),
+      c({ id: 'keeper', name: 'Old Keeper', gender: 'neutral', aliases: ['Pell Arden'] }),
+    ]);
+    expect(r.characters).toHaveLength(2);
+  });
+
+  it('an alias carried by the neutral row now reaches a male third row', () => {
+    const r = run([
+      row('pell-a', 'neutral', { aliases: ['Old Keeper'] }),
+      row('pell-b', 'male'),
+      c({ id: 'keeper', name: 'Old Keeper', gender: 'male' }),
+    ]);
+    expect(r.characters.map((x) => [x.gender, x.name])).toEqual([['male', 'Pell Arden']]);
+  });
+});

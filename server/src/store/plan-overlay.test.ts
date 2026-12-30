@@ -247,6 +247,27 @@ describe('overlayPlanOntoCast', () => {
     expect(r.collisions).toEqual([]);
   });
 
+  it("#6853: a known gender replaces a `neutral` only on this run's own untouched row", () => {
+    const genderAfter = (row: PriorRow, ledger: RunAddedLedger, fresh = 'male'): unknown =>
+      (
+        overlay({
+          current: [row], ledger, plan: planOf(nw('n1', row.id)),
+          roster: [{ id: 'n1', name: 'Newt', gender: fresh }],
+        }).characters[0] as Record<string, unknown>
+      ).gender;
+    const row: PriorRow = { id: 'newt', name: 'Newt', gender: 'neutral' };
+    const own = (r: PriorRow): RunAddedLedger => ({ [r.id]: { state: 'run-owned', fp: fp(r) } });
+    expect(genderAfter(row, own(row))).toBe('male');
+    expect(genderAfter(row, own(row), 'female')).toBe('female');
+    // Edited since the run wrote it: the user's row, so it keeps what it holds.
+    expect(genderAfter(row, { newt: { state: 'run-owned', fp: 'stale' } })).toBe('neutral');
+    // A known gender is never replaced, and the narrator keeps its neutral.
+    const female: PriorRow = { ...row, gender: 'female' };
+    expect(genderAfter(female, own(female))).toBe('female');
+    const narrator: PriorRow = { id: 'narrator', name: 'Newt', gender: 'neutral' };
+    expect(genderAfter(narrator, own(narrator))).toBe('neutral');
+  });
+
   it('a new row is added with its final id and a run-owned ledger entry', () => {
     const r = overlay({ current: [], plan: planOf(nw('z', 'z-n1')), roster: [{ id: 'z', name: 'Zed', lines: 1 }] });
     expect(r.characters).toHaveLength(1);

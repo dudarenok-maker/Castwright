@@ -33,3 +33,27 @@ describe('mergeCharacterFields', () => {
     expect(existing.tone).toEqual({ warmth: 30, pace: 70 });
   });
 });
+
+describe('mergeCharacterFields - neutral gender (#6853)', () => {
+  const merged = (first: CharacterOutput['gender'], second: CharacterOutput['gender'], id = 'a') => {
+    const existing = base({ id, gender: first });
+    mergeCharacterFields(existing, base({ id, gender: second }));
+    return existing.gender;
+  };
+
+  it('a known gender replaces neutral, and neutral never replaces a known one', () => {
+    expect(merged('neutral', 'male')).toBe('male');
+    expect(merged('neutral', 'female')).toBe('female');
+    expect(merged('male', 'neutral')).toBe('male');
+    expect(merged('female', 'neutral')).toBe('female');
+  });
+
+  it('male against female keeps the first', () => {
+    expect(merged('female', 'male')).toBe('female');
+  });
+
+  it('the narrator keeps its neutral', () => {
+    expect(merged('neutral', 'male', 'narrator')).toBe('neutral');
+    expect(merged('neutral', 'female', 'char-narrator')).toBe('neutral');
+  });
+});

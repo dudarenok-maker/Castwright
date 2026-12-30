@@ -397,6 +397,17 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
       if ((ANALYSIS_OWNED as readonly string[]).includes(k)) continue;
       if (isAbsent(out[k]) && !isAbsent(v)) out[k] = v;
     }
+    /* #6853 - a `neutral` this run itself wrote and nobody has edited since (the ledger entry
+       is still run-owned) gives way to a known gender: the snapshot wrote the row before the
+       dedup merged its namesake into it. Never the narrator, never an established row. */
+    if (
+      ledger[target]?.state === 'run-owned' &&
+      !NARRATOR_CHARACTER_IDS.includes(target) &&
+      out.gender === 'neutral' &&
+      (row.gender === 'male' || row.gender === 'female')
+    ) {
+      out.gender = row.gender;
+    }
     /* R47: a code-seeded default narrator name ("Narrator", or any language's
        default) is analysis-owned, so the fresh, re-localised name wins; a name
        the user chose stays. */

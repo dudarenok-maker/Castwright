@@ -1036,7 +1036,8 @@ export async function persistDroppedQuotesBatch(
        text so smart-vs-straight quote variants don't double up)
      - gender / ageRange / color: keep existing if already set; only adopt
        a new value when the existing entry doesn't have one (these are
-       supposed to be stable from first detection).
+       supposed to be stable from first detection). A `neutral` gender counts
+       as not set, except on the narrator (#6853).
    - New id → append the entry as-is.
    Mutates `roster` in place; returns nothing. Order of insertion of new
    characters reflects the order chapters were processed in. */

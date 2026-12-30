@@ -34,6 +34,10 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 
 ## ✨ Headline features
 
+### One character called `neutral` in one place no longer gets two cast entries
+
+- **Entries with exactly the same name now merge when one is `neutral` and the other `male` or `female` (#6853).** The merged entry has the known gender and all the lines. `male` and `female` under one name stay two entries, also with a `neutral` one beside them. Short forms of a name and aliases keep their rules, with three knock-on effects: an alias the `neutral` entry carried now counts for the merged one, a short form with no gender can join it, and a `neutral` short form no longer joins a name that became `male` or `female`. The same rule applies when chapters disagree about one entry: a known gender replaces `neutral`, except on the narrator. A new analysis of a book that already has both entries merged them before this change and still does; the surviving entry keeps the gender it already holds, so change it on the profile if it says neutral.
+
 ### A re-recorded line takes the new render's stamps
 
 - **Splice re-record and Audio-QA repair no longer keep the old `textHash` / `instructHash` on a re-recorded segment (#6724).** The chapter stayed marked as edited and line/sentence caption export was refused. `textHash`, `instructHash`, `decodeCapHit` and `quarantined` now come from the new take, and one it does not set is removed. Lines not re-recorded and volume changes keep theirs. Segments already written with an old stamp are not repaired: re-record the line or regenerate the chapter. One exception: while the chapter has a speakable sentence in no segment (a split line, or a line put back after the render), a re-recorded segment is stamped with a `textHash` no text can match, so the chapter is marked and captions refused until it is generated again. The open app now re-reads a chapter's render speaker, text and instruct maps and its render time after a re-record, repair, generation, Accept, Reject or restore, without a reload. Also fixed: merging, splitting or reordering chapters no longer drops those maps until a reload.

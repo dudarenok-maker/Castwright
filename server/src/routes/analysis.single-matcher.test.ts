@@ -269,6 +269,23 @@ describe('#4031 analysis-job harness', { timeout: LOADED_BOX_TIMEOUT_MS }, () =>
     expect(events.some((e) => e.kind === 'result')).toBe(true);
   });
 
+  it.each(['main', 'subset'] as const)(
+    '#6853 (%s): one name, neutral and male, becomes one male entry with every line',
+    async (kind) => {
+      const b = seed([]);
+      const row = (id: string, gender: 'neutral' | 'male'): typeof WREN_FRESH => ({ ...WREN_FRESH, id, gender });
+      await run(b.manuscriptId, b.bookDir, kind, {
+        roster: [NARR, row('wren-a', 'neutral'), row('wren-b', 'male')],
+        speakerId: ['wren-a', 'wren-b'],
+      });
+      const wrens = readCast(b.bookDir).filter((c) => c.name === WREN_FRESH.name);
+      expect(wrens.map((c) => [c.id, c.gender])).toEqual([['wren-a', 'male']]);
+      const speakers = readEdits(b.bookDir).map((s) => s.characterId);
+      expect(speakers).toContain('wren-a');
+      expect(speakers).not.toContain('wren-b');
+    },
+  );
+
   it('readers: linesById, readSuggestions and readCache read the surfaces back', async () => {
     const b = seed([{ ...NARR, lines: 4 }, { ...PRIOR_WREN, lines: 7 }]);
     expect(linesById(b.bookDir)).toEqual({ narrator: 4, [PRIOR_ID]: 7 });
