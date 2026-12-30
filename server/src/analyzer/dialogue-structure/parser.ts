@@ -1218,8 +1218,17 @@ const MENTIONED_RE = new RegExp(
 );
 const OPENING_POINTER_RE = new RegExp(`(?:^|[，,。！？!?；;：:\\n])\\s*${POINTING_WORD}$`, 'u');
 const REMARK_ON_WORD_RE = /^用[得的]/u;
-/* A sound let out in the same clause voices the piece, whatever it points at. */
-const VOICED_RE = /[发發]出|[脱脫]口|迸出|吐出|[挤擠]出|蹦出|喝出|嚷|吼|[念唸]出|叫出/u;
+/* A sound let out in the same sentence voices the piece, whatever it points at. No 叫出: 叫
+   is a verb of saying. */
+const VOICED_RE = /[发發]出|[脱脫]口|迸出|吐出|[挤擠]出|蹦出|喝出|嚷|吼|[念唸]出/u;
+
+/* The end of `text` behind its last `stop` mark. A loop: `/[^…]*$/` starts again at every
+   character, which is quadratic on a long clause. */
+function tailAfter(text: string, stop: RegExp): string {
+  let at = text.length;
+  while (at > 0 && !stop.test(text[at - 1])) at--;
+  return text.slice(at);
+}
 
 /** #6720 — a term quoted inside narration. It takes a positive sign of one: the narrator
     reads a term, and a spoken line taken for a term overrules a model that had it right,
@@ -1236,15 +1245,15 @@ function isQuotedTerm(line: string, run: QuoteRun, index: NameIndex): boolean {
   if (!/\p{L}$/u.test(left) || !/^[\p{L}。、]/u.test(right)) return false;
   const sign = TERM_BEHIND_RE.exec(right)?.[0];
   if (!sign && !TERM_AHEAD_RE.test(left)) return false;
-  const before = /[^。！？!?；;\n」』”]*$/u.exec(left)![0];
+  const before = tailAfter(left, /[。！？!?；;\n」』”]/u);
   const behind = /^[^。！？!?；;\n「『“]*/u.exec(right)![0];
   const counted = sign?.endsWith('字') && !/^[字][样樣]/u.test(right.slice(sign.length - 1));
-  const clauseBefore = /[^，,。！？!?；;：:]*$/u.exec(before)![0];
+  const clauseBefore = tailAfter(before, /[，,。！？!?；;：:]/u);
   const clauseBehind = /^[^，,。！？!?；;：:]*/u.exec(behind)![0];
   const pointedAt = (): boolean =>
     MENTIONED_RE.test(left) ||
     (OPENING_POINTER_RE.test(left) && REMARK_ON_WORD_RE.test(right.slice(sign!.length)));
-  const mentioned = counted && pointedAt() && !VOICED_RE.test(`${clauseBefore} ${clauseBehind}`);
+  const mentioned = counted && pointedAt() && !VOICED_RE.test(`${before} ${behind}`);
   if (counted && !mentioned && !WRITTEN_RE.test(left) && !TERM_AHEAD_RE.test(left)) return false;
   /* The opening mark stays in, so `却说“…”` is not read as a storyteller's opener. */
   const mark = line.slice(run.start, run.start + run.openLen);
@@ -1284,10 +1293,19 @@ function parseQuoteParagraph(
   const spans: SpanEvidence[] = [];
   let cursor = 0;
   let emitted = 0;
+  /* The line as the verb and name searches read it: a mentioned term stays in its gap, but
+     is no verb and names nobody. Same length, so every offset holds. */
+  let read = line;
   for (const run of runs) {
     /* #6028: an embedded fragment stays inside the surrounding narration span —
        `cursor` does not advance, so the next gap starts where this one did. */
-    if (isEmbeddedNarrationQuote(line, run, conv) || isQuotedTerm(line, run, index)) continue;
+    if (isEmbeddedNarrationQuote(line, run, conv)) continue;
+    if (isQuotedTerm(line, run, index)) {
+      const from = run.start + run.openLen;
+      const to = run.end - run.closeLen;
+      read = read.slice(0, from) + '□'.repeat(to - from) + read.slice(to);
+      continue;
+    }
     emitted++;
     if (run.start > cursor) spans.push({ kind: 'narration', start: base + cursor, end: base + run.start });
     const interiorStart = run.start + run.openLen;
@@ -1306,7 +1324,7 @@ function parseQuoteParagraph(
   if (emitted > 0) {
     for (const s of spans) {
       if (s.kind !== 'narration') continue;
-      const gap = line.slice(s.start - base, s.end - base);
+      const gap = read.slice(s.start - base, s.end - base);
       const hasSpeechVerb = hasStem(gap, conv.speechVerbStems, index);
       const hasBeatVerb = hasStem(gap, conv.beatVerbStems, index);
       if (!hasSpeechVerb && !hasBeatVerb) continue;
@@ -1317,7 +1335,7 @@ function parseQuoteParagraph(
       if (!hasSpeechVerb) (s as SpanEvidence & { weakTag?: boolean }).weakTag = true;
     }
   }
-  anchorSpansFromTags(spans, line, base, index);
+  anchorSpansFromTags(spans, read, base, index);
 
   const kind = spans.some((s) => s.kind === 'speech') ? 'dialogue' : 'narration';
   return { start: base, end: base + line.length, kind, spans };

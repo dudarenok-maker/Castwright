@@ -2956,10 +2956,12 @@ describe('parser — a storyteller opener before a day or a full name (#6720)', 
     '话说一日也说不完，王明摆了摆手。',
     '话说当时痛快，王明事后后悔了。',
     '却说是夜里丢的，王明只好认了。',
-    '却说这日子没法过了，王明叹气。',
+    '却说这日子没法过了，王明走了。',
     '却说当晚饭吃，王明把饼收了。',
     '却说当夜宵吃，王明把饼收了。',
     '话说当日记写下来，王明点了头。',
+    '卻說當晚飯吃，王明把餅收了。',
+    '話說當日記寫下來，王明走了。',
     '话说王家的事，王明闭口不提。',
     '话说谢王明一声就够了。',
     '话说许王明走，就让他走。',
@@ -3294,5 +3296,93 @@ describe('parser — a Chinese word that is only mentioned (#6720)', () => {
     '王明把信一摔，這「滾」字是吼出來的。',
   ])('a spoken piece near a writing surface: %s', (body) => {
     expect(speech(body)).toHaveLength(1);
+  });
+});
+
+describe('parser — review of PR #6863', () => {
+  const idx = buildNameIndex(
+    [
+      { id: 'wang', name: '王明' },
+      { id: 'li', name: '李华', aliases: ['李華'] },
+    ],
+    conventionsFor('zh')!,
+  );
+  const speech = (body: string) =>
+    spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId ?? 'nobody');
+
+  /* A mentioned word is read neither as a verb of saying nor as a name. */
+  it.each([
+    ['li', '“他死了。”李华说。她想起“王明”二字，心里一紧。'],
+    ['li', '「他死了。」李華說。她想起「王明」二字，心裡一緊。'],
+    ['li', '“他死了。”李华说。纸上只有“王明”二字。'],
+    ['li', '「他死了。」李華說。紙上只有「王明」二字。'],
+    ['li', '“他死了。”李华说。墙上写着“王明”二字。'],
+    ['nobody', '“这是谁？”少年问。纸上只有“王明”二字。'],
+    ['nobody', '「這是誰？」少年問。紙上只有「王明」二字。'],
+    ['nobody', '“老人家，这是哪里？”牌上是“王明道场”四字。'],
+    ['nobody', '「老人家，這是哪裡？」牌上是「王明道場」四字。'],
+    ['nobody', '“快走！”纸上只有“问心无愧”四字，王明愣住了。'],
+    ['nobody', '「快走！」紙上只有「問心無愧」四字，王明愣住了。'],
+    ['nobody', '“懂了吗？”师父看着他。王明想起“道”字，默然。'],
+    ['nobody', '「懂了嗎？」師父看著他。王明想起「道」字，默然。'],
+  ])('a mentioned word names nobody (%s): %s', (who, body) => {
+    expect(speech(body)).toEqual([who]);
+  });
+
+  /* Every entry of the list of sounds, in a clause of its own behind the word. */
+  it.each([
+    ...['发出', '迸出', '吐出', '挤出', '蹦出', '喝出', '嚷', '吼', '念出', '叫出'].map(
+      (w) => `王明想起“好”字，${w}了一声。`,
+    ),
+    ...['發出', '迸出', '吐出', '擠出', '蹦出', '喝出', '嚷', '吼', '唸出', '叫出'].map(
+      (w) => `王明想起「好」字，${w}了一聲。`,
+    ),
+    '王明想起“娘”字，脱口而出。',
+    '王明想起「娘」字，脫口而出。',
+    '王明想起“芝麻开门”四字，冲着石壁吼了出来。',
+    '王明想起「芝麻開門」四字，衝著石壁吼了出來。',
+    '王明猛然记起“投降”二字，嚷了起来。',
+    '王明猛然記起「投降」二字，嚷了起來。',
+    '王明憋红了脸，这“滚”字用的是全身力气，从牙缝里迸出来。',
+    '王明憋紅了臉，這「滾」字用的是全身力氣，從牙縫裡迸出來。',
+  ])('a sound let out elsewhere in the sentence keeps it speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  it.each([
+    '王明大吼一声。他想起“娘”字，默然。',
+    '王明大吼一聲。他想起「娘」字，默然。',
+    '王明想起“娘”字，默然。随即吼了一声。',
+    '王明想起「娘」字，默然。隨即吼了一聲。',
+  ])('a sound in another sentence does not count: %s', (body) => {
+    expect(speech(body)).toEqual([]);
+  });
+
+  /* The one speech is the other quoted piece: the mentioned word stays narration. */
+  it.each([
+    '王明嚷了一句“走”，想起“娘”字。',
+    '王明嚷了一句「走」，想起「娘」字。',
+    '王明想起“娘”字，“走”，王明吼了一声。',
+    '王明想起「娘」字，「走」，王明吼了一聲。',
+  ])('a sound beyond another quoted piece does not count: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  it.each([
+    '王明想起“娘”字，低声说了一遍。',
+    '王明想起「娘」字，低聲說了一遍。',
+    '王明急了，那“滚”字用力一甩。',
+    '王明急了，那「滾」字用力一甩。',
+  ])('stays speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  it.each([
+    '王明以为这“好”二字用得妙。',
+    '王明以為這「好」二字用得妙。',
+  ])('a word of thinking with a pointing word, both scripts: %s', (body) => {
+    expect(speech(body)).toEqual([]);
   });
 });
