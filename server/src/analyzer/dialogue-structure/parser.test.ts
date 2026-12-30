@@ -2611,10 +2611,11 @@ describe('parser — Chinese words that are no speech tag (#6720)', () => {
   it.each([
     '王明看着「报仇」两个大字。',
     '王明上了公司船“芦洲”号。',
+    '王明讲起『兀』字来。',
   ])('a quoted term in narration is not speech: %s', (body) => {
     expect(speech(body)).toEqual([]);
   });
-  it.each(['王明口稱「娘娘」。', '王明贊唱「謝恩」。', '王明喊「救命」就跑。', '王明道：「好」', '「好。」王明点头。', '王明听见「救命！」两字。', '王明讲起『兀』字来。'])(
+  it.each(['王明口稱「娘娘」。', '王明贊唱「謝恩」。', '王明喊「救命」就跑。', '王明道：「好」', '「好。」王明点头。', '王明听见「救命！」两字。'])(
     'keeps a spoken line: %s',
     (body) => {
       expect(speech(body)).toHaveLength(1);
@@ -2798,7 +2799,6 @@ describe('parser — review pass 2 of #6720', () => {
     '王明瞧也不瞧，赏了他一个“滚”字。',
     '王明写完信，长叹一个“滚”字。',
     '王明的回答是“好”一个字。',
-    '纸上只有“速归”二字。',
     '王明嘴上只有“好好好”三个字。',
     '王明在台上只有“谢谢”二字。',
     '王明有“岂敢”之语。',
@@ -2813,6 +2813,7 @@ describe('parser — review pass 2 of #6720', () => {
     '他认得那个“王”字。',
     '楼上悬着金字一匾“习礼楼”三个大字。',
     '王明又看了批文，有“遵例保举”字样。',
+    '纸上只有“速归”二字。',
   ])('a written word stays narration: %s', (body) => {
     expect(read('zh', ['王明'], body)).toHaveLength(0);
   });
@@ -2970,5 +2971,99 @@ describe('parser — a storyteller opener before a day or a full name (#6720)', 
     '王明把话说林黛玉听。',
   ])('a real verb stays a verb: %s', (tag) => {
     expect(speech(`“走。”${tag}`)).toEqual(['wang']);
+  });
+});
+
+describe('parser — a Chinese word that is only mentioned (#6720)', () => {
+  const idx = buildNameIndex([{ id: 'wang', name: '王明' }], conventionsFor('zh')!);
+  const speech = (body: string) =>
+    spansOf(parseChapterStructure(body, idx))
+      .filter((s) => s.kind === 'speech')
+      .map((s) => s.speaker?.characterId ?? 'nobody');
+  const marks = [['“', '”'], ['「', '」'], ['『', '』']];
+  /* `X` stands for the quoted term, put into each kind of mark. */
+  const inEveryMark = (rows: string[]) =>
+    rows.flatMap((row) => marks.map(([o, c]) => row.replace('X', `${o}好${c}`)));
+
+  it.each([
+    '王明笑了，这“好人”二字用得妙。',
+    '王明讲起『兀』字来。',
+    '王明想起这「入德」二字。',
+    '纸上只有“速归”二字。',
+  ])('the sentences of the parent: %s', (body) => {
+    expect(speech(body)).toEqual([]);
+  });
+
+  it.each(
+    inEveryMark([
+      ...['这', '這', '那', '此', '这个', '這個', '那个', '那個'].map((w) => `王明以为${w}X二字用得妙。`),
+      ...[
+        '讲起', '講起', '提起', '提到', '想起', '记起', '記起', '忘了', '懂得', '不懂', '解释', '解釋',
+      ].map((w) => `王明${w}X字来。`),
+      '纸上只有X二字。',
+      '紙上只有X二字。',
+      '信里有X二字。',
+      '信裏有X二字。',
+      '碑上是X二字。',
+      '牌上仍是X二字。',
+      '门里只有X二字。',
+      '門裡只有X二字。',
+      '墙上有X二字。',
+      '牆上有X二字。',
+      '布上是X二字。',
+      '封面上只有X二字。',
+      '屏幕上仍是X二字。',
+      '螢幕上仍是X二字。',
+    ]),
+  )('a sign in front of a `…字` makes it a term: %s', (body) => {
+    expect(speech(body)).toEqual([]);
+  });
+
+  it.each(
+    inEveryMark([
+      ...[
+        '发出', '發出', '迸出', '吐出', '挤出', '擠出', '蹦出', '喝出', '嚷', '吼', '念出', '唸出', '叫出',
+      ].map((w) => `王明嘴里${w}这X一字。`),
+      '王明想起旧事吐出那X字。',
+      '王明忘了害怕大吼那X字。',
+    ]),
+  )('a sound let out in the same clause keeps it speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  it.each([
+    '王明发出“救命”两个字。',
+    '王明发出这“救命”二字。',
+    '王明嘴里迸出这“滚”一字。',
+    '王明说这“好人”二字。',
+    '王明說這「好人」二字。',
+    '王明念出纸上“速归”二字。',
+    '“好人。”这是王明。',
+    '王明说，这“好人”二字。',
+    '这“好人”二字，王明说得很重。',
+    '王明道：这“好”一字。',
+    '王明喊出那个“救命”二字。',
+    '王明问起此“谁”字。',
+    '王明笑道这“妙”字。',
+    '王明笑了笑这“好”一字',
+    '王明叹了口气吐了这“唉”一字。',
+    '王明点头答了那个“好”字。',
+    '王明皱眉忘了他那“滚”字，低声说了。',
+    /* An old sign alone keeps the old reading of a beat verb. */
+    '王明笑了，看着“好人”二字。',
+    '王明笑了，石碑上刻着“禁地”两个字。',
+    /* No new sign: `说起` holds a verb of saying, `讲` is no sign by itself. */
+    '王明说起“好人”二字。',
+    '王明讲“好人”二字。',
+  ])('stays speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  it.each([
+    '这“好人”二字，王明笑了。',
+    '王明点了点头。纸上只有“速归”二字。',
+    '王明皱眉，想起这「入德」二字，叹了口气。',
+  ])('a beat verb in another clause does not count beside a new sign: %s', (body) => {
+    expect(speech(body)).toEqual([]);
   });
 });

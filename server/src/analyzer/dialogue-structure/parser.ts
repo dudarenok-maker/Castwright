@@ -1168,6 +1168,14 @@ const TERM_AHEAD_RE = /(?:名曰|匾[额額]?|上[写寫]|[写寫][着著])$/u;
 const WRITTEN_RE =
   /(?:(?:[写寫书書刻题題贴貼印绣繡看盯]|认[得识]|認[得識])[着著了过過见見到下上]?)(?:[这這那]?[一二两兩三四五六七八九十几幾数數]*[个個]?大?)?$/u;
 
+/* #6720 — three more signs in front of a `…字`: a pointing word, a word of thinking or
+   mentioning, and what stands on a thing one writes on. `说起` is left out: it holds a
+   verb of saying. */
+const MENTIONED_RE =
+  /(?:[这這那](?:个|個)?|此|讲起|講起|提起|提到|想起|记起|記起|忘了|懂得|不懂|解释|解釋|(?:[纸紙信碑牌门門墙牆墻布]|封面|屏幕|螢幕)[上里裡裏](?:只有|仍是|有|是))$/u;
+/* A sound let out in the same clause voices the piece, whatever it points at. */
+const VOICED_RE = /[发發]出|迸出|吐出|[挤擠]出|蹦出|喝出|嚷|吼|[念唸]出|叫出/u;
+
 /** #6720 — a term quoted inside narration. It takes a positive sign of one: the narrator
     reads a term, and a spoken line taken for a term overrules a model that had it right,
     so whatever shows no sign stays speech. */
@@ -1186,10 +1194,20 @@ function isQuotedTerm(line: string, run: QuoteRun, index: NameIndex): boolean {
   const before = /[^。！？!?；;\n」』”]*$/u.exec(left)![0];
   const behind = /^[^。！？!?；;\n「『“]*/u.exec(right)![0];
   const counted = sign?.endsWith('字') && !/^[字][样樣]/u.test(right.slice(sign.length - 1));
-  if (counted && !WRITTEN_RE.test(left) && !TERM_AHEAD_RE.test(left)) return false;
+  const clauseBefore = /[^，,。！？!?；;：:]*$/u.exec(before)![0];
+  const clauseBehind = /^[^，,。！？!?；;：:]*/u.exec(behind)![0];
+  const mentioned =
+    counted && MENTIONED_RE.test(left) && !VOICED_RE.test(`${clauseBefore} ${clauseBehind}`);
+  if (counted && !mentioned && !WRITTEN_RE.test(left) && !TERM_AHEAD_RE.test(left)) return false;
   /* The opening mark stays in, so `却说“…”` is not read as a storyteller's opener. */
-  const rest = `${before}${line.slice(run.start, run.start + run.openLen)} ${behind}`;
-  return !hasStem(rest, [...conv.speechVerbStems, ...conv.beatVerbStems], index);
+  const mark = line.slice(run.start, run.start + run.openLen);
+  if (hasStem(`${before}${mark} ${behind}`, conv.speechVerbStems, index)) return false;
+  /* Beside one of the new signs, a smile or a nod in another clause says nothing about
+     the piece (`王明笑了，这“好人”二字用得妙`). */
+  const beside = mentioned
+    ? `${clauseBefore}${mark} ${clauseBehind}`
+    : `${before}${mark} ${behind}`;
+  return !hasStem(beside, conv.beatVerbStems, index);
 }
 
 /** Quote-language (en, de) + embedded-quote (ru/fr «…») narration branch:
