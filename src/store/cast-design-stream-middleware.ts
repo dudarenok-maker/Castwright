@@ -87,7 +87,7 @@ export function createCastDesignMiddleware(): Middleware {
 
     /* #4067 — mirror the uuid a single design landed on. `separated` is the server
        saying it separated a declined row first (new uuid, qwen slot renamed to
-       `qwen-<uuid>`, variants dropped): mirror exactly that, even for a row that had
+       `qwen-<uuid>`): mirror that without its old variants, even for a row that had
        no uuid before, which the uuid alone cannot distinguish from a first mint.
        Otherwise a first mint keeps the legacy name. */
     const mirrorVoiceUuid = (characterId: string, voiceUuid: string, separated?: boolean): void => {

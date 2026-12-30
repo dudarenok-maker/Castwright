@@ -3396,9 +3396,9 @@ export interface paths {
          *     sets `voiceState` back to `generated` unless the voice is locked or tuned),
          *     and, when its voice is held by another book's character that is not a
          *     follower (or a book cannot be read), mints a fresh `voiceUuid`, copies the
-         *     voice's base files to it (never an emotion variant), stamps it onto the
-         *     character and all its followers and drops their emotion variant slots; the
-         *     voice it left is appended to `declinedVoiceUuids`. A character with no
+         *     voice's files to it, emotion variants included, and stamps it onto the
+         *     character and all its followers, whose emotion variant slots follow (one
+         *     with no file is dropped); the voice it left is appended to `declinedVoiceUuids`. A character with no
          *     `voiceUuid` always gets one. If the follower set changed, or a book in it
          *     became unreadable, between the plan and the locked step, the request fails
          *     with a retry sentence. Any failure rolls every write back and removes the
@@ -4336,8 +4336,10 @@ export interface components {
              * @description preview_ready / designed / error (`clone_protected` only) only. True when
              *     this design first separated a declined ("Don't reuse") row onto a voice of
              *     its own, which minted the
-             *     `voiceUuid`, renamed the row's qwen slot to `qwen-<voiceUuid>` and dropped
-             *     its emotion variants. The client mirrors exactly that when true; absent or
+             *     `voiceUuid` and renamed the row's qwen slot to `qwen-<voiceUuid>`. Its
+             *     emotion variants moved with it; a new base design then replaces them. The
+             *     client mirrors the new uuid and name when true and takes the variants from
+             *     `castVoices`; absent or
              *     false, a `voiceUuid` the row had none of before is a plain first mint and
              *     the slot keeps its name (#4067).
              */
@@ -15401,7 +15403,7 @@ export interface operations {
                         declinedVoiceUuids: string[];
                         /** @description The character's voiceUuid after the step (a fresh one when it was moved onto a voice of its own). */
                         voiceUuid: string | null;
-                        /** @description True when the row was moved onto a voice of its own (the server renamed its qwen slot and dropped its variants); false when it already owned its voice and nothing moved. The client mirrors the fork only when true. */
+                        /** @description True when the row was moved onto a voice of its own (the server renamed its qwen slot and its variants, see `castVoices`); false when it already owned its voice and nothing moved. The client mirrors the fork only when true. */
                         separated: boolean;
                         /** @description Other characters in the same book that moved onto the new voiceUuid with it (they shared its voice key). Empty when nothing moved. The client mirrors their new voiceUuid. */
                         movedCharacterIds: string[];
