@@ -425,8 +425,37 @@ test('main: a listener is still warned about when the event loop is blocked past
   // Start from setImmediate so the timer is the next thing the loop reaches.
   await new Promise((r) => setImmediate(r));
   const run = main({ runDirPath: runDir, log: (l) => lines.push(l), exit: () => {} });
+  await new Promise((r) => process.nextTick(r)); // the connect is sent before the hold
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700);
   await run;
 
   assert.match(lines.join('\n'), new RegExp(`still listening on :${port} `));
+});
+
+test('main: the port sweep gives up on a connection that never answers', async (t) => {
+  const runDir = mkdtempSync(join(tmpdir(), 'stop-app-limit-'));
+  const before = { PORT: process.env.PORT, LOCAL_TTS_PORT: process.env.LOCAL_TTS_PORT };
+  t.mock.method(net.Socket.prototype, 'connect', function () {
+    return this; // never connects
+  });
+  // The socket's own timer does not keep the event loop alive.
+  const alive = setInterval(() => {}, 1000);
+  let guard;
+  const noAnswer = new Promise((r) => (guard = setTimeout(r, 5000, 'no answer')));
+  t.after(() => {
+    clearInterval(alive);
+    clearTimeout(guard);
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  process.env.PORT = '1';
+  process.env.LOCAL_TTS_PORT = '2';
+
+  const lines = [];
+  const run = main({ runDirPath: runDir, log: (l) => lines.push(l), exit: () => {} });
+  assert.equal(await Promise.race([run.then(() => 'answered'), noAnswer]), 'answered');
+  assert.deepEqual(lines, ['[OK] nothing to stop']);
 });

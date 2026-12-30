@@ -2098,12 +2098,29 @@ describe('probeListening on a held-up process (#6509)', () => {
         // Start from setImmediate so the timer is the next thing the loop reaches.
         await new Promise((r) => setImmediate(r));
         const answer = probeListening('127.0.0.1', port);
+        await new Promise((r) => process.nextTick(r)); // the connect is sent before the hold
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);
         answers.push(await answer);
       }
       expect(answers).toEqual(Array(4).fill(true));
     } finally {
       await new Promise((r) => server.close(r));
+    }
+  });
+});
+
+describe('probeListening time limit (#6509)', () => {
+  it('gives up on a connection that never answers', async () => {
+    const connect = vi.spyOn(net.Socket.prototype, 'connect').mockImplementation(function (this: net.Socket) {
+      return this; // never connects
+    });
+    let guard: NodeJS.Timeout | undefined;
+    try {
+      const noAnswer = new Promise((r) => (guard = setTimeout(r, 5000, 'no answer')));
+      expect(await Promise.race([probeListening('127.0.0.1', 1), noAnswer])).toBe(false);
+    } finally {
+      clearTimeout(guard);
+      connect.mockRestore();
     }
   });
 });

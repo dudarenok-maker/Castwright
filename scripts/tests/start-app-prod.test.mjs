@@ -290,16 +290,17 @@ async function closedPort() {
 }
 
 // #6509 — a busy computer: the launcher is held up past the probe's time limit
-// right after starting the probe. Node sends the connect on the next tick, so it
-// goes out after the hold, and the overdue timer runs before node reads the
-// network: the probe must not answer "absent" from the timer alone. Each round
-// starts from setImmediate so the timer is always the next thing the loop reaches.
+// once the connect is sent (node sends it on the next tick). The overdue timer
+// runs before node reads the network, so the probe must not answer "absent" from
+// the timer alone. Each round starts from setImmediate so the timer is always the
+// next thing the loop reaches.
 test('probePort: a listening port is still reported when the event loop is blocked past the time limit', async (t) => {
   const port = await listenSilently(t);
   const answers = [];
   for (let round = 0; round < 8; round += 1) {
     await new Promise((r) => setImmediate(r));
     const answer = probePort(port);
+    await new Promise((r) => process.nextTick(r)); // the connect is sent before the hold
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700);
     answers.push(await answer);
   }
@@ -392,8 +393,7 @@ test('listenSilentlyPair: retries on a fresh startPort when startPort + 1 is alr
       blocker = await listenSilently(t, free + 1);
       break;
     } catch {
-      // the neighbour of this candidate was taken too (or, on Windows, sits in an excluded range, #5974;
-      // or the candidate is 65535 and has no neighbour): pick another
+      // the neighbour of this candidate was taken too (or, on Windows, sits in an excluded range, #5974): pick another
     }
   }
   assert.equal(blocker, free + 1);
