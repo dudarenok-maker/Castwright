@@ -104,8 +104,8 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
   it('qwen-voice.ts: storing the linked voice (#6821) and removing a borrowed variant (#6259) hydrate through the FAIL-CLOSED loader', () => {
     const src = readFileSync(join(__dirname, 'qwen-voice.ts'), 'utf8');
     expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([
-      ['[c]'],
-      ['[cast.characters[at]]', 'createWorkspaceCastLoader({ failClosed: true })'],
+      ['await withoutDeadSlots([c])'],
+      ['await withoutDeadSlots([cast.characters[at]])', 'createWorkspaceCastLoader({ failClosed: true })'],
       ['[cast.characters[at]]', 'createWorkspaceCastLoader({ failClosed: true })'],
     ]);
   });

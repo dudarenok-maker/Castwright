@@ -116,6 +116,7 @@ async function writeMyVoice(readable = true) {
 async function plays(t: string, emotion?: string): Promise<string> {
   const { synthesiseChapter } = await import('../tts/synthesise-chapter.js');
   const { hydrateCastReusedVoices } = await import('../tts/hydrate-reused-voice-workspace.js');
+  const { withoutDeadSlots } = await import('../workspace/borrowed-voice-link.js');
   const calls: SynthesizeInput[] = [];
   const provider: TtsProvider = {
     async synthesize(input: SynthesizeInput): Promise<SynthesizeOutput> {
@@ -125,7 +126,7 @@ async function plays(t: string, emotion?: string): Promise<string> {
   };
   await synthesiseChapter({
     sentences: [{ id: 1, chapterId: 1, characterId: 'wren', text: 'Stop right there.', ...(emotion ? { emotion } : {}) }],
-    cast: (await hydrateCastReusedVoices(readRows(t) as never[])) as never,
+    cast: (await hydrateCastReusedVoices(await withoutDeadSlots(readRows(t) as never[]))) as never,
     provider,
     modelKey: 'kokoro-v1',
     engine: 'kokoro',
@@ -247,13 +248,178 @@ describe('an emotion for a character who speaks through her link (#6821)', () =>
     expect(await plays('Book Three', 'angry')).toBe('ANGRY K-VOICE');
   });
 
-  it('a link that leads nowhere: the emotion is made from the file under her voice id, as before', async () => {
+  /** The linked book gives no voice. */
+  const SILENT: Record<string, () => void> = {
+    'the linked book is gone': () => {},
+    'the linked book waits for its new analysis': () => {
+      writeBook('Book One', 1, []);
+      rmSync(castPath('Book One'));
+    },
+    'the linked book cannot be read': () => {
+      writeBook('Book One', 1, []);
+      writeFileSync(castPath('Book One'), '{"characters": [');
+    },
+    'the linked character is gone': () => writeBook('Book One', 1, []),
+    'the linked character has no voice': () => writeBook('Book One', 1, [row()]),
+  };
+  const NO_LINKED_VOICE = '"Wren" speaks with the voice of a linked character, and that voice cannot be found right now';
+
+  it.each(Object.keys(SILENT))('%s: refused, and she gets the linked voice again when it is back', async (state) => {
+    writePt('qwen-wren', 'OLD-VOICE');
+    SILENT[state]();
+    writeBook('Book Two', 2, [row({ ...linkTo('Book One'), voiceStyle: undefined })]);
+    const before = readRow('Book Two');
+    const neutral = await plays('Book Two');
+
+    for (const extra of [{}, { persona: 'a bright voice' }, { persona: 'a bright voice', preview: true }]) {
+      const res = await angry('Book Two', extra);
+      expect(res.status).toBe(500);
+      expect(res.body.error).toContain(NO_LINKED_VOICE);
+    }
+
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/qwen/mint-variant'))).toEqual([]);
+    expect(readRow('Book Two')).toEqual(before);
+    expect(await plays('Book Two')).toBe(neutral);
+    writeBook('Book One', 1, [designed('k')]);
+    expect(await plays('Book Two')).toBe('K-VOICE');
+  });
+
+  it('is refused when the linked book is analysed again during the render', async () => {
+    writeBook('Book One', 1, [designed('k')]);
+    writeBook('Book Two', 2, [row({ ...linkTo('Book One'), voiceUuid: 'k' })]);
+    const before = readRow('Book Two');
+    duringRender = () => rmSync(castPath('Book One'));
+
+    const res = await angry('Book Two');
+
+    expect(res.status).toBe(500);
+    expect(res.body.error).toContain(NO_LINKED_VOICE);
+    expect(readRow('Book Two')).toEqual(before);
+    expect(existsSync(qwenVoicePtPath('qwen-k__angry'))).toBe(false);
+    writeBook('Book One', 1, [designed('k')]);
+    expect(await plays('Book Two')).toBe('K-VOICE');
+  });
+
+  /* The render plays a pick in the old format while the link gives nothing. */
+  const oldPick = () => row({ ...linkTo('Book One'), ttsEngine: 'qwen', overrideTtsVoice: { engine: 'qwen', name: 'qwen-wren' } });
+
+  it.each(['the linked book is gone', 'the linked character is gone'])('%s, and she plays a voice of her own: made from that', async (state) => {
     writePt('qwen-wren', 'OWN-VOICE');
-    writeBook('Book Two', 2, [row(linkTo('Book One'))]);
+    SILENT[state]();
+    writeBook('Book Two', 2, [oldPick()]);
+    expect(await plays('Book Two')).toBe('OWN-VOICE');
+
+    const res = await angry('Book Two');
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await plays('Book Two')).toBe('OWN-VOICE');
+    expect(await plays('Book Two', 'angry')).toBe('ANGRY OWN-VOICE');
+  });
+
+  it.each([
+    ...Object.keys(SILENT).filter((state) => !/^the linked (book|character) is gone$/.test(state)),
+    'the linked book has no readable state',
+  ])('%s, and she plays a voice of her own until it is back: refused', async (state) => {
+    writePt('qwen-wren', 'OWN-VOICE');
+    if (SILENT[state]) SILENT[state]();
+    else {
+      writeBook('Book One', 1, [designed('k')]);
+      writeFileSync(join(bookDir('Book One'), '.audiobook', 'state.json'), '{"bookId": ');
+    }
+    writeBook('Book Two', 2, [oldPick()]);
+
+    expect((await angry('Book Two')).body.error).toContain(NO_LINKED_VOICE);
+
+    expect(await plays('Book Two')).toBe('OWN-VOICE');
+    writeBook('Book One', 1, [designed('k')]);
+    expect(await plays('Book Two')).toBe('K-VOICE');
+  });
+
+  it.each(['coqui', undefined])('a Coqui voice from My voices counts before the link: refused only when she is not on Coqui (%s)', async (ttsEngine) => {
+    writePt('qwen-wren', 'OLD-VOICE');
+    writeBook('Book One', 1, [designed('k')]);
+    const coqui = { name: 'Own', libraryUuid: 'own', provenance: 'designed' };
+    writeBook('Book Two', 2, [row({ ...linkTo('Book One'), ttsEngine, overrideTtsVoices: { coqui } })]);
+
+    const res = await angry('Book Two');
+
+    expect(res.status, JSON.stringify(res.body)).toBe(ttsEngine ? 200 : 500);
+    expect(readRow('Book Two').ttsEngine).toBe(ttsEngine);
+    expect(readRow('Book Two').overrideTtsVoices.coqui).toEqual(coqui);
+  });
+
+  it('on a Coqui voice from the catalogue, she still has the linked voice on Qwen: refused while that is missing', async () => {
+    writePt('qwen-wren', 'OLD-VOICE');
+    writeBook('Book Two', 2, [row({ ...linkTo('Book One'), ttsEngine: 'coqui', overrideTtsVoices: { coqui: { name: 'Ana Florence' } } })]);
+
+    expect((await angry('Book Two')).body.error).toContain(NO_LINKED_VOICE);
+  });
+
+  it('with no link, a voice that is not in her slot yet still takes an emotion', async () => {
+    writePt('qwen-own', 'OWN-VOICE');
+    writeBook('Book Two', 2, [row({ voiceUuid: 'own', ttsEngine: 'qwen' })]);
 
     expect((await angry('Book Two')).status).toBe(200);
 
-    expect(readRow('Book Two').overrideTtsVoices.qwen.variants).toEqual({ angry: { name: 'qwen-wren__angry' } });
+    expect(await plays('Book Two', 'angry')).toBe('ANGRY OWN-VOICE');
+  });
+
+  it('a clone of her own counts before the link: she is not told that a linked voice is missing', async () => {
+    const coqui = { name: 'Real', libraryUuid: 'real', provenance: 'cloned' };
+    writeBook('Book Two', 2, [row({ ...linkTo('Book One'), voiceStyle: undefined, overrideTtsVoices: { coqui } })]);
+
+    expect((await angry('Book Two')).body.error).toContain('No persona to design from');
+    expect((await angry('Book Two', { persona: 'a bright voice' })).body.code).toBe('clone_protected');
+  });
+
+  /* Her own-voice mark names the file her slot is on, and there is no such file. */
+  const deadSlot = () =>
+    row({ ...linkTo('Book One'), voiceId: 'cal', ownVoiceId: 'cal', ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-cal' } } });
+
+  it('a slot whose file is missing gives way to the linked voice, as in the render', async () => {
+    writeBook('Book One', 1, [designed('k')]);
+    writeBook('Book Two', 2, [deadSlot()]);
+    const before = readRow('Book Two');
+    expect(await plays('Book Two')).toBe('K-VOICE');
+
+    const preview = await angry('Book Two', { preview: true });
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(readRow('Book Two')).toEqual(before);
+
+    const res = await angry('Book Two');
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readRow('Book Two').overrideTtsVoices.qwen.name).not.toBe('qwen-cal');
+    expect(await plays('Book Two')).toBe('K-VOICE');
+    expect(await plays('Book Two', 'angry')).toBe('ANGRY K-VOICE');
+    expect(readFileSync(qwenVoicePtPath('qwen-k'), 'utf8')).toBe('K-VOICE');
+  });
+
+  it('a slot whose file is missing, and a link that gives no voice: refused', async () => {
+    writeBook('Book Two', 2, [deadSlot()]);
+    const before = readRow('Book Two');
+
+    expect((await angry('Book Two')).body.error).toContain(NO_LINKED_VOICE);
+
+    expect(readRow('Book Two')).toEqual(before);
+  });
+
+  it('with a new voice of her own that is not in her slot yet, she gets no emotion of the linked character', async () => {
+    writeBook('Book One', 1, [
+      designed('k', { overrideTtsVoices: { qwen: { name: 'qwen-k', variants: { sad: { name: 'qwen-k__sad' } } } } }),
+    ]);
+    writePt('qwen-k__sad', 'SAD K-VOICE');
+    writePt('qwen-own', 'OWN-VOICE');
+    writeBook('Book Two', 2, [row({ ...linkTo('Book One'), voiceUuid: 'own' })]);
+    expect(await plays('Book Two')).toBe('OWN-VOICE');
+    expect(await plays('Book Two', 'sad')).toBe('OWN-VOICE');
+
+    expect((await angry('Book Two')).status).toBe(200);
+
+    expect(Object.keys(readRow('Book Two').overrideTtsVoices.qwen.variants)).toEqual(['angry']);
+    expect(await plays('Book Two')).toBe('OWN-VOICE');
+    expect(await plays('Book Two', 'sad')).toBe('OWN-VOICE');
+    expect(await plays('Book Two', 'angry')).toBe('ANGRY OWN-VOICE');
   });
 
   it('with the emotion deleted again she is as before', async () => {
@@ -281,7 +447,7 @@ describe('an emotion for a character who speaks through her link (#6821)', () =>
     expect(existsSync(qwenVoicePtPath('qwen-k__angry'))).toBe(false);
   });
 
-  it('a design that fails, and a preview, leave her row as it was', async () => {
+  it('a design that fails in the render, and a preview, leave her row as it was', async () => {
     writeBook('Book One', 1, [designed('k')]);
     writeBook('Book Two', 2, [row(linkTo('Book One'))]);
     const before = readRow('Book Two');

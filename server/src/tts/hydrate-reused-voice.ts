@@ -21,6 +21,7 @@
 
 import type { TtsEngine } from './index.js';
 import { characterHasClonedSlot, libraryVoiceForEngine } from './clone-engines.js';
+import { qwenStorageKey } from './voice-mapping.js';
 
 /* fs-25 — the per-engine override slot, carrying optional Qwen emotion
    `variants`. Declared here so the reuse-carry path is type-honest: a reused
@@ -240,6 +241,13 @@ export async function hydrateCharacterVoice<T extends ReuseHydratable>(
   if (!ownsUuid && !resolved.overrideTtsVoices.qwen?.libraryUuid) {
     if (resolved.voiceUuid) voiceUuid = resolved.voiceUuid;
     else if ((character.voiceId ?? character.id) === resolved.linkId) voiceUuid = undefined;
+  }
+
+  /* #6821 -- an emotion's file is `<key>__<emotion>`: a row on another key than the source has none. */
+  const slot = mergedOverrides.qwen;
+  const sourceKey = qwenStorageKey(resolved, resolved.linkId);
+  if (slot?.variants && !slot.libraryUuid && qwenStorageKey({ ...character, voiceUuid }, character.id) !== sourceKey) {
+    mergedOverrides.qwen = { ...slot, variants: undefined };
   }
 
   const hydrated = {

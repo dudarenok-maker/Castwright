@@ -39,7 +39,7 @@ import {
   utimesSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { findBookByBookId, requireBookStateLanguage, BookLanguageUnsetError } from '../workspace/scan.js';
+import { findBookByBookId, findStatelessBookDirByBookId, requireBookStateLanguage, BookLanguageUnsetError } from '../workspace/scan.js';
 import { BOOK_GONE, peekBook, withBookOp, withBookOps, type BookHandle } from '../workspace/book-op-lock.js';
 import { runBookJob } from '../workspace/book-jobs.js';
 import { sidecarLanguageName } from '../tts/language.js';
@@ -63,6 +63,7 @@ import {
   hasSlot,
   slotOnLinkFile,
   voiceLinkId,
+  withoutDeadSlots,
   withoutQwenSlot,
   withoutVoiceLink,
 } from '../workspace/borrowed-voice-link.js';
@@ -113,7 +114,7 @@ import {
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import { createWorkspaceCastLoader, hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
-import { characterHasClonedSlot, hasClonedProvenance } from '../tts/clone-engines.js';
+import { characterHasClonedSlot, hasClonedProvenance, libraryVoiceForEngine } from '../tts/clone-engines.js';
 import { declinesVoice } from '../store/declined-voice.js';
 import {
   type VoiceHolds,
@@ -239,12 +240,33 @@ export async function hasOwnMyVoiceQwenSlot(c: CastCharacter): Promise<boolean> 
   return hasMyVoiceQwenSlot(c) && !(await isLentMyVoiceSlot(c));
 }
 
-/* #6821 -- the row with the voice the render gives it: a linked row with no Qwen slot speaks with
-   its source's. Any other row is answered as it is, the same object. An emotion is made from that
-   voice, and is refused when it is one from My voices. Read as the render reads it: the result is
-   never saved (`storeLinkedVoice` reads its own). */
+/* #6821 -- the row with the voice the render gives it: a linked row with no Qwen slot, or one whose
+   file is missing, speaks with its source's. Any other row is answered as it is, the same object.
+   An emotion is made from that voice, and is refused when it is one from My voices. Read as the
+   render reads it: the result is never saved (`storeLinkedVoice` reads its own). */
 async function withLinkedVoice(c: CastCharacter): Promise<CastCharacter> {
-  return (await hydrateCastReusedVoices([c]))[0];
+  return (await hydrateCastReusedVoices(await withoutDeadSlots([c])))[0];
+}
+
+/* #6821 -- refuse an emotion for `row` (from `withLinkedVoice`) when its link gives it no voice: the
+   slot the emotion writes would count before the link once that has a voice again. Two rows play a
+   voice of their own that stays: one on its Coqui voice from My voices, and one with a pick in the
+   old format whose linked book or character is gone. A clone has its own refusal. */
+async function refuseIfLinkGivesNoVoice(row: CastCharacter): Promise<void> {
+  const from = (row as BorrowableRow).matchedFrom as { bookId?: string; characterId?: string } | null | undefined;
+  const slot = row.overrideTtsVoices?.qwen;
+  if (!from?.bookId || slot?.name || slot?.libraryUuid || characterHasClonedSlot(row)) return;
+  if (row.ttsEngine === 'coqui' && libraryVoiceForEngine(row, 'coqui')) return;
+  if (hasSlot(row)) {
+    const located = await findBookByBookId(from.bookId);
+    if (!located && !(await findStatelessBookDirByBookId(from.bookId))) return;
+    const rows = located && (await readJson<CastFile>(castJsonPath(located.bookDir)).catch(() => null))?.characters;
+    if (rows && !rows.some((r) => r.id === from.characterId)) return;
+  }
+  throw new RetryableForkError(
+    `"${row.name ?? row.id}" speaks with the voice of a linked character, and that voice cannot be found right now, ` +
+      'so the emotion was not saved. Try again when the linked book is ready, or design a voice for this character first.',
+  );
 }
 
 export function myVoiceVariantRefusal(name: string): string {
@@ -900,14 +922,15 @@ export async function readRowForDesign(
 }
 
 /* #6821 -- an emotion is about to land for a row that speaks through its link: the row takes the
-   linked voice, as a cast save would copy it (book-state.ts), so that its neutral lines keep `key`. */
+   linked voice, as a cast save would copy it (book-state.ts), so that its neutral lines keep `key`.
+   When the landing then fails, the row keeps that copy and sounds the same. */
 async function storeLinkedVoice(bookDir: string, characterId: string, key: string): Promise<void> {
   await withCastLock(bookDir, async () => {
     const cast = await readJson<CastFile>(castJsonPath(bookDir));
     const at = cast?.characters?.findIndex((c) => c.id === characterId) ?? -1;
     if (!cast || at < 0) throw new CharacterGoneError();
     const [next] = await hydrateCastReusedVoices(
-      [cast.characters[at]],
+      await withoutDeadSlots([cast.characters[at]]),
       createWorkspaceCastLoader({ failClosed: true }),
     );
     const voiced = !!next.overrideTtsVoices?.qwen && !hasMyVoiceQwenSlot(next);
@@ -3395,6 +3418,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
         const stored = (await readJson<CastFile>(castJsonPath(p.bookDir)))?.characters?.find((c) => c.id === p.characterId);
         if (!stored) throw new CharacterGoneError();
         const start = p.emotion ? await withLinkedVoice(stored) : stored; // #6821
+        if (p.emotion) await refuseIfLinkGivesNoVoice(start);
         baseVoiceId = qwenStorageKey(start, p.characterId);
         const w: DesignWatcher = {
           key: baseVoiceId,
@@ -3434,6 +3458,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       const stored = rows.find((c) => c.id === p.characterId);
       if (!stored) throw new CharacterGoneError();
       const now = p.emotion ? await withLinkedVoice(stored) : stored; // #6821
+      if (p.emotion) await refuseIfLinkGivesNoVoice(now);
       /* #4072 -- another book's design of this link minted and stamped the row mid-render. */
       if (qwenStorageKey(now, p.characterId) === watcher.mintedTo) watcher.key = watcher.mintedTo;
       if (qwenStorageKey(now, p.characterId) !== watcher.key) throw new DesignVoiceChangedError();
@@ -3771,6 +3796,7 @@ qwenVoiceRouter.post(
     let persona: string;
     try {
       persona = await resolveVariantPersona(character, characterId, personaFromBody, emotion);
+      if (emotion && !persona) await refuseIfLinkGivesNoVoice(character); // the persona may be the linked one's
     } catch (e) {
       if (e instanceof RetryableForkError) return res.status(500).json({ error: requestFailureMessageFs(e, e.message) });
       throw e;
@@ -3852,7 +3878,10 @@ qwenVoiceRouter.post(
            one this write could touch: scan this book only (a torn confirmed mate would
            otherwise refuse the take with a 500). */
         (await seriesClonedOnRowsVoice(character, located.state?.castConfirmed === true ? (seriesInfo ?? undefined) : undefined, bookDir).catch(
-          (e) => nameUnreadableSeriesBook({ bookId, bookDir, characterId, emotion }, e),
+          async (e) => {
+            await refuseIfLinkGivesNoVoice(character); // #6821 -- the book in the way may be the linked one
+            return nameUnreadableSeriesBook({ bookId, bookDir, characterId, emotion }, e);
+          },
         )));
     } catch (e) {
       if (e instanceof RetryableForkError) return res.status(500).json({ error: requestFailureMessageFs(e, e.message) });
