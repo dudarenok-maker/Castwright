@@ -520,7 +520,7 @@ export function VoiceCard({
             onToggleSelect!(voice);
           }}
           onMouseDown={(e) => e.stopPropagation()}
-          className="grid place-items-center pt-0.5 cursor-[inherit]"
+          className="grid place-items-center pt-0.5 cursor-[inherit] coarse-pointer:w-11 coarse-pointer:h-11 coarse-pointer:-mx-3 coarse-pointer:-my-[11px]"
           aria-label={selected ? 'Deselect voice' : 'Select voice for compare'}
         >
           <span

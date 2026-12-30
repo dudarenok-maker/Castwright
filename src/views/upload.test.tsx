@@ -1,10 +1,10 @@
 // Pairs with docs/features/archive/02-upload-paste-or-file.md (existing path)
 //       AND docs/features/archive/74-manuscript-diff-on-reupload.md (new path).
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route } from 'react-router';
 
@@ -422,15 +422,44 @@ describe('UploadView — re-upload mode (plan 74)', () => {
 
 /* #6840 — the dropzone is the only way to the file picker, and took no key. */
 describe('UploadView — the dropzone from the keyboard (#6840)', () => {
+  /* Restored even when the test fails, or one failure counts into the next. */
+  const spyOnPicker = () => {
+    const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+    onTestFinished(() => picker.mockRestore());
+    return picker;
+  };
+
   it.each([
     ['Enter', '{Enter}'],
     ['Space', ' '],
   ])('opens the file picker on %s', async (_, key) => {
-    const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+    const picker = spyOnPicker();
     renderUpload(makeStore());
     screen.getByTestId('dropzone').focus();
     await userEvent.keyboard(key);
     expect(picker).toHaveBeenCalledTimes(1);
-    picker.mockRestore();
+  });
+
+  it.each([
+    ['Enter', 'Enter'],
+    ['Space', ' '],
+  ])('takes %s from the browser, so the page does not scroll', (_, key) => {
+    spyOnPicker();
+    renderUpload(makeStore());
+    /* fireEvent answers false once a handler has called preventDefault. */
+    expect(fireEvent.keyDown(screen.getByTestId('dropzone'), { key })).toBe(false);
+  });
+
+  it('does not open the file picker while a manuscript is being read', async () => {
+    vi.mocked(api.importManuscript).mockReturnValueOnce(new Promise<never>(() => {}));
+    const { container } = renderUpload(makeStore());
+    await userEvent.upload(
+      container.querySelector<HTMLInputElement>('input[type="file"]')!,
+      new File(['# One'], 'book.md', { type: 'text/markdown' }),
+    );
+    await screen.findByText('Reading manuscript…');
+    const picker = spyOnPicker();
+    fireEvent.keyDown(screen.getByTestId('dropzone'), { key: 'Enter' });
+    expect(picker).not.toHaveBeenCalled();
   });
 });

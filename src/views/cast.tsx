@@ -1995,19 +1995,24 @@ export function CastView({
                 }}
                 className={`w-full grid grid-cols-[40px_1.9fr_1fr_1.6fr_0.5fr_1fr_1fr_110px] gap-x-3 px-6 py-4 items-center text-left text-sm hover:bg-ink/2 transition-colors cursor-pointer ${i < filtered.length - 1 ? 'border-b border-ink/5' : ''} ${isDropTarget ? 'drop-active' : ''} ${selectedCharIds.includes(c.id) ? 'bg-peach/4' : ''}`}
               >
-                <span
+                <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     toggleSelect(c.id);
                   }}
-                  className="grid place-items-center"
+                  aria-label={
+                    selectedCharIds.includes(c.id) ? `Deselect ${c.name}` : `Select ${c.name}`
+                  }
+                  aria-pressed={selectedCharIds.includes(c.id)}
+                  className="w-full grid place-items-center cursor-[inherit] coarse-pointer:w-11 coarse-pointer:h-11 coarse-pointer:-mx-0.5 coarse-pointer:-my-3"
                 >
                   <span
                     className={`w-5 h-5 rounded-md grid place-items-center transition-colors ${selectedCharIds.includes(c.id) ? 'bg-peach' : 'bg-white border border-ink/20 hover:border-ink/40'}`}
                   >
                     {selectedCharIds.includes(c.id) && <IconCheck className="w-3 h-3 text-on-peach" />}
                   </span>
-                </span>
+                </button>
                 <span className="flex items-center gap-3 min-w-0">
                   <Avatar name={c.name} color={c.color as CharColor} size={36} />
                   <span className="min-w-0">

@@ -1203,3 +1203,21 @@ describe('VoiceCard — the compare box from the keyboard (#6840)', () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 });
+
+/* #6840 — a finger needs 44px; the visible box stays 20px. */
+describe('VoiceCard — the compare box on touch (#6840)', () => {
+  it('has a 44px target on touch devices only', () => {
+    render(
+      <VoiceCard
+        voice={makeVoice('v_marlow', 'Marlow')}
+        draggingVoiceId={null}
+        setDraggingVoiceId={vi.fn()}
+        selected={false}
+        onToggleSelect={vi.fn()}
+      />,
+    );
+    const box = screen.getByLabelText('Select voice for compare');
+    expect(box.className).toContain('coarse-pointer:w-11');
+    expect(box.className).toContain('coarse-pointer:h-11');
+  });
+});

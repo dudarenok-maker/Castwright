@@ -2,7 +2,15 @@
  * theme, where the first two fills turn light. jsdom resolves no theme token,
  * so this measures computed colours in a real engine. */
 
-import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import {
+  test,
+  expect,
+  devices,
+  type Browser,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from '@playwright/test';
 import { goToConfirm, waitForRouteReady } from './helpers';
 import { sample, worstUnder } from './contrast';
 
@@ -347,4 +355,66 @@ test('#6840 — the file picker opens from the keyboard', async ({ page }) => {
     await page.keyboard.press(key);
     await picker;
   }
+});
+
+/* The select boxes keep their 20px look and take a 44px finger target. */
+async function touchPage(browser: Browser, url: string, viewport?: { width: number; height: number }) {
+  const context = await browser.newContext({ ...devices['Pixel 7'], ...(viewport && { viewport }) });
+  const page = await context.newPage();
+  await page.goto(url);
+  await waitForRouteReady(page);
+  return { context, page };
+}
+
+/* Taps 10px under the visible box, after checking the target covers no other
+ * control of the card or row around it. */
+async function tapBelow(page: Page, box: Locator, around: string) {
+  await box.scrollIntoViewIfNeeded();
+  const target = (await box.boundingBox())!;
+  expect(target.width).toBeGreaterThanOrEqual(44);
+  expect(target.height).toBeGreaterThanOrEqual(44);
+  const covered = await box.evaluate((el, around) => {
+    const mine = el.getBoundingClientRect();
+    return Array.from(el.closest(around)!.querySelectorAll('button, [role="button"], a, input'))
+      .filter((other) => other !== el)
+      .filter((other) => {
+        const r = other.getBoundingClientRect();
+        return (
+          Math.min(mine.right, r.right) - Math.max(mine.left, r.left) > 0.5 &&
+          Math.min(mine.bottom, r.bottom) - Math.max(mine.top, r.top) > 0.5
+        );
+      })
+      .map((other) => other.outerHTML.slice(0, 120));
+  }, around);
+  expect(covered).toEqual([]);
+  const mark = (await box.locator('span').boundingBox())!;
+  await page.touchscreen.tap(mark.x + mark.width / 2, mark.y + mark.height + 10);
+}
+
+test('#6840 — a tap under the compare box selects the voice', async ({ browser }) => {
+  const { context, page } = await touchPage(browser, '/#/voices');
+  const box = page
+    .getByLabel(/^(Select voice for compare|Deselect voice)$/)
+    .filter({ visible: true })
+    .first();
+  await tapBelow(page, box, '[role="button"]');
+  await expect(box).toHaveAttribute('aria-pressed', 'true');
+  expect(new URL(page.url()).hash).toBe('#/voices');
+  await context.close();
+});
+
+test('#6840 — a tap under the Cast select box on a tablet selects the row', async ({ browser }) => {
+  const { context, page } = await touchPage(browser, '/#/books/ns/cast', {
+    width: 1024,
+    height: 768,
+  });
+  const box = page
+    .locator('[data-testid^="cast-row-"]')
+    .first()
+    .getByRole('button', { name: /^(Select|Deselect) / });
+  const url = page.url();
+  await tapBelow(page, box, '[data-testid^="cast-row-"]');
+  await expect(box).toHaveAttribute('aria-pressed', 'true');
+  expect(page.url()).toBe(url);
+  await context.close();
 });
