@@ -104,6 +104,9 @@ describe('ru dash lines — a verb of saying with its subject is the tag (#6593)
     ['— Не знаю, — вся дрожа, прошептала Вера.', 'vera'],
     ['— Да, — как эхо повторил Игнат.', 'ignat'],
     ['— Пора, — чтобы не молчать, пробормотал Игнат.', 'ignat'],
+    ['— Хватит, — в который раз сказала Вера.', 'vera'],
+    ['— Идём! — что есть мочи закричал Игнат.', 'ignat'],
+    ['— Идём, — раз десять повторил Игнат.', 'ignat'],
     ['— Пора, — так же тихо, но не глядя на лесника, сказала Вера.', 'vera'],
     ['— Садитесь, — сухо сказала Вера, снова перейдя на «вы».', 'vera'],
     ['— Да, — кивнул Игнат, словно говоря: ты прав.', 'ignat'],
@@ -121,6 +124,8 @@ describe('ru dash lines — a verb of saying with its subject is the tag (#6593)
     '— Он уехал, — так сказал он.',
     '— Помоги! — что было сил закричал он.',
     '— Готов? — тот кивнул.',
+    '— Зачем? — в который уже раз спросил он.',
+    '— Хватит, — в который раз сказал старик.',
   ])('also where nobody in the cast is named: %s', (line) => expect(kinds(line)).toBe('SA'));
 
   it.each([
@@ -131,6 +136,11 @@ describe('ru dash lines — a verb of saying with its subject is the tag (#6593)
     '— Я ждала, — а потом сказал Игнату правду.',
     '— Я ждала, — ты сказал Вера придёт.',
     '— Спроси Игната, — тот сказал правду.',
+    '— Лодка, — хотя вчера говорил Игнат, — течёт.',
+    '— Он молчал, — вчера спросил Игната, не видел ли ты лодку.',
+    '— Он молчал, — вчера сказал Марине, что ты придёшь.',
+    '— Молчи, — может спросить Игнат, где ты был.',
+    '— Не слушай, — он сказал Вера ушла к тебе.',
   ])('but not in a clause of the speech itself: %s', (line) => expect(kinds(line)).toMatch(/^S+$/));
 
   it('leaves such a tag to the narrator in a conversation', () => {
@@ -171,6 +181,7 @@ describe('ru dash lines — what stays speech (#6593)', () => {
     ['a pronoun and its verb', '— Это наш лесник, — он приехал вчера.'],
     ['a phrase as somebody put it', '— Лодка, — как сказал лесник, — дырявая.'],
     ['a word begun again', '— Он… — он утонул.'],
+    ['a word begun again behind a comma', '— Лодка, — лодка утонула.'],
     ['two words begun again', '— Лодка… Я не… — я не увидела.'],
     ['a question', '— Садись. — Кто опоздал на час?'],
     ['turns run together in one line', '— Где Пётр? — Он уехал. — Куда? — В город. — Давно? — Вчера.'],
@@ -190,6 +201,7 @@ describe('ru dash lines — the tag behind a piece that looks like the author (#
     ['— Я… — добавила соли, — сказала Элли.', 'elli'],
     ['— Я… — забыла весло, — сказала тётя Вера.', 'vera'],
     ['— Я… — забыла весло, — даже не обернувшись, сказала Элли.', 'elli'],
+    ['— Я… — забыла весло, — не поднимая глаз от старой книги, сказала Элли.', 'elli'],
     ['— Там… — стояла лодка, — тихо и грустно сказала Элли.', 'elli'],
   ])('is still the tag, and what stood before it is speech: %s', (line, id) => {
     expect(kinds(line)).toBe('SA');

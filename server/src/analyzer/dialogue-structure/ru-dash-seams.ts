@@ -103,7 +103,7 @@ const VERB_REACH = 9;
 
 /* Adverb phrases made of words that open a clause elsewhere. */
 const ADVERB_PHRASE_RE =
-  /^(?:как ни в ч[её]м не бывало|как (?:всегда|обычно|прежде|можно|эхо)|что (?:было|есть) сил\p{L}*|то и дело|то ли|как бы|так же|тут же|вс[её] (?:ещё|еще|так же|тем же|с тем же|с той же))(?!\p{L})/u;
+  /^(?:как ни в ч[её]м не бывало|как (?:всегда|обычно|прежде|можно|эхо)|что (?:было|есть) (?:сил\p{L}*|мочи)|в котор\p{L}+ (?:уже )?раз|раз десять|то и дело|то ли|как бы|так же|тут же|вс[её] (?:ещё|еще|так же|тем же|с тем же|с той же))(?!\p{L})/u;
 
 /* What can open an adverb phrase in front of the author's verb (`даже не обернувшись,
    сказал`), unless it stands directly before that verb (`как сказал лесник`). */
@@ -215,7 +215,7 @@ export function ruDialoguePieces(
     const saidBy = saidAt(sentence, toks, isSaying, index) >= 0;
     if (!saidBy && toks.some((w) => w.start < sentence.length && TO_THE_LISTENER.has(w.lower))) return null;
     /* `— Лодка, — о которой говорил лесник, — утонула` */
-    if (!saidBy && WHICH_RE.test(piece)) return null;
+    if (!saidBy && WHICH_RE.test(piece) && !ADVERB_PHRASE_RE.test(piece)) return null;
     /* The opening that has always named a speaker, wherever the piece holds its verb. */
     const listed = CLASSIC_MARK_RE.test(text.slice(Math.max(0, seam.at - 9), seam.at)) && hasStem(piece, listedStems, index);
     const first = toks[0].lower;
