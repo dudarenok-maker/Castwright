@@ -221,7 +221,7 @@ async function readableBooks(): Promise<Array<GroupBook & { series?: { author: s
       for (const title of list(join(BOOKS_ROOT, author, series))) {
         const dir = join(BOOKS_ROOT, author, series, title);
         try {
-          const { cast } = await readHeldCast<{ characters?: ChainRow[] }>(dir);
+          const { cast } = await readHeldCast<{ characters?: ChainRow[] }>(dir, false);
           if (!cast?.characters?.length) continue;
           const state = await readBookState(dir);
           if (!state?.bookId) continue;
