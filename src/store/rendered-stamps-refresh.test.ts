@@ -516,4 +516,24 @@ describe('speaker names follow the lines a user moves (#5609)', () => {
     store.dispatch(move(2, 'wren'));
     expect(names(store)).toEqual([['zed']]);
   });
+
+  it.each(['after the read went out', 'before the chapter completes'])(
+    'keeps a moved line\'s speaker when the read is older than an edit made %s',
+    async (when) => {
+      let answer!: (v: unknown) => void;
+      getBookState.mockReturnValueOnce(new Promise((r) => (answer = r)));
+      const store = rows();
+      const finished = chaptersActions.applyGenerationTick({
+        type: 'chapter_complete',
+        chapterId: 1,
+      } as never);
+      if (when === 'before the chapter completes') store.dispatch(move(1, 'wren'));
+      store.dispatch(finished);
+      if (when === 'after the read went out') store.dispatch(move(1, 'wren'));
+      answer({ chapterCharacters: { 1: ['amy'] } });
+      await flush();
+
+      expect(names(store)[0]).toEqual(['wren', 'amy']);
+    },
+  );
 });

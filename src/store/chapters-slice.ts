@@ -1084,6 +1084,9 @@ export const chaptersSlice = createSlice({
        name the target where they named the source. */
     builder.addCase(castActions.applyMerge, (s, a) => {
       const { sourceId, targetId } = a.payload;
+      for (const [raw, id] of Object.entries(s.characterIdAliases ?? {})) {
+        if (id === sourceId) s.characterIdAliases![raw] = targetId;
+      }
       for (const { characters } of s.chapters) {
         const from = characters?.[sourceId];
         if (!from || sourceId === targetId) continue;

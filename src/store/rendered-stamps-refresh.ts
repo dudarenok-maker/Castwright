@@ -53,6 +53,23 @@ export const renderedStampsRefreshMiddleware: Middleware = (store) => {
   const owed = new Map<string, Map<number, boolean>>();
   const held = (bookId: string) => selectHoldsChapterRows(store.getState() as never, bookId);
 
+  const manuscript = () => (store.getState() as { manuscript: ManuscriptState }).manuscript;
+  const aliases = () =>
+    (store.getState() as { chapters: { characterIdAliases?: Record<string, string> } }).chapters
+      .characterIdAliases;
+
+  /* #5609 — a read may be older than a line edit, so a chapter the page holds lines for is
+     named from those. */
+  const namedFromPage = (bookId: string, read: Record<number, string[]> | undefined) => {
+    const page = manuscript();
+    if (page?.bookId !== bookId) return read;
+    const own = [...speakersByChapter(page.sentences, aliases())].map(([id, ids]) => [
+      id,
+      [...ids],
+    ]);
+    return { ...read, ...(Object.fromEntries(own) as Record<number, string[]>) };
+  };
+
   const drain = async (bookId: string, ids: Map<number, boolean>) => {
     while (ids.size > 0 && held(bookId)) {
       const asked = [...ids];
@@ -75,7 +92,7 @@ export const renderedStampsRefreshMiddleware: Middleware = (store) => {
           chaptersActions.setChapterRenderedStamps({
             chapterIds,
             mayGoBack: chapterIds.filter((id) => applied.get(id)),
-            chapterCharacters: res.chapterCharacters,
+            chapterCharacters: namedFromPage(bookId, res.chapterCharacters),
             renderedSpeakersByChapter: res.renderedSpeakersByChapter,
             renderedTextByChapter: res.renderedTextByChapter,
             renderedInstructByChapter: res.renderedInstructByChapter,
@@ -104,17 +121,12 @@ export const renderedStampsRefreshMiddleware: Middleware = (store) => {
     void drain(bookId, ids);
   };
 
-  const manuscript = () => (store.getState() as { manuscript: ManuscriptState }).manuscript;
-
   const followLineEdit = (before: ManuscriptState['sentences']) => {
     const { bookId, sentences } = manuscript();
     if (!bookId || !held(bookId)) return;
-    const { chapters } = store.getState() as {
-      chapters: { characterIdAliases?: Record<string, string> };
-    };
-    const was = speakersByChapter(before, chapters.characterIdAliases);
+    const was = speakersByChapter(before, aliases());
     const changed: Record<number, string[]> = {};
-    for (const [id, ids] of speakersByChapter(sentences, chapters.characterIdAliases)) {
+    for (const [id, ids] of speakersByChapter(sentences, aliases())) {
       const old = was.get(id);
       if (old?.size !== ids.size || [...ids].some((k) => !old.has(k))) changed[id] = [...ids];
     }

@@ -2294,4 +2294,22 @@ describe('chaptersSlice — a character merge renames the speaker in each row (#
       { narrator: 'done' },
     ]);
   });
+
+  it('points every id the source already had at the target', () => {
+    const before = chaptersSlice.reducer(
+      undefined,
+      chaptersSlice.actions.hydrateFromBookState({
+        bookId: 'book-a',
+        chapters: [],
+        completedSlugs: [],
+        characters: [],
+        characterIdAliases: { wren: 'marcus', amy2: 'amy' },
+      }),
+    );
+    const after = chaptersSlice.reducer(
+      before,
+      castActions.applyMerge({ characters: [], sourceId: 'marcus', targetId: 'halloran' }),
+    );
+    expect(after.characterIdAliases).toEqual({ wren: 'halloran', amy2: 'amy' });
+  });
 });

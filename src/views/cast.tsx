@@ -51,7 +51,12 @@ import { castDesignActions } from '../store/cast-design-slice';
 import { notificationsActions } from '../store/notifications-slice';
 import { bookMetaActions, selectProsodyEnabled } from '../store/book-meta-slice';
 import { distinctDriftChapterCount } from '../store/revisions-slice';
-import { handleCastIdentityBusy, rehydrateCastAfterAnalysis } from '../store/cast-gate';
+import {
+  handleCastIdentityBusy,
+  rehydrateCastAfterAnalysis,
+  mergeKeepingSaves,
+  SAVE_FAILED_BEFORE_MERGE,
+} from '../store/cast-gate';
 import { copyVoiceFlow } from '../store/copy-voice-flow';
 import { assignPresetFlow, cardRefusal } from '../store/assign-preset-flow';
 import { useSamplePlayback } from '../lib/use-sample-playback';
@@ -1325,40 +1330,48 @@ export function CastView({
   async function handleMergeSuggestion(sourceId: string, targetId: string) {
     /* R57 — the server refuses an accept while an analysis runs (R55). */
     if (!bookId || readOnly) return;
-    let merged: Character[] | undefined;
     try {
-      merged = (await api.acceptMergeSuggestion(bookId, sourceId, targetId))?.characters;
+      /* The accept route already saved the fold: mirror its merged cast with the
+         unpersisted `applyMerge`, as the manual merge does (#4031 M7). A persisted
+         `setCharacters` from the pre-request roster sent a stale whole-slice PUT that
+         lacked the merge's aliases and `notLinkedTo` union. Mock mode has no cast to
+         return, so it falls back to dropping the source locally (still unpersisted). */
+      await dispatch(
+        mergeKeepingSaves(
+          bookId,
+          () => api.acceptMergeSuggestion(bookId, sourceId, targetId),
+          (res) =>
+            dispatch(
+              castActions.applyMerge({
+                characters: res?.characters ?? characters.filter((c) => c.id !== sourceId),
+                sourceId,
+                targetId,
+              }),
+            ),
+        ),
+      );
     } catch (err) {
       /* R55 — refused while an analysis runs: the read-only path, and keep the card. */
       if (dispatch(handleCastIdentityBusy(bookId, err))) return;
       /* Plan 291 (C3) — a failed accept may have finished its other writes:
          re-read the cast, and keep the card. */
       console.error('[cast] merge-suggestion accept failed', err);
+      /* #5609 — a queued save that cannot be sent stops the accept before the request. */
+      const unsent = (err as Error).message === SAVE_FAILED_BEFORE_MERGE;
       dispatch(
         notificationsActions.pushToast({
           kind: 'error',
-          message: 'Couldn’t merge those characters. Try again.',
+          message: unsent
+            ? SAVE_FAILED_BEFORE_MERGE
+            : 'Couldn’t merge those characters. Try again.',
           dedupeKey: `merge-suggestion-error:${bookId}:${sourceId}:${targetId}`,
         }),
       );
-      void dispatch(rehydrateCastAfterAnalysis(bookId));
+      if (!unsent) void dispatch(rehydrateCastAfterAnalysis(bookId));
       return;
     }
     setMergeSuggestions((prev) =>
       prev.filter((s) => !(s.sourceId === sourceId && s.targetId === targetId)),
-    );
-    /* The accept route already saved the fold: mirror its merged cast with the
-       unpersisted `applyMerge`, as the manual merge does (#4031 M7). A persisted
-       `setCharacters` from the pre-request roster sent a stale whole-slice PUT that
-       lacked the merge's aliases and `notLinkedTo` union. Mock mode has no cast to
-       return, so it falls back to dropping the source locally (still unpersisted). */
-    if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
-    dispatch(
-      castActions.applyMerge({
-        characters: merged ?? characters.filter((c) => c.id !== sourceId),
-        sourceId,
-        targetId,
-      }),
     );
   }
 

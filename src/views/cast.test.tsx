@@ -8,7 +8,7 @@
    match-source line stacked below. */
 
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { configureStore } from '@reduxjs/toolkit';
+import { configureStore, type Middleware } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { act, render, screen, within, fireEvent, waitFor } from '@testing-library/react';
 import { uiSlice } from '../store/ui-slice';
@@ -4299,6 +4299,61 @@ describe('CastView — a rejected merge-suggestion accept re-reads the cast (pla
     expect(store.getState().notifications.toasts).toEqual([
       expect.objectContaining({ kind: 'error', message: expect.stringMatching(/couldn.t merge/i) }),
     ]);
+    err.mockRestore();
+  });
+
+  it('sends no accept while a queued save cannot be sent (#5609)', async () => {
+    const { manuscriptSlice } = await import('../store/manuscript-slice');
+    const { loadedBookSlice } = await import('../store/loaded-book-slice');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(api.listMergeSuggestions).mockResolvedValueOnce([
+      { sourceId: 'marrow', targetId: 'narrator', reason: 'alias' } as never,
+    ]);
+    vi.mocked(api.acceptMergeSuggestion).mockClear();
+    vi.mocked(api.getBookState).mockClear();
+    const unsent: Middleware = () => (next) => (action) =>
+      (action as { type?: string }).type === 'persistence/flushBook'
+        ? Promise.resolve({ failedSlices: ['cast'] })
+        : next(action);
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        castDesign: castDesignSlice.reducer,
+        manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
+        notifications: notificationsSlice.reducer,
+      },
+      middleware: (gDM) => gDM().concat(unsent),
+    });
+    store.dispatch(uiSlice.actions.openBook({ id: 'b_current', status: 'voices_pending' }));
+    store.dispatch(manuscriptSlice.actions.resetForBook('b_current'));
+    store.dispatch(castSlice.actions.hydrateCharacters([narrator, marrow]));
+    render(
+      <Provider store={store}>
+        <CastView
+          characters={[narrator, marrow]}
+          setCharacters={() => {}}
+          library={library}
+          title="The Northern Star"
+          onOpenProfile={() => {}}
+          onShowMatchDetail={() => {}}
+          driftEvents={[]}
+          onShowDrift={() => {}}
+          onContinueToManuscript={() => {}}
+        />
+      </Provider>,
+    );
+    fireEvent.click(await screen.findByTestId('merge-suggestion-merge'));
+    await waitFor(() =>
+      expect(store.getState().notifications.toasts.map((t) => t.message)).toEqual([
+        expect.stringMatching(/weren.t merged/),
+      ]),
+    );
+    expect(api.acceptMergeSuggestion).not.toHaveBeenCalled();
+    expect(api.getBookState).not.toHaveBeenCalled();
+    /* The card stays, so the accept can be tried again. */
+    expect(screen.getByTestId('merge-suggestion-merge')).toBeInTheDocument();
     err.mockRestore();
   });
 });
