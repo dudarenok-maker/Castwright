@@ -58,6 +58,21 @@ vi.mock('../workspace/book-op-lock.js', async (importOriginal) => {
   return { ...actual, withBookOps };
 });
 
+/* #6665 -- the Nth look that would find the named file finds nothing, as a OneDrive placeholder can. */
+const hidden = vi.hoisted(() => ({ name: '', skip: 0 }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const stat = async (...args: Parameters<typeof actual.stat>) => {
+    const found = await actual.stat(...args);
+    if (hidden.name && String(args[0]).endsWith(hidden.name) && hidden.skip-- <= 0) {
+      hidden.name = '';
+      throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    }
+    return found;
+  };
+  return { ...actual, default: { ...actual, stat }, stat };
+});
+
 const AUTHOR = 'Della Renwick';
 const SERIES = 'The Hollow Tide';
 const QWEN_KEY = 'qwen3-tts-0.6b';
@@ -389,5 +404,35 @@ describe('#6304 — a hand-linked character shares the earlier book\'s voice', (
     expect(redesigned.status, JSON.stringify(redesigned.body)).toBe(200);
     expect(redesigned.body.voiceId).toBe('qwen-u1');
     expect(readFileSync(pt('qwen-u1'), 'utf8')).not.toBe('ONE');
+  });
+});
+
+describe('#6665 -- one look that finds nothing does not change who a first design is shared with', () => {
+  /* One is on a voice of its own that was never designed; Two and Three are on the legacy key. */
+  function seed() {
+    seedNeverDesigned();
+    writeBook('Book One', [{ ...legacy, voiceUuid: 'u-one' }]);
+    writeBook('Book Two', [{ ...legacy }]);
+    writeBook('Book Three', [{ ...legacy }]);
+  }
+  async function designOne(name: string, skip: number) {
+    Object.assign(hidden, { name, skip });
+    const res = await design('Book One');
+    hidden.name = '';
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  }
+  const LOOKS = [0, 1, 2, 3, 4];
+
+  it.each(LOOKS)('the legacy key’s file hidden at look %i: its rows keep their voice', async (n) => {
+    seed();
+    writeFileSync(pt('qwen-v_wren'), 'LEGACY');
+    await designOne('qwen-v_wren.pt', n);
+    expect(row('Book Two').voiceUuid).toBeUndefined();
+  });
+
+  it.each(LOOKS)('the new file hidden at look %i: the first design is still shared', async (n) => {
+    seed();
+    await designOne('qwen-u-one.pt', n);
+    expect(row('Book Two').voiceUuid).toBe('u-one');
   });
 });
