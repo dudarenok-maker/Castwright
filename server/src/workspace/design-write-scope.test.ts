@@ -54,9 +54,9 @@ beforeAll(async () => {
   process.env.WORKSPACE_DIR = root;
   ({ designWritesRowOnly } = await import('./design-write-scope.js'));
 });
-beforeEach(() => rmSync(join(root, 'books'), { recursive: true, force: true }));
+beforeEach(() => rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 

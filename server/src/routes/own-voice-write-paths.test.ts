@@ -5124,6 +5124,37 @@ describe('the save after a design leaves other people\'s rows alone (#6609)', ()
     if (bobVoiced) expect(readPt('qwen-b-uuid')).toBe('BOB-VOICE');
   });
 
+  it.each([
+    ['linked, Bob has a voice', true, true],
+    ['linked, Bob has none', true, false],
+    ['not linked, Bob has a voice', false, true],
+    ['not linked, Bob has none', false, false],
+  ])('design, Keep and Save leave the others byte for byte: %s', async (_label, linked, bobVoiced) => {
+    writePt('qwen-wren-uuid', 'WREN-VOICE');
+    if (bobVoiced) writePt('qwen-b-uuid', 'BOB-VOICE');
+    const theirs = (extra: (e: Row) => Row) => extra(bobVoiced ? onUuid('b-uuid') : {});
+    series(wren(onUuid('wren-uuid', linked ? linkToBob() : {})), theirs(bob), theirs(mara));
+    const before = others();
+    const preview = await design('wren/design-voice', {
+      persona: 'a bright voice',
+      sampleVoiceId: 'wren',
+      preview: true,
+    });
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    const kept = await post('Book Two', 'wren/promote-voice', {
+      previewVoiceId: preview.body.voiceId,
+      sampleVoiceId: 'wren',
+      modelKey: QWEN_KEY,
+    });
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+    expect(heard('Book Two', 'wren')).not.toBe('WREN-VOICE');
+    expect(others()).toEqual(before);
+    if (bobVoiced) expect(readPt('qwen-b-uuid')).toBe('BOB-VOICE');
+    await saveFromDrawer();
+    expect(others()).toEqual(before);
+    if (bobVoiced) expect(readPt('qwen-b-uuid')).toBe('BOB-VOICE');
+  });
+
   it('a linked first design: the Save adds nothing to Bob, and Mara gets nothing', async () => {
     series(wren(linkToBob()), bob(), mara());
     const maraBefore = bytes('Book Three');
