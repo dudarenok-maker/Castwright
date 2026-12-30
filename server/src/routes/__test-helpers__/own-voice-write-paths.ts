@@ -3,7 +3,8 @@
    FIRST in a test file, so the mocks are registered before anything they replace is loaded, and
    call setupOwnVoiceApp() at the file's top level.
    New cases: put them in the own-voice-*.test.ts file whose subject they belong to (see the header
-   of own-voice-write-paths.test.ts). Add a helper here only when more than one file needs it. */
+   of own-voice-write-paths.test.ts); hidden looks at the writer's own cast.json go in
+   own-voice-hidden-cast-looks.test.ts. Add a helper here only when more than one file needs it. */
 import { beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
