@@ -8,6 +8,26 @@ import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
+/* Faults a test sets: a folder that cannot be listed, a cast.json that cannot be written. */
+const failing = vi.hoisted(() => ({ list: '', write: '' }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const readdirSync = (path: string, ...rest: unknown[]) => {
+    if (failing.list && path === failing.list) throw Object.assign(new Error('no'), { code: 'EPERM' });
+    return (actual.readdirSync as (...a: unknown[]) => unknown)(path, ...rest);
+  };
+  return { ...actual, readdirSync };
+});
+vi.mock('../workspace/state-io.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/state-io.js')>();
+  return {
+    ...actual,
+    writeJsonAtomic: async (...args: Parameters<typeof actual.writeJsonAtomic>) => {
+      if (failing.write && args[0] === failing.write) throw new Error('disk full');
+      return actual.writeJsonAtomic(...args);
+    },
+  };
+});
 vi.mock('undici', async (importOriginal) => {
   const actual = await importOriginal<typeof import('undici')>();
   const { writesStagedPt } = await import('../test-utils/staged-sidecar-fetch.js');
@@ -145,7 +165,7 @@ async function keep(t: string, id: string) {
   return kept.body as { voiceId: string; voiceUuid: string };
 }
 /** The request the drawer's Save sends (profile-drawer.test.tsx, "Save names the character"). */
-async function save(t: string, id: string, voiceBefore: Row | null, name?: string) {
+async function save(t: string, id: string, voiceBefore: Row | null, name?: string, status = 204) {
   const row = readRow(t, id);
   const res = await request(app)
     .put(`/api/voices/${row.voiceId ?? id}/override`)
@@ -156,7 +176,8 @@ async function save(t: string, id: string, voiceBefore: Row | null, name?: strin
       characterId: id,
       voiceBefore,
     });
-  expect(res.status, JSON.stringify(res.body)).toBe(204);
+  expect(res.status, JSON.stringify(res.body)).toBe(status);
+  return res.body as { code?: string };
 }
 const pick = (t: string, id: string, voiceId: string, name = 'af_heart') =>
   request(app)
@@ -208,6 +229,7 @@ beforeAll(async () => {
   app.use('/api/voice-library', voiceLibraryRouter);
 });
 beforeEach(() => {
+  Object.assign(failing, { list: '', write: '' });
   for (const dir of ['books', 'voices', 'voice-library'])
     rmSync(join(root, dir), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
@@ -446,9 +468,9 @@ describe('a linked character with a voice of her own', () => {
     writeBook(TWO, [wren(on('w', follows(ONE, 'bob')))]);
     writeBook(THREE, [mara({ ...follows(ONE, 'bob'), ...maras })]);
   };
-  const ways: Array<[string, () => Promise<void>]> = [
+  const ways: Array<[string, () => Promise<unknown>]> = [
     ['design', () => design(TWO, 'wren')],
-    ['Keep and Save', async () => void (await save(TWO, 'wren', { voiceUuid: 'w' }, (await keep(TWO, 'wren')).voiceId))],
+    ['Keep and Save', async () => save(TWO, 'wren', { voiceUuid: 'w' }, (await keep(TWO, 'wren')).voiceId)],
     ['Save alone', () => save(TWO, 'wren', { voiceUuid: 'w' })],
   ];
   const states: Array<[string, () => void]> = [
@@ -523,6 +545,87 @@ describe('a linked character with a voice of her own', () => {
     await design(TWO, 'wren');
     expect([bytes(ONE), bytes(THREE)]).toEqual([before[ONE], before[THREE]]);
   });
+});
+
+/* The drawer names the voice the others are still on, also when it was closed since
+   (profile-drawer.test.tsx, "the voice the series is still on"). */
+describe('a Save that finishes what an earlier one did not', () => {
+  const faults: Array<[string, () => unknown, number]> = [
+    [
+      "another author's folder that cannot be listed",
+      () => mkdirSync((failing.list = join(root, 'books', 'Zora Hale')), { recursive: true }),
+      409,
+    ],
+    ['a book that cannot be read', () => writeFileSync(file(ONE), '{ broken'), 500],
+    ['a write that stops halfway', () => (failing.write = file(THREE)), 500],
+  ];
+  const repair = (books: Record<string, string>) => {
+    Object.assign(failing, { list: '', write: '' });
+    if (bytes(ONE) === '{ broken') writeFileSync(file(ONE), books[ONE]);
+  };
+  /** Save writes the open book's own row whatever the series write answers. */
+  const ownRow = (voice: Row) => {
+    const { characters } = JSON.parse(bytes(TWO)) as { characters: Row[] };
+    writeFileSync(file(TWO), JSON.stringify({ characters: characters.map((c) => ({ ...c, ...voice })) }));
+  };
+
+  it.each(
+    faults.flatMap(([fault, set, status]) =>
+      ['each row has the slot', 'the voice comes through the link'].map((slots) => ({ fault, set, status, slots })),
+    ),
+  )('Keep over a My voice three linked characters share: $fault, $slots', async ({ set, status, slots }) => {
+    await libraryEntry();
+    writePt('qwen-lib-1', 'LIBRARY-VOICE');
+    const theirs = slots === 'each row has the slot' ? onLibrary('lib-1') : {};
+    writeBook(ONE, [bob(onLibrary('lib-1')), person('zed', 'Zed')({ voiceId: 'bob' })]);
+    writeBook(TWO, [wren({ ...theirs, ...follows(ONE, 'bob') })]);
+    writeBook(THREE, [mara({ ...theirs, ...follows(ONE, 'bob') })]);
+    const zed = readRow(ONE, 'zed');
+    const kept = await keep(TWO, 'wren');
+    const { casts } = world();
+    set();
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const answer = await save(TWO, 'wren', { libraryUuid: 'lib-1' }, kept.voiceId, status);
+    quiet.mockRestore();
+    if (status === 409) expect(answer.code).toBe('scan_blind');
+    repair(casts);
+    expect(readRow(THREE, 'mara')).toEqual(JSON.parse(casts[THREE]).characters[0]);
+    ownRow({ voiceUuid: kept.voiceUuid, overrideTtsVoices: { qwen: { name: kept.voiceId } } });
+
+    await save(TWO, 'wren', { libraryUuid: 'lib-1' });
+    expect([played(ONE, 'bob'), played(TWO, 'wren'), played(THREE, 'mara')]).toEqual([NEW, NEW, NEW]);
+    expect([readRow(ONE, 'bob'), readRow(THREE, 'mara')].map((r) => r.overrideTtsVoices.qwen.name)).toEqual([kept.voiceId, kept.voiceId]);
+    expect(readRow(ONE, 'zed')).toEqual(zed);
+    expect(readPt('qwen-lib-1')).toBe('LIBRARY-VOICE');
+  });
+
+  it.each([['the drawer was closed', undefined, 0], ...faults])(
+    'a My voice assigned to a linked character: %s',
+    async (_label, set, status) => {
+      await libraryEntry();
+      writePt('qwen-lib-1', 'LIBRARY-VOICE');
+      writePt('qwen-b', 'BOB-VOICE');
+      for (const [source, before, bobs] of [
+        [bob(on('b')), { voiceUuid: 'b' }, 'BOB-VOICE'],
+        [bob(), null, 'LIBRARY-VOICE'],
+      ] as const) {
+        writeBook(ONE, [source]);
+        writeBook(TWO, [wren(follows(ONE, 'bob'))]);
+        writeBook(THREE, [wren(follows(ONE, 'bob'))]);
+        await assign(TWO, 'wren');
+        if (set) {
+          const { casts } = world();
+          set();
+          const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+          await save(TWO, 'wren', before, undefined, status);
+          quiet.mockRestore();
+          repair(casts);
+        }
+        await save(TWO, 'wren', before);
+        expect([played(ONE, 'bob'), played(TWO, 'wren'), played(THREE, 'wren')]).toEqual([bobs, 'LIBRARY-VOICE', 'LIBRARY-VOICE']);
+      }
+    },
+  );
 });
 
 describe('the edges of the write', () => {

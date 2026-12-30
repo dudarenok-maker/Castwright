@@ -114,7 +114,8 @@ export interface WriteOrigin {
       somebody else than the one the user changed. */
   guessed?: true;
   /** #6609 -- the file of her Qwen voice before the change this write stores, null for no voice.
-      Left out: her voice as it is on disk, also after a design, which writes the slot last. */
+      Left out: her voice as it is on disk. After her first design that is the new one: the landing
+      has written its slot by then (qwen-voice.ts). */
   voiceBefore?: string | null;
 }
 

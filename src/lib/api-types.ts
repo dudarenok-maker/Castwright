@@ -12980,10 +12980,11 @@ export interface operations {
                      */
                     characterId?: string;
                     /**
-                     * @description The Qwen voice `characterId` had before the change this
-                     *     request stores, null for none (#6609): the rows that play it
-                     *     change with her. Left out: her voice as it is on disk. Not read with `scope: 'book'` or
-                     *     without `characterId`.
+                     * @description The Qwen voice `characterId` had before the first change
+                     *     that has not reached the series yet, null for none (#6609):
+                     *     the rows that play it change with her. Left out: her voice
+                     *     as it is on disk. Not read with `scope: 'book'` or without
+                     *     `characterId`.
                      */
                     voiceBefore?: {
                         voiceUuid?: string;

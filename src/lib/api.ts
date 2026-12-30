@@ -655,7 +655,8 @@ export interface VoiceOverrideScope {
   bookId?: string;
   /** The character of `bookId` the write starts at: more than one can be on the voice id (#6604). */
   characterId?: string;
-  /** Series scope (#6609): the Qwen voice that character had before this change, null for none. */
+  /** Series scope (#6609): the Qwen voice that character had before the first change that has not
+      reached the series yet, null for none. */
   voiceBefore?: { voiceUuid?: string; libraryUuid?: string } | null;
 }
 export interface StreamArgs {

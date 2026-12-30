@@ -55,6 +55,7 @@ import { VoiceEnginePicker, type EngineChoice } from '../components/voice-engine
 import { EmotionVariantDesigner } from '../components/emotion-variant-designer';
 import { UnlinkAliasDialog, type UnlinkDestination } from './unlink-alias-dialog';
 import { VoiceCompareModal } from './voice-compare-modal';
+import { noteSeriesSaved, noteVoiceChange, voiceBeforeOf, voiceKey } from './voice-before';
 import { CharacterSearchPicker } from '../components/character-search-picker';
 import { castActions } from '../store/cast-slice';
 import {
@@ -445,17 +446,20 @@ export function ProfileDrawer({
       (ownCardVoice?.ttsVoice?.provider === 'qwen' ? ownCardVoice.ttsVoice.name : null) ??
       null,
   );
-  /* #6609 — the Qwen voice as the drawer opened it, null for none. The server decides which other
-     rows a Save reaches, and a design or an assigned voice has replaced this one by then. */
-  const [voiceBefore] = useState(() =>
-    designedVoiceId === null
-      ? null
-      : {
-          voiceUuid: character.voiceUuid ?? ownCardVoice?.voiceUuid,
-          libraryUuid: (character.overrideTtsVoices?.qwen ?? ownCardVoice?.overrideTtsVoices?.qwen)
-            ?.libraryUuid,
-        },
-  );
+  /* #6609 — the Qwen voice as the drawer opened it. The server decides which other rows a Save
+     reaches, and needs the voice they are still on: every change below is noted (voice-before.ts). */
+  const [openedVoice] = useState(() => ({
+    name: designedVoiceId,
+    voice:
+      designedVoiceId === null
+        ? null
+        : {
+            voiceUuid: character.voiceUuid ?? ownCardVoice?.voiceUuid,
+            libraryUuid: (character.overrideTtsVoices?.qwen ?? ownCardVoice?.overrideTtsVoices?.qwen)
+              ?.libraryUuid,
+          },
+  }));
+  const beforeKey = voiceKey(bookId, character);
   /* #6259 — a redesign was approved in this drawer: its voice can have the name of a borrowed one. */
   const redesignApprovedRef = useRef(false);
   /* srv-43: voiceUuid of the just-designed or just-approved voice, seeded
@@ -572,6 +576,7 @@ export function ProfileDrawer({
          off `written` makes the optimistic write settle on what the server
          actually persisted. */
       const routedEngine = engineForModelKey(intendedModelKey);
+      noteVoiceChange(beforeKey, openedVoice, `qwen-${entry.voiceUuid}`);
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
       const mirror = () => {
         for (const engine of written) {
@@ -637,6 +642,7 @@ export function ProfileDrawer({
       const { cleared } = await dispatch(
         unassignVoice({ voiceUuid, bookId, characterId: character.id }),
       ).unwrap();
+      if (cleared.includes('qwen')) noteVoiceChange(beforeKey, openedVoice, null);
       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
       /* #6283 — the server removes the mark only when it took a voice away. */
       if (cleared.length > 0) {
@@ -1658,6 +1664,7 @@ export function ProfileDrawer({
                     setPersona(approvedPersona);
                     setDesignedVoiceId(voiceId);
                     redesignApprovedRef.current = true;
+                    noteVoiceChange(beforeKey, openedVoice, voiceId);
                     designPreviewUrlRef.current = previewUrl;
                     /* srv-43: seed the uuid so "Play 12s" can resolve the
                        uuid-keyed cache entry before the next cast refetch. */
@@ -2446,6 +2453,8 @@ export function ProfileDrawer({
                    row the server passes over whoever is somebody else (#6609). */
                 const ownRowOnly = borrowsLink;
                 if (ownRowOnly) next.sharedVoiceId = undefined; // #6283
+                const voiceBefore = voiceBeforeOf(beforeKey, openedVoice);
+                if (!ownRowOnly) noteVoiceChange(beforeKey, openedVoice, qwenVoiceId);
                 void api
                   .setVoiceOverride(
                     ownRowOnly ? character.id : (voice?.id ?? character.voiceId ?? character.id),
@@ -2454,6 +2463,9 @@ export function ProfileDrawer({
                       ? { scope: 'book', bookId }
                       : { scope: 'series', bookId, characterId: character.id, voiceBefore },
                   )
+                  .then(() => {
+                    if (!ownRowOnly) noteSeriesSaved(beforeKey, qwenVoiceId, next);
+                  })
                   .catch((err: unknown) => {
                     if (ownRowOnly) {
                       dispatch(

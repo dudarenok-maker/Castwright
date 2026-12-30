@@ -21,6 +21,7 @@ import { configSlice } from '../store/config-slice';
 import { haltActiveGeneration } from '../store/queue-thunks';
 import { seedSameCardPersona } from '../test/seed-same-card-persona';
 import { useAppSelector } from '../store';
+import { _resetVoiceBeforeForTests } from './voice-before';
 import { ProfileDrawer, type PriorMergeCandidate } from './profile-drawer';
 import {
   playSampleWithAutoLoad,
@@ -176,6 +177,9 @@ function makeStore({ baseVoices, voices, libraryBook, myVoices, libraryStatus }:
   if (libraryBook) store.dispatch(librarySlice.actions.addBook(libraryBook));
   return store;
 }
+
+/* What the drawer remembers per tab must not reach the next test. */
+beforeEach(() => _resetVoiceBeforeForTests());
 
 function renderDrawer(
   character: Character,
@@ -4874,10 +4878,10 @@ describe('ProfileDrawer - Save names the character and her earlier voice (#6609)
   });
   const bobsCard = (uuid: string) => card(uuid, { bookId: 'book-0', characterId: 'bob' });
 
-  function open(character: Character, voice?: Voice, myVoices?: VoiceLibraryEntry[]) {
+  function open(character: Character, voice?: Voice, myVoices?: VoiceLibraryEntry[], bookId = 'book-1') {
     setVoiceOverride.mockClear();
     const onSave = vi.fn();
-    const utils = renderDrawer(character, { voice, myVoices, bookId: 'book-1', onSave, live: true });
+    const utils = renderDrawer(character, { voice, myVoices, bookId, onSave, live: true });
     const save = () => {
       fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
       return onSave.mock.calls[0][0] as Character;
@@ -5015,6 +5019,136 @@ describe('ProfileDrawer - Save names the character and her earlier voice (#6609)
     }
     expectLinkKept(drawer.save(), row);
     expect(setVoiceOverride.mock.calls).toEqual([series(id, name, null)]);
+  });
+
+  /* A series write that failed, and a change that was not saved, leave the other rows on the voice
+     she had: the next Save still names that one (voice-before.ts). */
+  describe('the voice the series is still on', () => {
+    const row = { ...linked, ...slot('u-bob') };
+    const before = { voiceUuid: 'u-bob' };
+    const scanBlind = Object.assign(new Error('A folder could not be read. Try again in a moment.'), {
+      status: 409,
+      body: { code: 'scan_blind' },
+    });
+    const sent = () => setVoiceOverride.mock.calls.map((c) => (c[2] as { voiceBefore: unknown }).voiceBefore);
+    async function pick(voiceUuid: string) {
+      assignLibraryVoice.mockResolvedValueOnce({ updated: 1, written: ['qwen'] });
+      await act(async () => fireEvent.click(screen.getByTestId(`profile-drawer-my-voice-${voiceUuid}`)));
+    }
+    const second = { ...libraryVoice, voiceUuid: 'lib2', name: 'Second voice' };
+    const reopen = (drawer: Opened, now?: Character, bookId?: string) => {
+      const inStore = drawer.store.getState().cast.characters[0];
+      drawer.unmount();
+      return open(now ?? inStore, undefined, [libraryVoice, second], bookId);
+    };
+
+    it.each([
+      ['a folder that could not be read', scanBlind],
+      ['a 500', Object.assign(new Error('Override update failed.'), { status: 500 })],
+      ['no answer', new Error('network down')],
+    ])('is sent again after a Keep and a Save that failed: %s', async (_label, err) => {
+      const first = open(row);
+      await keep(first, 'qwen-u-new', 'u-new');
+      setVoiceOverride.mockRejectedValueOnce(err);
+      const saved = first.save();
+      await waitFor(() => expect(selectToasts(first.store.getState())).toHaveLength(1));
+
+      const again = reopen(first, saved);
+      setVoiceOverride.mockRejectedValueOnce(err);
+      again.save();
+      await waitFor(() => expect(selectToasts(again.store.getState())).toHaveLength(1));
+      expect(sent()).toEqual([before]);
+
+      const third = reopen(again, saved);
+      third.save();
+      expect(sent()).toEqual([before]);
+      await act(async () => {});
+
+      /* That one worked: the series is on the new voice. */
+      reopen(third, saved).save();
+      expect(sent()).toEqual([{ voiceUuid: 'u-new' }]);
+    });
+
+    it('is sent when a My voice was assigned and the drawer closed', async () => {
+      const first = open(row, undefined, [libraryVoice, second]);
+      await pick('lib1');
+      const again = reopen(first);
+      await pick('lib2');
+      reopen(again).save();
+      expect(setVoiceOverride.mock.calls).toEqual([series('bob', 'qwen-lib2', before)]);
+    });
+
+    it('is null when she had no voice', async () => {
+      const first = open(linked, undefined, [libraryVoice, second]);
+      await pick('lib1');
+      reopen(first).save();
+      expect(sent()).toEqual([null]);
+    });
+
+    /* A Keep changes the uuid of the row and leaves its slot: so it comes back from the server. */
+    it.each([
+      ['the row as the page has it', undefined],
+      ['the row read again from the server', { ...row, voiceUuid: 'u-new' }],
+    ])('is sent when a Keep was not saved: %s', async (_label, now) => {
+      const first = open(row);
+      await keep(first, 'qwen-u-new', 'u-new');
+      reopen(first, now).save();
+      expect(sent()).toEqual([before]);
+    });
+
+    it('is null after a first design whose Save failed', async () => {
+      const first = open(linked);
+      await designWhileOpen(first);
+      setVoiceOverride.mockRejectedValueOnce(scanBlind);
+      const saved = first.save();
+      await waitFor(() => expect(selectToasts(first.store.getState())).toHaveLength(1));
+      reopen(first, saved).save();
+      expect(sent()).toEqual([null]);
+    });
+
+    it('is sent when her My voice was removed and the drawer closed', async () => {
+      const onLibrary = { overrideTtsVoices: { qwen: { name: 'qwen-lib1', libraryUuid: 'lib1' } } };
+      const first = open({ ...linked, ...onLibrary }, undefined, [libraryVoice, second]);
+      unassignLibraryVoice.mockResolvedValueOnce({ cleared: ['qwen'] });
+      fireEvent.click(screen.getByTestId('profile-drawer-remove-my-voice'));
+      await waitFor(() =>
+        expect(first.store.getState().cast.characters[0].overrideTtsVoices?.qwen).toBeUndefined(),
+      );
+      const again = reopen(first);
+      await pick('lib2');
+      again.save();
+      expect(sent()).toEqual([{ libraryUuid: 'lib1' }]);
+    });
+
+    it.each([
+      ['her voice was changed elsewhere', { ...linked, ...slot('u-third') }, undefined, 'u-third'],
+      [
+        'she has another link',
+        { ...row, matchedFrom: { bookId: 'book-9', characterId: 'bob', confidence: 1 }, ...slot('u-new') },
+        undefined,
+        'u-new',
+      ],
+      ['the same id in another book', { ...linked, ...slot('u-new') }, 'book-2', 'u-new'],
+    ])('is not used when %s', async (_label, now, bookId, uuid) => {
+      const first = open(row);
+      await keep(first, 'qwen-u-new', 'u-new');
+      reopen(first, now, bookId).save();
+      expect(sent()).toEqual([{ voiceUuid: uuid }]);
+    });
+
+    it('a voice picked while the Save before it was still running starts from the saved one', async () => {
+      const first = open(row);
+      await keep(first, 'qwen-u-new', 'u-new');
+      let answer = () => {};
+      setVoiceOverride.mockImplementationOnce(() => new Promise((ok) => (answer = () => ok({}))));
+      const saved = first.save();
+      const again = reopen(first, saved);
+      await pick('lib1');
+      const third = reopen(again);
+      await act(async () => answer());
+      third.save();
+      expect(sent()).toEqual([{ voiceUuid: 'u-new' }]);
+    });
   });
 
   it('not linked, the voice id of somebody else, no shared mark', () => {
