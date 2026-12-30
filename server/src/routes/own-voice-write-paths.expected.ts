@@ -316,17 +316,17 @@ export const EXPECTED: Record<string, string> = {
   "emotion variant | linked own holder-here":
     "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW+angry kokoro=-",
   "emotion variant | linked own no-slot":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=qwen-wren+angry kokoro=-",
+    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW+angry kokoro=-",
   "emotion variant | linked own no-slot holder-here":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=qwen-wren+angry kokoro=-",
+    "200 | id=- shared=- own=- from=Book Zero factors=y state=reused uuid=NEW qwen=NEW+angry kokoro=-",
   "emotion variant | linked shared":
     "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren+angry kokoro=- | holder: id=- shared=- own=- from=- factors=- state=- uuid=wren qwen=wren+angry kokoro=-",
   "emotion variant | linked shared holder-here":
     "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren+angry kokoro=- | holder: id=- shared=- own=- from=- factors=- state=- uuid=wren qwen=wren+angry kokoro=-",
   "emotion variant | linked shared no-slot":
-    "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=- qwen=qwen-wren+angry kokoro=-",
+    "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=zero qwen=zero+angry kokoro=-",
   "emotion variant | linked shared no-slot holder-here":
-    "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=- qwen=qwen-wren+angry kokoro=-",
+    "200 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=zero qwen=zero+angry kokoro=-",
   "emotion variant | unlinked own":
     "200 | id=- shared=- own=- from=- factors=- state=tuned uuid=NEW qwen=NEW+angry kokoro=-",
   "emotion variant | unlinked own holder-here":
