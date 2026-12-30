@@ -483,10 +483,10 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
       plantUnfinishedChapterChange();
       /* The older copy: the chapter list from before the change. */
       writeFileSync(file('state.json.bak.1'), stateBefore.replace(TITLE, 'Older Title'));
-      rmSync(localDir(), { recursive: true, force: true });
+      rmSync(localDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       vi.spyOn(console, 'warn').mockImplementation(() => {});
     });
-    afterEach(() => rmSync(localDir(), { recursive: true, force: true }));
+    afterEach(() => rmSync(localDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
     async function expectCorrectBackup(res: { status: number; body: Buffer }): Promise<void> {
       expect(res.status).toBe(200);
