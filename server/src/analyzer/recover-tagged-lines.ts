@@ -20,7 +20,13 @@
    keep a 0-line speaker that the prose clearly tags (backstop for speakers whose
    quote isn't narrator-adjacent and so can't be flipped). Pure — no I/O. */
 
-import { grammarFor, tagRegexesFor, verbBeatRegexFor, isQuoteBearing } from './tag-grammar.js';
+import {
+  grammarFor,
+  tagRegexesFor,
+  tagScanRegexesFor,
+  verbBeatRegexFor,
+  isQuoteBearing,
+} from './tag-grammar.js';
 import { stripAudioTagsKeepingLines } from '../parsers/audio-tags.js';
 
 interface Sentence {
@@ -125,7 +131,8 @@ export function taggedSpeakerIds(
     adjacency rule they are never flipped, though they open with a dash (#6841).
     `startsNewParagraph` says that the sentence at an index is proven to stand in a later
     paragraph than the one before it: it is then not taken as the speech after a tag (#6888).
-    A tag that ends in a colon introduces the line in the next paragraph, which is taken. */
+    A tag that ends in a colon introduces the line in the next paragraph, which is taken, unless
+    another tag behind it in the sentence does not name the same speaker. */
 export function recoverTaggedNarratorLines<T extends Sentence>(
   sentences: T[],
   roster: RosterChar[],
@@ -176,6 +183,12 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
     return { sentences: out, flipped, byId };
   }
 
+  const scanRes = tagScanRegexesFor(g);
+  const tagsAnother = (text: string, id: string): boolean =>
+    scanRes.some((re) =>
+      [...text.matchAll(re)].some((m) => resolveNameToId(m[1], nameToId, stop) !== id),
+    );
+
   // 'adjacent' (es/ru/fr/de) — preceding-first; following only under the interrupted
   // signature (S+1 not itself immediately followed by its own tag). Never flip S.
   const verbBeat = verbBeatRegexFor(g);
@@ -196,7 +209,10 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
     const prev = out[i - 1];
     const next = out[i + 1];
     if (qualifies(prev, i - 1, chapterId)) flipQ(prev, id);
-    const leadsIn = LEADS_IN_RE.test(stripAudioTagsKeepingLines(out[i].text));
+    /* The colon is the last tag's: `When Vera asked, Anton said:` introduces Anton's line. */
+    const leadsIn =
+      LEADS_IN_RE.test(stripAudioTagsKeepingLines(out[i].text)) &&
+      !tagsAnother(out[i].text.slice(m.index + m[0].length), id);
     if (qualifies(next, i + 1, chapterId) && (leadsIn || !startsNewParagraph(i + 1))) {
       const after = out[i + 2];
       const afterIsTag = !!after && after.chapterId === chapterId && verbBeat.test(after.text);

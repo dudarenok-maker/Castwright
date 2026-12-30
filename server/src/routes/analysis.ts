@@ -3807,7 +3807,7 @@ function paragraphStarts(
     it has as speech too are kept only where the reply lines up well enough to place them.
 
     #6888 — the line after a tag is taken only in the tag's own paragraph (`paragraphStarts`),
-    in every language whose tags take it ('adjacent'). */
+    or behind a tag that ends in a colon, in every language whose tags take it ('adjacent'). */
 export function recoverNarratorLines(args: {
   sentences: SentenceOutput[];
   characters: CharacterOutput[];
