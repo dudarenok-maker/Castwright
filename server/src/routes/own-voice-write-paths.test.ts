@@ -4437,4 +4437,55 @@ describe('the save after a design leaves other people\'s rows alone (#6609)', ()
     await run('full-cast job');
     expect(readRow('Book Three', 'wren').ttsEngine).toBe('qwen');
   });
+
+  /* The request the drawer's Save now sends for these rows: her own id, this book only. */
+  const saveFromDrawer = async () => {
+    const name = readRow('Book Two', 'wren').overrideTtsVoices.qwen.name;
+    const res = await request(app)
+      .put('/api/voices/wren/override')
+      .send({ override: { engine: 'qwen', name }, scope: 'book', bookId: bookId('Book Two') });
+    expect(res.status).toBe(200);
+  };
+
+  it.each([
+    ['row 21, linked, Bob has a voice', true, true],
+    ['row 21, linked, Bob has none', true, false],
+    ['row 58, not linked, Bob has a voice', false, true],
+    ['row 58, not linked, Bob has none', false, false],
+  ])('design and Save leave the others byte for byte: %s', async (_label, linked, bobVoiced) => {
+    writePt('qwen-wren-uuid', 'WREN-VOICE');
+    if (bobVoiced) writePt('qwen-b-uuid', 'BOB-VOICE');
+    const theirs = (extra: (e: Row) => Row) => extra(bobVoiced ? onUuid('b-uuid') : {});
+    series(
+      wren(onUuid('wren-uuid', linked ? linkToBob() : {})),
+      theirs(bob),
+      theirs(mara),
+    );
+    const before = others();
+    await run('single design');
+    await saveFromDrawer();
+    expect(others()).toEqual(before);
+    if (bobVoiced) expect(readPt('qwen-b-uuid')).toBe('BOB-VOICE');
+  });
+
+  it('a linked first design: the Save adds nothing to Bob, and Mara gets nothing', async () => {
+    series(wren(linkToBob()), bob(), mara());
+    const maraBefore = bytes('Book Three');
+    await run('single design');
+    const bobDesigned = bytes('Book One');
+    expect(readRow('Book One', 'bob').voiceUuid).toBe(readRow('Book Two', 'wren').voiceUuid);
+    await saveFromDrawer();
+    expect(bytes('Book One')).toBe(bobDesigned);
+    expect(bytes('Book Three')).toBe(maraBefore);
+  });
+
+  it('an ordinary series: design and Save leave both books with the slot and uuid', async () => {
+    series(wren({ voiceId: undefined }), bob(), wren({ voiceId: undefined }));
+    await run('single design');
+    await saveFromDrawer();
+    const [here, there] = [readRow('Book Two', 'wren'), readRow('Book Three', 'wren')];
+    expect(here.voiceUuid).toBeTruthy();
+    expect(there.voiceUuid).toBe(here.voiceUuid);
+    expect(there.overrideTtsVoices.qwen.name).toBe(here.overrideTtsVoices.qwen.name);
+  });
 });

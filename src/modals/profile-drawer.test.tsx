@@ -2103,7 +2103,7 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
     expect(drawerAside!.contains(overlay)).toBe(false);
   });
 
-  it('on Save writes ttsEngine=qwen + the qwen override series-scoped', async () => {
+  it('on Save after a first design writes ttsEngine=qwen + the qwen override to her row', async () => {
     setVoiceOverride.mockClear();
     const onSave = vi.fn();
     const char = {
@@ -2133,11 +2133,11 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
     expect(saved.ttsEngine).toBe('qwen');
     expect(saved.overrideTtsVoices?.qwen?.name).toBe('qwen-halloran');
 
-    /* Series-scoped override write fired with scope:'series' + bookId. */
+    /* #6609 -- the design already saved and shared the voice; the page writes her row. */
     expect(setVoiceOverride).toHaveBeenCalledWith(
-      'v_hal',
+      'halloran',
       { engine: 'qwen', name: 'qwen-halloran' },
-      { scope: 'series', bookId: 'book-1', characterId: 'halloran' },
+      { scope: 'book', bookId: 'book-1' },
     );
   });
 
@@ -2147,7 +2147,13 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
     setVoiceOverride.mockClear();
     setVoiceOverride.mockRejectedValueOnce(err);
     const onSave = vi.fn();
-    const char = { ...baseChar, voiceId: 'v_hal', voiceStyle: 'a steady adult voice' };
+    /* #6609 -- a voice shared on purpose still writes the series after a first design. */
+    const char = {
+      ...baseChar,
+      voiceId: 'v_hal',
+      sharedVoiceId: 'v_hal',
+      voiceStyle: 'a steady adult voice',
+    };
     const { store } = renderWithBook(char, onSave);
     selectQwen();
     fireEvent.click(screen.getByTestId('qwen-design-voice'));
@@ -4719,13 +4725,14 @@ describe('ProfileDrawer — a row on a shared voice (#6283)', () => {
     expect(setVoiceOverride).not.toHaveBeenCalled();
   });
 
-  it('control: a linked row with no mark still writes the series on an unchanged Save', () => {
+  it('a linked row with a voice of her own and no mark is written alone on an unchanged Save', () => {
     open({
       ...sharedRow,
       sharedVoiceId: undefined,
       matchedFrom: { bookId: 'book-0', characterId: 'v_src', confidence: 1 },
     }).save();
-    expect(setVoiceOverride.mock.calls[0]?.[2]).toEqual({ scope: 'series', bookId: 'book-1', characterId: 'halloran' });
+    expect(setVoiceOverride.mock.calls[0]?.[0]).toBe('halloran');
+    expect(setVoiceOverride.mock.calls[0]?.[2]).toEqual({ scope: 'book', bookId: 'book-1' });
   });
 
   it('saved after its voice name changed, it writes the shared id', async () => {
@@ -4831,5 +4838,169 @@ describe('ProfileDrawer - an unchanged Save on a row with a shared-voice mark (#
     expect(next.matchFactors).toEqual(linked ? [] : undefined);
     expect(next.voiceState).toBe('tuned'); // every Save writes it, as on main
     expect(next.voiceId).toBe(mark === 'ownVoiceId' && slot ? undefined : 'v_hal');
+  });
+});
+
+/* #6609 -- Save names Wren's own row when a series write could reach Bob, whose voice id she carries. */
+describe('ProfileDrawer - Save names the row it writes (#6609)', () => {
+  const slot = (uuid: string) => ({ voiceUuid: uuid, overrideTtsVoices: { qwen: { name: `qwen-${uuid}` } } });
+  const wren: Character = { ...baseChar, ttsEngine: 'qwen', voiceId: 'bob' };
+  const linked: Character = {
+    ...wren,
+    matchedFrom: { bookId: 'book-0', characterId: 'bob', confidence: 1 },
+  };
+  const card = (uuid: string, owner: { bookId: string; characterId: string }): Voice => ({
+    id: 'bob',
+    character: 'Bob',
+    bookTitle: 'Book',
+    bookId: owner.bookId,
+    attributes: [],
+    gradient: ['#3C194F', '#0F0E0D'],
+    usedIn: 2,
+    source: 'library',
+    voiceOwner: { ...owner, character: 'Bob' },
+    ttsVoice: { provider: 'qwen', name: `qwen-${uuid}`, description: 'Designed voice' },
+    ...slot(uuid),
+  });
+  const bobsCard = (uuid: string) => card(uuid, { bookId: 'book-0', characterId: 'bob' });
+
+  function open(character: Character, voice?: Voice) {
+    setVoiceOverride.mockClear();
+    const onSave = vi.fn();
+    const utils = renderDrawer(character, { voice, bookId: 'book-1', onSave, live: true });
+    const save = () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+      return onSave.mock.calls[0][0] as Character;
+    };
+    return { ...utils, save };
+  }
+  type Opened = ReturnType<typeof open>;
+
+  async function designWhileOpen({ store }: Opened, name = 'qwen-halloran') {
+    act(() => {
+      store.dispatch(castActions.setQwenOverrideName({ characterId: 'halloran', voiceId: name }));
+    });
+    await waitFor(() => expect(screen.getByTestId('qwen-designed-confirm')).toBeTruthy());
+  }
+
+  async function keep({ store }: Opened, voiceId: string, voiceUuid: string) {
+    promoteQwenVoice.mockClear();
+    promoteQwenVoice.mockResolvedValueOnce({ voiceId, url: '/p.mp3', voiceUuid });
+    const job = { bookId: 'book-1', characterId: 'halloran' };
+    act(() => {
+      store.dispatch(
+        castDesignActions.beginSingle({
+          ...job,
+          name: 'Captain Halloran',
+          mode: 'redesign',
+          lastTickAt: 1,
+        }),
+      );
+      store.dispatch(
+        castDesignActions.previewReady({
+          ...job,
+          previewVoiceId: 'qwen-halloran-preview',
+          previewUrl: '/preview.mp3',
+          persona: 'a calm alto',
+          lastTickAt: 2,
+        }),
+      );
+    });
+    fireEvent.click(await screen.findByTestId('voice-compare-approve'));
+    await waitFor(() => expect(screen.queryByTestId('voice-compare-overlay')).toBeNull());
+  }
+
+  const ownRow = (name: string) => [
+    'halloran',
+    { engine: 'qwen', name },
+    { scope: 'book', bookId: 'book-1' },
+  ];
+  const series = (id: string, name: string) => [
+    id,
+    { engine: 'qwen', name },
+    { scope: 'series', bookId: 'book-1', characterId: 'halloran' },
+  ];
+  const expectLinkKept = (next: Character, before: Character) => {
+    expect(next.matchedFrom).toEqual(before.matchedFrom);
+    expect(next.voiceId).toBe(before.voiceId);
+  };
+
+  it('linked, a voice of her own beside Bob\'s card, after an approved redesign: her row', async () => {
+    const row = { ...linked, ...slot('u-wren') };
+    const drawer = open(row, bobsCard('u-bob'));
+    await keep(drawer, 'qwen-u-wren', 'u-wren');
+    expectLinkKept(drawer.save(), row);
+    expect(setVoiceOverride.mock.calls).toEqual([ownRow('qwen-u-wren')]);
+  });
+
+  it('linked, a voice of her own, Bob has none so the card is hers: her row', () => {
+    const row = { ...linked, ...slot('u-wren') };
+    const drawer = open(row, card('u-wren', { bookId: 'book-1', characterId: 'halloran' }));
+    expectLinkKept(drawer.save(), row);
+    expect(setVoiceOverride.mock.calls).toEqual([ownRow('qwen-u-wren')]);
+  });
+
+  it('linked, the voice lent by the mark: the series, also after a Keep', async () => {
+    const lent = { ttsEngine: 'qwen' as const, ...slot('u-bob') };
+    const row = { ...linked, ...lent, borrowedVoice: lent };
+    const drawer = open(row);
+    await keep(drawer, 'qwen-u-bob', 'u-bob');
+    expectLinkKept(drawer.save(), row);
+    expect(setVoiceOverride.mock.calls).toEqual([series('bob', 'qwen-u-bob')]);
+  });
+
+  it('linked, the voice lent by the uuid of Bob\'s card: the series', () => {
+    const row = { ...linked, ...slot('u-bob') };
+    const drawer = open(row, bobsCard('u-bob'));
+    expectLinkKept(drawer.save(), row);
+    expect(setVoiceOverride.mock.calls).toEqual([series('bob', 'qwen-u-bob')]);
+  });
+
+  it.each([
+    ['linked', linked],
+    ['an ordinary row on her own id', { ...wren, voiceId: 'halloran' }],
+  ])('no voice on opening, designed while open: her row (%s)', async (_label, row) => {
+    const drawer = open(row);
+    await designWhileOpen(drawer);
+    expectLinkKept(drawer.save(), row);
+    expect(setVoiceOverride.mock.calls).toEqual([ownRow('qwen-halloran')]);
+  });
+
+  it('not linked, the voice id of somebody else, no shared mark: her row', () => {
+    const row = { ...wren, ...slot('u-wren') };
+    const drawer = open(row);
+    expectLinkKept(drawer.save(), row);
+    expect(setVoiceOverride.mock.calls).toEqual([ownRow('qwen-u-wren')]);
+  });
+
+  it('a voice shared on purpose keeps the series write after a first design', async () => {
+    const drawer = open({ ...wren, sharedVoiceId: 'bob' });
+    await designWhileOpen(drawer);
+    expect(drawer.save().sharedVoiceId).toBe('bob');
+    expect(setVoiceOverride.mock.calls).toEqual([series('bob', 'qwen-halloran')]);
+  });
+
+  it('a voice shared on purpose with a link, saved unchanged, writes nothing', () => {
+    const drawer = open({ ...linked, sharedVoiceId: 'bob', ...slot('u-bob') });
+    expect(drawer.save().sharedVoiceId).toBe('bob');
+    expect(setVoiceOverride).not.toHaveBeenCalled();
+  });
+
+  it('linked, no voice on opening, a voice that came through Keep: the series', async () => {
+    const drawer = open(linked);
+    await keep(drawer, 'qwen-u-new', 'u-new');
+    expectLinkKept(drawer.save(), linked);
+    expect(setVoiceOverride.mock.calls).toEqual([series('bob', 'qwen-u-new')]);
+  });
+
+  it('a failed one-row write for a linked row is told as her voice, not the series', async () => {
+    const drawer = open({ ...linked, ...slot('u-wren') });
+    setVoiceOverride.mockRejectedValueOnce(new Error('offline'));
+    drawer.save();
+    await waitFor(() =>
+      expect(selectToasts(drawer.store.getState()).map((t) => t.message)).toEqual([
+        'The voice of Captain Halloran may not have been saved. Open the character again to check.',
+      ]),
+    );
   });
 });
