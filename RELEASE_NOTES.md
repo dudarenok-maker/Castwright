@@ -32,6 +32,7 @@
 - **Designing a voice no longer changes a linked character who was left on the old voice.** (#6597)
 - **An emotion for a character who speaks with a linked voice is now made from that voice.** Before, the design could stop with an error, or the character could switch to an old voice of hers. (#6821)
 - **Re-voicing a character in the whole series no longer changes somebody else who only shared her voice.** The same is true when you design a voice before you confirm the book's cast. (#6597)
+- **Re-voicing a series now changes nothing when the new voice's file is missing, in two more cases.** One is a character who speaks through a link to a book that can't be read right now. The other is a character on Kokoro, or another engine, whose own voice from My voices is gone. Before, they could be left without a voice. (#6798)
 - **In Chinese books, spoken lines now stay with the person who says them.** A line could go to whoever spoke next. Analyse a book again to get this. (#6491)
 - **Analysis with a Gemini model gets fewer broken answers.** Castwright now asks for its short answers in a fixed shape, so fewer have to be asked for again. This is the new “auto” choice for Gemini structured output; a mode you set yourself is left as it is. (#6658)
 - **Kokoro no longer stops the voice engine when Castwright is in a folder with a long path, and it now works when your Windows user name or folder has accents or other special letters.** (#6394)
