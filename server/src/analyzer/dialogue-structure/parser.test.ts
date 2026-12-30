@@ -3325,6 +3325,8 @@ describe('parser — review of PR #6863', () => {
     ['nobody', '「老人家，這是哪裡？」牌上是「王明道場」四字。'],
     ['nobody', '“快走！”纸上只有“问心无愧”四字，王明愣住了。'],
     ['nobody', '「快走！」紙上只有「問心無愧」四字，王明愣住了。'],
+    /* A written word cuts no search: only its blanked inside keeps the verb out. */
+    ['nobody', '“快走！”墙上写着“问心无愧”四字，王明愣住了。'],
     ['nobody', '“懂了吗？”师父看着他。王明想起“道”字，默然。'],
     ['nobody', '「懂了嗎？」師父看著他。王明想起「道」字，默然。'],
   ])('a mentioned word names nobody (%s): %s', (who, body) => {
@@ -3341,6 +3343,12 @@ describe('parser — review of PR #6863', () => {
     ),
     '王明想起“娘”字，脱口而出。',
     '王明想起「娘」字，脫口而出。',
+    '王明想起“芝麻开门”四字，念了出来。',
+    '王明想起「芝麻開門」四字，唸了出來。',
+    '王明想起“娘”字，那字就从嘴里蹦了出来。',
+    '王明想起“娘”字，终于从喉咙里挤了出来。',
+    /* The sound stands in front of the term only. */
+    '王明大吼一声，这“滚”字用的是全身力气。',
     '王明想起“芝麻开门”四字，冲着石壁吼了出来。',
     '王明想起「芝麻開門」四字，衝著石壁吼了出來。',
     '王明猛然记起“投降”二字，嚷了起来。',
@@ -3375,6 +3383,8 @@ describe('parser — review of PR #6863', () => {
     '王明想起「娘」字，低聲說了一遍。',
     '王明急了，那“滚”字用力一甩。',
     '王明急了，那「滾」字用力一甩。',
+    /* A smile in the term's own clause. */
+    '王明想起“娘”字笑了。',
   ])('stays speech: %s', (body) => {
     expect(speech(body)).toHaveLength(1);
   });

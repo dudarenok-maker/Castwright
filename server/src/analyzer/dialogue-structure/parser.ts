@@ -1220,7 +1220,7 @@ const OPENING_POINTER_RE = new RegExp(`(?:^|[，,。！？!?；;：:\\n])\\s*${P
 const REMARK_ON_WORD_RE = /^用[得的]/u;
 /* A sound let out in the same sentence voices the piece, whatever it points at. No 叫出: 叫
    is a verb of saying. */
-const VOICED_RE = /[发發]出|[脱脫]口|迸出|吐出|[挤擠]出|蹦出|喝出|嚷|吼|[念唸]出/u;
+const VOICED_RE = /(?:[发發]|迸|吐|[挤擠]|蹦|喝|[念唸])了?出|[脱脫]口|嚷|吼/u;
 
 /* The end of `text` behind its last `stop` mark. A loop: `/[^…]*$/` starts again at every
    character, which is quadratic on a long clause. */
