@@ -36,6 +36,7 @@ import {
   nameUnreadableSeriesBook,
   readRowForDesign,
 } from './qwen-voice.js';
+import { designWritesRowOnly } from '../workspace/design-write-scope.js';
 import { applyOverrideToCastFiles, hasClonedSlotAmongMatches } from './voices.js';
 import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import { isLockAcquisitionTimeout, requestFailureMessage, requestFailureMessageFs } from '../workspace/file-lock.js';
@@ -147,6 +148,9 @@ async function runSingleDesign(
     registerProgressToken(progressToken, job);
     const progressUrl = `${serverLoopbackBaseUrl()}/api/internal/design-progress`;
 
+    /* #6609 -- asked before the design: it may change her slot and uuid. */
+    const rowOnly = !job.preview && (await designWritesRowOnly(job.bookDir, character, seriesFilter));
+
     const { voiceId, url, voiceUuid, separated, seriesShared } = await designQwenVoiceForCharacter({
       bookId: job.bookId,
       bookDir: job.bookDir,
@@ -185,15 +189,16 @@ async function runSingleDesign(
     /* First design: auto-persist exactly as the bulk job does. fs-61 —
        pass job.bookDir so a standalone (no seriesFilter) writes ONLY this
        book instead of sweeping every book in the workspace sharing the
-       same bare character id (e.g. "narrator"). */
-    const matchKey = character.voiceId ?? character.id;
+       same bare character id (e.g. "narrator").
+       #6609 -- or only her row, by her own id, when the voice id is somebody else's. */
+    const matchKey = rowOnly ? job.characterId : (character.voiceId ?? character.id);
     /* F8 — a design the core did not share with the series (its book's cast is not
        confirmed) persists its slot in this book only. */
     const { updated, skipped } = await applyOverrideToCastFiles(
       matchKey,
       { engine: 'qwen', name: voiceId },
-      seriesShared ? seriesFilter : undefined,
-      job.bookDir,
+      seriesShared && !rowOnly ? seriesFilter : undefined,
+      rowOnly ? { rowOf: job.bookDir } : job.bookDir,
       undefined,
       { bookDir: job.bookDir, characterId: job.characterId },
     );
