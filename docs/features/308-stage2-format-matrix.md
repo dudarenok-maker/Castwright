@@ -28,7 +28,7 @@ Roster, model, context size and reasoning (`off`, or the model's lowest) are the
 ## Engines
 
 - **Local:** `qwen38-cw-iq3-80k` on Ollama, on the RTX 5070 Ti only.
-- **Gemini:** the shipped default model, structured output at its default (`json`).
+- **Gemini:** the shipped default model, structured output `json` (the default when this was measured). The results were measured with `json` for both formats; since #6658 the default is `auto`, which sends the short arm of a `gemini-` model as `schema` (plan 298). The script ignores the environment variable and loads no saved settings, so it now runs `auto` only; to repeat them, run a checkout from before #6658.
 
 Decided separately, never pooled. If a model or its context size changes, that engine's sample restarts. OpenAI-compatible endpoints are not measured; see "How the default is stored".
 

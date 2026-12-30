@@ -48,6 +48,36 @@ The format follows the engine in use when a chapter starts. A local or endpoint 
 
 On English, the short format took about 22% of the time of the full one on the local model and about 21% on Gemini. Gemini results of the test (score of the short format against the full one): Spanish +1.38 (short took 42% of the time of the full one), French -0.26 (40%), German +1.99, English -0.58 over all 119 passages (+0.77 on the first 60, where the test stopped). Joining wrapped lines (#6301) stays English only, so a wrapped chapter in another language runs full text.
 
+## Decision 2026-12-30: strict mode for Gemini's short replies (#6658)
+
+The owner decided that the short stage-2 reply is sent to the Gemini API in structured-output mode `schema`. `analyzer.gemini.structuredOutput` has the value `auto`, its default, for this.
+
+The rule:
+
+- Only the short stage-2 call. Stage 1, the long stage 2 (a fallback included), emotion, script review, escalation and persona go out as `json`.
+- Only model ids that start with `gemini-`. Gemma models on the same API stay on `json`: strict mode is not proven there.
+- Only under `auto`. `schema`, `json` and `off`, chosen in Settings or by `ANALYZER_GEMINI_STRUCTURED_OUTPUT`, apply to every call, the short one included.
+- `auto` is turned into a real mode in one place (`geminiStructuredModes`, `server/src/analyzer/capabilities.ts`). No transport, capability record, pre-run check or reuse key sees it.
+- A normal model Test of a `gemini-` model under `auto` probes `json` and `schema` (one request more), and shows each verdict. If it recorded `schema` as rejected at the reasoning level in use, the short call uses `json`; the next Test probes `schema` again. The pre-run check still refuses a recorded `json` rejection.
+- Ollama and OpenAI-compatible endpoints are unchanged.
+
+An invalid-output error names the mode the call used. Under `auto` the run label of a `gemini-` model reads `json (short replies: schema)`, and the format matrix records `json, units schema` in its result header.
+
+What was measured:
+
+| Figure | `schema` | `json` |
+|---|---|---|
+| Malformed short replies | 0 of 62 | 6 of 39 |
+| English speaker accuracy (35 passages, `gemini-3.5-flash-lite`) | -0.24 points against `json`, 95% interval -1.23 to +0.46 | |
+| Time (24 passages, `gemini-3.1-flash-lite`) | 1.06x of `json`, 10% more output tokens | |
+| Japanese rejected replies | 5 of 36 | 14 of 37 |
+
+Japanese and Chinese stay on the full format on Gemini, so the rule does not touch them today. Speaker accuracy in Japanese in strict mode is not measured; it has to be before Japanese gets the short format there.
+
+German, Spanish and French, 8 passages each, both modes side by side on `gemini-3.1-flash-lite`: no short reply was rejected in either mode. The typical passage took 0.98x, 0.83x and 1.03x as long in `schema`. The two modes gave a different speaker to 0.1%, 0.3% and 1.4% of the text; which one was right was not read. In one French passage, from a novel told in the first person, `schema` gave about six more short lines to the narrator in 3 of 3 runs. That crossed the 60% limit of the dialogue-collapse check, so the calls were repeated and the passage took 6 or 7 calls instead of 2.
+
+`gemini-3.6-flash`, `gemini-3.5-flash` and `gemini-3-flash-preview` accepted the schema in a single small request each. `gemini-3.8-flash` did not answer in time, twice. If a model refuses the schema during a run, the run stops with the "analyzer rejected the request" error, as for any mode; setting the mode to `json` avoids it.
+
 ## Revision 2026-12-26: cast order, and the text before the numbered lines (#6294)
 
 Where this section and an older one disagree, this section wins.
@@ -907,7 +937,7 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 - **Word-free paragraphs** (an empty `""`, a dash-only line, `* * *`, Coalfall's closing `---`) yield no unit and no stored sentence. They hold no word, so nothing is lost to the coverage guard, and scene-break flags are computed from the body (task 9); a full-text reply that kept such a line as a sentence would differ there.
 - **Prompt cost.** The units prompt carries the body twice; measured on 2026-12-26 it reads 23% more input tokens than the long format's. Chunk budgets stay sized for the full-text shape, because a fallback re-runs the same span in full text.
 - **Pretty-printing.** The skill asks for one minified line, and no grammar forces it. A model that indents its reply spends about twice the tokens (pretty-printed tuples measured 0.41 to 0.45 of a minified full-text reply, though only 0.28 to 0.30 of today's raw replies, which are pretty-printed too) and can miss the 0.40 bar; the bar reads emitted tokens, so this shows up rather than hiding.
-- **Gemini JSON mode with no schema** (its default) relies on the prompt alone for the shape; the runner's one validation retry applies.
+- **Gemini JSON mode with no schema** (a Gemma model, `json` chosen, or a recorded `schema` rejection; see "Decision 2026-12-30") relies on the prompt alone for the shape; the runner's one validation retry applies.
 - **Other readers of stage-2 files.** The attribution-eval harness calls `attributeChapterStage2` directly and passes `outputShapeOverride: 'full'`, so it never takes the units path. `scripts/diff-analysis-ab.mjs` and `readHandoffCalls` do not see `stagec2` or `stagef2` files.
 - **Structure engine off** (`analyzer.structure.enabled`): units are skipped for the run, so the saving is lost there.
 - **Wrapped chapters** the join rule refuses, and those in other languages than English, run full text, so the saving is lost there (#6301).
@@ -1285,7 +1315,7 @@ Owed:
 Setup: the eGPU box, local analyzer at its usual context size (model recorded), structure engine on, `allowCloudFallback` off, two English books the operator owns. Criteria: this plan, "Shadow mode" and "Rollout"; run sheet `docs/testing/2366-stage2-units-onbox-acceptance.md`.
 
 **Group E row (no GPU; a Gemini API key).** *Stage-2 numbered units on Gemini (#2366).*
-Owed: schema probe (`json` and `schema`), then `shadow` to the minimum sample in `json` mode and again to the same minimum in `schema` mode (each mode needs its own sample; the bars are read per mode), then `compact` on *The Coalfall Commission* and one chapter of an English book, with `analyzer.gemini.structuredOutput` at its default `json` and again at `schema`. Record the same figures as the Group B row, plus any `RECITATION` block in either shape and the runner-retry count in `json` mode.
+Owed: schema probe (`json` and `schema`), then `shadow` to the minimum sample in `json` mode and again to the same minimum in `schema` mode (each mode needs its own sample; the bars are read per mode), then `compact` on *The Coalfall Commission* and one chapter of an English book, with `analyzer.gemini.structuredOutput` set to `json` and again to `schema`. Record the same figures as the Group B row, plus any `RECITATION` block in either shape and the runner-retry count in `json` mode.
 Pass: the same go bars; no new block reason.
 Setup: any machine, a Gemini key, the analyzer engine set to Gemini. Criteria: as the Group B row.
 Since 2026-12-25 the app does not use the units shape on Gemini (`compact` and `shadow` both run full text), so the steps above cannot be run through the app: this row is settled by the #6180 test, which forces the shape.
