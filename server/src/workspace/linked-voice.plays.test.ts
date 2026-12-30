@@ -220,13 +220,77 @@ describe('a voice of her own that plays keeps playing', () => {
     expect(lentOf(lent.next).slots).toEqual([]);
   });
 
-  it('Bob has a clone, and her voice came only through the old link: a voice of her own plays', async () => {
-    const library = {
-      one: { id: 'wren', voiceUuid: 'a', overrideTtsVoices: { qwen: A } },
-      two: { id: 'bob', overrideTtsVoices: { coqui: clone } },
+  describe('Bob has a clone, and her voice came only through the old link', () => {
+    const variants = { angry: { name: 'qwen-a__angry' } };
+    const wren: Row = {
+      id: 'wren',
+      voiceUuid: 'a',
+      ttsEngine: 'qwen',
+      voiceStyle: 'a sly voice',
+      overrideTtsVoices: { qwen: { ...A, variants }, ...lentKokoro, coqui: { name: '' } },
     };
-    const { before, after } = await linkToBob(wrens(mineCoqui), library, { engine: 'coqui' });
-    expect([before, after]).toEqual(['qwen:qwen-a', 'coqui:xtts mine']);
+    const linkVia = (one: Row, row: Row = wrens({}), run: Run = {}) =>
+      linkToBob(row, { one, two: { id: 'bob', overrideTtsVoices: { coqui: clone } } }, run);
+
+    it('it is stored as her own, with its uuid, emotions, persona and engine', async () => {
+      const { before, after, next } = await linkVia(wren, wrens({}, {}, { voiceUuid: 'old' }));
+      expect([before, after]).toEqual(['qwen:qwen-a', 'qwen:qwen-a']);
+      expect(next).toMatchObject({ voiceUuid: 'a', ttsEngine: 'qwen', voiceStyle: 'a sly voice' });
+      expect(next.overrideTtsVoices).toEqual({ qwen: { ...A, variants }, ...lentKokoro });
+      expect(next.linkedVoice).toEqual({ from: BOB });
+    });
+
+    it('a Kokoro voice that plays through the old link is kept too', async () => {
+      const { before, after } = await linkVia({ ...wren, ttsEngine: 'kokoro' });
+      expect([before, after]).toEqual(['kokoro:af_lent', 'kokoro:af_lent']);
+    });
+
+    it('her own voice and her own persona are not replaced', async () => {
+      const row = wrens(mine, {}, { voiceStyle: 'her own' });
+      const { next } = await linkVia(wren, row);
+      expect(next.overrideTtsVoices?.kokoro).toEqual(mine.kokoro);
+      expect(next.voiceStyle).toBe('her own');
+    });
+
+    it('a stored Qwen voice keeps its own uuid', async () => {
+      const { after, next } = await linkVia(wren, wrens(T));
+      expect(after).toBe('qwen:qwen-t');
+      expect(next).toMatchObject({ voiceUuid: 't', overrideTtsVoices: T });
+    });
+
+    it.each<[string, Row]>([
+      [
+        'a My voice',
+        { ...wren, overrideTtsVoices: { qwen: { name: 'm', libraryUuid: 'm' }, ...lentKokoro } },
+      ],
+      ['a voice with no uuid, whose file goes by the link id', { ...wren, voiceUuid: undefined }],
+    ])('%s is not copied: a voice of her own plays', async (_name, one) => {
+      const { after, next } = await linkVia(one, wrens(mineCoqui, {}, { voiceUuid: 'old' }), {
+        engine: 'coqui',
+      });
+      expect(next.overrideTtsVoices).toEqual({ ...mineCoqui, ...lentKokoro });
+      expect(after).toBe('coqui:xtts mine');
+    });
+
+    it('a stored voice keeps an emotion that a render leaves out', () => {
+      const stored = { qwen: { ...T.qwen, variants } };
+      const shown = wrens(T);
+      const two: Row = { id: 'bob', overrideTtsVoices: { coqui: clone } };
+      const next = takeFromLink(wrens(stored), two, BOB, { engine: 'qwen', language: 'en', shown });
+      expect(next.overrideTtsVoices).toEqual(stored);
+    });
+
+    it('a clone in the rendered row is not copied', () => {
+      const row = wrens({});
+      const shown = {
+        ...row,
+        voiceUuid: 'a',
+        overrideTtsVoices: { qwen: { ...A, provenance: 'cloned' as const } },
+      };
+      const two: Row = { id: 'bob', overrideTtsVoices: { coqui: clone } };
+      const next = takeFromLink(row, two, BOB, { engine: 'qwen', language: 'en', shown });
+      expect(next.overrideTtsVoices?.qwen).toBeUndefined();
+    });
   });
 });
 

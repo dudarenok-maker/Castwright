@@ -112,8 +112,9 @@ function playingEngine(row: Row, { engine, language }: RenderContext): TtsEngine
     none: a render fills a missing engine from the link. After a change of the project's default
     engine she therefore stays on it.
 
-    A cloned voice is never copied: the row then keeps everything as its own. The caller relabels
-    linked copies of a clone first (`markLinkedCloneSlots`). */
+    A cloned voice is never copied: the row then keeps everything as its own, and stores what it
+    had only through the old link. Not a My voice or a clone, nor a Qwen voice with no uuid: she
+    can lose those. The caller relabels linked copies of a clone first (`markLinkedCloneSlots`). */
 export function takeFromLink<T extends Row>(
   row: T,
   voice: Row,
@@ -127,6 +128,20 @@ export function takeFromLink<T extends Row>(
   const slots = { ...next.overrideTtsVoices };
   const before = playingEngine(context.shown, context);
   if (characterHasClonedSlot(source)) {
+    const shown = structuredClone(normaliseCastCharacter(context.shown));
+    for (const engine of Object.keys(shown.overrideTtsVoices ?? {}) as TtsEngine[]) {
+      const slot = shown.overrideTtsVoices?.[engine];
+      if (hasVoice(slots[engine]) || !hasVoice(slot)) continue;
+      if (slot.libraryUuid || slot.provenance === 'cloned') continue;
+      if (engine === 'qwen') {
+        // With no uuid its file goes by `voiceId`, which the new link changes.
+        if (!shown.voiceUuid) continue;
+        next.voiceUuid = shown.voiceUuid;
+        if (shown.voiceStyle) next.voiceStyle = shown.voiceStyle;
+      }
+      slots[engine] = slot;
+      next.overrideTtsVoices = slots;
+    }
     if (before && hasVoice(slots[before])) next.ttsEngine = before;
     return next as T;
   }
