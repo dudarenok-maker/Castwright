@@ -443,7 +443,7 @@ One, Two and Three are linked upward, all named Wren, all on K. Bob in Four is o
 | 63 | there, on another file | design One | K, although the names are equal |
 | 64 | deleted; One has the own-voice mark, or no common name | design One | K |
 | 72 | linked to One, and re-voiced while One was not confirmed or could not be read, so One stays on K. Three has no link and went along | design Two, or Three | Two and Three on one voice, also once One is confirmed or repaired; One keeps K |
-| 73 | linked to One, who is on another file. Three is linked to Two, with the `voiceUuid` of K but no Qwen slot (between a design and its Save, or after her slot was cleared) | design Two | Two alone gets the new voice. Three has no voice to lose and is in no left-behind group; K stays as it was. When Two has a "Don't reuse" mark, or a voice of her own, a first design or Keep can be refused once |
+| 73 | linked to One, who is on another file. Three is linked to Two, with the `voiceUuid` of K but no Qwen slot (between a design and its Save, or after her slot was cleared) | design Two | Two alone gets the new voice. Three still plays K, but a row without a slot is in no left-behind group, so a design of somebody else on K reaches her, as before; K stays as it was. While One is still on K, and Two has a "Don't reuse" mark or a voice of her own, a first design or Keep can be refused once |
 
 ### The pick, and My voices
 
