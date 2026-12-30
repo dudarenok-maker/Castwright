@@ -190,6 +190,17 @@ describe('DELETE clearing: a rename queued behind a cleared book does not over-r
     expect(usesVoice(at(t.a0, 'S', 'X'))).toBe(true);
   });
 
+  it('2c. a book that waits for its analysis, moved into a folder the walk had listed, is refused too', async () => {
+    const t = hiddenBook(false);
+    writeFileSync(paths.castReuseCarryoverJsonPath(t.x), readFileSync(paths.castJsonPath(t.x), 'utf8'));
+    rmSync(paths.castJsonPath(t.x));
+    onRead(t.b(t.a1), 1, moveBook('x-book', t.x, [t.a0, 'S', 'X']));
+
+    await expect(usage.clearLibraryVoiceReferences(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    expect(fired()).toBe(true);
+    expect(readFileSync(paths.castReuseCarryoverJsonPath(at(t.a0, 'S', 'X')), 'utf8')).toContain(UUID);
+  });
+
   it('3. a confirmed book with no bookId, then an unrelated move: not refused', async () => {
     const t = threeBooks(false, false);
     const legacy = seed(t.a1, 'S', 'L', 'placeholder', true, true);

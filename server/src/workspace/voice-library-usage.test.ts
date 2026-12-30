@@ -189,6 +189,41 @@ describe('scanLibraryVoiceUsage', () => {
 });
 
 describe('clearLibraryVoiceReferences', () => {
+  /* #6610 — an analysis writes a waiting book's rows into cast.json between the
+     walk's read and the book's lock: the file the rows are in now is written. */
+  it('writes cast.json when the rows left the waiting file after the walk read them', async () => {
+    const row = { id: 'wren', overrideTtsVoices: { qwen: { name: 'x', libraryUuid: 'lib-uuid-1' } } };
+    const bookDir = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book Three', 'book-three', [], false);
+    const castPath = join(bookDir, '.audiobook', 'cast.json');
+    const waitingPath = join(bookDir, '.audiobook', 'cast-reuse-carryover.json');
+    const waiting = JSON.stringify({ characters: [row] });
+    writeFileSync(waitingPath, waiting);
+    rmSync(castPath);
+    const stateIo = await import('./state-io.js');
+    const real = await vi.importActual<typeof import('./state-io.js')>('./state-io.js');
+    let moved = false;
+    vi.mocked(stateIo.readJson).mockImplementation((async (path: string) => {
+      const out = await real.readJson(path);
+      if (path === waitingPath && !moved) {
+        moved = true;
+        writeFileSync(castPath, waiting);
+      }
+      return out;
+    }) as typeof stateIo.readJson);
+
+    try {
+      await usageMod.clearLibraryVoiceReferences('lib-uuid-1');
+    } finally {
+      vi.mocked(stateIo.readJson).mockImplementation(real.readJson);
+    }
+
+    expect(moved).toBe(true);
+    expect(readCastFromDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book Three').characters).toEqual([
+      { id: 'wren', overrideTtsVoices: {} },
+    ]);
+    expect(readFileSync(waitingPath, 'utf8')).toBe(waiting);
+  });
+
   it('removes only the matching engine slot, leaving sibling slots and other characters untouched', async () => {
     writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-one', [
       {

@@ -2350,9 +2350,10 @@ export interface paths {
         post?: never;
         /**
          * Remove a voice library entry
-         * @description Refuses to delete a voice that is currently assigned to a
-         *     confirmed cast unless `confirm=1` is passed, surfacing the
-         *     blocking usage so the client can warn the user first.
+         * @description Refuses to delete a voice that a character uses, in any book (also
+         *     one whose cast is not confirmed, or that waits to be analysed again),
+         *     unless `confirm=1` is passed, surfacing the blocking usage so the
+         *     client can warn the user first.
          */
         delete: operations["deleteVoiceLibraryEntry"];
         options?: never;
@@ -13142,11 +13143,13 @@ export interface operations {
                 content?: never;
             };
             /**
-             * @description Voice is assigned to one or more confirmed casts; retry with confirm=1 (`{ usage }`).
+             * @description A character uses the voice; retry with confirm=1 (`{ usage }`).
              *     Or (#5426) `{ error, code: scan_blind }`: a book folder could not be listed, so the server
              *     could not tell whether a book still uses the voice and refused the delete before erasing
              *     anything. `error` is a fixed sentence that carries no path. The failure is transient and
              *     the request is safe to repeat: there is nothing to do but retry.
+             *     The same code also answers when the saved voices of a book that waits for its analysis
+             *     could not be read: `error` then names that book, and analysing it again clears it.
              */
             409: {
                 headers: {

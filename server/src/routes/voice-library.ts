@@ -2801,6 +2801,14 @@ voiceLibraryRouter.delete('/:voiceUuid', async (req: Request, res: Response) => 
       }),
     );
   } catch (e) {
+    /* #6610 -- a waiting book's saved voices could not be read: name the book. */
+    if (e instanceof ScanBlindError && e.bookTitle) {
+      console.error('[voice-library] delete refused', e);
+      return res.status(409).json({
+        error: `The saved voices of "${e.bookTitle}" could not be read, so this voice was not deleted. Analyse that book again, then try once more.`,
+        code: 'scan_blind',
+      });
+    }
     /* #5426 -- a library folder the usage scan (or the confirmed clear) could
        not list: the scan runs before the erase, so nothing was erased. A
        retryable 409 with the fixed, path-free message, never a 500. */

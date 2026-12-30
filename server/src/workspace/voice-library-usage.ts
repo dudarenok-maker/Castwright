@@ -5,17 +5,19 @@
    currently reference the voice — so the route can report it and require
    an explicit confirm. Reuses the SAME books/ directory-walk shape as
    `routes/voices.ts`'s `aggregateVoices` (author/series/title), but it takes
-   every book with a cast, confirmed or not, and reads far less: no voice
-   aggregation, no sample-cache lookups, just a scan for the rows that use the
-   voice (`withoutLibraryVoice`). */
+   every book with a cast, confirmed or not, and every book that waits to be
+   analysed again (its rows are in cast-reuse-carryover.json), and reads far
+   less: no voice aggregation, no sample-cache lookups, just a scan for the rows
+   that use the voice (`withoutLibraryVoice`). */
 
 import { join, resolve } from 'node:path';
-import { BOOKS_ROOT, castJsonPath, stateJsonPath } from './paths.js';
+import { BOOKS_ROOT, castJsonPath, castReuseCarryoverJsonPath, stateJsonPath } from './paths.js';
 import { readJson, writeJsonAtomic } from './state-io.js';
 import { withCastLock } from './cast-lock.js';
 import { bookMoveState, withBookOp } from './book-op-lock.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
-import { assertBookDirStillThere, beginMoveGuard, listDirsStrict } from './scan-blind.js';
+import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError } from './scan-blind.js';
+import { readHeldCast } from './voice-uuid-fork.js';
 import { hasSlot, withoutQwenSlot } from './borrowed-voice-link.js';
 import { markDuplicateBookIds, newWalkTrack, refuseIfMoveHidAnyBook, type WalkTrack } from './move-relist.js';
 import type { BookStateJson } from './scan.js';
@@ -32,8 +34,21 @@ interface CastJson {
   characters?: CastCharacter[];
 }
 
-/* Walk every book's cast.json, confirmed or not, yielding (bookDir, state, cast)
-   for the ones that actually have characters. Shared by the scan below and
+/* A book's rows, from the file they are in now (`readHeldCast`). A waiting file
+   that cannot be read is never empty: it throws `ScanBlindError` naming the
+   book. An unreadable cast.json throws its own error. */
+async function readRows(bookDir: string, bookTitle: string) {
+  try {
+    return await readHeldCast<CastJson>(bookDir);
+  } catch (e) {
+    await readJson(castJsonPath(bookDir));
+    throw new ScanBlindError(`cannot read the waiting file of ${bookDir}`, { cause: e, bookTitle });
+  }
+}
+
+/* Walk every book, confirmed or not, yielding (bookDir, state, cast) for the
+   ones that have characters in cast.json or, waiting for analysis, in the reuse
+   carryover. Shared by the scan below and
    `clearLibraryVoiceReferences` so both agree on which books are in scope.
 
    #5426 (owner decision 2026-12-08: fail closed on writes) -- both callers
@@ -67,7 +82,7 @@ async function* walkCasts(track?: WalkTrack): AsyncGenerator<{
         const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
         if (!state) assertBookDirStillThere(bookDir);
         if (!state) continue;
-        const cast = await readJson<CastJson>(castJsonPath(bookDir));
+        const { cast } = await readRows(bookDir, state.title);
         if (!cast?.characters?.length) continue;
         yield { bookDir, state, cast };
       }
@@ -77,7 +92,7 @@ async function* walkCasts(track?: WalkTrack): AsyncGenerator<{
     await refuseIfMoveHidAnyBook(
       startEpoch,
       track,
-      async (_state, bookDir) => ((await readJson<CastJson>(castJsonPath(bookDir)))?.characters?.length ?? 0) > 0,
+      async (state, bookDir) => ((await readRows(bookDir, state.title)).cast?.characters?.length ?? 0) > 0,
       { includeUnconfirmed: true },
     );
   else finishMoveGuard();
@@ -130,12 +145,12 @@ export async function scanLibraryVoiceUsage(voiceUuid: string): Promise<LibraryV
 /** Drops what `withoutLibraryVoice` names from every row that uses `voiceUuid`,
     leaving the character voiceless on that engine (fe-46's gate then
     surfaces "needs a voice"). Other engines' slots and every other
-    character/book are left untouched. Only writes a cast.json that
-    actually changed. Called by the DELETE route after usage is confirmed
+    character/book are left untouched. Writes the file the rows are in now,
+    cast.json or a waiting book's carryover, and only when it changed. Called by the DELETE route after usage is confirmed
     (or when the voice turns out to be unused, where this is a no-op).
 
     #1981 — the whole per-book read-modify-write is wrapped in `withCastLock`,
-    re-reading `castJsonPath(bookDir)` fresh inside the lock rather than using
+    re-reading the rows fresh inside the lock rather than using
     the `cast` `walkCasts()` yielded: that snapshot is read OUTSIDE
     any lock (both here and in the read-only `scanLibraryVoiceUsage` above,
     which shares the same walker) and is stale by the time this function's
@@ -152,9 +167,11 @@ export async function scanLibraryVoiceUsage(voiceUuid: string): Promise<LibraryV
 export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<void> {
   /* The per-book read-through-write, under that book's cast lock. Its caller holds
      the book's book-op (a book with an id) or nothing (one without). */
-  const clearBook = (bookDir: string): Promise<void> =>
+  const clearBook = (bookDir: string, bookTitle: string): Promise<void> =>
     withCastLock(bookDir, async () => {
-      const cast = await readJson<CastJson>(castJsonPath(bookDir));
+      /* Which file is decided here, not by the walk: an analysis or a re-parse
+         may have moved the rows since. */
+      const { cast, waiting } = await readRows(bookDir, bookTitle);
       if (!cast) return;
 
       let dirty = false;
@@ -165,9 +182,9 @@ export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<vo
         return next;
       });
 
-      if (dirty) {
-        await writeJsonAtomic(castJsonPath(bookDir), { ...cast, characters });
-      }
+      if (!dirty) return;
+      if (waiting) await writeJsonAtomic(castReuseCarryoverJsonPath(bookDir), { ...cast, characters });
+      else await writeJsonAtomic(castJsonPath(bookDir), { ...cast, characters });
     });
 
   /* #3711 -- the caller (DELETE /:voiceUuid) holds the library-voice lock, so
@@ -188,7 +205,7 @@ export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<vo
     if (!state.bookId) {
       /* No bookId: the resolver can never match this book, so no route can move
          it -- it still gets the write, under its cast lock alone. */
-      await clearBook(bookDir);
+      await clearBook(bookDir, state.title);
       track.handled.set(resolve(bookDir), null);
       continue;
     }
@@ -199,7 +216,7 @@ export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<vo
         track.handled.set(resolve(b.bookDir), b.bookId);
         if (seen.get(b.bookDir) === b.bookId) return;
         seen.set(b.bookDir, b.bookId);
-        await clearBook(b.bookDir);
+        await clearBook(b.bookDir, state.title);
         track.handledIds.add(b.bookId);
       },
       { hintDir: bookDir },

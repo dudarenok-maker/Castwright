@@ -1576,6 +1576,150 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
     expect(existsSync(artifacts.ptPath)).toBe(false);
   });
 
+  /* #6610 — a re-parsed book has no cast.json until it is analysed again: its
+     rows wait in cast-reuse-carryover.json, in the shape `reparseCore` writes. */
+  function wait(bookDir: string, characters: object[]) {
+    writeFileSync(paths.castReuseCarryoverJsonPath(bookDir), JSON.stringify({ characters }));
+    rmSync(paths.castJsonPath(bookDir));
+    unconfirm(bookDir);
+  }
+  const waitingBook = (characters: object[]) => {
+    const bookDir = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book Three', 'book-three', []);
+    wait(bookDir, characters);
+    return bookDir;
+  };
+  const waitingRows = (bookDir: string) =>
+    (JSON.parse(readFileSync(paths.castReuseCarryoverJsonPath(bookDir), 'utf8')) as { characters: unknown[] })
+      .characters;
+  const bob = { id: 'bob', name: 'Bob', voiceStyle: 'gruff', overrideTtsVoices: { qwen: { name: 'x' } } };
+  const waitingWren = (uuid: string) => ({
+    ...onLibraryVoice('wren', 'Wren', uuid),
+    aliases: ['The Wren'],
+    voiceStyle: 'soft',
+    overrideTtsVoices: {
+      qwen: { name: `qwen-${uuid}`, libraryUuid: uuid },
+      kokoro: { name: 'af_heart' },
+    },
+  });
+  const clearedWren = {
+    id: 'wren',
+    name: 'Wren',
+    aliases: ['The Wren'],
+    voiceStyle: 'soft',
+    overrideTtsVoices: { kokoro: { name: 'af_heart' } },
+  };
+
+  it('a book that waits for its analysis: 409 lists her and nothing changes; confirmed, her slot leaves the waiting file', async () => {
+    const artifacts = await seedFullVoiceArtifacts('wait-use');
+    const bookDir = waitingBook([waitingWren('wait-use'), bob]);
+    const files = [
+      join(artifacts.entryDir, 'voice.json'),
+      artifacts.ptPath,
+      artifacts.jsonPath,
+      artifacts.samplePath,
+      paths.castReuseCarryoverJsonPath(bookDir),
+    ];
+    const before = files.map((f) => readFileSync(f, 'utf8'));
+
+    const first = await request(app).delete('/api/voice-library/wait-use');
+
+    expect(first.status).toBe(409);
+    expect(first.body.usage).toEqual([
+      { bookId: 'book-three', bookTitle: 'Book Three', characterId: 'wren', characterName: 'Wren' },
+    ]);
+    expect(files.map((f) => readFileSync(f, 'utf8'))).toEqual(before);
+
+    const confirmed = await request(app).delete('/api/voice-library/wait-use?confirm=1');
+
+    expect(confirmed.body).toEqual({ deleted: true });
+    expect(waitingRows(bookDir)).toEqual([clearedWren, bob]);
+    expect(existsSync(paths.castJsonPath(bookDir))).toBe(false);
+    expect(existsSync(artifacts.ptPath)).toBe(false);
+
+    /* The next analysis writes the waiting rows into cast.json, without the slot. */
+    const { materialisePriorAtRunStart } = await import('../workspace/analysis-cast-io.js');
+    await materialisePriorAtRunStart({
+      bookDir,
+      bookId: 'book-three',
+      staleLinkKeys: new Set(),
+      runOwnedIds: new Set(),
+      ledger: {},
+    });
+    const cast = JSON.parse(readFileSync(paths.castJsonPath(bookDir), 'utf8')) as {
+      characters: Array<{ id: string; overrideTtsVoices?: unknown }>;
+    };
+    expect(cast.characters.map((c) => [c.id, c.overrideTtsVoices])).toEqual([
+      ['wren', clearedWren.overrideTtsVoices],
+      ['bob', bob.overrideTtsVoices],
+    ]);
+  });
+
+  it('a waiting row that plays the file through its voiceUuid is listed and cleared', async () => {
+    await seedFullVoiceArtifacts('wait-own');
+    const bookDir = waitingBook([
+      { id: 'wren', name: 'Wren', voiceUuid: 'wait-own', overrideTtsVoices: { qwen: { name: 'qwen-wait-own' } } },
+    ]);
+
+    const first = await request(app).delete('/api/voice-library/wait-own');
+
+    expect(first.status).toBe(409);
+    expect(first.body.usage).toEqual([
+      { bookId: 'book-three', bookTitle: 'Book Three', characterId: 'wren', characterName: 'Wren' },
+    ]);
+
+    expect((await request(app).delete('/api/voice-library/wait-own?confirm=1')).status).toBe(200);
+    expect(waitingRows(bookDir)).toEqual([{ id: 'wren', name: 'Wren', overrideTtsVoices: {} }]);
+  });
+
+  it('beside a cast with characters an old waiting file does not count and is not changed', async () => {
+    await seedFullVoiceArtifacts('old-wait');
+    const bookDir = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book Three', 'book-three', [
+      onLibraryVoice('marlow', 'Marlow', 'old-wait'),
+    ]);
+    const carryover = paths.castReuseCarryoverJsonPath(bookDir);
+    writeFileSync(carryover, JSON.stringify({ characters: [waitingWren('old-wait')] }));
+    const before = readFileSync(carryover, 'utf8');
+
+    const first = await request(app).delete('/api/voice-library/old-wait');
+
+    expect(first.body.usage).toEqual([
+      { bookId: 'book-three', bookTitle: 'Book Three', characterId: 'marlow', characterName: 'Marlow' },
+    ]);
+    expect((await request(app).delete('/api/voice-library/old-wait?confirm=1')).status).toBe(200);
+    expect(readFileSync(carryover, 'utf8')).toBe(before);
+  });
+
+  it.each(['', '?confirm=1'])(
+    'a waiting file that cannot be read refuses the delete and names the book (%s)',
+    async (query) => {
+      const artifacts = await seedFullVoiceArtifacts('bad-wait');
+      const readable = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-one', [
+        onLibraryVoice('wren', 'Wren', 'bad-wait'),
+      ]);
+      const broken = waitingBook([]);
+      writeFileSync(paths.castReuseCarryoverJsonPath(broken), '{not json');
+      const files = [
+        join(artifacts.entryDir, 'voice.json'),
+        artifacts.ptPath,
+        artifacts.jsonPath,
+        artifacts.samplePath,
+        paths.castJsonPath(readable),
+        paths.castReuseCarryoverJsonPath(broken),
+      ];
+      const before = files.map((f) => readFileSync(f, 'utf8'));
+
+      const res = await request(app).delete(`/api/voice-library/bad-wait${query}`);
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        error:
+          'The saved voices of "Book Three" could not be read, so this voice was not deleted. Analyse that book again, then try once more.',
+        code: 'scan_blind',
+      });
+      expect(files.map((f) => readFileSync(f, 'utf8'))).toEqual(before);
+    },
+  );
+
   it("a row that plays a linked copy's file through its voiceUuid is listed with viaCopy", async () => {
     await seedFullVoiceArtifacts('clone-own');
     const copy = await seedFullVoiceArtifacts('copy-own');

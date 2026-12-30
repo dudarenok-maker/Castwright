@@ -3837,9 +3837,10 @@ paths:
       summary: Remove a voice library entry
       operationId: deleteVoiceLibraryEntry
       description: |
-        Refuses to delete a voice that is currently assigned to a
-        confirmed cast unless `confirm=1` is passed, surfacing the
-        blocking usage so the client can warn the user first.
+        Refuses to delete a voice that a character uses, in any book (also
+        one whose cast is not confirmed, or that waits to be analysed again),
+        unless `confirm=1` is passed, surfacing the blocking usage so the
+        client can warn the user first.
       parameters:
         - { in: path, name: voiceUuid, required: true, schema: { type: string } }
         - in: query
@@ -3886,11 +3887,13 @@ paths:
           description: No library entry with that voiceUuid
         '409':
           description: |
-            Voice is assigned to one or more confirmed casts; retry with confirm=1 (`{ usage }`).
+            A character uses the voice; retry with confirm=1 (`{ usage }`).
             Or (#5426) `{ error, code: scan_blind }`: a book folder could not be listed, so the server
             could not tell whether a book still uses the voice and refused the delete before erasing
             anything. `error` is a fixed sentence that carries no path. The failure is transient and
             the request is safe to repeat: there is nothing to do but retry.
+            The same code also answers when the saved voices of a book that waits for its analysis
+            could not be read: `error` then names that book, and analysing it again clears it.
           content:
             application/json:
               schema:
