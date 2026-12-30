@@ -463,7 +463,7 @@ export function RestructureChaptersPanel({
                 ? 'Selected chapters must be contiguous'
                 : 'Merge selected'
           }
-          className="px-3 py-1.5 rounded-full bg-magenta text-white text-xs font-medium hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
+          className="px-3 py-1.5 rounded-full bg-magenta text-canvas text-xs font-medium hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
           data-testid="restructure-merge-button"
         >
           Merge selected ({selected.size})
@@ -591,7 +591,7 @@ export function RestructureChaptersPanel({
                 type="button"
                 onClick={confirmPending}
                 disabled={busy}
-                className="px-3 py-1.5 rounded-full bg-magenta text-white text-xs font-medium hover:opacity-90 disabled:opacity-40"
+                className="px-3 py-1.5 rounded-full bg-magenta text-canvas text-xs font-medium hover:opacity-90 disabled:opacity-40"
                 data-testid="restructure-confirm-apply"
               >
                 Apply

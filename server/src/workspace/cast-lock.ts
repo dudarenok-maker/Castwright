@@ -47,7 +47,7 @@
  * breach:
  *   - the budget is PER ACQUISITION, so a nested path's worst case is depth ×
  *     10s (a two-book withCastLocks is 2 deep; voice-library's DELETE is N+1
- *     deep for N confirmed books);
+ *     deep for N books with a cast);
  *   - ORDINARY contention behind a legitimately long holder reaches the exact
  *     same error, so check for a long holder before hunting a violation;
  *   - the best-effort `catch` blocks around the identity writes (analysis.ts,

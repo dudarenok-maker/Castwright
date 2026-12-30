@@ -524,7 +524,7 @@ const DriftGroupCard = memo(function DriftGroupCard({
                       }
                     }}
                     data-testid={`drift-group-auto-regen-all-${group.groupId}`}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-peach text-ink text-xs font-semibold hover:bg-peach/85"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-peach text-on-peach text-xs font-semibold hover:bg-peach/85"
                   >
                     <IconRefresh className="w-3.5 h-3.5" /> Auto-regen all
                   </button>
@@ -617,7 +617,7 @@ function ChapterEntryRow({
           onClick={() => onAutoQueueRegenerate(bookId, characterId, entry.chapterId)}
           data-testid={`drift-auto-regen-${eventTestId}`}
           title="Skip the confirmation modal — auto-queue this regeneration"
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-peach text-ink text-[11px] font-semibold hover:bg-peach/85"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-peach text-on-peach text-[11px] font-semibold hover:bg-peach/85"
         >
           <IconRefresh className="w-3 h-3" /> Auto-regen
         </button>

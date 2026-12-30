@@ -1438,7 +1438,7 @@ export function CastView({
           data-testid="tap-assign-banner"
           className="lg:col-span-full sticky top-16 z-30 mx-auto w-full max-w-[1500px] -mb-2"
         >
-          <div className="m-2 sm:m-4 rounded-2xl bg-magenta text-white shadow-float px-4 py-3 flex items-center gap-3">
+          <div className="m-2 sm:m-4 rounded-2xl bg-magenta text-canvas shadow-float px-4 py-3 flex items-center gap-3">
             <span className="text-sm font-semibold flex-1 min-w-0 truncate">
               Assigning{' '}
               <span className="underline decoration-white/40 underline-offset-2">
@@ -1449,7 +1449,7 @@ export function CastView({
             <button
               type="button"
               onClick={() => setAssigningVoice(null)}
-              className="shrink-0 min-h-[44px] px-3 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold"
+              className="shrink-0 min-h-[44px] px-3 rounded-full bg-ink/15 hover:bg-ink/25 text-canvas text-xs font-semibold"
             >
               Cancel
             </button>
@@ -1491,7 +1491,7 @@ export function CastView({
                           ? 'bg-ink/5 text-ink/40 cursor-not-allowed'
                           : designRunningHere
                             ? 'bg-ink/6 text-ink/70 hover:bg-ink/10'
-                            : 'bg-magenta text-white hover:bg-magenta/90'
+                            : 'bg-magenta text-canvas hover:bg-magenta/90'
                       }`}
                       title={
                         designRunningElsewhere
@@ -1995,19 +1995,24 @@ export function CastView({
                 }}
                 className={`w-full grid grid-cols-[40px_1.9fr_1fr_1.6fr_0.5fr_1fr_1fr_110px] gap-x-3 px-6 py-4 items-center text-left text-sm hover:bg-ink/2 transition-colors cursor-pointer ${i < filtered.length - 1 ? 'border-b border-ink/5' : ''} ${isDropTarget ? 'drop-active' : ''} ${selectedCharIds.includes(c.id) ? 'bg-peach/4' : ''}`}
               >
-                <span
+                <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     toggleSelect(c.id);
                   }}
-                  className="grid place-items-center"
+                  aria-label={
+                    selectedCharIds.includes(c.id) ? `Deselect ${c.name}` : `Select ${c.name}`
+                  }
+                  aria-pressed={selectedCharIds.includes(c.id)}
+                  className="w-full grid place-items-center cursor-[inherit] coarse-pointer:w-11 coarse-pointer:h-11 coarse-pointer:-mx-0.5 coarse-pointer:-my-3"
                 >
                   <span
                     className={`w-5 h-5 rounded-md grid place-items-center transition-colors ${selectedCharIds.includes(c.id) ? 'bg-peach' : 'bg-white border border-ink/20 hover:border-ink/40'}`}
                   >
-                    {selectedCharIds.includes(c.id) && <IconCheck className="w-3 h-3 text-white" />}
+                    {selectedCharIds.includes(c.id) && <IconCheck className="w-3 h-3 text-on-peach" />}
                   </span>
-                </span>
+                </button>
                 <span className="flex items-center gap-3 min-w-0">
                   <Avatar name={c.name} color={c.color as CharColor} size={36} />
                   <span className="min-w-0">
@@ -2126,7 +2131,7 @@ export function CastView({
                       row?.loading
                         ? 'bg-magenta/10 text-magenta cursor-wait'
                         : isPlayingThis
-                          ? 'bg-magenta text-white hover:bg-magenta/90'
+                          ? 'bg-magenta text-canvas hover:bg-magenta/90'
                           : 'bg-ink/6 text-ink/80 hover:bg-magenta/15 hover:text-magenta'
                     }`}
                   >
@@ -2214,7 +2219,7 @@ export function CastView({
                     <span
                       className={`w-6 h-6 rounded-md grid place-items-center transition-colors ${selected ? 'bg-peach' : 'bg-white border border-ink/20'}`}
                     >
-                      {selected && <IconCheck className="w-3.5 h-3.5 text-white" />}
+                      {selected && <IconCheck className="w-3.5 h-3.5 text-on-peach" />}
                     </span>
                   </button>
                   <Avatar name={c.name} color={c.color as CharColor} size={44} />
@@ -2327,7 +2332,7 @@ export function CastView({
                       row?.loading
                         ? 'bg-magenta/10 text-magenta cursor-wait'
                         : isPlayingThis
-                          ? 'bg-magenta text-white hover:bg-magenta/90'
+                          ? 'bg-magenta text-canvas hover:bg-magenta/90'
                           : 'bg-ink/6 text-ink/80 hover:bg-magenta/15 hover:text-magenta'
                     }`}
                   >

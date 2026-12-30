@@ -124,6 +124,15 @@ describe('openapi: DELETE /:voiceUuid scan_blind 409 (#5426)', () => {
     );
     await expect(api.deleteVoiceLibrary('lib-1')).resolves.toEqual({ usage: [] });
   });
+
+  it('#6610: a yes carries the usageDigest of the list it answers', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ deleted: true }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await api.deleteVoiceLibrary('lib-1', { confirm: true, usageDigest: 'a b' });
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/voice-library/lib-1?confirm=1&usageDigest=a+b');
+  });
 });
 
 describe('openapi: POST /assign reports the written slots [F1]', () => {

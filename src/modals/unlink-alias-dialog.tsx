@@ -98,7 +98,7 @@ export function UnlinkAliasDialog({
           <button
             onClick={confirm}
             disabled={busy || !canConfirm}
-            className="px-4 py-2 rounded-full text-sm font-semibold bg-magenta text-white hover:bg-magenta/90 disabled:opacity-40 min-h-[44px] fine-pointer:min-h-0"
+            className="px-4 py-2 rounded-full text-sm font-semibold bg-magenta text-canvas hover:bg-magenta/90 disabled:opacity-40 min-h-[44px] fine-pointer:min-h-0"
           >
             Continue
           </button>
