@@ -73,9 +73,9 @@ vi.mock('../workspace/voice-library.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/voice-library.js')>();
   return {
     ...actual,
-    isLibraryVoiceUuid: (uuid: Parameters<typeof actual.isLibraryVoiceUuid>[0]) => {
+    isLibraryVoiceUuidOnRecheck: (uuid: Parameters<typeof actual.isLibraryVoiceUuidOnRecheck>[0]) => {
       hook.fire('asked');
-      return actual.isLibraryVoiceUuid(uuid);
+      return actual.isLibraryVoiceUuidOnRecheck(uuid);
     },
   };
 });
@@ -88,6 +88,24 @@ vi.mock('../workspace/variant-base-rev.js', async (importOriginal) => {
       hook.fire('copied');
     },
   };
+});
+
+/* #6665 -- the Nth look made under `from` that would find a path ending in `end` finds nothing. */
+const hidden = vi.hoisted(() => ({ from: '', end: '', skip: 0 }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const existsSync = (path: Parameters<typeof actual.existsSync>[0]) => {
+    const found = actual.existsSync(path);
+    if (!found || !hidden.from || !String(path).replace(/\\/g, '/').endsWith(hidden.end)) return found;
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = 40;
+    const stack = new Error().stack ?? '';
+    Error.stackTraceLimit = limit;
+    if (!stack.includes(hidden.from) || hidden.skip-- > 0) return found;
+    hidden.from = '';
+    return false;
+  };
+  return { ...actual, default: { ...actual, existsSync }, existsSync };
 });
 
 /* Lets one test act after a read of the library for a voice's holders. */
@@ -290,6 +308,7 @@ function reset() {
     rmSync(join(workspaceRoot, dir), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   folders.clear();
   hook.at = '';
+  hidden.from = '';
   lockFault.when = undefined;
   lockFault.before = undefined;
   scanHook.run = undefined;
@@ -1465,6 +1484,38 @@ describe('the ways such a design can go wrong (#6601)', () => {
     expect([res.status, res.body.error]).toEqual([200, undefined]);
     expectKept(before);
     expect([heard(ONE), heard(TWO)]).toEqual(['DESIGN-1', 'DESIGN-1']);
+  });
+
+  const markedGroup = () =>
+    series(on('u1', { voiceId: 'bob', ownVoiceId: 'bob' }), on('u1', { voiceId: 'bob' }), [bob(on('u1'))]);
+  /* Look 0 is leaveUnreadableKey's own read of the row, look 1 the one that asks whether a broken
+     book is on the voice. */
+  it.each(
+    [0, 1].flatMap((skip) => [
+      ['an ordinary shared voice', () => series(on('u1')), skip] as const,
+      ['a marked group with followers', markedGroup, skip] as const,
+    ]),
+  )('%s, her own cast.json hidden once (case %#): the design is saved (#6665)', async (_kind, make, skip) => {
+    make();
+    ways['a broken cast.json'](THREE);
+    const before = voiceFiles();
+    Object.assign(hidden, { from: 'leaveUnreadableKey', end: `${ONE}/.audiobook/cast.json`, skip });
+    const res = await design();
+    expect(hidden.from).toBe(''); // the fault fired
+    expectKept(before);
+    expect([res.status, res.body.error]).toEqual([200, undefined]);
+  });
+
+  it('a clone’s entry, hidden for one look while the row leaves its voice, is not copied (#6665)', async () => {
+    await entry('lib-c', 'cloned');
+    series(on('lib-c'));
+    ways['a broken cast.json'](THREE);
+    const before = voiceFiles();
+    Object.assign(hidden, { from: 'leaveUnreadableKey', end: 'voice-library/lib-c', skip: 0 });
+    const res = await design();
+    expect(hidden.from).toBe('');
+    expect(voiceFiles()).toEqual(before);
+    expect(res.body.error).toMatch(/My voices file that cannot be copied/);
   });
 
   /* A clone whose slot lost its library id: only its mark still says what it is. */

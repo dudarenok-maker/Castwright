@@ -44,6 +44,18 @@ vi.mock('../gpu/gpu-load.js', () => ({
 }));
 vi.mock('../gpu/sidecar-vram-sample.js', () => ({ maybeSampleSidecarEngine: async () => {} }));
 vi.mock('../gpu/capacity-retry.js', () => ({ withCapacityRetry: vi.fn() }));
+/* #6665 -- the next look notePreviewCarried makes for its preview's json finds nothing. */
+const hideCarried = vi.hoisted(() => ({ armed: false }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const existsSync = (path: Parameters<typeof actual.existsSync>[0]) => {
+    const found = actual.existsSync(path);
+    if (!hideCarried.armed || !found || !(new Error().stack ?? '').includes('notePreviewCarried')) return found;
+    hideCarried.armed = false;
+    return false;
+  };
+  return { ...actual, default: { ...actual, existsSync }, existsSync };
+});
 /* #4072 — pauses the FIRST series-mint walk at Book Two (its state.json read, made
    outside any lock) until Book Two's row carries a uuid, or `ms` pass: the walk
    has stamped Book One and waits while a second mint's walk reaches Book Two first.
@@ -910,6 +922,20 @@ describe('F8 (review pass 3)', () => {
     const own = row('Book Three').voiceUuid as string;
     expect(own).not.toBe('u1');
     expect(retry.body.voiceId).toBe(`qwen-${own}`);
+  });
+
+  it('the carried preview records where it came from though its json is hidden once (#6665)', async () => {
+    seedUuidDesigned();
+    const prev = await design('Book Three', { preview: true });
+    const manifest = (id: string) => join(qwenDir(), `${id}.json`);
+    writeFileSync(manifest(prev.body.voiceId), '{}');
+    failPromoteRename.armed = true;
+    hideCarried.armed = true;
+    expect((await promote('Book Three', prev.body.voiceId)).status).toBeGreaterThanOrEqual(500);
+    expect(hideCarried.armed).toBe(false); // the fault fired
+    const carried = readdirSync(qwenDir()).filter((f) => f.includes('-preview-') && f.endsWith('.json'));
+    expect(carried).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(qwenDir(), carried[0]), 'utf8')).carriedFrom).toBe(prev.body.voiceId);
   });
 
   /* Review pass 4, 🟠3 — the row reaches its new key by a REAL isolation: a Keep whose

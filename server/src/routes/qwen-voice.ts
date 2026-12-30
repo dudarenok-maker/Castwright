@@ -52,9 +52,16 @@ import {
   qwenVoicesDir,
 } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
-import { isCloneEntry, isLibraryVoiceUuid, readEntry } from '../workspace/voice-library.js';
+import { isCloneEntry, isLibraryVoiceUuidOnRecheck, readEntry } from '../workspace/voice-library.js';
 import { renameWithRetry, RENAME_RETRY_DELAYS_MS, RETRYABLE_CODES } from '../workspace/atomic-rename.js';
-import { renameOptionalWithRetry } from '../workspace/rename-optional.js';
+import {
+  ABSENT_RECHECK_MS,
+  existsOnRecheck,
+  onRecheck,
+  onRecheckSync,
+  renameOptionalWithRetry,
+  sleepSync,
+} from '../workspace/rename-optional.js';
 import { withCastLock, withCastLocks } from '../workspace/cast-lock.js';
 import {
   borrowsVoiceLink,
@@ -121,14 +128,15 @@ import {
   namedQwenVoices,
   scanVoiceHolders,
   planVoiceGroups,
+  CharacterGoneError,
   readHeldCast,
   unmovableHolderBook,
+  halfReadBook,
   unreadableSeriesBook,
   hasOwnMark,
   groupRootId,
   type GroupMember,
   type VoiceGroup,
-  type VoiceGroups,
   voiceHeldBy,
   holdsUuid,
   type VoiceScan,
@@ -471,14 +479,15 @@ function variantOnMintedKey(
   variantVoiceId: string,
 ): string | null {
   if (landedBase !== `qwen-${c.voiceId ?? c.id}` || !c.voiceUuid || c.overrideTtsVoices?.qwen?.libraryUuid) return null;
-  if (isSeparatedVoiceSync(c.voiceUuid)) return null;
+  /* #6665 -- no record is believed only on a second look: a miss would write over that voice. */
+  if (onRecheckSync(() => isSeparatedVoiceSync(c.voiceUuid!))) return null;
   const newKey = `qwen-${c.voiceUuid}`;
   const dir = dirname(qwenVoicePtPath(landedBase));
-  const landedPt = fileSha(join(dir, `${landedBase}.pt`));
-  if (landedPt === null || landedPt !== fileSha(join(dir, `${newKey}.pt`))) return null;
+  const landedPt = shaOnRecheck(join(dir, `${landedBase}.pt`));
+  if (landedPt === null || landedPt !== shaOnRecheck(join(dir, `${newKey}.pt`))) return null;
   const dest = `${newKey}__${emotion}`;
   const newRev = jsonField(dir, newKey, 'rev');
-  const destCurrent = existsSync(join(dir, `${dest}.pt`)) && jsonField(dir, dest, 'baseRev') === newRev;
+  const destCurrent = shaOnRecheck(join(dir, `${dest}.pt`)) !== null && jsonField(dir, dest, 'baseRev') === newRev;
   if (destCurrent && jsonField(dir, variantVoiceId, 'baseRev') !== newRev) return dest;
   const same = VARIANT_MEMBERS.every((s) => fileSha(join(dir, `${variantVoiceId}${s}`)) === fileSha(join(dir, `${dest}${s}`)));
   if (!same) {
@@ -486,30 +495,32 @@ function variantOnMintedKey(
       VARIANT_MEMBERS.map((s) => ({ src: join(dir, `${variantVoiceId}${s}`), dest: join(dir, `${dest}${s}`) })),
     );
   }
-  return existsSync(join(dir, `${dest}.pt`)) ? dest : null;
+  return shaOnRecheck(join(dir, `${dest}.pt`)) ? dest : null;
 }
+
+const shaOnRecheck = (path: string): string | null => onRecheckSync(() => fileSha(path));
 
 /* A sidecar json's `rev` / `baseRev` (variant-base-rev.ts), read synchronously for a
    decision inside a cast lock's sync transform; undefined when absent or unreadable. */
 function jsonField(dir: string, key: string, field: 'rev' | 'baseRev'): string | undefined {
+  const read = () => readFileSync(join(dir, `${key}.json`), 'utf8');
   try {
-    const v = (JSON.parse(readFileSync(join(dir, `${key}.json`), 'utf8')) as Record<string, unknown>)[field];
+    let text: string;
+    try {
+      text = read();
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
+      sleepSync(ABSENT_RECHECK_MS); // #6665
+      text = read();
+    }
+    const v = (JSON.parse(text) as Record<string, unknown>)[field];
     return typeof v === 'string' && v ? v : undefined;
   } catch {
     return undefined;
   }
 }
 
-/* #3992 — the character vanished (deleted, merged away) between an early read and
-   the locked write of its separation. There is no uuid to design under, and
-   falling back to the one read before would write the earlier book's
-   `qwen-<uuid>.pt`, so the request fails instead. Routes answer 404. */
-export class CharacterGoneError extends Error {
-  constructor(message = 'Character no longer exists.') {
-    super(message);
-    this.name = 'CharacterGoneError';
-  }
-}
+export { CharacterGoneError };
 
 /* PR #4007 pass 11, P11-5 (owner decision: discard and retry) — the key each
    in-flight design may land on, by `bookId|characterId`. It starts as the row's
@@ -739,12 +750,15 @@ export async function mintVoicesForBookCopy(
     /* Not withDeclineMark: that also ends a voice two characters of the copy share. */
     return { ...row, declinedVoiceFrom: from.includes(originalBookId) ? from : [...from, originalBookId] } as MarkedCharacter;
   });
+  /* #6665 -- a miss would copy a My voices voice. Asked of every row at once, so the second
+     looks of a big cast wait together. */
+  const onEntry = await Promise.all(next.map((row) => isLibraryVoiceUuidOnRecheck(row.voiceUuid)));
   const groups = new Map<string, number[]>();
   const cloneKeys = new Set<string>();
   next.forEach((row, i) => {
     const key = qwenStorageKey(row, row.id);
     if (hasClonedProvenance(row, 'qwen')) cloneKeys.add(key);
-    else if (!row.overrideTtsVoices?.qwen?.libraryUuid && !isLibraryVoiceUuid(row.voiceUuid)) {
+    else if (!row.overrideTtsVoices?.qwen?.libraryUuid && !onEntry[i]) {
       groups.set(key, [...(groups.get(key) ?? []), i]);
     }
   });
@@ -835,7 +849,7 @@ export async function readRowForDesign(
   key?: string,
 ): Promise<CastCharacter | undefined> {
   const read = async () => {
-    const cast = await readJson<CastFile>(castJsonPath(bookDir));
+    const cast = await readCast(bookDir);
     const row = cast?.characters?.find((c) => c.id === characterId);
     if (row && key && qwenStorageKey(row, row.id) !== key) throw new DesignVoiceChangedError();
     const damagedClone = !!row && isDamagedClone(row);
@@ -844,7 +858,7 @@ export async function readRowForDesign(
       !!(row as BorrowableRow | undefined)?.matchedFrom?.bookId &&
       (!hasSlot(row!) || slotOnLinkFile(row!));
     const borrowed = !!row && !linkedVoice && borrowsVoiceLink(row, cast!.characters);
-    const onEntry = isLibraryVoiceUuid(row?.voiceUuid);
+    const onEntry = await isLibraryVoiceUuidOnRecheck(row?.voiceUuid);
     return { cast, row, borrowed, repair: !!row && !damagedClone && (borrowed || onEntry), onEntry };
   };
   const peek = await read();
@@ -966,11 +980,13 @@ interface VoiceWriter {
 
 /* #6429 -- the title of a book of the series that cannot be read and may be on `key`, when the
    write by `writer` to `key` would overwrite a voice. */
-async function unreadableBookOn(writer: VoiceWriter, key: string): Promise<string | null> {
+async function unreadableBookOn(writer: VoiceWriter, key: string, lost?: string): Promise<string | null> {
   const self = (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
-  if (!self || !(await exists(writtenPt(writer, key)))) return null;
+  if (!self) throw new CharacterGoneError(); // #6665 -- not "no book is in the way"
+  if (!(await exists(writtenPt(writer, key)))) return null;
   if (!writer.moveOffUnreadable && (await ownsUnconfirmedUuid(writer.bookDir, self.voiceUuid))) return null;
-  return unreadableSeriesBook(writer.bookDir, (y) => qwenStorageKey(y, y.id) === key);
+  /* #6665 -- `lost`: what the caller's scan could not see, even if it can be seen now. */
+  return lost ?? unreadableSeriesBook(writer.bookDir, (y) => qwenStorageKey(y, y.id) === key);
 }
 
 /* The file a write by `writer` to `key` puts its bytes in. */
@@ -987,12 +1003,14 @@ const rescanOnce = <T>(run: () => Promise<T>): Promise<T> =>
     throw e;
   });
 
-const readRows = async (dir: string): Promise<CastCharacter[]> =>
-  (await readJson<CastFile>(castJsonPath(dir)))?.characters ?? [];
+/* #6665 -- no cast only when cast.json is missing at two looks: a row not found stops a move
+   that a later, rechecked look at its voice file would have called for. */
+const readCast = (dir: string) => onRecheck(() => readJson<CastFile>(castJsonPath(dir)));
+const readRows = async (dir: string): Promise<CastCharacter[]> => (await readCast(dir))?.characters ?? [];
 
 /* #6429 -- a book of the series that cannot be read may hold `key`, which already has a voice. */
-async function refuseIfSeriesUnreadable(writer: VoiceWriter, key: string): Promise<void> {
-  const book = await unreadableBookOn(writer, key);
+async function refuseIfSeriesUnreadable(writer: VoiceWriter, key: string, lost?: string): Promise<void> {
+  const book = await unreadableBookOn(writer, key, lost);
   if (!book) return;
   throw new RetryableForkError(
     `The new voice was not saved: the book "${book}" in this series could not be read, and it may use this voice. ` +
@@ -1001,9 +1019,13 @@ async function refuseIfSeriesUnreadable(writer: VoiceWriter, key: string): Promi
 }
 
 /* #6429 -- a row with a voice of its own on `key` sits in a book that cannot be written. */
-async function refuseIfHolderUnmovable(writer: VoiceWriter, key: string): Promise<void> {
+async function refuseIfHolderUnmovable(
+  writer: VoiceWriter,
+  key: string,
+  seen?: Awaited<ReturnType<typeof scanVoiceHolders>>,
+): Promise<void> {
   if (!(await exists(writtenPt(writer, key)))) return;
-  const book = await unmovableHolderBook(writer.bookDir, (y) => qwenStorageKey(y, y.id) === key);
+  const book = await unmovableHolderBook(writer.bookDir, (y) => qwenStorageKey(y, y.id) === key, seen);
   if (!book) return;
   throw new RetryableForkError(
     `The new voice was not saved: the book "${book}" has no book id, so the character in it that uses this voice cannot be kept apart. ` +
@@ -1011,11 +1033,43 @@ async function refuseIfHolderUnmovable(writer: VoiceWriter, key: string): Promis
   );
 }
 
+/* #6665 -- refuse on what one read of the library could not account for, before anything returns
+   early or writes: a row on `key` in a book that cannot be written, a book with no cast, or a
+   book whose state.json did not read. */
+async function refuseOnScan(
+  writer: VoiceWriter,
+  key: string,
+  scan: Awaited<ReturnType<typeof scanVoiceHolders>>,
+): Promise<void> {
+  await refuseIfHolderUnmovable(writer, key, scan);
+  await refuseOnMissed(writer, key, scan);
+}
+
+/* The part of refuseOnScan about what the scan could not see: it holds before Confirm too. */
+async function refuseOnMissed(
+  writer: VoiceWriter,
+  key: string,
+  scan: Awaited<ReturnType<typeof scanVoiceHolders>>,
+): Promise<void> {
+  const books = [...scan.books, ...scan.waiting];
+  const missed = scan.lostCast ?? (await halfReadBook(writer.bookDir, books, (y) => qwenStorageKey(y, y.id) === key));
+  if (missed) await refuseIfSeriesUnreadable(writer, key, missed);
+}
+
+/* #6429 -- does `self` leave its key on its own (a borrowed link, a My voices uuid, a "Don't
+   reuse" separation)? It then writes a copy, unless it is one of a group. */
+async function leavesItsKey(bookDir: string, self: CastCharacter, rows: CastCharacter[]): Promise<boolean> {
+  return (
+    borrowsVoiceLink(self, rows) ||
+    (await isLibraryVoiceUuidOnRecheck(self.voiceUuid)) ||
+    (await needsDesignSeparation(bookDir, self as MarkedCharacter))
+  );
+}
+
 /* #6429 -- the groups around `writer`'s key, from one read of the library. */
 async function planGroups(writer: VoiceWriter, leaving = false) {
   const self = (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
-  const none: VoiceGroups = { holders: [] };
-  if (!self) return { scan: undefined, plan: none };
+  if (!self) throw new CharacterGoneError();
   const scan = await scanVoiceHolders(writer.bookDir, self, (y) => hasOwnMark(y));
   const books = [...scan.books, ...scan.waiting];
   const plan = await planVoiceGroups(
@@ -1025,16 +1079,18 @@ async function planGroups(writer: VoiceWriter, leaving = false) {
     readCopyRecord,
     leaving,
     scan.unreadableBookIds,
+    writer.bookId,
   );
   return { scan, plan };
 }
 
-/* #6597 -- a member's row in the file its book's rows are in now (readHeldCast). */
-const heldRow = async (m: { dir: string; characterId: string }): Promise<CastCharacter | undefined> =>
-  (await readHeldCast<CastFile>(m.dir)).cast?.characters?.find((c) => c.id === m.characterId);
-/* A book that waits to be analysed again has the carryover and no cast.json: it is there. */
-const hasCastFile = async (dir: string): Promise<boolean> =>
-  (await exists(castJsonPath(dir))) || (await exists(castReuseCarryoverJsonPath(dir)));
+/* #6665 -- one read says both whether the book is there and whether it has the group's root row,
+   from the file its rows are in now (#6597, readHeldCast). */
+async function groupRootRow(m: VoiceGroup['members'][number]): Promise<CastCharacter | undefined> {
+  const { cast } = await readHeldCast<CastFile>(m.dir);
+  if (!cast) throw new HolderBookGoneError();
+  return (cast.characters ?? []).find((c) => c.id === m.characterId);
+}
 
 /* #6429 -- move a group onto one copy of its voice, one book-op step per row, the followers before
    the row they follow. A step that fails leaves the rows already moved on the copy and the rest
@@ -1044,15 +1100,14 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
   /* A left-behind group (#6597) has no root: `first` is only its nearest member. */
   const first = group.members[0];
   const root = group.departed ? undefined : first;
-  const rootRow = await heldRow(first);
-  if (!rootRow && !(await hasCastFile(first.dir))) throw new HolderBookGoneError();
+  const rootRow = await groupRootRow(first);
   if (root && (!rootRow || !hasOwnMark(rootRow) || qwenStorageKey(rootRow, rootRow.id) !== group.key)) return;
   const copyFor = group.departed ?? groupRootId(first.bookId, first.characterId);
   let copy: VoiceCopy | undefined;
   if (group.movedTo) {
     const key = group.movedTo;
-    const present: string[] = [];
-    for (const e of VARIANT_EMOTIONS) if (await exists(qwenVoicePtPath(`${key}__${e}`))) present.push(e);
+    const found = await Promise.all(VARIANT_EMOTIONS.map((e) => exists(qwenVoicePtPath(`${key}__${e}`))));
+    const present = VARIANT_EMOTIONS.filter((_, i) => found[i]);
     copy = { voiceUuid: key.slice('qwen-'.length), key, emotions: present, undo: async () => {} };
   } else {
     try {
@@ -1130,7 +1185,9 @@ async function writeMembers(
         /* #6597 -- chosen under the lock: an analysis may have written cast.json since the plan. */
         const { cast, waiting } = await readHeldCast<CastFile>(bookDir);
         const row = cast?.characters?.find((c) => c.id === m.characterId);
-        if (!cast || !row || !moves(row, isRoot, m)) return;
+        /* #6665 -- no cast is a book that went missing, not a row to pass over. */
+        if (!cast) throw new HolderBookGoneError();
+        if (!row || !moves(row, isRoot, m)) return;
         const next = to(row, isRoot);
         cast.characters[cast.characters.indexOf(row)] = next;
         if (waiting) await writeJsonAtomic(castReuseCarryoverJsonPath(bookDir), cast);
@@ -1146,6 +1203,7 @@ async function writeMembers(
 /* #6429 -- what a failed move answers: its own sentence, or a fixed one. */
 function moveFailure(e: unknown, key: string): unknown {
   if (e instanceof RetryableForkError || e instanceof ScanBlindError || isLockAcquisitionTimeout(e)) return e;
+  if (e instanceof CharacterGoneError) return e;
   console.error(`[qwen-voice] could not move the rows on ${key} onto copies`, e);
   return new RetryableForkError(
     "Another character's voice could not be kept apart, so the new voice was not saved. Try again.",
@@ -1200,7 +1258,8 @@ async function leaveUnreadableKey(writer: VoiceWriter, key: string, confirmed: b
     return await rescanOnce(async () => {
       const rows = await readRows(writer.bookDir);
       const self = rows.find((c) => c.id === writer.characterId);
-      if (!self || ![key, copy?.key].includes(qwenStorageKey(self, self.id))) return false;
+      if (!self) throw new CharacterGoneError(); // #6665
+      if (![key, copy?.key].includes(qwenStorageKey(self, self.id))) return false;
       const blocked = !!copy || !!(await unreadableBookOn(writer, key));
       if (!blocked && !hasDeclineMarker(self)) return false;
       const holds: VoiceHolds = (y) => [key, copy?.key].includes(qwenStorageKey(y, y.id));
@@ -1209,7 +1268,7 @@ async function leaveUnreadableKey(writer: VoiceWriter, key: string, confirmed: b
       if (!blocked && !(separates && scan.chainUnreadable)) return false;
       /* A My voices uuid's file is the entry's, a clone's among them: readRowForDesign alone
          decides whether it is copied. */
-      if (isLibraryVoiceUuid(self.voiceUuid)) return true;
+      if (await isLibraryVoiceUuidOnRecheck(self.voiceUuid)) return true;
       if (isDamagedClone(self)) throw cloneNotCopied();
       const own = confirmed ? (await planGroups(writer)).plan.own : undefined;
       const me = { dir: writer.bookDir, bookId: writer.bookId, characterId: writer.characterId };
@@ -1289,21 +1348,21 @@ async function moveOwnGroup(
 ): Promise<'refused' | undefined> {
   try {
     return await rescanOnce(async () => {
+      const rows = await readRows(writer.bookDir);
+      const self = rows.find((c) => c.id === writer.characterId);
+      if (!self) throw new CharacterGoneError(); // #6665
       const { scan, plan } = await planGroups(writer);
       const own = plan.own;
+      if (own || !(await leavesItsKey(writer.bookDir, self, rows))) await refuseOnScan(writer, key, scan);
       if (!own) return undefined;
-      await refuseIfHolderUnmovable(writer, key);
-      const rootRow = await heldRow(own.members[0]);
-      if (!rootRow) {
-        if (!(await hasCastFile(own.members[0].dir))) throw new HolderBookGoneError();
-        return undefined;
-      }
+      const rootRow = await groupRootRow(own.members[0]);
+      if (!rootRow) return undefined;
       /* A voice with no uuid is under a borrowed name: the row leaves it in any case. */
       /* #6597 -- a left-behind group with no uuid and nobody else on the file is not moved: the mint
          gives it its uuid, so two designs of one link at the same time end on one (#4072). */
       const unnamed = !rootRow.voiceUuid && !own.departed;
-      if (!(own.heldOutside || own.movedTo || unnamed || scan!.unreadableMayHold)) return undefined;
-      await refuseIfSeriesUnreadable(writer, key);
+      if (!(own.heldOutside || own.movedTo || unnamed || scan.unreadableMayHold)) return undefined;
+      await refuseIfSeriesUnreadable(writer, key, scan.lostCast);
       if (refuse && (await refuse(own.members.map((m) => m.bookId)))) return 'refused' as const;
       await moveVoiceGroup(own, true);
       return undefined;
@@ -1327,9 +1386,16 @@ async function moveOwnVoiceHolders(
   opts: { leaving?: boolean; minted?: boolean; refuse?: (bookIds: string[]) => Promise<boolean> } = {},
 ): Promise<'refused' | undefined> {
   const move = async (): Promise<'refused' | undefined> => {
-    /* Before Confirm nobody else is on the file she writes (isolateUnconfirmedRow). */
-    if (!(await bookCastConfirmedOrRetry(writer.bookDir))) return undefined;
-    const { plan } = await planGroups(writer, opts.leaving);
+    /* #6597 -- before Confirm no group moves: nobody else is on the file she writes
+       (isolateUnconfirmedRow). #6665 -- that rests on the scan having seen everybody, so what it
+       could not see still refuses. */
+    const confirmed = await bookCastConfirmedOrRetry(writer.bookDir);
+    if (!confirmed && (opts.leaving || opts.minted)) return undefined;
+    const { scan, plan } = await planGroups(writer, opts.leaving);
+    if (!confirmed) {
+      if (!plan.own) await refuseOnMissed(writer, key, scan);
+      return undefined;
+    }
     let groups: VoiceGroup[] = plan.holders;
     if (opts.leaving) {
       groups = groups.filter((g) => g.members.some((m) => resolve(m.dir) === resolve(writer.bookDir)));
@@ -1337,8 +1403,8 @@ async function moveOwnVoiceHolders(
       /* One of a group itself: moveOwnGroup has done what it needs. */
       if (plan.own) return undefined;
       if (!opts.minted) {
-        await refuseIfHolderUnmovable(writer, key);
-        await refuseIfSeriesUnreadable(writer, key);
+        await refuseOnScan(writer, key, scan);
+        await refuseIfSeriesUnreadable(writer, key, scan.lostCast);
       }
     }
     const bookIds = groups.flatMap((g) => g.members.map((m) => m.bookId));
@@ -1393,11 +1459,7 @@ async function refuseDesignIfSeriesUnreadable(writer: VoiceWriter, key: string):
   )
     return;
   if (!(await bookCastConfirmedOrRetry(writer.bookDir))) return;
-  const leaves =
-    borrowsVoiceLink(self, rows) ||
-    isLibraryVoiceUuid(self.voiceUuid) ||
-    (await needsDesignSeparation(writer.bookDir, self as MarkedCharacter));
-  if (leaves && !(await planGroups(writer)).plan.own) return;
+  if ((await leavesItsKey(writer.bookDir, self, rows)) && !(await planGroups(writer)).plan.own) return;
   await refuseIfHolderUnmovable(writer, key);
   await refuseIfSeriesUnreadable(writer, key);
 }
@@ -2073,8 +2135,8 @@ async function separateDeclinedVoiceForDesign(
    step, which takes the split off (#6712). The caller holds the design lock. `keepPreviewId` is a preview
    the caller carries to the new key. */
 async function isolateUnconfirmedRow(bookDir: string, characterId: string, keepPreviewId?: string): Promise<UuidStep> {
-  const row = (await readJson<CastFile>(castJsonPath(bookDir)))?.characters?.find((c) => c.id === characterId);
-  if (!row) return { uuid: undefined, separated: false };
+  const row = (await readCast(bookDir))?.characters?.find((c) => c.id === characterId);
+  if (!row) throw new CharacterGoneError(); // #6665
   const split = readSplitFromSync(row.voiceUuid, true);
   const scan = await scanVoiceHolders(bookDir, row, heldOrSplit(row, split));
   if (!split.length && !(await mustIsolateUnconfirmed(row as MarkedCharacter, scan, bookDir)))
@@ -2100,14 +2162,14 @@ async function isolateForKeep(
 ): Promise<string | undefined> {
   const confirmed = await bookCastConfirmedOrRetry(bookDir);
   if (typeof body.sampleVoiceId !== 'string' || !body.sampleVoiceId.trim() || !isTtsModelKey(body.modelKey)) return undefined;
-  const readRow = async () => (await readJson<CastFile>(castJsonPath(bookDir)))?.characters?.find((c) => c.id === characterId);
-  const cast = await readJson<CastFile>(castJsonPath(bookDir));
+  const readRow = async () => (await readCast(bookDir))?.characters?.find((c) => c.id === characterId);
+  const cast = await readCast(bookDir);
   const row = cast?.characters?.find((c) => c.id === characterId);
-  if (!cast || !row) return undefined;
+  if (!cast || !row) throw new CharacterGoneError(`Character "${characterId}" not found.`); // #6665
   const staged = body.previewVoiceId;
   const expected = previewVoiceIdFor(qwenStorageKey(row, characterId), bookId, characterId);
   /* The common case: nothing to move or carry. */
-  if (confirmed && staged === expected && !borrowsVoiceLink(row, cast.characters) && !isLibraryVoiceUuid(row.voiceUuid))
+  if (confirmed && staged === expected && !borrowsVoiceLink(row, cast.characters) && !(await isLibraryVoiceUuidOnRecheck(row.voiceUuid)))
     return undefined;
   if (staged !== expected) {
     /* A retry after an earlier Keep carried this preview and then failed: the carried one says so. */
@@ -2131,14 +2193,19 @@ async function isolateForKeep(
       if (resolve(located.bookDir) === resolve(bookDir)) await write();
     });
   /* #6392 — a preview leaves a row on a voice another character holds; Keep moves it. */
-  await inBook(() => readRowForDesign(bookDir, characterId));
+  /* #6665 -- this is the move of a row that goes alone: a row not there was not moved. */
+  await inBook(async () => {
+    if (!(await readRowForDesign(bookDir, characterId))) throw new CharacterGoneError(`Character "${characterId}" not found.`);
+  });
   if (!confirmed) await isolateUnconfirmedRow(bookDir, characterId, staged);
   let after = await readRow();
   if (after && !after.voiceUuid && (!confirmed || row.voiceUuid)) {
     await inBook(() => mintBookVoiceUuid(bookDir, characterId, true));
     after = await readRow();
+    /* #6665 -- the mint found no row: Keep would write the file from before ids in place. */
+    if (!after?.voiceUuid) throw new CharacterGoneError(`Character "${characterId}" not found.`);
   }
-  if (!after) return undefined;
+  if (!after) throw new CharacterGoneError(`Character "${characterId}" not found.`); // #6665
   const next = previewVoiceIdFor(qwenStorageKey(after, characterId), bookId, characterId);
   if (next === staged) return undefined;
   await renameWithRetry(qwenVoicePtPath(staged), qwenVoicePtPath(next));
@@ -2154,7 +2221,7 @@ export async function notePreviewRowMoved(from: string, to: string, bookId: stri
   if (from === to) return;
   const path = qwenVoiceSidecarPath(previewVoiceIdFor(from, bookId, characterId));
   try {
-    const manifest = await readJson<Record<string, unknown>>(path);
+    const manifest = await onRecheck(() => readJson<Record<string, unknown>>(path)); // #6665
     if (manifest) await writeJsonAtomic(path, { ...manifest, rowMovedTo: to });
   } catch (e) {
     console.error('[qwen-voice] could not record the move in a waiting preview', e);
@@ -2165,7 +2232,7 @@ export async function notePreviewRowMoved(from: string, to: string, bookId: stri
 async function notePreviewCarried(id: string, from: string): Promise<void> {
   const path = qwenVoiceSidecarPath(id);
   try {
-    const manifest = await readJson<Record<string, unknown>>(path);
+    const manifest = await onRecheck(() => readJson<Record<string, unknown>>(path)); // #6665
     if (manifest) await writeJsonAtomic(path, { ...manifest, carriedFrom: from });
   } catch (e) {
     console.error('[qwen-voice] could not record the carry in a waiting preview', e);
@@ -2241,9 +2308,10 @@ async function needsDesignSeparation(bookDir: string, character: MarkedCharacter
    family is copied, so nothing is orphaned). The caller holds the design lock
    (designQwenVoiceForCharacter). */
 async function forkDeclinedVoiceUuidIfShared(bookDir: string, characterId: string): Promise<UuidStep> {
-  const cast = await readJson<CastFile>(castJsonPath(bookDir));
+  /* #6665 -- a row not there is not a row with no separation owed. */
+  const cast = await readCast(bookDir);
   const character = cast?.characters?.find((c) => c.id === characterId);
-  if (!character) return { uuid: undefined, separated: false };
+  if (!character) throw new CharacterGoneError();
   if (await needsDesignSeparation(bookDir, character)) return separateDeclinedVoiceForDesign(bookDir, characterId);
   return { uuid: character.voiceUuid ?? undefined, separated: false };
 }
@@ -2515,7 +2583,7 @@ async function mintBookVoiceUuid(bookDir: string, characterId: string, recordSep
   const apart = await apartFromOrigin({ bookDir, characterId }, true); // #6604
   const stranger = await strangerToOrigin({ bookDir, characterId }); // #6597
   return withCastLock(bookDir, async () => {
-    const freshCast = await readJson<CastFile>(castJsonPath(bookDir));
+    const freshCast = await readCast(bookDir); // #6665
     const freshChar = freshCast?.characters?.find((c) => c.id === characterId);
     if (!freshCast || !freshChar) return undefined;
     if (freshChar.voiceUuid) return freshChar.voiceUuid;
@@ -2798,10 +2866,9 @@ const STAGED_FAMILY: Array<['pt' | 'json' | 'wav', string]> = [
   ['wav', '__master'],
 ];
 
-const exists = (path: string): Promise<boolean> => stat(path).then(
-  () => true,
-  () => false,
-);
+/* #6665 -- absent only on two looks: one miss would skip a redesign's `rev` or a
+   group's move, or write over a voice another character renders. */
+const exists = existsOnRecheck;
 
 /* #4028 — remove everything a render staged under `staging` (best-effort). */
 async function removeStaged(staging: string, auditionFile: string): Promise<void> {
@@ -2917,9 +2984,8 @@ async function moveStaged(staging: string, target: string): Promise<void> {
   }
   await rm(qwenVoicePtPath(`${target}__1.7b`), { force: true });
   for (const [kind, suffix] of STAGED_FAMILY) {
-    const from = familyPath(kind, `${staging}${suffix}`);
-    if (!(await exists(from))) continue;
-    await renameWithRetry(from, familyPath(kind, `${target}${suffix}`));
+    /* #6665 — skipped only if still absent on a recheck. */
+    await renameOptionalWithRetry(familyPath(kind, `${staging}${suffix}`), familyPath(kind, `${target}${suffix}`));
   }
 }
 
@@ -3194,7 +3260,7 @@ async function landStagedDesign(
   /* The landing proper; the caller holds the row's book's cast lock (and those of
      `others`) and passes `writeCast` built inside it. */
   const land = async (others: BookHandle[], writeCast: CastWriter) => {
-    const cast = await readJson<CastFile>(castJsonPath(p.bookDir));
+    const cast = await readCast(p.bookDir);
     const row = cast?.characters?.find((c) => c.id === p.characterId);
     if (!row) throw new CharacterGoneError();
     const refusal = await refusalOf(row);
@@ -3250,8 +3316,9 @@ async function landStagedDesign(
   };
   /* #6429 -- the rows that left this voice move off it now, only when the design is about to land. */
   if (!p.preview && !newKey) {
-    const row = (await readJson<CastFile>(castJsonPath(p.bookDir)))?.characters?.find((c) => c.id === p.characterId);
-    if (row && !(await refusalOf(row)) && (await exists(qwenVoicePtPath(staging)))) {
+    const row = (await readCast(p.bookDir))?.characters?.find((c) => c.id === p.characterId);
+    if (!row) throw new CharacterGoneError(); // #6665
+    if (!(await refusalOf(row)) && (await exists(qwenVoicePtPath(staging)))) {
       await moveOwnVoiceHolders(p, watcher.key, { minted });
     }
   }
@@ -3449,10 +3516,11 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
           await notePreviewRowMoved(movedFrom, watcher.key, p.bookId, p.characterId);
         }
       }
-      const onEntry = isLibraryVoiceUuid(current.voiceUuid);
+      const onEntry = await isLibraryVoiceUuidOnRecheck(current.voiceUuid);
       if (!p.preview && (current.voiceId || onEntry)) {
         const moved = await readRowForDesign(p.bookDir, p.characterId, !!p.emotion, false, watcher.key);
-        if (moved && (onEntry ? moved.voiceUuid !== current.voiceUuid : !moved.voiceId)) {
+        if (!moved) throw new CharacterGoneError(); // #6665
+        if ((onEntry ? moved.voiceUuid !== current.voiceUuid : !moved.voiceId)) {
           const from = watcher.key;
           current = moved;
           watcher.key = qwenStorageKey(moved, p.characterId);
@@ -4010,7 +4078,9 @@ qwenVoiceRouter.post(
       if (refuseIfScanBlind(e, res)) return;
       if (e instanceof RetryableForkError || isLockAcquisitionTimeout(e))
         return res.status(500).json({ error: requestFailureMessageFs(e, (e as Error).message) });
-      if (e instanceof CharacterGoneError) return res.status(404).json({ error: e.message });
+      /* #6665 -- a row not there because the book folder was renamed: say that, not that she is gone. */
+      if (e instanceof CharacterGoneError)
+        return existsSync(peeked.bookDir) ? res.status(404).json({ error: e.message }) : moved500();
       throw e;
     };
     const promoteIn = async (
@@ -4083,15 +4153,17 @@ qwenVoiceRouter.post(
       await whileSaving(realVoiceId, () =>
         renameWithRetry(qwenVoicePtPath(previewVoiceId), qwenVoicePtPath(realVoiceId)),
       );
-      /* Best-effort: a preview with no `.json` drops the old one rather than
-         pairing the new embedding with the old voice's manifest. */
-      if (await exists(qwenVoiceSidecarPath(previewVoiceId))) {
-        await renameWithRetry(qwenVoiceSidecarPath(previewVoiceId), qwenVoiceSidecarPath(realVoiceId)).catch(
-          () => {},
-        );
-      } else {
-        await rm(qwenVoiceSidecarPath(realVoiceId), { force: true }).catch(() => {});
-      }
+      /* Best-effort: a preview with no `.json` (absent even on a recheck, #6665)
+         drops the old one rather than pairing the new embedding with the old voice's
+         manifest. One that cannot be moved keeps the old one, unlike the clip below.
+         A stale clip is the OLD voice's audio, and a later re-derive would rebuild
+         that voice from it, so no clip is better. The manifest holds the `refText`
+         that re-derive needs for the NEW clip (the design's calibration line, usually
+         the same for both) and the language; removing it would leave only the `rev`
+         written below. The cost is an out-of-date `instruct`. */
+      await renameOptionalWithRetry(qwenVoiceSidecarPath(previewVoiceId), qwenVoiceSidecarPath(realVoiceId))
+        .then((there) => (there ? undefined : rm(qwenVoiceSidecarPath(realVoiceId), { force: true })))
+        .catch(() => {});
       await stampKeyVoiceId(realVoiceId).catch((e) =>
         console.error('[qwen-voice] could not record the promoted key in the voice json', e),
       );
@@ -4107,12 +4179,17 @@ qwenVoiceRouter.post(
          clip (§2.3, written by the sidecar's design_voice) onto the real key too.
          Best-effort like the .json above (only the .pt is required): a voice
          designed before this fix, or one whose sidecar never wrote a clip, has
-         no `-preview__master.wav` to move — must not 409 the whole promote. */
-      await rm(qwenVoiceWavPath(`${realVoiceId}__master`), { force: true }).catch(() => {});
-      await rename(
+         no `-preview__master.wav` to move — must not 409 the whole promote.
+         #6665 — renamed over the old clip, with retries; the old one is removed
+         only if the preview has none, or has one that cannot be moved. */
+      const clipMoved = await renameOptionalWithRetry(
         qwenVoiceWavPath(`${previewVoiceId}__master`),
         qwenVoiceWavPath(`${realVoiceId}__master`),
-      ).catch(() => {});
+      ).catch((e) => {
+        console.warn('[qwen-voice] promote: could not move the preview reference clip', e);
+        return false;
+      });
+      if (!clipMoved) await rm(qwenVoiceWavPath(`${realVoiceId}__master`), { force: true }).catch(() => {});
 
       /* Refresh the cached audition under the real id (same text, voiceName flips
          preview → real). Best-effort — a miss just means the next "Play 12s"
@@ -4132,8 +4209,12 @@ qwenVoiceRouter.post(
         text: calibrationText,
         voiceName: realVoiceId,
       });
-      await copyFile(previewMp3, voiceSampleFilePath(realFileName)).catch(() => {});
-      await rm(previewMp3, { force: true }).catch(() => {});
+      /* #6665 -- with no preview audition to move, the old voice's one goes, so Play
+         renders the new voice. */
+      const auditionMoved = await renameOptionalWithRetry(previewMp3, voiceSampleFilePath(realFileName)).catch(
+        () => false,
+      );
+      if (!auditionMoved) await rm(voiceSampleFilePath(realFileName), { force: true }).catch(() => {});
 
       const first =
         firstFile && seriesInfo && character.voiceUuid && (await isOrdinarySeriesVoice(character))
@@ -4169,11 +4250,12 @@ qwenVoiceRouter.post(
       const writer = { bookId, bookDir: peeked.bookDir, characterId };
       /* The row's key, when the promote below would accept this Keep as the row now stands. */
       const keptKey = async (): Promise<string | undefined> => {
-        const kept = (await readJson<CastFile>(castJsonPath(peeked.bookDir)))?.characters?.find((c) => c.id === characterId);
+        const kept = (await readCast(peeked.bookDir))?.characters?.find((c) => c.id === characterId);
         const staged = typeof body.previewVoiceId === 'string' ? body.previewVoiceId.trim() : '';
-        const key = kept ? qwenStorageKey(kept, characterId) : '';
-        return kept &&
-          staged === previewVoiceIdFor(key, bookId, characterId) &&
+        /* #6665 -- not there is not "nothing to move": a later read may find it and write. */
+        if (!kept) throw new CharacterGoneError(`Character "${characterId}" not found.`);
+        const key = qwenStorageKey(kept, characterId);
+        return staged === previewVoiceIdFor(key, bookId, characterId) &&
           typeof body.sampleVoiceId === 'string' &&
           body.sampleVoiceId.trim() &&
           isTtsModelKey(body.modelKey) &&
@@ -4187,9 +4269,8 @@ qwenVoiceRouter.post(
       const ownGroupFirst = async (): Promise<'refused' | undefined> => {
         const key = await keptKey();
         if (!key || !(await bookCastConfirmedOrRetry(peeked.bookDir))) return undefined;
-        const row = (await readJson<CastFile>(castJsonPath(peeked.bookDir)))?.characters?.find((c) => c.id === characterId);
         /* Keep separates nothing in a confirmed book, so a "Don't reuse" row moves its group too. */
-        return row ? moveOwnGroup(writer, key, refuse) : undefined;
+        return moveOwnGroup(writer, key, refuse);
       };
       try {
         if ((await ownGroupFirst()) === 'refused') return;
