@@ -31,12 +31,19 @@
 
 import { dirname, join, relative, resolve } from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
-import { BOOKS_ROOT, castJsonPath, castReuseCarryoverJsonPath, stateJsonPath } from './paths.js';
+import {
+  BOOKS_ROOT,
+  audioDir,
+  castJsonPath,
+  castReuseCarryoverJsonPath,
+  manuscriptEditsJsonPath,
+  stateJsonPath,
+} from './paths.js';
 import { ABSENT_RECHECK_MS, onRecheck } from './rename-optional.js';
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
 import type { OwnStamp } from './separated-voices.js';
-import { loadCastIdHistoryWithStatus, type CastIdHistory } from '../store/cast-id-history.js';
+import { castIdHistoryPath, loadCastIdHistoryWithStatus, type CastIdHistory } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { dropStaleVariants, qwenVariantBaseKey } from './variant-base-rev.js';
@@ -110,7 +117,14 @@ type BookRead = {
 };
 async function readBookIdentity(
   dir: string,
-): Promise<{ bookId?: string; series?: { author: string; series: string }; castConfirmed: boolean; editEpoch: string }> {
+): Promise<{
+  bookId?: string;
+  series?: { author: string; series: string };
+  castConfirmed: boolean;
+  editEpoch: string;
+  /** No state.json at either look. */
+  noState: boolean;
+}> {
   const state = await readBookState(dir);
   const inSeries = state && state.isStandalone !== true && state.author && state.series;
   return {
@@ -118,8 +132,18 @@ async function readBookIdentity(
     series: inSeries ? { author: state.author as string, series: state.series as string } : undefined,
     castConfirmed: state?.castConfirmed === true,
     editEpoch: state?.editEpoch ?? '',
+    noState: !state,
   };
 }
+
+/* #6795 -- the proof that a folder with no state.json and no cast.json is a book that was
+   analysed, so both are hidden, not one never written. No import writes any of them into a
+   folder that has neither file (a sample load copies cast.json before them). Not the audio: a delete that cannot
+   remove a file a player holds open would leave it, and that folder would block every design. */
+const wasAnalysed = (dir: string): boolean =>
+  existsSync(manuscriptEditsJsonPath(dir)) ||
+  existsSync(castIdHistoryPath(dir)) ||
+  (existsSync(audioDir(dir)) && readdirSync(audioDir(dir)).some((n) => n.endsWith('.segments.json')));
 
 /* F8 (owner decision: "not until confirmed") — is this book's cast confirmed? A
    design in a book whose cast is not shares nothing with the series. Throws like
@@ -209,7 +233,8 @@ async function loadOtherBooks(
   unreadable: UnreadableBook[];
   lost: UnreadableBook[];
 }> {
-  /* #6665 -- confirmed books with no cast.json: they had characters this scan cannot see. */
+  /* #6665 -- confirmed books with no cast.json, and (#6795) analysed ones with no state.json
+     either: they had characters this scan cannot see. */
   const lost: UnreadableBook[] = [];
   const out: OtherBook[] = [];
   const waiting: OtherBook[] = [];
@@ -266,6 +291,13 @@ async function loadOtherBooks(
     }
     if (failClosed && held.absent && identity?.castConfirmed)
       lost.push({ dir: resolve(dir), known: true, bookId: identity.bookId, series: identity.series });
+    /* #6795 -- anything could be in it, whatever the writer's series: it names none. */
+    if (failClosed && held.absent && identity?.noState && wasAnalysed(dir)) {
+      const hidden = { dir: resolve(dir), known: false };
+      unreadableDirs.push(hidden.dir);
+      unreadable.push(hidden);
+      lost.push(hidden);
+    }
     if (!held.rows.length) continue;
     if (!identity) {
       console.warn(`[voice-uuid-fork] skipping unreadable state.json in ${dir}: ${(error as Error).message}`);
@@ -535,7 +567,7 @@ export async function scanVoiceHolders(
     }
   }
   endMoveGuard();
-  const lostBook = lost.find((b) => sameSeries(b.series));
+  const lostBook = lost.find((b) => !b.known || sameSeries(b.series));
   const lostCast = lostBook && bookLabel(lostBook.dir, (await readBookState(lostBook.dir).catch(() => null))?.title);
   const unreadableBookIds = bookIdsOf(unreadable);
   return {
@@ -1103,7 +1135,8 @@ const bookLabel = (dir: string, title: string | undefined): string =>
   title || relative(BOOKS_ROOT, dir).replace(/\\/g, '/');
 
 /* #6429 -- a book with no bookId has a row that `holds` the voice and has to be kept apart (a voice
-   of its own, or #6597 left behind): it cannot be locked, so it cannot be moved. Its label, or null.
+   of its own, or #6597 left behind, or (#6795) a follower of such a row, which has to move with
+   it): it cannot be locked, so it cannot be moved. Its label, or null.
    `seen`: the scan that made the caller's plan, which decides (#6665); without it the library is
    read here. */
 export async function unmovableHolderBook(
@@ -1128,10 +1161,19 @@ export async function unmovableHolderBook(
     const groups = await leftGroupsOn(library, qwenStorageKey(at.row, at.row.id), undefined, read.unreadableBookIds);
     return [...groups.values()].some((g) => g.members.some((m) => atKey(m) === atKey(at)));
   };
+  const isKeptApart = async (start: At): Promise<boolean> => {
+    const seen = new Set<string>();
+    for (let at: At | undefined = start; at && !seen.has(atKey(at)); at = await library.linked(at)) {
+      seen.add(atKey(at));
+      if (hasOwnMark(at.row) || (await isLeft(at))) return true;
+      const from = (at.row.matchedFrom as MatchedFrom)?.bookId;
+      if (from && at.row.declinedVoiceFrom?.includes(from)) break;
+    }
+    return false;
+  };
   for (const book of unnamed) {
     for (const row of book.rows) {
-      if (!holds(row)) continue;
-      if (!hasOwnMark(row) && !(await isLeft({ book, row }))) continue;
+      if (!holds(row) || !(await isKeptApart({ book, row }))) continue;
       /* #6665 -- renamed mid-scan, it only looked unnamed: refuse as a scan that could not see it. */
       assertBookDirStillThere(book.dir);
       const state = await readBookState(book.dir);

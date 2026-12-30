@@ -5468,3 +5468,122 @@ describe('a voice held in a book with a lost or waiting cast (#6795, #6836)', ()
     expect(readPt(KEY)).toBe('WREN-VOICE');
   });
 });
+
+/* #6795 -- a book's state.json and cast.json hidden together, and a follower in a standalone
+   whose state.json is hidden. */
+describe('a book whose files are hidden together (#6795)', () => {
+  const SPARROW = 'wren-sparrow';
+  const ROUTES = ['design', 'Keep'] as const;
+  const edit = (t: string, extra: Row) => {
+    const file = join(bookDir(t), '.audiobook', 'state.json');
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...extra }));
+  };
+  /* Wren in Book One; Book Two has a row with a voice of its own on the same file. */
+  function shared() {
+    writePt(KEY, 'WREN-VOICE');
+    writeBook('Book One', 1, [designed('wren', 'wren-uuid', { name: 'Wren', aliases: ['Wren Sparrow'] })]);
+    writeBook('Book Two', 2, [
+      designed(SPARROW, 'wren-uuid', { name: 'Wren Sparrow', voiceId: 'wren', ownVoiceId: 'wren' }),
+    ]);
+  }
+  /* Design Wren, or Keep a preview of her, with `files` missing from the scan to after the write. */
+  async function write(route: (typeof ROUTES)[number], files?: RegExp) {
+    const own = (path: string, body: Row) =>
+      post('Book One', `wren/${path}`, { modelKey: QWEN_KEY, sampleVoiceId: 'wren', ...body });
+    const preview = route === 'Keep' ? await own('design-voice', { preview: true }) : undefined;
+    if (preview) expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    const now = hide.now;
+    if (files) hide.now = (path: string) => files.test(path);
+    try {
+      return preview
+        ? await own('promote-voice', { previewVoiceId: preview.body.voiceId })
+        : await own('design-voice', {});
+    } finally {
+      hide.now = now;
+    }
+  }
+
+  const PROOFS: Record<string, [string, string]> = {
+    'its edited manuscript': ['.audiobook', 'manuscript-edits.json'],
+    'its retired ids': ['.audiobook', 'cast-id-history.json'],
+    "a chapter's segments": ['audio', '01-one.segments.json'],
+  };
+  it.each(ROUTES.flatMap((route) => Object.keys(PROOFS).map((proof) => [route, proof] as const)))(
+    '%s is refused while state.json and cast.json are both hidden in a book with %s',
+    async (route, proof) => {
+      shared();
+      const [folder, file] = PROOFS[proof];
+      mkdirSync(join(bookDir('Book Two'), folder), { recursive: true });
+      writeFileSync(join(bookDir('Book Two'), folder, file), '{}');
+      const before = readRows('Book Two');
+      const res = await write(route, /Book Two[\\/]\.audiobook[\\/](state|cast)\.json$/);
+      expect(res.status, JSON.stringify(res.body)).toBeGreaterThanOrEqual(400);
+      expect(readPt(KEY)).toBe('WREN-VOICE');
+      expect(readRows('Book Two')).toEqual(before);
+    },
+  );
+
+  /* In the order import.ts writes a new book, up to its state.json. */
+  const NEVER_WRITTEN: Record<string, (dir: string) => void> = {
+    'an empty folder': (dir) => mkdirSync(dir, { recursive: true }),
+    'a book an import has just begun to write': (dir) => {
+      mkdirSync(join(dir, '.audiobook'), { recursive: true });
+      mkdirSync(join(dir, 'audio'), { recursive: true });
+      writeFileSync(join(dir, 'manuscript.txt'), 'placeholder');
+      writeFileSync(join(dir, '.audiobook', 'cover.jpg'), 'jpeg');
+    },
+    'a book imported and never analysed': () => {
+      writeBook('Book Five', 5, []);
+      rmSync(join(bookDir('Book Five'), '.audiobook', 'cast.json'));
+      edit('Book Five', { castConfirmed: false });
+    },
+    'the folders a delete could not remove': (dir) => {
+      mkdirSync(join(dir, '.audiobook'), { recursive: true });
+      mkdirSync(join(dir, 'audio'), { recursive: true });
+    },
+  };
+  it.each(ROUTES.flatMap((route) => Object.keys(NEVER_WRITTEN).map((what) => [route, what] as const)))(
+    '%s is not refused beside %s',
+    async (route, what) => {
+      writePt(KEY, 'WREN-VOICE');
+      writeBook('Book One', 1, [designed('wren', 'wren-uuid', { name: 'Wren' })]);
+      NEVER_WRITTEN[what](bookDir('Book Five'));
+      const res = await write(route);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(readRow('Book One', 'wren').voiceUuid).toBe('wren-uuid');
+      expect(readPt(KEY)).toBe('STAGED-BY-SIDECAR');
+    },
+  );
+
+  /* Standalones: Book Three follows the row in Book Two, which leaves Wren's file before she is
+     written. Without its id that follower cannot go along. */
+  function standalones() {
+    shared();
+    writeBook('Book Three', 3, [
+      designed(SPARROW, 'wren-uuid', {
+        name: 'Wren Sparrow',
+        voiceId: 'wren',
+        matchedFrom: { bookId: bookId('Book Two'), characterId: SPARROW, bookTitle: 'Book Two' },
+      }),
+    ]);
+    for (const t of ['Book One', 'Book Two', 'Book Three']) edit(t, { isStandalone: true });
+  }
+  const voiceOf = (t: string) => ptOf(readRow(t, SPARROW));
+
+  it.each(ROUTES)('%s in a standalone is refused while a follower’s state.json is hidden', async (route) => {
+    standalones();
+    const before = readRows('Book Three');
+    const res = await write(route, /Book Three[\\/]\.audiobook[\\/]state\.json$/);
+    expect(res.status, JSON.stringify(res.body)).toBeGreaterThanOrEqual(400);
+    expect(voiceOf('Book Three')).toBe('WREN-VOICE');
+    expect(readRows('Book Three')).toEqual(before);
+  });
+
+  it.each(ROUTES)('%s in a standalone moves that follower with nothing hidden', async (route) => {
+    standalones();
+    const res = await write(route);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(voiceOf('Book Two')).toBe('WREN-VOICE');
+    expect(voiceOf('Book Three')).toBe('WREN-VOICE');
+  });
+});
