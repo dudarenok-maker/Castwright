@@ -142,7 +142,7 @@ describe('scanLibraryVoiceUsage', () => {
     expect(await usageMod.scanLibraryVoiceUsage('lib-uuid-unused')).toEqual([]);
   });
 
-  it('ignores unconfirmed casts and books with no characters', async () => {
+  it('lists a user in a book whose cast is not confirmed', async () => {
     writeBookOnDisk(
       dir,
       'Della Renwick',
@@ -153,7 +153,18 @@ describe('scanLibraryVoiceUsage', () => {
       false,
     );
 
+    expect(await usageMod.scanLibraryVoiceUsage('lib-uuid-1')).toEqual([
+      { bookId: 'draft-book', bookTitle: 'Draft Book', characterId: 'char-x', characterName: 'char-x' },
+    ]);
+  });
+
+  it('ignores a book with no characters and a book with no cast file', async () => {
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Empty Book', 'empty-book', [], false);
+    const noCast = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'No Cast', 'no-cast', [], false);
+    rmSync(join(noCast, '.audiobook', 'cast.json'));
+
     expect(await usageMod.scanLibraryVoiceUsage('lib-uuid-1')).toEqual([]);
+    await expect(usageMod.clearLibraryVoiceReferences('lib-uuid-1')).resolves.toBeUndefined();
   });
 
   it('finds references across multiple books and multiple engine slots', async () => {
@@ -201,6 +212,27 @@ describe('clearLibraryVoiceReferences', () => {
 
     const other = cast.characters.find((c) => c.id === 'char-other')!;
     expect((other.overrideTtsVoices as Record<string, unknown>).qwen).toEqual({ name: 'unrelated' });
+  });
+
+  it('clears the slot in a book whose cast is not confirmed, and leaves its state.json byte for byte', async () => {
+    const bookDir = writeBookOnDisk(
+      dir,
+      'Della Renwick',
+      'The Hollow Tide',
+      'Book Three',
+      'book-three',
+      [{ id: 'wren', name: 'Wren', overrideTtsVoices: { qwen: { name: 'x', libraryUuid: 'lib-uuid-1' } } }],
+      false,
+    );
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const stateBefore = readFileSync(statePath, 'utf8');
+
+    await usageMod.clearLibraryVoiceReferences('lib-uuid-1');
+
+    expect(readCastFromDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book Three').characters).toEqual([
+      { id: 'wren', name: 'Wren', overrideTtsVoices: {} },
+    ]);
+    expect(readFileSync(statePath, 'utf8')).toBe(stateBefore);
   });
 
   it('is a no-op (no write) when nothing references the voiceUuid', async () => {

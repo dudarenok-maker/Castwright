@@ -2728,7 +2728,7 @@ async function eraseLibraryVoiceArtifacts(voiceUuid: string): Promise<{ failed: 
    `LockAcquisitionTimeoutError` after 10s per acquisition rather than a
    permanent hang (see cast-lock.ts's header). NOTE this path is the deepest
    nesting in the codebase: it holds `library-voice:<uuid>` while
-   `clearLibraryVoiceReferences` takes a cast lock per confirmed book, so its
+   `clearLibraryVoiceReferences` takes a cast lock per book with a cast, so its
    worst-case acquisition budget is (N + 1) × 10s for N books. It is also the
    longest holder of `library-voice:<uuid>` (see file-lock.ts's budget note),
    so on a large library a concurrent `/assign` on the same uuid is the most
@@ -2807,7 +2807,7 @@ voiceLibraryRouter.delete('/:voiceUuid', async (req: Request, res: Response) => 
     if (refuseIfScanBlind(e, res)) return;
     console.error('[voice-library] delete failed', e);
     /* #2260 FINAL ROUND (B2) — the deepest lock nesting in the codebase (N+1
-       acquisitions for N confirmed books, see the route comment above), so this
+       acquisitions for N books with a cast, see the route comment above), so this
        is the site MOST likely to produce the class, and it leaked the cast-lock
        key — an absolute workspace path — the same way `/assign` did. */
     res.status(500).json({

@@ -8,8 +8,9 @@
    would turn every such interleaving into a 409. What a move can actually do to
    them is hide a book: the walk lists the author and series levels once, so a
    book moved into a folder it already passed is never reached. So when the epoch
-   rose, the library is listed again and refused only if a confirmed, in-scope
-   folder was left unhandled:
+   rose, the library is listed again and refused only if an in-scope folder was
+   left unhandled. An unconfirmed book is out of scope, unless the walker passes
+   `includeUnconfirmed` (the voice-library clearing does):
      - `handled` -- folder (resolved) -> the bookId whose book-op step DECIDED it
        there (null: a book with no bookId, which no route can move and the walker
        adds itself), by writing the book or re-reading its fresh state and ruling
@@ -135,12 +136,14 @@ export async function markDuplicateBookIds(track: WalkTrack): Promise<void> {
 }
 
 /* Call after the walk, with the epoch read right after `beginMoveGuard()`.
-   `inScope` is the walk's own scope test on a (confirmed) book: it gets the
-   book's state and folder, and may be async. */
+   `inScope` is the walk's own scope test on a book: it gets the book's state and
+   folder, and may be async. It sees unconfirmed books only with
+   `includeUnconfirmed`. */
 export async function refuseIfMoveHidAnyBook(
   startEpoch: number,
   track: WalkTrack,
   inScope: (state: BookStateJson, bookDir: string) => boolean | Promise<boolean>,
+  { includeUnconfirmed = false }: { includeUnconfirmed?: boolean } = {},
 ): Promise<void> {
   if (bookMoveState().epoch === startEpoch) return;
   if (track.touchedDuplicate || track.countUncertain) {
@@ -166,7 +169,8 @@ export async function refuseIfMoveHidAnyBook(
   }
   for (const { bookDir, state } of found) {
     const decidedAt = resolve(bookDir);
-    if (track.handled.get(decidedAt) === (state.bookId ?? null) || !state.castConfirmed) continue;
+    if (track.handled.get(decidedAt) === (state.bookId ?? null)) continue;
+    if (!includeUnconfirmed && !state.castConfirmed) continue;
     if (state.bookId && track.handledIds.has(state.bookId) && idHolders.get(state.bookId) === 1) continue;
     if (!(await inScope(state, bookDir))) continue;
     throw new ScanBlindError(`${bookDir} was moved into the walk's blind spot`);

@@ -4,10 +4,10 @@
    anything, which cast characters (across every book in the workspace)
    currently reference the voice — so the route can report it and require
    an explicit confirm. Reuses the SAME books/ directory-walk shape as
-   `routes/voices.ts`'s `aggregateVoices` (author/series/title, gated on
-   `state.castConfirmed`), but reads far less: no voice aggregation, no
-   sample-cache lookups, just a scan for the rows that use the voice
-   (`withoutLibraryVoice`). */
+   `routes/voices.ts`'s `aggregateVoices` (author/series/title), but it takes
+   every book with a cast, confirmed or not, and reads far less: no voice
+   aggregation, no sample-cache lookups, just a scan for the rows that use the
+   voice (`withoutLibraryVoice`). */
 
 import { join, resolve } from 'node:path';
 import { BOOKS_ROOT, castJsonPath, stateJsonPath } from './paths.js';
@@ -32,7 +32,7 @@ interface CastJson {
   characters?: CastCharacter[];
 }
 
-/* Walk every confirmed book's cast.json, yielding (bookDir, state, cast)
+/* Walk every book's cast.json, confirmed or not, yielding (bookDir, state, cast)
    for the ones that actually have characters. Shared by the scan below and
    `clearLibraryVoiceReferences` so both agree on which books are in scope.
 
@@ -49,10 +49,10 @@ interface CastJson {
    (see scan-blind.ts). A read-only scan refuses on ANY move that began during
    the walk. A caller that takes each book's book-op inside the walk passes its
    `track` instead (#5426): a rename queued behind one book's step is expected
-   there, so the walk refuses only when a move hid a confirmed book with
-   characters that it never handled (move-relist.ts). A walk whose step touched
+   there, so the walk refuses only when a move hid a book with characters
+   that it never handled (move-relist.ts). A walk whose step touched
    a duplicate-bookId twin refuses on any epoch rise (#5552). */
-async function* walkConfirmedCasts(track?: WalkTrack): AsyncGenerator<{
+async function* walkCasts(track?: WalkTrack): AsyncGenerator<{
   bookDir: string;
   state: BookStateJson;
   cast: CastJson;
@@ -66,7 +66,7 @@ async function* walkConfirmedCasts(track?: WalkTrack): AsyncGenerator<{
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
         if (!state) assertBookDirStillThere(bookDir);
-        if (!state || !state.castConfirmed) continue;
+        if (!state) continue;
         const cast = await readJson<CastJson>(castJsonPath(bookDir));
         if (!cast?.characters?.length) continue;
         yield { bookDir, state, cast };
@@ -78,6 +78,7 @@ async function* walkConfirmedCasts(track?: WalkTrack): AsyncGenerator<{
       startEpoch,
       track,
       async (_state, bookDir) => ((await readJson<CastJson>(castJsonPath(bookDir)))?.characters?.length ?? 0) > 0,
+      { includeUnconfirmed: true },
     );
   else finishMoveGuard();
 }
@@ -112,7 +113,7 @@ function withoutLibraryVoice(row: CastCharacter, voiceUuid: string): CastCharact
     report — 409s with this list unless the caller passes `?confirm=1`. */
 export async function scanLibraryVoiceUsage(voiceUuid: string): Promise<LibraryVoiceUsage[]> {
   const out: LibraryVoiceUsage[] = [];
-  for await (const { state, cast } of walkConfirmedCasts()) {
+  for await (const { state, cast } of walkCasts()) {
     for (const c of cast.characters ?? []) {
       if (!withoutLibraryVoice(c, voiceUuid)) continue;
       out.push({
@@ -135,7 +136,7 @@ export async function scanLibraryVoiceUsage(voiceUuid: string): Promise<LibraryV
 
     #1981 — the whole per-book read-modify-write is wrapped in `withCastLock`,
     re-reading `castJsonPath(bookDir)` fresh inside the lock rather than using
-    the `cast` `walkConfirmedCasts()` yielded: that snapshot is read OUTSIDE
+    the `cast` `walkCasts()` yielded: that snapshot is read OUTSIDE
     any lock (both here and in the read-only `scanLibraryVoiceUsage` above,
     which shares the same walker) and is stale by the time this function's
     write lands — a concurrent write to the SAME book (e.g. an overlapping
@@ -172,8 +173,7 @@ export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<vo
   /* #3711 -- the caller (DELETE /:voiceUuid) holds the library-voice lock, so
      the lock order is library-voice -> book-op -> cast, taken PER BOOK, one
      book-op at a time (never nested). The book is resolved under its book-op
-     and the scope (still a confirmed cast) re-checked on the fresh state, so a
-     book deleted since the walk saw it is skipped; a rename queued behind this
+     so a book deleted since the walk saw it is skipped; a rename queued behind this
      write lands after it. Books already written are remembered by their
      RESOLVED folder AND bookId (a path can change hands, pass 3 of PR #5487): a
      book that moved, between the lock-free scan and its step, into a folder the
@@ -184,7 +184,7 @@ export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<vo
      its step is reached and cleared again -- harmless, the clear is idempotent. */
   const seen = new Map<string, string>();
   const track = newWalkTrack();
-  for await (const { bookDir, state } of walkConfirmedCasts(track)) {
+  for await (const { bookDir, state } of walkCasts(track)) {
     if (!state.bookId) {
       /* No bookId: the resolver can never match this book, so no route can move
          it -- it still gets the write, under its cast lock alone. */
@@ -199,7 +199,6 @@ export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<vo
         track.handled.set(resolve(b.bookDir), b.bookId);
         if (seen.get(b.bookDir) === b.bookId) return;
         seen.set(b.bookDir, b.bookId);
-        if (!b.state.castConfirmed) return;
         await clearBook(b.bookDir);
         track.handledIds.add(b.bookId);
       },

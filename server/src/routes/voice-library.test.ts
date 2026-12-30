@@ -1462,6 +1462,88 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
     expect((await pending).status).toBe(200);
   });
 
+  /* Plan 317 row 70 (#6610): a book whose cast is not confirmed is asked about too. */
+  function unconfirm(bookDir: string) {
+    const statePath = paths.stateJsonPath(bookDir);
+    const state = JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, unknown>;
+    writeFileSync(statePath, JSON.stringify({ ...state, castConfirmed: false }));
+  }
+  const onLibraryVoice = (id: string, name: string, uuid: string) => ({
+    id,
+    name,
+    overrideTtsVoices: { qwen: { name: `qwen-${uuid}`, libraryUuid: uuid } },
+  });
+
+  it('a user in an unconfirmed book: 409 lists her and nothing changes; confirmed, her slot and the voice go', async () => {
+    const artifacts = await seedFullVoiceArtifacts('draft-use');
+    const bookDir = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book Three', 'book-three', [
+      onLibraryVoice('wren', 'Wren', 'draft-use'),
+    ]);
+    unconfirm(bookDir);
+    const files = [
+      join(artifacts.entryDir, 'voice.json'),
+      artifacts.ptPath,
+      artifacts.jsonPath,
+      artifacts.samplePath,
+      paths.castJsonPath(bookDir),
+      paths.stateJsonPath(bookDir),
+    ];
+    const before = files.map((f) => readFileSync(f, 'utf8'));
+
+    const first = await request(app).delete('/api/voice-library/draft-use');
+
+    expect(first.status).toBe(409);
+    expect(first.body.usage).toEqual([
+      { bookId: 'book-three', bookTitle: 'Book Three', characterId: 'wren', characterName: 'Wren' },
+    ]);
+    expect(files.map((f) => readFileSync(f, 'utf8'))).toEqual(before);
+
+    const confirmed = await request(app).delete('/api/voice-library/draft-use?confirm=1');
+
+    expect(confirmed.body).toEqual({ deleted: true });
+    expect(JSON.parse(readFileSync(paths.castJsonPath(bookDir), 'utf8')).characters).toEqual([
+      { id: 'wren', name: 'Wren', overrideTtsVoices: {} },
+    ]);
+    expect(existsSync(artifacts.ptPath)).toBe(false);
+    expect(existsSync(artifacts.entryDir)).toBe(false);
+  });
+
+  it('a confirmed and an unconfirmed user are both listed, and exactly the listed rows are cleared', async () => {
+    await seedFullVoiceArtifacts('both-use');
+    const bystander = { id: 'bob', name: 'Bob', overrideTtsVoices: { qwen: { name: 'x' } } };
+    const books = [
+      writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-one', [
+        onLibraryVoice('wren', 'Wren', 'both-use'),
+        bystander,
+      ]),
+      writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book Three', 'book-three', [
+        onLibraryVoice('wren', 'Wren', 'both-use'),
+        bystander,
+      ]),
+    ];
+    unconfirm(books[1]!);
+    const rows = () =>
+      books.flatMap((bookDir, i) =>
+        (
+          JSON.parse(readFileSync(paths.castJsonPath(bookDir), 'utf8')) as { characters: Array<{ id: string }> }
+        ).characters.map((row) => ({ key: `${['book-one', 'book-three'][i]}/${row.id}`, json: JSON.stringify(row) })),
+      );
+    const before = rows();
+
+    const first = await request(app).delete('/api/voice-library/both-use');
+    const inList = (first.body.usage as Array<{ bookId: string; characterId: string }>)
+      .map((u) => `${u.bookId}/${u.characterId}`)
+      .sort();
+    expect(inList).toEqual(['book-one/wren', 'book-three/wren']);
+
+    expect((await request(app).delete('/api/voice-library/both-use?confirm=1')).status).toBe(200);
+    const changed = rows()
+      .filter((row, i) => row.json !== before[i]!.json)
+      .map((row) => row.key)
+      .sort();
+    expect(changed).toEqual(inList);
+  });
+
   /* Plan 317 row 71 (#6610): the slot has only a name; the render finds the
      entry's file through the row's voiceUuid. */
   it('a row that plays the file through its voiceUuid: 409 lists it and nothing changes; confirmed, slot, uuid and file go', async () => {
