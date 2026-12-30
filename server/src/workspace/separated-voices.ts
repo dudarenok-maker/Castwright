@@ -45,6 +45,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { separatedVoicePath } from './paths.js';
+import { onRecheck } from './rename-optional.js';
 
 /** The book and generation that minted or isolated onto a uuid in an unconfirmed design. */
 export interface OwnStamp {
@@ -121,14 +122,26 @@ export async function markDeclineSeparatedVoice(
   splitFrom?: string[],
 ): Promise<(() => Promise<void>) | undefined> {
   const p = separatedVoicePath(voiceUuid);
-  let body: string;
+  let found: { body: string } | null;
   try {
-    body = await readFile(p, 'utf8');
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
+    /* #6677 -- a stamp hidden for a moment must not be overwritten */
+    found = await onRecheck(() =>
+      readFile(p, 'utf8').then(
+        (body) => ({ body }),
+        (e: NodeJS.ErrnoException) => {
+          if (e.code === 'ENOENT') return null;
+          throw e;
+        },
+      ),
+    );
+  } catch {
+    return undefined;
+  }
+  if (!found) {
     await recordSeparatedVoice(voiceUuid);
     return () => forgetSeparatedVoice(voiceUuid);
   }
+  const { body } = found;
   const stamp = parseRecord(body);
   if (!stamp || stamp.declined === true) return undefined;
   await writeFile(p, JSON.stringify({ ...stamp, declined: true, ...(splitFrom?.length ? { splitFrom } : {}) }));

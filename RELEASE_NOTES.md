@@ -3,6 +3,7 @@
 **What's new in 1.19.0**
 
 - **You can now delete a voice from My voices.** If any character uses it, Castwright lists them with their books before anything is deleted. (#6857)
+- **Fix audio and Regenerate now offer a chapter to the right characters as soon as it is generated.** After you moved lines to another character, or merged two, you had to reload the page first. Opening another screen while one is still loading no longer jumps back, and clicking a suggested merge twice no longer says it failed. (#5609)
 - **Buttons, icons, labels and warnings are easier to read, above all in the dark theme.** (#6806, #6801)
 - **The buttons on a voice card now work from the keyboard.** Pressing Enter or Space on one, such as “Assign” or “Generate fresh”, opened the character’s profile instead. You can also tick voices to compare, pick characters in the Cast list, and choose a manuscript file, without a mouse. On a phone or tablet, those tick boxes are easier to tap. (#6840)
 - **The revision history window and the “Your cast” label now follow the app's theme, not your computer's.** With Castwright dark and the computer light, the window's title could not be seen. A few other faint messages, and some buttons whose label had disappeared, are readable in the dark theme too. (#6455)
@@ -121,6 +122,7 @@
 - **The Qwen 1.7B model no longer unloads a few seconds after you load it.** It now stays for its usual idle time, two minutes by default. (#6727)
 - **Captions now export for chapters that have voice tags such as [sighs], and the tags no longer appear in them.** Chapters with a double space or a line break inside a sentence export too. (#6722)
 - **On a graphics card with little memory, a long chapter that uses both Qwen voice sizes no longer stops for about three minutes to restart the voice engine.** It restarts it between two lines, which takes a minute or two, and keeps what it already made. (#6728)
+- **Copying a voice, including saving it to My voices, no longer leaves out some of its files when another program hides one for a moment.** (#6677)
 - **On a busy computer, the launcher no longer takes a running Castwright for a stopped one, and a second voice engine is no longer started over one already running.** (#6509)
 
 # Castwright 1.18.0
