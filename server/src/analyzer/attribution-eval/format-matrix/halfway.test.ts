@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { judgeReaderTest, type CardKey, type FormatKeyEntry } from './cards.js';
-import { checkHalfway, halfCards, writeHalfway, type HalfwayInput } from './halfway.js';
+import {
+  checkHalfway,
+  halfCards,
+  writeHalfway,
+  type HalfCardsInput,
+  type HalfwayInput,
+} from './halfway.js';
 import { buildReport, halfPassages, type ReportInput } from './report.js';
 import { readHalfway, sha256, type Arm, type Engine, type Passage, type ResultLine } from './runner.js';
 
@@ -218,6 +224,26 @@ describe('checkHalfway', () => {
     expect(halfway.local!.de).toBe('undecided');
   });
 
+  it('leaves out a pair with no results at all and says so', () => {
+    const { halfway, lines: printed } = checkHalfway(input({ local: [] }));
+    expect(halfway).toEqual({ build: 'b', gemini: { en: 'on', de: 'on' } });
+    expect(printed[0]).toBe('local de: not measured, left out of the halfway file');
+  });
+
+  it('does not leave out a pair whose only results are unfinished', () => {
+    for (const local of [[result(REST_DE[0], 'full')], [result(FIRST_DE[0], 'full', 0, { status: 'failed' })]]) {
+      expect(() => checkHalfway(input({ local }))).toThrow(
+        'local de: 4 unfinished arms in the first half',
+      );
+    }
+  });
+
+  it('refuses when nothing at all was measured', () => {
+    expect(() => checkHalfway(input({ local: [], gemini: [] }))).toThrow(
+      'no results to check: local de, gemini en, gemini de',
+    );
+  });
+
   it('refuses cards without settled answers, naming every set', () => {
     expect(() => checkHalfway({ ...input(), cards: () => null })).toThrow(
       /the cards of local-de .*the cards of gemini-de /,
@@ -283,6 +309,18 @@ describe('halfCards', () => {
       row: 3,
     });
     expect(halfCards({ ...source, results: costly }, 'gemini', 'de', 'rest').kind).toBe('cards');
+  });
+
+  it('refuses the rest of a pair the halfway check left out', () => {
+    const rest = (halfway: HalfCardsInput['halfway'], engine: Engine = 'gemini') =>
+      halfCards({ ...source, results, halfway }, engine, 'de', 'rest');
+    expect(() => rest({ gemini: { en: 'on' } })).toThrow(
+      'gemini de: not measured at halfway, so there is no rest to read',
+    );
+    expect(() => rest({ gemini: { de: 'on' } }, 'local')).toThrow(/local de: not measured/);
+    expect(rest({ gemini: { de: 'undecided' } }).kind).toBe('cards');
+    const first = halfCards({ ...source, results, halfway: {} }, 'gemini', 'de', 'first');
+    expect(first.kind).toBe('cards');
   });
 
   it('says so when the half has nothing finished', () => {

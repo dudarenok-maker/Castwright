@@ -135,6 +135,7 @@ Test less where the evidence is already clear: run half of each sample, check, a
 - Rows 3, 5 and 6 need no reading. If one of them already says **off** at halfway, no cards are made for that language.
 - The second pass over ten English passages is dropped for Gemini. It was reported, never scored.
 - The outcomes of the halfway check belong to the build they were measured on and are not looked at again: `halfway.json` beside the manifest holds build `348808911e5ce52b`'s, `halfway.<build>.json` a later build's. `run --half rest`, the halfway check and the report refuse another build's outcomes.
+- An engine and language with no result at all in the build (a private-book language on Gemini) is left out of the file and named as not measured. One with some results and unfinished arms is refused, as is a check with nothing measured. `run --half rest` and `cards --half rest` refuse a pair that was left out; where a `run` still has another language's rest, it runs that and names the pair.
 
 ## Decision rule
 
@@ -244,7 +245,7 @@ The knob keeps its three values. `compact` means "short where the table allows i
 
 - The fixes were found on the first half's replies, so only the second half was unseen by them.
 - The readers are models, tested in English and German only.
-- The `halfway` command could not be used, because it also wants Gemini results. The undecided first half was read from `report`, and the rest was run.
+- The `halfway` command could not be used at the time, because it also wanted Gemini results; it now leaves out a pair that was not measured. The undecided first half was read from `report`, and the rest was run.
 - These are passages, not whole books. A whole Russian book is still on-box row B115.
 
 ## App leg
