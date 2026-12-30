@@ -6,6 +6,13 @@ From 2026-12-11 each on-box run's discharges are recorded in a section below, ne
 
 ## Rows discharged on 2026-12-30
 
+### A162, BLK101, BLK106, BLK109 and BLK118, the AMD rows, closed by owner decision (#1335) (since removed from the register)
+
+On 2026-12-30 the repo owner decided that the AMD checks are done as far as this PC allows, and asked for one Blocked row for what it cannot do. That row is BLK119. Group A 39 → 38, owed 58 → 57, Blocked 11 → 8.
+
+- **Moved to BLK119:** the app finding an AMD card by itself (BLK101 (since removed from the register)), Linux in the container (BLK109 (since removed from the register)) and a separate Radeon card on Windows (BLK118 (since removed from the register)).
+- **Closed without being run:** an AMD install in a long folder with Windows long paths on (A162 (since removed from the register)). From BLK106 (since removed from the register): Whisper and the speaker check on an AMD card, an engine pinned to an AMD card, and freeing an idle engine there. Unit tests cover the BLK106 cases with a stubbed card.
+
 ### A161, the app runs AMD from setup to a chapter on the Radeon 780M (#6340, #1335) (since removed from the register)
 
 Run on 2026-12-30 by Claude on the owner's PC, at a time the owner chose (`main` at `e12f29113`). All four bullets passed: the card check, the app reporting the AMD card, voice design and a chapter. Group A 40 → 39, owed 59 → 58. The Qwen halves of BLK106 and BLK111 are proven by the same run, and those rows now ask for the rest. Observations: [`onbox-2026-12-30/6340-radeon-780m.md`](onbox-2026-12-30/6340-radeon-780m.md).
