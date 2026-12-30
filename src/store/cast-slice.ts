@@ -22,6 +22,7 @@ const COPIED_VOICE_KEYS = [
   'borrowedVoice',
   'sharedVoiceId',
   'ownVoiceId',
+  'linkedVoice',
 ] as const satisfies readonly (keyof Character)[];
 
 /* Union two alias lists (case-insensitive dedup, original casing, first-seen
@@ -64,10 +65,12 @@ function unionAliases(a?: string[], b?: string[]): string[] | undefined {
   return out.length ? out : undefined;
 }
 
-/* #6283 — both voice marks stay with the `voiceId` a kept row keeps. */
+/* #6283, #6608 — both voice marks and the linked-voice record stay with the `voiceId` a kept row
+   keeps. */
 const keptMark = (existing: Character): Partial<Character> => ({
   ...(existing.sharedVoiceId ? { sharedVoiceId: existing.sharedVoiceId } : {}),
   ...(existing.ownVoiceId ? { ownVoiceId: existing.ownVoiceId } : {}),
+  ...(existing.linkedVoice ? { linkedVoice: existing.linkedVoice } : {}),
 });
 
 /* #6283 — the client half of the server's `withOwnVoice` (borrowed-voice-link.ts): a row on a

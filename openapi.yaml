@@ -3837,16 +3837,24 @@ paths:
       summary: Remove a voice library entry
       operationId: deleteVoiceLibraryEntry
       description: |
-        Refuses to delete a voice that is currently assigned to a
-        confirmed cast unless `confirm=1` is passed, surfacing the
-        blocking usage so the client can warn the user first.
+        Refuses to delete a voice that a character uses, in any book (also
+        one whose cast is not confirmed, or that waits to be analysed again),
+        and answers 409 with every such character, so the client can warn the
+        user first. The yes is `confirm=1` with the `usageDigest` of that
+        answer. When the characters have changed since, or `confirm=1` comes
+        without a digest, nothing is changed and the current list is sent.
       parameters:
         - { in: path, name: voiceUuid, required: true, schema: { type: string } }
         - in: query
           name: confirm
           required: false
           schema: { type: string, enum: ['1'] }
-          description: Pass '1' to delete despite in-use warnings.
+          description: Pass '1' to delete a voice that is in use. Needs `usageDigest`.
+        - in: query
+          name: usageDigest
+          required: false
+          schema: { type: string }
+          description: The `usageDigest` of the 409 that is being answered.
       responses:
         '200':
           description: |
@@ -3886,18 +3894,26 @@ paths:
           description: No library entry with that voiceUuid
         '409':
           description: |
-            Voice is assigned to one or more confirmed casts; retry with confirm=1 (`{ usage }`).
-            Or (#5426) `{ error, code: scan_blind }`: a book folder could not be listed, so the server
-            could not tell whether a book still uses the voice and refused the delete before erasing
-            anything. `error` is a fixed sentence that carries no path. The failure is transient and
-            the request is safe to repeat: there is nothing to do but retry.
+            A character uses the voice (`{ usage, usageDigest }`); retry with `confirm=1` and that
+            `usageDigest`. `listChanged` is set when a digest was sent and the list is another now.
+            Or (#5426) `{ error, code: scan_blind }`: the server could not tell whether a book still
+            uses the voice, and refused the delete before erasing anything. `error` is a fixed
+            sentence that carries no path. When a folder could not be listed, a retry is all there is
+            to do. When one book could not be read, `error` names it (its folder's name when its
+            state.json is what is damaged) and says whether to retry or how to repair it (#6610).
           content:
             application/json:
               schema:
                 oneOf:
                   - type: object
-                    required: [usage]
+                    required: [usage, usageDigest]
                     properties:
+                      usageDigest:
+                        type: string
+                        description: Names the listed characters. Send it back with `confirm=1`.
+                      listChanged:
+                        type: boolean
+                        description: The `usageDigest` that was sent named another list.
                       usage:
                         type: array
                         items:
@@ -3918,6 +3934,16 @@ paths:
                               properties:
                                 voiceUuid: { type: string }
                                 name: { type: string }
+                            viaLink:
+                              type: object
+                              required: [bookId, characterId]
+                              description: |
+                                Present when the character has no such voice of her own and plays it
+                                through her link to this one, who is listed too. The delete changes
+                                nothing on her: she plays what her link then gives (#6610).
+                              properties:
+                                bookId: { type: string }
+                                characterId: { type: string }
                   - type: object
                     required: [error, code]
                     properties:
@@ -4813,6 +4839,11 @@ paths:
         of `<book-title-slug>.portable.zip`. The bytes are
         byte-deterministic across runs for a fixed input (MANIFEST
         `exportedAt` aside).
+
+        The server also keeps a copy in the book's `exports/` folder. When
+        the cast was confirmed but the bundle has no `cast.json`, the
+        download is still served, no copy is written (an earlier one stays
+        as it was) and `X-Backup-Missing-Cast` is set.
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       responses:
@@ -4822,6 +4853,11 @@ paths:
             Content-Disposition:
               schema: { type: string }
               description: 'attachment; filename="<slug>.portable.zip"'
+            X-Backup-Missing-Cast:
+              schema: { type: string, enum: [older-copy-kept, no-older-copy] }
+              description: >-
+                Present only when the bundle lacks a confirmed cast. Says
+                whether an earlier copy was on disk and was kept.
           content:
             application/zip:
               schema: { type: string, format: binary }
@@ -10662,6 +10698,52 @@ components:
             whose mark counts is not treated as having only borrowed its
             `voiceId`. Server-owned: the whole-roster cast PUT takes it from
             disk and cannot set, change or clear it; re-analysis keeps it.
+        linkedVoice:
+          type: object
+          readOnly: true
+          required: [from]
+          properties:
+            from:
+              type: object
+              required: [bookId, characterId]
+              properties:
+                bookId: { type: string }
+                characterId: { type: string }
+            voiceUuid: { type: string }
+            ttsEngine: { type: string, enum: [coqui, gemini, piper, kokoro, qwen] }
+            voiceStyle: { type: string }
+            slots:
+              type: object
+              properties:
+                coqui:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    libraryUuid: { type: string }
+                piper:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    libraryUuid: { type: string }
+                kokoro:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    libraryUuid: { type: string }
+                gemini:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    libraryUuid: { type: string }
+                qwen:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    libraryUuid: { type: string }
+          description: |
+            Written by the server only: which voice values on this row came
+            through the link in `matchedFrom` (plan 317, #6608). A value that
+            differs from it is the character's own. Ignored in a request.
         tone:
           type: object
           properties:

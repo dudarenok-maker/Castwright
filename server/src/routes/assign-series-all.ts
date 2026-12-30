@@ -17,10 +17,11 @@ import {
 } from '../workspace/borrowed-voice-link.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { castJsonPath } from '../workspace/paths.js';
+import { onRecheck } from '../workspace/rename-optional.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { assignGroup, seriesGroupKey, sourceChain, type ChainRow } from '../workspace/series-voice-group.js';
 import { readJson, writeTextAtomic } from '../workspace/state-io.js';
-import { isLibraryVoiceUuid } from '../workspace/voice-library.js';
+import { isLibraryVoiceUuidOnRecheck } from '../workspace/voice-library.js';
 import { voiceFileRenderedOutside } from '../workspace/voice-uuid-fork.js';
 import type { SeriesBooks } from './assign-series-books.js';
 import { mintVoiceCopy, VoiceFilesMissingError, type VoiceCopy } from './qwen-voice.js';
@@ -47,7 +48,7 @@ export interface SharedIdentity {
 export const seriesFingerprint = (pickedRow: unknown, series: SeriesBooks, to: SharedIdentity): string =>
   JSON.stringify([pickedRow, series.books, to.voiceId, to.kept ? to.voiceUuid : null]);
 
-const hashOf = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const hashOf = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 /** What the question showed, in two parts: `<picked>.<list>`. The first names the voices the
     picked row holds (`heldVoices` of it) and binds every answer that sends it back. The second
@@ -101,8 +102,8 @@ export async function sharedIdentity(a: {
   const own = lent ? undefined : picked.voiceUuid;
   const kept =
     !!own &&
-    !isLibraryVoiceUuid(own) &&
-    !(await isSeparatedVoice(own)) &&
+    !(await isLibraryVoiceUuidOnRecheck(own)) &&
+    !(await onRecheck(() => isSeparatedVoice(own))) && // #6665
     !(await voiceFileRenderedOutside(a.bookDir, rows, picked as ChainRow, writes));
   return { voiceId, voiceUuid: kept ? own : nanoid(), kept };
 }

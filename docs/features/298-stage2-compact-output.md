@@ -16,7 +16,7 @@ owner: null
 
 Stage 2 asks the model for one JSON entry per sentence **including the sentence's full text**, so annotating a book means regenerating it. On the one measured call (issue #2366, local `qwen36-cw-iq4-32k`, *Ночной дозор*) the model wrote 13,720 output tokens against 7,910 input, and generation was 99.1% of the call.
 
-This plan adds a second output shape, on by default, for the languages `UNIT_LANGUAGES` lists for the analyzer engine in use when the chapter starts (`en`, `de`, `es`, `fr`, `ja`, `zh` for `local`, `en`, `de`, `es`, `fr` for `gemini`, `en` for `openai`; see "Decision 2026-12-29"), used only while the structure engine is on, and only for chapters without line breaks inside their paragraphs or, since #6301, chapters of any book format whose broken lines can be joined (see "Wrapped text"). The server splits each stage-2 call's body into numbered **units** (the dialogue-structure parser's speech/tag/narration spans, then sentences inside each span), shows them to the model as numbered lines, and the model answers one positional tuple per unit, in unit order: `[n, w, who]` (`n` is the line's number; `w` echoes the unit's first word, to catch a shifted reply), plus an optional third element of extras (emotion, confidence, and a `split` for a unit that holds two speakers). The server rebuilds `SentenceOutput[]` from its own body slices, so nothing downstream changes. A reply that fails any check is discarded whole and that one call is repeated in today's full-text shape. Every other language, every wrapped chapter that is not joined, and every call while the knob is `full`, is today's full-text call, byte-identical.
+This plan adds a second output shape, on by default, for the languages `UNIT_LANGUAGES` lists for the analyzer engine in use when the chapter starts (`en`, `de`, `es`, `fr`, `ja`, `zh`, `ru` for `local`, `en`, `de`, `es`, `fr` for `gemini`, `en` for `openai`; see "Decision 2026-12-29"), used only while the structure engine is on, and only for chapters without line breaks inside their paragraphs or, since #6301, chapters of any book format whose broken lines can be joined (see "Wrapped text"). The server splits each stage-2 call's body into numbered **units** (the dialogue-structure parser's speech/tag/narration spans, then sentences inside each span), shows them to the model as numbered lines, and the model answers one positional tuple per unit, in unit order: `[n, w, who]` (`n` is the line's number; `w` echoes the unit's first word, to catch a shifted reply), plus an optional third element of extras (emotion, confidence, and a `split` for a unit that holds two speakers). The server rebuilds `SentenceOutput[]` from its own body slices, so nothing downstream changes. A reply that fails any check is discarded whole and that one call is repeated in today's full-text shape. Every other language, every wrapped chapter that is not joined, and every call while the knob is `full`, is today's full-text call, byte-identical.
 
 The default is `compact`, for the languages `UNIT_LANGUAGES` lists for the engine; `full` is the opt-out.
 
@@ -38,11 +38,11 @@ The format follows the engine in use when a chapter starts. A local or endpoint 
 
 ## Decision 2026-12-29: languages set from the #6180 test
 
-`UNIT_LANGUAGES` is set from the measurements of the format test (#6180, [plan 308](308-stage2-format-matrix.md)). It replaces the empty `gemini` list of "Decision 2026-12-25". The format still follows the engine in use when a chapter starts, so after a fallback a chapter gets the short format only if its language is on the new engine's list.
+`UNIT_LANGUAGES` is set from the measurements of the format test (#6180, [plan 308](308-stage2-format-matrix.md)) and, for Russian on the local engine (added 2026-12-30), of the #6593 comparison ([plan 308, "Russian"](308-stage2-format-matrix.md#russian-on-the-local-model-2026-12-30-6593)). It replaces the empty `gemini` list of "Decision 2026-12-25". The format still follows the engine in use when a chapter starts, so after a fallback a chapter gets the short format only if its language is on the new engine's list.
 
 | Engine | Languages | Note |
 |---|---|---|
-| `local` | `en`, `de`, `es`, `fr`, `ja`, `zh` | |
+| `local` | `en`, `de`, `es`, `fr`, `ja`, `zh`, `ru` | `ru` added 2026-12-30 (#6593) |
 | `gemini` | `en`, `de`, `es`, `fr` | Japanese and Chinese stay on the full format: `ja` saved no time (14 of 38 replies rejected and redone), `zh` lost more text (0.68% against 0.33%) and scored -5.19 |
 | `openai` | `en` | not measured; `en` by the owner's decision |
 
@@ -118,6 +118,22 @@ Measured on the saved English, German, Spanish and French replies of #6180 (Chin
 - Rejections fall from 20 to 8 of 332 (local) and from 61 to 10 of 291 (Gemini). No reply accepted before is rejected, or differs in any field of any sentence (542 replies).
 - Speakers moved by one line over a stretch are caught, over all accepted replies, in 97.8% of cases at 3 lines (base 98.6%), 99.8% at 5 (base 99.8%) and 100% at 10. On the newly accepted replies alone: 91.5% at 3 lines and 100% at 5 and 10.
 - The 10 versions of saved Spanish and French replies with speakers moved inside a long run of quote-mark echoes are all rejected.
+
+## Revision 2026-12-30: names in the other alphabet (#6593)
+
+On real Russian runs with a local model, a roster id was Cyrillic and the model wrote it in Latin letters, or half in each. Both spellings are natural, because the stage-1 prompt asks for romanised ids. A reply with more than `echoStrayLimit(N)` such lines was rejected `unknown-speaker` and redone in the full format; under the limit the unknown id was kept as the speaker.
+
+`resolveReplySpeakers` now reads such an id a second time, with the Cyrillic letters of both the reply's words and the roster's forms romanised (English style: ж zh, х kh, ц ts, ч ch, ш sh, щ shch, ю yu, я ya, й and ы y, ё and э e, ъ and ь nothing; Ukrainian і i, ї yi, є ye, ґ g; Belarusian ў u). The rules of "A shortened name is read first" (#6489) are unchanged, and:
+
+- The second reading happens only when no member holds the id's words as written. An id that resolves as written, or that several members hold, is not read again.
+- Two members whose names romanise alike (`Сёмин`, `Семин`) leave the id unknown.
+- Whether a word is a title, an article, a relation or an initial is read from the word as written, and from the roster word it stands for: `yu` does not name the initial `Ю.`.
+- For a member whose name or alias is written in Cyrillic, Russian titles, ranks, relations, roles and words for a person (`капитан`, `мать`, `старик`) are no personal names, in Cyrillic or romanised (`kapitan`, `mat`). A surname can be such a word (`Иван Князь`), so a first name still names him. A form of address before one surname (`Господин Орлов`, `Миссис Уэстон`) takes that word to name its member, as `Mr. Weston` does; a rank does not (`орлов` names `Капитан Орлов`). A name with a relation that a genitive follows (`Мать Веры`, `Младший брат Орлова`) matches whole only, like `Vera's Mother`; so does `Брат Иван`. Replayed over the saved short replies of plan 308 (no model call), no speaker id changed in any language.
+- No other script is romanised, and there is no fuzzy match. Another romanisation (`yekaterina` for `Екатерина`, `bely` for `Белый`) stays unknown.
+
+Stored cast ids are not matched this way: `server/src/util/safe-id.ts` and `buildCastResolver` are unchanged, and plan 219's choice against transliteration there stands. This reading has not been measured on its own; the second half of the Russian comparison ran with it (below).
+
+**The echo must be a word in Russian.** A Russian spoken line opens with a dash, and a local model often copied the dash as the first word, on every dash line of a reply. A dash proves nothing beside another dash line, so the reply was rejected `echo-mismatch` and redone in the full format: 9 of 46 replies in a measured run, and in the 6 that could be checked every line that gave a real word was in step. The check is unchanged. Instead, a Russian call sends `stage2UnitsWordGrammarSchema`, the units grammar with a pattern on its strings: none may begin with a space or punctuation (every unit holds a word, and a speaker id begins with a letter or digit). Every other language sends the grammar unchanged, because its accuracy was measured with it. Ollama 0.40.26 accepts and enforces the pattern; Gemini's adapter drops it. So a Russian line that opens with an inline audio tag (`[sighs]`) is now echoed by its word, not by the tag. The pattern's effect on its own is not measured. With it and the romanised ids, 0 of 75 short replies were rejected over the 60 passages of the Russian comparison, against 11 of 46 (9 `echo-mismatch`, 2 `unknown-speaker`) over its first 30 passages without them ([plan 308, "Russian"](308-stage2-format-matrix.md#russian-on-the-local-model-2026-12-30-6593)).
 
 ## All dialogue given to the narrator (#6494)
 
@@ -414,7 +430,7 @@ The base text below is invented; `/` is a line end and the column is about 40. *
 
 15. a wrapped chapter runs units: the prompt's `<text>` and the numbered lines hold the joined text, the stored sentences hold no line break, and the skip line is not logged;
 16. over several chunks, every chunk and its preceding context come from the joined text, and a cut falls between paragraphs;
-17. byte-identical long prompt, against one built from the stored body: each of the four reasons, knob `full`, override `full`, language `ru`, engine `gemini` with a Japanese book, a forked prompt, structure engine off;
+17. byte-identical long prompt, against one built from the stored body: each of the four reasons, knob `full`, override `full`, engine `gemini` with a Russian book and with a Japanese book, a forked prompt, structure engine off;
 18. a chapter `hasWrappedLines` calls false: `joinWrappedLines` is not called;
 19. a rejected short reply falls back to a long prompt with the joined text, and passes the coverage guard;
 20. `shadow`: both calls read the joined text;
@@ -497,14 +513,15 @@ On the five chapters that fit in one call (541 units), after the structure engin
 
 **U2, widened.** After the blank check, count the units whose `who` or `split.who` is not a roster id, compared exactly. More than `echoStrayLimit(N)` rejects the reply `unknown-speaker` with the first unit and id.
 
-**A shortened name is read first (#6489).** Before the echo, shift and unknown checks, each `who` and `split.who` that is not a roster id (`harriet` for `harriet-smith`) is replaced by the one member of the call's roster it names (`resolveReplySpeakers`; words as `unicodeKebab` splits them). The resolved id is what the sentences hold, what the tag evidence is compared with (EV-RUN) and what `shadow` compares, where the two long replies are resolved the same way, for the comparison only. A wrong person is worse than an unknown one, because an unknown one is counted and a wrong one is not, so a doubtful form matches whole or not at all.
+**A shortened name is read first (#6489).** Before the echo, shift and unknown checks, each `who` and `split.who` that is not a roster id (`harriet` for `harriet-smith`) is replaced by the one member of the call's roster it names (`resolveReplySpeakers`; words as `unicodeKebab` splits them; since #6593 also across the Cyrillic and Latin alphabets, see "Revision 2026-12-30: names in the other alphabet"). The resolved id is what the sentences hold, what the tag evidence is compared with (EV-RUN) and what `shadow` compares, where the two long replies are resolved the same way, for the comparison only. A wrong person is worse than an unknown one, because an unknown one is counted and a wrong one is not, so a doubtful form matches whole or not at all.
 
 - An exact id stands.
 - A member is named by a **whole** id, name or alias (a leading article aside: `waiter` for `The Waiter`), or by **part** of a personal name of theirs: all the words in one form, at least one of which is not a title, relation or role.
-- A form is no personal name, so it matches whole only, when it says whose somebody is (`Sam Brace's Wife`, `James' wife`, `Friend of Harriet`), starts with an article, or ends in a relation, role or title (`Mr Collins Father`). A middle initial S is not a possessive.
+- A form is no personal name, so it matches whole only, when it says whose somebody is (`Sam Brace's Wife`, `James' wife`, `Friend of Harriet`), starts with an article, or ends in a relation, role or title (`Mr Collins Father`). For a member written in Cyrillic, a Russian role or title at the end counts only behind another listed word or an adjective (`Военный врач`), so `Иван Князь` is named by `иван`; a Russian relation at the end always counts (`Петров-сын`). A middle initial S is not a possessive.
 - The one name behind a title needs a title: `weston` is not `Mr. Weston`, while `mr-weston` is.
-- The word lists (titles, relations, roles) cover English and some French, German, Italian and Spanish titles.
-- Another member who has all the words in any form makes them ambiguous, though that form could not match: `anne` with Anne of Cleves and Anne Boleyn in the cast, or `sam` with Sam Brace and Sam Brace's Wife, stays unknown. Nobody, or more than one member: unchanged, and counted unknown.
+- The word lists cover English words, some French, German, Italian and Spanish titles, and, for members written in Cyrillic, Russian titles, ranks, relations, roles and words for a person. A word outside the lists still names the one member whose name holds it, though another person may be meant.
+- German, French and Spanish keep that older behaviour for ranks, relations and roles (`hauptmann`, `mutter`, `capitaine`): lists for them were tried in #6593 and refused real names (`Der König`, `Le Capitaine`, `Nina Weber`, `Franz König`).
+- Another member who has all the words in any form makes them ambiguous, though that form could not match: `anne` with Anne of Cleves and Anne Boleyn in the cast, or `sam` with Sam Brace and Sam Brace's Wife, stays unknown. Nobody (after the second reading of #6593), or more than one member: unchanged, and counted unknown.
 - The narrator is reached through its name or an alias, not its id. `narrator`, `unknown-male` and `unknown-female` are never read as someone else.
 
 This reads a model reply against its own prompt's roster, before anything is saved. It is not a matcher for stored cast ids (`buildCastResolver`). The long format still gives an unknown id to the narrator.
@@ -581,7 +598,7 @@ Recorded on [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366).
 **Settled in the design without an owner choice** (the owner may overrule any):
 
 - **A language is switched on only from its own measurement.** `UNIT_LANGUAGES` is a constant in code, one language list per analyzer engine (#6180); the lists are in "Decision 2026-12-29". A table existing does not show its splitter is good enough. zh and ja have their own sentence splitter and two-character echo (plan 308). Each further language or engine joins by a later PR that cites its measurement.
-- **Russian waits** for its own comparison of the two formats (see "Follow-ups"). When this was settled, the parser caught only 40% of Russian quote/tag seams; on the one Russian book, 2.8% of units held two speakers and 1.0% of words would be mis-voiced. The parser has since been fixed (plan [318](318-russian-dash-seams.md), #6593). The unit figures have not been measured again.
+- **Russian had its own comparison** of the two formats. When this was settled, the parser caught only 40% of Russian quote/tag seams; on the one Russian book, 2.8% of units held two speakers and 1.0% of words would be mis-voiced. The parser was fixed (plan [318](318-russian-dash-seams.md), #6593) and the comparison run on 2026-12-30, which put `ru` on the `local` list ([plan 308](308-stage2-format-matrix.md#russian-on-the-local-model-2026-12-30-6593)). The unit figures (units with two speakers, words mis-voiced) have not been measured again.
 - **No per-language knob.** `UNIT_LANGUAGES` plus the one output-shape knob are the only gates, so the settings surface stays one row.
 - **Glyph ownership is positional** (revised after review: an open/close classification cannot tell a straight `"` apart, and Coalfall uses straight quotes): a glyph outside every span that touches a speech span's start joins that span's first unit, one that touches its end joins its last unit; any other word-free piece follows the precedence in "Units" (own span first, then previous unit, else next). This keeps `“Leave it,”` whole.
 - **Units need the structure engine on** (`analyzer.structure.enabled`). With it off, `applyNarratorDefault` (`server/src/analyzer/narrator-default.ts:94`, called at `server/src/routes/analysis.ts:3918`) demotes every sentence `isSpokenLine` (`narrator-default.ts:50`) does not see as spoken, and the interior sentences of a multi-sentence quote, which units always cut apart, carry no opening mark. The gate therefore skips units when the engine is off.
@@ -794,7 +811,7 @@ The units path applies to a call only when all hold:
 
 1. the knob `analyzer.stage2.outputShape` is `compact` or `shadow`;
 2. `conventionsFor(stageCall.language)` returns a table (`lang/index.ts:14-17`);
-3. that language's base code (`'en-GB'` → `'en'`) is in the list in `UNIT_LANGUAGES` for the engine in use when the chapter starts (exported from `stage2-units.ts`, value `{ local: ['en', 'de', 'es', 'fr', 'ja', 'zh'], gemini: ['en', 'de', 'es', 'fr'], openai: ['en'] }`);
+3. that language's base code (`'en-GB'` → `'en'`) is in the list in `UNIT_LANGUAGES` for the engine in use when the chapter starts (exported from `stage2-units.ts`, value `{ local: ['en', 'de', 'es', 'fr', 'ja', 'zh', 'ru'], gemini: ['en', 'de', 'es', 'fr'], openai: ['en'] }`);
 4. `analyzer.structure.enabled` is on (`server/src/config/registry.ts:1317`; see "Decisions": with the engine off, the narrator default demotes interior quote sentences);
 5. `prompt.sentenceAttribution` is not forked (decision 3);
 6. the chapter body has no line breaks inside its paragraphs (`hasWrappedLines`, "Wrapped text" below), or it is English and its lines can be joined, whatever the book format (#6301, "Which sources are joined"). In the second case every later step of the chapter reads the joined text.
@@ -947,8 +964,8 @@ Two of these can voice a sentence with the wrong speaker without any check firin
 
 ## Follow-ups (not tasks here)
 
-- **Russian.** The parser part is done: plan [318](318-russian-dash-seams.md) (#6593) finds 96.6% of the seams on books set aside from tuning, up from 40.6%. Still to come: the comparison of the two formats on Russian passages, which decides whether a separate PR adds `ru` to `UNIT_LANGUAGES`.
-- **Each language not in the table yet**: a measurement, then a one-line PR. es, fr, de, zh and ja were measured in #6180; for Russian the parser is fixed and the format comparison is still to come (#6593).
+- **Russian on Gemini and on an OpenAI-compatible endpoint.** Russian is on for the local engine only (#6593, [plan 308](308-stage2-format-matrix.md#russian-on-the-local-model-2026-12-30-6593)). The comparison's passages are from private books, so it was not run on Gemini.
+- **Each language not in the table yet**: a measurement, then a one-line PR. es, fr, de, zh and ja were measured in #6180, and Russian on the local model on 2026-12-30 (#6593).
 - **Raising the stage-2 chunk budget** once units are the default; blocked while a fallback needs the full-text budget.
 
 ## Architectural impact
@@ -997,7 +1014,7 @@ Fixtures: a chapter body in any test comes from the real parser, never the markd
   - `countSentencesHeuristic` and `splitParagraphIntoSentences` keep their existing tests green untouched, and a test asserts the shared constant's `flags` contain no `g`.
   - `“Leave it,” said Master Oduvan, without looking up.` (from Coalfall line 11) yields the units `"Leave it,"` (with both its quote glyphs; the parsed body uses whatever glyphs the fixture has) and `said Master Oduvan, without looking up.`; the unit for `Leave it,` carries `evidence: <Oduvan's roster id>`.
   - `"Go,"she said.` yields `"Go,"` and `she said.` (the closing quote stays with `Go,`).
-  - With the `ru` table, `— Идём, — сказала она.` yields a first unit starting with the leading `—` (the builder supports every table; only the gate restricts to English).
+  - With the `ru` table, `— Идём, — сказала она.` yields a first unit starting with the leading `—` (the builder supports every table; the gate decides which languages run).
   - `splitUnitSentences('Mr. Fedgewick met Seamus T. Steepe. They left.', 'en')` returns 2 ranges, the first ending at `Steepe.`; `'Dr. No. Then Rev. Green spoke.'` does not split after `Dr.` or `Rev.`; `'He ran. She hid! Did he? Yes.'` returns 4 ranges.
   - A unit whose span carries `strength: 'weak'` evidence has no `evidence`.
   - `splitParagraphIntoSentences` returns the same output as before for its existing tests (they stay green untouched).
@@ -1058,7 +1075,7 @@ Fixtures: a chapter body in any test comes from the real parser, never the markd
 - **What:** optional `runStage2ChapterUnits` on `Analyzer`; its implementation in `TransportAnalyzer`; the `withEndpointId` wrapper in `OpenAIAnalyzer`; unconditional forwarders with `!` in `FallbackAnalyzer` (same `pass: 'stage2'` routing as `runStage2Chapter`) and in the lazy proxy; `stage2UnitsHandoffKey` and the two `HandoffKey` forms; `stage2UnitsGrammarSchema` in `STAGE_GRAMMAR_SCHEMAS`.
 - **Interfaces:** `runStage2ChapterUnits?(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<Stage2UnitsOutput>`; `export function stage2UnitsHandoffKey(chapterId: number, seq?: number): HandoffKey` returning `c2-ch{n}` or `c2-ch{n}-c{seq}`.
 - **Files:** `server/src/analyzer/types.ts` (after `:152-157`); `server/src/analyzer/runner/transport-analyzer.ts` (beside `:51-63`); `server/src/analyzer/openai.ts` (beside `:100-102`); `server/src/analyzer/index.ts` (`:321-330`, beside `:450-453`); `server/src/handoff/protocol.ts` (`:35-45`, `:61-63`); `server/src/analyzer/capabilities.ts` (`:97`); tests: `server/src/analyzer/runner/transport-analyzer.units.test.ts` (new), `server/src/analyzer/fallback.test.ts`, `server/src/analyzer/openai-analyzer.test.ts`, `server/src/analyzer/runner/schema-adapters.test.ts`, `server/src/analyzer/capabilities.test.ts` (`:52` name list), `server/src/handoff/protocol.test.ts`.
-- **Why the schema joins `STAGE_GRAMMAR_SCHEMAS`:** `capabilities.test.ts:52` pins it as exactly the grammar schemas the runner sends. It does not change what the model Test action probes unless `stage2UnitsGrammarSchema` is the largest (`largestStageSchema`, `capabilities.ts:114`); the existing test at `capabilities.test.ts:40-48` recomputes the largest either way, and this task asserts which one it is.
+- **Why the schema joins `STAGE_GRAMMAR_SCHEMAS`:** `capabilities.test.ts` pins the list as the grammar schemas the runner sends, with one exception since #6593: `stage2UnitsWordGrammarSchema`, sent for a Russian short call, stays out. The list also feeds the catalog's label of what an engine's adapter keeps of the grammars, and Gemini's adapter drops `pattern`: listing it would label Gemini "schema (partial)" for a grammar it is never sent. It does not change what the model Test action probes unless `stage2UnitsGrammarSchema` is the largest (`largestStageSchema`, `capabilities.ts:114`); the existing test at `capabilities.test.ts:40-48` recomputes the largest either way, and this task asserts which one it is.
 - **Acceptance:**
   - The units call sends skill `per_chapter_stage2_units`, `stage2UnitsGrammarSchema` as grammar and `stage2UnitsSchema` as validation schema, and key `c2-ch{n}` (or `c2-ch{n}-c{seq}` with `stage2CallSeq`).
   - The full-text call's key, skill and schema are unchanged (existing tests green untouched).
@@ -1103,7 +1120,7 @@ Fixtures: a chapter body in any test comes from the real parser, never the markd
   - Knob `compact`, `AnalyzerInvalidOutputError` from the units call: one full-text call, as above.
   - Knob `compact`, `AnalyzerTruncatedError` from the units call: it reaches the chunker's re-split and no full-text fallback is made for that span (invariant 9).
   - Knob `compact`, a test double with no units method: full-text call, no error.
-  - Knob `compact`, `language: 'ru'`: full-text call, one `skipped: language=ru` line across two chapters sharing a latch.
+  - Knob `compact`, `language: 'ru'` on `gemini`: full-text call, one `skipped: language=ru` line across two chapters sharing a latch.
   - Knob `compact`, `prompt.sentenceAttribution` forked, two chapters sharing one latch: the units method is never called and the fork skip line is logged exactly once.
   - Knob `full`: the units method is never called, `readPrompt` is not called by the gate, and the prompt, handoff key and returned sentences equal a snapshot taken before this task's change (invariant 2).
   - A knob change between two calls of one chapter applies to the second call.
@@ -1169,7 +1186,7 @@ The existing structure fixture switches the guard off for the whole file (`serve
   - In `shadow`, the units call's and fullB's `onChunk` forward nothing to the job: the counter and the byte mark are driven only by fullA.
   - In `shadow`, a units call or fullB that throws anything, truncation included, is recorded with the error class and never fails or re-splits the chapter; only fullA's errors propagate. When fullA throws, the record is still written (the `finally`) with fullA's error class, and the error propagates.
   - The record is written at `shadowRecordPath(m, stage2UnitsHandoffKey(n, seq))`, parses under `shadowRecordSchema`, and holds every field of "Shadow mode": `unitCount`, verdict and detail, fullA's and fullB's outcomes, the runner-retry flag (two `onUsage` fires on the units call), `unitsVsFullA`, `fullBVsFullA`, `evRun`, the `echo` counts, `shRun`, `shRunClasses`, `controlShRun`, splits, `mixedUnits`, each call's start and end time and every `onUsage` report with its kind, model and reasoning level.
-  - With the knob at `shadow` and `language: 'ru'`, no units call and no record are made.
+  - With the knob at `shadow` and `language: 'ru'` on `gemini`, no units call and no record are made.
   - Neither `shadowRecordPath` output nor `outboxPath(m, stage2ControlHandoffKey(3))` (ends in `-stagef2-ch3.json`) matches `/stage2.*-ch\d+\.json$/`, `/stage2.*\.json$/` or `REPLY_NAME` (`stage2-compact-replay.ts:31`).
   - The registry entry's options are exactly `['full', 'shadow', 'compact']` (`registry.test.ts`).
   - Mutations: return the units result in shadow; let a shadow units error propagate; compute agreement per sentence instead of per character; compute `shRun` from U4's evidence instead of the full reply; give the shadow units call or fullB the job's `onChunk` unchanged; return fullB's result; write the record outside the `finally` (the fullA-throws case goes red); classify every flagged run as `shift` (the speech-only case goes red); classify only the longest run (the hidden-shift case goes red); ignore `stage2Control` in the transport analyzer (the key case goes red); locate full sentences without cutting their tags.
@@ -1322,7 +1339,7 @@ Since 2026-12-25 the app does not use the units shape on Gemini (`compact` and `
 
 ## Out of scope
 
-- Russian and every table language other than English (see "Follow-ups"); languages with no table.
+- Languages with no table. Which table languages run on which engine is in "Decision 2026-12-29".
 - Stage 1, the chunk budget, the coverage guard thresholds, the structure engine's corrections, `parseChapterStructure`.
 - The emotion, instruct, script-review passes.
 - A roster-legality filter on `who` (today's `reconcileSentenceCharacterIds` path is unchanged).

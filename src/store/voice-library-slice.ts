@@ -134,8 +134,12 @@ export const retryEngine = createAsyncThunk(
 
 export const deleteEntry = createAsyncThunk(
   'voiceLibrary/delete',
-  async (args: { voiceUuid: string; confirm?: boolean }, { dispatch }) => {
-    const result = await api.deleteVoiceLibrary(args.voiceUuid, { confirm: args.confirm });
+  async (
+    args: { voiceUuid: string; confirm?: boolean; usageDigest?: string },
+    { dispatch },
+  ) => {
+    const { voiceUuid, ...yes } = args;
+    const result = await api.deleteVoiceLibrary(voiceUuid, yes);
     if ('deleted' in result) {
       await dispatch(fetchVoiceLibrary());
     }

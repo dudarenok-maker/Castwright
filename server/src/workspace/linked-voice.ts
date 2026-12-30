@@ -1,0 +1,288 @@
+/* Plan 317 part 2: which voice values on a cast row came through its link (`matchedFrom`), and what
+   a new link does to them. A value the mark does not name is the row's own. Pure: every function
+   returns a new row, changes nothing it was given and reads no file. */
+import { normaliseCastCharacter } from '../tts/cast-as-rendered.js';
+import {
+  characterHasClonedSlot,
+  hasClonedProvenance,
+  nonEnglishEngineFor,
+} from '../tts/clone-engines.js';
+import { isNonEnglish, resolveEligibleEngines } from '../tts/language.js';
+import { ALL_TTS_ENGINES, type TtsEngine } from '../tts/model-keys.js';
+import { qwenFallbackEngine, resolveCharacterEngine } from '../tts/per-character-engine.js';
+import type { CastCharacter } from '../tts/synthesise-chapter.js';
+import { qwenStorageKey } from '../tts/voice-mapping.js';
+
+type Slot = NonNullable<NonNullable<CastCharacter['overrideTtsVoices']>[TtsEngine]>;
+type SlotMark = { name?: string; libraryUuid?: string };
+type Source = { bookId: string; characterId: string };
+
+/** The mark on a cast row: the lent values, as they were when the link gave them. `{ from }` alone
+    means "judged, and nothing is lent"; no mark at all means the row was never judged. */
+export interface LinkedVoice {
+  from: Source;
+  voiceUuid?: string;
+  ttsEngine?: TtsEngine;
+  voiceStyle?: string;
+  slots?: Partial<Record<TtsEngine, SlotMark>>;
+}
+
+type Row = CastCharacter & {
+  matchedFrom?: { bookId?: string; characterId?: string } | null;
+  linkedVoice?: LinkedVoice;
+  voiceState?: string;
+};
+
+/** A cloned slot counts even when it names no file, so that no link writes over it. */
+const hasVoice = (slot: Slot | undefined): slot is Slot =>
+  !!(slot?.name || slot?.libraryUuid) || slot?.provenance === 'cloned';
+
+const slotMark = ({ name, libraryUuid }: Slot): SlotMark => ({
+  ...(name === undefined ? {} : { name }),
+  ...(libraryUuid === undefined ? {} : { libraryUuid }),
+});
+
+/** The row's mark. A damaged one (cast.json is not validated when it is read) counts as none. */
+const markOf = (row: Row): LinkedVoice | undefined =>
+  row.linkedVoice?.from?.bookId && row.linkedVoice.from.characterId ? row.linkedVoice : undefined;
+
+/** Which values are lent. `voiceUuid` belongs to the Qwen slot: 'qwen' in `slots` covers both.
+    Emotion variants are not compared. A cloned voice is never lent. */
+export function lentOf(row: Row): { slots: TtsEngine[]; ttsEngine: boolean; voiceStyle: boolean } {
+  const mark = markOf(row);
+  const link = row.matchedFrom;
+  if (!mark || mark.from.bookId !== link?.bookId || mark.from.characterId !== link?.characterId) {
+    return { slots: [], ttsEngine: false, voiceStyle: false };
+  }
+  const held = normaliseCastCharacter(row);
+  const slots = (Object.keys(held.overrideTtsVoices ?? {}) as TtsEngine[]).filter((engine) => {
+    const slot = held.overrideTtsVoices?.[engine];
+    const marked = mark.slots?.[engine];
+    return (
+      hasVoice(slot) &&
+      !!marked &&
+      slot.name === marked.name &&
+      slot.libraryUuid === marked.libraryUuid &&
+      (engine !== 'qwen' || row.voiceUuid === mark.voiceUuid) &&
+      !hasClonedProvenance(held, engine)
+    );
+  });
+  return {
+    slots,
+    ttsEngine: !!row.ttsEngine && row.ttsEngine === mark.ttsEngine,
+    voiceStyle: !!row.voiceStyle && row.voiceStyle === mark.voiceStyle,
+  };
+}
+
+/** What decides which voice a render of her book plays. */
+export interface RenderContext {
+  /** The project's default engine. */
+  engine: TtsEngine;
+  /** The language of her book. */
+  language: string;
+  /** Her row as a render sees it before the new link, with what comes through the old one
+      (`castAsRendered`). */
+  shown: Row;
+}
+
+/** The engine whose stored voice a render plays for `row`, a row as a render sees it. None when it
+    plays an automatic voice. A row with a clone on another engine is refused by the render; its
+    engine is answered all the same. */
+function playingEngine(row: Row, { engine, language }: RenderContext): TtsEngine | undefined {
+  const { overrideTtsVoices: slots } = normaliseCastCharacter(row);
+  const eligible = resolveEligibleEngines(language, ALL_TTS_ENGINES);
+  const foreign = isNonEnglish(language);
+  let playing: TtsEngine | undefined = foreign
+    ? nonEnglishEngineFor(row, eligible, engine)
+    : resolveCharacterEngine(row, engine);
+  if (playing === 'qwen' && !hasVoice(slots?.qwen)) {
+    playing = qwenFallbackEngine(foreign, eligible.includes('coqui'));
+  }
+  return playing && hasVoice(slots?.[playing]) ? playing : undefined;
+}
+
+/** The row with the voice of the character `from`, whose row is `voice`, as a render sees it
+    (`castAsRendered`), so that a voice `from` has through a link of its own counts too. `row` is
+    the stored row, with its old `matchedFrom`, because the old link decides what was lent. The
+    caller sets the new `matchedFrom` and `voiceId`. A lent value is replaced, or removed when
+    `voice` has none; a missing one is filled; an own one stays.
+
+    A voice of her own that plays before the link plays after it. Otherwise she plays what `from`
+    plays, or another voice the link gave her. The engine that does it is stored, also where she had
+    none: a render fills a missing engine from the link. After a change of the project's default
+    engine she therefore stays on it.
+
+    A cloned voice is never copied: the row then keeps everything as its own, and stores what it
+    had only through the old link. Not a My voice or a clone, nor a Qwen voice with no uuid: she
+    can lose those. The caller relabels linked copies of a clone first (`markLinkedCloneSlots`). */
+export function takeFromLink<T extends Row>(
+  row: T,
+  voice: Row,
+  from: Source,
+  context: RenderContext,
+): T {
+  const next: Row = structuredClone(normaliseCastCharacter(row));
+  const mark: LinkedVoice = { from: { bookId: from.bookId, characterId: from.characterId } };
+  next.linkedVoice = mark;
+  const source = structuredClone(normaliseCastCharacter(voice));
+  const slots = { ...next.overrideTtsVoices };
+  const before = playingEngine(context.shown, context);
+  if (characterHasClonedSlot(source)) {
+    const shown = structuredClone(normaliseCastCharacter(context.shown));
+    for (const engine of Object.keys(shown.overrideTtsVoices ?? {}) as TtsEngine[]) {
+      const slot = shown.overrideTtsVoices?.[engine];
+      if (hasVoice(slots[engine]) || !hasVoice(slot)) continue;
+      if (slot.libraryUuid || slot.provenance === 'cloned') continue;
+      if (engine === 'qwen') {
+        // With no uuid its file goes by `voiceId`, which the new link changes.
+        if (!shown.voiceUuid) continue;
+        next.voiceUuid = shown.voiceUuid;
+        if (shown.voiceStyle) next.voiceStyle = shown.voiceStyle;
+      }
+      slots[engine] = slot;
+      next.overrideTtsVoices = slots;
+    }
+    if (before && hasVoice(slots[before])) next.ttsEngine = before;
+    return next as T;
+  }
+
+  const lent = lentOf(row);
+  const engines = new Set([
+    ...Object.keys(slots),
+    ...Object.keys(source.overrideTtsVoices ?? {}),
+  ] as TtsEngine[]);
+  const own = [...engines].filter((e) => hasVoice(slots[e]) && !lent.slots.includes(e));
+  for (const engine of engines) {
+    const wasLent = lent.slots.includes(engine);
+    if (own.includes(engine)) continue;
+    const taken = source.overrideTtsVoices?.[engine];
+    if (hasVoice(taken)) {
+      slots[engine] = taken;
+      (mark.slots ??= {})[engine] = slotMark(taken);
+    } else if (wasLent) {
+      delete slots[engine];
+    } else {
+      continue;
+    }
+    if (engine !== 'qwen') continue;
+    if (hasVoice(taken) && source.voiceUuid) {
+      next.voiceUuid = mark.voiceUuid = source.voiceUuid;
+    } else {
+      delete next.voiceUuid;
+    }
+  }
+  if (!own.includes('qwen')) {
+    delete next.ownVoiceId;
+    if (next.sharedVoiceId !== from.characterId) delete next.sharedVoiceId;
+  }
+  if (next.overrideTtsVoices || Object.keys(slots).length) next.overrideTtsVoices = slots;
+
+  if (before && own.includes(before)) {
+    next.ttsEngine = before;
+  } else {
+    const theirs = playingEngine(source, context);
+    const eligible = resolveEligibleEngines(context.language, ALL_TTS_ENGINES);
+    const given = (Object.keys(mark.slots ?? {}) as TtsEngine[]).filter((e) =>
+      eligible.includes(e),
+    );
+    const engine =
+      [theirs, 'qwen' as const, ...given].find((e) => e && given.includes(e)) ??
+      theirs ??
+      (lent.ttsEngine || !next.ttsEngine ? source.ttsEngine : undefined);
+    if (engine) next.ttsEngine = mark.ttsEngine = engine;
+    else if (lent.ttsEngine) delete next.ttsEngine;
+  }
+  if (lent.voiceStyle || !next.voiceStyle) {
+    if (source.voiceStyle) next.voiceStyle = mark.voiceStyle = source.voiceStyle;
+    else if (lent.voiceStyle) delete next.voiceStyle;
+  }
+  return next as T;
+}
+
+/** `next` with its mark moved along: what was lent on `before` and has another value on `next` stays
+    lent. What was own on `before` stays own. */
+export function carryLent<T extends Row>(before: Row, next: T): T {
+  const old = next.linkedVoice ?? before.linkedVoice;
+  if (!old) return { ...next };
+  const mark = structuredClone(old);
+  const lent = lentOf(before);
+  const held = normaliseCastCharacter(next);
+  for (const engine of lent.slots) {
+    const slot = held.overrideTtsVoices?.[engine];
+    if (!hasVoice(slot)) continue;
+    (mark.slots ??= {})[engine] = slotMark(slot);
+    if (engine !== 'qwen') continue;
+    if (next.voiceUuid) mark.voiceUuid = next.voiceUuid;
+    else delete mark.voiceUuid;
+  }
+  if (lent.ttsEngine && next.ttsEngine) mark.ttsEngine = next.ttsEngine;
+  if (lent.voiceStyle && next.voiceStyle) mark.voiceStyle = next.voiceStyle;
+  return { ...next, linkedVoice: mark };
+}
+
+/** A designed voice on Qwen: not a clone and not a My voice. */
+const designedQwen = (row: Row): Slot | undefined => {
+  const slot = row.overrideTtsVoices?.qwen;
+  return slot?.name && !slot.libraryUuid && !hasClonedProvenance(row, 'qwen') ? slot : undefined;
+};
+
+/** The mark for a row saved before the mark existed, or `undefined`. `source` is the row of the
+    character it is linked to. Only one designed file rendered by both rows proves that the link
+    copied the voice; then every other value equal to the source's came with it. A locked row and a
+    row with the own-voice mark get none. */
+export function oldLent(row: Row, source: Row): LinkedVoice | undefined {
+  const { bookId, characterId } = row.matchedFrom ?? {};
+  if (markOf(row) || !bookId || !characterId) return undefined;
+  if (row.voiceState === 'locked' || (row.ownVoiceId && row.ownVoiceId === row.voiceId)) {
+    return undefined;
+  }
+  const held = normaliseCastCharacter(row);
+  const lender = normaliseCastCharacter(source);
+  const qwen = designedQwen(held);
+  if (!qwen || !designedQwen(lender)) return undefined;
+  if (qwenStorageKey(row, row.id) !== qwenStorageKey(source, source.id)) return undefined;
+
+  const slots: Partial<Record<TtsEngine, SlotMark>> = { qwen: slotMark(qwen) };
+  for (const engine of Object.keys(held.overrideTtsVoices ?? {}) as TtsEngine[]) {
+    const slot = held.overrideTtsVoices?.[engine];
+    const theirs = lender.overrideTtsVoices?.[engine];
+    if (
+      engine !== 'qwen' &&
+      hasVoice(slot) &&
+      slot.name === theirs?.name &&
+      slot.libraryUuid === theirs?.libraryUuid &&
+      !hasClonedProvenance(held, engine) &&
+      !hasClonedProvenance(lender, engine)
+    ) {
+      slots[engine] = slotMark(slot);
+    }
+  }
+  return {
+    from: { bookId, characterId },
+    ...(row.voiceUuid ? { voiceUuid: row.voiceUuid } : {}),
+    ...(row.ttsEngine && row.ttsEngine === source.ttsEngine ? { ttsEngine: row.ttsEngine } : {}),
+    ...(row.voiceStyle && row.voiceStyle === source.voiceStyle
+      ? { voiceStyle: row.voiceStyle }
+      : {}),
+    slots,
+  };
+}
+
+/** The link goes and the voice stays the row's own. The mark is deleted, so that it cannot come
+    back to life with a later link. `matchedFrom` is not touched: the caller removes it.
+    `sharedVoiceId` is left alone. */
+export function dropLink<T extends Row>(row: T): T {
+  const voiceId = row.voiceId ?? row.id;
+  const next: T = { ...row, voiceId, ownVoiceId: voiceId };
+  delete next.linkedVoice;
+  return next;
+}
+
+/** This engine's voice is the row's own now: it leaves the mark. The row's values do not change. */
+export function ownValue<T extends Row>(row: T, engine: TtsEngine): T {
+  if (!row.linkedVoice) return { ...row };
+  const mark = structuredClone(row.linkedVoice);
+  delete mark.slots?.[engine];
+  if (engine === 'qwen') delete mark.voiceUuid;
+  return { ...row, linkedVoice: mark };
+}

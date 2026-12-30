@@ -10,7 +10,7 @@
 
 import { Router } from 'express';
 import { existsSync } from 'node:fs';
-import { mkdir, copyFile, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, copyFile, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { nanoid } from 'nanoid';
@@ -42,7 +42,11 @@ import {
   type CloneEngine,
 } from '../tts/clone-engines.js';
 import { runVoiceDesign } from '../tts/design-voice-core.js';
-import { scanLibraryVoiceUsage, clearLibraryVoiceReferences } from '../workspace/voice-library-usage.js';
+import {
+  BookUnreadableError,
+  clearLibraryVoiceReferences,
+  scanLibraryVoiceUsage,
+} from '../workspace/voice-library-usage.js';
 import { refuseIfScanBlind, ScanBlindError } from '../workspace/scan-blind.js';
 import { castJsonPath, qwenVoiceSidecarPath, qwenVoiceWavPath } from '../workspace/paths.js';
 import {
@@ -76,6 +80,7 @@ import { getResolvedSidecarUrl, getResolvedTtsModelKey } from '../workspace/user
 import { bookStateLanguage, bookStateLanguageOrNull } from '../workspace/scan.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { renameWithRetry } from '../workspace/atomic-rename.js';
+import { existsOnRecheck, renameOptionalWithRetry } from '../workspace/rename-optional.js';
 import { withCastLock, withCastLocks, withLibraryVoiceLock } from '../workspace/cast-lock.js';
 import { BOOK_GONE, bookJobKinds, peekBook, withBookOp, withBookOps, type BookHandle } from '../workspace/book-op-lock.js';
 import {
@@ -92,6 +97,7 @@ import { normaliseCastCharacter } from './voices.js';
 import { findSeriesBooks, heldVoices, type SeriesBooks } from './assign-series-books.js';
 import { DamagedStateError } from '../workspace/series-full-cast-scan.js';
 import {
+  hashOf,
   onSharedVoice,
   SERIES_CHANGED_MESSAGE,
   seriesCastWrites,
@@ -424,18 +430,18 @@ voiceLibraryRouter.post('/:voiceUuid/redesign/promote', async (req: Request, res
       console.warn('[voice-library] promote: no staged preview', e);
       return res.status(409).json({ error: 'No staged preview voice to promote.' });
     }
-    const hadBase = existsSync(qwenVoicePtPath(storageKey));
+    const hadBase = await existsOnRecheck(qwenVoicePtPath(storageKey)); // #6665
     /* #4040 — rename over the old files, never rm-then-rename: the sidecar
        re-validates its cached prompt against the `.pt` on disk, so a synth
        landing while the base is absent would fail as undesigned (409). */
     await renameWithRetry(qwenVoicePtPath(previewKey), qwenVoicePtPath(storageKey));
-    /* Best-effort: a preview with no `.json` drops the old one rather than
-       pairing the new embedding with the old voice's manifest. */
-    if (existsSync(qwenVoiceSidecarPath(previewKey))) {
-      await renameWithRetry(qwenVoiceSidecarPath(previewKey), qwenVoiceSidecarPath(storageKey)).catch(() => {});
-    } else {
-      await rm(qwenVoiceSidecarPath(storageKey), { force: true }).catch(() => {});
-    }
+    /* Best-effort: a preview with no `.json` (absent even on a recheck, #6665)
+       drops the old one rather than pairing the new embedding with the old voice's
+       manifest. One that cannot be moved keeps the old one, unlike the clip below:
+       see the same step in qwen-voice.ts's promote-voice. */
+    await renameOptionalWithRetry(qwenVoiceSidecarPath(previewKey), qwenVoiceSidecarPath(storageKey))
+      .then((there) => (there ? undefined : rm(qwenVoiceSidecarPath(storageKey), { force: true })))
+      .catch(() => {});
     await stampKeyVoiceId(storageKey).catch(() => {});
     /* #4040 — a promote over an existing base is a redesign: a fresh `rev` makes
        every emotion variant designed against the old base stale, in every book on
@@ -446,12 +452,17 @@ voiceLibraryRouter.post('/:voiceUuid/redesign/promote', async (req: Request, res
        carry the preview's retained reference clip (§2.3) onto the live key too.
        Best-effort like the .json above (only the .pt is required): a voice
        designed before this fix, or one whose sidecar never wrote a clip, has
-       no `-preview__master.wav` to move — must not 409 the whole promote. */
-    await rm(qwenVoiceWavPath(`${storageKey}__master`), { force: true }).catch(() => {});
-    await rename(
+       no `-preview__master.wav` to move — must not 409 the whole promote.
+       #6665 — renamed over the old clip, with retries; the old one is removed
+       only if the preview has none, or has one that cannot be moved. */
+    const clipMoved = await renameOptionalWithRetry(
       qwenVoiceWavPath(`${previewKey}__master`),
       qwenVoiceWavPath(`${storageKey}__master`),
-    ).catch(() => {});
+    ).catch((e) => {
+      console.warn('[voice-library] promote: could not move the preview reference clip', e);
+      return false;
+    });
+    if (!clipMoved) await rm(qwenVoiceWavPath(`${storageKey}__master`), { force: true }).catch(() => {});
 
     /* Drop the stale live + preview auditions (both cached under storageKey) so
        the next "Play" re-synthesises from the promoted `.pt`. */
@@ -2687,11 +2698,13 @@ async function eraseLibraryVoiceArtifacts(voiceUuid: string): Promise<{ failed: 
 /* DELETE /api/voice-library/:voiceUuid
 
    Usage-scan + confirm, then multi-location erasure (spec §2.4/§7). Any
-   character across the workspace whose overrideTtsVoices[*].libraryUuid
-   matches this voice is reported via 409 unless the caller passes
-   `?confirm=1`; on confirm (or when unused) the matching override slots are
-   cleared first — leaving those characters voiceless on that engine, which
-   the fe-46 gate surfaces — THEN every derived artifact is erased.
+   character across the workspace who uses this voice (`scanLibraryVoiceUsage`)
+   is reported via 409, with a `usageDigest` of the list, unless the caller
+   passes `?confirm=1&usageDigest=<that digest>`. As on `/assign`, a yes is for
+   the list it was shown: without a digest it is asked again, and for an older
+   list the 409 also says `listChanged`. On confirm (or when unused) the matching
+   override slots are cleared first — leaving those characters voiceless on that
+   engine, which the fe-46 gate surfaces — THEN every derived artifact is erased.
 
    GATE 1 fix (C3) — a purge that could not erase everything answers
    `{ deleted: false, artifactPurgeIncomplete: true, artifactPurgeFailedPaths }`
@@ -2728,7 +2741,7 @@ async function eraseLibraryVoiceArtifacts(voiceUuid: string): Promise<{ failed: 
    `LockAcquisitionTimeoutError` after 10s per acquisition rather than a
    permanent hang (see cast-lock.ts's header). NOTE this path is the deepest
    nesting in the codebase: it holds `library-voice:<uuid>` while
-   `clearLibraryVoiceReferences` takes a cast lock per confirmed book, so its
+   `clearLibraryVoiceReferences` takes a cast lock per book with a cast, so its
    worst-case acquisition budget is (N + 1) × 10s for N books. It is also the
    longest holder of `library-voice:<uuid>` (see file-lock.ts's budget note),
    so on a large library a concurrent `/assign` on the same uuid is the most
@@ -2775,8 +2788,10 @@ voiceLibraryRouter.delete('/:voiceUuid', async (req: Request, res: Response) => 
           usage.push({ ...u, viaCopy: { voiceUuid: copy.voiceUuid, name: copy.name } });
         }
       }
-      if (usage.length > 0 && !confirmed) {
-        return res.status(409).json({ usage });
+      const usageDigest = hashOf(usage.map((u) => JSON.stringify(u)).sort());
+      const sent = confirmed ? req.query.usageDigest : undefined;
+      if (usage.length > 0 && sent !== usageDigest) {
+        return res.status(409).json({ usage, usageDigest, ...(sent === undefined ? {} : { listChanged: true }) });
       }
 
       if (usage.length > 0) {
@@ -2801,13 +2816,18 @@ voiceLibraryRouter.delete('/:voiceUuid', async (req: Request, res: Response) => 
       }),
     );
   } catch (e) {
+    /* #6610 -- a book that may use the voice could not be read: name it. */
+    if (e instanceof BookUnreadableError) {
+      console.error('[voice-library] delete refused', e);
+      return res.status(409).json({ error: e.sentence, code: 'scan_blind' });
+    }
     /* #5426 -- a library folder the usage scan (or the confirmed clear) could
        not list: the scan runs before the erase, so nothing was erased. A
        retryable 409 with the fixed, path-free message, never a 500. */
     if (refuseIfScanBlind(e, res)) return;
     console.error('[voice-library] delete failed', e);
     /* #2260 FINAL ROUND (B2) — the deepest lock nesting in the codebase (N+1
-       acquisitions for N confirmed books, see the route comment above), so this
+       acquisitions for N books with a cast, see the route comment above), so this
        is the site MOST likely to produce the class, and it leaked the cast-lock
        key — an absolute workspace path — the same way `/assign` did. */
     res.status(500).json({
