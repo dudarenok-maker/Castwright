@@ -1625,6 +1625,68 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
     expect(result.sentences.every((s) => s.characterId === 'колобов')).toBe(true);
   });
 
+  /* #6593: a Russian title, rank, relation or role is no personal name, in either alphabet. */
+  it.each([
+    ['капитан', 'Капитан Орлов'],
+    ['kapitan', 'Капитан Орлов'],
+    ['господин', 'Господин Орлов'],
+    ['уэстон', 'Миссис Уэстон'], // a surname behind a title is shared by a family
+    ['ueston', 'Миссис Уэстон'],
+    ['мать', 'Мать Веры'],
+    ['mat', 'Мать Веры'],
+    ['веры', 'Мать Веры'], // the name after a relation says whose
+    ['тётя', 'Тётя Маша'],
+    ['тетя', 'Тётя Маша'],
+    ['старик', 'Старик Ефим'],
+  ])('leaves %j, which is no name of the Russian member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual([who, 1]);
+  });
+
+  /* The id is romanised and no name spells it, so it is a form of its own. */
+  it.each([
+    ['kapitan', 'kapitan-orlov', 'Капитан Орлов'],
+    ['mat', 'mat-very', 'Мать Веры'],
+    ['very', 'mat-very', 'Мать Веры'],
+    ['missis', 'missis-ueston', 'Миссис Уэстон'],
+    ['ueston', 'missis-ueston', 'Миссис Уэстон'],
+  ])('leaves %j, though the member %j spells it in the id', (who, id, name) => {
+    expect(speakerOf(who, [person(id, name)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['капитан-орлов', 'Капитан Орлов'],
+    ['kapitan-orlov', 'Капитан Орлов'],
+    ['орлов', 'Капитан Орлов'],
+    ['orlov', 'Капитан Орлов'],
+    ['мать-веры', 'Мать Веры'],
+    ['mat-very', 'Мать Веры'],
+    ['маша', 'Тётя Маша'], // no genitive follows an aunt
+    ['орлов', 'Аркадий Орлов'],
+    ['mat', 'Mat Orlov'], // romanised Russian words count for a member written in Cyrillic
+  ])('reads %j as the one Russian member known as %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
+  });
+
+  it('rejects a reply that gives another captain\'s lines to a bare `kapitan`', () => {
+    const cast = [person('kapitan-orlov', 'Капитан Орлов'), person('vera', 'Вера')];
+    const u = short.reply.map(([n, w], i): Entry => [n, w, i < 2 ? 'kapitan' : 'vera']);
+    const result = rehydrateUnitsStage2(short.body, 7, short.units, stage2UnitsSchema.parse({ u }), cast);
+    expect(rejected(result)).toMatchObject({ reason: 'unknown-speaker', unknownSpeakers: 2 });
+  });
+
+  it.each([
+    ['hauptmann', 'Hauptmann Weber', 'weber'],
+    ['mutter', 'Mutter Weber', 'weber'],
+    ['capitaine', 'Capitaine Moreau', 'moreau'],
+    ['mère', 'La Mère Moreau', 'moreau'],
+    ['capitán', 'Capitán Salas', 'salas'],
+    ['madre', 'La Madre Salas', 'salas'],
+  ])('leaves %j for the member %j, and reads %j', (title, name, surname) => {
+    const cast = [person('quill', name)];
+    expect(speakerOf(title, cast)).toEqual([title, 1]);
+    expect(speakerOf(surname, cast)).toEqual(['quill', 0]);
+  });
+
   it('compares tag evidence with the resolved id', () => {
     const who = (i: number) => (i % 2 ? 'claypole' : 'harriet');
     const units = short.units.map((unit, i) => ({

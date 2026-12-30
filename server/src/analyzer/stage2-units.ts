@@ -694,7 +694,25 @@ const OTHER_GENERIC_WORDS = new Set(
     'butler waiter porter driver coachman clerk cook solicitor lawyer landlord keeper ' +
     'policeman secretary president gentleman stranger unknown male female narrator old young ' +
     'little elder junior senior late poor dear first second third fourth his her my their ' +
-    'of and van der den de la le du von y'
+    'of and van der den de la le du von y ' +
+    /* German, French and Spanish ranks, relations and roles (#6593). Not among the titles
+       above, so a surname alone still names `Hauptmann Weber`. `koch`, `richter` and `mari`
+       are left out: they are more often names. */
+    'hauptmann leutnant oberst feldwebel unteroffizier gefreiter soldat kommandant arzt ' +
+    'pfarrer priester polizist wachtmeister kommissar burgermeister graf grafin baronin ' +
+    'herzog herzogin furst furstin konig konigin prinzessin kaiser kaiserin mutter vater ' +
+    'sohn tochter bruder schwester onkel tante großmutter großvater oma opa ehemann ehefrau ' +
+    'fremde fremder diener magd kutscher kochin lehrer lehrerin alte alter wirtin ' +
+    'capitaine sergent caporal commandant docteur medecin cure abbe pere mere fils fille ' +
+    'frere soeur sœur oncle maman femme epouse enfant garcon homme vieux vieille jeune ' +
+    'inconnu inconnue comte comtesse duc duchesse roi reine princesse marquis marquise ' +
+    'vicomte maitre maitresse domestique servante valet cocher cuisiniere juge maire ' +
+    'commissaire inspecteur ' +
+    'capitan teniente coronel sargento cabo comandante medico cura padre madre hijo hija ' +
+    'hermano hermana tio tia abuelo abuela esposo esposa marido mujer nino nina chico chica ' +
+    'hombre viejo vieja joven desconocido desconocida conde condesa duque duquesa rey reina ' +
+    'principe princesa marques marquesa criado criada cochero cocinera maestro maestra juez ' +
+    'alcalde'
   ).split(' '),
 );
 /* Ids that are never read as some other member. */
@@ -704,19 +722,16 @@ const POSSESSIVE_RE = /['’‘]s(?![\p{L}\p{N}])|s['’‘](?=\s|$)/iu;
 const ARTICLES = new Set(['the', 'a', 'an']);
 
 const idWords = (text: string): string[] => unicodeKebab(text).split('-').filter(Boolean);
-/* A single letter of an alphabet is an initial; a single Han character can be a name. */
-const isGeneric = (word: string): boolean =>
-  /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]$/u.test(word) ||
-  isStopword(word) ||
-  HONORIFICS.has(word) ||
-  OTHER_GENERIC_WORDS.has(word);
 const withoutArticle = (words: string[]): string[] =>
   words.length > 1 && ARTICLES.has(words[0]) ? words.slice(1) : words;
 
 interface ReplyForm {
   words: string[];
-  /* It says whose somebody is (a possessive, `of`): it names its member whole only. */
+  /* It says whose somebody is (a possessive, `of`, a Russian relation before a genitive):
+     it names its member whole only. */
   relational: boolean;
+  /* Its member is written in Cyrillic. */
+  cyrillic: boolean;
 }
 
 /* #6593 — a reply may write a Cyrillic name in Latin letters, or the reverse (the stage-1
@@ -733,8 +748,65 @@ const ROMAN: Record<string, string> = Object.fromEntries(
 const romanise = (word: string): string =>
   word.replace(/\p{Script=Cyrillic}/gu, (letter) => ROMAN[letter] ?? letter);
 
-/* What two words are compared as. Whether a word is a title, an article or generic is
-   always read from the word as written. */
+/* #6593 — the Russian words, in Cyrillic with `ё` written `е`. A member written in Cyrillic
+   may spell one in Latin letters, in its id or the reply (`kapitan`), so their romanised
+   spellings count for such a member only: `mat` is a name in an English cast. */
+const russian = (words: string) => {
+  const cyrillic = words.split(' ');
+  return { cyrillic: new Set(cyrillic), latin: new Set(cyrillic.map(romanise)) };
+};
+const isRussian = (list: ReturnType<typeof russian>, word: string, latin: boolean): boolean =>
+  list.cyrillic.has(word.replaceAll('ё', 'е')) || (latin && list.latin.has(word));
+
+/* Titles that stand before a surname, as `HONORIFICS`. */
+const RU_HONORIFICS = russian(
+  'господин госпожа барин барыня сударь сударыня мистер миссис мисс сэр леди лорд мадам ' +
+    'мадемуазель месье мсье синьор синьора сеньор сеньора сеньорита герр фрау фройляйн пан ' +
+    'пани дон донья донна товарищ гражданин гражданка',
+);
+/* Relations a genitive name follows (`Мать Веры`). An aunt or a grandfather is left out:
+   the name after those is their own (`Тётя Маша`). */
+const RU_RELATIONS = russian(
+  'муж жена сын дочь дочка отец мать мама папа брат сестра внук внучка племянник племянница ' +
+    'свекровь свекор теща тесть зять невестка сноха жених невеста вдова вдовец друг подруга ' +
+    'приятель подружка сосед соседка слуга служанка',
+);
+/* Ranks, roles, other relations and words for a person. */
+const RU_GENERIC_WORDS = russian(
+  'капитан лейтенант майор полковник генерал подполковник сержант ефрейтор рядовой матрос ' +
+    'боцман штурман шкипер адмирал командир командующий командор маршал офицер солдат ' +
+    'поручик подпоручик ротмистр есаул атаман староста старшина мичман корнет юнкер курсант ' +
+    'часовой стражник страж охранник князь княгиня княжна княжич граф графиня барон ' +
+    'баронесса герцог герцогиня виконт маркиз маркиза царь царица царевич царевна король ' +
+    'королева принц принцесса император императрица святой святая епископ архиепископ поп ' +
+    'священник монах монахиня игумен игуменья настоятель дьяк батюшка матушка доктор врач ' +
+    'лекарь медсестра санитар профессор учитель учительница директор начальник начальница ' +
+    'шеф хозяин хозяйка лакей дворецкий кучер ямщик извозчик водитель шофер повар кухарка ' +
+    'секретарь президент министр судья инспектор детектив следователь милиционер ' +
+    'полицейский констебль адвокат трактирщик официант официантка продавец продавщица ' +
+    'пассажир сторож дворник няня гувернантка колдун ведьма ведун жрец воин рыцарь вождь ' +
+    'старейшина губернатор мэр посол сынок маменька папенька мамаша папаша родитель ребенок ' +
+    'малыш братец сестрица дед дедушка бабушка баба дядя дядюшка тетя тетушка тетка кузен ' +
+    'кузина мужчина женщина человек старик старуха старушка старичок парень девушка девочка ' +
+    'мальчик мальчишка девчонка юноша дама господа незнакомец незнакомка гость гостья ' +
+    'прохожий голос рассказчик неизвестный неизвестная старый старая молодой молодая ' +
+    'маленький маленькая старший старшая младший младшая бедный бедная первый второй третий ' +
+    'его ее их мой моя фон ван дер де ле ла',
+);
+
+const isHonorific = (word: string, latin: boolean): boolean =>
+  HONORIFICS.has(word) || isRussian(RU_HONORIFICS, word, latin);
+/* A single letter of an alphabet is an initial; a single Han character can be a name. */
+const isGeneric = (word: string, latin: boolean): boolean =>
+  /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]$/u.test(word) ||
+  isStopword(word) ||
+  isHonorific(word, latin) ||
+  OTHER_GENERIC_WORDS.has(word) ||
+  isRussian(RU_RELATIONS, word, latin) ||
+  isRussian(RU_GENERIC_WORDS, word, latin);
+
+/* What two words are compared as. Whether a word is a title, an article or generic is read
+   from the word as written, and from the member's word it stands for. */
 type Spelling = (word: string) => string;
 const asWritten: Spelling = (word) => word;
 
@@ -748,26 +820,36 @@ const hasWords = (words: string[], form: string[], spell: Spelling): boolean => 
 /* Whether the shortened `words` may name the member one of whose forms is `form`. */
 function namesForm(
   words: string[],
-  { words: form, relational }: ReplyForm,
+  { words: form, relational, cyrillic }: ReplyForm,
   spell: Spelling,
 ): boolean {
   if (sameWords(words, form, spell)) return true;
   /* A description matches whole only: one that is relational, starts with an article, or
      ends in a relation, a role or a title. */
-  if (relational || ARTICLES.has(form[0]) || isGeneric(form.at(-1) ?? '')) return false;
+  if (relational || ARTICLES.has(form[0]) || isGeneric(form.at(-1) ?? '', cyrillic)) return false;
   /* A reply word is generic if it is so itself, or the form's word it stands for is. */
   const generic = (word: string): boolean =>
-    isGeneric(word) || form.some((f) => spell(f) === spell(word) && isGeneric(f));
+    isGeneric(word, cyrillic) ||
+    form.some((f) => spell(f) === spell(word) && isGeneric(f, cyrillic));
   if (!hasWords(words, form, spell) || words.every(generic)) return false;
   /* The one name behind a title (`Mr. Weston`) is a family's: it takes a title to name it. */
-  const titled = HONORIFICS.has(form[0]) && form.filter((word) => !isGeneric(word)).length === 1;
-  return !titled || words.some((word) => HONORIFICS.has(word));
+  const titled =
+    isHonorific(form[0], cyrillic) &&
+    form.filter((word) => !isGeneric(word, cyrillic)).length === 1;
+  return !titled || words.some((word) => isHonorific(word, cyrillic));
 }
 
 function replyForms(member: RosterEntry): ReplyForm[] {
+  const cyrillic = [member.name, ...(member.aliases ?? [])].some((raw) =>
+    /\p{Script=Cyrillic}/u.test(raw),
+  );
   const form = (words: string[], raw: string): ReplyForm => ({
     words,
-    relational: POSSESSIVE_RE.test(raw) || words.includes('of'),
+    relational:
+      POSSESSIVE_RE.test(raw) ||
+      words.includes('of') ||
+      (words.length > 1 && isRussian(RU_RELATIONS, words[0], cyrillic)),
+    cyrillic,
   });
   const named = [member.name, ...(member.aliases ?? [])].map((raw) => form(idWords(raw), raw));
   if (member.id === 'narrator') return named;

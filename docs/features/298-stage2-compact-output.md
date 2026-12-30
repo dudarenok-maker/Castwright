@@ -127,7 +127,8 @@ On real Russian runs with a local model, a roster id was Cyrillic and the model 
 
 - The second reading happens only when no member holds the id's words as written. An id that resolves as written, or that several members hold, is not read again.
 - Two members whose names romanise alike (`Сёмин`, `Семин`) leave the id unknown.
-- Whether a word is a title, an article, a relation or an initial is read from the word as written, on both sides: `yu` does not name the initial `Ю.`.
+- Whether a word is a title, an article, a relation or an initial is read from the word as written, and from the roster word it stands for: `yu` does not name the initial `Ю.`.
+- Russian titles, ranks, relations, roles and words for a person (`капитан`, `мать`, `старик`) are no personal names, in Cyrillic and, for a member written in Cyrillic, in their romanised spelling (`kapitan`, `mat`). A form of address before one surname (`Господин Орлов`, `Миссис Уэстон`) takes that word to name its member, as `Mr. Weston` does; a rank does not (`орлов` names `Капитан Орлов`). A name that opens with a relation that a genitive follows (`Мать Веры`) matches whole only, like `Vera's Mother`. The matching German, French and Spanish ranks, relations and roles (`hauptmann`, `mutter`, `capitaine`, `madre`) are listed too. Replayed over the saved short replies of plan 308 (no model call), no speaker id changed in any language.
 - No other script is romanised, and there is no fuzzy match. Another romanisation (`yekaterina` for `Екатерина`, `bely` for `Белый`) stays unknown.
 
 Stored cast ids are not matched this way: `server/src/util/safe-id.ts` and `buildCastResolver` are unchanged, and plan 219's choice against transliteration there stands. This reading has not been measured on its own; the second half of the Russian comparison ran with it (below).
