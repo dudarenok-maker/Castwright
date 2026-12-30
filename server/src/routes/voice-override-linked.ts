@@ -78,7 +78,7 @@ import {
 import { existsSync } from 'node:fs';
 import { nanoid } from 'nanoid';
 import { qwenVoicePtPath } from '../workspace/paths.js';
-import { isCloneEntry, isLibraryVoiceUuid, readEntry } from '../workspace/voice-library.js';
+import { isCloneEntry, isLibraryVoiceUuidOnRecheck, readEntry } from '../workspace/voice-library.js';
 import {
   forgetSeparatedVoice,
   isDeclineSeparatedVoiceSync,
@@ -422,7 +422,7 @@ voiceOverrideLinkedRouter.post(
       const slot = voice.row.overrideTtsVoices?.qwen;
       const sourceKey = qwenStorageKey(source, source.id);
       const moves = holder
-        ? !holder.row.voiceUuid || isLibraryVoiceUuid(holder.row.voiceUuid)
+        ? !holder.row.voiceUuid || (await isLibraryVoiceUuidOnRecheck(holder.row.voiceUuid))
         : hasSlot(source) &&
           !source.voiceUuid &&
           !slot?.libraryUuid &&
@@ -443,7 +443,7 @@ voiceOverrideLinkedRouter.post(
           : qwenStorageKey({ voiceUuid: uuid, voiceId: canonicalVoiceId }, source.id);
       if (
         wanted &&
-        !(stays && (isLibraryVoiceUuid(stays) || characterHasClonedSlot(voice.row))) &&
+        !(stays && ((await isLibraryVoiceUuidOnRecheck(stays)) || characterHasClonedSlot(voice.row))) && // #6665
         (await voiceFileGone(given))
       ) {
         const written: PersistedCharacter[] = [];
@@ -631,7 +631,7 @@ async function voiceToLeaveWith(
   if (ownFile || !row.overrideTtsVoices?.qwen?.libraryUuid) {
     /* #6792: by the file, as a row with no uuid can be on an entry's by its link id. */
     const fileId = key.slice('qwen-'.length);
-    if (isLibraryVoiceUuid(fileId)) {
+    if (await isLibraryVoiceUuidOnRecheck(fileId)) {
       const entry = await readEntry(fileId);
       if (!entry || isCloneEntry(entry)) {
         throw new RetryableForkError('It is a My voices file that cannot be copied. Assign the character a voice again.');

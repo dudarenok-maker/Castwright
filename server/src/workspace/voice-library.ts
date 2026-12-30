@@ -15,6 +15,7 @@ import { existsSync } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { join } from 'node:path';
 import { voiceLibraryDir } from './paths.js';
+import { onRecheck } from './rename-optional.js';
 import { safeSegment, assertContained, sanitizeIdSegment } from '../util/safe-path.js';
 
 export { voiceLibraryDir };
@@ -144,6 +145,11 @@ export function isLibraryVoiceUuid(uuid: string | null | undefined): boolean {
   } catch {
     return false;
   }
+}
+
+/** `isLibraryVoiceUuid`, with a second look before "no" (#6665): for a caller that writes on it. */
+export async function isLibraryVoiceUuidOnRecheck(uuid: string | null | undefined): Promise<boolean> {
+  return !!uuid && onRecheck(async () => isLibraryVoiceUuid(uuid));
 }
 
 /** Is this entry a clone, or a copy of one? Its voice is never handed on or copied. */
