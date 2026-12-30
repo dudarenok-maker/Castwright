@@ -2,8 +2,14 @@
    a new link does to them. A value the mark does not name is the row's own. Pure: every function
    returns a new row, changes nothing it was given and reads no file. */
 import { normaliseCastCharacter } from '../tts/cast-as-rendered.js';
-import { characterHasClonedSlot, hasClonedProvenance } from '../tts/clone-engines.js';
-import type { TtsEngine } from '../tts/model-keys.js';
+import {
+  characterHasClonedSlot,
+  hasClonedProvenance,
+  nonEnglishEngineFor,
+} from '../tts/clone-engines.js';
+import { isNonEnglish, resolveEligibleEngines } from '../tts/language.js';
+import { ALL_TTS_ENGINES, type TtsEngine } from '../tts/model-keys.js';
+import { qwenFallbackEngine, resolveCharacterEngine } from '../tts/per-character-engine.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 
@@ -27,11 +33,9 @@ type Row = CastCharacter & {
   voiceState?: string;
 };
 
-const canPlay = (slot: Slot | undefined): boolean => !!(slot?.name || slot?.libraryUuid);
-
 /** A cloned slot counts even when it names no file, so that no link writes over it. */
 const hasVoice = (slot: Slot | undefined): slot is Slot =>
-  canPlay(slot) || slot?.provenance === 'cloned';
+  !!(slot?.name || slot?.libraryUuid) || slot?.provenance === 'cloned';
 
 const slotMark = ({ name, libraryUuid }: Slot): SlotMark => ({
   ...(name === undefined ? {} : { name }),
@@ -43,8 +47,7 @@ const markOf = (row: Row): LinkedVoice | undefined =>
   row.linkedVoice?.from?.bookId && row.linkedVoice.from.characterId ? row.linkedVoice : undefined;
 
 /** Which values are lent. `voiceUuid` belongs to the Qwen slot: 'qwen' in `slots` covers both.
-    Emotion variants are not compared. A cloned voice is never lent. The engine is not lent while
-    it plays a voice of the row's own. */
+    Emotion variants are not compared. A cloned voice is never lent. */
 export function lentOf(row: Row): { slots: TtsEngine[]; ttsEngine: boolean; voiceStyle: boolean } {
   const mark = markOf(row);
   const link = row.matchedFrom;
@@ -64,50 +67,79 @@ export function lentOf(row: Row): { slots: TtsEngine[]; ttsEngine: boolean; voic
       !hasClonedProvenance(held, engine)
     );
   });
-  const engine = row.ttsEngine;
   return {
     slots,
-    ttsEngine:
-      !!engine &&
-      engine === mark.ttsEngine &&
-      (slots.includes(engine) || !hasVoice(held.overrideTtsVoices?.[engine])),
+    ttsEngine: !!row.ttsEngine && row.ttsEngine === mark.ttsEngine,
     voiceStyle: !!row.voiceStyle && row.voiceStyle === mark.voiceStyle,
   };
 }
 
-/** The row with the voice of the character `from`, whose row is `voice`. `row` is the row as it was,
-    with its old `matchedFrom`, because the old link decides what was lent. The caller sets the new
-    `matchedFrom` and `voiceId`. A lent value is replaced, or removed when `voice` has none; a
-    missing one is filled; an own one stays. A missing engine is not filled on a row with a voice
-    of its own, which could stop playing. An engine left without a voice follows the link.
+/** What decides which voice a render of her book plays. */
+export interface RenderContext {
+  /** The project's default engine. */
+  engine: TtsEngine;
+  /** The language of her book. */
+  language: string;
+  /** Her row as a render sees it before the new link, with what comes through the old one
+      (`castAsRendered`). */
+  shown: Row;
+}
+
+/** The engine whose stored voice a render plays for `row`, a row as a render sees it. None when it
+    plays an automatic voice. A row with a clone on another engine is refused by the render; its
+    engine is answered all the same. */
+function playingEngine(row: Row, { engine, language }: RenderContext): TtsEngine | undefined {
+  const { overrideTtsVoices: slots } = normaliseCastCharacter(row);
+  const eligible = resolveEligibleEngines(language, ALL_TTS_ENGINES);
+  const foreign = isNonEnglish(language);
+  let playing: TtsEngine | undefined = foreign
+    ? nonEnglishEngineFor(row, eligible, engine)
+    : resolveCharacterEngine(row, engine);
+  if (playing === 'qwen' && !hasVoice(slots?.qwen)) {
+    playing = qwenFallbackEngine(foreign, eligible.includes('coqui'));
+  }
+  return playing && hasVoice(slots?.[playing]) ? playing : undefined;
+}
+
+/** The row with the voice of the character `from`, whose row is `voice`, as a render sees it
+    (`castAsRendered`), so that a voice `from` has through a link of its own counts too. `row` is
+    the stored row, with its old `matchedFrom`, because the old link decides what was lent. The
+    caller sets the new `matchedFrom` and `voiceId`. A lent value is replaced, or removed when
+    `voice` has none; a missing one is filled; an own one stays.
+
+    A voice of her own that plays before the link plays after it. Otherwise she plays what `from`
+    plays, or another voice the link gave her. The engine that does it is stored, also where she had
+    none: a render fills a missing engine from the link. After a change of the project's default
+    engine she therefore stays on it.
+
     A cloned voice is never copied: the row then keeps everything as its own. The caller relabels
     linked copies of a clone first (`markLinkedCloneSlots`). */
-export function takeFromLink<T extends Row>(row: T, voice: Row, from: Source): T {
+export function takeFromLink<T extends Row>(
+  row: T,
+  voice: Row,
+  from: Source,
+  context: RenderContext,
+): T {
   const next: Row = structuredClone(normaliseCastCharacter(row));
   const mark: LinkedVoice = { from: { bookId: from.bookId, characterId: from.characterId } };
   next.linkedVoice = mark;
   const source = structuredClone(normaliseCastCharacter(voice));
-  if (characterHasClonedSlot(source)) return next as T;
+  const slots = { ...next.overrideTtsVoices };
+  const before = playingEngine(context.shown, context);
+  if (characterHasClonedSlot(source)) {
+    if (before && hasVoice(slots[before])) next.ttsEngine = before;
+    return next as T;
+  }
 
   const lent = lentOf(row);
-  const slots = { ...next.overrideTtsVoices };
   const engines = new Set([
     ...Object.keys(slots),
     ...Object.keys(source.overrideTtsVoices ?? {}),
   ] as TtsEngine[]);
   const own = [...engines].filter((e) => hasVoice(slots[e]) && !lent.slots.includes(e));
-  /* On Qwen with no Qwen voice she plays her own Kokoro or Coqui voice as the fallback, and a Qwen
-     voice from the link would silence it. The project's default engine is not known here, so she
-     counts as on Qwen when she has no engine, also where that voice does not play today. */
-  const onFallback =
-    (next.ttsEngine ?? 'qwen') === 'qwen' &&
-    !hasVoice(slots.qwen) &&
-    (['kokoro', 'coqui'] as const).some((e) => own.includes(e) && canPlay(slots[e]));
   for (const engine of engines) {
     const wasLent = lent.slots.includes(engine);
     if (own.includes(engine)) continue;
-    // With several own voices the project decides which one plays: no engine is right for all.
-    if (engine === 'qwen' && onFallback && own.length > 1) continue;
     const taken = source.overrideTtsVoices?.[engine];
     if (hasVoice(taken)) {
       slots[engine] = taken;
@@ -130,15 +162,18 @@ export function takeFromLink<T extends Row>(row: T, voice: Row, from: Source): T
   }
   if (next.overrideTtsVoices || Object.keys(slots).length) next.overrideTtsVoices = slots;
 
-  const given = Object.keys(mark.slots ?? {}) as TtsEngine[];
-  const engineEmpty = !!next.ttsEngine && !!given.length && !hasVoice(slots[next.ttsEngine]);
-  if (onFallback) {
-    if (given.includes('qwen')) next.ttsEngine = own[0];
-  } else if (lent.ttsEngine || engineEmpty || (!next.ttsEngine && !own.length)) {
-    // An engine of the source that has no voice here would play an automatic one.
-    const theirs = source.ttsEngine;
-    const playing = theirs && hasVoice(slots[theirs]) ? theirs : undefined;
-    const engine = playing ?? (given.includes('qwen') ? 'qwen' : given[0]) ?? theirs;
+  if (before && own.includes(before)) {
+    next.ttsEngine = before;
+  } else {
+    const theirs = playingEngine(source, context);
+    const eligible = resolveEligibleEngines(context.language, ALL_TTS_ENGINES);
+    const given = (Object.keys(mark.slots ?? {}) as TtsEngine[]).filter((e) =>
+      eligible.includes(e),
+    );
+    const engine =
+      [theirs, 'qwen' as const, ...given].find((e) => e && given.includes(e)) ??
+      theirs ??
+      (lent.ttsEngine || !next.ttsEngine ? source.ttsEngine : undefined);
     if (engine) next.ttsEngine = mark.ttsEngine = engine;
     else if (lent.ttsEngine) delete next.ttsEngine;
   }

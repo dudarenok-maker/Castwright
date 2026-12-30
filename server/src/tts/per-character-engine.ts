@@ -26,6 +26,16 @@ export function resolveCharacterEngine(
   return character.ttsEngine ?? projectDefaultEngine;
 }
 
+/** The engine that stands in for Qwen on a character with no designed voice. Kokoro speaks only
+    English, so another book falls back to Coqui, or to nothing when Coqui cannot speak it. */
+export function qwenFallbackEngine(
+  forbidKokoroFallback: boolean,
+  coquiEligible: boolean,
+): 'kokoro' | 'coqui' | undefined {
+  if (!forbidKokoroFallback) return 'kokoro';
+  return coquiEligible ? 'coqui' : undefined;
+}
+
 export interface HasQwenTier extends HasTtsEngine {
   /** fs-56 per-character Qwen quality-tier override — see model-keys.ts's
       `higherQwenTier` for the elevate-only precedence rule. */
