@@ -20,6 +20,9 @@ export const AUDIO_TAGS = [
 export type AudioTag = (typeof AUDIO_TAGS)[number];
 
 const ANY_TAG = `\\[(?:${AUDIO_TAGS.join('|')})\\]`;
+/* #6593 — any tags the importer put in front of a dash (`[emphatic] – Привет`), as the
+   source of a pattern. */
+export const AUDIO_TAG_RUN = `(?:${ANY_TAG}\\s*)*`;
 /* #6708 — the one definition of what goes when a tag is removed: the tag with the one
    space the importer put behind it, so that the text's own spaces stay. Two more cases:
    a line holding only tags goes with its line break, and a tag typed before a closing

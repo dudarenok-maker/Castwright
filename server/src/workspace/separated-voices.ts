@@ -7,12 +7,13 @@
    the decline marker; this record is what covers the rest.
 
    One file per uuid (paths.ts separatedVoicePath): a uuid is minted once, so a separation, an
-   isolation or an unconfirmed mint writes the file only as it mints the uuid. Two later writers: a decline
-   of a row already on it (markDeclineSeparatedVoice), which flags an existing record, or
-   creates the empty one for a uuid that has none (any uuid a series mint made), and a design
-   before Confirm by the uuid's only holder (clearSplitFrom). Each holds that row's book-op and
-   cast locks; every holder of the uuid is in the decliner's chain, so those writes are
-   serialised. Nothing in a cast.json changes, so re-analysis and the analyzer grammar
+   isolation or an unconfirmed mint writes the file only as it mints the uuid. Later writers:
+   markDeclineSeparatedVoice, which flags an existing record, or creates the empty one for a
+   uuid that has none (any uuid a series mint made), and a design before Confirm by the uuid's
+   only holder (clearSplitFrom). A decline of a row already on the uuid and that design each hold
+   the row's book-op and cast locks; every holder of the uuid is in the decliner's chain, so those
+   writes are serialised. The series rebaseline (voice-override-linked) also calls the first, on
+   the new uuid it gives a "Don't reuse" voice. Nothing in a cast.json changes, so re-analysis and the analyzer grammar
    never see it. It survives a restart.
 
    Review pass 4 (🟠1) -- WHO a record vouches for. The file is empty for a

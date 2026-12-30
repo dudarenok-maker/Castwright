@@ -116,6 +116,8 @@ export interface VoiceLike {
         /** fs-38 Wave 1 — set when this slot's speaker is sourced from a
             voice-library entry rather than an ad-hoc per-character design. */
         libraryUuid?: string;
+        /** #6601: the uuid a design of the re-voice window moved this row to. */
+        designUuid?: string;
         /** Mirrors the library entry's own `provenance` at assignment time. */
         provenance?: 'designed' | 'cloned' | 'imported';
         variants?: Partial<Record<Emotion, { name: string }>>;
