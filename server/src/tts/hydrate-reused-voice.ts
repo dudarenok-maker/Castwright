@@ -204,6 +204,24 @@ export async function resolveReusedVoiceFields(
   return null;
 }
 
+/** #6821 -- an emotion's file is `<key>__<emotion>`. `overrides` hold the Qwen slot of `source`: a
+    `row` on another key takes only the emotions that have a file under its own (a copied book has).
+    `fileThere` is asked for no other row. */
+export async function withEmotionsOnKey(
+  overrides: OverrideMap,
+  source: ResolvedReusedVoice,
+  row: Pick<ReuseHydratable, 'id' | 'voiceId' | 'voiceUuid'>,
+  fileThere: (key: string) => Promise<boolean>,
+): Promise<OverrideMap> {
+  const slot = overrides.qwen;
+  const key = qwenStorageKey(row, row.id);
+  if (!slot?.variants || slot.libraryUuid || key === qwenStorageKey(source, source.linkId)) return overrides;
+  const names = Object.keys(slot.variants).map((emotion) => [emotion, `${key}__${emotion}`]);
+  const there = await Promise.all(names.map(([, name]) => fileThere(name)));
+  const kept = names.filter((_, i) => there[i]).map(([emotion, name]) => [emotion, { name }]);
+  return { ...overrides, qwen: { ...slot, variants: kept.length > 0 ? Object.fromEntries(kept) : undefined } };
+}
+
 /** Return a shallow copy of `character` enriched with the source book's
     `ttsEngine` + `overrideTtsVoices` + `voiceStyle` + `voiceUuid` when it's a reuse missing
     its own bespoke voice; otherwise return the character unchanged. Merges
@@ -214,6 +232,8 @@ export async function hydrateCharacterVoice<T extends ReuseHydratable>(
   load: CastLoader,
   /** #6304 — the row's voiceUuid names a voice of its own, so it is not a leftover. */
   ownsUuid = false,
+  /** #6821 — is there a voice file for this key? "Cannot tell" counts as yes. */
+  fileThere: (key: string) => Promise<boolean> = async () => true,
 ): Promise<T & Pick<ReuseHydratable, 'ttsEngine' | 'overrideTtsVoices' | 'voiceStyle' | 'voiceUuid'>> {
   const resolved = await resolveReusedVoiceFields(character, load);
   if (!resolved) return character;
@@ -243,17 +263,10 @@ export async function hydrateCharacterVoice<T extends ReuseHydratable>(
     else if ((character.voiceId ?? character.id) === resolved.linkId) voiceUuid = undefined;
   }
 
-  /* #6821 -- an emotion's file is `<key>__<emotion>`: a row on another key than the source has none. */
-  const slot = mergedOverrides.qwen;
-  const sourceKey = qwenStorageKey(resolved, resolved.linkId);
-  if (slot?.variants && !slot.libraryUuid && qwenStorageKey({ ...character, voiceUuid }, character.id) !== sourceKey) {
-    mergedOverrides.qwen = { ...slot, variants: undefined };
-  }
-
   const hydrated = {
     ...character,
     ttsEngine: character.ttsEngine ?? resolved.ttsEngine ?? null,
-    overrideTtsVoices: mergedOverrides,
+    overrideTtsVoices: await withEmotionsOnKey(mergedOverrides, resolved, { ...character, voiceUuid }, fileThere),
     voiceStyle: character.voiceStyle ?? resolved.voiceStyle,
     voiceUuid,
   };

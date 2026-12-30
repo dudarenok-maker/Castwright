@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   resolveReusedVoiceFields,
   hydrateCharacterVoice,
@@ -327,21 +327,31 @@ describe('hydrateCharacterVoice', () => {
     expect(out.overrideTtsVoices?.qwen?.name).toBe('qwen-u_new');
   });
 
-  /* #6821 -- an emotion's file is `<the row's key>__<emotion>`, and only the source's key has them. */
+  /* #6821 -- an emotion's file is `<the row's key>__<emotion>`: on another key than the source's, only those with a file. */
   it.each([
     ['a voice of its own', { voiceUuid: 'u_own' }, {}, true, false],
     ['the same uuid', { voiceUuid: 'u_new' }, {}, true, true],
     ['a leftover uuid', { voiceUuid: 'u_own' }, {}, false, true],
     ['another voice id, and no uuid on either', { voiceId: 'cal' }, { voiceUuid: undefined }, false, false],
     ['a voice of its own, and a library slot', { voiceUuid: 'u_own' }, { libraryUuid: 'lib' }, true, true],
-  ])('takes the emotions of the source only on the key of the source: %s (#6821)', async (_, own, from, ownsUuid, kept) => {
+  ])('takes the emotions of the source on the key of the source, with no look at the files: %s (#6821)', async (_, own, from, ownsUuid, kept) => {
     const { libraryUuid, ...source } = from as { libraryUuid?: string };
     const variants = { sad: { name: 'qwen-u_new__sad' } };
     const qwen = { name: 'qwen-u_new', variants, ...(libraryUuid ? { libraryUuid, provenance: 'designed' as const } : {}) };
-    const out = await hydrateCharacterVoice({ ...linked, ...own }, sourceWith({ ...source, overrideTtsVoices: { qwen } }), ownsUuid);
+    const there = vi.fn(async () => false);
+    const out = await hydrateCharacterVoice({ ...linked, ...own }, sourceWith({ ...source, overrideTtsVoices: { qwen } }), ownsUuid, there);
+    expect(there).toHaveBeenCalledTimes(kept ? 0 : 1);
     expect(out.overrideTtsVoices?.qwen?.name).toBe('qwen-u_new');
     expect(out.overrideTtsVoices?.qwen?.variants).toEqual(kept ? variants : undefined);
     expect(qwen.variants).toBe(variants);
+  });
+
+  it('on a key of its own, keeps the emotions that have a file there, under that key (#6821)', async () => {
+    const variants = { sad: { name: 'qwen-u_new__sad' }, angry: { name: 'qwen-u_new__angry' } };
+    const source = sourceWith({ overrideTtsVoices: { qwen: { name: 'qwen-u_new', variants } } });
+    const own = { ...linked, voiceUuid: 'u_own' };
+    const out = await hydrateCharacterVoice(own, source, true, async (key) => key === 'qwen-u_own__sad');
+    expect(out.overrideTtsVoices?.qwen).toEqual({ name: 'qwen-u_new', variants: { sad: { name: 'qwen-u_own__sad' } } });
   });
 
   it('keeps the uuid of a row with a slot of its own (#6304)', async () => {
