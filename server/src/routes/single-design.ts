@@ -249,7 +249,9 @@ async function runSingleDesign(
       name: (e as Error)?.name,
       message: (e as Error)?.message,
     });
-    const message = requestFailureMessageFs(e, (e as Error).message || 'Voice design failed.');
+    /* A file that does not parse: the parser's own sentence says nothing to the user. */
+    const own = e instanceof SyntaxError ? '' : (e as Error).message;
+    const message = requestFailureMessageFs(e, own || 'Voice design failed.');
     /* #2260 FINAL ROUND (B2) nit — 'design_failed' left this event unable to
        reach the Help entry `helpHrefForFailureCode` (src/lib/router.ts) links
        for a lock-contention failure, same as the analysis path's own

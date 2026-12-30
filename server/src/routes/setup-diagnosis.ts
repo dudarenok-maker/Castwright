@@ -5,6 +5,7 @@
    I/O (fs, spawnSync, network) happens once in the setup-readiness.ts route
    handler and is threaded in. diagnoseSidecar() must run before
    diagnoseTts(), whose result it feeds (spec Design §1). */
+import { RAM_LIMIT_ADVICE } from '../tts/restart-breadcrumb.js';
 import { findPython312 } from '../tts/python-discovery.js';
 import type { BlockerDiagnosis, BlockerCause } from './setup-readiness.js';
 import type { PackageFault } from '../tts/models-status.js';
@@ -42,6 +43,8 @@ export interface SidecarDiagnosisInput {
   /** getActiveSupervisor() !== null */
   supervisorActive: boolean;
   supervisorTripped: boolean;
+  /** The trip's last exit was the hard RAM limit (#6775). */
+  supervisorRamLimit?: boolean;
   supervisorExhausted: boolean;
   /** The supervisor is parked because the runtime is missing or being worked
       on (#433). Reads as "not set up", whatever else is true. */
@@ -114,7 +117,7 @@ export function diagnoseSidecar(input: SidecarDiagnosisInput): BlockerDiagnosis 
       'fail',
       'venv-missing',
       'Voice engine runtime not set up.',
-      'Set up the voice engine runtime — a one-time download that takes about 8 GB of disk space for NVIDIA, 16 GB for AMD and 2 GB for CPU.',
+      'Set up the voice engine runtime — a one-time download that takes about 8 GB of disk space for NVIDIA, up to 19 GB for AMD and 2 GB for CPU.',
       { kind: 'venv-bootstrap', label: 'Set up the voice engine runtime' },
     );
   }
@@ -134,6 +137,14 @@ export function diagnoseSidecar(input: SidecarDiagnosisInput): BlockerDiagnosis 
       'The voice engine crashed repeatedly and stopped trying to restart.',
       'Reset and restart the voice engine.',
       { kind: 'sidecar-restart', label: 'Reset & restart voice engine' },
+    );
+  }
+  if (input.supervisorTripped && input.supervisorRamLimit) {
+    return diagnosis(
+      'fail',
+      'supervisor-tripped',
+      'The voice engine is held down after repeated crash-loop exits; the last one was the RAM limit.',
+      RAM_LIMIT_ADVICE,
     );
   }
   if (input.supervisorTripped) {

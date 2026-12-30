@@ -77,6 +77,7 @@ import {
 } from '../tts/base-voices.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
+import type { BookStateJson } from '../workspace/scan.js';
 import { borrowsVoiceLink, voiceLinkId, hasSlot, withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { apartFromOrigin, type WriteOrigin } from '../workspace/series-voice-group.js';
@@ -338,10 +339,16 @@ async function aggregateVoices(
   );
 
   const loadBook = async ({ bookDir, seriesName }: (typeof books)[number]) => {
-    const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+    /* One unreadable state.json or cast.json (empty, torn) must not fail the whole
+       library: skip that book and log it. */
+    let state: BookStateJson | null;
+    try {
+      state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+    } catch (e) {
+      console.error(`[voices] skipping ${bookDir}: state.json unreadable`, e);
+      return null;
+    }
     if (!state || !state.castConfirmed) return null;
-    /* One unreadable cast.json (empty, torn) must not fail the whole library:
-       skip that book and log it. */
     let cast: CastJson | null;
     try {
       cast = await readJson<CastJson>(castJsonPath(bookDir));
@@ -917,7 +924,7 @@ export async function findClonedVoiceIdsAmongMatches(
    character off a clone carried on the other engine and mutes it silently. */
 voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
   const { voiceId } = req.params;
-  const body = (req.body ?? {}) as { override?: unknown; scope?: unknown; bookId?: unknown };
+  const body = (req.body ?? {}) as { override?: unknown; scope?: unknown; bookId?: unknown; characterId?: unknown };
   const parsed = parseOverrideField(body.override);
   if (parsed === 'invalid') {
     return res.status(400).json({
@@ -973,7 +980,7 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
     ): Promise<{ status: number; body?: unknown }> => {
       /* #4948 -- the write starts at the open book's row, whatever the scope. */
       const originDir = onlyBookPath(onlyBook) ?? (bookId ? (await peekBook(bookId))?.bookDir : undefined);
-      const origin = originDir ? await overrideOrigin(originDir, voiceId, scope === 'book') : undefined;
+      const origin = originDir ? await overrideOrigin(originDir, voiceId, scope === 'book' ? voiceId : body.characterId) : undefined;
       if (
         parsed === null &&
         (await hasClonedSlotAmongMatches(voiceId, filter, undefined, onlyBook, undefined, origin))
@@ -1084,11 +1091,12 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
   }
 });
 
-/* #4948 -- the row of `bookDir` a PUT /override starts at: the one whose link id is the
-   request's voice id (scope `book`: whose id is). None: the write has no origin. */
-async function overrideOrigin(bookDir: string, voiceId: string, byRowId: boolean): Promise<WriteOrigin | undefined> {
+/* #4948 -- the row of `bookDir` a PUT /override starts at: the character the request names (#6604;
+   with scope `book` that is its voice id). Without one that is there: the first row whose link id
+   is the voice id. None: the write has no origin. */
+async function overrideOrigin(bookDir: string, voiceId: string, characterId: unknown): Promise<WriteOrigin | undefined> {
   const rows = (await readJson<CastJson>(castJsonPath(bookDir)))?.characters ?? [];
-  const row = rows.find((c) => (byRowId ? c.id : voiceLinkId(c, rows)) === voiceId);
+  const row = rows.find((c) => c.id === characterId) ?? rows.find((c) => voiceLinkId(c, rows) === voiceId);
   return row ? { bookDir, characterId: row.id } : undefined;
 }
 

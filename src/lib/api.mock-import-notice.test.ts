@@ -17,6 +17,15 @@ describe('mockImportManuscript — paragraphsMerged (#2254)', () => {
     expect(res.candidate.chapters[0]).not.toHaveProperty('paragraphsMerged');
   });
 
+  it.each(['Он вздохнул. [excited] — Да', 'Он вздохнул. — [emphatic] [sighs] Да'])(
+    'counts an opener with an importer tag beside its dash (#6593): %s',
+    async (tagged) => {
+      const text = 'Начало ' + Array.from({ length: 10 }, () => tagged).join(' ');
+      const res = await mockImportManuscript({ text, fileName: 'a.txt' });
+      expect(res.candidate.chapters[0]).toHaveProperty('paragraphsMerged', true);
+    },
+  );
+
   it('leaves the key absent for an English text with 10 openers', async () => {
     const en = Array.from({ length: 10 }, () => 'He sighed. — Yes').join(' ');
     const res = await mockImportManuscript({ text: en, fileName: 'a.txt' });

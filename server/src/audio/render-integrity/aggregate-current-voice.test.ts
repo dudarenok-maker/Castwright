@@ -13,7 +13,7 @@
    count, the persisted `auditionVoice` identity, and ch2's verdict rows. */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -53,10 +53,12 @@ vi.mock('./audition-centroid.js', async (importOriginal) => ({
 
 import { scoreBook } from './aggregate.js';
 import { writeEmbeddings, EMBEDDINGS_VERSION } from './embeddings-io.js';
-import { readCentroids } from './centroids-io.js';
+import { readCentroids, writeCentroids } from './centroids-io.js';
+import { qwenVoicesDir, qwenVoiceSidecarPath } from '../../workspace/paths.js';
 import { readVerdicts, deriveBookOutline } from './verdicts-io.js';
 import { buildAudioQaReport } from '../qa-report.js';
 import { castIdHistoryPath } from '../../store/cast-id-history.js';
+import { withBookOpAtDir } from '../../workspace/book-op-lock.js';
 
 const CHAPTERS = [
   { id: 1, slug: 'ch1' },
@@ -1036,5 +1038,236 @@ describe("scoreBook — Resume auditions at the tier of the snapshot that suppli
 
     expect(auditionSpy).toHaveBeenCalledTimes(1);
     expect((auditionSpy.mock.calls[0] as unknown[])[0]).toMatchObject({ voiceName: 'qwen-hq', modelKey: 'qwen3-tts-1.7b' });
+  });
+});
+
+/* #6707 — a voice copied to a new name sounds as its source: a line rendered under the source
+   name BEFORE the copy is a line in the current voice; one rendered after it is not. */
+describe('scoreBook — lines rendered before the voice was copied (#6707)', () => {
+  const COPIED = '2026-02-01T00:00:00.000Z';
+
+  beforeEach(() => {
+    auditionSpy.mockClear();
+    audition.axis = 0;
+  });
+
+  /** One chapter rendered on qwen-src; the cast now names `qwen-<uuid>`, a copy of it. */
+  async function copiedBook(uuid: string, renderedAt?: string) {
+    const dir = mkdtempSync(join(tmpdir(), 'spk-copied-'));
+    writeCast(dir, uuid);
+    mkdirSync(qwenVoicesDir(), { recursive: true });
+    writeFileSync(
+      qwenVoiceSidecarPath(`qwen-${uuid}`),
+      JSON.stringify({ copiedFrom: ['qwen-src'], copiedAt: { 'qwen-src': COPIED } }),
+    );
+    await writeBulkChapter(dir, 'ch1', 1, 0, 'qwen-src', 'qwen-src');
+    if (renderedAt) {
+      const path = join(dir, 'audio', 'ch1.segments.json');
+      const file = JSON.parse(readFileSync(path, 'utf8'));
+      file.characterSnapshots.thurid.renderedAt = renderedAt;
+      writeFileSync(path, JSON.stringify(file));
+    }
+    return dir;
+  }
+
+  const MARKER = {
+    characterId: 'thurid', centroid: [], cleanMean: 0, pSevere: 0, pBand: 0,
+    referenceKind: 'too-short' as const, noCurrentVoiceReference: true as const,
+  };
+
+  const EARLIER = [
+    ['before the copy', '2026-01-01T00:00:00.000Z'],
+    ['by a render with no time (before any copy was made)', undefined],
+  ] as const;
+
+  it.each(EARLIER)('scores a source-name line rendered %s as the current voice', async (_when, renderedAt) => {
+    const dir = await copiedBook('copy-before', renderedAt);
+
+    await scoreBook(dir, CHAPTERS);
+
+    const row = (await readCentroids(dir))!['thurid'];
+    expect(row.noCurrentVoiceReference).toBeUndefined();
+    expect(row.referenceKind).toBe('in-book');
+    expect(row.inBookVoiceName).toBe('qwen-copy-before');
+    const ch1 = await readVerdicts(join(dir, 'audio', 'ch1.render-integrity.json'));
+    expect(ch1!.length).toBe(12);
+    expect(ch1!.filter((r) => r.verdict === 'inconclusive')).toEqual([]);
+  });
+
+  it.each(EARLIER)('the report counts a source-name line rendered %s too', async (_when, renderedAt) => {
+    const dir = await copiedBook('copy-before', renderedAt);
+
+    // A marker left by an earlier pass is stale: pending, never "needs a re-render".
+    await writeCentroids(dir, [MARKER]);
+    const report = await buildAudioQaReport(dir, CHAPTERS);
+    expect(report.voiceDrift.charactersNeedingRerender).toEqual([]);
+    expect(report.voiceDrift.charactersPending).toEqual(['thurid']);
+  });
+
+  it('does not count a source-name line rendered after the copy, in the scoring or the report', async () => {
+    const dir = await copiedBook('copy-after', '2026-03-01T00:00:00.000Z');
+
+    await scoreBook(dir, CHAPTERS);
+
+    expect((await readCentroids(dir))!['thurid'].noCurrentVoiceReference).toBe(true);
+    const ch1 = await readVerdicts(join(dir, 'audio', 'ch1.render-integrity.json'));
+    expect(ch1!.filter((r) => r.verdict !== 'inconclusive')).toEqual([]);
+    const report = await buildAudioQaReport(dir, CHAPTERS);
+    expect(report.voiceDrift.charactersNeedingRerender).toEqual(['thurid']);
+  });
+});
+
+describe('scoreBook — only a Qwen voice has a copy record (#6707)', () => {
+  it('completes with a Coqui voice whose name holds a path separator', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spk-coqui-name-'));
+    mkdirSync(join(dir, '.audiobook'), { recursive: true });
+    writeFileSync(
+      join(dir, '.audiobook', 'cast.json'),
+      JSON.stringify({
+        characters: [{ id: 'thurid', name: 'Thurid', ttsEngine: 'coqui', overrideTtsVoices: { coqui: { name: 'studio/Ana' } } }],
+      }),
+    );
+    await writeBulkChapter(dir, 'ch1', 1, 0, 'studio/Ana', 'studio/Ana');
+    const path = join(dir, 'audio', 'ch1.segments.json');
+    writeFileSync(path, readFileSync(path, 'utf8').replace('"voiceEngine":"qwen"', '"voiceEngine":"coqui"'));
+
+    await scoreBook(dir, CHAPTERS);
+
+    expect((await readCentroids(dir))!['thurid'].inBookVoiceName).toBe('studio/Ana');
+  });
+});
+
+/* #6716 — a backup carries no `embeddings.json`, so a restored chapter's lines were never
+   measured. A character with no measured line anywhere gets no no-current-voice marker. */
+describe('scoreBook — a character with no measured line (#6716)', () => {
+  beforeEach(() => {
+    auditionSpy.mockClear();
+    audition.axis = 0;
+  });
+
+  const MARKER = {
+    characterId: 'thurid', centroid: [], cleanMean: 0, pSevere: 0, pBand: 0,
+    referenceKind: 'too-short' as const, noCurrentVoiceReference: true as const,
+  };
+  const OTHER = Array.from({ length: 12 }, (_, sid) => ({ sid, axis: 1, jitter: 0, voice: 'qwen-other' }));
+
+  /** ch1 holds thurid's only lines and no embeddings (restored); ch2 is newly rendered. */
+  async function restoredBook(voice = 'qwen-new'): Promise<string> {
+    const dir = mkdtempSync(join(tmpdir(), 'spk-restored-'));
+    writeCast(dir, 'new');
+    const lines = [0, 1, 2].map((sid) => ({ sid, axis: 0, jitter: sid, voice }));
+    await writeChapterLines(dir, 'ch1', 1, lines, voice);
+    rmSync(join(dir, 'audio', 'ch1.embeddings.json'));
+    await writeChapterLines(dir, 'ch2', 2, OTHER, 'qwen-other', 'other');
+    return dir;
+  }
+
+  it.each(['qwen-new', 'qwen-old'])('gets no marker and no audition, and is neither pending nor listed (restored lines in %s)', async (voice) => {
+    const dir = await restoredBook(voice);
+    const scored: string[] = [];
+    await scoreBook(dir, CHAPTERS, ['ch2'], { onCharacterScored: (id) => scored.push(id) });
+
+    expect((await readCentroids(dir))!['thurid']).toBeUndefined();
+    expect(auditionSpy).not.toHaveBeenCalled();
+    expect(scored).toEqual(['other']);
+    const report = await buildAudioQaReport(dir, CHAPTERS);
+    expect(report.voiceDrift.charactersNeedingRerender).toEqual([]);
+    expect(report.voiceDrift.charactersPending).toEqual([]);
+  });
+
+  it('the report ignores a saved marker at once, and the next scoring removes it', async () => {
+    const dir = await restoredBook();
+    await writeCentroids(dir, [MARKER]);
+
+    const before = await buildAudioQaReport(dir, CHAPTERS);
+    expect(before.voiceDrift.charactersNeedingRerender).toEqual([]);
+    expect(before.voiceDrift.charactersNeedingRerenderChapters).toEqual({});
+    expect(before.voiceDrift.charactersPending).toEqual(['other']);
+
+    await scoreBook(dir, CHAPTERS, ['ch2']);
+    expect((await readCentroids(dir))!['thurid']).toBeUndefined();
+  });
+
+  it('removes the saved marker when no character in the book has a measured line to score', async () => {
+    const dir = await restoredBook();
+    // ch2's embeddings are readable but empty (every line under the duration floor).
+    await writeEmbeddings(join(dir, 'audio', 'ch2.embeddings.json'), [], EMBEDDINGS_VERSION);
+    await writeCentroids(dir, [MARKER]);
+    const onRosterKnown = vi.fn();
+
+    await scoreBook(dir, CHAPTERS, ['ch2'], { onRosterKnown });
+
+    expect((await readCentroids(dir))!['thurid']).toBeUndefined();
+    // Nothing to compare, so no "0 to verify" is announced.
+    expect(onRosterKnown).not.toHaveBeenCalled();
+  });
+
+  it('still reports a chapter whose take changed during a pass with nobody to score', async () => {
+    const dir = await restoredBook();
+    await writeEmbeddings(join(dir, 'audio', 'ch2.embeddings.json'), [], EMBEDDINGS_VERSION);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const segments = join(dir, 'audio', 'ch1.segments.json');
+    let calls = 0;
+
+    /* Call 1 is the pre-read span, call 2 the attempted-marker span. ch1 is refused there; ch2
+       stays in the pass, which then finds nobody to score. */
+    const result = await scoreBook(dir, CHAPTERS, ['ch1', 'ch2'], {
+      commit: (fn) => {
+        calls++;
+        if (calls === 2) {
+          const body = JSON.parse(readFileSync(segments, 'utf8'));
+          writeFileSync(segments, JSON.stringify({ ...body, takeId: 'cccccccccccccccc' }));
+        }
+        return withBookOpAtDir(dir, fn);
+      },
+    });
+    vi.restoreAllMocks();
+
+    expect(result.casMismatchedSlugs).toEqual(['ch1']);
+  });
+
+  it('keeps the saved marker of a character with measured lines while it removes others', async () => {
+    const dir = await restoredBook();
+    writeCast(dir, 'new');
+    await writeChapterLines(dir, 'ch1', 1, [{ sid: 0, axis: 0, jitter: 0, voice: 'qwen-old' }], 'qwen-old');
+    await writeCentroids(dir, [MARKER, { ...MARKER, characterId: 'gone' }]);
+    let atStart: Record<string, unknown> = {};
+
+    // `onRosterKnown` runs after the removal and before any character is scored again.
+    await scoreBook(dir, CHAPTERS, ['ch2'], {
+      onRosterKnown: () => {
+        atStart = JSON.parse(readFileSync(join(dir, 'audio', 'render-integrity.centroids.json'), 'utf8'));
+      },
+    });
+
+    expect(Object.keys(atStart)).toEqual(['thurid']);
+  });
+
+  it('leaves a saved real reference alone', async () => {
+    const dir = await restoredBook();
+    const real = {
+      characterId: 'thurid', centroid: [1, 0, 0, 0, 0, 0, 0, 0], cleanMean: 0.9, pSevere: 0.5, pBand: 0.7,
+      referenceKind: 'in-book' as const, inBookVoiceName: 'qwen-new',
+    };
+    await writeCentroids(dir, [real]);
+
+    await scoreBook(dir, CHAPTERS, ['ch2']);
+
+    expect((await readCentroids(dir))!['thurid']).toEqual(real);
+  });
+
+  it('embeddings of another take do not count, in the scoring or the report', async () => {
+    const dir = await restoredBook();
+    await writeChapterLines(dir, 'ch1', 1, [{ sid: 0, axis: 0, jitter: 0, voice: 'qwen-old' }], 'qwen-old');
+    const path = join(dir, 'audio', 'ch1.segments.json');
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), takeId: 'a-later-take' }));
+    await writeCentroids(dir, [MARKER]);
+
+    const before = await buildAudioQaReport(dir, CHAPTERS);
+    expect(before.voiceDrift.charactersNeedingRerender).toEqual([]);
+
+    await scoreBook(dir, CHAPTERS, ['ch2']);
+    expect((await readCentroids(dir))!['thurid']).toBeUndefined();
+    expect((await buildAudioQaReport(dir, CHAPTERS)).voiceDrift.charactersPending).toEqual([]);
   });
 });

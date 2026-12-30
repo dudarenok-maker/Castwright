@@ -15,7 +15,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
-import { allKnobs, getKnob } from './registry.js';
+import { allKnobs, getKnob, knobDefault } from './registry.js';
 import {
   readConfigOverrides,
   writeConfigOverride,
@@ -53,8 +53,8 @@ function assertValidId(id: string): void {
 function shippedPath(id: string): string {
   const knob = getKnob(id);
   if (!knob) throw new Error(`No registry entry for prompt id "${id}"`);
-  // knob.default is a repo-relative path like 'skills/audiobook-sentence-attribution.md'
-  return resolve(REPO_ROOT, knob.default as string);
+  // The default is a repo-relative path like 'skills/audiobook-sentence-attribution.md'
+  return resolve(REPO_ROOT, knobDefault(knob) as string);
 }
 
 export interface PromptState {

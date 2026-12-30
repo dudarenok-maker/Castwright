@@ -593,12 +593,12 @@ function SearchPanel({
             />
             <span
               data-testid={`cover-source-${c.id}`}
-              className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-ink/70 text-white text-[9px] font-semibold uppercase tracking-wide"
+              className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-ink/70 text-canvas text-[9px] font-semibold uppercase tracking-wide"
             >
               {SOURCE_LABEL[c.source]}
             </span>
             {c.edition && (
-              <span className="absolute bottom-0 inset-x-0 px-2 py-1 bg-ink/70 text-white text-[10px] leading-tight truncate">
+              <span className="absolute bottom-0 inset-x-0 px-2 py-1 bg-ink/70 text-canvas text-[10px] leading-tight truncate">
                 {c.edition}
               </span>
             )}
@@ -668,7 +668,7 @@ function DesignedTile({
           onError={() => setFailedUrl(previewUrl)}
         />
       )}
-      <span className="absolute bottom-0 inset-x-0 px-2 py-1 bg-ink/70 text-white text-[10px] leading-tight">
+      <span className="absolute bottom-0 inset-x-0 px-2 py-1 bg-ink/70 text-canvas text-[10px] leading-tight">
         Designed cover
       </span>
     </button>

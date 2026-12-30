@@ -45,7 +45,13 @@ import { runVoiceDesign } from '../tts/design-voice-core.js';
 import { scanLibraryVoiceUsage, clearLibraryVoiceReferences } from '../workspace/voice-library-usage.js';
 import { refuseIfScanBlind, ScanBlindError } from '../workspace/scan-blind.js';
 import { castJsonPath, qwenVoiceSidecarPath, qwenVoiceWavPath } from '../workspace/paths.js';
-import { markBaseRedesigned, qwenVoicePtPath, withDeclineMark, type MarkedCharacter } from './qwen-voice.js';
+import {
+  markBaseRedesigned,
+  notePreviewRowMoved,
+  qwenVoicePtPath,
+  withDeclineMark,
+  type MarkedCharacter,
+} from './qwen-voice.js';
 import { stampKeyVoiceId } from '../workspace/variant-base-rev.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import {
@@ -92,6 +98,7 @@ import {
   seriesCastWrites,
   seriesDigest,
   seriesFingerprint,
+  copyKeptDesigns,
   sharedIdentity,
   pickedRowChanged,
   marksRemover,
@@ -1874,8 +1881,15 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
               error: `"${unnamed.title}" has no book id, so the voice was not assigned in any book. Re-import that book, then try again.`,
             });
           }
+          const identity = await sharedIdentity({
+            bookDir: peek.bookDir,
+            bookId,
+            rows,
+            characterId,
+            series: found,
+          });
           planned = {
-            fingerprint: seriesFingerprint(picked, found),
+            fingerprint: seriesFingerprint(picked, found, identity),
             books: found.seriesBooks,
           };
           const ids = planned.books.map((b) => b.bookId);
@@ -2170,6 +2184,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
            written). */
         let base: AssignRow = character;
         let series: SeriesBooks | undefined;
+        let identity: Awaited<ReturnType<typeof sharedIdentity>> | undefined;
         if (confirm) {
           if (entry.provenance !== 'cloned' && !existsSync(qwenVoicePtPath(cloneStorageKey('qwen', voiceUuid)))) {
             return res.status(409).json({
@@ -2185,8 +2200,17 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
             (slots?.qwen?.libraryUuid !== voiceUuid && copy.kind !== 'none') ||
             (shouldWriteCoquiSlot && !!coquiUuid && coquiUuid !== voiceUuid);
           series = await seriesOf(located.bookDir, located.state, characters);
-          if (all && planned?.fingerprint !== seriesFingerprint(character, series)) {
-            return res.status(409).json({ error: SERIES_CHANGED_MESSAGE });
+          if (all) {
+            identity = await sharedIdentity({
+              bookDir: located.bookDir,
+              bookId,
+              rows: characters,
+              characterId,
+              series,
+            });
+            if (planned?.fingerprint !== seriesFingerprint(character, series, identity)) {
+              return res.status(409).json({ error: SERIES_CHANGED_MESSAGE });
+            }
           }
           /* "All books" also replaces and switches in the books it rewrites. */
           const rewritten = all ? series.seriesBooks.filter((b) => b.state === 'differs') : [];
@@ -2279,6 +2303,8 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
                 libraryUuid: voiceUuid,
                 provenance: entry.provenance,
                 variants: undefined,
+                /* #6597 -- a new assignment: no design of the window has moved this row since. */
+                designUuid: undefined,
               },
               ...(shouldWriteCoquiSlot
                 ? {
@@ -2304,29 +2330,41 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
         let books:
           | Array<{ bookId: string; title: string; outcome: 'assigned' | 'unchanged' | 'follows' | 'left_alone' }>
           | undefined;
-        if (all && series) {
-          const identity = await sharedIdentity(character, characters);
+        if (all && series && identity) {
+          const kept = await copyKeptDesigns(series, identity);
           const withoutMarks = marksRemover(series, { bookId, voiceUuid: character.voiceUuid });
           let own = withoutMarks(base);
           if (borrowsVoiceLink(asRejoining(character), characters)) own = withoutVoiceLink(own);
-          nextCharacters[charIndex] = onSharedVoice(voiced(own, own, engine), identity);
-          const others = await seriesCastWrites<AssignRow>(
-            series,
-            identity,
-            (from, to) => voiced(from, from, to as typeof engine),
-            withoutMarks,
-          );
-          await writeAllOrNone(
-            [
-              {
-                title: located.state.title,
-                bookDir: located.bookDir,
-                cast: { ...cast, characters: nextCharacters },
-              },
-              ...others,
-            ],
-            (bookDir, value) => writeJsonAtomic(castJsonPath(bookDir), value),
-          );
+          nextCharacters[charIndex] = onSharedVoice(voiced(own, own, engine), kept.to);
+          try {
+            const others = await seriesCastWrites<AssignRow>(
+              series,
+              kept,
+              (from, to) => voiced(from, from, to as typeof engine),
+              withoutMarks,
+            );
+            await writeAllOrNone(
+              [
+                {
+                  title: located.state.title,
+                  bookDir: located.bookDir,
+                  cast: { ...cast, characters: nextCharacters },
+                },
+                ...others,
+              ],
+              (bookDir, value) => writeJsonAtomic(castJsonPath(bookDir), value),
+            );
+          } catch (e) {
+            await kept.undo();
+            throw e;
+          }
+          /* Keep still takes a preview that waits on the key a row moved off. */
+          for (const book of writtenBooks(series)) {
+            for (const r of book.rows) {
+              const moved = kept.rows.get(`${book.bookDir}|${r.id}`);
+              if (moved) await notePreviewRowMoved(moved.fromKey, moved.copy.key, book.entry.bookId, r.id);
+            }
+          }
           books = [
             { bookId, title: located.state.title, outcome: 'assigned' },
             ...series.seriesBooks.map((b) => ({

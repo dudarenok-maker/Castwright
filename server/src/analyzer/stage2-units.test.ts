@@ -25,6 +25,7 @@ import {
   orderUnitEntries,
   rehydrateUnitsStage2,
   applyReviewMarks,
+  type ReviewSentence,
   SH_RUN_LENGTH,
   splitUnitSentences,
   UNIT_LANGUAGES,
@@ -109,19 +110,94 @@ describe('splitUnitSentences', () => {
     expect(splitUnitSentences('   ', 'en')).toEqual([]);
   });
 
-  it('throws for zh and ja, which need a CJK splitter', () => {
-    expect(() => splitUnitSentences('他走了。她留下。', 'zh')).toThrow(/zh/);
-    expect(() => splitUnitSentences('彼は去った。', 'ja-JP')).toThrow(/ja/);
+  it('splits zh and ja after each full-width terminator, with no space needed', () => {
+    expect(pieces('他走了。她留下！谁？好…完', 'zh')).toEqual([
+      '他走了。',
+      '她留下！',
+      '谁？',
+      '好…',
+      '完',
+    ]);
+    expect(pieces('彼は去った。彼女は残った。', 'ja-JP')).toEqual(['彼は去った。', '彼女は残った。']);
+  });
+
+  it('keeps a doubled ellipsis in one piece', () => {
+    expect(pieces('我……不知道。', 'zh')).toEqual(['我……', '不知道。']);
+    expect(pieces('そう……。行こう。', 'ja')).toEqual(['そう……。', '行こう。']);
+  });
+
+  it('keeps a closing quote or bracket with the sentence it ends', () => {
+    expect(pieces('「走。」他说。', 'zh')).toEqual(['「走。」', '他说。']);
+    expect(pieces('“走！”他说。', 'zh')).toEqual(['“走！”', '他说。']);
+    expect(pieces('他走了（真的。）她没走。', 'zh')).toEqual(['他走了（真的。）', '她没走。']);
+    expect(pieces('"走。"他说。"好。"', 'zh')).toEqual(['"走。"', '他说。', '"好。"']);
+  });
+
+  it('keeps every closer of nested brackets with the sentence', () => {
+    expect(pieces('『彼は「行く（今。）」』と言った。', 'ja')).toEqual([
+      '『彼は「行く（今。）」』',
+      'と言った。',
+    ]);
+  });
+
+  it('leaves the next opening quote or bracket with the next sentence', () => {
+    expect(pieces('好。「走。」', 'zh')).toEqual(['好。', '「走。」']);
+    expect(pieces('好。“走。”', 'zh')).toEqual(['好。', '“走。”']);
+  });
+});
+
+describe('splitUnitSentences on Spanish and French titles (#6180)', () => {
+  it.each([
+    ['es', 'El Dr. Ruiz abrió la puerta.'],
+    ['es', '¿Cómo está la Sra. Pérez con el Excmo. Sr. Vidal?'],
+    ['es', 'Se lo dije a Vds. ayer mismo.'],
+    ['fr', 'MM. Durand et Petit entrèrent chez Mme. Roux.'],
+    ['fr', 'La maison Roux et Cie. ferma ses portes.'],
+    ['es', 'Aquel día Mr. Brown, Mrs. Brown y Ms. Gray llegaron tarde.'],
+    ['es', 'Lo firmó el Exmo. Vidal ante la Exma. Diputación.'],
+    ['fr', 'Alors Mr. Brown, Mrs. Brown et Ms. Gray arrivèrent.'],
+  ])('keeps a %s title with what follows: %s', (lang, line) => {
+    expect(pieces(line, lang)).toEqual([line]);
+  });
+
+  it.each([
+    ['es', 'Gracias a Vds. Ahora me marcho.', ['Gracias a Vds.', 'Ahora me marcho.']],
+    ['fr', 'Il signa pour Roux et Cie. Puis il partit.', ['Il signa pour Roux et Cie.', 'Puis il partit.']],
+    ['fr', 'Il aime l’art. Elle aussi.', ['Il aime l’art.', 'Elle aussi.']],
+  ])('still ends a %s sentence: %s', (lang, line, parts) => {
+    expect(pieces(line, lang)).toEqual(parts);
+  });
+
+  it.each([
+    ['es', '—Buenos días, Dr. —Pase usted.', ['—Buenos días, Dr.', '—Pase usted.']],
+    ['es', '--Sí, Sr. -Pase usted.', ['--Sí, Sr.', '-Pase usted.']],
+    ['es', '—Sí, Sr. ―Pase.', ['—Sí, Sr.', '―Pase.']],
+    ['fr', '— Oui, Dr. — Entrez.', ['— Oui, Dr.', '— Entrez.']],
+    ['fr', '– Oui, Dr. – Entrez.', ['– Oui, Dr.', '– Entrez.']],
+  ])('does not join a %s title to a dash: %s', (lang, line, parts) => {
+    expect(pieces(line, lang)).toEqual(parts);
+  });
+
+  it.each([
+    ['en', 'Good day, Dr. —Come in.'],
+    ['de', 'Guten Tag, Dr. – Kommen Sie herein.'],
+  ])('keeps the %s title joined to a dash: %s', (lang, line) => {
+    expect(pieces(line, lang)).toEqual([line]);
+  });
+
+  it('leaves the tables name matching reads without a list', () => {
+    expect(conventionsFor('es')?.abbreviations).toBeUndefined();
+    expect(conventionsFor('fr')?.abbreviations).toBeUndefined();
   });
 });
 
 describe('UNIT_LANGUAGES', () => {
-  it('contains neither zh nor ja', () => {
-    expect(UNIT_LANGUAGES).toEqual({ local: ['en'], gemini: [], openai: ['en'] });
-    for (const languages of Object.values(UNIT_LANGUAGES)) {
-      expect(languages).not.toContain('zh');
-      expect(languages).not.toContain('ja');
-    }
+  it('holds the languages the #6180 test switched on, per engine', () => {
+    expect(UNIT_LANGUAGES).toEqual({
+      local: ['en', 'de', 'es', 'fr', 'ja', 'zh'],
+      gemini: ['en', 'de', 'es', 'fr'],
+      openai: ['en'],
+    });
   });
 });
 
@@ -186,6 +262,90 @@ describe('buildStage2Units on Coalfall Chapter One', () => {
     expect(units[at + 1]).not.toHaveProperty('evidence');
     expect(units[at + 1].paragraph).toBe(units[at].paragraph);
     expect(units[at - 1].paragraph).toBeLessThan(units[at].paragraph);
+  });
+});
+
+describe.each([
+  ['zh', '../__fixtures__/the-coalfall-commission.zh.md'],
+  ['ja', '../__fixtures__/the-coalfall-commission.ja.md'],
+])('buildStage2Units on the %s Coalfall file', (lang, path) => {
+  const bodies = parseText(read(path), {
+    format: 'markdown',
+    extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION,
+  }).chapters.map((c) => c.body);
+
+  it('tiles every worded paragraph completely into non-empty, ordered units', () => {
+    const wrong: string[] = [];
+    let total = 0;
+    for (const body of bodies) {
+      const units = unitsOf(body, lang);
+      total += units.length;
+      for (const [i, u] of units.entries()) {
+        expect(u.text).toMatch(/[\p{L}\p{N}]/u);
+        if (i > 0) expect(u.start).toBeGreaterThanOrEqual(units[i - 1].end);
+      }
+      let offset = 0;
+      for (const line of body.split('\n')) {
+        if (/[\p{L}\p{N}]/u.test(line)) {
+          for (let i = 0; i < line.length; i++) {
+            const at = offset + i;
+            if (/\S/u.test(line[i]) && units.filter((u) => at >= u.start && at < u.end).length !== 1)
+              wrong.push(`${at}:${line[i]}`);
+          }
+        }
+        offset += line.length + 1;
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(total).toBeGreaterThan(100);
+  });
+
+  it('round-trips a reply that echoes the first two characters of each unit', () => {
+    for (const body of bodies) {
+      const units = buildStage2Units(body, roster, conventionsFor(lang)!);
+      if (!units.length) continue;
+      const echoes = units.map((u) =>
+        [...cutTags(body.slice(u.start, u.end)).match(WORD_TOKEN_RE)![0]].slice(0, 2).join(''),
+      );
+      expect(classifyEchoes(body, units, echoes).filter((c) => c !== 'own')).toEqual([]);
+      const reply: Stage2UnitsOutput = { u: units.map((u, i) => [u.id, echoes[i], 'narrator']) };
+      const result = rehydrateUnitsStage2(body, 1, units, reply, []);
+      expect(result).toMatchObject({ ok: true, echo: { own: units.length, neighbour: 0 } });
+    }
+  });
+});
+
+describe('buildStage2Units German closing mark', () => {
+  it('keeps the closing mark with the speech when the tag follows with no space', () => {
+    expect(texts('„Geh jetzt“sagte er.', 'de')).toEqual(['„Geh jetzt“', 'sagte er.']);
+    expect(texts('„Geh jetzt“sagte er', 'de')).toEqual(['„Geh jetzt“', 'sagte er']);
+  });
+
+  it('keeps the closing mark with the first part when a reply splits there', () => {
+    const { body, units } = lineUnits(['„Geh jetzt“sagte er']);
+    const result = rehydrateUnitsStage2(
+      body,
+      1,
+      units,
+      { u: [[1, 'Geh', 'narrator', { split: { start: 'sagte', who: 'narrator' } }]] },
+      [],
+    );
+    expect(result.ok && result.sentences.map((s) => s.text)).toEqual(['„Geh jetzt“', 'sagte er']);
+  });
+
+  it('still opens the second part with a “ that no „ is waiting for', () => {
+    const { body, units } = lineUnits(['„Nein“, rief er—“Go now']);
+    const result = rehydrateUnitsStage2(
+      body,
+      1,
+      units,
+      { u: [[1, 'Nein', 'narrator', { split: { start: 'Go', who: 'narrator' } }]] },
+      [],
+    );
+    expect(result.ok && result.sentences.map((s) => s.text)).toEqual([
+      '„Nein“, rief er—',
+      '“Go now',
+    ]);
   });
 });
 
@@ -277,6 +437,180 @@ describe('normaliseEcho', () => {
   it('is null when there is no word', () => {
     expect(normaliseEcho('')).toBeNull();
     expect(normaliseEcho('... [laughs]')).toBeNull();
+  });
+});
+
+describe('normaliseEcho in unspaced text', () => {
+  it('cuts a Chinese or Japanese word to its first two characters', () => {
+    expect(normaliseEcho('「炉火已褪成日暮的颜色', true)).toBe('炉火');
+    expect(normaliseEcho('レンが最後の鉱滓を', true)).toBe('レン');
+    expect(normaliseEcho('我……', true)).toBe('我');
+    expect(normaliseEcho('Castwright 原创', true)).toBe('ca');
+  });
+
+  const zh = (lines: string[], echoes: string[]) => {
+    const body = lines.join('\n');
+    return classifyEchoes(body, buildStage2Units(body, roster, conventionsFor('zh')!), echoes);
+  };
+
+  it('matches an echo of the whole clause, or of two characters, to its unit', () => {
+    expect(zh(['说不定是客人。'], ['说不'])).toEqual(['own']);
+    expect(zh(['说不定是客人。'], ['说不定是客人'])).toEqual(['own']);
+    expect(zh(['说不定是客人。'], ['这个'])).toEqual(['stray']);
+  });
+
+  it('cuts a Latin word in unspaced text the same way', () => {
+    expect(zh(['Castwright 原创作品。'], ['Ca'])).toEqual(['own']);
+  });
+
+  it('finds a neighbour echo between unspaced units', () => {
+    expect(zh(['说不定是客人。', '这个时辰。'], ['这个', '这个'])).toEqual([
+      'neighbour',
+      'own',
+    ]);
+  });
+});
+
+/* #6180: a zh/ja echo is asked for as two characters, so for a unit that opens
+   with a quote mark the model sends the mark and one character. */
+describe('classifyEchoes on a zh/ja echo that is the start of its unit', () => {
+  const unspaced = (lines: string[]) => {
+    const { body, units } = lineUnits(lines);
+    return { body, units: units.map((u) => ({ ...u, unspaced: true as const })) };
+  };
+  const zhClasses = (lines: string[], echoes: string[]) => {
+    const { body, units } = unspaced(lines);
+    return classifyEchoes(body, units, echoes);
+  };
+
+  it.each([
+    ['「且说那日天晴。」', '「且'],
+    ['『原来是客人。』', '『原'],
+    ['“却说次日清晨。”', '“却'],
+    ['「レンが帰った。」', '「レ'],
+    ['『灯はまだ消えない。』', '『灯'],
+    ['“もう行こう。”', '“も'],
+    ['[excited] 「且说那日天晴。」', ' 「且 '],
+    ['「[excited] 且说那日天晴。」', '「且'],
+  ])('counts the unit %s as own for the echo %s', (unit, echo) => {
+    expect(zhClasses([unit], [echo])).toEqual(['own']);
+  });
+
+  it.each([
+    ['zh', ['「且说那日天晴。」', '『原来是客人。』', '“却说次日清晨。”']],
+    ['ja', ['「レンが帰った。」', '『灯はまだ消えない。』', '“もう行こう。”']],
+  ])('counts the %s echo of the unit before or after as neighbour', (_, lines) => {
+    const [first, second, third] = lines.map((line) => [...line].slice(0, 2).join(''));
+    expect(zhClasses(lines, [second, first, second])).toEqual([
+      'neighbour',
+      'neighbour',
+      'neighbour',
+    ]);
+    expect(zhClasses(lines, [first, third, third])).toEqual(['own', 'neighbour', 'own']);
+  });
+
+  it.each([
+    ["a mark and a character that is not the unit's", '「且说那日天晴。」', '「却'],
+  ])('counts %s as stray', (_, unit, echo) => {
+    expect(zhClasses([unit], [echo])).toEqual(['stray']);
+  });
+
+  /* #6490: a punctuation echo the unit opens with names it, in zh/ja too. */
+  it.each([
+    ['a mark alone', '「且说那日天晴。」', '「'],
+    ['two punctuation marks alone', '「『且说那日天晴。』」', '「『'],
+  ])('counts %s the unit opens with as own', (_, unit, echo) => {
+    expect(zhClasses([unit], [echo])).toEqual(['own']);
+  });
+
+  it('gives no line the marks a neighbour alone opens with', () => {
+    expect(zhClasses(['「『且说那日天晴。』」', '原来是客人。'], ['「『', '「『'])).toEqual([
+      'own',
+      'stray',
+    ]);
+  });
+
+  /* #6490, ported to unspaced text: one of the echo's two characters is right
+     and in place. */
+  it.each([
+    ['zh', '且说那日天晴。', '且看'],
+    ['zh', '且说那日天晴。', '却说'],
+    ['ja', '「レンが帰った。」', 'レイ'],
+  ])('counts a near %s echo as own: %s for %s', (_, unit, echo) => {
+    expect(zhClasses([unit], [echo])).toEqual(['own']);
+  });
+
+  it.each([
+    ['both characters wrong', '且说那日天晴。', '原来'],
+    ['the right characters swapped', '且说那日天晴。', '说且'],
+    ['one bare character that is not the start', '且说那日天晴。', '说'],
+  ])('counts a near echo with %s as stray', (_, unit, echo) => {
+    expect(zhClasses([unit], [echo])).toEqual(['stray']);
+  });
+
+  it.each([
+    ['before', ['且听下回分解。', '且说那日天晴。', '原来是客人。'], ['且听', '且看', '原来']],
+    ['after', ['原来是客人。', '且说那日天晴。', '且听下回分解。'], ['原来', '且看', '且听']],
+  ])('makes a near echo silent when the unit %s is as near', (_, lines, echoes) => {
+    expect(zhClasses(lines, echoes)).toEqual(['own', 'silent', 'own']);
+  });
+
+  it('counts a near echo that is a neighbour’s own as neighbour', () => {
+    expect(zhClasses(['且看下回分解。', '且说那日天晴。'], ['且看', '且看'])).toEqual([
+      'own',
+      'neighbour',
+    ]);
+  });
+
+  it('gives a spaced language no near echo', () => {
+    expect(classes(['Leave it there.'], ['Lv'])).toEqual(['stray']);
+    expect(classes(['Leave it there.'], ['L'])).toEqual(['stray']);
+  });
+
+  /* #6180: a one-character echo counts when it is the unit's first character and
+     no unit beside it starts with it. */
+  it.each([
+    ['bare', '且说那日天晴。', '且'],
+    ['behind the unit’s mark', '「且说那日天晴。」', '且'],
+    ['behind another mark', '「且说那日天晴。」', '『且'],
+    ['ja', '「レンが帰った。」', 'レ'],
+  ])('counts a one-character echo, %s, as own', (_, unit, echo) => {
+    expect(zhClasses([unit], [echo])).toEqual(['own']);
+  });
+
+  it.each([
+    ['before', ['且听下回分解。', '且说那日天晴。', '原来是客人。'], ['且听', '且', '原来']],
+    ['after', ['原来是客人。', '且说那日天晴。', '且听下回分解。'], ['原来', '且', '且听']],
+  ])('counts a one-character echo the unit %s also starts with as stray', (_, lines, echoes) => {
+    expect(zhClasses(lines, echoes)).toEqual(['own', 'stray', 'own']);
+  });
+
+  const starts = [...'且原却忽只次众遂正方那这先后今昔或若虽既'];
+  const lines = starts.map((c) => `「${c}说那日天晴。」`);
+  const echoes = starts.map((c) => `「${c}`);
+  const rebuild = (sent: string[]) => {
+    const { body, units } = unspaced(lines);
+    const reply: Stage2UnitsOutput = { u: units.map((u, i) => [u.id, sent[i], 'narrator']) };
+    return rehydrateUnitsStage2(body, 1, units, reply, []);
+  };
+
+  it('accepts a whole reply of such echoes', () => {
+    expect(rebuild(echoes)).toMatchObject({
+      ok: true,
+      echo: { own: lines.length, neighbour: 0, stray: 0 },
+    });
+  });
+
+  it('still rejects that reply with its echoes moved along by one unit', () => {
+    expect(rebuild([echoes.at(-1)!, ...echoes.slice(0, -1)])).toMatchObject({
+      ok: false,
+      reason: 'shifted',
+      echo: { own: 0, neighbour: lines.length - 1, stray: 1 },
+    });
+  });
+
+  it('leaves an English mark and one letter stray', () => {
+    expect(classes(['“No,” she said.'], ['“N'])).toEqual(['stray']);
   });
 });
 
@@ -1494,6 +1828,139 @@ describe('renderUnitLines', () => {
   });
 });
 
+describe('rehydrateUnitsStage2 opening marks of other languages (#6180)', () => {
+  const split = (line: string, start: string) => {
+    const { body, units } = lineUnits([line]);
+    const w = normaliseEcho(line)!;
+    const result = rehydrateUnitsStage2(
+      body,
+      1,
+      units,
+      { u: [[1, w, 'narrator', { split: { start, who: 'narrator' } }]] },
+      [],
+    );
+    return result.ok ? result.sentences.map((s) => s.text) : result.reason;
+  };
+
+  it.each([
+    ['Ana dudó, y Luis: ¿vienes o no?', 'vienes', ['Ana dudó, y Luis:', '¿vienes o no?']],
+    ['Ana dudó, y Luis: ¡ven ya!', 'ven', ['Ana dudó, y Luis:', '¡ven ya!']],
+    ['Paul dit «Venez avec moi', 'Venez', ['Paul dit', '«Venez avec moi']],
+    ['Paul dit « Venez avec moi', 'Venez', ['Paul dit', '« Venez avec moi']],
+    ['Er rief »Komm zu mir', 'Komm', ['Er rief', '»Komm zu mir']],
+    ['Er rief „Komm zu mir', 'Komm', ['Er rief', '„Komm zu mir']],
+    ['Er rief ‚Komm zu mir', 'Komm', ['Er rief', '‚Komm zu mir']],
+    ['»Geh«, sagte er, »komm mit', 'komm mit', ['»Geh«, sagte er,', '»komm mit']],
+    ['»Aber ich –«, sagte er, »komm mit', 'komm mit', ['»Aber ich –«, sagte er,', '»komm mit']],
+    ['»Er rief ›Komm zu mir‹ und lief«', 'Komm', ['»Er rief', '›Komm zu mir‹ und lief«']],
+    ['Il dit ‹ Venez avec moi', 'Venez', ['Il dit', '‹ Venez avec moi']],
+    /* A repeated `»` carries a quotation on: the `«` behind a space still opens. */
+    ['»Dijo la diosa: «Oh infeliz', 'Oh', ['»Dijo la diosa:', '«Oh infeliz']],
+    [
+      'Fin du discours. » Il ajouta : « Venez',
+      'Venez',
+      ['Fin du discours. » Il ajouta :', '« Venez'],
+    ],
+  ])('moves the opening mark with the second part: %s', (line, start, parts) => {
+    expect(split(line, start)).toEqual(parts);
+  });
+
+  it.each([
+    ['Er rief: »Geh«sagte er', 'sagte', ['Er rief: »Geh«', 'sagte er']],
+    ['Il cria « Va »puis sortit', 'puis', ['Il cria « Va »', 'puis sortit']],
+    ['»Geh« sagte er', 'sagte', ['»Geh«', 'sagte er']],
+    ['»Aber ich –« sagte er leise', 'sagte er', ['»Aber ich –«', 'sagte er leise']],
+    ['›Aber ich –‹ sagte er leise', 'sagte er', ['›Aber ich –‹', 'sagte er leise']],
+  ])('keeps a closing guillemet with the first part: %s', (line, start, parts) => {
+    expect(split(line, start)).toEqual(parts);
+  });
+});
+
+describe('rehydrateUnitsStage2 a guillemet left open on an earlier line (#6180)', () => {
+  it('does not make a later line’s opening mark a closing one', () => {
+    const { body, units } = lineUnits(['« Un long discours', 'Puis il dit »Venez avec moi']);
+    const result = rehydrateUnitsStage2(
+      body,
+      1,
+      units,
+      {
+        u: [
+          [1, 'Un', 'narrator'],
+          [2, 'Puis', 'narrator', { split: { start: 'Venez', who: 'narrator' } }],
+        ],
+      },
+      [],
+    );
+    expect(result.ok && result.sentences.map((s) => s.text)).toEqual([
+      '« Un long discours',
+      'Puis il dit',
+      '»Venez avec moi',
+    ]);
+  });
+});
+
+describe('buildStage2Units, a quote opening inside a quotation (#6180)', () => {
+  it.each([
+    ['zh', '「他说：「快走！」我就走了。」'],
+    ['ja', '「彼は言った：「早く行け！」私は去った。」'],
+  ])('gives the inner opening mark to the %s sentence it opens', (lang, line) => {
+    const units = texts(line, lang);
+    expect(units.filter((u) => u.endsWith('「'))).toEqual([]);
+    expect(units.some((u) => u.startsWith('「') && u !== units[0])).toBe(true);
+    expect(units.join('')).toBe(line);
+  });
+});
+
+describe('rehydrateUnitsStage2 splits in unspaced text', () => {
+  const split = (line: string, start: string) => {
+    const units: Stage2Unit[] = [
+      { id: 1, start: 0, end: line.length, paragraph: 0, kind: 'speech', unspaced: true },
+    ];
+    const w = normaliseEcho(line, true)!;
+    const result = rehydrateUnitsStage2(
+      line,
+      1,
+      units,
+      /* Two speakers: a split between one person's own words is simply left out. */
+      { u: [[1, w, 'narrator', { split: { start, who: 'unknown-male' } }]] },
+      [{ id: 'unknown-male', name: 'Unknown male' }],
+    );
+    if (!result.ok) return result.reason;
+    return result.sentences.map((s: ReviewSentence) => (s.review ? `review:${s.text}` : s.text));
+  };
+
+  it.each([
+    ['zh', '他走了，她却留下了。', '她却留下', ['他走了，', '她却留下了。']],
+    ['zh', '他走了她却留下了。', '她却留下', ['他走了', '她却留下了。']],
+    ['ja', '彼は去ったが彼女は残った。', '彼女は残', ['彼は去ったが', '彼女は残った。']],
+  ])('places a %s split that starts mid-clause: %s', (_lang, line, start, parts) => {
+    expect(split(line, start)).toEqual(parts);
+  });
+
+  it('ignores punctuation and tags in the copied characters', () => {
+    expect(split('他走了她说，好吧。', '她说好')).toEqual(['他走了', '她说，好吧。']);
+    expect(split('他走了[excited]她说好吧。', '她说好')).toEqual(['他走了', '她说好吧。']);
+  });
+
+  it.each(['「', '『', '（', '《'])('moves an opening %s with the second part', (mark) => {
+    expect(split(`他说道${mark}把火浇了`, '把火浇')).toEqual(['他说道', `${mark}把火浇了`]);
+  });
+
+  it('rejects characters that occur twice, overlapping or not', () => {
+    expect(split('他说好的好的。', '好的')).toBe('split-ambiguous');
+    expect(split('他笑哈哈哈。', '哈哈')).toBe('split-ambiguous');
+  });
+
+  it('marks the line for review when the characters are absent or empty', () => {
+    expect(split('他走了她留下。', '你好')).toEqual(['review:他走了她留下。']);
+    expect(split('他走了她留下。', '。')).toEqual(['review:他走了她留下。']);
+  });
+
+  it('keeps the line, unmarked, when the characters are how it starts', () => {
+    expect(split('他走了她留下。', '他走')).toEqual(['他走了她留下。']);
+  });
+});
+
 describe('buildStage2Units, a tag inside a line (#6493)', () => {
   it.each([
     ['es', '—No lo sé —dijo Ana—. Mañana veremos.', ['—No lo sé', '—dijo Ana—.', 'Mañana veremos.']],
@@ -1501,5 +1968,14 @@ describe('buildStage2Units, a tag inside a line (#6493)', () => {
   ])('%s gives the tag a unit of its own', (lang, body, expected) => {
     expect(texts(body, lang)).toEqual(expected);
     expect(unitsOf(body, lang).map((u) => u.kind)).toEqual(['speech', 'tag', 'speech']);
+  });
+});
+
+describe('#6708 — a unit rebuilt from text with a tag beside its own space', () => {
+  it('saves the two words apart', () => {
+    const body = 'He was[emphatic]  very tired of it.';
+    const units = buildStage2Units(body, roster, conventionsFor('en')!);
+    const result = accepted(rebuild(body, units, [[1, 'He', 'narrator']]));
+    expect(result.sentences.map((s) => s.text)).toEqual(['He was very tired of it.']);
   });
 });

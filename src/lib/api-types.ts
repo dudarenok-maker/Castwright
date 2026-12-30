@@ -2304,8 +2304,8 @@ export interface paths {
          * Write (or clear) a voice override across a character's linked series group
          * @description Name/alias-aware series voice write used by the rebaseline approve
          *     (plan 122). Writes the override to every member book of the
-         *     character's group. 207 when any book failed; the other books' writes
-         *     stand. A book with a consented cloned voice on a targeted row is
+         *     character's group. 207 when any book failed, or a book that is or may
+         *     be in the series cannot be read; the other books' writes stand. A book with a consented cloned voice on a targeted row is
          *     refused whole and reported with `reason: clone_protected`.
          */
         post: operations["setVoiceOverrideLinked"];
@@ -4922,6 +4922,19 @@ export interface components {
                 outcome?: "enforced" | "ignored" | "rejected" | "accepted";
                 /** @description ISO date of the Test that recorded `outcome` (A2: a merged record holds verdicts from more than one Test). Absent when `outcome` is absent. */
                 outcomeTestedAt?: string;
+                /** @description #6658 — the short stage-2 reply's mode, present only when it is not `mode` (Gemini's `auto` setting on a `gemini-` model). */
+                shortReply?: {
+                    /** @enum {string} */
+                    mode: "schema" | "json" | "off";
+                    label: string;
+                    /**
+                     * @description The Test action's recorded outcome for this mode at the level a run sends.
+                     * @enum {string}
+                     */
+                    outcome?: "enforced" | "ignored" | "rejected" | "accepted";
+                    /** @description ISO date of the Test that recorded `outcome`. */
+                    outcomeTestedAt?: string;
+                };
             };
             /** @description Run-label parts from the custom payload, e.g. "+ custom params", "max output set by custom params" (#3084 wave 5) */
             requestControlLabelParts?: string[];
@@ -5942,8 +5955,9 @@ export interface components {
              *     chapters keep flowing. See plan `docs/features/archive/102-global-queue-modal.md`.
              *     `scoring_started` / `scoring_progress` / `scoring_complete` (srv-36
              *     hardening) surface the voice-match background scoring pass:
-             *     `scoring_started` fires once when a scoreBook run begins, carrying
-             *     `charactersOnRoster`; `scoring_progress` fires once per character
+             *     `scoring_started` fires at most once per scoreBook run, before any
+             *     character is scored (not at all when there is nobody to score),
+             *     carrying `charactersOnRoster`; `scoring_progress` fires once per character
              *     resolved, carrying `characterId` (reusing the existing field above)
              *     plus updated `charactersChecked`/`charactersOnRoster`;
              *     `scoring_complete` fires once at the end, carrying final
@@ -6351,6 +6365,8 @@ export interface components {
         };
         LinkedVoiceOverrideResponse: {
             canonicalVoiceId: string;
+            /** @description Titles of books that are, or may be, in the series and were not changed because they cannot be read. */
+            unreadableBooks?: string[];
             updated: {
                 bookId: string;
                 bookTitle: string;
@@ -8209,13 +8225,13 @@ export interface components {
                 chaptersScored: number;
                 /** @description Eligible chapters the voice-drift gate attempted but never produced a verdict for (an embedding failure). Nonzero for both an isolated failure (some chapters scored, this one didn't) and a fleet-wide failure (every eligible chapter was attempted but ALL of them failed, so chaptersScored is also 0) — the two are otherwise indistinguishable from chaptersScored alone. Stays 0 only when the gate was never attempted on any eligible chapter ("gate off"). */
                 chaptersEmbedFailed: number;
-                /** @description How many eligible chapters have a verdict file (at the chapter's current slug) holding at least one voice-match verdict row. A chapter restructure deletes that file with the chapter, but a plain re-render with the check off does not; the attempted marker is what flags such a chapter as couldn't-be-embedded. Unlike charactersChecked (the roster minus too-short verdicts, so a never-scored book reports it whole) and charactersPending (read from the book-level centroids file, which outlives a restructure). #4454. */
+                /** @description How many eligible chapters have a verdict file (at the chapter's current slug) holding at least one voice-match verdict row. A chapter restructure deletes that file with the chapter, but a plain re-render with the check off does not; the attempted marker is what flags such a chapter as couldn't-be-embedded. Unlike charactersChecked (the roster characters with a measured line, minus too-short verdicts, so a never-scored book can report it whole; #6716) and charactersPending (read from the book-level centroids file, which outlives a restructure). #4454. */
                 chaptersWithVerdicts: number;
                 charactersOnRoster: number;
                 charactersChecked: number;
-                /** @description srv-36 hardening — stochastic characters with no row in centroids.json yet (never attempted, or mid-retry-cycle under the transient-failure cap), plus those whose row is a STALE no-current-voice marker (#3680: the cast no longer supports it, so a score-only pass clears it). Drives the frontend's Resume-scoring affordance — narrower than "charactersChecked < charactersOnRoster", which also stays true forever for a terminally too-short character (nothing left to resume for those). Frozen snapshot keys. */
+                /** @description srv-36 hardening — stochastic characters with no row in centroids.json yet (never attempted, or mid-retry-cycle under the transient-failure cap), plus those whose row is a STALE no-current-voice marker (#3680: the cast no longer supports it, so a score-only pass clears it). Drives the frontend's Resume-scoring affordance — narrower than "charactersChecked < charactersOnRoster", which also stays true forever for a terminally too-short character (nothing left to resume for those). Frozen snapshot keys. A character with no measured line (no usable embedding row in any chapter) is never listed (#6716). */
                 charactersPending: string[];
-                /** @description CAST ids (resolved through the cast of record; a merged character is listed once) with a no-current-voice marker (#3524) on one of their render keys and no rendered line in that key's current cast voice. Re-checked at read time against the cast, not trusted from the last scoring pass; a marker the cast no longer supports is in charactersPending instead. The marker is per key, so a merged character's other keys can be healthy. See #3680. */
+                /** @description CAST ids (resolved through the cast of record; a merged character is listed once) with a no-current-voice marker (#3524) on one of their render keys and no rendered line in that key's current cast voice. Re-checked at read time against the cast, not trusted from the last scoring pass; a marker the cast no longer supports is in charactersPending instead. The marker is per key, so a merged character's other keys can be healthy. See #3680. A key with no measured line is never listed, whatever marker it holds (#6716). */
                 charactersNeedingRerender: string[];
                 /** @description Per id in charactersNeedingRerender, the chapter ids holding lines under the marked key(s), ascending. A re-render keys its fresh lines under the canonical id, so each re-rendered chapter drops off the list. */
                 charactersNeedingRerenderChapters?: {
@@ -8526,13 +8542,14 @@ export interface components {
             cardUnknown?: boolean;
             /**
              * @description `python`: the runtime was built for another Python, or its
-             *     interpreter is gone. `card`: in a container only, the installed
-             *     profile differs from `wantedProfile`. Null when neither applies.
-             *     A `fallback` naming `wantedProfile` suppresses `card` only; `python`
-             *     is still reported.
+             *     interpreter is gone. `torch`: on Windows only, an AMD runtime holds
+             *     a torch older than 2.10, which has a known security hole; nothing is
+             *     blocked. `card`: in a container only, the installed profile differs
+             *     from `wantedProfile`. Null when none applies. A `fallback` naming
+             *     `wantedProfile` suppresses `card` only; `python` is still reported.
              * @enum {string|null}
              */
-            needsRebuild: "python" | "card" | null;
+            needsRebuild: "python" | "card" | "torch" | null;
             /** @description The card the installer could not use; it installed for CPU. */
             fallback: {
                 wanted: string;
@@ -11628,6 +11645,14 @@ export interface operations {
                     modelKey: string;
                     preview?: boolean;
                     emotion?: string;
+                    /**
+                     * @description #6601 -- sent by the series re-voice window. When a book of the series cannot
+                     *     be read and may use the voice this base design would overwrite, the character
+                     *     (with the rows that follow it) first moves to a copy, so that book's voice file
+                     *     is left as it is. Without it such a design answers 500 and names the book
+                     *     (#6429). No effect on a variant or a preview.
+                     */
+                    moveOffUnreadable?: boolean;
                 };
             };
         };
@@ -12898,6 +12923,16 @@ export interface operations {
                      *     `castVoices` the answer carries (#6259).
                      */
                     bookId?: string;
+                    /**
+                     * @description The character of `bookId` the write starts at (#6604).
+                     *     Two characters of a book can be on one voice id, and a
+                     *     character marked "Not the same character" as this one, or
+                     *     kept apart from it by "Don't reuse", is not written. Left
+                     *     out, or not in that book: the first of its characters on
+                     *     the voice id. Not read with `scope: 'book'`, where the
+                     *     path parameter names the character.
+                     */
+                    characterId?: string;
                 };
             };
         };
@@ -13000,7 +13035,7 @@ export interface operations {
                     "application/json": components["schemas"]["LinkedVoiceOverrideResponse"];
                 };
             };
-            /** @description At least one book failed; see the failed entries */
+            /** @description At least one book failed (see failed) or could not be read (see unreadableBooks) */
             207: {
                 headers: {
                     [name: string]: unknown;
@@ -13023,7 +13058,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Source book has no cast yet, or a repaired book needs a reload (book_repaired_reload) */
+            /** @description Source book has no cast yet or its cast cannot be read, or a repaired book needs a reload (book_repaired_reload) */
             409: {
                 headers: {
                     [name: string]: unknown;

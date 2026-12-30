@@ -273,6 +273,10 @@ export default defineConfig({
          PARSER_VERSION_GUARD_SCAN_GLOB, the same constant the guard itself
          imports, so the two can never independently drift. */
       '{**/server/src/routes/book-state.ts,**/.*/**/server/src/routes/book-state.ts}',
+      /* #6708: analysis-cache-rebuild.test.ts loads the stale check (which imports audio-tags)
+         by a computed path, so `--changed` has no module-graph edge to either. */
+      '{**/src/lib/stale-chapters.ts,**/.*/**/src/lib/stale-chapters.ts}',
+      '{**/src/lib/audio-tags.ts,**/.*/**/src/lib/audio-tags.ts}',
       /* registry-knob-read.guard.test.ts (#3139/#3146): imports registry.ts
          directly, so a new/changed knob there is already selected by the
          normal module graph — no trigger needed for that. Its

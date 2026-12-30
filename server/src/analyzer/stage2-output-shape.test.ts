@@ -45,18 +45,48 @@ describe('resolveStage2Shape', () => {
   });
 
   it.each(['compact', 'shadow'])(
-    'keeps full text for English on Gemini with knob %s, and says which engine',
+    'keeps full text for Japanese on Gemini with knob %s, and says which engine',
     async (knob) => {
       await expect(
-        resolveStage2Shape(knob, 'en', 'gemini', true, createStage2ShapeLatch()),
+        resolveStage2Shape(knob, 'ja', 'gemini', true, createStage2ShapeLatch()),
       ).resolves.toBe('full');
-      expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=en engine=gemini']);
+      expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ja engine=gemini']);
     },
   );
 
   it.each([
+    ['local', 'en', 'units'],
+    ['local', 'de', 'units'],
+    ['local', 'es', 'units'],
+    ['local', 'fr', 'units'],
+    ['local', 'ja', 'units'],
+    ['local', 'zh', 'units'],
+    ['local', 'ru', 'full'],
+    ['gemini', 'en', 'units'],
+    ['gemini', 'de', 'units'],
+    ['gemini', 'es', 'units'],
+    ['gemini', 'fr', 'units'],
+    ['gemini', 'ja', 'full'],
+    ['gemini', 'zh', 'full'],
+    ['gemini', 'ru', 'full'],
+    ['openai', 'en', 'units'],
+    ['openai', 'de', 'full'],
+    ['openai', 'es', 'full'],
+    ['openai', 'fr', 'full'],
+    ['openai', 'ja', 'full'],
+    ['openai', 'zh', 'full'],
+    ['openai', 'ru', 'full'],
+  ] as const)('resolves %s with language %s to %s', async (engine, language, shape) => {
+    await expect(
+      resolveStage2Shape('compact', language, engine, true, createStage2ShapeLatch()),
+    ).resolves.toBe(shape);
+  });
+
+  it.each([
     ['local', 'compact', 'units'],
     ['local', 'shadow', 'shadow'],
+    ['gemini', 'compact', 'units'],
+    ['gemini', 'shadow', 'shadow'],
     ['openai', 'compact', 'units'],
     ['openai', 'shadow', 'shadow'],
   ] as const)('gives English on %s with knob %s the shape %s', async (engine, knob, shape) => {
@@ -155,6 +185,7 @@ describe('resolveStage2Shape: the per-engine table and the `units` override (#61
   it.each(['local', 'gemini', 'openai'] as const)(
     'gives a language on the %s list only the short format on that engine alone',
     async (listed) => {
+      Object.assign(UNIT_LANGUAGES, { local: ['en'], gemini: ['en'], openai: ['en'] });
       UNIT_LANGUAGES[listed] = ['en', 'de'];
       for (const engine of ['local', 'gemini', 'openai'] as const) {
         await expect(shape(engine)).resolves.toBe(engine === listed ? 'units' : 'full');

@@ -19,6 +19,7 @@ import {
 } from './sidecar-supervisor.js';
 import type { SidecarHandle, SpawnSidecarOpts } from './spawn-sidecar.js';
 import * as breadcrumbModule from './restart-breadcrumb.js';
+import { probeSidecarHealth } from './spawn-sidecar.js';
 
 vi.mock('./restart-breadcrumb.js');
 
@@ -1006,6 +1007,41 @@ describe('sidecar supervisor (srv-15)', () => {
       expect(sup.tripEvent()).toEqual({ card: { uuid: 'GPU-1', idx: 1 }, residentEngines: ['coqui'] });
     });
 
+    /* #6775 — a trip whose last exit was the RAM limit says so, not "device assignment". */
+    it.each([
+      ['host RAM', true],
+      ['committed memory', false],
+      ['reserved VRAM', false],
+    ])('a trip whose last exit recorded "%s" names the RAM limit: %s', async (reason, ram) => {
+      let now = 0;
+      const spawn = makeSpawn([]);
+      vi.spyOn(breadcrumbModule, 'readRestartBreadcrumb').mockReturnValue({
+        card: null, reason, residentEngines: [],
+      });
+      const warn = vi.fn();
+      const sup = createSidecarSupervisor({
+        buildOpts: async () => BASE_OPTS,
+        spawnFn: spawn.fn,
+        delayFn: async () => {},
+        nowFn: () => now,
+        warn,
+        log: vi.fn(),
+      });
+      await sup.start();
+      for (let i = 0; i < 3; i++) {
+        now += 35_000;
+        spawn.exit(43);
+        await Promise.resolve();
+      }
+      expect(sup.tripEvent()?.ramLimit).toBe(ram ? true : undefined);
+      const text = warn.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(/RAM limit.*SIDECAR_RESTART_MB.*-1/.test(text)).toBe(ram);
+      expect(/device assignment/.test(text)).toBe(!ram);
+      const refusal = await sup.withSidecarHeld(async () => {}).catch((e: Error) => e.message);
+      expect(/RAM limit.*-1/.test(refusal as string)).toBe(ram);
+      expect(/device assignment/.test(refusal as string)).toBe(!ram);
+    });
+
     it('onTrip fires exactly once, synchronously, with the trip payload (Task 16/16.5, #2974)', async () => {
       let now = 0;
       const handles: ReturnType<typeof makeHandle>[] = [];
@@ -1065,6 +1101,102 @@ describe('sidecar supervisor (srv-15)', () => {
       }
       expect(sup.tripEvent()).not.toBeNull();
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('onTrip callback threw'), expect.any(Error));
+    });
+
+    /* #6728 — the restart the generation route asks for between two batches. */
+    describe('a planned restart stays off the streak', () => {
+      async function started() {
+        const built = build();
+        await built.sup.start();
+        const exitAt = async (seconds: number, planned = false) => {
+          built.advance(seconds * 1000);
+          if (planned) built.sup.setPlannedRecycle(true);
+          built.spawn.exit(43);
+          await vi.waitFor(() => expect(built.sup.recycling()).toBe(built.sup.tripEvent() !== null));
+        };
+        return { ...built, exitAt };
+      }
+
+      it('mid-chapter and boundary restarts three times in ten minutes do not trip', async () => {
+        const { sup, spawn, exitAt } = await started();
+        await exitAt(200, true); // mid-chapter, t=200s
+        await exitAt(275); // chapter boundary, t=475s
+        await exitAt(275, true); // mid-chapter, t=750s
+        expect(sup.tripEvent()).toBeNull();
+        expect(spawn.fn).toHaveBeenCalledTimes(4);
+      });
+
+      it('keeps the exits counted before it', async () => {
+        const { sup, exitAt } = await started();
+        await exitAt(35);
+        await exitAt(35);
+        await exitAt(35, true);
+        expect(sup.tripEvent()).toBeNull();
+        await exitAt(35);
+        expect(sup.tripEvent()).not.toBeNull();
+      });
+
+      it('covers one exit only: the next three still trip', async () => {
+        const { sup, exitAt } = await started();
+        await exitAt(35, true);
+        await exitAt(35);
+        await exitAt(35);
+        expect(sup.tripEvent()).toBeNull();
+        await exitAt(35);
+        expect(sup.tripEvent()).not.toBeNull();
+      });
+
+      it('a withdrawn marker (the request was refused) leaves the next exit counted', async () => {
+        const { sup, exitAt } = await started();
+        sup.setPlannedRecycle(true);
+        sup.setPlannedRecycle(false);
+        await exitAt(35);
+        await exitAt(35);
+        await exitAt(35);
+        expect(sup.tripEvent()).not.toBeNull();
+      });
+
+      it('is spent by any child exit, not only a code-43 one', async () => {
+        const { sup, spawn, exitAt } = await started();
+        sup.setPlannedRecycle(true);
+        spawn.exit(1);
+        await vi.waitFor(() => expect(sup.recycling()).toBe(false));
+        await exitAt(35);
+        await exitAt(35);
+        await exitAt(35);
+        expect(sup.tripEvent()).not.toBeNull();
+      });
+
+      it('is spent by the exit itself, before any new process is spawned', async () => {
+        const { sup, spawn } = build({ delayFn: () => new Promise<void>(() => {}) });
+        await sup.start();
+        sup.setPlannedRecycle(true);
+        for (let i = 0; i < 4; i++) spawn.exit(43);
+        expect(sup.tripEvent()).not.toBeNull();
+      });
+
+      it('does not carry over to a process spawned afterwards', async () => {
+        const { sup, exitAt } = await started();
+        sup.setPlannedRecycle(true);
+        await sup.resetAndRespawn();
+        await exitAt(35);
+        await exitAt(35);
+        await exitAt(35);
+        expect(sup.tripEvent()).not.toBeNull();
+      });
+
+      it('leaves a tripped supervisor tripped', async () => {
+        const { sup, spawn, exitAt } = await started();
+        await exitAt(35);
+        await exitAt(35);
+        await exitAt(35);
+        const spawns = spawn.fn.mock.calls.length;
+        sup.setPlannedRecycle(true);
+        spawn.exit(43);
+        await Promise.resolve();
+        expect(sup.tripEvent()).not.toBeNull();
+        expect(spawn.fn).toHaveBeenCalledTimes(spawns);
+      });
     });
 
     it('does not trip on 3 non-43 exits', async () => {
@@ -1337,6 +1469,7 @@ describe('forceSidecarRecycle', () => {
       tripEvent: () => null,
       exhaustedEvent: () => false,
       resetAndRespawn: vi.fn(async () => {}),
+      setPlannedRecycle: () => {},
       withSidecarHeld: vi.fn(async (fn) => fn()),
       park: () => {},
       unparkAndStart: async () => {},
@@ -1934,5 +2067,73 @@ describe('sidecar supervisor: parked (#433)', () => {
     expect(sup.parked()).toBeNull();
     expect(sup.current()).toBeNull();
     expect(sup.recycling()).toBe(false);
+  });
+});
+
+/* #6793 — a running engine is judged by the RAM limit it reports in /health. */
+const ADOPT_LIMIT_CASES: Array<{
+  name: string;
+  body: Record<string, unknown>;
+  env?: string;
+  replaced: boolean;
+}> = [
+  { name: '25000 under a reported 32000', body: { committed_mb: 25000, mem_restart_mb: 32000 }, replaced: false },
+  { name: '32000 at a reported 32000', body: { committed_mb: 32000, mem_restart_mb: 32000 }, replaced: true },
+  { name: 'recycle_pending under the limit', body: { committed_mb: 9000, mem_restart_mb: 32000, recycle_pending: true }, replaced: true },
+  { name: 'recycle_pending with the limit off', body: { committed_mb: 9000, mem_restart_mb: null, recycle_pending: true }, replaced: true },
+  { name: '40000 with the limit reported off (null)', body: { committed_mb: 40000, mem_restart_mb: null }, replaced: false },
+  { name: '25000 with no limit field (older sidecar)', body: { committed_mb: 25000 }, replaced: true },
+  { name: 'env 10000 beats a reported 32000', body: { committed_mb: 15000, mem_restart_mb: 32000 }, env: '10000', replaced: true },
+  { name: 'env 0 turns the check off', body: { committed_mb: 40000, mem_restart_mb: 32000 }, env: '0', replaced: false },
+  { name: 'an empty env is unset', body: { committed_mb: 40000, mem_restart_mb: 32000 }, env: '', replaced: true },
+  { name: 'a blank env is unset', body: { committed_mb: 40000, mem_restart_mb: 32000 }, env: '  ', replaced: true },
+];
+
+/* The real /health parser over a canned body, so null vs missing is exercised. */
+const probeOfBody = (body: Record<string, unknown>) => (host: string, port: number) =>
+  probeSidecarHealth(host, port, (async () =>
+    new Response(
+      JSON.stringify({ ok: true, engines: [], protocol_version: 1, ...body }),
+    )) as typeof fetch);
+
+describe('the adopted-sidecar health poll uses the engine\'s own RAM limit (#6793)', () => {
+  beforeEach(() => vi.stubEnv('SIDECAR_ADOPT_MAX_COMMITTED_MB', undefined));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(ADOPT_LIMIT_CASES)('$name', async ({ body, env, replaced }) => {
+    vi.stubEnv('SIDECAR_ADOPT_MAX_COMMITTED_MB', env);
+    let calls = 0;
+    const spawnFn = vi.fn(async (opts: SpawnSidecarOpts) => {
+      calls += 1;
+      if (calls === 1) {
+        opts.onAdoptExisting?.({ host: '127.0.0.1', port: 9000 });
+        return null;
+      }
+      return makeHandle() as SidecarHandle;
+    });
+    const healthProbeFn = vi.fn(probeOfBody(body));
+    const recycleSidecarFn = vi.fn(async () => true);
+    const sup = createSidecarSupervisor({
+      buildOpts: async () => BASE_OPTS,
+      spawnFn,
+      probeFn: vi.fn(async () => true),
+      healthProbeFn,
+      recycleSidecarFn,
+      /* A macrotask, so a watcher that never replaces can't starve the timers. */
+      delayFn: () => new Promise<void>((r) => setImmediate(r)),
+      adoptedPollMs: 1,
+      adoptedHealthPollMs: 1,
+      drainWaitMs: 2,
+      warn: vi.fn(),
+      log: vi.fn(),
+    });
+    await sup.start();
+    await vi.waitFor(() => {
+      if (replaced) expect(spawnFn).toHaveBeenCalledTimes(2);
+      else expect(healthProbeFn.mock.calls.length).toBeGreaterThanOrEqual(3);
+    });
+    await sup.stop();
+    expect(spawnFn).toHaveBeenCalledTimes(replaced ? 2 : 1);
+    expect(recycleSidecarFn).toHaveBeenCalledTimes(replaced ? 1 : 0);
   });
 });

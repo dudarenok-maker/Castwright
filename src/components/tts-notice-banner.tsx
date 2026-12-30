@@ -174,7 +174,7 @@ export function asrLoadFailureRowText(model: string): string {
 
 /* #6426 — its own component so the last restart's outcome is forgotten once
    `ttsDown` clears and this unmounts. Not dismissable. */
-function TtsDownLine({ tripped }: { tripped?: boolean }) {
+function TtsDownLine({ tripped, ramLimit }: { tripped?: boolean; ramLimit?: boolean }) {
   const [restarting, setRestarting] = useState(false);
   const [outcome, setOutcome] = useState<string | null>(null);
 
@@ -196,7 +196,9 @@ function TtsDownLine({ tripped }: { tripped?: boolean }) {
       <p className="inline-flex items-start gap-2 max-w-prose" role="alert">
         <span className="w-1.5 h-1.5 mt-1 rounded-full bg-amber-500 shrink-0" />
         <span>
-          {tripped
+          {ramLimit
+            ? 'The voice engine is down: it kept restarting, the last time because it reached its RAM limit, so it stopped trying. Raise "Hard restart threshold" in Advanced Configuration, or set it to -1 for no limit, then restart Castwright. A SIDECAR_RESTART_MB line in server/.env wins over that field. Until then, the running chapter fails and queued chapters wait.'
+            : tripped
             ? 'The voice engine is down: it kept crashing on a graphics card, so it stopped restarting, and restarting it from here cannot fix that. Check "Voice engine & device" in Advanced Configuration, then restart Castwright. Until then, the running chapter fails and queued chapters wait.'
             : 'The voice engine is down: it stopped trying to restart. The running chapter fails, and queued chapters wait.'}
         </span>
@@ -227,6 +229,8 @@ interface TtsNoticeBannerProps {
   ttsDown?: boolean;
   /** `ttsDown` from a code-43 trip: a restart cannot recover it, so no button. */
   ttsTripped?: boolean;
+  /** The trip's last exit was the hard RAM limit (#6775). */
+  ttsRamLimit?: boolean;
   /** "Analyzer unloaded to free VRAM for TTS." — emerald info line. */
   evictionNotice: string | null;
   /** Rose alert line when a Load/Stop returns {status:'error'} or throws. */
@@ -302,6 +306,7 @@ interface TtsNoticeBannerProps {
 export function TtsNoticeBanner({
   ttsDown,
   ttsTripped,
+  ttsRamLimit,
   evictionNotice,
   loadErrorNotice,
   tripNotice,
@@ -349,7 +354,7 @@ export function TtsNoticeBanner({
   }
   return (
     <div className="max-w-[1500px] mx-auto px-3 sm:px-6 mt-2 flex flex-col gap-1">
-      {ttsDown && <TtsDownLine tripped={ttsTripped} />}
+      {ttsDown && <TtsDownLine tripped={ttsTripped} ramLimit={ttsRamLimit} />}
       {extras && (
         <p
           className={`inline-flex items-start gap-2 text-[11px] max-w-prose ${

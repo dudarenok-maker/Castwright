@@ -92,9 +92,9 @@ export const KNOBS: ConfigKnob[] = [
     env: 'ANALYZER_GEMINI_STRUCTURED_OUTPUT',
     group: 'analyzer-sampling',
     label: 'Gemini structured output',
-    help: '"json" (default) sets responseMimeType application/json only — today\'s request. "schema" also sends the stage schema as responseJsonSchema, reduced to the keywords Gemini documents (length, pattern and non-integer exclusive-minimum constraints are dropped and listed in the debug log). "off" sends neither. Every reply is still validated against the full schema and retried once in every mode. The default moves to "schema" only after on-box measurement.',
-    type: 'enum', options: ['schema', 'json', 'off'],
-    default: 'json', // ← today's Gemini request: responseMimeType only (gemini.ts:729 on 46e62a34)
+    help: '"auto" (default) sends a short stage-2 reply on a gemini- model as "schema" and every other call as "json"; a model Test that recorded "schema" as rejected keeps short replies on "json". The other values apply to every call: "schema" also sends the stage schema as responseJsonSchema, reduced to the keywords Gemini documents (length, pattern and non-integer exclusive-minimum constraints are dropped and listed in the debug log); "json" sets responseMimeType application/json only; "off" sends neither. Every reply is still validated against the full schema and retried once in every mode.',
+    type: 'enum', options: ['auto', 'schema', 'json', 'off'],
+    default: 'auto', // ← #6658; geminiStructuredModes() in analyzer/capabilities.ts resolves it
     apply: 'live', risk: 'medium',
   },
   {
@@ -224,7 +224,7 @@ export const KNOBS: ConfigKnob[] = [
     env: 'STAGE2_OUTPUT_SHAPE',
     group: 'analyzer-chunking',
     label: 'Stage-2 output shape',
-    help: 'What the model returns when it attributes sentences. "full": every sentence with its text. "compact" (default): the server numbers the sentences and the model answers with speakers only, which is much less output; a reply that fails the checks is redone in full. "shadow" is a measurement mode: it runs the compact call and two full calls, uses the first full call, and writes a comparison record per call (about three times the generation cost). "compact" and "shadow" apply to English books analysed by a local model or an OpenAI-compatible endpoint (not Gemini, for now), with the dialogue-structure engine on and the attribution prompt unedited, to chapters without line breaks inside their paragraphs, or whose broken lines can be joined first (PDFs and text files often have them); any other call runs "full".',
+    help: 'What the model returns when it attributes sentences. "full": every sentence with its text. "compact" (default): the server numbers the sentences and the model answers with speakers only, which is much less output; a reply that fails the checks is redone in full. "shadow" is a measurement mode: it runs the compact call and two full calls, uses the first full call, and writes a comparison record per call (about three times the generation cost). "compact" and "shadow" apply to English, German, Spanish, French, Japanese and Chinese books analysed by a local model, English, German, Spanish and French books analysed by Gemini, and English books analysed by an OpenAI-compatible endpoint, with the dialogue-structure engine on and the attribution prompt unedited, to chapters without line breaks inside their paragraphs, or, in English only, whose broken lines can be joined first (PDFs and text files often have them); any other call runs "full".',
     type: 'enum', options: ['full', 'shadow', 'compact'],
     default: 'compact',
     apply: 'live', risk: 'medium',
@@ -667,9 +667,11 @@ export const KNOBS: ConfigKnob[] = [
     env: 'QWEN_BATCH_SIZE',
     group: 'tts-batching',
     label: 'Qwen batch size',
-    help: 'Hard width cap: max sentences packed into one batched Qwen forward. Set to 1 to disable batching entirely (every Qwen sentence becomes its own call). Only affects Qwen — Coqui/Kokoro/Gemini always synth one-per-call.',
+    help: 'Hard width cap: max sentences packed into one batched Qwen forward. Set to 1 to disable batching entirely (every Qwen sentence becomes its own call). Only affects Qwen — Coqui/Kokoro/Gemini always synth one-per-call. The default is 4 on a Mac: about as fast there as 32, with less memory.',
     type: 'integer', min: 1,
     default: 32, // shipped default; read per render by tts/synthesise-chapter.ts
+    platformDefaults: { darwin: 4 }, // #6703 — the codec runs on the CPU on a Mac
+    formerDefaults: [32], // older .env.example files shipped an active 32, so Clean up offers it on a Mac
     apply: 'live', risk: 'medium', // read per render (each chapter start), not at import
   },
   {
@@ -687,9 +689,11 @@ export const KNOBS: ConfigKnob[] = [
     env: 'QWEN_BATCH_SIZE_17B',
     group: 'tts-batching',
     label: 'Qwen 1.7B batch size',
-    help: 'Hard width cap for the 1.7B Quality-tier specifically. Defaults to the same 32 as the 0.6B tier: once the 0.6B base is no longer co-resident (#1162 readiness-gate fix evicts the unused tier), a 1.7B render fits 32/3600 on an 8 GB card (measured peak ~5.7 GB, ~1.7 GB margin under the recycle line) at ~2× real-time. Lower this (and the budget below) on a smaller card if you hit a recycle storm. Only affects 1.7B groups.',
+    help: 'Hard width cap for the 1.7B Quality-tier specifically. Defaults to the same 32 as the 0.6B tier: once the 0.6B base is no longer co-resident (#1162 readiness-gate fix evicts the unused tier), a 1.7B render fits 32/3600 on an 8 GB card (measured peak ~5.7 GB, ~1.7 GB margin under the recycle line) at ~2× real-time. Lower this (and the budget below) on a smaller card if you hit a recycle storm. Only affects 1.7B groups. The default is 4 on a Mac, where this size has not been timed.',
     type: 'integer', min: 1,
     default: 32, // shipped default (matches the 0.6B tier post-#1162); read per render by tts/synthesise-chapter.ts
+    platformDefaults: { darwin: 4 }, // #6703 — same codec as the 0.6B tier
+    formerDefaults: [32], // older .env.example files shipped an active 32, so Clean up offers it on a Mac
     apply: 'live', risk: 'medium', // read per render (each chapter start), not at import
   },
   {
@@ -951,9 +955,9 @@ export const KNOBS: ConfigKnob[] = [
     env: 'SIDECAR_RECYCLE_SOFT_MB',
     group: 'gpu-lifecycle',
     label: 'Soft recycle threshold (MB committed RAM)',
-    help: 'Committed-private RAM (MB) at which the sidecar sets recycle_pending in /health, triggering a clean chapter-boundary recycle rather than a mid-chapter hard exit. 0 = disabled (default). Set a few GB below SIDECAR_RESTART_MB.',
+    help: 'Committed-private RAM (MB) at which the sidecar sets recycle_pending in /health, triggering a clean recycle (between batches or chapters) rather than a mid-chapter hard exit. 0 = disabled (default). Set a few GB below SIDECAR_RESTART_MB.',
     type: 'integer', min: 0,
-    default: 0, // ← _mem_recycle_soft_threshold_mb() default in tts-sidecar/main.py (line 2009, "0")
+    default: 0, // ← _mem_recycle_soft_threshold_mb() default in tts-sidecar/main.py ("0")
     apply: 'restart-sidecar', risk: 'high',
   },
   {
@@ -961,9 +965,9 @@ export const KNOBS: ConfigKnob[] = [
     env: 'SIDECAR_RESTART_MB',
     group: 'gpu-lifecycle',
     label: 'Hard restart threshold (MB committed RAM)',
-    help: 'Committed-private RAM (MB) at which the sidecar self-exits so the supervisor respawns a fresh process (process recycling). 0 = auto (default): uses 70% of total physical RAM when psutil can read it, or disabled when it cannot. Override with an absolute MB value.',
-    type: 'integer', min: 0,
-    default: 0, // ← _mem_restart_threshold_mb() default in tts-sidecar/main.py (line 1985–1996, env unset → auto-calculated; 0 = "auto/unset" sentinel)
+    help: 'Committed-private RAM (MB) at which the sidecar self-exits so the supervisor respawns a fresh process (process recycling). 0 = auto (default): uses 70% of total physical RAM, at least 32000 MB, when psutil can read it, or disabled when it cannot. -1 = off. Any other value is an absolute MB limit.',
+    type: 'integer', min: -1,
+    default: 0, // ← _mem_restart_threshold_mb() in tts-sidecar/main.py (unset or 0 → automatic, below 0 → off)
     apply: 'restart-sidecar', risk: 'high',
   },
   {
@@ -971,9 +975,9 @@ export const KNOBS: ConfigKnob[] = [
     env: 'SIDECAR_VRAM_RECYCLE_SOFT_MB',
     group: 'gpu-lifecycle',
     label: 'Soft VRAM recycle threshold (MB reserved)',
-    help: 'Reserved VRAM (MB) at which the sidecar sets recycle_pending in /health. 0 = auto (default): uses 90% of device total VRAM when readable. Override with an absolute MB value to tune for your card.',
-    type: 'integer', min: 0,
-    default: 0, // ← _vram_recycle_soft_threshold_mb() default in tts-sidecar/main.py (line 1949–1957, env unset → _VRAM_SOFT_FRACTION×total; 0 = "auto/unset" sentinel)
+    help: 'Reserved VRAM (MB) at which the sidecar sets recycle_pending in /health. 0 = auto (default): uses 90% of device total VRAM when readable. -1 = off. Any other value is an absolute MB limit, to tune for your card.',
+    type: 'integer', min: -1,
+    default: 0, // ← _vram_recycle_soft_threshold_mb() in tts-sidecar/main.py (unset or 0 → _VRAM_SOFT_FRACTION×total, below 0 → off)
     apply: 'restart-sidecar', risk: 'high',
   },
   {
@@ -981,9 +985,9 @@ export const KNOBS: ConfigKnob[] = [
     env: 'SIDECAR_VRAM_RESTART_MB',
     group: 'gpu-lifecycle',
     label: 'Hard VRAM restart threshold (MB reserved)',
-    help: 'Reserved VRAM (MB) at which the sidecar self-exits so the supervisor respawns a fresh CUDA context (the only thing that resets a spilled/fragmented VRAM pool). 0 = auto (default): uses 98% of device total VRAM when readable. Override with an absolute MB value.',
-    type: 'integer', min: 0,
-    default: 0, // ← _vram_restart_threshold_mb() default in tts-sidecar/main.py (line 1966–1974, env unset → _VRAM_HARD_FRACTION×total; 0 = "auto/unset" sentinel)
+    help: 'Reserved VRAM (MB) at which the sidecar self-exits so the supervisor respawns a fresh CUDA context (the only thing that resets a spilled/fragmented VRAM pool). 0 = auto (default): uses 98% of device total VRAM when readable. -1 = off (the separate per-card check at 98% stays on). Any other value is an absolute MB limit.',
+    type: 'integer', min: -1,
+    default: 0, // ← _vram_restart_threshold_mb() in tts-sidecar/main.py (unset or 0 → _VRAM_HARD_FRACTION×total, below 0 → off)
     apply: 'restart-sidecar', risk: 'high',
   },
   {
@@ -1365,6 +1369,15 @@ export const KNOBS: ConfigKnob[] = [
     apply: 'live', risk: 'low',
   },
 ];
+
+/** The default that applies on `platform`. The frontend mock catalogue loads this module in
+    the browser, which has no `process`, so it gets the static `default`. */
+export function knobDefault(
+  knob: ConfigKnob,
+  platform = typeof process === 'undefined' ? undefined : process.platform,
+): number | boolean | string {
+  return (platform && knob.platformDefaults?.[platform]) ?? knob.default;
+}
 
 export function allKnobs(): ConfigKnob[] {
   return KNOBS;

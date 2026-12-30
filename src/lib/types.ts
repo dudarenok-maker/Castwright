@@ -8,6 +8,20 @@ export type Character = components['schemas']['Character'] & {
      mergeSeriesCast for the notLinkedTo guard + the approve home-book. */
   sourceBookId?: string;
   sourceBookTitle?: string;
+  /* #6604 — what tells merged rows apart: two can share `id`. Set by mergeSeriesCast, never saved. */
+  rowKey?: string;
+  /* #6604 — set by mergeSeriesCast on a merged row, never saved. */
+  someWithoutVoice?: true;
+  voicesDifferNoneHere?: true;
+  clonedNoneHere?: true;
+  linkedVoiceOnly?: true;
+  keepsClone?: true;
+  /* #6604 — also from mergeSeriesCast: the characters a merged row stands for, its first one
+     first, and the ones on other rows whose voice an approve of it changes too, or already a
+     new design for it, before any approve. */
+  members?: Character[];
+  alsoReaches?: Character[];
+  designReaches?: Character[];
 };
 /* `phase` is a UI-only sub-state set from the `chapter_assembling`,
    `chapter_verifying`, `chapter_recovering`, and `chapter_preparing_voice` SSE
@@ -77,6 +91,9 @@ export type MatchFactor = components['schemas']['MatchFactor'];
    `FailureCode` enum. */
 export type GenerationTick = Omit<components['schemas']['GenerationTick'], 'errorCode'> & {
   errorCode?: components['schemas']['FailureCode'] | 'book-busy';
+  /** #6724 — set by the stream runner, not the server: a finished chapter
+      replayed as the stream opened, which this tab already showed as done. */
+  replayed?: boolean;
 };
 export type ChapterAudio = components['schemas']['ChapterAudio'];
 export type UploadResponse = components['schemas']['UploadResponse'];

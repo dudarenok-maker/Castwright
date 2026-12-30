@@ -486,13 +486,18 @@ export const STEPS = [
          Same shape as the runtime-read pin that went inert under
          `vitest --changed` in #1847. */
       /* The rest are imported or read by the tests from outside the glob (#6562).
-         The two .mjs files write the sentences reset-guard.js holds copies of. */
+         mac-support.mjs, nvidia-driver.mjs and accelerator-profile.mjs write the sentences
+         reset-guard.js stops on. run-step.js imports venv-migration.mjs, and its test reads
+         the runtime-entry list it copies from venv.ts (#6548). */
       extraFiles: [
         'pinokio.js',
         'scripts/run-pinokio-tests.mjs',
         'package.json',
         'server/tts-sidecar/scripts/mac-support.mjs',
         'server/tts-sidecar/scripts/nvidia-driver.mjs',
+        'server/tts-sidecar/scripts/accelerator-profile.mjs',
+        'server/tts-sidecar/scripts/venv-migration.mjs',
+        'server/src/diagnostics/venv.ts',
         'scripts/git-env.mjs',
         'server/.env.example',
         'public/icon-512.png',
@@ -640,6 +645,10 @@ export const STEPS = [
            to the doc (exactly the shape the guard exists to catch) reported [cached] /
            out of scope, so a stale stem list merged green and broke the next server PR. */
         'docs/testing/6028-embedded-quote-calibration.md',
+        /* #6708: analysis-cache-rebuild.test.ts loads the Generate view's stale check at RUNTIME
+           by a computed path, so a diff to these two is invisible to the globs above. */
+        'src/lib/stale-chapters.ts',
+        'src/lib/audio-tags.ts',
       ],
       includeLockfiles: ['server'],
     },

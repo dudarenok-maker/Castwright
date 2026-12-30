@@ -1,7 +1,8 @@
 /* #4013 (plan 302) — `npm --prefix server run fonts:cover`.
 
      (no flag)          download the CJK cover fonts that are missing
-     --best-effort      the same, but always exit 0 (install scripts)
+     --best-effort      the same, but always exit 0 (install scripts), and print
+                        nothing that stops a Pinokio script
      --verify-manifest  prove cjk-manifest.json against the real downloads
      --manifest <file>  read another manifest (tests) */
 
@@ -72,8 +73,36 @@ async function verifyManifest(manifest: CjkManifest): Promise<boolean> {
   }
 }
 
+/** #6548 — Pinokio stops a script whose output matches `error:` or `errno `, and reads
+    no exit code, so a best-effort run rewrites both in everything it prints. Done on the
+    streams, not in the printing code, which the server's start shares. Returns the undo. */
+function hideStopPatterns(): () => void {
+  const undo = [process.stdout, process.stderr].map((stream) => {
+    const write = stream.write;
+    stream.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
+      const text = String(chunk)
+        .replace(/(error):/gi, '$1 -')
+        .replace(/(errno) /gi, '$1=');
+      return (write as (...args: unknown[]) => boolean).call(stream, text, ...rest);
+    }) as typeof stream.write;
+    return () => {
+      stream.write = write;
+    };
+  });
+  return () => undo.forEach((restore) => restore());
+}
+
 /** Returns the exit code. */
 export async function runFontInstallCli(argv: string[]): Promise<number> {
+  const restore = argv.includes('--best-effort') ? hideStopPatterns() : undefined;
+  try {
+    return await run(argv);
+  } finally {
+    restore?.();
+  }
+}
+
+async function run(argv: string[]): Promise<number> {
   const bestEffort = argv.includes('--best-effort');
   try {
     try {

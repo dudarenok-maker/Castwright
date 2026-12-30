@@ -103,6 +103,14 @@ describe('diagnoseSidecar', () => {
     expect(r.action).toBeUndefined();
   });
 
+  it('a trip caused by the RAM limit names it, not the device assignment (#6775)', () => {
+    const r = diagnoseSidecar({ ...READY, supervisorTripped: true, supervisorRamLimit: true });
+    expect(r).toMatchObject({ status: 'fail', cause: 'supervisor-tripped' });
+    expect(`${r.message} ${r.remediation}`).toMatch(/RAM limit.*SIDECAR_RESTART_MB.*-1/);
+    expect(r.remediation).not.toMatch(/device assignment/);
+    expect(r.action).toBeUndefined();
+  });
+
   it('supervisor-exhausted takes priority over supervisor-tripped when both are somehow true', () => {
     const r = diagnoseSidecar({ ...READY, supervisorExhausted: true, supervisorTripped: true });
     expect(r.cause).toBe('supervisor-exhausted');

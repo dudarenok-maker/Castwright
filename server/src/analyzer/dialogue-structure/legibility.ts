@@ -1,12 +1,16 @@
 import type { LanguageConventions } from './types.js';
 import { conventionsFor } from './lang/index.js';
+import { AUDIO_TAG_RUN } from '../../parsers/audio-tags.js';
 
 const DASH = String.raw`(?:&mdash;|&ndash;|[-–—])`;
 /* A dialogue turn opening mid-paragraph: sentence-final punctuation (or a
    colon, which introduces speech) + dash + uppercase. The uppercase lookahead
    is what excludes intra-word hyphens (где-то) and punctuation dashes followed
-   by lowercase. */
-const TURN_IN_PARAGRAPH = new RegExp(String.raw`(?:[.!?…:])\s+${DASH}\s+(?=\p{Lu})`, 'gu');
+   by lowercase. The importer's tag may stand on either side of the dash. */
+const TURN_IN_PARAGRAPH = new RegExp(
+  String.raw`(?:[.!?…:])\s+${AUDIO_TAG_RUN}${DASH}\s+${AUDIO_TAG_RUN}(?=\p{Lu})`,
+  'gu',
+);
 
 /** Worst-paragraph merged-turn count for one chapter — the largest number of
     dialogue turns found inside any single paragraph. Every non-blank
@@ -44,9 +48,8 @@ export function measureChapterLegibility(
 /** Merged-turn count at or above which a chapter's paragraph structure is
     treated as degraded. PROVISIONAL (owner decision 3, 2026-11-15): calibrated
     on one real clean ru book plus the authored fixtures (#2267 §2.2). The
-    library-wide false-positive scan of on-box register row B110
-    (added at the end of the #2254 chain) is the calibration that will confirm
-    it; the provisional label is dropped only when that scan finds no breach in
+    library-wide false-positive scan (2026-11-22, #2254) did not confirm it;
+    the label stays. It is dropped only when such a scan finds no breach in
     any scanned book AND at least one clean, dialogue-dense ru dash book
     (owner decisions 13, 15, 17, 21). */
 export const MERGED_TURNS_DEGRADED = 10;

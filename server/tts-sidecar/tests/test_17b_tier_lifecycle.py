@@ -62,6 +62,8 @@ def _wire(monkeypatch, qwen, devices_fn, steps=None):
     monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: None)
     monkeypatch.setattr(main, "SPK", object())
     monkeypatch.setattr(main, "ASR", object())
+    # NVML ignores CUDA_VISIBLE_DEVICES, so this would read the box's real card.
+    monkeypatch.setattr(main.PlacementController, "_foreign_pid_holds_device", staticmethod(lambda key: None))
     # The PRODUCTION controller (real own_resident_tier hook, real ladder, real
     # _is_resident, which is blind to _base17); only the probe/footprints/ledger
     # are swapped. This is what makes the tests red on `main` by eviction, and
@@ -456,6 +458,8 @@ def test_m5_a_plain_1_7b_synth_does_not_receive_the_0_6b_credit(monkeypatch, cap
     warning that names the need without the 0.6B credit."""
     qwen = _fake_qwen(weights_mb=3900, base_mb=BASE_MB)
     pc = _tight_wire(monkeypatch, qwen)
+    nvml_loads: list = []
+    monkeypatch.setattr(main, "_load_pynvml", lambda: nvml_loads.append("load"))
 
     async def body():
         async with pc.reservation("qwen", "1.7b", {}, cpu_capable=False, heavy=True, retry=True) as adm:
@@ -466,6 +470,7 @@ def test_m5_a_plain_1_7b_synth_does_not_receive_the_0_6b_credit(monkeypatch, cap
     assert adm == {"device": "cuda:0"}
     assert [m for m in caplog.messages if f"needs {6144 - 3900} MiB" in m]
     assert qwen._base17 is not None
+    assert nvml_loads == [], "the test reached the real NVML, which ignores CUDA_VISIBLE_DEVICES"
 
 
 def test_m6_a_mint_after_design_full_cast_is_admitted_evicts_voicedesign_and_keeps_the_0_6b(monkeypatch):
@@ -775,6 +780,85 @@ def test_base17_weights_are_measured_at_load(monkeypatch):
     monkeypatch.setattr(main, "_maybe_compile_codec", lambda m, t: None)
     q._ensure_base17_loaded()
     assert q._base17_weights_mb == 3900
+
+
+def _wire_cold_load(monkeypatch, q):
+    """Let `q._ensure_base17_loaded()` run its cold path with no torch or model.
+    Returns the object the stubbed loader hands back."""
+    import types
+
+    loaded = object()
+    q._cold_load_lock = threading.Lock()
+    q._device_pref = "cuda:0"
+    q._ensure_device_resolved = lambda: None
+    monkeypatch.setitem(sys.modules, "torch", types.ModuleType("torch"))
+    monkeypatch.setattr(q, "_load_qwen_model", lambda name: loaded, raising=False)
+    monkeypatch.setattr(main, "_install_codec_timing", lambda m: None)
+    monkeypatch.setattr(main, "_maybe_compile_codec", lambda m, t: None)
+    monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: None)
+    return loaded
+
+
+def test_a_load_after_a_long_idle_survives_the_next_idle_check(monkeypatch):
+    q = _fake_qwen(resident=False)
+    loaded = _wire_cold_load(monkeypatch, q)
+    q._base17_last_used = 0.0
+    q._ensure_base17_loaded()
+    assert q.maybe_free_idle_base17(120.0) is False
+    assert q._base17 is loaded
+
+
+def test_a_load_after_a_long_idle_survives_a_watchdog_tick(monkeypatch):
+    main._render_leases.clear()
+    q = _fake_qwen(resident=False)
+    loaded = _wire_cold_load(monkeypatch, q)
+    q._ensure_base17_loaded()
+    q.maybe_free_idle_design = lambda ttl: False
+    _run_one_watchdog_tick(monkeypatch, q)
+    assert q._base17 is loaded
+
+
+def test_a_freshly_loaded_base17_is_still_freed_once_it_idles_past_the_ttl(monkeypatch):
+    q = _fake_qwen(resident=False)
+    _wire_cold_load(monkeypatch, q)
+    q._ensure_base17_loaded()
+    q._base17_last_used -= 121.0
+    assert q.maybe_free_idle_base17(120.0) is True
+    assert q._base17 is None
+
+
+def test_the_stamp_is_written_before_the_model_is_published(monkeypatch):
+    seen = []
+
+    class Spy(main.QwenEngine):
+        def __setattr__(self, name, value):
+            if name == "_base17" and value is not None:
+                seen.append(self._base17_last_used)
+            object.__setattr__(self, name, value)
+
+    q = object.__new__(Spy)
+    q.__dict__.update(_fake_qwen(resident=False).__dict__)
+    _wire_cold_load(monkeypatch, q)
+    before = main.time.monotonic()
+    q._ensure_base17_loaded()
+    assert len(seen) == 1
+    assert seen[0] >= before
+
+
+def test_the_ttl_counts_from_the_end_of_a_slow_load(monkeypatch):
+    q = _fake_qwen(resident=False)
+    loaded = _wire_cold_load(monkeypatch, q)
+    clock = [1000.0]
+    monkeypatch.setattr(main.time, "monotonic", lambda: clock[0])
+
+    def slow_load(_name):
+        clock[0] += 300.0  # a first load can outlast the 120 s TTL
+        return loaded
+
+    monkeypatch.setattr(q, "_load_qwen_model", slow_load, raising=False)
+    q._ensure_base17_loaded()
+    assert q.maybe_free_idle_base17(120.0) is False
+    assert q._base17 is loaded
 
 
 def test_unreadable_model_measures_zero_and_falls_back_to_the_constant(monkeypatch):

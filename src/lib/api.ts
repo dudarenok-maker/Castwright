@@ -86,6 +86,7 @@ import { FRONTEND_ACCOUNT_DEFAULTS } from './account-defaults';
 import { MAX_CLONE_TRANSCRIPT_CHARS } from './clone-transcript-limit';
 import { ANALYSIS_STREAM_FAILED, ANALYSIS_STREAM_NO_RESULT } from './analysis-stream-codes';
 import { endpointModelId, engineForModelId, parseEndpointModelId, type AnalysisEngine } from './model-id';
+import { AUDIO_TAGS } from './audio-tags';
 import { structuredOutputLabel } from './structured-output-label';
 import { wrongRouteSuffix } from './analyzer-endpoints';
 import { requestControlsLabelParts } from './extra-params';
@@ -456,6 +457,8 @@ export interface SeriesRosterResponse {
    Each character also carries `sourceBookId`/`sourceBookTitle` provenance. */
 export interface SeriesCastResponse {
   characters: import('./types').Character[];
+  /* Titles of the series' books that cannot be read (#6601). An older server does not send it. */
+  unreadableBooks?: string[];
 }
 /* POST /api/books/:bookId/cast/add-from-roster — add a new local
    character pulled from a prior series-mate's cast. Used by the
@@ -603,6 +606,9 @@ export interface DesignQwenVoiceArgs {
       `<base>__<emotion>` with an emotion-augmented instruct; the server records
       it on `overrideTtsVoices.qwen.variants[emotion]`. Omit for the base voice. */
   emotion?: Emotion;
+  /** #6601 -- the series re-voice window: a book of the series that cannot be read does not
+      refuse the design; the character moves to a voice that book cannot be on. */
+  moveOffUnreadable?: boolean;
 }
 
 export interface DesignQwenVoiceResponse {
@@ -647,6 +653,8 @@ export interface PromoteQwenVoiceResponse {
 export interface VoiceOverrideScope {
   scope?: 'series' | 'workspace' | 'book';
   bookId?: string;
+  /** The character of `bookId` the write starts at: more than one can be on the voice id (#6604). */
+  characterId?: string;
 }
 export interface StreamArgs {
   bookId: string;
@@ -861,7 +869,7 @@ export interface SetVoiceOverrideResponse {
   castVoices?: CastVoice[];
 }
 
-async function mockSetVoiceOverride(
+export async function mockSetVoiceOverride(
   voiceId: string,
   override: BaseVoice | null,
   opts?: VoiceOverrideScope,
@@ -869,8 +877,14 @@ async function mockSetVoiceOverride(
   await wait(20);
   const prev = opts?.bookId ? MOCK_BOOK_STATES.get(opts.bookId) : undefined;
   if (!prev?.cast) return {};
+  const { bookId } = prev.state;
+  const start = prev.cast.characters.find((c) => c.id === opts?.characterId);
+  /* #6604 — "Not the same character" as the one the write starts at, on either row. */
+  const apart = (a: Character, b: Character) =>
+    !!a.notLinkedTo?.some((p) => p.bookId === bookId && p.characterId === b.id);
   const characters = prev.cast.characters.map((c) => {
     if ((opts?.scope === 'book' ? c.id : (c.voiceId ?? c.id)) !== voiceId) return c;
+    if (start && (apart(start, c) || apart(c, start))) return c;
     if (!override) return { ...c, overrideTtsVoices: undefined };
     const { engine, name } = override;
     return { ...c, ttsEngine: engine, overrideTtsVoices: { ...c.overrideTtsVoices, [engine]: { name } } };
@@ -962,11 +976,13 @@ export async function mockImportManuscript({ text, file, fileName }: UploadArgs)
   /* #2254 notice A — mirrors MERGED_TURNS_DEGRADED (10) and TURN_IN_PARAGRAPH in
      server/src/analyzer/dialogue-structure/legibility.ts (source of truth), so e2e can
      seed the confirm-view merged-paragraph Heads-up without a server. */
+  const tagRun = `(?:\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*)*`;
+  const turnInParagraph = new RegExp(`[.!?…:]\\s+${tagRun}(?:—|–|-)\\s+${tagRun}(?=\\p{Lu})`, 'gu');
   const mockParagraphsMerged =
     mockLanguage === 'ru' &&
     effectiveText
       .split('\n')
-      .some((line) => (line.match(/[.!?…:]\s+(?:—|–|-)\s+(?=\p{Lu})/gu) ?? []).length >= 10);
+      .some((line) => (line.match(turnInParagraph) ?? []).length >= 10);
   const candidate = {
     format: (inferFormat(effectiveName ?? undefined) ?? 'markdown') as UploadResponse['format'],
     title,
@@ -2434,9 +2450,10 @@ async function realSetVoiceOverride(
   override: BaseVoice | null,
   opts?: VoiceOverrideScope,
 ): Promise<SetVoiceOverrideResponse> {
-  const body: { override: BaseVoice | null; scope?: string; bookId?: string } = { override };
+  const body: { override: BaseVoice | null } & VoiceOverrideScope = { override };
   if (opts?.scope) body.scope = opts.scope;
   if (opts?.bookId) body.bookId = opts.bookId;
+  if (opts?.characterId) body.characterId = opts.characterId;
   const res = await fetch(`/api/voices/${encodeURIComponent(voiceId)}/override`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -2505,10 +2522,15 @@ async function realSetVoiceOverrideLinked(
       body: JSON.stringify({ override }),
     },
   );
-  if (!res.ok)
-    throw new Error(
-      `Linked voice override failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+  if (!res.ok) {
+    let detail = '';
+    try {
+      detail = ((await res.json()) as { error?: string }).error ?? '';
+    } catch {
+      /* not json */
+    }
+    throw new Error(detail || `The voice could not be saved (${res.status}).`);
+  }
   return res.json();
 }
 
@@ -2517,7 +2539,7 @@ async function realDesignQwenVoice(
   characterId: string,
   args: DesignQwenVoiceArgs,
 ): Promise<DesignQwenVoiceResponse> {
-  const { persona, sampleVoiceId, modelKey, preview, emotion } = args;
+  const { persona, sampleVoiceId, modelKey, preview, emotion, moveOffUnreadable } = args;
   const res = await fetch(
     `/api/books/${encodeURIComponent(bookId)}/cast/${encodeURIComponent(characterId)}/design-voice`,
     {
@@ -2529,6 +2551,7 @@ async function realDesignQwenVoice(
         modelKey,
         ...(preview ? { preview: true } : {}),
         ...(emotion ? { emotion } : {}),
+        ...(moveOffUnreadable ? { moveOffUnreadable: true } : {}),
       }),
     },
   );
@@ -7797,6 +7820,8 @@ export interface SidecarHealth {
   ttsDown?: boolean;
   /* `ttsDown` because of a code-43 trip, which the restart route cannot recover. */
   ttsTripped?: boolean;
+  /** Set with `ttsTripped` when the RAM limit caused the last exit (#6775). */
+  ttsRamLimit?: boolean;
   /* #6319 — where the graphics card library for Whisper stands. Present only
      when Whisper is set to the card and there is something to say. */
   whisperGpu?: {
@@ -8597,7 +8622,7 @@ async function realTestSyncFolderPath(path: string): Promise<SyncFolderProbeResu
   return res.json();
 }
 
-async function mockPutGeminiKey(key: string | null): Promise<UserSettings> {
+export async function mockPutGeminiKey(key: string | null): Promise<UserSettings> {
   await wait(50);
   /* apiKeyStatus is marked readonly in the generated type, but the mock
      needs to flip it from save to save. Rebuild the cached fixture via a
@@ -9734,7 +9759,7 @@ const mockSidecarVenvMissing: BlockerDiagnosis = {
   cause: 'venv-missing',
   message: 'Voice engine runtime not set up.',
   remediation:
-    'Set up the voice engine runtime — a one-time download that takes about 8 GB of disk space for NVIDIA, 16 GB for AMD and 2 GB for CPU.',
+    'Set up the voice engine runtime — a one-time download that takes about 8 GB of disk space for NVIDIA, up to 19 GB for AMD and 2 GB for CPU.',
   action: { kind: 'venv-bootstrap', label: 'Set up the voice engine runtime' },
 };
 
@@ -10410,7 +10435,7 @@ export async function mockGetAnalyzerModels(_refresh = false, source: MockCatalo
   };
   if (g.__SEED_ANALYZER_CATALOG__) return g.__SEED_ANALYZER_CATALOG__;
   const capabilities = { ...(source.analyzerCapabilitiesByModel ?? {}), ...(g.__SEED_ANALYZER_CAPABILITIES__ ?? {}) };
-  const entry = (id: string, engine: AnalyzerCatalogEntry['engine'], model: string, mode: StructuredOutputMode, droppedIfSchema: string[], offered: readonly MockReasoningLevel[]): AnalyzerCatalogEntry => {
+  const entry = (id: string, engine: AnalyzerCatalogEntry['engine'], model: string, mode: StructuredOutputMode, droppedIfSchema: string[], offered: readonly MockReasoningLevel[], shortMode?: StructuredOutputMode): AnalyzerCatalogEntry => {
     const serverUrl = mockServerUrlFor(id, source).replace(/\/+$/, '');
     const stored = capabilities[id];
     const record = stored && stored.serverUrl.replace(/\/+$/, '') === serverUrl ? stored : undefined;
@@ -10419,7 +10444,13 @@ export async function mockGetAnalyzerModels(_refresh = false, source: MockCatalo
     /* The levels the Test probes besides the control's: Ollama tests all six (named ones included);
        Gemini and endpoints test what they offer, less `model-default`. */
     const otherTestableLevels = engine === 'local' ? 5 : offered.filter((l) => l !== 'model-default').length;
-    const outcome = record?.structuredOutput[mode]?.[level] ?? (mode === 'off' && record?.control.ok ? 'accepted' : undefined);
+    const verdict = (m: StructuredOutputMode) => {
+      const outcome = record?.structuredOutput[m]?.[level] ?? (m === 'off' && record?.control.ok ? 'accepted' : undefined);
+      return outcome && record ? { outcome, outcomeTestedAt: record.testedAt } : {};
+    };
+    /* #6658 — the server's `auto` on a gemini- model: the short stage-2 reply has its own mode. */
+    const shortReply = shortMode ? { mode: shortMode, label: structuredOutputLabel(shortMode, [], record, level), ...verdict(shortMode) } : undefined;
+    const modeLabel = structuredOutputLabel(mode, dropped, record, level);
     return {
       id,
       label: model,
@@ -10429,11 +10460,11 @@ export async function mockGetAnalyzerModels(_refresh = false, source: MockCatalo
       structuredOutput: {
         mode,
         dropped,
-        label: structuredOutputLabel(mode, dropped, record, level),
-        ...(outcome ? { outcome } : {}),
-        ...(outcome && record ? { outcomeTestedAt: record.testedAt } : {}),
+        label: shortReply && shortReply.outcome !== 'rejected' ? `${modeLabel} (short replies: ${shortReply.label})` : modeLabel,
+        ...verdict(mode),
+        ...(shortReply ? { shortReply } : {}),
       },
-      testPlan: { configured: mode === 'off' ? 1 : 2, all: 1 + otherTestableLevels + 2, attempts: engine === 'local' ? 1 : 3 },
+      testPlan: { configured: (mode === 'off' ? 1 : 2) + (shortMode ? 1 : 0), all: 1 + otherTestableLevels + 2, attempts: engine === 'local' ? 1 : 3 },
       offeredReasoningLevels: [...offered],
       requestControlLabelParts: requestControlsLabelParts(
         engine === 'local' ? 'ollama' : engine,
@@ -10447,7 +10478,7 @@ export async function mockGetAnalyzerModels(_refresh = false, source: MockCatalo
     groups: [
       { kind: 'ollama', id: 'ollama', label: 'Local Ollama', status: 'ok', models: [entry('qwen3.5:4b', 'local', 'qwen3.5:4b', 'schema', [], mockOllamaOffered('qwen3.5:4b', capabilities))] },
       source.apiKeyStatus === 'set'
-        ? { kind: 'gemini', id: 'gemini', label: 'Gemini API', status: 'ok', models: [entry('gemini-3.5-flash-lite', 'gemini', 'gemini-3.5-flash-lite', 'json', [], MOCK_GEMINI_LEVELS['gemini-3.5-flash-lite'])] }
+        ? { kind: 'gemini', id: 'gemini', label: 'Gemini API', status: 'ok', models: [entry('gemini-3.5-flash-lite', 'gemini', 'gemini-3.5-flash-lite', 'json', [], MOCK_GEMINI_LEVELS['gemini-3.5-flash-lite'], 'schema')] }
         : { kind: 'gemini', id: 'gemini', label: 'Gemini API', status: 'fallback', models: [] },
       ...(source.analyzerEndpoints ?? []).map((e) => ({
         kind: 'endpoint' as const,
@@ -10466,7 +10497,8 @@ export async function mockTestAnalyzerModel(body: AnalyzerModelTestRequest): Pro
   await wait(60);
   const seeded = (globalThis as unknown as { __SEED_TEST_OUTCOME__?: 'enforced' | 'ignored' | 'rejected' }).__SEED_TEST_OUTCOME__ ?? 'enforced';
   const catalog = await mockGetAnalyzerModels(false);
-  const mode = catalog.groups.flatMap((x) => x.models).find((m) => m.id === body.modelId)?.structuredOutput.mode ?? 'schema';
+  const configured = catalog.groups.flatMap((x) => x.models).find((m) => m.id === body.modelId)?.structuredOutput;
+  const modes = configured ? [configured.mode, ...(configured.shortReply ? [configured.shortReply.mode] : [])] : (['schema'] as const);
   const level = mockLevelKey(body.modelId);
   const record: ModelCapabilityRecord = {
     serverUrl: mockServerUrlFor(body.modelId, MOCK_USER_SETTINGS),
@@ -10475,7 +10507,7 @@ export async function mockTestAnalyzerModel(body: AnalyzerModelTestRequest): Pro
     structuredOutput:
       body.scope === 'all'
         ? { schema: { [level]: seeded }, json: { [level]: 'accepted' }, off: { [level]: 'accepted' } }
-        : { [mode]: { [level]: mode === 'schema' ? seeded : 'accepted' } },
+        : Object.fromEntries(modes.map((m) => [m, { [level]: m === 'schema' ? seeded : 'accepted' }])),
     reasoning: { [level]: 'accepted' },
   };
   Object.assign(MOCK_USER_SETTINGS, {

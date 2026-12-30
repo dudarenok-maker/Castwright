@@ -115,6 +115,8 @@ const BODY_GROUP_HEADING_REGEX = /^### ([A-Z])(\d+) · /gm;
 
 export function parseBodyGroupCounts(mdText) {
   const counts = new Map();
+  // Seed every group, so one whose last row left is rewritten to 0.
+  for (const m of mdText.matchAll(/^## Group ([A-Z])\b/gm)) counts.set(m[1], 0);
   for (const m of mdText.matchAll(BODY_GROUP_HEADING_REGEX)) {
     const letter = m[1];
     counts.set(letter, (counts.get(letter) ?? 0) + 1);

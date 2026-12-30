@@ -509,6 +509,90 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     expect(segFile.segments[1].qaRetries).toBeGreaterThan(0);
   });
 
+  it('#6724 — the repaired segment takes the new take\'s render stamps; one not set is removed', async () => {
+    synthesiseChapterMock.mockReset();
+    synthesiseChapterMock.mockImplementation(async () => ({
+      pcm: tone(0.5, 12000),
+      sampleRate: SR,
+      segments: [{ textHash: 'newhash' }],
+    }));
+    const { bookId: id, chapterSlug, bookTitle } = await scaffoldVerdictBook('Stamped Story');
+    const bookDir = join(workspaceRoot, 'books', 'Verdict Author', 'Standalones', bookTitle);
+    const segPath = join(audioDirFn(bookDir), `${chapterSlug}.segments.json`);
+    const file = JSON.parse(readFileSync(segPath, 'utf8'));
+    for (const seg of file.segments) {
+      Object.assign(seg, { textHash: 'oldhash', instructHash: 'oldinstruct', quarantined: true });
+    }
+    writeFileSync(segPath, JSON.stringify(file));
+
+    const res = await request(app)
+      .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
+      .send({ dryRun: false, modelKey: 'kokoro-v1' });
+    expect(res.text).toContain('qa_repair_complete');
+
+    const [untouched, repaired] = JSON.parse(readFileSync(segPath, 'utf8')).segments;
+    expect(untouched).toMatchObject({ textHash: 'oldhash', instructHash: 'oldinstruct', quarantined: true });
+    expect(repaired.textHash).toBe('newhash');
+    expect(repaired.instructHash).toBeUndefined();
+    expect(repaired.quarantined).toBeUndefined();
+  });
+
+  it('#6724 — the stamps are those of the spliced take, not of a later worse one', async () => {
+    synthesiseChapterMock.mockReset();
+    const takes = [
+      { textHash: 'first', quarantined: true },
+      /* A decode-cap hit adds a QA reason, so this take loses to the first. */
+      { textHash: 'second', decodeCapHit: true },
+    ];
+    synthesiseChapterMock.mockImplementation(async () => ({
+      pcm: Buffer.alloc(SR),
+      sampleRate: SR,
+      segments: [takes[synthesiseChapterMock.mock.calls.length - 1]],
+    }));
+    const { bookId: id, chapterSlug, bookTitle } = await scaffoldVerdictBook('Two Takes Story');
+
+    const res = await request(app)
+      .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
+      .send({ dryRun: false, modelKey: 'kokoro-v1', maxRerecords: 2 });
+    expect(res.text).toContain('qa_repair_complete');
+
+    expect(synthesiseChapterMock).toHaveBeenCalledTimes(2);
+    const repaired = readSegmentsJson(bookTitle, chapterSlug).segments[1];
+    expect(repaired).toMatchObject({ textHash: 'first', quarantined: true });
+    expect(repaired).not.toHaveProperty('decodeCapHit');
+  });
+
+  it('#6724 — a sentence with no audio keeps the repaired line marked as edited', async () => {
+    synthesiseChapterMock.mockReset();
+    synthesiseChapterMock.mockImplementation(async () => ({
+      pcm: tone(0.5, 12000),
+      sampleRate: SR,
+      segments: [{ textHash: 'newhash' }],
+    }));
+    const { bookId: id, chapterSlug, bookTitle } = await scaffoldVerdictBook('Split Story');
+    const segPath = join(
+      audioDirFn(join(workspaceRoot, 'books', 'Verdict Author', 'Standalones', bookTitle)),
+      `${chapterSlug}.segments.json`,
+    );
+    const file = JSON.parse(readFileSync(segPath, 'utf8'));
+    file.segments[1].textHash = 'oldhash';
+    writeFileSync(segPath, JSON.stringify(file));
+    VERDICT_SENTENCES.push({ ...VERDICT_SENTENCES[0], id: 3, text: 'Never heard.' });
+
+    try {
+      const res = await request(app)
+        .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
+        .send({ dryRun: false, modelKey: 'kokoro-v1' });
+      expect(res.text).toContain('qa_repair_complete');
+    } finally {
+      VERDICT_SENTENCES.pop();
+    }
+
+    expect(readSegmentsJson(bookTitle, chapterSlug).segments[1]).toMatchObject({
+      textHash: 'missing-audio',
+    });
+  });
+
   /* #4066 — a QA repair re-synthesises on the GPU but never enters
      generation's inFlightByBook, so the route's own `registerSplice` is the
      only thing that makes the VRAM-eviction gate see it. Hold the mocked synth

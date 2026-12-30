@@ -2510,6 +2510,14 @@ paths:
                 modelKey: { type: string }
                 preview: { type: boolean }
                 emotion: { type: string }
+                moveOffUnreadable:
+                  type: boolean
+                  description: |
+                    #6601 -- sent by the series re-voice window. When a book of the series cannot
+                    be read and may use the voice this base design would overwrite, the character
+                    (with the rows that follow it) first moves to a copy, so that book's voice file
+                    is left as it is. Without it such a design answers 500 and names the book
+                    (#6429). No effect on a variant or a preview.
       responses:
         '200':
           description: The designed voice
@@ -3596,6 +3604,16 @@ paths:
                     scope, or the one book of `scope: 'book'`. Required for
                     both. With `book` or `workspace` it also names the book whose
                     `castVoices` the answer carries (#6259).
+                characterId:
+                  type: string
+                  description: |
+                    The character of `bookId` the write starts at (#6604).
+                    Two characters of a book can be on one voice id, and a
+                    character marked "Not the same character" as this one, or
+                    kept apart from it by "Don't reuse", is not written. Left
+                    out, or not in that book: the first of its characters on
+                    the voice id. Not read with `scope: 'book'`, where the
+                    path parameter names the character.
       responses:
         '204':
           description: >-
@@ -3674,8 +3692,8 @@ paths:
       description: |
         Name/alias-aware series voice write used by the rebaseline approve
         (plan 122). Writes the override to every member book of the
-        character's group. 207 when any book failed; the other books' writes
-        stand. A book with a consented cloned voice on a targeted row is
+        character's group. 207 when any book failed, or a book that is or may
+        be in the series cannot be read; the other books' writes stand. A book with a consented cloned voice on a targeted row is
         refused whole and reported with `reason: clone_protected`.
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
@@ -3700,7 +3718,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/LinkedVoiceOverrideResponse' }
         '207':
-          description: At least one book failed; see the failed entries
+          description: At least one book failed (see failed) or could not be read (see unreadableBooks)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LinkedVoiceOverrideResponse' }
@@ -3709,7 +3727,7 @@ paths:
         '404':
           description: Book or character not found
         '409':
-          description: Source book has no cast yet, or a repaired book needs a reload (book_repaired_reload)
+          description: Source book has no cast yet or its cast cannot be read, or a repaired book needs a reload (book_repaired_reload)
 
   # --- Voice library (fs-38 Wave 1) --------------------------------
   /api/voice-library:
@@ -7772,6 +7790,22 @@ components:
               description: >-
                 ISO date of the Test that recorded `outcome` (A2: a merged record holds
                 verdicts from more than one Test). Absent when `outcome` is absent.
+            shortReply:
+              type: object
+              required: [mode, label]
+              description: >-
+                #6658 — the short stage-2 reply's mode, present only when it is not `mode`
+                (Gemini's `auto` setting on a `gemini-` model).
+              properties:
+                mode: { type: string, enum: [schema, json, 'off'] }
+                label: { type: string }
+                outcome:
+                  type: string
+                  enum: [enforced, ignored, rejected, accepted]
+                  description: The Test action's recorded outcome for this mode at the level a run sends.
+                outcomeTestedAt:
+                  type: string
+                  description: ISO date of the Test that recorded `outcome`.
         requestControlLabelParts:
           type: array
           items: { type: string }
@@ -9031,8 +9065,9 @@ components:
             chapters keep flowing. See plan `docs/features/archive/102-global-queue-modal.md`.
             `scoring_started` / `scoring_progress` / `scoring_complete` (srv-36
             hardening) surface the voice-match background scoring pass:
-            `scoring_started` fires once when a scoreBook run begins, carrying
-            `charactersOnRoster`; `scoring_progress` fires once per character
+            `scoring_started` fires at most once per scoreBook run, before any
+            character is scored (not at all when there is nobody to score),
+            carrying `charactersOnRoster`; `scoring_progress` fires once per character
             resolved, carrying `characterId` (reusing the existing field above)
             plus updated `charactersChecked`/`charactersOnRoster`;
             `scoring_complete` fires once at the end, carrying final
@@ -9523,6 +9558,10 @@ components:
       required: [canonicalVoiceId, updated, failed]
       properties:
         canonicalVoiceId: { type: string }
+        unreadableBooks:
+          type: array
+          items: { type: string }
+          description: Titles of books that are, or may be, in the series and were not changed because they cannot be read.
         updated:
           type: array
           items:
@@ -12030,8 +12069,9 @@ components:
                 chapter, but a plain re-render with the check off does not;
                 the attempted marker is what flags such a chapter as
                 couldn't-be-embedded. Unlike
-                charactersChecked (the roster minus too-short verdicts, so a
-                never-scored book reports it whole) and charactersPending
+                charactersChecked (the roster characters with a measured line,
+                minus too-short verdicts, so a never-scored book can report it
+                whole; #6716) and charactersPending
                 (read from the book-level centroids file, which outlives a
                 restructure). #4454.
             charactersOnRoster: { type: integer }
@@ -12049,6 +12089,8 @@ components:
                 "charactersChecked < charactersOnRoster", which also stays
                 true forever for a terminally too-short character (nothing
                 left to resume for those). Frozen snapshot keys.
+                A character with no measured line (no usable embedding row in
+                any chapter) is never listed (#6716).
             charactersNeedingRerender:
               type: array
               items: { type: string }
@@ -12061,6 +12103,8 @@ components:
                 marker the cast no longer supports is in charactersPending
                 instead. The marker is per key, so a merged character's other
                 keys can be healthy. See #3680.
+                A key with no measured line is never listed, whatever marker it
+                holds (#6716).
             charactersNeedingRerenderChapters:
               type: object
               additionalProperties:
@@ -12524,13 +12568,14 @@ components:
         needsRebuild:
           type: string
           nullable: true
-          enum: [python, card, null]
+          enum: [python, card, torch, null]
           description: |
             `python`: the runtime was built for another Python, or its
-            interpreter is gone. `card`: in a container only, the installed
-            profile differs from `wantedProfile`. Null when neither applies.
-            A `fallback` naming `wantedProfile` suppresses `card` only; `python`
-            is still reported.
+            interpreter is gone. `torch`: on Windows only, an AMD runtime holds
+            a torch older than 2.10, which has a known security hole; nothing is
+            blocked. `card`: in a container only, the installed profile differs
+            from `wantedProfile`. Null when none applies. A `fallback` naming
+            `wantedProfile` suppresses `card` only; `python` is still reported.
         fallback:
           type: object
           nullable: true

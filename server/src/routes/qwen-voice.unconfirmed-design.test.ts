@@ -511,6 +511,28 @@ describe('#4072 — two concurrent base mints of one legacy series link end on o
     expect(readFileSync(pt('qwen-v_wren')).equals(LEGACY_PT)).toBe(true);
   });
 
+  it('somebody else on the same link id does not adopt the mint in flight: each gets a uuid of their own', async () => {
+    seedLegacyDesigned(true);
+    writeBook('Book Three', [{ ...legacy, id: 'bryn', name: 'Bryn' }]);
+    /* The first walk is held before Book One, so Bryn's design reaches its mint while that one is in flight. */
+    holdWalk.statePath = resolve(statePath('Book One'));
+    holdWalk.castPath = join(workspaceRoot, 'never-there.json');
+    holdWalk.ms = 800;
+    holdWalk.reached = false;
+    const first = design('Book One').then((r) => r);
+    const reachedBy = Date.now() + 5000;
+    while (!holdWalk.reached && Date.now() < reachedBy) await new Promise((r) => setTimeout(r, 10));
+    expect(holdWalk.reached, 'first walk never reached its hold').toBe(true);
+    const bryn = request(app)
+      .post(`/api/books/${ids['Book Three']}/cast/bryn/design-voice`)
+      .send({ sampleVoiceId: 'v_wren', modelKey: QWEN_KEY });
+    const [a, b] = await Promise.all([first, bryn]);
+    expect(a.status, JSON.stringify(a.body)).toBe(200);
+    expect(b.status, JSON.stringify(b.body)).toBe(200);
+    expect(row('Book Three').voiceUuid).toBeTruthy();
+    expect(row('Book Three').voiceUuid).not.toBe(row('Book One').voiceUuid);
+  });
+
   it('a design in an UNCONFIRMED book never registers a series mint: a concurrent confirmed mint does not adopt its uuid', async () => {
     seedLegacyDesigned(false);
     const [two, three] = await Promise.all([design('Book Two'), design('Book Three')]);

@@ -31,6 +31,22 @@ describe('modelTestDepsFor (#3084)', () => {
     expect(d.reasoningSelection('openai:lab::qwen3-30b')).toMatchObject({ engine: 'openai', model: 'qwen3-30b', endpoint: { id: 'lab' } });
   });
 
+  it.each([
+    ['gemini-3.5-flash-lite', undefined, 'json', 'schema'],
+    ['gemma-4-31b-it', undefined, 'json', 'json'],
+    ['gemini-3.5-flash-lite', 'json', 'json', 'json'],
+    ['gemini-3.5-flash-lite', 'schema', 'schema', 'schema'],
+  ])('#6658 - %s with the mode %s probes %s and, for short replies, %s', (model, env, mode, shortMode) => {
+    process.env.GEMINI_API_KEY = 'k';
+    if (env) process.env.ANALYZER_GEMINI_STRUCTURED_OUTPUT = env;
+    try {
+      const d = modelTestDepsFor(model, settings());
+      expect([d.configuredMode, d.shortReplyMode]).toEqual([mode, shortMode]);
+    } finally {
+      delete process.env.ANALYZER_GEMINI_STRUCTURED_OUTPUT;
+    }
+  });
+
   const PROBE_REQUEST = {
     system: 's',
     messages: [{ role: 'user' as const, content: 'hi' }],

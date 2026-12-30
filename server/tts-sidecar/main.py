@@ -22,6 +22,7 @@ that's fine. Read the license before redistributing audio you generate.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ctypes
 import ctypes.util
 import functools
@@ -947,6 +948,78 @@ def _move_codec_to_device(model: Any, device: str, torch_module: Any) -> None:
         )
         speech_tokenizer.model.to("cpu")
         speech_tokenizer.device = torch_module.device("cpu")
+
+
+def _cpu_has_fast_bf16(torch_module: Any) -> bool:
+    """True only when oneDNN will run the codec's bfloat16 convolutions on
+    native bfloat16 instructions. Asks for all of: oneDNN built in, not switched
+    off (SIDECAR_DISABLE_MKLDNN), PyTorch's own convolution dispatch accepting
+    bf16 for it, and AVX512_BF16 on the CPU.
+
+    The last one is needed because oneDNN also says yes where bf16 is slow: it
+    emulates it on AVX-512 without bf16, and on ARM Linux the codec's strided
+    ConvTranspose1d layers fall to the reference loop. So a CPU whose only bf16
+    support is AVX2 gets float32 too, which is fine. A missing or raising probe
+    counts as no: float32 is always correct."""
+    try:
+        mkldnn = torch_module.backends.mkldnn
+        return bool(
+            mkldnn.is_available()
+            and mkldnn.enabled
+            and torch_module.ops.mkldnn._is_mkldnn_bf16_supported()
+            and torch_module.cpu._is_avx512_bf16_supported()
+        )
+    except Exception:
+        return False
+
+
+def _codec_on_cpu(model: Any) -> Any:
+    """The codec (speech_tokenizer.model) when its weights are on the CPU,
+    else None."""
+    codec = getattr(_resolve_speech_tokenizer(model), "model", None)
+    if not hasattr(codec, "parameters"):
+        return None
+    weight = next(codec.parameters(), None)
+    if weight is None or weight.device.type != "cpu":
+        return None
+    return codec
+
+
+def _float32_codec_on_slow_bf16_cpu(model: Any, torch_module: Any) -> None:
+    """Convert the codec (speech_tokenizer.model) to float32 when its weights
+    are on a CPU without fast bfloat16 (#6703). Call it after the codec's
+    device is settled. The language model stays bfloat16: only token ids and
+    float32 audio pass between the two.
+
+    A failed conversion propagates and fails the load like any other load
+    error: nn.Module.to() is not transactional, and some of the codec's buffers
+    are float32 as loaded, so there is no exact way back."""
+    codec = _codec_on_cpu(model)
+    if codec is None or _cpu_has_fast_bf16(torch_module):
+        return
+    codec.to(dtype=torch_module.float32)
+    log.info(
+        "Qwen codec runs in float32: it is on the CPU, and this CPU has no fast "
+        "bfloat16 path."
+    )
+
+
+def _disable_nnpack_for_mac_cpu_codec(model: Any, torch_module: Any) -> None:
+    """Turn PyTorch's NNPACK off on macOS when the codec is on the CPU (#6703).
+    PyTorch 2.14.1 selects NNPACK for CPU float32 convolutions from 16 batch
+    items up, and on an M5 Pro that made a chapter 7x slower (694 s vs 99 s).
+
+    The flag is process-wide, so every later CPU convolution in the sidecar
+    loses NNPACK too; that is accepted. A torch without the flag does not fail
+    the load."""
+    if sys.platform != "darwin" or _codec_on_cpu(model) is None:
+        return
+    try:
+        torch_module.backends.nnpack.set_flags(False)
+    except Exception as e:
+        log.warning("Could not turn NNPACK off for the Qwen codec (%s).", e)
+        return
+    log.info("NNPACK is off: the Qwen codec is on the CPU of a Mac.")
 
 
 def _read_int_env(var_name: str) -> Optional[int]:
@@ -2038,20 +2111,62 @@ def _local_xtts_dir(tts_class: Any, model_id: str) -> Optional[str]:
         return None
 
 
+# The marks XTTS's tokenizer reads as words (`_symbols_multilingual`).
+_XTTS_SPOKEN_SYMBOLS = frozenset("&@%#$£°")
+
+
+def _drop_unspeakable_chunks(chunks: list[str]) -> list[str]:
+    """Drop the chunks with no letter, digit or spoken symbol, unless that would
+    leave none."""
+    return [
+        c for c in chunks if any(ch.isalnum() or ch in _XTTS_SPOKEN_SYMBOLS for ch in c)
+    ] or chunks
+
+
+def _speakable_only(split: Any) -> Any:
+    """`split`, wrapped once to drop the chunks with nothing to say."""
+    if getattr(split, "speakable_only", False):
+        return split
+
+    def wrapped(*args: Any, **kwargs: Any) -> list[str]:
+        return _drop_unspeakable_chunks(split(*args, **kwargs))
+
+    wrapped.speakable_only = True  # type: ignore[attr-defined]
+    return wrapped
+
+
+def _skip_unspeakable_sentences(tts: Any) -> Any:
+    """A closing quote can come out of a splitter as a chunk of its own, and
+    XTTS speaks it (#6758). Two splitters: coqui-tts's, which gets a quote
+    opened in an earlier line wrong (stock voices), and XTTS's own, which wraps
+    a spaced `»` off an over-long sentence (cloned voices too)."""
+    synthesizer = getattr(tts, "synthesizer", None)
+    xtts = sys.modules.get("TTS.tts.models.xtts")
+    for owner, name in ((synthesizer, "split_into_sentences"), (xtts, "split_sentence")):
+        split = getattr(owner, name, None)
+        if split is not None:
+            setattr(owner, name, _speakable_only(split))
+        elif owner is not None:
+            log.warning(
+                "coqui-tts has no `%s`; Coqui may speak stray punctuation (#6758).", name
+            )
+    return tts
+
+
 def _load_coqui_tts(tts_class: Any, model_id: str) -> Any:
     """`TTS(model_id)`, without the network when the model is complete on disk:
     by name, XTTS compares its config.json with the online copy at each load,
     which stalls on a connection that hangs (#6342)."""
     folder = _local_xtts_dir(tts_class, model_id)
     if folder is None:
-        return tts_class(model_id)
+        return _skip_unspeakable_sentences(tts_class(model_id))
     from TTS.utils.synthesizer import Synthesizer  # type: ignore
 
     # The two things `TTS(model_id)` sets for a model that loads from a folder.
     tts = tts_class()
     tts.synthesizer = Synthesizer(model_dir=folder)
     tts.model_name = model_id
-    return tts
+    return _skip_unspeakable_sentences(tts)
 
 
 class CoquiEngine(Engine):
@@ -5698,6 +5813,14 @@ class _DriverMemReader:
 _DRIVER_MEM = _DriverMemReader()
 
 
+def _admission_model_label(engine: str, model: Optional[str]) -> str:
+    """The ` model=...` part of an admission warning, or "" with no name to print."""
+    if model:
+        return f" model={model}"
+    # The 0.6B is requested with no model name (#6729).
+    return " model=0.6b" if engine == "qwen" else ""
+
+
 class PlacementController:
     """Capacity-aware admission: decides which device (or cpu, or no
     capacity) a model load / synth op may proceed on, and reserves the
@@ -6567,9 +6690,9 @@ class PlacementController:
                 soft = self.ledger.soft_capacity(total_mb)
                 if soft is not None:
                     log.warning(
-                        "admission (%s): loading model=%s over the soft recycle threshold on %s: "
+                        "admission (%s): loading%s over the soft recycle threshold on %s: "
                         "needs %d MiB, soft capacity %d MiB; admitted anyway",
-                        engine, model, held[0], max(peak - credit_mb, 0), soft,
+                        engine, _admission_model_label(engine, model), held[0], max(peak - credit_mb, 0), soft,
                     )
 
         # #6417 — warm op or load: the ladder above never frees the other Qwen
@@ -6600,13 +6723,33 @@ class PlacementController:
                 ):
                     held = self.ledger.hold(card, peak, engine)
                     _, free_mb, total_mb = rows[0]
+                    # #6729 — claim only what is known. NVML lists compute processes
+                    # only, their memory use is not read here, the list can come
+                    # back empty (WSL2) and there is no answer on a Mac.
+                    foreign = self._foreign_pid_holds_device(card)
+                    if foreign is False:
+                        remainder_owner = (
+                            "no other compute program is listed on the card, so probably this "
+                            "sidecar's own CUDA context, cache and other models; display programs "
+                            "and unlisted ones cannot be ruled out"
+                        )
+                    elif foreign is True:
+                        remainder_owner = (
+                            "this sidecar's own CUDA context, cache and other models, and possibly other "
+                            "programs: another process is listed on the card, but not how much it uses"
+                        )
+                    else:
+                        remainder_owner = "could be this sidecar itself or other programs"
+                    # The fit rule asks a loaded 0.6B for its full peak, so it can
+                    # refuse an op that has room: name the rule, not the room. The
+                    # need leaves out what this op already has loaded.
                     log.warning(
-                        "admission (%s): %s model=%s over the soft recycle threshold on %s: needs %d MiB "
+                        "admission (%s): %s%s is over the usual booking limit on %s: needs %d MiB "
                         "beside the loaded Qwen %s model (~%d MiB), which is never unloaded for it, and "
-                        "~%d MiB more in use on the card (other programs, the analyzer, other models); "
-                        "admitted anyway",
-                        engine, "loading" if load else "running", model, card, max(peak - credit_mb, 0),
-                        other, other_mb, max(total_mb - free_mb - own_mb - other_mb, 0),
+                        "~%d MiB more in use on the card (%s); admitted anyway",
+                        engine, "loading" if load else "running", _admission_model_label(engine, model), card,
+                        max(peak - credit_mb - own_warm_mb, 0),
+                        other, other_mb, max(total_mb - free_mb - own_mb - other_mb, 0), remainder_owner,
                     )
 
         mem_before_mb: Optional[int] = None
@@ -6668,6 +6811,16 @@ class PlacementController:
                     foreign_before = self._foreign_pid_holds_device(held[0]) is not False
         elif cpu_capable and not heavy:
             admission = {"device": "cpu"}
+            # #6728 — say so for a load only: once on the processor, every later
+            # synth takes this branch with `load` False. With no card listed
+            # (or the pinned one missing), nothing ran short.
+            if load and self._gpu_candidates(devices, constraint):
+                log.warning(
+                    "admission (%s): loading%s on the processor: %s has no room for %d MiB",
+                    engine, _admission_model_label(engine, model),
+                    constraint if constraint is not None else self._worst_device_key(devices),
+                    max(peak - credit_mb, 0),
+                )
         else:
             device_key = constraint if constraint is not None else self._worst_device_key(devices)
             # A credited refusal reports what must be free BESIDE the resident
@@ -8387,6 +8540,8 @@ class QwenEngine(Engine):
                     pass
                 if codec_device is not None:
                     _move_codec_to_device(model, codec_device, torch)
+                _float32_codec_on_slow_bf16_cpu(model, torch)
+                _disable_nnpack_for_mac_cpu_codec(model, torch)
                 _apply_codec_chunk_size(
                     model,
                     _read_int_env("QWEN_CODEC_CHUNK_SIZE"),
@@ -8517,7 +8672,11 @@ class QwenEngine(Engine):
                     "Loading Qwen 1.7B-Base model=%s on %s …",
                     self.BASE17_MODEL, self._device,
                 )
-                self._base17 = self._load_qwen_model(self.BASE17_MODEL)
+                model = self._load_qwen_model(self.BASE17_MODEL)
+                # Stamp before publishing: a load counts as a use, or the next
+                # idle-watchdog tick frees a just-loaded model (#6727).
+                self._base17_last_used = time.monotonic()
+                self._base17 = model
                 self._base17_weights_mb = _module_weights_mb(self._base17)
                 _install_codec_timing(self._base17)
                 import torch
@@ -8640,7 +8799,7 @@ class QwenEngine(Engine):
 
     def maybe_free_idle_base17(self, ttl_seconds: float, reason: str = "idle watchdog") -> bool:
         """Free the resident 1.7B-Base model once it's idled past `ttl_seconds`
-        since the last mint / 1.7B synth. Returns True if it freed. Mirrors
+        since the last load / mint / 1.7B synth. Returns True if it freed. Mirrors
         `maybe_free_idle_design`: rapid back-to-back mints stay warm (no per-mint
         reload — the issue #1024 fragmentation fix), but a quiet pause reclaims
         ~3.4 GB. Cheap no-op when nothing is resident.
@@ -10590,7 +10749,7 @@ class QwenEngine(Engine):
                 # FALLBACK for items that omit it.
                 #
                 # THIS is the path that matters for a book. Qwen chapter
-                # SENTENCES batch through here (QWEN_BATCH_SIZE defaults to 32);
+                # SENTENCES batch through here (QWEN_BATCH_SIZE defaults to 32, 4 on a Mac);
                 # the only single /synthesize in a chapter is the title beat. A
                 # fix applied to `synthesize` alone would ship a German title
                 # over an entirely English book.
@@ -11071,6 +11230,7 @@ class WhisperEngine:
                     **_ct2_kwargs(dev, self._compute_type(dev)),
                 )
             self._model_devices[id(model)] = dev  # before the model is visible
+            self._last_used = time.monotonic()  # #6759: a load counts as a use
             self._model = model
         except Exception as e:
             if not _ASR_MODEL_FAILURE_RE.search(f"{e}"):  # exc-text-safe: pattern match only
@@ -11427,7 +11587,11 @@ class SpeakerEngine:
                 except Exception:
                     self.device = "cpu"
             try:
-                self._model = await asyncio.to_thread(self._load_on, _spk_run_device(self.device))
+                model = await asyncio.to_thread(self._load_on, _spk_run_device(self.device))
+                # #6759: a load counts as a use. Stamped before publishing, so
+                # the idle watchdog never sees the model with an old stamp.
+                self._last_used = time.monotonic()
+                self._model = model
             except Exception as e:
                 # A poison-class load failure corrupts the shared CUDA context —
                 # re-raise so the /embed fence marks poison + recycles. Any other
@@ -11436,7 +11600,9 @@ class SpeakerEngine:
                 if _parse_device(self.device)[0] == "cuda" and not _CUDA_POISON_RE.search(f"{e}"):  # exc-text-safe: exception text used only for CUDA poison classification, never reaches response
                     log.warning("ECAPA cuda load failed (%s) — demoting to cpu.", e)
                     self.device = "cpu"
-                    self._model = await asyncio.to_thread(self._load_on, _spk_run_device(self.device))
+                    model = await asyncio.to_thread(self._load_on, _spk_run_device(self.device))
+                    self._last_used = time.monotonic()  # #6759, as above
+                    self._model = model
                 else:
                     raise
 
@@ -11885,9 +12051,10 @@ _inflight_synth = 0
 # side-11 item 2 — SOFT recycle signal. Set True by the watchdog once committed
 # crosses SIDECAR_RECYCLE_SOFT_MB (below the HARD SIDECAR_RESTART_MB ceiling).
 # Advisory only: it does NOT drain or exit — it is surfaced in /health so the
-# generation worker can trigger a CLEAN recycle (POST /recycle) at the next
-# chapter boundary, before the hard watchdog would fire mid-chapter. Plain bool
-# read under the GIL, no lock (same reasoning as _restart_pending above).
+# generation worker can trigger a CLEAN recycle (POST /recycle) between two
+# batches or at the chapter boundary, before the hard watchdog would fire
+# mid-chapter. Plain bool read under the GIL, no lock (same reasoning as
+# _restart_pending above).
 _recycle_pending = False
 
 
@@ -12284,24 +12451,34 @@ _DEVICE_LEDGER = DeviceLedger()
 
 
 # Reserved-VRAM recycle fractions of device total (defaults; absolute MB env
-# overrides below). Soft flags a clean boundary recycle; hard self-exits. Both
+# overrides below). Soft flags a clean recycle; hard self-exits. Both
 # key on RESERVED crossing the card — the spill trigger on Windows.
 _VRAM_SOFT_FRACTION = 0.90
 _VRAM_HARD_FRACTION = 0.98
 
 
+def _memory_guard_override_mb(name: str) -> Optional[float]:
+    """The override (MB) of one of the three memory guards, or None for the
+    automatic value: unset, unreadable and 0 are automatic (#6775). Below 0 is
+    off, returned as 0; so are nan and inf, which /health cannot serialise."""
+    try:
+        mb = float(os.environ.get(name, ""))
+    except ValueError:
+        return None
+    if mb == 0:
+        return None
+    return mb if math.isfinite(mb) and mb > 0 else 0.0
+
+
 def _vram_recycle_soft_threshold_mb(total_mb: Optional[float]) -> float:
     """Reserved-VRAM (MB) at which the watchdog sets `recycle_pending` (the SAME
-    flag the host soft-recycle uses, so the server's chapter-boundary recycle
+    flag the host soft-recycle uses, so the server's clean recycle
     fires unchanged). Default = `_VRAM_SOFT_FRACTION` × device total (auto-scales
-    to the card). Override SIDECAR_VRAM_RECYCLE_SOFT_MB (absolute MB);
-    <=0 / garbage with no readable total → 0 (disabled)."""
-    env = os.environ.get("SIDECAR_VRAM_RECYCLE_SOFT_MB")
-    if env is not None:
-        try:
-            return float(env)
-        except (TypeError, ValueError):
-            pass
+    to the card). Override SIDECAR_VRAM_RECYCLE_SOFT_MB (absolute MB; 0 = auto,
+    -1 = off). Automatic with no readable total → 0 (disabled)."""
+    override = _memory_guard_override_mb("SIDECAR_VRAM_RECYCLE_SOFT_MB")
+    if override is not None:
+        return override
     if total_mb and total_mb > 0:
         return _VRAM_SOFT_FRACTION * total_mb
     return 0.0
@@ -12311,14 +12488,12 @@ def _vram_restart_threshold_mb(total_mb: Optional[float]) -> float:
     """Reserved-VRAM (MB) HARD ceiling → self-exit (code 43) so the supervisor
     respawns a fresh CUDA context (the only thing that resets a spilled pool).
     Default = `_VRAM_HARD_FRACTION` × device total. Override
-    SIDECAR_VRAM_RESTART_MB (absolute MB); <=0 / garbage with no readable
-    total → 0 (disabled)."""
-    env = os.environ.get("SIDECAR_VRAM_RESTART_MB")
-    if env is not None:
-        try:
-            return float(env)
-        except (TypeError, ValueError):
-            pass
+    SIDECAR_VRAM_RESTART_MB (absolute MB; 0 = auto, -1 = off; the per-card
+    check in `_check_per_card_ceilings` does not read it). Automatic with no
+    readable total → 0 (disabled)."""
+    override = _memory_guard_override_mb("SIDECAR_VRAM_RESTART_MB")
+    if override is not None:
+        return override
     if total_mb and total_mb > 0:
         return _VRAM_HARD_FRACTION * total_mb
     return 0.0
@@ -12401,23 +12576,28 @@ def _check_per_card_ceilings(ledger: "DeviceLedger", torch_module: Any = None) -
     return None
 
 
+# #6775 (owner, 2026-12-29): the automatic RAM limit is never below this. With the
+# Qwen 1.7B model a render passes 24 GB about 3 minutes after the load and levels off
+# at about 30 GB (docs/testing/onbox-2026-12-11/M4A-rerun-logs/sidecar-tts.err.log);
+# 70% of 16 GB is about 12 GB.
+_MEM_RESTART_AUTO_FLOOR_MB = 32000.0
+
+
 def _mem_restart_threshold_mb() -> float:
     """Committed-private (MB) at which the sidecar self-exits for the supervisor
-    to respawn it (process recycling). Default = 70% of total physical RAM so it
-    scales with the box (~45 GB on 64 GB) — below the ~85% commit cliff that
+    to respawn it (process recycling). Default = 70% of total physical RAM, at
+    least 32 GB, so it scales with the box (~45 GB on 64 GB) — below the ~85% commit cliff that
     crashed the run on 2026-05-30 (private ~54 GB), with margin for the watchdog's
-    60 s sampling. Override SIDECAR_RESTART_MB (absolute MB); <=0 disables
-    recycling. Returns 0 (disabled) when psutil can't read total RAM and no
-    override is set — never guess a ceiling that might fire on a healthy box."""
-    env = os.environ.get("SIDECAR_RESTART_MB")
-    if env is not None:
-        try:
-            return float(env)
-        except (TypeError, ValueError):
-            pass
+    60 s sampling. Override SIDECAR_RESTART_MB (absolute MB; 0 = auto, -1 = off).
+    Returns 0 (disabled) when psutil can't read total RAM and no override is
+    set — never guess a ceiling that might fire on a healthy box."""
+    override = _memory_guard_override_mb("SIDECAR_RESTART_MB")
+    if override is not None:
+        return override
     if psutil is not None:
         try:
-            return 0.70 * psutil.virtual_memory().total / 1_000_000.0
+            total_mb = psutil.virtual_memory().total / 1_000_000.0
+            return max(0.70 * total_mb, _MEM_RESTART_AUTO_FLOOR_MB)
         except Exception:
             return 0.0
     return 0.0
@@ -12426,8 +12606,9 @@ def _mem_restart_threshold_mb() -> float:
 def _mem_recycle_soft_threshold_mb() -> float:
     """Committed-private (MB) at which the sidecar sets `recycle_pending` in
     /health (the side-11 item-2 SOFT signal — does NOT exit). The generation
-    worker reads it and triggers a CLEAN recycle at the next chapter boundary,
-    so the recycle lands between chapters and EARLIER than the hard ceiling
+    worker reads it and triggers a CLEAN recycle between two batches or at the
+    chapter boundary, so the recycle lands with nothing in flight and EARLIER
+    than the hard ceiling
     (sustained RTF). Default 0 (DISABLED) — opt-in until a live GPU run tunes it
     (same default-OFF convention as SIDECAR_DISABLE_MKLDNN). Override
     SIDECAR_RECYCLE_SOFT_MB (absolute MB); <=0 / garbage → 0 (disabled).
@@ -12536,6 +12717,10 @@ def _write_restart_breadcrumb(card: Optional[dict], metric_label: str) -> None:
     computed from the box's live state a moment before the crash rather than
     fetched after it."""
     try:
+        # #6775: drop the last exit's record first, so a failed write below cannot
+        # leave it to describe this exit (its reason, card or devices).
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(_RESTART_BREADCRUMB_PATH)
         os.makedirs(os.path.dirname(_RESTART_BREADCRUMB_PATH), exist_ok=True)
         resident = []
         devices: list[dict] = []
@@ -12596,7 +12781,7 @@ def _schedule_restart_exit(
     """Schedule a single hard self-exit so srv-15 respawns a fresh sidecar.
     Idempotent (a later over-ceiling tick won't double-schedule — see
     `_schedule_recycle_exit`). `metric_label` names the ceiling that tripped
-    (host "committed memory" vs "reserved VRAM") so the log says which one
+    (host "host RAM" vs "reserved VRAM") so the log says which one
     fired. `card` is None for the pre-existing host-RAM/device-0-VRAM
     triggers, and the breaching card's dict for a per-card trigger."""
     card_suffix = f" (card {card['idx']})" if card else ""
@@ -12657,7 +12842,7 @@ async def _memory_watchdog() -> None:
       * RESERVED VRAM — a reload/fragmentation pool creeping past the card and
         spilling into the Windows sysmem fallback (the 2026-06-01 reload spill).
         Same soft/hard tiers, SAME `recycle_pending` flag so the server's
-        chapter-boundary recycle fires unchanged.
+        clean recycle fires unchanged.
     Both hard branches are evaluated before either soft branch so a hard ceiling
     never races the soft signal."""
     global _recycle_pending
@@ -12692,7 +12877,7 @@ async def _memory_watchdog() -> None:
             if vram_reserved is not None:
                 vram_peak = max(vram_peak, vram_reserved)
             if _should_restart(recycle_metric, restart_threshold):
-                _schedule_restart_exit(recycle_metric, restart_threshold)
+                _schedule_restart_exit(recycle_metric, restart_threshold, "host RAM")
                 continue
             if vram_reserved is not None and _should_restart(vram_reserved, vram_hard):
                 _schedule_restart_exit(vram_reserved, vram_hard, "reserved VRAM")
@@ -12710,7 +12895,7 @@ async def _memory_watchdog() -> None:
                 )
                 continue
             # SOFT recycle: below the hard ceilings, flag a pending recycle so the
-            # generation worker recycles cleanly at the next chapter boundary. Set
+            # generation worker recycles cleanly between batches or chapters. Set
             # once; no drain, no exit here — the hard branches remain the backstop.
             if _should_soft_recycle(recycle_metric, soft_threshold, restart_threshold):
                 if not _recycle_pending:
@@ -12718,7 +12903,7 @@ async def _memory_watchdog() -> None:
                     log.warning(
                         "sidecar committed %.0fMB crossed the SOFT recycle threshold "
                         "%.0fMB (hard ceiling %.0fMB) — surfacing recycle_pending in "
-                        "/health so the server recycles at the next chapter boundary. "
+                        "/health so the server recycles between batches or chapters. "
                         "No exit here (the hard watchdog remains the backstop).",
                         recycle_metric, soft_threshold, restart_threshold,
                     )
@@ -12730,8 +12915,8 @@ async def _memory_watchdog() -> None:
                     log.warning(
                         "sidecar reserved VRAM %.0fMB crossed the SOFT recycle threshold "
                         "%.0fMB (hard ceiling %.0fMB, card %.0fMB) — surfacing "
-                        "recycle_pending so the server recycles at the next chapter "
-                        "boundary before the pool spills into host RAM. No exit here.",
+                        "recycle_pending so the server recycles between batches or "
+                        "chapters, before the pool spills into host RAM. No exit here.",
                         vram_reserved, vram_soft, vram_hard, vram_total or 0.0,
                     )
             # Throttled (every _MEM_WATCHDOG_INTERVAL): the memory log line, the
@@ -13731,12 +13916,16 @@ def health() -> dict[str, Any]:
     # Composed at read time so engine load/unload and probe completion are
     # order-independent.
     devices = dict(_device_probe)
+    # A loaded torch engine has already imported torch; never import it here.
+    torch_module = sys.modules.get("torch")
     if isinstance(coqui, CoquiEngine) and model_loaded:
-        devices["coqui"] = _normalize_device_family(coqui._resolved_device) or devices["coqui"]
+        devices["coqui"] = (
+            _normalize_device_family(coqui._resolved_device, torch_module) or devices["coqui"]
+        )
     if isinstance(kokoro, KokoroEngine) and kokoro_loaded:
         devices["kokoro"] = _kokoro_session_device(kokoro) or devices["kokoro"]
     if isinstance(qwen, QwenEngine) and qwen_loaded:
-        devices["qwen"] = _normalize_device_family(qwen._device) or devices["qwen"]
+        devices["qwen"] = _normalize_device_family(qwen._device, torch_module) or devices["qwen"]
     return {
         "ok": True,
         "protocol_version": SIDECAR_PROTOCOL_VERSION,
@@ -13835,9 +14024,9 @@ def health() -> dict[str, Any]:
         # side-11 item 2 — SOFT recycle signal. `recycle_pending` flips True once
         # committed crosses SIDECAR_RECYCLE_SOFT_MB OR reserved VRAM crosses the
         # VRAM soft ceiling (below either hard ceiling); the generation worker
-        # reads it off this same poll and triggers a clean boundary recycle.
+        # reads it off this same poll and triggers a clean recycle.
         # `committed_mb` / `vram_reserved_mb` / `vram_total_mb` (may be None) give
-        # the boundary decision observability without a separate /debug/memory hit.
+        # the recycle decision observability without a separate /debug/memory hit.
         "recycle_pending": _recycle_pending,
         "inflight_synth": _inflight_synth,
         "committed_mb": _process_commit_mb(),
@@ -14325,20 +14514,56 @@ async def adopt_parent(req: Request) -> JSONResponse:
     return JSONResponse({"armed": armed})
 
 
+def _recycle_thresholds_label(soft_mb: float, hard_mb: float) -> str:
+    """The thresholds beside one reading in the `/recycle` log line. 0 or less is
+    off, in the start-up line's word. The soft figure is named only when a soft
+    threshold was crossed (`_recycle_pending`)."""
+    soft, hard = (f"{mb:.0f}MB" if mb > 0 else "DISABLED" for mb in (soft_mb, hard_mb))
+    return f"(soft threshold {soft}, hard ceiling {hard})" if _recycle_pending else f"(hard ceiling {hard})"
+
+
+def _planned_recycle_message(commit_mb: float) -> str:
+    """The log line for a server-requested recycle (#6729). Unlike
+    `_schedule_restart_exit`'s breach line, nothing here says a hard ceiling
+    tripped: it prints the thresholds beside the current reading. The VRAM part
+    is left out when there is no reading."""
+    vram_part = ""
+    try:
+        _alloc, reserved, total = _cuda_vram_mb()
+        if reserved is not None:
+            thresholds = _recycle_thresholds_label(
+                _vram_recycle_soft_threshold_mb(total), _vram_restart_threshold_mb(total)
+            )
+            vram_part = f"; reserved VRAM {reserved:.0f}MB {thresholds}"
+    except Exception:
+        vram_part = ""
+    crossed = " after a soft recycle threshold was crossed" if _recycle_pending else ""
+    committed = _recycle_thresholds_label(_mem_recycle_soft_threshold_mb(), _mem_restart_threshold_mb())
+    return (
+        f"sidecar planned recycle, asked for by the server{crossed}: "
+        f"committed {commit_mb:.0f}MB {committed}"
+        f"{vram_part} — draining {_inflight_synth} in-flight synth (grace {_drain_grace_ms()}ms) "
+        f"then self-exiting (code {_RESTART_EXIT_CODE}) so the server respawns a fresh process."
+    )
+
+
 @app.post("/recycle")
 async def recycle() -> JSONResponse:
     """Server-triggered CLEAN recycle (side-11 item 2). The generation worker
-    POSTs this at a chapter boundary after seeing `recycle_pending` in /health,
-    so the leak-forced recycle lands BETWEEN chapters rather than mid-chapter at
-    the hard ceiling. Reuses the hard watchdog's drain->exit path verbatim:
-    `_schedule_restart_exit` flips `_restart_pending` (new synth fast-fails 503),
+    POSTs this between two batches or at a chapter boundary after seeing
+    `recycle_pending` in /health, so the leak-forced recycle lands with nothing in
+    flight rather than at the hard ceiling.
+    The server's supervisor also POSTs it, on a timer, to an
+    adopted sidecar that reports `recycle_pending` or is over its committed-memory
+    adopt ceiling, so the route cannot assume either. Reuses the hard watchdog's drain->exit path:
+    `_schedule_recycle_exit` flips `_restart_pending` (new synth fast-fails 503),
     drains `_inflight_synth` bounded by SIDECAR_DRAIN_GRACE_MS, then os._exit(43)
     so srv-15 respawns a fresh process; the server's readiness gate rides out the
     respawn. Idempotent — a second call (or a concurrent hard tick) is a no-op via
     the `_restart_scheduled` guard. Returns 202 immediately; the drain runs on a
     daemon thread."""
     commit = _process_commit_mb() or 0.0
-    _schedule_restart_exit(commit, commit)
+    _schedule_recycle_exit(_RESTART_EXIT_CODE, _planned_recycle_message(commit), "committed memory", card=None)
     return JSONResponse({"status": "recycling", "committed_mb": commit}, status_code=202)
 
 
@@ -15587,10 +15812,11 @@ async def synthesize_batch(req: Request) -> Response:
                 retry=True,
             ) as adm:
                 if "noCapacity" in adm:
+                    card = adm["noCapacity"]["deviceKey"]  # None: the probe lists no card
                     log.warning(
-                        "admission (qwen): loading model=%s over the soft recycle threshold: "
-                        "needs %d MiB and does not fit %s; loading anyway",
-                        model, adm["noCapacity"]["neededMb"], adm["noCapacity"]["deviceKey"],
+                        "admission (qwen): loading%s: needs %d MiB and %s; loading anyway",
+                        _admission_model_label("qwen", model), adm["noCapacity"]["neededMb"],
+                        f"does not fit {card}" if card else "no graphics card is listed",
                     )
                 # A refusal carries no "device": the engine's own pref then applies.
                 result = await asyncio.to_thread(

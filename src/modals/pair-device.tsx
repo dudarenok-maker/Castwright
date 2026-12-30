@@ -154,7 +154,7 @@ export function PairDeviceModal({ open, onClose }: PairDeviceModalProps) {
                 />
                 <button
                   type="submit"
-                  className="w-full px-4 py-2.5 rounded-full bg-ink text-white text-sm font-semibold min-h-[44px] fine-pointer:min-h-0"
+                  className="w-full px-4 py-2.5 rounded-full bg-ink text-canvas text-sm font-semibold min-h-[44px] fine-pointer:min-h-0"
                 >
                   Generate pairing code
                 </button>

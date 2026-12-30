@@ -170,6 +170,11 @@ export function RestructureView({ bookId }: Props) {
             /* #3435 / #3507 — the analysis gaps, and the no-text chapters that
                stay done without audio. */
             analysis: fresh.analysis,
+            /* #6724 — without these every "edited"/"reassigned" mark goes until
+               a reload. Keyed by the server's renumbered ids. */
+            renderedSpeakersByChapter: fresh.renderedSpeakersByChapter,
+            renderedTextByChapter: fresh.renderedTextByChapter,
+            renderedInstructByChapter: fresh.renderedInstructByChapter,
           }),
         );
       }
