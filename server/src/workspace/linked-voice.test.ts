@@ -59,10 +59,17 @@ const link = (row: Row, voice: Row): Row => ({
   voiceId: 'bob',
 });
 
-/** What a render plays for the row, on a run whose default engine is `runEngine`. */
-const plays = (row: Row, runEngine: TtsEngine = 'qwen'): string => {
+/** What a render plays for the row, on a run whose default engine is `runEngine`. A row on Qwen
+    with no Qwen voice plays on `fallback`: Kokoro, or Coqui when the book is not in English
+    (synthesise-chapter.ts). */
+const plays = (
+  row: Row,
+  runEngine: TtsEngine = 'qwen',
+  fallback: TtsEngine = 'kokoro',
+): string => {
   const engine = resolveCharacterEngine(row, runEngine);
-  return `${engine}:${pickVoiceForEngine(engine, row)}`;
+  const voice = pickVoiceForEngine(engine, row);
+  return voice ? `${engine}:${voice}` : `${fallback}:${pickVoiceForEngine(fallback, row)}`;
 };
 
 const NOTHING_LENT = { slots: [], ttsEngine: false, voiceStyle: false };
@@ -280,6 +287,108 @@ describe('takeFromLink: a voice of her own keeps playing', () => {
     const next = link(row, coquiBob);
     expect(plays(next)).toBe('coqui:xtts-b');
     expect(next.overrideTtsVoices?.kokoro).toEqual({ name: 'af_mine' });
+  });
+
+  /* A row on Qwen with no Qwen voice plays her Kokoro or Coqui voice as the fallback. */
+  const ownCoqui = { coqui: { name: 'xtts-mine' } };
+
+  it.each(['qwen', 'kokoro', 'coqui'] as const)(
+    'an own Kokoro voice and no engine, on a run with default %s',
+    (runEngine) => {
+      const row: Row = { id: 'x', overrideTtsVoices: mine };
+      expect(plays(row)).toBe('kokoro:af_mine');
+      const next = link(row, bob());
+      expect(plays(next, runEngine)).toBe('kokoro:af_mine');
+      expect(plays(link(next, bobOnKokoro), runEngine)).toBe('kokoro:af_mine');
+      expect(next.overrideTtsVoices?.qwen).toEqual(B);
+      expect(lentOf(next)).toEqual({ slots: ['qwen'], ttsEngine: false, voiceStyle: true });
+    },
+  );
+
+  it('an own Kokoro voice on engine qwen without a Qwen voice', () => {
+    const row: Row = { id: 'x', ttsEngine: 'qwen', overrideTtsVoices: mine };
+    expect(plays(row)).toBe('kokoro:af_mine');
+    expect(plays(link(row, bob()))).toBe('kokoro:af_mine');
+  });
+
+  it('an own Kokoro voice on a lent engine qwen without a Qwen voice; Bob has only Coqui', () => {
+    const row = lentA({ overrideTtsVoices: mine });
+    const coquiBob = bob({ ttsEngine: 'coqui', overrideTtsVoices: { coqui: { name: 'xtts-b' } } });
+    expect(plays(row)).toBe('kokoro:af_mine');
+    expect(plays(link(row, coquiBob))).toBe('kokoro:af_mine');
+  });
+
+  it('an own Coqui voice and no engine, in a book that is not in English', () => {
+    const row: Row = { id: 'x', overrideTtsVoices: ownCoqui };
+    expect(plays(row, 'qwen', 'coqui')).toBe('coqui:xtts-mine');
+    expect(plays(link(row, bob()), 'qwen', 'coqui')).toBe('coqui:xtts-mine');
+  });
+
+  it('own Kokoro and Coqui voices and no engine: each run plays the one it played before', () => {
+    const row: Row = { id: 'x', overrideTtsVoices: { ...mine, ...ownCoqui } };
+    const next = link(row, bob());
+    expect(plays(next)).toBe('kokoro:af_mine');
+    expect(plays(next, 'qwen', 'coqui')).toBe('coqui:xtts-mine');
+    expect(plays(next, 'coqui')).toBe('coqui:xtts-mine');
+  });
+
+  it('a cloned slot with no name and no libraryUuid is hers: not filled, not removed', () => {
+    const broken = { provenance: 'cloned' } as unknown as typeof A;
+    const row = lentA({ overrideTtsVoices: { qwen: broken } });
+    expect(link(row, bob()).overrideTtsVoices?.qwen).toEqual(broken);
+    expect(link(row, bobOnKokoro).ttsEngine).toBe('qwen');
+    expect(link(row, silentBob).overrideTtsVoices?.qwen).toEqual(broken);
+  });
+
+  it('a broken Coqui clone gives nothing to play, so she takes the Qwen voice', () => {
+    const broken = { provenance: 'cloned' } as unknown as typeof A;
+    const next = link({ id: 'x', overrideTtsVoices: { coqui: broken } }, bob());
+    expect(next.overrideTtsVoices?.coqui).toEqual(broken);
+    expect(plays(next)).toBe('qwen:qwen-b');
+  });
+});
+
+describe('takeFromLink: the engine follows the link when it has no voice left', () => {
+  const onlyB = bob({ overrideTtsVoices: { qwen: B } });
+  const onKokoro = lentA({ ttsEngine: 'kokoro' });
+
+  it('she chose Kokoro for a lent voice; Bob has only a Qwen voice', () => {
+    expect(plays(onKokoro)).toBe('kokoro:af_old');
+    expect(lentOf(onKokoro).ttsEngine).toBe(false);
+    const next = link(onKokoro, onlyB);
+    expect(plays(next)).toBe('qwen:qwen-b');
+    expect(lentOf(next)).toEqual(ALL_OF_B);
+  });
+
+  it.each([undefined, 'kokoro'] as const)(
+    'Bob has only a Qwen voice and his engine (%s) does not play it',
+    (ttsEngine) => {
+      const next = link(onKokoro, { ...onlyB, ttsEngine });
+      expect(plays(next, 'kokoro')).toBe('qwen:qwen-b');
+      expect(plays(link(lentA(), { ...onlyB, ttsEngine }), 'kokoro')).toBe('qwen:qwen-b');
+    },
+  );
+
+  it('keeps the engine she chose when Bob has a voice on it', () => {
+    const next = link(onKokoro, bob());
+    expect(plays(next)).toBe('kokoro:am_p');
+    expect(lentOf(next).ttsEngine).toBe(false);
+  });
+
+  it.each([undefined, 'qwen'] as const)(
+    'keeps the engine she chose when Bob has no voice (his engine: %s)',
+    (ttsEngine) => {
+      expect(link(onKokoro, { ...silentBob, ttsEngine }).ttsEngine).toBe('kokoro');
+    },
+  );
+
+  it('an own Coqui voice that does not play does not hold back the link', () => {
+    const row = lentA({
+      ttsEngine: 'kokoro',
+      overrideTtsVoices: { kokoro: { name: 'af_old' }, coqui: { name: 'xtts-mine' } },
+    });
+    expect(plays(row)).toBe('kokoro:af_old');
+    expect(plays(link(row, onlyB))).toBe('qwen:qwen-b');
   });
 });
 

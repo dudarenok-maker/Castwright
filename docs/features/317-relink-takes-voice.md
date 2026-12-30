@@ -153,7 +153,7 @@ linkedVoice?: {
 }
 ```
 
-**A value is lent** when `from` names the row's present link and the value on the row equals the value in the mark. Each engine, the engine choice and the persona are judged one by one: Wren can have a Kokoro voice of her own and a lent Qwen voice. The uuid goes with the Qwen slot. The engine choice is not lent while it plays a voice of her own, or a link could silence that voice. Emotion versions are not compared.
+**A value is lent** when `from` names the row's present link and the value on the row equals the value in the mark. Each engine, the engine choice and the persona are judged one by one: Wren can have a Kokoro voice of her own and a lent Qwen voice. The uuid goes with the Qwen slot. The engine choice is not lent while it plays a voice of her own, or a link could silence that voice. A cloned slot is her own even when it names no file. Emotion versions are not compared.
 
 | On disk | Means |
 |---|---|
@@ -166,11 +166,16 @@ A writer that forgets the mark makes a value her own. That is the safe side: she
 | Function in `linked-voice.ts` | Does |
 |---|---|
 | `lentOf(row)` | which values are lent |
-| `takeFromLink(row, voice, from)` | replaces lent values and fills gaps from `voice`, writes the mark. Own values stay. A missing engine is not filled when she has a voice of her own |
+| `takeFromLink(row, voice, from)` | replaces lent values and fills gaps from `voice`, writes the mark. Own values stay. A missing engine is not filled when she has a voice of her own. See "The engine after a link" |
 | `carryLent(before, next)` | what was lent on `before` and has another value on `next` stays lent |
 | `ownValue(row, engine)` | this value is hers: takes it out of the mark |
 | `oldLent(row, source)` | an unmarked row on the identical designed file as `source` (decision 3): everything on it that equals `source` is lent |
 | `dropLink(row)` | see part 1, "A link that is removed" |
+
+**The engine after a link.** Two cases go beyond "lent or own":
+
+- *She plays her own Kokoro or Coqui voice as the fallback*: her engine is missing or Qwen, and she has no Qwen voice. A Qwen voice from the link would silence hers. So she takes it, and her engine is set to that of her own voice. With several own voices the project decides which one plays; then the Qwen slot and the engine stay as they were. The function does not know the project's default engine, so this holds also where her own voice does not play today.
+- *Her engine has no voice after the link, and the link gave her one*: the engine follows the link, also when she chose it. If the linked character's engine has no voice on her row, it is the engine of a voice she was given, Qwen first. She never ends on an automatic voice nobody chose.
 
 **`oldLent`** needs both rows on the same file (`qwenStorageKey`), both with a Qwen slot. It is false for a locked row and for a row with an own-voice mark. When the file proves the copy, equal Kokoro and Coqui slots, engine and persona are lent too: one save copied them together. Without that, an old Wren linked to Bob would get Bob's file and still speak with Wren's Kokoro voice. Equal presets or equal My voices alone prove nothing; they stay hers.
 
@@ -208,7 +213,7 @@ For each value on Y:
 |---|---|---|
 | lent (by the mark, or `oldLent(Y, before)`) | X's | removed |
 | her own | stays | stays |
-| none | X's | – |
+| none | X's (exceptions: part 2, "The engine after a link") | – |
 
 - **X has a clone now:** clones are never lent. Y keeps what she has.
 - **Y's or X's book is not confirmed:** only the mark is written, so `oldLent` need not be asked later. No voice changes.
