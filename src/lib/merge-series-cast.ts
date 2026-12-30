@@ -244,7 +244,7 @@ export function mergeSeriesCast(
 
   /* #6597 -- the row that left `n` behind on the file of `uuid`: up her link chain, or that of the
      character she shares with on purpose, one who has a voice on another file. Nobody left a row
-     that does not play the file itself: one with no voice, or on a My voice. A row with a voice of
+     that has no slot on the file: one with no slot, or on a My voice. A row with a voice of
      her own ends the walk, and a book that is not here tells nothing. The window's design of a row
      on a My voice is not leaving (`designUuid`, which the types do not list). */
   const leftBy = (n: Node, uuid: string): Node | undefined => {
