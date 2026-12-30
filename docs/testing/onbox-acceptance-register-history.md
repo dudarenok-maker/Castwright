@@ -6,6 +6,10 @@ From 2026-12-11 each on-box run's discharges are recorded in a section below, ne
 
 ## Rows discharged on 2026-12-30
 
+### B115, a real analysis of a Russian book with dash dialogue (#6593) (since removed from the register)
+
+Run on 2026-12-30 by Claude (Opus 5.6) on the owner's RTX 5070 Ti, on a present-day Russian novel: 3 chapters in a scratch workspace, on `qwen38-cw-iq3-80k`, with the short stage-2 format. The analysis finished, and in the short format 234 of 235 narration pieces inside dialogue lines were on the narrator. What was not checked: the on-screen progress counter, and no matching run in the full format was made. Left over: [#6841](https://github.com/dudarenok-maker/Castwright/issues/6841). Group B 6 → 5, owed 58 → 57. Observations: [`onbox-2026-12-30/6593-russian-book.md`](onbox-2026-12-30/6593-russian-book.md).
+
 ### A162, BLK101, BLK106, BLK109 and BLK118, the AMD rows, closed by owner decision (#1335) (since removed from the register)
 
 On 2026-12-30 the repo owner decided that the AMD checks are done as far as this PC allows, and asked for one Blocked row for what it cannot do. That row is BLK119. Group A 39 → 38, owed 58 → 57, Blocked 11 → 8.

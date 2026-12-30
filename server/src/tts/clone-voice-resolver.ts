@@ -1028,15 +1028,12 @@ export async function resolveDesignedVoicesForChapter(
              chapter rendered, so that was a NEW HARD FAILURE on the
              fail-SOFT (designed) arm, which D-F forbids.
 
-             Reachable in production: `/voice-library/:uuid/assign` does not
-             require `castConfirmed`, while `clearLibraryVoiceReferences`
-             (workspace/voice-library-usage.ts) only walks CONFIRMED casts.
-             So assign a designed library voice on a book whose cast isn't
-             confirmed yet, DELETE the library voice, then confirm the cast
-             and generate: the slot survives, `readEntry` returns null, and
-             the chapter dies. `readEntry` also returns null for an
-             unparseable or structurally-invalid manifest, which is the same
-             shape.
+             Reachable in production: `clearLibraryVoiceReferences`
+             (workspace/voice-library-usage.ts) does not look at an old
+             waiting file (a reuse carryover beside a cast.json with
+             characters), so a slot in one can outlive its entry. `readEntry`
+             also returns null for an unparseable or structurally-invalid
+             manifest, which is the same shape.
 
              The `cloned` carve-out is load-bearing, not defensive padding.
              `[DELTA-verified]` (see ResolveDesignedVoiceDeps.readEntry) makes

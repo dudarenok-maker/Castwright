@@ -69,8 +69,11 @@ describe('mock voice library', () => {
     expect(voices.some((v) => v.voiceUuid === 'lib-used')).toBe(true);
   });
 
-  it('delete with confirm on the in-use fixture succeeds and removes the entry', async () => {
-    const result = await mockDeleteVoiceLibrary('lib-used', { confirm: true });
+  it('delete with confirm on the in-use fixture succeeds for the listed usage and removes the entry', async () => {
+    const asked = await mockDeleteVoiceLibrary('lib-used');
+    const usageDigest = 'usageDigest' in asked ? asked.usageDigest : '';
+    expect(await mockDeleteVoiceLibrary('lib-used', { confirm: true })).toEqual(asked);
+    const result = await mockDeleteVoiceLibrary('lib-used', { confirm: true, usageDigest });
     expect(result).toEqual({ deleted: true });
 
     const { voices } = await mockListVoiceLibrary();

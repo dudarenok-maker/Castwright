@@ -9330,11 +9330,20 @@ async function portableRefusal(res: Response, fallback: string): Promise<Error> 
   return new Error(fallback);
 }
 
-async function realExportPortable(bookId: string): Promise<Blob> {
+export interface PortableExport {
+  blob: Blob;
+  /** Set when the backup lacks the book's confirmed cast (#6714). */
+  missingCast?: NonNullable<
+    ApiPaths['/api/books/{bookId}/export/portable']['get']['responses'][200]['headers']['X-Backup-Missing-Cast']
+  >;
+}
+
+async function realExportPortable(bookId: string): Promise<PortableExport> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/export/portable`);
   if (!res.ok)
     throw await portableRefusal(res, `The server couldn't export this book (${res.status}).`);
-  return res.blob();
+  const flag = res.headers.get('X-Backup-Missing-Cast') as PortableExport['missingCast'] | null;
+  return { blob: await res.blob(), missingCast: flag ?? undefined };
 }
 
 async function realImportPortable(file: File): Promise<PortableImportResult> {
@@ -9346,13 +9355,23 @@ async function realImportPortable(file: File): Promise<PortableImportResult> {
   return res.json();
 }
 
-async function mockExportPortable(_bookId: string): Promise<Blob> {
+async function mockExportPortable(_bookId: string): Promise<PortableExport> {
   await wait(120);
   /* Tiny valid empty-zip (EOCD only) so a real save-as click does
      trigger a browser download under VITE_USE_MOCKS=true. */
-  return new Blob([new Uint8Array([0x50, 0x4b, 0x05, 0x06].concat(Array(18).fill(0)))], {
-    type: 'application/zip',
-  });
+  /* #6714 — e2e specs seed `window.__mockPortableMissingCast` to reach the
+     missing-cast warning, which only the real server can otherwise produce. */
+  const missingCast =
+    typeof window !== 'undefined'
+      ? (window as unknown as { __mockPortableMissingCast?: PortableExport['missingCast'] })
+          .__mockPortableMissingCast
+      : undefined;
+  return {
+    missingCast,
+    blob: new Blob([new Uint8Array([0x50, 0x4b, 0x05, 0x06].concat(Array(18).fill(0)))], {
+      type: 'application/zip',
+    }),
+  };
 }
 
 async function mockImportPortable(file: File): Promise<PortableImportResult> {
@@ -10994,6 +11013,16 @@ export interface VoiceLibraryUsageEntry {
   characterName: string;
   /** Set when the book uses a saved copy of the deleted clone (#4952). */
   viaCopy?: { voiceUuid: string; name: string };
+  /** Set when the character has no such voice of her own and plays it through her
+      link to this one (#6610). */
+  viaLink?: { bookId: string; characterId: string };
+}
+/** Who uses the voice. A yes sends `usageDigest` back; `listChanged` when the list is
+    no longer the one that was answered (#6610). */
+export interface VoiceLibraryUsageReport {
+  usage: VoiceLibraryUsageEntry[];
+  usageDigest: string;
+  listChanged?: boolean;
 }
 export interface VoiceLibraryPatch {
   name?: string;
@@ -11101,9 +11130,10 @@ export class VoiceLibraryScanBlindError extends Error {
 
 async function realDeleteVoiceLibrary(
   voiceUuid: string,
-  opts?: { confirm?: boolean },
-): Promise<VoiceLibraryDeleteResult | { usage: VoiceLibraryUsageEntry[] }> {
-  const qs = opts?.confirm ? '?confirm=1' : '';
+  opts?: { confirm?: boolean; usageDigest?: string },
+): Promise<VoiceLibraryDeleteResult | VoiceLibraryUsageReport> {
+  const yes = { confirm: '1', ...(opts?.usageDigest ? { usageDigest: opts.usageDigest } : {}) };
+  const qs = opts?.confirm ? `?${new URLSearchParams(yes)}` : '';
   const res = await fetch(`/api/voice-library/${encodeURIComponent(voiceUuid)}${qs}`, {
     method: 'DELETE',
   });
@@ -11478,11 +11508,12 @@ export async function mockRetryCloneEngine(
    409 usage path the real DELETE route returns. */
 export async function mockDeleteVoiceLibrary(
   voiceUuid: string,
-  opts?: { confirm?: boolean },
-): Promise<VoiceLibraryDeleteResult | { usage: VoiceLibraryUsageEntry[] }> {
+  opts?: { confirm?: boolean; usageDigest?: string },
+): Promise<VoiceLibraryDeleteResult | VoiceLibraryUsageReport> {
   await wait(60);
-  if (voiceUuid === 'lib-used' && !opts?.confirm) {
-    return { usage: MOCK_VOICE_LIBRARY_USAGE };
+  const usageDigest = 'mock-usage';
+  if (voiceUuid === 'lib-used' && !(opts?.confirm && opts.usageDigest === usageDigest)) {
+    return { usage: MOCK_VOICE_LIBRARY_USAGE, usageDigest };
   }
   mockVoiceLibraryEntries = mockVoiceLibraryEntries.filter((e) => e.voiceUuid !== voiceUuid);
   return { deleted: true };

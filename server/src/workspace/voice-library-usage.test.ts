@@ -142,7 +142,7 @@ describe('scanLibraryVoiceUsage', () => {
     expect(await usageMod.scanLibraryVoiceUsage('lib-uuid-unused')).toEqual([]);
   });
 
-  it('ignores unconfirmed casts and books with no characters', async () => {
+  it('lists a user in a book whose cast is not confirmed', async () => {
     writeBookOnDisk(
       dir,
       'Della Renwick',
@@ -153,7 +153,18 @@ describe('scanLibraryVoiceUsage', () => {
       false,
     );
 
+    expect(await usageMod.scanLibraryVoiceUsage('lib-uuid-1')).toEqual([
+      { bookId: 'draft-book', bookTitle: 'Draft Book', characterId: 'char-x', characterName: 'char-x' },
+    ]);
+  });
+
+  it('ignores a book with no characters and a book with no cast file', async () => {
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Empty Book', 'empty-book', [], false);
+    const noCast = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'No Cast', 'no-cast', [], false);
+    rmSync(join(noCast, '.audiobook', 'cast.json'));
+
     expect(await usageMod.scanLibraryVoiceUsage('lib-uuid-1')).toEqual([]);
+    await expect(usageMod.clearLibraryVoiceReferences('lib-uuid-1')).resolves.toBeUndefined();
   });
 
   it('finds references across multiple books and multiple engine slots', async () => {
@@ -178,6 +189,41 @@ describe('scanLibraryVoiceUsage', () => {
 });
 
 describe('clearLibraryVoiceReferences', () => {
+  /* #6610 — an analysis writes a waiting book's rows into cast.json between the
+     walk's read and the book's lock: the file the rows are in now is written. */
+  it('writes cast.json when the rows left the waiting file after the walk read them', async () => {
+    const row = { id: 'wren', overrideTtsVoices: { qwen: { name: 'x', libraryUuid: 'lib-uuid-1' } } };
+    const bookDir = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book Three', 'book-three', [], false);
+    const castPath = join(bookDir, '.audiobook', 'cast.json');
+    const waitingPath = join(bookDir, '.audiobook', 'cast-reuse-carryover.json');
+    const waiting = JSON.stringify({ characters: [row] });
+    writeFileSync(waitingPath, waiting);
+    rmSync(castPath);
+    const stateIo = await import('./state-io.js');
+    const real = await vi.importActual<typeof import('./state-io.js')>('./state-io.js');
+    let moved = false;
+    vi.mocked(stateIo.readJson).mockImplementation((async (path: string) => {
+      const out = await real.readJson(path);
+      if (path === waitingPath && !moved) {
+        moved = true;
+        writeFileSync(castPath, waiting);
+      }
+      return out;
+    }) as typeof stateIo.readJson);
+
+    try {
+      await usageMod.clearLibraryVoiceReferences('lib-uuid-1');
+    } finally {
+      vi.mocked(stateIo.readJson).mockImplementation(real.readJson);
+    }
+
+    expect(moved).toBe(true);
+    expect(readCastFromDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book Three').characters).toEqual([
+      { id: 'wren', overrideTtsVoices: {} },
+    ]);
+    expect(readFileSync(waitingPath, 'utf8')).toBe(waiting);
+  });
+
   it('removes only the matching engine slot, leaving sibling slots and other characters untouched', async () => {
     writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-one', [
       {
@@ -201,6 +247,27 @@ describe('clearLibraryVoiceReferences', () => {
 
     const other = cast.characters.find((c) => c.id === 'char-other')!;
     expect((other.overrideTtsVoices as Record<string, unknown>).qwen).toEqual({ name: 'unrelated' });
+  });
+
+  it('clears the slot in a book whose cast is not confirmed, and leaves its state.json byte for byte', async () => {
+    const bookDir = writeBookOnDisk(
+      dir,
+      'Della Renwick',
+      'The Hollow Tide',
+      'Book Three',
+      'book-three',
+      [{ id: 'wren', name: 'Wren', overrideTtsVoices: { qwen: { name: 'x', libraryUuid: 'lib-uuid-1' } } }],
+      false,
+    );
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const stateBefore = readFileSync(statePath, 'utf8');
+
+    await usageMod.clearLibraryVoiceReferences('lib-uuid-1');
+
+    expect(readCastFromDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book Three').characters).toEqual([
+      { id: 'wren', name: 'Wren', overrideTtsVoices: {} },
+    ]);
+    expect(readFileSync(statePath, 'utf8')).toBe(stateBefore);
   });
 
   it('is a no-op (no write) when nothing references the voiceUuid', async () => {
@@ -587,5 +654,149 @@ describe('#2123 — cast.json lock is real, and its read stays inside it', () =>
         expect(overrides?.qwen).toBeUndefined();
       },
     );
+  });
+});
+
+/* Plan 317 task 11 (#6610): a row also plays a My voice's file through its
+   `voiceUuid`, when its Qwen slot holds only a name. */
+describe('#6610 — a row that plays the voice file through its voiceUuid', () => {
+  const L = 'lib-uuid-own-file';
+  const M = 'lib-uuid-another';
+  const kokoro = { name: 'af_heart' };
+  const byFile = {
+    id: 'by-file',
+    name: 'By File',
+    voiceUuid: L,
+    overrideTtsVoices: { qwen: { name: `qwen-${L}` }, kokoro },
+  };
+  const oldForm = {
+    id: 'old-form',
+    name: 'Old Form',
+    voiceUuid: L,
+    overrideTtsVoice: { engine: 'qwen', name: `qwen-${L}` },
+  };
+  const otherEntry = {
+    id: 'other-entry',
+    name: 'Other Entry',
+    voiceUuid: L,
+    overrideTtsVoices: { qwen: { name: `qwen-${M}`, libraryUuid: M } },
+  };
+  const noSlot = { id: 'no-slot', name: 'No Slot', voiceUuid: L, overrideTtsVoices: { kokoro } };
+  const coquiOnly = {
+    id: 'coqui-only',
+    name: 'Coqui Only',
+    voiceUuid: M,
+    overrideTtsVoices: {
+      coqui: { name: 'c', libraryUuid: L },
+      qwen: { name: `qwen-${M}`, libraryUuid: M },
+    },
+  };
+  const unrelated = { id: 'unrelated', name: 'Unrelated', overrideTtsVoices: { qwen: { name: 'x' } } };
+
+  const put = (characters: object[]) => writeBookOnDisk(dir, 'A', 'S', 'B', 'book-own', characters);
+  const rows = () => readCastFromDisk(dir, 'A', 'S', 'B').characters;
+  const listed = async () => (await usageMod.scanLibraryVoiceUsage(L)).map((u) => u.characterId);
+
+  it('lists a row with a name-only slot, and clears the slot and the voiceUuid but not the Kokoro slot', async () => {
+    put([byFile]);
+
+    expect(await listed()).toEqual(['by-file']);
+    await usageMod.clearLibraryVoiceReferences(L);
+
+    expect(rows()).toEqual([{ id: 'by-file', name: 'By File', overrideTtsVoices: { kokoro } }]);
+  });
+
+  it('does the same for the old single-slot form', async () => {
+    put([oldForm]);
+
+    expect(await listed()).toEqual(['old-form']);
+    await usageMod.clearLibraryVoiceReferences(L);
+
+    expect(rows()).toEqual([{ id: 'old-form', name: 'Old Form' }]);
+  });
+
+  it('neither lists nor changes a row whose Qwen slot is another entry', async () => {
+    put([otherEntry]);
+    const before = castBytes(dir, 'A', 'S', 'B');
+
+    expect(await listed()).toEqual([]);
+    await usageMod.clearLibraryVoiceReferences(L);
+
+    expect(castBytes(dir, 'A', 'S', 'B')).toBe(before);
+  });
+
+  it('lists a linked row with the voiceUuid and no Qwen slot, and clears only the uuid', async () => {
+    const matchedFrom = { bookId: 'gone', characterId: 'x' };
+    put([{ ...noSlot, matchedFrom }]);
+
+    expect(await listed()).toEqual(['no-slot']);
+    await usageMod.clearLibraryVoiceReferences(L);
+
+    expect(rows()).toEqual([{ id: 'no-slot', name: 'No Slot', overrideTtsVoices: { kokoro }, matchedFrom }]);
+  });
+
+  it('neither lists nor changes a row with the voiceUuid, no link and no Qwen slot', async () => {
+    put([noSlot]);
+    const before = castBytes(dir, 'A', 'S', 'B');
+
+    expect(await listed()).toEqual([]);
+    await usageMod.clearLibraryVoiceReferences(L);
+
+    expect(castBytes(dir, 'A', 'S', 'B')).toBe(before);
+  });
+
+  it('removes only the Coqui slot from a row whose Qwen voice and voiceUuid are another entry', async () => {
+    put([coquiOnly]);
+
+    expect(await listed()).toEqual(['coqui-only']);
+    await usageMod.clearLibraryVoiceReferences(L);
+
+    expect(rows()).toEqual([
+      { ...coquiOnly, overrideTtsVoices: { qwen: { name: `qwen-${M}`, libraryUuid: M } } },
+    ]);
+  });
+
+  it('lists a row by link only when a render of her plays the voice, also through a waiting book', async () => {
+    const linkTo = (characterId: string, more: object = {}) => ({
+      id: `to-${characterId}`,
+      name: characterId,
+      matchedFrom: { bookId: 'book-own', characterId },
+      ...more,
+    });
+    const waiting = put([byFile, otherEntry, coquiOnly]);
+    writeFileSync(
+      join(waiting, '.audiobook', 'cast-reuse-carryover.json'),
+      JSON.stringify({ characters: [byFile, otherEntry, coquiOnly] }),
+    );
+    rmSync(join(waiting, '.audiobook', 'cast.json'));
+    const statePath = join(waiting, '.audiobook', 'state.json');
+    writeFileSync(statePath, readFileSync(statePath, 'utf8').replace('"castConfirmed":true', '"castConfirmed":false'));
+    const ownCoqui = { overrideTtsVoices: { coqui: { name: 'c', libraryUuid: M, provenance: 'designed' } } };
+    writeBookOnDisk(dir, 'A', 'S', 'C', 'book-links', [
+      linkTo('by-file'),
+      linkTo('other-entry'),
+      linkTo('coqui-only'),
+      { ...linkTo('by-file', ownCoqui), id: 'has-her-own' },
+    ]);
+
+    const byLink = (await usageMod.scanLibraryVoiceUsage(L)).filter((u) => u.viaLink);
+    expect(byLink.map((u) => [u.characterId, u.viaLink])).toEqual([
+      ['to-by-file', { bookId: 'book-own', characterId: 'by-file' }],
+      ['to-coqui-only', { bookId: 'book-own', characterId: 'coqui-only' }],
+    ]);
+  });
+
+  it('changes exactly the rows that it listed', async () => {
+    const all = [byFile, oldForm, otherEntry, noSlot, coquiOnly, unrelated];
+    put(all);
+
+    const inList = await listed();
+    await usageMod.clearLibraryVoiceReferences(L);
+
+    const changed = rows()
+      .filter((row, i) => JSON.stringify(row) !== JSON.stringify(all[i]))
+      .map((row) => row.id);
+    expect(changed).toEqual(inList);
+    expect(inList).toEqual(['by-file', 'old-form', 'coqui-only']);
   });
 });

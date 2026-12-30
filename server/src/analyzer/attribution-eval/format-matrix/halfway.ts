@@ -23,6 +23,7 @@ import {
 import {
   buildsOf,
   MAX_TRIES,
+  notMeasured,
   SetupError,
   type Engine,
   type Half,
@@ -57,6 +58,8 @@ export interface HalfCardsInput extends CardSource {
   results: ResultLine[];
   /** What the set of an earlier build drew from. */
   prior?: PriorSet;
+  /** The build's halfway outcomes, once the check is in. */
+  halfway?: Halfway;
 }
 
 export type HalfCards =
@@ -73,6 +76,9 @@ export function halfCards(
   half: Half,
 ): HalfCards {
   const planned = halfPassages(input.manifest, lang, half);
+  if (half === 'rest' && input.halfway && notMeasured(planned, engine, input.halfway).length) {
+    throw new SetupError(`${engine} ${lang}: not measured at halfway, so there is no rest to read`);
+  }
   const source = { readPassage: input.readPassage, readRoster: input.readRoster };
   if (half === 'first' && planned.length) {
     const { decision } = beforeReading(planned, input.results, source);
@@ -128,8 +134,9 @@ function lineOf(name: string, m: Measurement, scored: boolean, d: Decision): str
   );
 }
 
-/** The rule on the first half of every engine and language that was halved. It
-    refuses as a whole, naming everything that is missing. */
+/** The rule on the first half of every engine and language that was halved. A
+    pair with no result at all is left out and named; otherwise it refuses as a
+    whole, naming everything that is missing. */
 export function checkHalfway(input: HalfwayInput): { halfway: Halfway; lines: string[] } {
   if (!input.readerTest?.passed) {
     throw new SetupError(
@@ -148,13 +155,20 @@ export function checkHalfway(input: HalfwayInput): { halfway: Halfway; lines: st
   const halfway: Halfway = { build: input.build };
   const lines: string[] = [];
   const missing: string[] = [];
+  const absent: string[] = [];
   for (const engine of ENGINES) {
     const results = input.results[engine];
     for (const lang of ['en', ...others]) {
       /* Local English had run in full before the halves: it is not halved. */
       if (engine === 'local' && lang === 'en') continue;
-      if (!passagesOf(input.manifest, lang).length) continue;
+      const ids = new Set(passagesOf(input.manifest, lang).map((p) => p.id));
+      if (!ids.size) continue;
       const name = `${engine} ${lang}`;
+      if (!results.some((l) => ids.has(l.passageId))) {
+        absent.push(name);
+        lines.push(`${name}: not measured, left out of the halfway file`);
+        continue;
+      }
       const planned = halfPassages(input.manifest, lang, 'first');
       const open = unfinishedArms(planned, results);
       if (open) {
@@ -196,6 +210,9 @@ export function checkHalfway(input: HalfwayInput): { halfway: Halfway; lines: st
     }
   }
   if (missing.length) throw new SetupError(missing.join('; '));
+  if (!halfway.local && !halfway.gemini) {
+    throw new SetupError(`no results to check: ${absent.join(', ')}`);
+  }
   return { halfway, lines };
 }
 

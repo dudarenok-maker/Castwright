@@ -150,8 +150,8 @@ const G1_ALLOWED = new Map<string, { writes: number; why: string }>([
   [
     'workspace/voice-library-usage.ts',
     {
-      writes: 1,
-      why: 'writes cast.json (castJsonPath) — not state.json.',
+      writes: 2,
+      why: '#6610 — 2: clearLibraryVoiceReferences writes cast.json (castJsonPath), or cast-reuse-carryover.json (castReuseCarryoverJsonPath) for a book that waits for its analysis — neither is state.json.',
     },
   ],
   [
@@ -270,7 +270,8 @@ function countRawStateWrites(
    the DELETE walk, #5426 review pass 3), taking routes/voices.ts 5 -> 4 and
    joining move-relist.ts with 1 -- the same read, not a write site. #5552 then added a
    second `stateJsonPath` site in move-relist.ts (the duplicate-bookId holder count:
-   a lock-free, write-free recovering read). Asserted BOTH
+   a lock-free, write-free recovering read). #6714 then joined routes/exports-portable.ts
+   with 1 -- the backup's second look at state.json, a read. Asserted BOTH
    ways; aliasing one file's import reddens that exact file (M5). */
 const G3_STATE_SITES: Record<string, number> = {
   'audio/render-integrity/aggregate.ts': 1,
@@ -278,6 +279,7 @@ const G3_STATE_SITES: Record<string, number> = {
   'routes/analysis.ts': 2,
   'routes/book-state.ts': 9,
   'routes/chapters-restructure.ts': 2,
+  'routes/exports-portable.ts': 1,
   'routes/generation.ts': 1,
   'routes/import.ts': 2,
   'routes/library-sync-manifest.ts': 1,

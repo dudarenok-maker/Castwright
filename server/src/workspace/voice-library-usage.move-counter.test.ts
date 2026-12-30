@@ -5,7 +5,7 @@
        "does not use the voice";
      - `clearLibraryVoiceReferences` takes each book's book-op INSIDE the walk, so
        a rename queued behind one book's clear step is expected (#3711): it refuses
-       only when a confirmed book was left uncleared, never because a book it HAD
+       only when a book was left uncleared, never because a book it HAD
        cleared moved on afterwards.
    A REAL `moveBookFolder` is fired from a hook on the walk's own state.json read.
    Order independent: roles (first / second / third walked) are read back from the
@@ -150,11 +150,11 @@ function threeBooks(uses: boolean, confirmed: boolean) {
   return { a0, a1, a2, id, b: (a: string) => at(a, 'S', 'B') };
 }
 
-/* The hidden book: confirmed, using the voice, in the third author's series `S2`
+/* The hidden book: confirmed unless asked otherwise, using the voice, in the third author's series `S2`
    beside a sibling that keeps the folder from being pruned when it leaves. */
-function hiddenBook() {
+function hiddenBook(confirmed = true) {
   const t = threeBooks(false, false);
-  const x = seed(t.a2, 'S2', 'X', 'x-book', true, true);
+  const x = seed(t.a2, 'S2', 'X', 'x-book', confirmed, true);
   seed(t.a2, 'S2', 'Y', 'y-book', false, false);
   return { ...t, x };
 }
@@ -179,6 +179,26 @@ describe('DELETE clearing: a rename queued behind a cleared book does not over-r
     await expect(usage.clearLibraryVoiceReferences(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
     expect(fired()).toBe(true);
     expect(usesVoice(at(t.a0, 'S', 'X'))).toBe(true);
+  });
+
+  it('2b. an unconfirmed book that uses the voice, moved into a folder the walk had listed, is refused too', async () => {
+    const t = hiddenBook(false);
+    onRead(t.b(t.a1), 1, moveBook('x-book', t.x, [t.a0, 'S', 'X']));
+
+    await expect(usage.clearLibraryVoiceReferences(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    expect(fired()).toBe(true);
+    expect(usesVoice(at(t.a0, 'S', 'X'))).toBe(true);
+  });
+
+  it('2c. a book that waits for its analysis, moved into a folder the walk had listed, is refused too', async () => {
+    const t = hiddenBook(false);
+    writeFileSync(paths.castReuseCarryoverJsonPath(t.x), readFileSync(paths.castJsonPath(t.x), 'utf8'));
+    rmSync(paths.castJsonPath(t.x));
+    onRead(t.b(t.a1), 1, moveBook('x-book', t.x, [t.a0, 'S', 'X']));
+
+    await expect(usage.clearLibraryVoiceReferences(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    expect(fired()).toBe(true);
+    expect(readFileSync(paths.castReuseCarryoverJsonPath(at(t.a0, 'S', 'X')), 'utf8')).toContain(UUID);
   });
 
   it('3. a confirmed book with no bookId, then an unrelated move: not refused', async () => {
@@ -439,6 +459,15 @@ describe('scanLibraryVoiceUsage: a book moved into a folder the walk had listed 
     await expect(usage.scanLibraryVoiceUsage(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
     expect(fired()).toBe(true);
   });
+
+  it('5b. the scan refuses when an unconfirmed user is moved into a folder it had listed', async () => {
+    const t = hiddenBook(false);
+    expect(await usage.scanLibraryVoiceUsage(UUID)).toHaveLength(1);
+    onRead(t.b(t.a1), 1, moveBook('x-book', t.x, [t.a0, 'S', 'X']));
+
+    await expect(usage.scanLibraryVoiceUsage(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    expect(fired()).toBe(true);
+  });
 });
 
 /* PR #5487 review pass 3 (A): a folder is "handled" for the BOOK decided there, so a
@@ -498,6 +527,8 @@ describe('DELETE clearing: a folder that changed hands is not read as already ha
 describe('DELETE clearing: a move counted before the re-list but landing during it (pass 3 B)', () => {
   it('B1. a parked second move of the hidden book lands in a folder the re-list already listed', async () => {
     const t = hiddenBook();
+    /* No characters, so no step reads its state again: its second read is the re-list's. */
+    emptyCast(t.b(t.a0));
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -535,6 +566,8 @@ describe('DELETE clearing: a move counted before the re-list but landing during 
 
   it('B2. a move that never finishes: the re-list gives up with a refusal after its bound', async () => {
     const t = hiddenBook();
+    /* No characters, so the walk takes no book-op for the book whose move is parked. */
+    emptyCast(at(t.a2, 'S2', 'Y'));
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -571,11 +604,8 @@ describe('DELETE clearing: a move still in flight when the walk ends is waited o
     const walked = listed(paths.BOOKS_ROOT);
     const first = walked[0];
     const last = walked[walked.length - 1];
-    /* The last-walked book is the unconfirmed one: the walk's final read is of it. */
-    writeFileSync(
-      paths.stateJsonPath(at(last, 'S', 'B')),
-      JSON.stringify({ bookId: `${last}-b`.toLowerCase(), title: 'B', author: last, series: 'S', isStandalone: false, castConfirmed: false, chapters: [], language: 'en' }),
-    );
+    /* The last-walked book has no characters, so no step runs for it: the walk's final read is of it. */
+    emptyCast(at(last, 'S', 'B'));
     const firstId = `${first}-b`.toLowerCase();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {

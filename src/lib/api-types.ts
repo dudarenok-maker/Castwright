@@ -2350,9 +2350,12 @@ export interface paths {
         post?: never;
         /**
          * Remove a voice library entry
-         * @description Refuses to delete a voice that is currently assigned to a
-         *     confirmed cast unless `confirm=1` is passed, surfacing the
-         *     blocking usage so the client can warn the user first.
+         * @description Refuses to delete a voice that a character uses, in any book (also
+         *     one whose cast is not confirmed, or that waits to be analysed again),
+         *     and answers 409 with every such character, so the client can warn the
+         *     user first. The yes is `confirm=1` with the `usageDigest` of that
+         *     answer. When the characters have changed since, or `confirm=1` comes
+         *     without a digest, nothing is changed and the current list is sent.
          */
         delete: operations["deleteVoiceLibraryEntry"];
         options?: never;
@@ -2851,6 +2854,11 @@ export interface paths {
          *     of `<book-title-slug>.portable.zip`. The bytes are
          *     byte-deterministic across runs for a fixed input (MANIFEST
          *     `exportedAt` aside).
+         *
+         *     The server also keeps a copy in the book's `exports/` folder. When
+         *     the cast was confirmed but the bundle has no `cast.json`, the
+         *     download is still served, no copy is written (an earlier one stays
+         *     as it was) and `X-Backup-Missing-Cast` is set.
          */
         get: operations["exportPortableBook"];
         put?: never;
@@ -13124,8 +13132,10 @@ export interface operations {
     deleteVoiceLibraryEntry: {
         parameters: {
             query?: {
-                /** @description Pass '1' to delete despite in-use warnings. */
+                /** @description Pass '1' to delete a voice that is in use. Needs `usageDigest`. */
                 confirm?: "1";
+                /** @description The `usageDigest` of the 409 that is being answered. */
+                usageDigest?: string;
             };
             header?: never;
             path: {
@@ -13179,11 +13189,13 @@ export interface operations {
                 content?: never;
             };
             /**
-             * @description Voice is assigned to one or more confirmed casts; retry with confirm=1 (`{ usage }`).
-             *     Or (#5426) `{ error, code: scan_blind }`: a book folder could not be listed, so the server
-             *     could not tell whether a book still uses the voice and refused the delete before erasing
-             *     anything. `error` is a fixed sentence that carries no path. The failure is transient and
-             *     the request is safe to repeat: there is nothing to do but retry.
+             * @description A character uses the voice (`{ usage, usageDigest }`); retry with `confirm=1` and that
+             *     `usageDigest`. `listChanged` is set when a digest was sent and the list is another now.
+             *     Or (#5426) `{ error, code: scan_blind }`: the server could not tell whether a book still
+             *     uses the voice, and refused the delete before erasing anything. `error` is a fixed
+             *     sentence that carries no path. When a folder could not be listed, a retry is all there is
+             *     to do. When one book could not be read, `error` names it (its folder's name when its
+             *     state.json is what is damaged) and says whether to retry or how to repair it (#6610).
              */
             409: {
                 headers: {
@@ -13191,6 +13203,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description Names the listed characters. Send it back with `confirm=1`. */
+                        usageDigest: string;
+                        /** @description The `usageDigest` that was sent named another list. */
+                        listChanged?: boolean;
                         usage: {
                             bookId: string;
                             bookTitle: string;
@@ -13204,6 +13220,15 @@ export interface operations {
                             viaCopy?: {
                                 voiceUuid: string;
                                 name: string;
+                            };
+                            /**
+                             * @description Present when the character has no such voice of her own and plays it
+                             *     through her link to this one, who is listed too. The delete changes
+                             *     nothing on her: she plays what her link then gives (#6610).
+                             */
+                            viaLink?: {
+                                bookId: string;
+                                characterId: string;
                             };
                         }[];
                     } | {
@@ -14351,6 +14376,8 @@ export interface operations {
                 headers: {
                     /** @description attachment; filename="<slug>.portable.zip" */
                     "Content-Disposition"?: string;
+                    /** @description Present only when the bundle lacks a confirmed cast. Says whether an earlier copy was on disk and was kept. */
+                    "X-Backup-Missing-Cast"?: "older-copy-kept" | "no-older-copy";
                     [name: string]: unknown;
                 };
                 content: {
