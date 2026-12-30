@@ -3004,12 +3004,7 @@ describe('parser — a Chinese word that is only mentioned (#6720)', () => {
       '信裏有X二字。',
       '碑上是X二字。',
       '牌上仍是X二字。',
-      '墙上有X二字。',
-      '牆上有X二字。',
-      '布上是X二字。',
       '封面上只有X二字。',
-      '屏幕上仍是X二字。',
-      '螢幕上仍是X二字。',
     ]),
   )('a sign in front of a `…字` makes it a term: %s', (body) => {
     expect(speech(body)).toEqual([]);
@@ -3147,7 +3142,6 @@ describe('parser — a Chinese word that is only mentioned (#6720)', () => {
     '王明覺得這「好人」二字用得妙。',
     '王明觉得此“好人”二字用得妙。',
     '王明認為那個「好人」二字用得妙。',
-    '墙上只有“快逃”二字。',
     '封面里只有“速归”二字。',
     '紙裡只有「速歸」二字。',
     /* #6838 — a pointing word opening its clause: only a remark on the word itself. */
@@ -3240,6 +3234,65 @@ describe('parser — a Chinese word that is only mentioned (#6720)', () => {
     '王明憋红了脸，此“娶”字重如千斤地落下。',
     '王明憋紅了臉，此「娶」字重如千斤地落下。',
   ])('a spoken piece near a sign stays speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  /* #6854 — a voice comes from a wall, a gate, a waterfall or a screen. */
+  it.each([
+    '城墙上只有“放箭”二字传下来。',
+    '城牆上只有「放箭」二字傳下來。',
+    '城门上只有“开门”二字传下来。',
+    '城門上只有「開門」二字傳下來。',
+    '墙上有“救命”二字传来，王明一惊。',
+    '牆上有「救命」二字傳來，王明一驚。',
+    '墻上有「救命」二字傳來，王明一驚。',
+    '城墙上是“杀”字震天。',
+    '城牆上是「殺」字震天。',
+    '瀑布上有“救命”二字飘下来。',
+    '瀑布上有「救命」二字飄下來。',
+    '门上仍是“开门”二字，一声比一声急。',
+    '門上仍是「開門」二字，一聲比一聲急。',
+    '屏幕上是“喂”一字，王明的声音很响。',
+    '螢幕上是「喂」一字，王明的聲音很響。',
+    /* Moved from the rows of #6816 and #6824, which read them as terms. */
+    ...inEveryMark([
+      '墙上有X二字。',
+      '牆上有X二字。',
+      '布上是X二字。',
+      '屏幕上仍是X二字。',
+      '螢幕上仍是X二字。',
+    ]),
+    '墙上只有“快逃”二字。',
+  ])('a word shouted from a wall or a screen stays speech: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  it.each([
+    '王明甩下那个“滚”字用的是全身力气。',
+    '王明甩下那個「滾」字用的是全身力氣。',
+  ])('a pointing word after another verb is no remark on the word: %s', (body) => {
+    expect(speech(body)).toHaveLength(1);
+  });
+
+  /* #6854 — spoken pieces near a thing one writes on. */
+  it.each([
+    '王明攥着信，嘴里只有“完了”二字。',
+    '王明攥著信，嘴裡只有「完了」二字。',
+    '王明指着纸上的名字喊出“冤枉”二字。',
+    '王明指著紙上的名字喊出「冤枉」二字。',
+    '王明躲在石碑后喊“救命”二字。',
+    '王明躲在石碑後喊「救命」二字。',
+    '招牌下只有“客官”二字喊个不停。',
+    '招牌下只有「客官」二字喊個不停。',
+    '纸门里有“谁”字传出来。',
+    '紙門裡有「誰」字傳出來。',
+    '石碑里有“救我”二字传出来。',
+    '石碑裡有「救我」二字傳出來。',
+    '王明看着封面，大叫“糟了”二字。',
+    '王明看著封面，大叫「糟了」二字。',
+    '王明把信一摔，这“滚”字是吼出来的。',
+    '王明把信一摔，這「滾」字是吼出來的。',
+  ])('a spoken piece near a writing surface: %s', (body) => {
     expect(speech(body)).toHaveLength(1);
   });
 });

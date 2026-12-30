@@ -1206,14 +1206,14 @@ const WRITTEN_RE =
    word counts where it follows such a word (or `以为` and the like): after any other verb
    (`甩下那个“滚”字`) the piece may well be said. One that only opens its clause
    (`那“滚”字出了口`) may be followed by any wording, so it counts only before `用得`, a
-   remark on the word itself. What is inside a door or a wall is heard, not read, so `里`
-   counts for paper, a letter and a cover only. */
+   remark on the word itself. Voices come from a door, a wall, a cloth or a screen (and
+   `布` ends `瀑布`), so none of them counts; `里` counts for paper, a letter and a cover. */
 const MENTION_WORDS = '讲起|講起|想起|记起|記起|忘了|懂得|不懂';
 const POINTING_WORD = '(?:[这這那](?:个|個)?|此)';
 const MENTIONED_RE = new RegExp(
   `(?:(?:${MENTION_WORDS}|以为|以為|觉得|覺得|认为|認為)${POINTING_WORD}` +
     `|${MENTION_WORDS}` +
-    '|(?:(?:[纸紙信]|封面)[上里裡裏]|(?:[碑牌门門墙牆墻布]|屏幕|螢幕)上)(?:只有|仍是|有|是))$',
+    '|(?:(?:[纸紙信]|封面)[上里裡裏]|[碑牌]上)(?:只有|仍是|有|是))$',
   'u',
 );
 const OPENING_POINTER_RE = new RegExp(`(?:^|[，,。！？!?；;：:\\n])\\s*${POINTING_WORD}$`, 'u');
