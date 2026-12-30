@@ -1,7 +1,7 @@
 import type { LanguageConventions, ParagraphEvidence, SpanEvidence } from './types.js';
 import type { NameIndex } from './name-matcher.js';
 import { findIntroducerName, findRosterName, findSubjectName } from './name-matcher.js';
-import { splitEvidencedInteriorTurns, type InlineTagClause } from './paragraph-recovery.js';
+import { splitEvidencedInteriorTurns, SENTENCE_END, type TagEnds } from './paragraph-recovery.js';
 import { hasStem } from './verb-stems.js';
 import { AUDIO_TAG_RUN } from '../../parsers/audio-tags.js';
 import { ruDialoguePieces } from './ru-dash-seams.js';
@@ -129,21 +129,53 @@ function mayCloseTag(cut: Cut, text: string, tagStart: number): boolean {
 }
 
 /** #6804 — each tag clause inlineTagCuts finds, for paragraph recovery: from a tag cut to
-    the cut that resumes speech, or to the end of `text`. `unclosedEnd` is that resuming
-    cut where no dash closes the tag and it ends at a sentence end, else null. */
-function inlineTagClauses(text: string, lang: string): InlineTagClause[] {
-  const clauses: InlineTagClause[] = [];
+    the cut that resumes speech, or to the end of `text`. */
+function inlineTagClauses(text: string, lang: string): string[] {
+  const clauses: string[] = [];
   let from: number | null = null;
   for (const cut of inlineTagCuts(text, lang).sort((a, b) => a.at - b.at)) {
     if (cut.to === 'tag') from ??= cut.at;
     else if (from !== null && mayCloseTag(cut, text, from)) {
-      const sentenceEnd = cut.dash === undefined && /[.…]/u.test(text[cut.at - 1]);
-      clauses.push({ text: text.slice(from, cut.at), unclosedEnd: sentenceEnd ? cut.at : null });
+      clauses.push(text.slice(from, cut.at));
       from = null;
     }
   }
-  if (from !== null) clauses.push({ text: text.slice(from), unclosedEnd: null });
+  if (from !== null) clauses.push(text.slice(from));
   return clauses;
+}
+
+/* #6804 — what ends a tag in a recovered turn: a sentence end, which leaves it unclosed, or a
+   dash, behind which speech goes on. A French tag with no dash also ends at a mark. */
+const TAG_STOP_RE = new RegExp(`${SENTENCE_END}|--|—|–|(?<=\\s)-(?=\\s)`, 'u');
+const BARE_TAG_STOP_RE = new RegExp(`${TAG_STOP_RE.source}|[,;!?»]`, 'u');
+
+/** #6804 — where the tags of `text` stop: see `TagEnds`. */
+function tagEnds(text: string, lang: string): TagEnds {
+  const tags = [...text.matchAll(TAG_OPEN)].map((m) => ({ at: m.index + m[0].length, bare: false }));
+  /* The dash tags are looked for here: inlineTagCuts drops an es one whose next dash does
+     not close it, which is what a next turn's dash looks like. */
+  for (const m of text.matchAll(INLINE_DASH_OPEN[lang])) {
+    const at = m.index + m[0].length;
+    if (leadingTagVerb(text.slice(at), lang)) tags.push({ at, bare: false });
+  }
+  for (const cut of inlineTagCuts(text, lang))
+    if (cut.to === 'tag' && !/^[—–-]/u.test(text.slice(cut.at))) tags.push({ at: cut.at, bare: true });
+  /* Behind the dash or mark that closed a tag; that dash itself can read as an opener. */
+  let closed = 0;
+  let byMark = false;
+  const ends = (unclosed: number | null): TagEnds => ({
+    unclosed,
+    resumed: byMark ? closed : null,
+  });
+  for (const { at, bare } of tags.sort((a, b) => a.at - b.at)) {
+    if (at <= closed) continue;
+    const stop = (bare ? BARE_TAG_STOP_RE : TAG_STOP_RE).exec(text.slice(at));
+    if (!stop) break;
+    if (/^[.…]/u.test(stop[0])) return ends(at + stop.index + 1);
+    closed = at + stop.index + stop[0].length;
+    byMark = /^[,;!?»]/u.test(stop[0]);
+  }
+  return ends(null);
 }
 
 /** Exported for Task 5: the pronoun classification of a tag clause that had
@@ -322,7 +354,10 @@ export function parseChapterStructure(
 ): ParagraphEvidence[] {
   const conv = index.conventions;
   const text = (opts?.recoverMidParagraphTurns ?? true)
-    ? splitEvidencedInteriorTurns(body, index, (turn) => inlineTagClauses(turn, conv.language))
+    ? splitEvidencedInteriorTurns(body, index, {
+        clauses: (turn) => inlineTagClauses(turn, conv.language),
+        tagEnds: (turn) => tagEnds(turn, conv.language),
+      })
     : body;
   const out: ParagraphEvidence[] = [];
   /* #6321 — decided once for the chapter, so that every line reads alike. */

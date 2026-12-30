@@ -204,6 +204,7 @@ describe('paragraph-recovery — splitEvidencedInteriorTurns (on by default, con
   it.each([
     ['ru', 'Он вошёл. «Никто. — Снег, — сказал Антон. Всё.»', 'Он вошёл. «Никто.\n— Снег, — сказал Антон. Всё.»'],
     ['de', 'Anna sah auf. «Niemand. —Nein, —sagte Anna. Ende.»', 'Anna sah auf. «Niemand. —Nein, —sagte Anna. Ende.»'],
+    ['ru', 'Он вошёл. — Да. «Нет», — сказал Антон.', 'Он вошёл.\n— Да. «Нет», — сказал Антон.'],
   ])('leaves %s recovery as it was (#6804): %s', (lang, body, out) => {
     const cast = buildNameIndex(
       [{ id: 'a', name: lang === 'ru' ? 'Антон' : 'Anna' }],
@@ -376,5 +377,203 @@ describe('paragraph-recovery — splitEvidencedInteriorTurns (on by default, con
       const body = 'Он вошёл 😀.— Привет, — сказал Антон.';
       expect(splitEvidencedInteriorTurns(body, idx)).toBe(body);
     });
+  });
+});
+/* #6804 review — where a recovered es or fr turn ends. */
+describe('paragraph-recovery — the end of a recovered es or fr turn (#6804)', () => {
+  const casts = {
+    es: buildNameIndex(
+      [{ id: 'marta', name: 'Marta' }, { id: 'diego', name: 'Diego' }],
+      conventionsFor('es')!,
+    ),
+    fr: buildNameIndex(
+      [{ id: 'claire', name: 'Claire' }, { id: 'hugo', name: 'Hugo' }],
+      conventionsFor('fr')!,
+    ),
+  };
+  /* `⏎` stands for a paragraph break the recovery adds, in place of one space. */
+  const breaks = (lang: 'es' | 'fr', marked: string) => {
+    const body = marked.replace(/⏎/g, ' ');
+    let got = '';
+    const paras = parseChapterStructure(body, casts[lang]);
+    expect(paras.at(-1)!.end).toBe(body.length);
+    let at = 0;
+    for (const p of paras) {
+      got += p.start === 0 ? '' : '⏎';
+      got += body.slice(p.start, p.end);
+      expect(p.start).toBe(at);
+      at = p.end + 1;
+    }
+    expect(got).toBe(marked);
+  };
+
+  it.each([
+    ['es', 'Marta abrió la ventana.⏎—¡Hay niebla! —dijo Marta.⏎Luego calló. Diego —y esto era raro— no contestó. El puerto dormía.'],
+    ['es', 'Marta abrió la ventana.⏎—¡Hay niebla! —dijo Marta.⏎La casa —vieja y fría— dormía junto al río.'],
+    ['es', 'Marta abrió la ventana.⏎—¡Hay niebla! —dijo Marta.⏎Entre 1914—1918 no hubo barcos y el puerto quedó vacío.'],
+    ['fr', 'Claire ouvrit la fenêtre.⏎— Du brouillard ! — dit Claire.⏎Puis elle se tut. La maison — vieille et froide — dormait là.'],
+  ] as const)('takes no later dash of the narration for the closing one (%s): %s', breaks);
+
+  it.each([
+    ['es', 'Marta esperó.⏎—Voy —dijo Marta.⏎«Está loco», pensó Diego.'],
+    ['fr', 'Claire attendit.⏎— Au port, dit Hugo, et je reviens. »⏎Claire ferma la porte. La nuit tombait.'],
+  ] as const)('ends a turn in front of a quotation and behind an unmatched » (%s): %s', breaks);
+
+  it.each([
+    ['es', 'Marta abrió la ventana.⏎—Hay niebla —dijo Marta.⏎—¿Dónde?'],
+    ['fr', 'Claire ouvrit.⏎— Du brouillard ! dit Claire.⏎— Où ?'],
+  ] as const)('gives an untagged next turn its own line (%s): %s', breaks);
+
+  it.each([
+    ['es', 'Marta esperó. —Nada. Caminó hasta el puerto. Por la tarde vio el mar. «Qué niebla» —dijo Diego.'],
+    ['fr', 'Claire attendit. — Au port. » Claire ferma la porte. « Non, répondit Hugo. Je ne saurais le dire. » La nuit tombait.'],
+  ] as const)('takes no evidence from beyond the end of a turn (%s): %s', breaks);
+
+  it.each([
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo el Sr. Diego.⏎Luego calló.'],
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo la Sra. Marta.⏎Luego calló.'],
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo Marta a la Srta. López.⏎Luego calló.'],
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo D. Diego.⏎Luego calló.'],
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo Marta a Dña. Inés.⏎Luego calló.'],
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo el Dr. Diego.⏎Luego calló.'],
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo Diego J. Ruiz.⏎Luego calló.'],
+    ['fr', 'Claire regarda.⏎— Du brouillard ! dit Claire à Mme. Durand.⏎Puis rien.'],
+    ['fr', 'Claire regarda.⏎— Du brouillard ! dit Claire à Mlle. Durand.⏎Puis rien.'],
+    ['fr', 'Claire regarda.⏎— Du brouillard ! — dit Claire à MM. Dupont et Roux.⏎Puis rien.'],
+    ['fr', 'Claire regarda.⏎— Du brouillard ! — dit Claire à M. Hugo.⏎Puis rien.'],
+    ['fr', 'Claire regarda.⏎— Du brouillard ! — dit Claire de St. Malo.⏎Puis rien.'],
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo Marta a la Dra. Inés.⏎Luego calló.'],
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo Marta en Sta. Fe.⏎Luego calló.'],
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo Marta en Sto. Tomé.⏎Luego calló.'],
+    ['fr', 'Claire regarda.⏎— Du brouillard ! — dit Claire à Ste. Anne.⏎Puis rien.'],
+    ['fr', 'Claire regarda.⏎— Du brouillard ! — dit Claire à Mgr. Durand.⏎Puis rien.'],
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo Marta a Fr. Luis.⏎Luego calló.'],
+  ] as const)('ends no tag behind an abbreviation (%s): %s', breaks);
+
+  it.each([
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo Marta de la ONU.⏎Luego calló.'],
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo Marta…⏎Luego calló.'],
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo Marta.⏎¡Qué frío hacía!'],
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo Marta.⏎¿Quién lo diría?'],
+    ['fr', 'Claire attendit.⏎— Viens, dit Hugo, vite !⏎« Non », pensa Claire.'],
+  ] as const)('ends a turn at a sentence end (%s): %s', breaks);
+
+  it.each([
+    // The untagged next turn has a tag of its own, which ends like any other.
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo Marta.⏎—¿Dónde? —preguntó él.⏎Luego calló.'],
+    ['es', 'Marta miró.⏎—Niebla —dijo Marta.⏎—Allí —respondió él.⏎Luego calló.'],
+  ] as const)('reads a next turn given its own line as a turn (%s): %s', breaks);
+
+  it.each([
+    // A `»` in front of a lowercase word ends nothing: the tag follows it.
+    ['fr', 'Claire attendit.⏎— Au port » dit Hugo.⏎Puis rien.'],
+    // Nor does one that closes a quotation the turn holds.
+    ['fr', 'Claire attendit.⏎— Lisez « Fin » Claire, dit Hugo.'],
+    // A quotation behind a title does not open a sentence.
+    ['es', 'Marta miró.⏎—¡Niebla! —dijo Marta al Sr. «Tuerto».'],
+  ] as const)('does not end a turn at this mark (%s): %s', breaks);
+
+  it('takes no evidence from a tag behind a quotation, comma or not', () => {
+    breaks('es', 'Marta esperó. —Nada. «Qué niebla», —dijo Diego.');
+  });
+
+  it('reads an unevidenced run of tag-like dashes once', () => {
+    const body = 'Il entra. ' + '— non ! oui… — oui ! '.repeat(50);
+    let reads = 0;
+    splitEvidencedInteriorTurns(body, casts.fr, {
+      clauses: () => (reads++, []),
+      tagEnds: () => ({ unclosed: null, resumed: null }),
+    });
+    // Every dash behind the first may open a tag, so they all go with it.
+    expect(reads).toBe(1);
+  });
+
+  it.each([
+    // French speech goes on behind a comma or `;`.
+    ['fr', 'Claire regarda.⏎— Non, dit Hugo, je reste ici.'],
+    ['fr', 'Claire regarda.⏎— Assez, dit Hugo ; restons ici.'],
+    // The dash that closes a tag does not open a second one, though a comma stands before it.
+    ['es', 'Marta miró.⏎—Lo que hay —exclamó Marta sin contener su cólera,—es que basta. Veremos.'],
+    // A spaced hyphen and `--` close a tag as a dash does.
+    ['fr', 'Claire regarda.⏎— Non ! - dit Claire - je reste. Puis rien.'],
+    ['es', 'Marta miró.⏎—¡No! —dijo Marta-- ya basta. Fin.'],
+    // A dash with no space before it gets no break, so no second one either.
+    ['es', 'Marta miró.—Niebla —dijo Marta. Luego calló.'],
+  ] as const)('adds no second break (%s): %s', breaks);
+
+  it.each([
+    // French speech resumed behind a comma stops at its first sentence end.
+    'Claire regarda.⏎— Non, dit Hugo, je reste !⏎Puis rien.',
+    'Claire regarda.⏎— Non, dit Hugo, je reste.⏎Puis rien.',
+    'Claire regarda.⏎— Assez, dit Hugo ; restons ici ?⏎La salle resta muette.',
+    // A sentence end in front of the tag, or one before a lowercase word, stops nothing.
+    'Claire regarda.⏎— Viens ! Non, dit Hugo, je reste.⏎Puis rien.',
+    'Claire regarda.⏎— Non, dit Hugo, moi ! moi je reste.⏎Puis rien.',
+    // A next turn with its own tag reads by that tag.
+    'Claire ouvrit.⏎— Non ! — dit Hugo — je reste.⏎— Bien ! — dit-il — entrez. Vite.',
+  ])('stops French speech at the next full stop: %s', (marked) => breaks('fr', marked));
+
+  it.each([
+    // An untagged next turn gets its own line and runs on: no first sentence end stops it.
+    'Claire ouvrit.⏎— Du brouillard ! dit Claire.⏎— Où ça ? Elle se tut.',
+    'Claire ouvrit.⏎— Non ! — dit Hugo — je reste.⏎— Bien. Elle sortit.',
+    'Claire ouvrit.⏎— Non, dit Hugo, je reste.⏎— Bien ! Elle sortit.',
+  ])('lets an untagged French next turn run on: %s', (marked) => breaks('fr', marked));
+
+  // The next turn names no speaker, so only the turn in front gives it a line of its own.
+  it('reads a French next turn inside an open line as a turn of its own', () => {
+    breaks('fr', 'Claire ouvrit.⏎— Non ! — dit Hugo — je reste.⏎— Bien, dit-il, entrez.⏎Il sortit.');
+  });
+
+  // The turn ends at the `»`: a dash further on is no part of it, so it needs its own evidence.
+  it('gives no line to a French dash behind the end of the turn', () => {
+    breaks('fr', 'Claire ouvrit.⏎— Non ! — dit Hugo — je reste. »⏎Il partit. — Bien.');
+  });
+
+  it.each([
+    'Marta miró.⏎—Niebla —dijo Marta—, y se fue la luz. —Bien —dijo él—, entra. Calló.',
+    'Marta miró.⏎—Niebla —dijo Marta—, y se fue la luz. Luego calló.',
+    'Marta miró.⏎—¡Niebla! —dijo Marta.⏎—¿Dónde? Nadie contestó.',
+    'Marta miró.⏎—¡Niebla! —dijo Marta—. Bien. —Vale. Calló.',
+  ])('keeps those two French rules out of Spanish: %s', (marked) => breaks('es', marked));
+
+  /* A line of `length` characters: a turn, then narration to fill it. */
+  const lineOf = (lead: string, length: number) => {
+    const fill = ' Pasaba el tiempo.'.repeat(300);
+    return (lead + fill).slice(0, length - 1) + '.';
+  };
+  it.each([
+    ['es', 'Marta miró. —¡Niebla! —dijo Marta. Luego calló.', 'Marta miró.\n—¡Niebla! —dijo Marta.\nLuego calló.'],
+    ['fr', 'Claire regarda. — Du brouillard ! dit Claire. Puis rien.', 'Claire regarda.\n— Du brouillard ! dit Claire.\nPuis rien.'],
+    ['es', 'Marta miró. —Niebla, —dijo Marta. Luego calló.', 'Marta miró.\n—Niebla, —dijo Marta.\nLuego calló.'],
+  ] as const)('reads a %s line of up to 4000 characters in full: %s', (lang, lead, out) => {
+    const body = lineOf(lead, 4000);
+    expect(body).toHaveLength(4000);
+    const got = parseChapterStructure(body, casts[lang]);
+    expect(got.map((p) => body.slice(p.start, p.end)).slice(0, 2)).toEqual(out.split('\n').slice(0, 2));
+  });
+
+  it.each([
+    // Neither of the two tag forms, so nothing is recovered, as before this change.
+    ['es', 'Marta miró. —¡Niebla! —dijo Marta. Luego calló.', ['Marta miró.']],
+    ['fr', 'Claire regarda. — Du brouillard ! dit Claire. Puis rien.', ['Claire regarda.']],
+    // A comma form is recovered, with no break behind its tag.
+    ['es', 'Marta miró. —Niebla, —dijo Marta. Luego calló.', ['Marta miró.', '—Niebla, —dijo Marta. Luego calló.']],
+  ] as const)('reads a %s line over 4000 characters as before: %s', (lang, lead, starts) => {
+    const body = lineOf(lead, 4001);
+    expect(body).toHaveLength(4001);
+    const got = parseChapterStructure(body, casts[lang]).map((p) => body.slice(p.start, p.end));
+    expect(got).toHaveLength(starts.length);
+    got.forEach((p, i) => expect(p.startsWith(starts[i])).toBe(true));
+    if (starts.length === 1) expect(got[0]).toBe(body);
+  });
+
+  it('breaks a line over 4000 characters inside «…», as before', () => {
+    const body = lineOf('Il entra. « Voici. — Oui, — dit Hugo. »', 4001);
+    expect(splitEvidencedInteriorTurns(body, casts.fr)).toContain('« Voici.\n— Oui, — dit Hugo.');
+  });
+
+  it('does not take a turn that opens with a capital for the tag of the turn before it', () => {
+    breaks('es', 'Marta miró. —¡Nada!⏎—Vamos —dijo Diego.');
   });
 });
