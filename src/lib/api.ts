@@ -86,6 +86,7 @@ import { FRONTEND_ACCOUNT_DEFAULTS } from './account-defaults';
 import { MAX_CLONE_TRANSCRIPT_CHARS } from './clone-transcript-limit';
 import { ANALYSIS_STREAM_FAILED, ANALYSIS_STREAM_NO_RESULT } from './analysis-stream-codes';
 import { endpointModelId, engineForModelId, parseEndpointModelId, type AnalysisEngine } from './model-id';
+import { AUDIO_TAGS } from './audio-tags';
 import { structuredOutputLabel } from './structured-output-label';
 import { wrongRouteSuffix } from './analyzer-endpoints';
 import { requestControlsLabelParts } from './extra-params';
@@ -975,11 +976,13 @@ export async function mockImportManuscript({ text, file, fileName }: UploadArgs)
   /* #2254 notice A — mirrors MERGED_TURNS_DEGRADED (10) and TURN_IN_PARAGRAPH in
      server/src/analyzer/dialogue-structure/legibility.ts (source of truth), so e2e can
      seed the confirm-view merged-paragraph Heads-up without a server. */
+  const tagRun = `(?:\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*)*`;
+  const turnInParagraph = new RegExp(`[.!?…:]\\s+${tagRun}(?:—|–|-)\\s+${tagRun}(?=\\p{Lu})`, 'gu');
   const mockParagraphsMerged =
     mockLanguage === 'ru' &&
     effectiveText
       .split('\n')
-      .some((line) => (line.match(/[.!?…:]\s+(?:—|–|-)\s+(?=\p{Lu})/gu) ?? []).length >= 10);
+      .some((line) => (line.match(turnInParagraph) ?? []).length >= 10);
   const candidate = {
     format: (inferFormat(effectiveName ?? undefined) ?? 'markdown') as UploadResponse['format'],
     title,
