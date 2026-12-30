@@ -282,9 +282,14 @@ describe('voiceLibrarySlice thunks against api mocks', () => {
 
     vi.mocked(api.deleteVoiceLibrary).mockResolvedValueOnce({
       usage: [{ bookId: 'b', bookTitle: 'B', characterId: 'c', characterName: 'C' }],
+      usageDigest: 'd1',
     });
     vi.mocked(api.listVoiceLibrary).mockClear();
-    await store.dispatch(deleteEntry({ voiceUuid: 'v1' }));
+    await store.dispatch(deleteEntry({ voiceUuid: 'v1', confirm: true, usageDigest: 'd0' }));
+    expect(api.deleteVoiceLibrary).toHaveBeenLastCalledWith('v1', {
+      confirm: true,
+      usageDigest: 'd0',
+    });
     expect(api.listVoiceLibrary).not.toHaveBeenCalled();
   });
 

@@ -150,8 +150,8 @@ const G1_ALLOWED = new Map<string, { writes: number; why: string }>([
   [
     'workspace/voice-library-usage.ts',
     {
-      writes: 1,
-      why: 'writes cast.json (castJsonPath) — not state.json.',
+      writes: 2,
+      why: '#6610 — 2: clearLibraryVoiceReferences writes cast.json (castJsonPath), or cast-reuse-carryover.json (castReuseCarryoverJsonPath) for a book that waits for its analysis — neither is state.json.',
     },
   ],
   [

@@ -1126,3 +1126,98 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     expect(screen.queryByTestId('voice-library-my-voices-notice')).toBeNull();
   });
 });
+
+/* #6840 — the card's key handler also took keys pressed on its buttons. */
+describe.each([
+  ['Enter', '{Enter}'],
+  ['Space', ' '],
+])('VoiceLibraryPanel — %s on a voice card (#6840)', (_, key) => {
+  function setup() {
+    const spies = { open: vi.fn(), play: vi.fn(), assign: vi.fn() };
+    render(
+      <VoiceLibraryPanel
+        library={[makeVoice('v_marlow', 'Marlow')]}
+        characters={[makeCharacter('marlow', 'v_marlow')]}
+        draggingVoiceId={null}
+        setDraggingVoiceId={vi.fn()}
+        onOpenProfile={spies.open}
+        onPlaySample={spies.play}
+        onTapAssign={spies.assign}
+      />,
+    );
+    return spies;
+  }
+
+  it.each([
+    ['Assign', /^Assign Marlow to a character$/, 'assign'],
+    ['Play sample', /^Play sample for Marlow$/, 'play'],
+  ] as const)('works the %s button, not the card', async (_, name, spy) => {
+    const spies = setup();
+    /* The card's own name starts with its swatch's, so take real buttons. */
+    screen
+      .getAllByRole('button', { name })
+      .find((el) => el.tagName === 'BUTTON')!
+      .focus();
+    await userEvent.keyboard(key);
+    expect(spies[spy]).toHaveBeenCalledTimes(1);
+    expect(spies.open).not.toHaveBeenCalled();
+  });
+
+  it('opens the profile from the card itself', async () => {
+    const spies = setup();
+    screen
+      .getAllByRole('button')
+      .find((el) => el.tagName === 'DIV')!
+      .focus();
+    await userEvent.keyboard(key);
+    expect(spies.open).toHaveBeenCalledWith('marlow');
+  });
+});
+
+/* #6840 — the compare box was a span with no tab stop. */
+describe('VoiceCard — the compare box from the keyboard (#6840)', () => {
+  it.each([
+    ['Enter', '{Enter}'],
+    ['Space', ' '],
+  ])('is reached with Tab and toggled with %s', async (_, key) => {
+    const onToggleSelect = vi.fn();
+    const onSelect = vi.fn();
+    render(
+      <VoiceCard
+        voice={makeVoice('v_marlow', 'Marlow')}
+        draggingVoiceId={null}
+        setDraggingVoiceId={vi.fn()}
+        selected={false}
+        onToggleSelect={onToggleSelect}
+        onSelect={onSelect}
+      />,
+    );
+    const box = screen.getByLabelText('Select voice for compare');
+    /* Past the card itself, which comes first. */
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(box).toHaveFocus();
+    expect(box).toHaveAttribute('aria-pressed', 'false');
+    await userEvent.keyboard(key);
+    expect(onToggleSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
+/* #6840 — a finger needs 44px; the visible box stays 20px. */
+describe('VoiceCard — the compare box on touch (#6840)', () => {
+  it('has a 44px target on touch devices only', () => {
+    render(
+      <VoiceCard
+        voice={makeVoice('v_marlow', 'Marlow')}
+        draggingVoiceId={null}
+        setDraggingVoiceId={vi.fn()}
+        selected={false}
+        onToggleSelect={vi.fn()}
+      />,
+    );
+    const box = screen.getByLabelText('Select voice for compare');
+    expect(box.className).toContain('coarse-pointer:w-11');
+    expect(box.className).toContain('coarse-pointer:h-11');
+  });
+});

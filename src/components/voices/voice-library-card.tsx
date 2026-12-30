@@ -244,7 +244,7 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
           aria-label={entry.pinned ? 'Unpin voice' : 'Pin voice'}
           aria-pressed={entry.pinned}
           data-testid={`voice-library-pin-${entry.voiceUuid}`}
-          className={`w-8 h-8 grid place-items-center rounded-full transition-colors shrink-0 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 ${entry.pinned ? 'bg-peach text-ink' : 'text-ink/30 hover:text-ink hover:bg-ink/6'}`}
+          className={`w-8 h-8 grid place-items-center rounded-full transition-colors shrink-0 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 ${entry.pinned ? 'bg-peach text-on-peach' : 'text-ink/30 hover:text-ink hover:bg-ink/6'}`}
         >
           <IconStar className="w-4 h-4" />
         </button>

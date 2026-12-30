@@ -110,7 +110,15 @@ function ContinueCard({
           )}
 
           {/* Play badge */}
-          <span className="absolute bottom-2 right-2 w-7 h-7 rounded-full bg-white/20 group-hover:bg-white/35 group-active:bg-white/35 transition-colors grid place-items-center">
+          {/* The placeholder is pale, so without a cover the white icon gets a
+              dark backing, the same on both themes (#6806). */}
+          <span
+            className={`absolute bottom-2 right-2 w-7 h-7 rounded-full transition-colors grid place-items-center ${
+              showCover
+                ? 'bg-white/20 group-hover:bg-white/35 group-active:bg-white/35'
+                : 'bg-black/35 group-hover:bg-black/50 group-active:bg-black/50'
+            }`}
+          >
             <IconPlay className="w-3.5 h-3.5 text-white" />
           </span>
         </div>

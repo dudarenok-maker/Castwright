@@ -2555,9 +2555,9 @@ describe('resolveDesignedVoicesForChapter', () => {
        sidecar's no-fallback latents branch hard-failed the chapter. That is
        a NEW hard failure on the fail-SOFT arm, which D-F forbids (pre-3c the
        same character resolved a catalogue voice and the chapter rendered).
-       Reachable in production: `/voice-library/:uuid/assign` does not
-       require `castConfirmed`, `clearLibraryVoiceReferences` only walks
-       CONFIRMED casts. */
+       Reachable in production: `clearLibraryVoiceReferences` does not look
+       at an old waiting file, so a slot in one can outlive its entry, and a
+       manifest that cannot be read reads as no entry. */
     it('[I-3] a missing entry (deleted from the library) with NO artifact on disk soft-fails, so the slot is dropped for this chapter', async () => {
       const deps = makeDesignedDeps({
         readEntry: vi.fn(async () => null),

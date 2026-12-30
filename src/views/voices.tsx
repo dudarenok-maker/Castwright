@@ -1181,7 +1181,7 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
               onClick={() => dispatch(uiActions.openRebaselineModal({ bookId: currentBookId }))}
               data-testid="open-rebaseline"
               title="Move the principal cast onto bespoke Qwen voices across the whole series"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-magenta text-white text-sm font-semibold hover:bg-magenta/90 transition-colors min-h-[44px] fine-pointer:min-h-0"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-magenta text-canvas text-sm font-semibold hover:bg-magenta/90 transition-colors min-h-[44px] fine-pointer:min-h-0"
             >
               <IconSparkle className="w-4 h-4" /> Rebaseline the series
             </button>
@@ -1995,7 +1995,7 @@ function VoiceFamilySection({
                       onClick={() => onRebaselineSeries(repBookId)}
                       data-testid={`rebaseline-series-${sg.series}`}
                       title="Move the principal cast onto bespoke Qwen voices across this series"
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-magenta text-white text-[11px] font-semibold hover:bg-magenta/90 transition-colors min-h-[44px] fine-pointer:min-h-0"
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-magenta text-canvas text-[11px] font-semibold hover:bg-magenta/90 transition-colors min-h-[44px] fine-pointer:min-h-0"
                     >
                       <IconSparkle className="w-3.5 h-3.5" /> Rebaseline the series
                     </button>
@@ -2153,7 +2153,7 @@ function QwenStatusSection({
                       onClick={() => onRebaselineSeries(repBookId)}
                       data-testid={`rebaseline-series-${sg.series}`}
                       title="Move the principal cast onto bespoke Qwen voices across this series"
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-magenta text-white text-[11px] font-semibold hover:bg-magenta/90 transition-colors min-h-[44px] fine-pointer:min-h-0"
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-magenta text-canvas text-[11px] font-semibold hover:bg-magenta/90 transition-colors min-h-[44px] fine-pointer:min-h-0"
                     >
                       <IconSparkle className="w-3.5 h-3.5" /> Rebaseline the series
                     </button>
