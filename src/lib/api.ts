@@ -9359,7 +9359,15 @@ async function mockExportPortable(_bookId: string): Promise<PortableExport> {
   await wait(120);
   /* Tiny valid empty-zip (EOCD only) so a real save-as click does
      trigger a browser download under VITE_USE_MOCKS=true. */
+  /* #6714 — e2e specs seed `window.__mockPortableMissingCast` to reach the
+     missing-cast warning, which only the real server can otherwise produce. */
+  const missingCast =
+    typeof window !== 'undefined'
+      ? (window as unknown as { __mockPortableMissingCast?: PortableExport['missingCast'] })
+          .__mockPortableMissingCast
+      : undefined;
   return {
+    missingCast,
     blob: new Blob([new Uint8Array([0x50, 0x4b, 0x05, 0x06].concat(Array(18).fill(0)))], {
       type: 'application/zip',
     }),
