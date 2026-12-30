@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildStage2Units } from '../analyzer/stage2-units.js';
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
 import type { Analyzer, StageCall } from '../analyzer/index.js';
+import { EMPTY_DEDUP_CONSTRAINTS } from '../analyzer/roster-dedup.js';
 import type { CharacterOutput, SentenceOutput, Stage1Output } from '../handoff/schemas.js';
-import { attributeChapterStage2, runStructureEngine } from './analysis.js';
+import { attributeChapterStage2, recoverNarratorLines, runStructureEngine } from './analysis.js';
 
 /* #6841 — a full reply that returns a Russian line and its tag as one sentence. All the
    lines are invented. */
@@ -160,6 +161,16 @@ describe('ru: a line returned in one sentence is cut where speech and narration 
   });
 });
 
+it('ru: a book is told by an "I" when a third of its plain paragraphs are (#6841)', () => {
+  const plain = [PLAIN, PLAIN, 'Я сидел у окна.'];
+  const line = '— Идём, — сказал я.';
+  const { sentences } = engine(
+    [...plain, line],
+    [...plain.map((p): Answer => [p, 'narrator']), [line, 'ignat']],
+  ).examined;
+  expect(sentences.at(-1)).toMatchObject({ characterId: 'narrator', text: '— сказал я.' });
+});
+
 describe('ru: ids and fields of the pieces (#6841)', () => {
   it('numbers the chapter anew and leaves the delivery with the speech', () => {
     const line = '— Идём, — сказала Вера. — Уже поздно.';
@@ -219,6 +230,25 @@ describe('ru: what stays whole, as before (#6841)', () => {
     ]);
   });
 
+  it('the rest of a line that still holds narration is marked for review', () => {
+    const line = '— Пора, — сказала Вера. — Он мне: «Уходи», — говорит. — Я и ушёл.';
+    const { sentences, reasons, flags } = engine([PLAIN, line], [[PLAIN, 'narrator'], [line, 'vera']]).examined;
+    expect(sentences.at(-1)).toMatchObject({
+      characterId: 'vera',
+      text: '— Он мне: «Уходи», — говорит. — Я и ушёл.',
+      confidence: 0.65,
+    });
+    expect(reasons.at(-1)!.reason).toBe('lumped');
+    expect(flags.map((f) => f.index)).toContain(sentences.length - 1);
+  });
+
+  it('an "I" in a quotation does not make the book told by one', () => {
+    const plain = 'Вера прочла: «Я скоро вернусь».';
+    const line = '— Уходи! — закричал я. — И он ушёл.';
+    const { sentences } = engine([plain, line], [[plain, 'narrator'], [line, 'vera']]).examined;
+    expect(sentences.at(-1)).toMatchObject({ characterId: 'vera', text: line });
+  });
+
   it('a few paragraphs of an "I" do not make the book told by one', () => {
     const plain = [...Array(9).fill(PLAIN), 'Меня окликнул старик.'];
     const line = '— Уходи! — закричал я. — И он ушёл.';
@@ -259,6 +289,11 @@ describe('ru: what stays whole, as before (#6841)', () => {
 
   it('a quotation inside a plain paragraph', () => {
     const line = 'Вера сказала: «Идём», и встала.';
+    expect(cut(line)).toEqual([['vera', line]]);
+  });
+
+  it('quotations and their tag in a paragraph without a dash', () => {
+    const line = '«Идём!» «Уже поздно!» — сказала Вера.';
     expect(cut(line)).toEqual([['vera', line]]);
   });
 
@@ -351,6 +386,23 @@ describe('ru: a sentence that only touches the span beside it (#6841)', () => {
     expect(reasons[0]).toBe('lumped');
   });
 
+  it('is filled in a paragraph that opens with the quoted speech', () => {
+    const lines = ['«Пойдём», — сказала Вера.'];
+    expect(decided([['«Пойдём», —', 'narrator'], ['сказала Вера.', 'narrator']], lines).ids).toEqual(['vera', 'narrator']);
+  });
+
+  it('is still marked in a paragraph that opens with narration', () => {
+    const lines = ['На двери висела табличка. «Закрыто». Вера ответила не сразу.'];
+    const answers: Answer[] = [
+      ['На двери висела табличка.', 'narrator'],
+      ['«Закрыто».', 'narrator'],
+      ['Вера ответила не сразу.', 'narrator'],
+    ];
+    const { ids, reasons } = decided(answers, lines);
+    expect(ids).toEqual(['narrator', 'narrator', 'narrator']);
+    expect(reasons[1]).toBe('lumped');
+  });
+
   it('is still marked when it holds no word at all', () => {
     const { reasons } = decided([['— Идём', 'vera'], [', —', 'vera'], ['сказала Вера.', 'narrator']]);
     expect(reasons[1]).toBe('lumped');
@@ -366,6 +418,112 @@ describe('ru: a sentence that only touches the span beside it (#6841)', () => {
     ['fr', '— Viens, — dit Vera. — Il est tard.', '— Viens, —'],
   ])('is still marked in %s', (language, line, text) => {
     expect(decided([[text, 'vera']], [line], language).reasons).toEqual(['lumped']);
+  });
+});
+
+describe('ru: narration stays with the narrator when tagged lines are recovered (#6841)', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const recover = (lines: string[], sentences: SentenceOutput[], language = 'ru', characters = CHARACTERS) =>
+    recoverNarratorLines({
+      sentences,
+      characters,
+      chapters: [{ id: 1, body: lines.join('\n\n') }],
+      language,
+      constraints: EMPTY_DEDUP_CONSTRAINTS,
+    }).sentences.map((s) => [s.characterId, s.text]);
+  /** The engine's sentences, then the recovery. */
+  const both = (lines: string[], answers: Answer[]) =>
+    recover(lines, engine(lines, answers).examined.sentences);
+  const SQUINT = ['narrator', '— Вера прищурилась.'];
+
+  it('beside narration that names another speaker', () => {
+    const lines = ['— Что там? — Вера прищурилась.', 'Игнат ответил не сразу.'];
+    expect(both(lines, [[lines[0], 'vera'], [lines[1], 'narrator']])).toEqual([
+      ['vera', '— Что там?'],
+      SQUINT,
+      ['narrator', lines[1]],
+    ]);
+  });
+
+  it('beside a line that stays whole', () => {
+    const lines = ['— Что там? — Вера прищурилась.', '— «Чайка», — сказал Игнат.'];
+    expect(both(lines, [[lines[0], 'vera'], [lines[1], 'ignat']])[1]).toEqual(SQUINT);
+  });
+
+  it('beside speech that reports a saying', () => {
+    const lines = ['— Игнат сказал, что лодка утонула. — Вера отвернулась. — Пойдём.'];
+    expect(both(lines, [[lines[0], 'vera']])).toEqual([
+      ['vera', '— Игнат сказал, что лодка утонула.'],
+      ['narrator', '— Вера отвернулась.'],
+      ['vera', '— Пойдём.'],
+    ]);
+  });
+
+  it('when the model returned it alone, with its dash', () => {
+    const lines = ['— Что там? — Вера прищурилась. —', 'Игнат ответил не сразу.'];
+    const answers: Answer[] = [
+      ['— Что там?', 'vera'],
+      ['— Вера прищурилась. —', 'narrator'],
+      [lines[1], 'narrator'],
+    ];
+    expect(both(lines, answers)[1]).toEqual(['narrator', '— Вера прищурилась. —']);
+  });
+
+  /* The reply's own sentences, as a chapter the engine did not fill. */
+  const LEFT: Answer[] = [['— Пойдём.', 'narrator'], ['Игнат ответил не сразу.', 'narrator']];
+  const LEFT_LINES = LEFT.map(([text]) => text);
+
+  it('but speech left on the narrator still goes to the speaker', () => {
+    expect(recover(LEFT_LINES, sentencesOf(LEFT))[0]).toEqual(['ignat', '— Пойдём.']);
+  });
+
+  it('and so does a turn behind a dash inside a plain paragraph', () => {
+    const lines = ['Лодка качалась у берега. — Пойдём.', 'Игнат ответил не сразу.'];
+    const answers: Answer[] = [[PLAIN, 'narrator'], ['— Пойдём.', 'narrator'], [lines[1], 'narrator']];
+    expect(recover(lines, sentencesOf(answers))[1]).toEqual(['ignat', '— Пойдём.']);
+  });
+
+  const APART: Answer[] = [
+    ['— Что там?', 'vera'],
+    ['— Вера прищурилась.', 'narrator'],
+    ['Игнат ответил не сразу.', 'narrator'],
+  ];
+  const APART_LINES = ['— Что там? — Вера прищурилась.', 'Игнат ответил не сразу.'];
+
+  it('without the structure to prove it, as before: engine off, or a reply that does not fit', () => {
+    const lost = Array.from({ length: 3 }, (): Answer => ['Ничего такого в главе нет.', 'narrator']);
+    expect(recover(APART_LINES, sentencesOf([...APART, ...lost]))[1][0]).toBe('ignat');
+    vi.stubEnv('STRUCTURE_ENGINE', 'false');
+    expect(recover(APART_LINES, sentencesOf(APART))[1][0]).toBe('ignat');
+  });
+
+  it('in a chapter whose lines break inside its paragraphs, as before', () => {
+    const half = 'Старая лодка медленно качалась у самого берега, и вода тихо';
+    const rest = 'плескалась о доски, пока над рекой поднимался белый густой туман.';
+    const plain = Array.from({ length: 12 }, () => [half, rest]).flat();
+    const answers: Answer[] = [...plain.map((p): Answer => [p, 'narrator']), ...APART];
+    const found = recoverNarratorLines({
+      sentences: sentencesOf(answers),
+      characters: CHARACTERS,
+      chapters: [{ id: 1, body: [...plain, ...APART_LINES].join('\n') }],
+      language: 'ru',
+      constraints: EMPTY_DEDUP_CONSTRAINTS,
+    }).sentences;
+    expect(found.at(-2)).toMatchObject({ characterId: 'ignat', text: '— Вера прищурилась.' });
+  });
+
+  it('in Spanish as before', () => {
+    const lines = ['—¿Qué es? —comentó Vera.'];
+    const characters = [CHARACTERS[0], { ...CHARACTERS[1], id: 'berrin', name: 'Berrin' }].map((c, i) =>
+      i ? c : { ...c, name: 'Vera' },
+    );
+    const answers: Answer[] = [
+      ['—¿Qué es?', 'vera'],
+      ['—comentó Vera.', 'narrator'],
+      ['dijo Berrin', 'narrator'],
+    ];
+    expect(recover([...lines, 'dijo Berrin'], sentencesOf(answers), 'es', characters)[1][0]).toBe('berrin');
   });
 });
 

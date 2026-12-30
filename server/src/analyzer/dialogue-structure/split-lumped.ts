@@ -181,6 +181,42 @@ function withoutDelivery(sentence: SentenceOutput): SentenceOutput {
   return rest;
 }
 
+/** The one paragraph that a sentence stands in and its place, or null when its text is not
+    exactly the chapter's. */
+function placeOf(
+  as: AlignedSentence,
+  range: { start: number; end: number } | null,
+  paras: ParagraphEvidence[],
+): { para: ParagraphEvidence; start: number; end: number } | null {
+  if (!range) return null;
+  const para = paras.find((p) => range.start >= p.start && range.end <= p.end);
+  if (!para) return null;
+  /* The aligner's fuzzy search can have put it elsewhere. */
+  if (!as.spans.every((s) => s.start < range.end && s.end > range.start)) return null;
+  return { para, ...range };
+}
+
+/** The indexes of the sentences that are narration inside a dash line. */
+export function narrationInDashLines(
+  alignment: AlignmentResult,
+  paras: ParagraphEvidence[],
+  body: string,
+  { dialogueOpen }: LanguageConventions,
+): number[] {
+  if (!dialogueOpen) return [];
+  const ranges = locateSentenceRanges(
+    alignment.aligned.map((a) => a.sentence),
+    body,
+    true,
+  );
+  return alignment.aligned.flatMap((as, i) => {
+    const place = placeOf(as, ranges[i], paras);
+    if (!place || !dialogueOpen.test(body.slice(place.para.start, place.para.end))) return [];
+    const own = spansWithWords(as.spans, body, place.start, place.end);
+    return own.length > 0 && own.every((s) => s.kind !== 'speech') ? [i] : [];
+  });
+}
+
 /** The alignment with every lumped sentence of a dash line cut into speech and narration,
     and one that only touches the span beside it no longer lumped. The ids are numbered
     anew when something is cut. */
@@ -200,17 +236,18 @@ export function splitLumpedDashLines(
   const byI = toldByI(body, paras, dialogueOpen);
   const lines = new Map<ParagraphEvidence, Stretch[]>();
   const aligned = alignment.aligned.flatMap((as, i): AlignedSentence[] => {
-    const range = ranges[i];
-    if (!as.lumped || !range) return [as];
-    /* The aligner's fuzzy search can have put it elsewhere. */
-    if (!as.spans.every((s) => s.start < range.end && s.end > range.start)) return [as];
-    const own = spansWithWords(as.spans, body, range.start, range.end);
+    const place = as.lumped ? placeOf(as, ranges[i], paras) : null;
+    if (!place) return [as];
+    const { para } = place;
+    const dashLine = dialogueOpen.test(body.slice(para.start, para.end));
+    /* Quotation marks inside narration can hold a sign or a title. */
+    if (!dashLine && para.spans[0].kind !== 'speech') return [as];
+    const own = spansWithWords(as.spans, body, place.start, place.end);
     if (own.length > 0 && !holdsBoth(own)) return [{ ...as, spans: own, lumped: false }];
-    const para = paras.find((p) => range.start >= p.start && range.end <= p.end);
-    if (!para || !dialogueOpen.test(body.slice(para.start, para.end))) return [as];
+    if (!dashLine) return [as];
     const line = lines.get(para) ?? stretchesOf(body, para, language, byI);
     lines.set(para, line);
-    const pieces = cutText(as.sentence.text, range, line, body);
+    const pieces = cutText(as.sentence.text, place, line, body);
     if (!pieces || pieces.length < 2) return [as];
     return pieces.map(({ start, end, speech, text }, n) => {
       const { sceneBreakBefore, ...sentence } = as.sentence;

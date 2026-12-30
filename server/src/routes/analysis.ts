@@ -287,7 +287,7 @@ import { parseChapterStructure, type ParseChapterOptions } from '../analyzer/dia
 import { resolveWindows, type WindowRoster } from '../analyzer/dialogue-structure/windows.js';
 import { alignSentences } from '../analyzer/dialogue-structure/aligner.js';
 import { crossExamine } from '../analyzer/dialogue-structure/cross-examine.js';
-import { splitLumpedDashLines } from '../analyzer/dialogue-structure/split-lumped.js';
+import { narrationInDashLines, splitLumpedDashLines } from '../analyzer/dialogue-structure/split-lumped.js';
 import { annotateSceneBreaks } from '../analyzer/scene-breaks.js';
 import { escalateFlaggedWindows } from '../analyzer/dialogue-structure/escalation.js';
 import type { DecisionBucket, EngineReport, LanguageConventions } from '../analyzer/dialogue-structure/types.js';
@@ -3744,7 +3744,53 @@ export function runStructureEngine(args: {
     dialogueOpen: conventions.dialogueOpen,
     ...(wrapped ? { wrapped: { body, conventions } } : {}),
   });
-  return { examined, body, paras, alignment, rosterIds };
+  return { examined, body, wrapped, paras, alignment, rosterIds };
+}
+
+/** The lines that stage 2 left on the narrator go to the speaker named beside them
+    (`recoverTaggedNarratorLines`), for both jobs.
+
+    #6841 — in Russian narration inside a line opens with a dash as speech does, so what the
+    chapter's structure reads as narration is kept. It is read here again and not marked on
+    the sentence, so a chapter resumed from the cache comes out like a fresh one. */
+export function recoverNarratorLines(args: {
+  sentences: SentenceOutput[];
+  characters: CharacterOutput[];
+  chapters: Array<{ id: number; body: string }>;
+  language: string;
+  constraints: DedupConstraints;
+}): ReturnType<typeof recoverTaggedNarratorLines<SentenceOutput>> {
+  const { sentences, characters, language } = args;
+  const recovered = recoverTaggedNarratorLines(sentences, characters, language);
+  const conventions = conventionsFor(language);
+  if (
+    recovered.flipped === 0 ||
+    conventions?.language !== 'ru' ||
+    !configValue<boolean>('analyzer.structure.enabled')
+  ) {
+    return recovered;
+  }
+  const flippedIn = new Set(
+    sentences.flatMap((s, i) => (recovered.sentences[i].characterId !== s.characterId ? [s.chapterId] : [])),
+  );
+  const roster = dedupeRosterByName(characters, [], { language, constraints: args.constraints }).characters;
+  const narration = new Set<number>();
+  for (const { id, body } of args.chapters) {
+    if (!flippedIn.has(id)) continue;
+    const at = sentences.flatMap((s, i) => (s.chapterId === id ? [i] : []));
+    const read = runStructureEngine({
+      sentences: at.map((i) => sentences[i]),
+      body,
+      stage1: { characters: roster, chapters: [] },
+      conventions,
+      splitLumped: false,
+    });
+    if (read.wrapped || read.examined.report.flagOnly) continue;
+    for (const i of narrationInDashLines(read.alignment, read.paras, read.body, conventions)) {
+      narration.add(at[i]);
+    }
+  }
+  return recoverTaggedNarratorLines(sentences, characters, language, (i) => narration.has(i));
 }
 
 type UsageReport = Parameters<NonNullable<StageCall['onUsage']>>[0];
@@ -9392,7 +9438,13 @@ async function runMainAnalyzerJobBody(
     /* Recover dialogue lines stage-2 left on the narrator (a prose-tagged
        speaker who is in the roster but got 0 attributed lines) BEFORE the fold
        counts lines, so the fold doesn't drop them as 0-line. */
-    const recovered = recoverTaggedNarratorLines(allSentences, stage1.characters, bookLanguage);
+    const recovered = recoverNarratorLines({
+      sentences: allSentences,
+      characters: stage1.characters,
+      chapters: record.chapterHints,
+      language: bookLanguage,
+      constraints: planConstraints,
+    });
     if (recovered.flipped > 0) {
       const summary = [...recovered.byId.entries()].map(([id, n]) => `${id}=${n}`).join(', ');
       log(
@@ -11754,7 +11806,13 @@ async function runSubsetAnalyzerJobBody(
     /* Recover narrator-stranded tagged-speaker lines before the fold (see the
        main route's same block) so a re-analysed chapter's tagged speakers get
        their lines + aren't dropped as 0-line. */
-    const recovered = recoverTaggedNarratorLines(allSentences, stage1.characters, bookLanguage);
+    const recovered = recoverNarratorLines({
+      sentences: allSentences,
+      characters: stage1.characters,
+      chapters: record.chapterHints,
+      language: bookLanguage,
+      constraints: planConstraints,
+    });
     if (recovered.flipped > 0) {
       const summary = [...recovered.byId.entries()].map(([id, n]) => `${id}=${n}`).join(', ');
       log(
