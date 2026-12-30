@@ -396,12 +396,14 @@ export async function loadCastIdHistoryWithStatus(
 
 /** #6862 -- the same read, looked at once more after `ABSENT_RECHECK_MS` when the file was absent
  *  or busy: OneDrive or a virus scanner can hide or lock it for a moment. For a reader that would
- *  act on "no history". A book without a history costs that wait on every call. */
+ *  act on "no history". Busy, then absent, stays busy: the file was there, so a sync program is
+ *  replacing it. A book without a history costs that wait on every call. */
 export async function loadCastIdHistoryRechecked(bookDir: string): Promise<CastIdHistoryReadResult> {
   const first = await loadCastIdHistoryWithStatus(bookDir);
   if (first.status !== 'absent' && !first.busy) return first;
   await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
-  return loadCastIdHistoryWithStatus(bookDir);
+  const second = await loadCastIdHistoryWithStatus(bookDir);
+  return first.busy && second.status === 'absent' ? first : second;
 }
 
 /** R53 (PR #4103 pass 4, owner ruling 2026-11-12) — the one place that keeps a catch-all

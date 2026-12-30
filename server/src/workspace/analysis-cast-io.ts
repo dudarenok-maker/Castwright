@@ -50,7 +50,7 @@ import { castJsonPath, castReuseCarryoverJsonPath, manuscriptEditsJsonPath } fro
 import { dropStaleVariants } from './variant-base-rev.js';
 import {
   followableHistory,
-  loadCastIdHistoryWithStatus,
+  loadCastIdHistoryRechecked,
   toMatchHistory,
   type CastIdHistoryReadResult,
 } from '../store/cast-id-history.js';
@@ -178,7 +178,7 @@ export async function readHealOpts(
     );
     return { openSuggestions: [], notSamePerson: [], skipIds, healDisabled: true };
   }
-  const history = await loadCastIdHistoryWithStatus(bookDir);
+  const history = await loadCastIdHistoryRechecked(bookDir);
   return { openSuggestions, notSamePerson: toMatchHistory(history).notSamePerson, skipIds };
 }
 
@@ -429,7 +429,7 @@ export async function materialisePriorAtRunStart(a: {
     line). The `degraded` check is defensive: a degraded read already carries an empty `supersededBy`. */
 function mergedAwayBuckets(
   current: ReadonlyArray<{ id: string } & Record<string, unknown>>,
-  historyRead: Awaited<ReturnType<typeof loadCastIdHistoryWithStatus>>,
+  historyRead: Awaited<ReturnType<typeof loadCastIdHistoryRechecked>>,
   ledger: RunAddedLedger,
 ): Set<string> {
   const ownPlaceholder = (row: (typeof current)[number]): boolean => {
@@ -474,7 +474,7 @@ export async function writePlanSnapshot<C extends { id: string }>(a: {
   return withCastLock(a.bookDir, async () => {
     if (staleRunWriteDropped(fence, 'plan snapshot cast.json')) throw new StaleRunEpochError();
     const current = await readCurrentCast(a.bookDir);
-    const historyRead = await loadCastIdHistoryWithStatus(a.bookDir);
+    const historyRead = await loadCastIdHistoryRechecked(a.bookDir);
     const history = toMatchHistory(historyRead);
     /* #5232: no placeholder of a bucket the user merged away (see `mergedAwayBuckets`). */
     const mergedBuckets = mergedAwayBuckets(current, historyRead, a.ledger);
@@ -600,7 +600,7 @@ export async function persistPlannedCast(a: {
        cast-lock read would void this: the edits write would then need its own check. */
     if (staleRunWriteDropped(fence, 'persist cast.json')) throw new StaleRunEpochError();
     const current = await readCurrentCast(a.bookDir);
-    const historyRead = await loadCastIdHistoryWithStatus(a.bookDir);
+    const historyRead = await loadCastIdHistoryRechecked(a.bookDir);
     const history = toMatchHistory(historyRead);
     const resolve = makeResolve(current, historyRead);
 

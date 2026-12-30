@@ -5,14 +5,16 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-/* The next `left` reads of the history fail with `code`; every other read is real. */
-const fault = vi.hoisted(() => ({ left: 0, code: '' }));
+/* The next `left` reads of the history fail with `code` (the last one with `lastCode`, when set);
+   every other read is real. */
+const fault = vi.hoisted(() => ({ left: 0, code: '', lastCode: '' }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const readFile = async (...a: Parameters<typeof actual.readFile>) => {
     if (fault.left > 0 && String(a[0]).endsWith('cast-id-history.json')) {
       fault.left -= 1;
-      throw Object.assign(new Error(`${fault.code}: injected`), { code: fault.code });
+      const code = (fault.left === 0 && fault.lastCode) || fault.code;
+      throw Object.assign(new Error(`${code}: injected`), { code });
     }
     return actual.readFile(...a);
   };
@@ -34,6 +36,7 @@ import {
   undoRejectedPairs,
   unrejectOrphanedPair,
 } from './cast-id-history.js';
+import { dismissSuggestionDurably } from './cast-merge-suggestions.js';
 
 const LIVE = ['olga', 'wren'];
 const SEED = {
@@ -67,7 +70,7 @@ describe('#6862 - cast-id-history.json hidden or busy for a moment', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
   afterEach(() => {
-    fault.left = 0;
+    Object.assign(fault, { left: 0, lastCode: '' });
     vi.restoreAllMocks();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
@@ -96,6 +99,14 @@ describe('#6862 - cast-id-history.json hidden or busy for a moment', () => {
       expect(text()).toBe(JSON.stringify(SEED));
     });
 
+    /* A busy file exists, so "no such file" 50 ms later is a sync program replacing it. */
+    it.runIf(name !== 'stampRecordedAtSeqIfAbsent')('busy, then hidden, changes nothing', async () => {
+      Object.assign(fault, { left: 2, code: 'EPERM', lastCode: 'ENOENT' });
+      await expect(write(dir)).rejects.toBeInstanceOf(CastIdHistoryUnreadableError);
+      expect(fault.left).toBe(0);
+      expect(text()).toBe(JSON.stringify(SEED));
+    });
+
     it('with no history file, writes one only when it has something to record', async () => {
       rmSync(castIdHistoryPath(dir));
       await write(dir);
@@ -108,5 +119,19 @@ describe('#6862 - cast-id-history.json hidden or busy for a moment', () => {
       await write(dir);
       expect(JSON.parse(text())).toMatchObject(SEED);
     });
+  });
+
+  /* Without the record, the next analysis removes the links and a later one joins the two rows. */
+  it.each(['ENOENT', 'EBUSY'])('one failed look (%s): a dismissed merge suggestion is still recorded', async (code) => {
+    const castJson = join(dir, '.audiobook', 'cast.json');
+    writeFileSync(castJson, JSON.stringify({ characters: [{ id: 'ann-1' }, { id: 'ann-2' }] }));
+    Object.assign(fault, { left: 1, code });
+    await dismissSuggestionDurably(dir, 'bk', 'ann-1', 'ann-2', () => {});
+    expect(fault.left).toBe(0);
+    expect(JSON.parse(text()).notSamePerson).toEqual([
+      ...SEED.notSamePerson,
+      expect.objectContaining({ a: 'ann-1', b: 'ann-2' }),
+    ]);
+    expect(JSON.parse(readFileSync(castJson, 'utf8')).characters[0].notLinkedTo).toHaveLength(1);
   });
 });

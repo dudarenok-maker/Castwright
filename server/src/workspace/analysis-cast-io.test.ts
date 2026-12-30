@@ -15,8 +15,9 @@ const hooks = vi.hoisted(() => ({
   maxCastDepth: 0,
   bookLockCastDepths: [] as number[],
   libraryProvenance: null as 'cloned' | 'designed' | null,
-  /* The next read of this path finds no file (one look). */
+  /* The next read of this path fails (one look): no file, or `hideCode`. */
   hideOnce: null as string | null,
+  hideCode: 'ENOENT',
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -24,7 +25,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const readFile = async (...a: Parameters<typeof actual.readFile>) => {
     if (a[0] === hooks.hideOnce) {
       hooks.hideOnce = null;
-      throw Object.assign(new Error('ENOENT: injected'), { code: 'ENOENT' });
+      throw Object.assign(new Error(`${hooks.hideCode}: injected`), { code: hooks.hideCode });
     }
     return actual.readFile(...a);
   };
@@ -185,6 +186,7 @@ beforeEach(() => {
   hooks.castFault = null;
   hooks.libraryProvenance = null;
   hooks.hideOnce = null;
+  hooks.hideCode = 'ENOENT';
   hooks.fingerprintFault = false;
   hooks.editsWriteFault = null;
   hooks.castDepth = 0;
@@ -235,6 +237,23 @@ describe('materialisePriorAtRunStart', () => {
     expect(history.status).toBe('ok');
     expect(history.history.notSamePerson).toEqual([{ a: 'olga', b: 'olya', at: '2026-11-01T00:00:00.000Z' }]);
     expect(hooks.maxCastDepth).toBe(1);
+  });
+
+  it.each(['ENOENT', 'EBUSY'])('#6862: a history that fails one look (%s) keeps two dismissed same-named rows apart', async (code) => {
+    writeCast([row('ann-1', 'Ann Lee', { voiceUuid: 'U1' }), row('ann-2', 'Ann Lee', { voiceUuid: 'U2' })]);
+    writeHistory({ notSamePerson: [{ a: 'ann-1', b: 'ann-2', at: '2026-11-01T00:00:00.000Z' }] });
+    Object.assign(hooks, { hideOnce: castIdHistoryPath(bookDir), hideCode: code });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await materialisePriorAtRunStart({ bookDir, bookId: BOOK_ID, ...base });
+    } finally {
+      warn.mockRestore();
+    }
+    expect(hooks.hideOnce).toBeNull();
+    expect(readCast().map((c) => [c.id, c.voiceUuid])).toEqual([
+      ['ann-1', 'U1'],
+      ['ann-2', 'U2'],
+    ]);
   });
 
   it('the heal is written to cast.json, so a re-read does not undo it', async () => {
@@ -1327,6 +1346,32 @@ describe('fix round 1 (#4031 Task 8 review)', () => {
       rmSync(castReuseCarryoverJsonPath(bookDir));
       expect(await readPriorCastLockFree(bookDir)).toEqual({ rows: [], source: 'none' });
     });
+  });
+
+  /* A non-fresh run replays the saved edits, so the merged-away bucket is in the roster with no line. */
+  it.each(
+    (['ENOENT', 'EBUSY'] as const).flatMap((code) => [
+      ['writePlanSnapshot', code, writePlanSnapshot] as const,
+      ['persistPlannedCast', code, persistPlannedCast] as const,
+    ]),
+  )('%s: a history that fails one look (%s) keeps "Unknown male" merged away', async (_name, code, write) => {
+    writeCast([row('lord-vane', 'Lord Vane')]);
+    writeHistory({ supersededBy: { 'unknown-male': 'lord-vane' }, supersededByKind: { 'unknown-male': 'user' } });
+    Object.assign(hooks, { hideOnce: castIdHistoryPath(bookDir), hideCode: code });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await write(
+        persistArgs({
+          plan: planOf(join('lord-vane', 'lord-vane'), fresh('unknown-male')),
+          roster: roster(row('lord-vane', 'Lord Vane'), row('unknown-male', 'Unknown male')),
+          sentences: sentences('lord-vane'),
+        }),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+    expect(hooks.hideOnce).toBeNull();
+    expect(ids(readCast())).toEqual(['lord-vane']);
   });
 
   it('a first analysis knows the rows its own snapshot wrote', async () => {

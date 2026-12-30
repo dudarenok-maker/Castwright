@@ -29,7 +29,8 @@ import { castMergeSuggestionsJsonPath, castJsonPath } from '../workspace/paths.j
 import { withCastLock } from '../workspace/cast-lock.js';
 import { onRecheck } from '../workspace/rename-optional.js';
 import {
-  loadCastIdHistoryWithStatus,
+  CastIdHistoryUnreadableError,
+  loadCastIdHistoryRechecked,
   recordNotSamePerson,
 } from './cast-id-history.js';
 import type { NotLinkedEntry, StoredSuggestion } from './reanalysis-types.js';
@@ -174,11 +175,21 @@ function isSharedCrossBookDecline(
   );
 }
 
+/* #6862 -- the merge history is busy at both looks. Without the record a later analysis removes the
+   links and joins the two characters, so the dismissal is refused before its first write. The same
+   `{ status, error }` shape as `performCastMerge`'s refusals. */
+const refuseBusyHistory = (): Error => {
+  const error =
+    "Castwright couldn't read this book's merge history because another program is using it. Nothing was changed. Try again.";
+  return Object.assign(new Error(error), { status: 500, error });
+};
+
 /** The dismiss action: a durable "not the same person" decision. Under the cast
     lock (then, inside it, the cast-id-history lock — cast -> cast-id-history):
       1. read cast.json and the history status;
-      2. write the dismissal record, unless the history is degraded (it cannot
-         be read, so nothing may be written over it) — skipped and logged;
+      2. write the dismissal record. A history that is busy at two looks refuses the
+         dismissal before anything is written (`refuseBusyHistory`, #6862). For a damaged
+         one, which nothing may be written over, the record is skipped and logged;
       3. on each row that exists, write the `notLinkedTo` edge; for a plan-origin
          pair also drop from `newRow` the inherited cross-book declines
          `candidate` holds (#4101: the new row inherited them as that candidate's
@@ -197,13 +208,19 @@ export async function dismissSuggestionDurably(
     const cast = await readJson<{ characters?: Array<{ id: string; notLinkedTo?: NotLinkedEntry[] }> }>(
       castJsonPath(bookDir),
     );
-    const { status } = await loadCastIdHistoryWithStatus(bookDir);
+    const { status, busy } = await loadCastIdHistoryRechecked(bookDir);
+    if (busy) throw refuseBusyHistory();
     if (status === 'degraded') {
       log(
         `cast-id-history.json for this book could not be read — the dismissal record of ${x} / ${y} was not written (edges and suggestion removal still applied).`,
       );
     } else {
-      await recordNotSamePerson(bookDir, x, y);
+      try {
+        await recordNotSamePerson(bookDir, x, y);
+      } catch (err) {
+        // The first write, so nothing has changed: readable above, and not when the writer looked.
+        throw err instanceof CastIdHistoryUnreadableError ? refuseBusyHistory() : err;
+      }
     }
     if (cast?.characters?.length) {
       // read before the pair is removed below
