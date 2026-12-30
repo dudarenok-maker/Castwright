@@ -5,7 +5,8 @@
 
    Two reasons, because the user's way out differs:
    - `unreadable`: the file could not be read right now (EBUSY/EPERM, an AV scan,
-     a sync client) - transient, so a retry is the honest advice.
+     a sync client) - transient, so a retry is the honest advice. The file is cast.json,
+     or the merge history at planning (#6862), so the copy names neither.
    - `corrupt`: it was read but is truncated, is not JSON, or has the wrong shape
      (no `characters` array) - a retry can never fix it, so the copy promises none.
    `savedVoices` (#6862, so far only with `unreadable`): the busy file was not cast.json but
@@ -18,7 +19,7 @@
 export type PriorCastUnreadableReason = 'unreadable' | 'corrupt';
 
 export const PRIOR_CAST_UNREADABLE_MESSAGE =
-  'The cast could not be read right now, so the analysis stopped and left the cast file as it was. Try again.';
+  "One of this book's files could not be read right now, so the analysis stopped and left that file as it was. Try again.";
 export const PRIOR_CAST_CORRUPT_MESSAGE =
   "This book's cast file is damaged, so the analysis stopped and left that file as it was. Re-parse the book or restore its cast from a backup, then analyse again.";
 

@@ -58,6 +58,7 @@
 import { join } from 'node:path';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withKeyLock } from '../workspace/file-lock.js';
+import { ABSENT_RECHECK_MS } from '../workspace/rename-optional.js';
 import type { MatchHistory, NotSamePersonRecord, SupersededKind } from './reanalysis-types.js';
 import { FEMALE_BUCKET_ID, MALE_BUCKET_ID } from '../analyzer/fold-minor-cast.js';
 
@@ -393,6 +394,16 @@ export async function loadCastIdHistoryWithStatus(
   return { status: 'degraded', history: { schema: 1, supersededBy: {} }, ...(busy ? { busy } : {}) };
 }
 
+/** #6862 -- the same read, looked at once more after `ABSENT_RECHECK_MS` when the file was absent
+ *  or busy: OneDrive or a virus scanner can hide or lock it for a moment. For a reader that would
+ *  act on "no history". A book without a history costs that wait on every call. */
+export async function loadCastIdHistoryRechecked(bookDir: string): Promise<CastIdHistoryReadResult> {
+  const first = await loadCastIdHistoryWithStatus(bookDir);
+  if (first.status !== 'absent' && !first.busy) return first;
+  await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
+  return loadCastIdHistoryWithStatus(bookDir);
+}
+
 /** R53 (PR #4103 pass 4, owner ruling 2026-11-12) — the one place that keeps a catch-all
  *  bucket id (`unknown-male` / `unknown-female`) out of every history a matching, planning or
  *  retirement path follows. A bucket is a shared slot, not a persisted character identity, so
@@ -445,9 +456,9 @@ export function toMatchHistory(read: CastIdHistoryReadResult): MatchHistory {
  *  `rejectOrphanedPair`'s idempotent-pair return), so nothing below may run
  *  at all once the verdict is `degraded`.
  *
- *  `absent` and `ok` are unaffected — a missing file is the common, expected
- *  case (most books never retire an id) and stays silently writable, exactly
- *  as before. Callers already tolerate a throw from these helpers (the write
+ *  `ok` is unaffected. `absent` (at two looks, #6862) is the common, expected
+ *  case (most books never retire an id): a writer with something to record
+ *  creates the file, and one with nothing to record never writes. Callers already tolerate a throw from these helpers (the write
  *  itself could always fail — EPERM/ENOSPC — see `loadCastIdHistory`'s own
  *  doc comment above); this is the same contract extended to a degraded
  *  READ. Same spirit as `cast-fingerprint.ts`'s `UNREADABLE` sentinel
@@ -472,13 +483,20 @@ export class CastIdHistoryUnreadableError extends Error {
 
 /** Read the history for a mutating helper below, refusing to proceed on a
  *  `degraded` verdict (#2214) — see `CastIdHistoryUnreadableError`'s own doc
- *  comment for why. `absent` and `ok` return their history unchanged. */
-async function loadHistoryOrThrow(bookDir: string): Promise<CastIdHistory> {
-  const { status, history } = await loadCastIdHistoryWithStatus(bookDir);
+ *  comment for why. Null when the file is absent at two looks (#6862); a caller
+ *  that only removes entries then has nothing to do and must not write.
+ *  CALLER HOLDS THE HISTORY LOCK, so the wait is spent under it. */
+async function loadExistingHistoryOrThrow(bookDir: string): Promise<CastIdHistory | null> {
+  const { status, history } = await loadCastIdHistoryRechecked(bookDir);
   if (status === 'degraded') {
     throw new CastIdHistoryUnreadableError(bookDir);
   }
-  return history;
+  return status === 'absent' ? null : history;
+}
+
+/** The same, with an empty history for an absent file: for a writer that has something to record. */
+async function loadHistoryOrThrow(bookDir: string): Promise<CastIdHistory> {
+  return (await loadExistingHistoryOrThrow(bookDir)) ?? { schema: 1, supersededBy: {} };
 }
 
 /** #2128 — the ONE place `seq` advances and markers move. Every writer in this
@@ -836,7 +854,9 @@ export interface DisplacedHistoryEntry {
  *  can surface what needs review (§4.6, Wave 3); this function only drops,
  *  persists, and reports — it does not decide what happens next.
  *
- *  Always writes, even when nothing was dropped (#2040 Task 14 review item
+ *  With no history file it writes nothing (#6862): there is nothing to drop,
+ *  and an empty history would erase every merge if the file was only hidden.
+ *  Otherwise it always writes, even when nothing was dropped (#2040 Task 14 review item
  *  3) — a prior version skipped the write when `dropped` was empty, which
  *  made "does not write" an untested claim. Never throws on read
  *  (loadCastIdHistory's own guarantee); a throw can still come from the
@@ -849,7 +869,8 @@ export async function dropSupersededIdsReclaimedByLiveCast(
   return withKeyLock(`cast-id-history:${bookDir}`, async () => {
     // #2214 — throws CastIdHistoryUnreadableError on a degraded read, refusing to
     // launder a damaged file into a valid, empty one.
-    const history = await loadHistoryOrThrow(bookDir);
+    const history = await loadExistingHistoryOrThrow(bookDir);
+    if (history === null) return [];
     const dropped: DisplacedHistoryEntry[] = [];
     for (const [key, target] of Object.entries(history.supersededBy)) {
       if (live.has(key)) {
@@ -940,7 +961,8 @@ export async function dropSupersededTargetsNoLongerLive(
   return withKeyLock(`cast-id-history:${bookDir}`, async () => {
     // #2214 — throws CastIdHistoryUnreadableError on a degraded read, refusing to
     // launder a damaged file into a valid, empty one.
-    const history = await loadHistoryOrThrow(bookDir);
+    const history = await loadExistingHistoryOrThrow(bookDir);
+    if (history === null) return [];
     const dropped: DisplacedHistoryEntry[] = [];
     for (const [key, target] of Object.entries(history.supersededBy)) {
       if (!live.has(target)) {

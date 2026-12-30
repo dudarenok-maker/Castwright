@@ -5,6 +5,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import request from 'supertest';
 
 /* Before any import binds BOOKS_ROOT: the harness books live in this workspace. */
 const WORKSPACE = vi.hoisted(() => {
@@ -37,16 +38,25 @@ import {
   FRESH_ID,
   NARR,
   cleanupBook,
+  mkApp,
   mkBook,
+  mkJob,
+  phase0,
+  phase1,
   readCast,
   readEdits,
   resetHarness,
+  roster,
   runJob,
+  sel,
   setPhase0Hook,
   type HarnessBook,
   type Row,
   type Sent,
 } from './__test-helpers__/analysis-job-harness.js';
+import { runMainAnalyzerJob } from './analysis.js';
+import * as history from '../store/cast-id-history.js';
+import { getManuscript } from '../store/manuscripts.js';
 import { beginRunEpoch } from '../store/analysis-run-epoch.js';
 import {
   PRIOR_CAST_UNREADABLE_MESSAGE,
@@ -61,7 +71,10 @@ vi.mock('../workspace/state-io.js', async (importOriginal) => {
 });
 vi.mock('../store/cast-id-history.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../store/cast-id-history.js')>();
-  return { ...actual, retireCharacterId: vi.fn(actual.retireCharacterId) };
+  return { ...actual, retireCharacterId: vi.fn(actual.retireCharacterId),
+    dropSupersededIdsReclaimedByLiveCast: vi.fn(actual.dropSupersededIdsReclaimedByLiveCast),
+    dropSupersededTargetsNoLongerLive: vi.fn(actual.dropSupersededTargetsNoLongerLive),
+  };
 });
 vi.mock('./ollama-health.js', () => ({
   detectOllamaDevice: vi.fn(async () => 'cuda'),
@@ -295,11 +308,69 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const events = await runFenced(b);
-    expect(events.filter((e) => e.kind === 'error')).toMatchObject([{ code: 'cast-unreadable' }]);
+    const errors = events.filter((e) => e.kind === 'error');
+    expect(errors).toMatchObject([{ code: 'cast-unreadable', message: PRIOR_CAST_UNREADABLE_MESSAGE }]);
+    expect(errors[0].message).not.toMatch(/\bcast\b/); // the cast was read; the merge history was not
     expect(readFileSync(path(b, CAST)).equals(before)).toBe(true);
     setPhase0Hook(undefined);
     failRead('', 0, '');
     expect((await runFenced(b)).some((e) => e.kind === 'result')).toBe(true);
     expectLinesOnOlga(b);
+  });
+
+  /* The two clean-ups at the end of every analysis read the history and wrote it back, so one
+     hidden look replaced every recorded merge with an empty history. */
+  it.each(['dropSupersededIdsReclaimedByLiveCast', 'dropSupersededTargetsNoLongerLive'] as const)(
+    'a merge survives a history hidden for one look at %s',
+    async (step) => {
+      const b = mkBook([NARR, voiced('olga', 'Olga'), voiced(FRESH_ID, 'Wren Ashby')]);
+      books.push(b);
+      await runFenced(b);
+      const merge = await request(mkApp())
+        .post(`/api/books/${b.bookId}/cast/merge`)
+        .send({ sourceId: FRESH_ID, targetId: 'olga' });
+      expect(merge.status).toBe(200);
+      const actual = await vi.importActual<typeof history>('../store/cast-id-history.js');
+      vi.mocked(history[step]).mockImplementationOnce((...a) => {
+        failRead(HISTORY, 1, 'ENOENT');
+        return actual[step](...a);
+      });
+
+      const events = await runFenced(b);
+
+      expect(fault.reads).toBeGreaterThan(0);
+      failRead('', 0, '');
+      expect(events.some((e) => e.kind === 'result')).toBe(true);
+      expect(JSON.parse(readFileSync(path(b, HISTORY), 'utf8')).supersededBy).toEqual({ [FRESH_ID]: 'olga' });
+      // Start fresh forgets the last plan, so only the history can say whose lines these are.
+      const { job } = mkJob(b.manuscriptId, b.bookDir, 'main');
+      job.runEpoch = beginRunEpoch(b.manuscriptId);
+      (globalThis as Record<string, unknown>).__single_matcher_phase1 = sel(phase1(FRESH_ID), 'phase1-model');
+      await runMainAnalyzerJob(job, getManuscript(b.manuscriptId) as never, sel(phase0(roster), 'phase0-model'), {
+        requestedFresh: true,
+        allowStage1Shrink: true,
+        requestedModel: undefined,
+      } as never);
+      expectLinesOnOlga(b);
+    },
+  );
+
+  it('a history hidden for one look after the clean-ups keeps a "not the same character" link', async () => {
+    const link = { bookId: '', characterId: 'ghost' };
+    const b = mkBook([NARR, { ...voiced('olga', 'Olga'), notLinkedTo: [link] }]);
+    books.push(b);
+    link.bookId = b.bookId;
+    writeFileSync(path(b, CAST), JSON.stringify({ characters: [NARR, { ...voiced('olga', 'Olga'), notLinkedTo: [link] }] }));
+    writeFileSync(path(b, HISTORY), JSON.stringify({ schema: 1, supersededBy: {}, rejectedPairs: [{ from: 'ghost', to: 'olga' }] }));
+    const actual = await vi.importActual<typeof history>('../store/cast-id-history.js');
+    vi.mocked(history.dropSupersededTargetsNoLongerLive).mockImplementationOnce(async (...a) => {
+      const dropped = await actual.dropSupersededTargetsNoLongerLive(...a);
+      failRead(HISTORY, 1, 'ENOENT');
+      return dropped;
+    });
+    const events = await runFenced(b);
+    expect(fault.reads).toBeGreaterThan(0);
+    expect(events.some((e) => e.kind === 'result')).toBe(true);
+    expect(readCast(b.bookDir).find((c) => c.id === 'olga')?.notLinkedTo).toEqual([link]);
   });
 });

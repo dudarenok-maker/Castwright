@@ -158,6 +158,7 @@ import {
   dropSupersededIdsReclaimedByLiveCast,
   dropSupersededTargetsNoLongerLive,
   refuseRetirementsOfLiveIds,
+  loadCastIdHistoryRechecked,
   loadCastIdHistoryWithStatus,
   type CastIdHistoryReadResult,
   toMatchHistory,
@@ -239,7 +240,6 @@ import {
 } from '../store/dropped-quotes.js';
 import { configValue } from '../config/resolver.js';
 import { PriorCastUnreadableError } from '../workspace/prior-cast-error.js';
-import { ABSENT_RECHECK_MS } from '../workspace/rename-optional.js';
 import {
   AnalysisPersistError,
   SavedEditsUnreadableError,
@@ -585,8 +585,9 @@ export async function reconcileRejectEdgesOnDisk(
          to add from an empty history anyway (it is driven entirely by
          `rejectedPairs`), so skipping it costs nothing and skipping outright
          is one branch instead of two. `absent` keeps its current meaning —
-         that IS the genuine pre-#2166 stranded-edge shape. */
-      const { status: statusNow, history } = await loadCastIdHistoryWithStatus(bookDir);
+         that IS the genuine pre-#2166 stranded-edge shape. Absent only at
+         two looks (#6862): the steps before this one no longer create the file. */
+      const { status: statusNow, history } = await loadCastIdHistoryRechecked(bookDir);
       /* Belt AND braces (PR #2202 gate review, Critical). `statusNow` alone is
          blind at the persist call sites, where an earlier always-writing step
          has already laundered a degraded file into a valid empty one — see the
@@ -1601,11 +1602,7 @@ async function snapshotPlannedRoster(a: {
    new row with no voice, so a busy or hidden file gets a second look and one still busy ends the
    run. A damaged one still plans as `degraded`. */
 async function historyForPlan(bookDir: string): Promise<CastIdHistoryReadResult> {
-  let read = await loadCastIdHistoryWithStatus(bookDir);
-  if (read.busy || read.status === 'absent') {
-    await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
-    read = await loadCastIdHistoryWithStatus(bookDir);
-  }
+  const read = await loadCastIdHistoryRechecked(bookDir);
   if (read.busy) throw new PriorCastUnreadableError('unreadable');
   return read;
 }
