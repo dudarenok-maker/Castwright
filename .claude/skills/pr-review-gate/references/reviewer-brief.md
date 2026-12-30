@@ -1396,6 +1396,9 @@ recite:
     Checkable: when a change starts to write by a group, run the pairs the user
     keeps apart, and the pairs with only a weak tie, through that write.
 
+106. **A time limit answered by its timer alone, so an answer that came during a hold-up reads as "none"** (PR #6833, #6509:
+     four port probes). Checkable: hold the loop past the limit with a real answer waiting, and expect that answer.
+
 107. **A sweep or guard keyed on class names, while the same colour is also set
     by an inline style, on a child element, or as a faint fill over something
     that is not the page** (PR #6826, #6806: white on inline peach and a cream

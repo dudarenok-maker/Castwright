@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  PRESERVED_VOICE_FIELDS,
   voicedSurvivorsDropped,
   dedupePriorCastByName,
 } from './merge-analysis-cast.js';
@@ -436,5 +437,36 @@ describe('dedupePriorCastByName — shared-voice mark (#6283)', () => {
     ], undefined);
     expect(cast).toHaveLength(1);
     expect(cast[0]).toMatchObject({ voiceId: 'wren', ownVoiceId: 'wren' });
+  });
+});
+
+describe('dedupePriorCastByName — linked-voice mark (#6608)', () => {
+  it('keeps the whole mark on the survivor, and in the fields a rewrite carries', () => {
+    const linkedVoice = {
+      from: { bookId: 'b0', characterId: 'wren' },
+      voiceUuid: 'u_wren',
+      ttsEngine: 'qwen' as const,
+      voiceStyle: 'warm, earnest',
+      slots: { qwen: { name: 'qwen-u_wren' }, kokoro: { name: 'af_heart' } },
+    };
+    const { cast } = dedupePriorCastByName([
+      { id: 'wren-old', name: 'Wren', lines: 0 },
+      { ...{
+        id: 'wren',
+        name: 'Wren',
+        role: 'character',
+        color: '#abc',
+        voiceUuid: 'u_wren',
+        ttsEngine: 'qwen',
+        voiceStyle: 'warm, earnest',
+        matchedFrom: { bookId: 'b0', characterId: 'wren', bookTitle: 'One', confidence: 1 },
+        overrideTtsVoices: { qwen: { name: 'qwen-u_wren' }, kokoro: { name: 'af_heart' } },
+      }, linkedVoice, lines: 3 },
+    ], undefined);
+    expect(cast).toHaveLength(1);
+    const survivor = cast[0] as Record<string, unknown>;
+    expect(survivor.linkedVoice).toEqual(linkedVoice);
+    const carried = Object.fromEntries(PRESERVED_VOICE_FIELDS.map((key) => [key, survivor[key]]));
+    expect(carried.linkedVoice).toEqual(linkedVoice);
   });
 });

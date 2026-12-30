@@ -179,6 +179,34 @@ describe('analyzer grammar schemas — required tone (Task 6)', () => {
     },
   );
 
+  it('keeps the server-owned linkedVoice (#6608) out of the analyzer grammar', () => {
+    const linkedVoice = {
+      from: { bookId: 'b0', characterId: 'wren' },
+      voiceUuid: 'u_wren',
+      ttsEngine: 'qwen' as const,
+      voiceStyle: 'warm, earnest',
+      slots: { qwen: { name: 'qwen-u_wren' }, kokoro: { name: 'af_heart' } },
+    };
+    const parsed = characterSchema.safeParse({ ...charWithoutTone, linkedVoice });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.linkedVoice).toEqual(linkedVoice);
+    expect('linkedVoice' in analyzerCharacterSchema.shape).toBe(false);
+    const grammar = JSON.stringify(
+      [stage1GrammarSchema, stage1ChapterGrammarSchema].map((s) => z.toJSONSchema(s, JSON_SCHEMA_OPTS)),
+    );
+    expect(grammar).not.toContain('linkedVoice');
+    expect(grammar).not.toContain('byHand');
+  });
+
+  it.each([
+    ['an empty bookId', { from: { bookId: '', characterId: 'wren' } }],
+    ['an empty characterId', { from: { bookId: 'b0', characterId: '' } }],
+    ['no from', { voiceStyle: 'warm' }],
+    ['an unknown engine', { from: { bookId: 'b0', characterId: 'wren' }, slots: { nope: { name: 'x' } } }],
+  ])('characterSchema rejects a linkedVoice with %s', (_label, linkedVoice) => {
+    expect(characterSchema.safeParse({ ...charWithoutTone, linkedVoice }).success).toBe(false);
+  });
+
   it('characterSchema still accepts a character with NO tone (validation tolerant)', () => {
     expect(characterSchema.safeParse(charWithoutTone).success).toBe(true);
   });

@@ -73,6 +73,23 @@ export const characterSchema = z
     /* #6283 — the own-voice mark: while it equals `voiceId`, the row has left the
      share and no write to that id reaches it. Server-owned, like the above. */
     ownVoiceId: z.string().optional(),
+    /* Plan 317 (#6608) — which voice values on this row came through its link
+     (`LinkedVoice`, `workspace/linked-voice.ts`). Server-owned. Optional + additive. */
+    linkedVoice: z
+      .object({
+        from: z.object({ bookId: z.string().min(1), characterId: z.string().min(1) }).strict(),
+        voiceUuid: z.string().optional(),
+        ttsEngine: z.enum(['coqui', 'piper', 'kokoro', 'gemini', 'qwen']).optional(),
+        voiceStyle: z.string().optional(),
+        slots: z
+          .partialRecord(
+            z.enum(['coqui', 'piper', 'kokoro', 'gemini', 'qwen']),
+            z.object({ name: z.string().optional(), libraryUuid: z.string().optional() }).strict(),
+          )
+          .optional(),
+      })
+      .strict()
+      .optional(),
     tone: toneSchema.optional(),
     /* Optional voice-shaping hints. The skill prompt asks for these so the
      TTS picker doesn't have to scrape pronouns out of the description. Kept
@@ -337,8 +354,15 @@ export const analyzerCharacterSchema = characterSchema
      writer); the analyzer is never asked for it, so it stays out of the grammar.
      #4988 — same for a notLinkedTo entry's `origin`: only server code (the plan
      overlay and the not-linked-to route) writes it, so the grammar's entry shape
-     omits it. #6283 — `sharedVoiceId` and `ownVoiceId` are server-owned too. */
-  .omit({ declinedVoiceFrom: true, declinedVoiceUuids: true, sharedVoiceId: true, ownVoiceId: true })
+     omits it. #6283 — `sharedVoiceId` and `ownVoiceId` are server-owned too, and so
+     is `linkedVoice` (#6608). */
+  .omit({
+    declinedVoiceFrom: true,
+    declinedVoiceUuids: true,
+    sharedVoiceId: true,
+    ownVoiceId: true,
+    linkedVoice: true,
+  })
   .extend({
     tone: requiredToneSchema,
     gender: z.enum(['male', 'female', 'neutral']),
