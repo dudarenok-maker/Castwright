@@ -10,15 +10,29 @@ import { join } from 'node:path';
 /* Fails the copy of a source whose name ends with this (an EBUSY, not an ENOENT). */
 const failCopyOf = vi.hoisted(() => ({ suffix: null as string | null }));
 
+/* #6677 -- the first copy, or the first listing, does not see the file of this name (OneDrive). */
+const hidden = vi.hoisted(() => ({ copy: '', listing: '' }));
+
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const copyFile = async (src: unknown, dest: unknown, mode?: number) => {
     if (failCopyOf.suffix && String(src).endsWith(failCopyOf.suffix)) {
       throw Object.assign(new Error('EBUSY: resource busy or locked, copyfile'), { code: 'EBUSY' });
     }
+    if (hidden.copy && String(src).endsWith(hidden.copy)) {
+      hidden.copy = '';
+      throw Object.assign(new Error('ENOENT: no such file or directory, copyfile'), { code: 'ENOENT' });
+    }
     return actual.copyFile(src as string, dest as string, mode);
   };
-  return { ...actual, default: { ...actual, copyFile }, copyFile };
+  const readdir = async (...args: unknown[]) => {
+    const names = (await (actual.readdir as (...a: unknown[]) => Promise<unknown>)(...args)) as string[];
+    const hide = hidden.listing;
+    if (!hide || !names.includes(hide)) return names;
+    hidden.listing = '';
+    return names.filter((n) => n !== hide);
+  };
+  return { ...actual, default: { ...actual, copyFile, readdir }, copyFile, readdir };
 });
 
 let root: string;
@@ -57,6 +71,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
   failCopyOf.suffix = null;
+  hidden.copy = '';
+  hidden.listing = '';
   rmSync(join(root, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(qwenDir(), { recursive: true });
 });
@@ -80,6 +96,26 @@ describe('mintVoiceCopy', () => {
     }
     sourceIntact();
     expect(separated()).toEqual([copy.voiceUuid]);
+  });
+
+  it.each([
+    ['base manifest', 'copy', '.json'],
+    ['reference clip', 'copy', '__master.wav'],
+    ['variant at its copy', 'copy', '__angry.json'],
+    ['variant in the listing', 'listing', '__angry.pt'],
+  ] as const)('a briefly hidden %s is rechecked and copied (#6677)', async (_what, where, suffix) => {
+    writeSource();
+    hidden[where] = `${SOURCE}${suffix}`;
+    const copy = await qwen.mintVoiceCopy(SOURCE, true);
+    expect(hidden[where]).toBe(''); // the fault fired
+    expect(readFileSync(voiceFile(`${copy.key}${suffix}`)).equals(FAMILY[`${SOURCE}${suffix}`])).toBe(true);
+    expect(copy.emotions).toEqual(['angry']);
+  });
+
+  it('still skips members that are not there (#6677)', async () => {
+    writeSource([`${SOURCE}.pt`, `${SOURCE}__angry.pt`]);
+    const copy = await qwen.mintVoiceCopy(SOURCE, true);
+    expect(voiceFiles().filter((n) => n.startsWith(copy.key))).toEqual([`${copy.key}.pt`, `${copy.key}__angry.pt`]);
   });
 
   it('copies no variant when not asked to', async () => {
