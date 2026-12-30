@@ -605,8 +605,10 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
   - Everything else is user-owned, including tone (`src/modals/profile-drawer.tsx:2104-2125`).
   - A joined row takes the prior value when present, else the fresh value.
   - One exception (#6853): on a row this run added and nobody has edited since (ledger
-    `run-owned`), a known gender replaces `neutral`, because the snapshot writes the row before
-    the dedup merges its namesake into it. Never the narrator.
+    `run-owned`, in this job's ledger or in the other job's with a matching fingerprint), a known
+    gender replaces `neutral` and a surer link to the same earlier character replaces the weaker
+    one, because the snapshot writes the row before the dedup merges its namesake into it. Two rows
+    that collapse into one keep the known gender too. Never the narrator.
   - At persist, `lines` / `scenes` are then recounted from the final sentences for every row,
     carried rows included (item 29, #4101).
   - Joined `aliases` = current aliases ∪ analyzer names.

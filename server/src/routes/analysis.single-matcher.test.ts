@@ -286,6 +286,142 @@ describe('#4031 analysis-job harness', { timeout: LOADED_BOX_TIMEOUT_MS }, () =>
     },
   );
 
+  /* #6853 — a series book: the series linker links both rows to one earlier character, with
+     a confidence that counts the gender. */
+  describe.each(['main', 'subset'] as const)('#6853 (%s): one name in a series book', (kind) => {
+    const BODY_PELL = 'The hall was quiet.\n\nNothing moved.';
+    const found = (id: string, gender: string): typeof WREN_FRESH =>
+      ({ ...WREN_FRESH, id, name: 'Pell Arden', gender, evidence: [{ quote: 'The hall was quiet' }] }) as typeof WREN_FRESH;
+    const earlier = (id: string, gender: string) => ({ id, name: 'Pell Arden', gender });
+    const siblings: string[] = [];
+    afterEach(() => {
+      for (const d of siblings.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    });
+    const inSeries = (rows: Row[]) => {
+      const b = seed([], undefined, BODY_PELL);
+      mkSibling(b, rows, siblings);
+      return b;
+    };
+    const castOf = (b: ReturnType<typeof seed>) =>
+      readCast(b.bookDir)
+        .filter((c) => c.id !== 'narrator')
+        .map((c) => {
+          const link = c.matchedFrom as { characterId: string; confidence: number } | undefined;
+          return [c.id, c.gender, link?.characterId ?? null, Math.round((link?.confidence ?? 0) * 100)];
+        });
+
+    it.each([
+      ['male', 'male', 'neutral', 'male'],
+      ['male', 'male', 'male', 'neutral'],
+      ['female', 'female', 'neutral', 'female'],
+      ['female', 'female', 'female', 'neutral'],
+      ['neutral', 'male', 'neutral', 'male'],
+      ['neutral', 'male', 'male', 'neutral'],
+    ])(
+      'earlier character %s: one %s entry from %s then %s, on three analyses',
+      async (earlierGender, merged, first, second) => {
+        const b = inSeries([earlier('old-pell', earlierGender)]);
+        const rows = [found('pell-a', first), found('pell-b', second)];
+        for (let i = 0; i < 3; i++) {
+          await run(b.manuscriptId, b.bookDir, kind, {
+            roster: [NARR, ...rows],
+            speakerId: ['pell-a', 'pell-b'],
+          });
+          /* 85: the higher of the two rows' confidences (name and gender both agree). */
+          expect(castOf(b)).toEqual([['pell-a', merged, 'old-pell', 85]]);
+          expect(readSuggestions(b.bookDir)).toEqual([]);
+        }
+      },
+    );
+
+    it('rows linked to two different earlier characters stay apart, with one question', async () => {
+      const b = inSeries([earlier('pell-a', 'neutral'), earlier('pell-b', 'male')]);
+      await run(b.manuscriptId, b.bookDir, kind, {
+        roster: [NARR, found('pell-a', 'neutral'), found('pell-b', 'male')],
+        speakerId: ['pell-a', 'pell-b'],
+      });
+      expect(castOf(b).map((c) => [c[0], c[2]])).toEqual([
+        ['pell-a', 'pell-a'],
+        ['pell-b', 'pell-b'],
+      ]);
+      expect(readSuggestions(b.bookDir)).toHaveLength(1);
+    });
+  });
+
+  /* #6853 — a run finished by another job: the merged entry still takes the known gender. */
+  describe('#6853: one name, neutral and known, across two jobs', () => {
+    const BODY_PELL = 'The hall was quiet.\n\nNothing moved.';
+    const found = (id: string, gender: string): typeof WREN_FRESH =>
+      ({ ...WREN_FRESH, id, name: 'Pell Arden', gender, evidence: [{ quote: 'The hall was quiet' }] }) as typeof WREN_FRESH;
+    const fresh = (first: string, second: string) => ({
+      roster: [NARR, found('pell-a', first), found('pell-b', second)],
+      speakerId: ['pell-a', 'pell-b'],
+    });
+    const failChapter3 = () => {
+      let failed = false;
+      return async (chapterId: number): Promise<void> => {
+        if (chapterId !== 3 || failed) return;
+        failed = true;
+        throw new Error('chapter three failed');
+      };
+    };
+    const INTERRUPTIONS = [
+      ['a failed chapter, then its retry', 'main', failChapter3],
+      ['a stopped main run, then a subset run', 'main', abortAtFirstPhase1],
+      ['a stopped subset run, then another', 'subset', abortAtFirstPhase1],
+    ] as const;
+    const pells = (b: ReturnType<typeof seed>) =>
+      readCast(b.bookDir)
+        .filter((c) => c.id !== 'narrator')
+        .map((c) => [c.id, c.gender]);
+    const gender = (b: ReturnType<typeof seed>, id: string) => pells(b).find((c) => c[0] === id)?.[1];
+
+    const interrupted = async (
+      startKind: 'main' | 'subset',
+      hook: () => (chapterId: number) => Promise<void>,
+      rows: ReturnType<typeof fresh>,
+    ) => {
+      const b = seed([], undefined, BODY_PELL);
+      setPhase1Hook(hook());
+      await run(b.manuscriptId, b.bookDir, startKind, rows);
+      setPhase1Hook(undefined as never);
+      return b;
+    };
+
+    describe.each(INTERRUPTIONS)('%s', (_label, startKind, hook) => {
+      it.each(['male', 'female'])('the entry is %s', async (known) => {
+        const rows = fresh('neutral', known);
+        const b = await interrupted(startKind, hook, rows);
+        await runSubsetRetry(b, rows);
+        expect(gender(b, 'pell-a')).toBe(known);
+      });
+
+      it('a gender the user set between the runs stays', async () => {
+        const rows = fresh('neutral', 'male');
+        const b = await interrupted(startKind, hook, rows);
+        await setGender(b, 'pell-a', 'female');
+        await runSubsetRetry(b, rows);
+        expect(gender(b, 'pell-a')).toBe('female');
+      });
+
+      it('a `neutral` the user set on a run-added row stays', async () => {
+        const rows = fresh('male', 'neutral');
+        const b = await interrupted(startKind, hook, rows);
+        expect(gender(b, 'pell-a')).toBe('male');
+        await setGender(b, 'pell-a', 'neutral');
+        await runSubsetRetry(b, rows);
+        expect(gender(b, 'pell-a')).toBe('neutral');
+      });
+    });
+
+    const setGender = async (b: ReturnType<typeof seed>, id: string, value: string): Promise<void> => {
+      const rows = readCast(b.bookDir).map((c) => (c.id === id ? { ...c, gender: value } : c));
+      const res = await putCast(mkApp(), b.bookId, rows);
+      expect(res.status).toBeLessThan(300);
+      expect(gender(b, id)).toBe(value);
+    };
+  });
+
   /* #6853 — a book that already holds a male and a female row under one name. */
   describe.each(['main', 'subset'] as const)('#6853 (%s): male and female under one name', (kind) => {
     const BODY_PELL = 'The hall was quiet.\n\nNothing moved.';

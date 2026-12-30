@@ -81,3 +81,22 @@ export function unionKeepingUserMarks(a: unknown[] | undefined, b: unknown[]): u
   }
   return unionNotLinkedTo(a, b).map((e) => best.get(declineKeyOf(e)));
 }
+
+type SeriesLink = { bookId?: unknown; characterId?: unknown; confidence?: unknown };
+
+/** #6853 — two `matchedFrom` links that carry the earlier character's ids, and the same ones. */
+export function sameSeriesLink(a: unknown, b: unknown): boolean {
+  const x = a as SeriesLink | null | undefined;
+  const y = b as SeriesLink | null | undefined;
+  return (
+    typeof x?.bookId === 'string' &&
+    typeof x.characterId === 'string' &&
+    x.bookId === y?.bookId &&
+    x.characterId === y.characterId
+  );
+}
+
+/** The other link is to the same earlier character, with a higher confidence. */
+export function surerSeriesLink(mine: unknown, other: unknown): boolean {
+  return sameSeriesLink(mine, other) && Number((other as SeriesLink).confidence) > Number((mine as SeriesLink).confidence);
+}

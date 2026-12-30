@@ -173,8 +173,9 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
     }
     if (!target) throw { status: 404, error: `Character "${targetId}" not found.` };
 
-    /* Build the merged target. Field rules mirror mergeRosterChapter, with
-       two twists for the manual-merge case:
+    /* Build the merged target. The field rules are close to mergeRosterChapter's but
+       not the same: gender and ageRange only fill an empty value, so a `neutral`
+       target keeps it. Also, for the manual-merge case:
          - aliases: target's existing + source's name + source's existing,
            deduped on lower-case. Captures the human's intent ("these are the
            same person") so the matcher can use it later.

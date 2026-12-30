@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
 import { isDefaultNarratorName } from '../tts/language-registry.js';
-import { unionNotLinkedTo } from './cast-name-match.js';
+import { surerSeriesLink, unionNotLinkedTo } from './cast-name-match.js';
 import type {
   DedupConstraints,
   HistoryStatus,
@@ -88,11 +88,17 @@ function addAliases(display: unknown, base: unknown, names: unknown[]): string[]
   return out;
 }
 
+/** #6853 — `neutral` means the text did not say, so a known gender replaces it. */
+const knownOver = (mine: unknown, other: unknown): boolean =>
+  mine === 'neutral' && (other === 'male' || other === 'female');
+
 /** Fold a second roster row that maps to the same output id into the first:
     lines add, scenes union, evidence concatenates, aliases union (its name
-    included). Every other field keeps the first row's value. */
+    included). A known gender replaces the first row's `neutral`, except on the narrator.
+    Every other field keeps the first row's value. */
 function collapseInto(base: Rec, other: Rec): Rec {
   const out: Rec = { ...base };
+  if (!isNarratorId(String(base.id)) && knownOver(base.gender, other.gender)) out.gender = other.gender;
   if (typeof base.lines === 'number' && typeof other.lines === 'number') out.lines = base.lines + other.lines;
   if (Array.isArray(base.scenes) || Array.isArray(other.scenes)) {
     const seen = new Set<string>();
@@ -263,11 +269,11 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
   ledger: RunAddedLedger;
   currentBookId?: string;
   mode: 'snapshot' | 'persist';
-  /** Ids ANOTHER job's ledger knows as run rows (the subset job's view of the main
-      run's `addedRows`, R2). They count as run rows for the identity/collision and
-      "gone, never re-added" decisions only; drops and fingerprint bookkeeping
+  /** ANOTHER job's ledger (the subset job's view of the main run's `addedRows`, R2).
+      Its ids count as run rows for the identity/collision and "gone, never re-added"
+      decisions, and #6853 reads its fingerprints; drops and fingerprint bookkeeping
       stay on `ledger` (the subset never deletes by `addedRows`, invariant 6). */
-  knownRunIds?: ReadonlySet<string>;
+  otherLedger?: RunAddedLedger;
 }): {
   characters: Array<C | PriorRow>;
   ledger: RunAddedLedger;
@@ -278,7 +284,7 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
   carriedForward: Array<{ id: string; name?: string }>;
 } {
   const { current, roster, plan, resolve, historyStatus, currentBookId, mode } = input;
-  const isRunRow = (id: string): boolean => !!input.ledger[id] || !!input.knownRunIds?.has(id);
+  const isRunRow = (id: string): boolean => !!input.ledger[id] || !!input.otherLedger?.[id];
   const ledger: RunAddedLedger = { ...input.ledger };
   const currentById = new Map(current.map((r) => [r.id, r]));
   const deletedTargets: string[] = [];
@@ -385,6 +391,11 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
     if (entry?.state === 'run-owned' && userOwnedFingerprint(cur) !== entry.fp) {
       ledger[target] = { state: 'added-once' };
     }
+    /* A row a run wrote and nobody has edited since: this job's, or another job's. */
+    const other = input.otherLedger?.[target];
+    const untouched =
+      ledger[target]?.state === 'run-owned' ||
+      (other?.state === 'run-owned' && userOwnedFingerprint(cur) === other.fp);
     const out: Rec = { ...cur };
     for (const k of ANALYSIS_OWNED) if (k in row) out[k] = row[k];
     /* #6610 - the run's Qwen slot is not filled in over a map without one (a My voice
@@ -397,16 +408,12 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
       if ((ANALYSIS_OWNED as readonly string[]).includes(k)) continue;
       if (isAbsent(out[k]) && !isAbsent(v)) out[k] = v;
     }
-    /* #6853 - a `neutral` this run itself wrote and nobody has edited since (the ledger entry
-       is still run-owned) gives way to a known gender: the snapshot wrote the row before the
-       dedup merged its namesake into it. Never the narrator, never an established row. */
-    if (
-      ledger[target]?.state === 'run-owned' &&
-      !NARRATOR_CHARACTER_IDS.includes(target) &&
-      out.gender === 'neutral' &&
-      (row.gender === 'male' || row.gender === 'female')
-    ) {
-      out.gender = row.gender;
+    /* #6853 - on an untouched run row, the merged entry's known gender and surer series link
+       replace what the snapshot wrote before the dedup merged the namesake into it. Never the
+       narrator, never an established row. */
+    if (untouched && !NARRATOR_CHARACTER_IDS.includes(target)) {
+      if (knownOver(out.gender, row.gender)) out.gender = row.gender;
+      if (surerSeriesLink(out.matchedFrom, row.matchedFrom)) out.matchedFrom = row.matchedFrom;
     }
     /* R47: a code-seeded default narrator name ("Narrator", or any language's
        default) is analysis-owned, so the fresh, re-localised name wins; a name

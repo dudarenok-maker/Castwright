@@ -5,6 +5,7 @@ import {
   pruneSuggestionsToRoster,
 } from './roster-dedup.js';
 import type { DedupConstraints, PlannedRowInfo } from '../store/reanalysis-types.js';
+import { mergeCharacterFields } from './roster-merge-fields.js';
 
 const c = (over: { id: string; name: string; role?: string; color?: string; gender?: string; [key: string]: unknown }) =>
   ({ role: 'r', color: 'c', ...over });
@@ -619,6 +620,80 @@ describe('dedupeRosterByName — merge refusals (#4031)', () => {
     expect(r.characters).toHaveLength(1);
   });
 
+  /* #6853 — the series linker's confidence depends on the gender, so it differs between two
+     rows linked to one earlier character. */
+  const pellPair = (a: unknown, b: unknown) =>
+    dedupeRosterByName(
+      [c({ id: 'a1', name: 'Pell', gender: 'neutral' }), c({ id: 'a2', name: 'Pell', gender: 'male' })] as any,
+      [],
+      { constraints: planned({ a1: newRow({ matchedFrom: a }), a2: newRow({ matchedFrom: b }) }) },
+    );
+  const link = (characterId: string, confidence: number, bookId = 'b1') => ({
+    bookId,
+    characterId,
+    bookTitle: 'Book One',
+    confidence,
+  });
+
+  it('#6853: links to one earlier character that differ only in confidence merge', () => {
+    const r = pellPair(link('x', 0.6), link('x', 0.75));
+    expect(r.characters.map((x) => [x.id, x.gender])).toEqual([['a1', 'male']]);
+    expect(r.refused).toEqual([]);
+  });
+
+  it.each([
+    ['another character', link('x', 0.6), link('y', 0.6)],
+    ['the same id in another book', link('x', 0.6), link('x', 0.6, 'b2')],
+    ['two links with no ids that differ', { bookTitle: 'B', confidence: 0.6 }, { bookTitle: 'B', confidence: 0.7 }],
+    ['one link with ids and one without', link('x', 0.6), { bookTitle: 'Book One', confidence: 0.6 }],
+    ['two links with a book and no character', { bookId: 'b1', confidence: 0.6 }, { bookId: 'b1', confidence: 0.7 }],
+  ])('#6853: %s is still refused', (_label, a, b) => {
+    const r = pellPair(a, b);
+    expect(r.characters).toHaveLength(2);
+    expect(r.refused).toEqual([{ a: 'a1', b: 'a2', why: 'matched-from-conflict' }]);
+  });
+
+  it.each([
+    ['first', null, link('x', 0.6)],
+    ['second', link('x', 0.6), null],
+  ])('#6853: a `null` matchedFrom on the %s row is no link, so it does not refuse', (_label, a, b) => {
+    expect(pellPair(a, b).characters).toHaveLength(1);
+  });
+
+  it('#6853: a `null` link beside an inherited cross-book decline neither throws nor refuses', () => {
+    const r = dedupeRosterByName(
+      [c({ id: 'a1', name: 'Pell', gender: 'male' }), c({ id: 'a2', name: 'Pell', gender: 'male' })] as any,
+      [],
+      {
+        constraints: planned(
+          {
+            a1: newRow({ inheritedDeclines: [{ bookId: 'b1', characterId: 'x' }] }),
+            a2: newRow({ matchedFrom: null }),
+          },
+          'cur',
+        ),
+      },
+    );
+    expect(r.characters).toHaveLength(1);
+  });
+
+  it.each([
+    ['the first row', 0.75, 0.6],
+    ['the second row', 0.6, 0.75],
+  ])('#6853: the merged row keeps the stronger link when %s holds it', (_label, first, second) => {
+    const chars = [
+      c({ id: 'a1', name: 'Pell', gender: 'neutral', matchedFrom: link('x', first) }),
+      c({ id: 'a2', name: 'Pell', gender: 'male', matchedFrom: link('x', second) }),
+    ];
+    const r = dedupeRosterByName(chars as any, [], {
+      constraints: planned({
+        a1: newRow({ matchedFrom: link('x', first) }),
+        a2: newRow({ matchedFrom: link('x', second) }),
+      }),
+    });
+    expect(r.characters.map((x) => (x as any).matchedFrom)).toEqual([link('x', 0.75)]);
+  });
+
   it('item 1: two new rows whose candidates hold a notSamePerson record stay separate', () => {
     const chars = [c({ id: 'a1', name: 'Анна', gender: 'female' }), c({ id: 'a2', name: 'Анна', gender: 'female' })];
     const r = dedupeRosterByName(chars as any, [], {
@@ -822,6 +897,17 @@ describe('dedupeRosterByName Tier-1 - neutral with a known gender (#6853)', () =
 
   /* The later tiers keep today's `neutral` vs known rule; these pin what a
      Tier-1 merge changes for them. */
+  it('a `Pell` that was neutral in one place and male in another now joins `Pell Arden`', () => {
+    const full = () => c({ id: 'full', name: 'Pell Arden', gender: 'male' });
+    const pell = (id: string, gender: 'neutral' | 'male') => c({ id, name: 'Pell', gender });
+    // Two ids: the neutral one ends inside `Pell Arden`.
+    expect(run([pell('pell-a', 'neutral'), pell('pell-b', 'male'), full()]).characters.map((x) => x.gender)).toEqual(['male']);
+    // One id across two chapters: the field merge gives it `male` first.
+    const one = pell('pell-a', 'neutral');
+    mergeCharacterFields(one as any, pell('pell-a', 'male') as any);
+    expect(run([one, full()]).characters.map((x) => x.gender)).toEqual(['male']);
+  });
+
   it('a neutral short form does not join the entry that became male', () => {
     const r = run([row('pell-a', 'neutral'), row('pell-b', 'male'), c({ id: 'pell', name: 'Pell', gender: 'neutral' })]);
     expect(r.characters.map((x) => [x.id, x.gender])).toEqual([['pell-a', 'male'], ['pell', 'neutral']]);

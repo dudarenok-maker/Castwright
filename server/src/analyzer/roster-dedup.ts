@@ -5,6 +5,7 @@ import { diminutiveCanonical } from './ru-diminutives.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
 import type { DedupConstraints, NotLinkedEntry, StoredSuggestion } from '../store/reanalysis-types.js';
 import { pairKey } from '../store/cast-merge-suggestions.js';
+import { sameSeriesLink, surerSeriesLink } from '../store/cast-name-match.js';
 
 const NARRATOR_ID = 'narrator';
 
@@ -141,7 +142,7 @@ export function dedupeRosterByName(
     return (
       [...x.declinedIds].some((id) => holds(y, id)) ||
       x.inherited.some((e) => sameBook(e) && holds(y, typeof e === 'string' ? e : e.characterId)) ||
-      (mf !== undefined &&
+      (mf != null &&
         x.inherited.some((e) => typeof e !== 'string' && e.bookId === mf.bookId && e.characterId === mf.characterId))
     );
   };
@@ -154,9 +155,12 @@ export function dedupeRosterByName(
       return 'join-vs-new';
     }
     if (declines(x, y) || declines(y, x)) return 'declined';
+    /* #6853 — a series link names an earlier character; its confidence may differ between two
+       rows of one name (it counts the gender). `null` is no link, as the series linker reads it. */
     if (
-      x.matchedFrom !== undefined &&
-      y.matchedFrom !== undefined &&
+      x.matchedFrom != null &&
+      y.matchedFrom != null &&
+      !sameSeriesLink(x.matchedFrom, y.matchedFrom) &&
       JSON.stringify(x.matchedFrom) !== JSON.stringify(y.matchedFrom)
     ) {
       return 'matched-from-conflict';
@@ -220,7 +224,11 @@ export function dedupeRosterByName(
     for (const m of sv.declinedIds) sb.declinedIds.add(m);
     sb.priorId = sb.priorId ?? sv.priorId;
     sb.minted = winnerMinted;
-    sb.matchedFrom = sb.matchedFrom ?? sv.matchedFrom;
+    /* #6853 — of two links to one earlier character, the merged row keeps the surer one. */
+    if (surerSeriesLink(sb.matchedFrom, sv.matchedFrom)) {
+      sb.matchedFrom = sv.matchedFrom;
+      base.matchedFrom = sv.matchedFrom as CharacterOutput['matchedFrom'];
+    } else sb.matchedFrom = sb.matchedFrom ?? sv.matchedFrom;
     dropped.add(victim);
   };
 

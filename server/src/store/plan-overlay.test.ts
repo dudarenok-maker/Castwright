@@ -42,7 +42,7 @@ const overlay = (o: {
     current: o.current, roster: applyMatchPlan(o.roster, o.plan, o.current).characters, plan: o.plan,
     resolve: o.resolve ?? same,
     historyStatus: o.historyStatus ?? 'ok', ledger: o.ledger ?? {}, currentBookId: BOOK, mode: o.mode ?? 'snapshot',
-    knownRunIds: new Set(o.knownRunIds ?? []),
+    otherLedger: Object.fromEntries((o.knownRunIds ?? []).map((id) => [id, { state: 'added-once' as const }])),
   });
 
 describe('userOwnedFingerprint', () => {
@@ -266,6 +266,36 @@ describe('overlayPlanOntoCast', () => {
     expect(genderAfter(female, own(female))).toBe('female');
     const narrator: PriorRow = { id: 'narrator', name: 'Newt', gender: 'neutral' };
     expect(genderAfter(narrator, own(narrator))).toBe('neutral');
+  });
+
+  it("#6853: another job's run row is replaced too, only while its fingerprint matches", () => {
+    const row: PriorRow = { id: 'newt', name: 'Newt', gender: 'neutral' };
+    const genderAfter = (entry: RunAddedLedger[string]): unknown =>
+      (
+        overlayPlanOntoCast({
+          current: [row], roster: [{ id: 'newt', name: 'Newt', gender: 'male' }], plan: planOf(nw('newt')),
+          resolve: same, historyStatus: 'ok', ledger: {}, currentBookId: BOOK, mode: 'persist',
+          otherLedger: { newt: entry },
+        }).characters[0] as Record<string, unknown>
+      ).gender;
+    expect(genderAfter({ state: 'run-owned', fp: fp(row) })).toBe('male');
+    expect(genderAfter({ state: 'run-owned', fp: 'stale' })).toBe('neutral');
+    expect(genderAfter({ state: 'added-once' })).toBe('neutral');
+  });
+
+  it("#6853: two rows that collapse keep the known gender over the first row's neutral, not on the narrator", () => {
+    const collapsed = (first: string, second: string, id = 'newt'): unknown =>
+      (
+        overlay({
+          current: [], plan: planOf(nw('n1', id), nw('n2', id)),
+          roster: [{ id: 'n1', name: 'Newt', gender: first }, { id: 'n2', name: 'Newt', gender: second }],
+        }).characters[0] as Record<string, unknown>
+      ).gender;
+    expect(collapsed('neutral', 'male')).toBe('male');
+    expect(collapsed('neutral', 'female')).toBe('female');
+    expect(collapsed('male', 'neutral')).toBe('male');
+    expect(collapsed('female', 'male')).toBe('female');
+    expect(collapsed('neutral', 'male', 'narrator')).toBe('neutral');
   });
 
   it('a new row is added with its final id and a run-owned ledger entry', () => {
