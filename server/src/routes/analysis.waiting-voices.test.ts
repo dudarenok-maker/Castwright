@@ -47,6 +47,7 @@ import {
   type Row,
   type Sent,
 } from './__test-helpers__/analysis-job-harness.js';
+import { beginRunEpoch } from '../store/analysis-run-epoch.js';
 import {
   PRIOR_CAST_UNREADABLE_MESSAGE,
   PRIOR_VOICES_UNREADABLE_MESSAGE,
@@ -109,6 +110,9 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
     writeFileSync(path(b, WAITING), JSON.stringify({ characters: VOICES }));
     return b;
   };
+  /** The job with a run epoch, which both routes set when they register one. */
+  const runFenced = (b: HarnessBook): Promise<Sent[]> =>
+    runJob(kind)(b, undefined, { onJob: (job) => void (job.runEpoch = beginRunEpoch(b.manuscriptId)) });
   const failRead = (name: string, nth: number, code: string, span = 1): void => {
     Object.assign(fault, { name, nth, span, code, reads: 0 });
   };
@@ -121,7 +125,7 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
     if (error) {
       expect(error.code).toBe('cast-unreadable');
       expect(events.some((e) => e.kind === 'result')).toBe(false);
-      expect((await runJob(kind)(b)).some((e) => e.kind === 'result')).toBe(true);
+      expect((await runFenced(b)).some((e) => e.kind === 'result')).toBe(true);
     }
     expectEveryVoice(b);
     expect(readEdits(b.bookDir).filter((s) => s.characterId === 'w2').length).toBeGreaterThan(0);
@@ -154,7 +158,7 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
     vi.spyOn(console, 'error').mockImplementation(() => {});
     failRead(WAITING, nth, 'EBUSY');
 
-    const events = await runJob(kind)(b);
+    const events = await runFenced(b);
 
     expect(events.some((e) => e.kind === 'result')).toBe(false);
     expect(fault.reads).toBe(nth); // the fault fired, and nothing read the file after it
@@ -171,7 +175,7 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
     expect(existsSync(path(b, CAST))).toBe(false);
     expect(readFileSync(path(b, WAITING)).equals(before)).toBe(true);
 
-    const next = await runJob(kind)(b);
+    const next = await runFenced(b);
     expect(next.some((e) => e.kind === 'result')).toBe(true);
     expectEveryVoice(b);
   });
@@ -179,7 +183,7 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
   it.each([1, 2])('hidden for one look (read %i): the run goes on with every voice', async (nth) => {
     const b = reparsed();
     failRead(WAITING, nth, 'ENOENT');
-    const events = await runJob(kind)(b);
+    const events = await runFenced(b);
     expect(events.some((e) => e.kind === 'result')).toBe(true);
     expectEveryVoice(b);
     expect(fault.reads).toBeGreaterThan(nth);
@@ -191,7 +195,7 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
     writeFileSync(path(b, WAITING), JSON.stringify({ characters: [{ id: 'w2', name: 'Wren', voiceId: 'v_old' }] }));
     writeFileSync(path(b, CAST), JSON.stringify({ characters: [NARR, ...VOICES] }));
     failRead(CAST, nth, 'ENOENT');
-    const events = await runJob(kind)(b);
+    const events = await runFenced(b);
     expect(events.some((e) => e.kind === 'result')).toBe(true);
     expectEveryVoice(b);
     expect(fault.reads).toBeGreaterThan(nth);
@@ -203,7 +207,7 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
     const b = reparsed();
     vi.spyOn(console, 'error').mockImplementation(() => {});
     failRead(WAITING, 2, 'ENOENT', 2);
-    const events = await runJob(kind)(b);
+    const events = await runFenced(b);
     expect(events.filter((e) => e.kind === 'error')).toMatchObject([
       { code: 'cast-unreadable', message: PRIOR_VOICES_UNREADABLE_MESSAGE },
     ]);
@@ -221,7 +225,7 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
     const before = readFileSync(path(b, CAST));
     vi.spyOn(console, 'error').mockImplementation(() => {});
     failRead(CAST, 2, 'ENOENT', 2);
-    const events = await runJob(kind)(b);
+    const events = await runFenced(b);
     expect(events.filter((e) => e.kind === 'error')).toMatchObject([
       { code: 'cast-unreadable', message: PRIOR_CAST_UNREADABLE_MESSAGE },
     ]);
@@ -235,7 +239,7 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
     const b = reparsed();
     vi.spyOn(console, 'error').mockImplementation(() => {});
     setPhase0Hook(() => failRead(CAST, 1, 'ENOENT', 1000));
-    const events = await runJob(kind)(b);
+    const events = await runFenced(b);
     expect(events.filter((e) => e.kind === 'error')).toMatchObject([{ code: 'cast-unreadable' }]);
     await expectNothingLost(b, events);
   });
@@ -243,7 +247,7 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
   it('a first analysis, with neither file, still finishes', async () => {
     const b = reparsed();
     rmSync(path(b, WAITING));
-    const events = await runJob(kind)(b);
+    const events = await runFenced(b);
     expect(events.filter((e) => e.kind === 'error')).toEqual([]);
     expect(events.some((e) => e.kind === 'result')).toBe(true);
     expect(readCast(b.bookDir).length).toBeGreaterThan(0);
@@ -256,7 +260,7 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
     const open = { a: 'w2', b: 'w3', sourceId: 'w3', targetId: 'w2', reason: 'same name', origin: 'plan' };
     writeFileSync(path(b, 'cast-merge-suggestions.json'), JSON.stringify({ suggestions: [open] }));
     failRead('cast-merge-suggestions.json', 1, 'ENOENT');
-    const events = await runJob(kind)(b);
+    const events = await runFenced(b);
     expect(events.some((e) => e.kind === 'result')).toBe(true);
     const cast = readCast(b.bookDir);
     for (const v of twins) expect(cast.find((c) => c.id === v.id)).toMatchObject(v);
@@ -278,7 +282,7 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
     const b = merged();
     setPhase0Hook(() => failRead(HISTORY, 1, code));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const events = await runJob(kind)(b);
+    const events = await runFenced(b);
     expect(fault.reads).toBeGreaterThan(1);
     expect(events.some((e) => e.kind === 'result')).toBe(true);
     expectLinesOnOlga(b);
@@ -290,12 +294,12 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
     setPhase0Hook(() => failRead(HISTORY, 1, 'EBUSY', 2));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const events = await runJob(kind)(b);
+    const events = await runFenced(b);
     expect(events.filter((e) => e.kind === 'error')).toMatchObject([{ code: 'cast-unreadable' }]);
     expect(readFileSync(path(b, CAST)).equals(before)).toBe(true);
     setPhase0Hook(undefined);
     failRead('', 0, '');
-    expect((await runJob(kind)(b)).some((e) => e.kind === 'result')).toBe(true);
+    expect((await runFenced(b)).some((e) => e.kind === 'result')).toBe(true);
     expectLinesOnOlga(b);
   });
 });

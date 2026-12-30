@@ -1320,6 +1320,15 @@ describe('fix round 1 (#4031 Task 8 review)', () => {
     expect(readCast().map((c) => c.id)).toEqual(['dina']);
   });
 
+  it('a waiting file that held no voices may go away during the run', async () => {
+    writeFileSync(castReuseCarryoverJsonPath(bookDir), JSON.stringify({ characters: [] }));
+    await runWithRunEpoch(beginRunEpoch('m-6862'), async () => {
+      expect(await readPriorCastLockFree(bookDir)).toEqual({ rows: [], source: 'carryover' });
+      rmSync(castReuseCarryoverJsonPath(bookDir));
+      expect(await readPriorCastLockFree(bookDir)).toEqual({ rows: [], source: 'none' });
+    });
+  });
+
   it('a first analysis knows the rows its own snapshot wrote', async () => {
     const args = persistArgs({ plan: planOf(fresh('dina')), roster: roster(row('dina', 'Dina')), sentences: sentences('dina') });
     await runWithRunEpoch(beginRunEpoch('m-6862'), async () => {

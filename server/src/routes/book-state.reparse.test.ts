@@ -46,6 +46,12 @@ vi.mock('../workspace/state-io.js', async (importOriginal) => {
   return { ...actual, readJson: vi.fn(actual.readJson) };
 });
 
+/* #6862 — the same passthrough, for the plain read that decides whether cast.json is absent. */
+vi.mock('../workspace/cast-fingerprint.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/cast-fingerprint.js')>();
+  return { ...actual, readJsonWithStatus: vi.fn(actual.readJsonWithStatus) };
+});
+
 /* Plan 286 Task 4 — a hoisted passthrough mock so the two plan-286 tests below
    can force the reset arm to reject. Same idiom as the state-io mock above:
    defaults to the real implementation, so every other test in this file is
@@ -475,7 +481,13 @@ describe('reparse handler — reuse/voice carryover (srv-13)', () => {
     expect(readFileSync(carryoverPath(), 'utf8')).toBe(original);
   });
 
-  it.each([1, 2])('a cast.json hidden for %i look(s) never loses its voices (#6862)', async (hidden) => {
+  /* Three looks: `readJson` twice, then the plain read that decides. */
+  it.each([
+    [1, 'READ'],
+    [2, 'READ'],
+    [2, 'ABSENT'],
+    [2, 'UNREADABLE'],
+  ] as const)('a cast.json hidden for %i look(s), then %s, never loses its voices (#6862)', async (hidden, last) => {
     const old = JSON.stringify({ characters: [{ id: 'wren', voiceId: 'v_old' }] });
     writeFileSync(carryoverPath(), old);
     const cast = JSON.stringify({ characters: [{ id: 'wren', name: 'Wren', voiceId: 'v_now' }] });
@@ -486,13 +498,19 @@ describe('reparse handler — reuse/voice carryover (srv-13)', () => {
     const spy = vi.mocked(readJson).mockImplementation(async (p) =>
       p === castPath() && ++looks <= hidden ? null : real.readJson(p),
     );
+    const fingerprint = await import('../workspace/cast-fingerprint.js');
+    if (last !== 'READ') {
+      vi.mocked(fingerprint.readJsonWithStatus).mockResolvedValueOnce({ value: null, status: fingerprint[last] });
+    }
     try {
-      expect((await request(app).post(`/api/books/${bookId}/reparse`)).status).toBe(200);
+      const res = await request(app).post(`/api/books/${bookId}/reparse`);
+      expect(res.status).toBe(last === 'UNREADABLE' ? 500 : 200);
     } finally {
       spy.mockImplementation(real.readJson);
     }
     expect(looks).toBe(2);
-    if (hidden === 1) {
+    if (last === 'READ') {
+      expect(existsSync(castPath())).toBe(false);
       expect(JSON.parse(readFileSync(carryoverPath(), 'utf8')).characters).toMatchObject([{ id: 'wren', voiceId: 'v_now' }]);
     } else {
       expect(readFileSync(castPath(), 'utf8')).toBe(cast); // saved nowhere else, so not deleted

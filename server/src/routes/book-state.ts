@@ -37,7 +37,7 @@ import {
   stateJsonPath,
 } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
-import { READ, readJsonWithStatus } from '../workspace/cast-fingerprint.js';
+import { ABSENT, UNREADABLE, readJsonWithStatus } from '../workspace/cast-fingerprint.js';
 import { onRecheck } from '../workspace/rename-optional.js';
 import {
   CAST_REVISION_FIELDS,
@@ -1882,7 +1882,7 @@ async function applyReparse(
        deliberately doesn't take. */
     withCastLock(bookDir, async () => {
       // #6862 -- absent only at two looks: a cast.json can be hidden for a moment.
-      const existingCast = await onRecheck(() =>
+      let existingCast = await onRecheck(() =>
         readJson<{
           characters?: Array<{ id?: string; name?: string } & Record<string, unknown>>;
         }>(castJsonPath(bookDir)),
@@ -1893,13 +1893,14 @@ async function applyReparse(
         console.error('[book-state] reparse: cast.json unreadable, refusing to discard it', err);
         throw err;
       });
-      /* #6862 -- absent: nothing to carry and nothing to delete. A file that comes back now would
-         be deleted with its voices saved nowhere. Only the bytes `null` read the same way: those
-         are a damaged cast, which must go or no analysis can start. */
+      /* #6862 -- `null` says absent, or the bytes `null`; a plain read, still in the lock, decides.
+         Absent: nothing to carry, and nothing deleted, since a file that comes back now would go
+         with its voices saved nowhere. Anything it reads is carried, then deleted, as below. */
       if (existingCast === null) {
-        const cast = await readJsonWithStatus(castJsonPath(bookDir));
-        if (cast.status === READ && cast.value === null) await rm(castJsonPath(bookDir), { force: true });
-        return;
+        const cast = await readJsonWithStatus<NonNullable<typeof existingCast>>(castJsonPath(bookDir));
+        if (cast.status === ABSENT) return;
+        if (cast.status === UNREADABLE) throw new Error("Couldn't read this book's cast.");
+        existingCast = cast.value ?? { characters: undefined };
       }
       // A parseable file whose `characters` is not an array (#4031: the corrupt-cast
       // refusal sends users here) is shape-corrupt: no rows to carry, like no cast.
