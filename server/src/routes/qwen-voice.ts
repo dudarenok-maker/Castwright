@@ -3113,8 +3113,8 @@ export async function sweepStaleDesignStaging(
    render path's `<qwenStorageKey>__<emotion>`). The variant DELETE and promote
    only drop a row's slot and never delete a file, since a live check cannot see
    every writer adding a holder; this sweep runs while no request is in flight.
-   Fails closed: a library folder or cast.json it cannot read deletes nothing this
-   round (logged once). A name a row uses as its base is kept, a staging or
+   Fails closed: a library folder it cannot list, or a book whose characters it
+   cannot account for (#6696), deletes nothing this round (logged once). A name a row uses as its base is kept, a staging or
    preview file never matches, and an entry younger than an hour is kept (a second
    server on the same workspace may be mid-design, as sweepStaleDesignStaging).
    Returns how many files it removed; never throws. #4037: also removes the stale

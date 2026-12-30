@@ -30,7 +30,26 @@ vi.mock('undici', async (importOriginal) => {
       (globalThis.fetch as unknown as (...a: unknown[]) => unknown)(...args),
   };
 });
-const { synthesize, unlistable } = vi.hoisted(() => ({ synthesize: vi.fn(), unlistable: { dir: null as string | null } }));
+const { synthesize, unlistable, hiddenOnce } = vi.hoisted(() => ({
+  synthesize: vi.fn(),
+  unlistable: { dir: null as string | null },
+  /* #6696 — the next read of this file finds nothing, as when OneDrive hides it. */
+  hiddenOnce: { path: null as string | null },
+}));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const { resolve } = await import('node:path');
+  return {
+    ...actual,
+    readFile: ((p: unknown, ...rest: unknown[]) => {
+      if (hiddenOnce.path && resolve(String(p)) === resolve(hiddenOnce.path)) {
+        hiddenOnce.path = null;
+        return Promise.reject(Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' }));
+      }
+      return (actual.readFile as (...a: unknown[]) => unknown)(p, ...rest);
+    }) as typeof actual.readFile,
+  };
+});
 /* PR #4038 pass 4 — makes ONE library folder fail to list, to pin the sweep's fail-closed branch. */
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
@@ -486,6 +505,81 @@ describe('#4026 — the startup sweep of variant files no cast row names', () =>
     plant(untouched);
     expect(await sweepOrphanVariantFiles()).toBe(0);
     expect(onDisk()).toEqual([...untouched].sort());
+  });
+
+  /* #6696 — a book the sweep cannot see may name any of the files. */
+  const carryoverPath = (t: string) => join(bookDir(t), '.audiobook', 'cast-reuse-carryover.json');
+  const statePath = (t: string) => join(bookDir(t), '.audiobook', 'state.json');
+  const setUnconfirmed = (t: string) => {
+    const state = JSON.parse(readFileSync(statePath(t), 'utf8'));
+    writeFileSync(statePath(t), JSON.stringify({ ...state, castConfirmed: false }));
+  };
+  const hiddenBook = () => {
+    reset();
+    writeBook('Book One', [{ ...legacy, voiceUuid: 'u_one' }]);
+    writeBook('Book Two', [designedOn('u_two', { angry: { name: 'qwen-u_two__angry' } })]);
+    plant([...family('qwen-u_two__angry'), ...family('qwen-u_gone__angry')]);
+  };
+  const everything = [...family('qwen-u_two__angry'), ...family('qwen-u_gone__angry')].sort();
+  const namedOnly = family('qwen-u_two__angry').sort();
+  const sweepQuietly = async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      return await sweepOrphanVariantFiles();
+    } finally {
+      hiddenOnce.path = null;
+      warn.mockRestore();
+    }
+  };
+
+  it('keeps every file while the cast.json of a confirmed book is hidden for the whole sweep', async () => {
+    hiddenBook();
+    rmSync(castPath('Book Two'));
+    expect(await sweepQuietly()).toBe(0);
+    expect(onDisk()).toEqual(everything);
+  });
+
+  it('looks twice at cast.json: hidden for one look, its variants stay and the orphans go', async () => {
+    hiddenBook();
+    setUnconfirmed('Book Two');
+    hiddenOnce.path = castPath('Book Two');
+    expect(await sweepQuietly()).toBe(4);
+    expect(onDisk()).toEqual(namedOnly);
+  });
+
+  it('looks twice at the carryover of a waiting book: hidden for one look, its variants stay', async () => {
+    hiddenBook();
+    setUnconfirmed('Book Two');
+    writeFileSync(carryoverPath('Book Two'), readFileSync(castPath('Book Two')));
+    rmSync(castPath('Book Two'));
+    hiddenOnce.path = carryoverPath('Book Two');
+    expect(await sweepQuietly()).toBe(4);
+    expect(onDisk()).toEqual(namedOnly);
+  });
+
+  it('keeps every file when a book with no cast has a state.json that cannot be read', async () => {
+    hiddenBook();
+    rmSync(castPath('Book Two'));
+    writeFileSync(statePath('Book Two'), '{"bookId":');
+    expect(await sweepQuietly()).toBe(0);
+    expect(onDisk()).toEqual(everything);
+  });
+
+  it('keeps every file when an analysed book shows neither cast.json nor state.json', async () => {
+    hiddenBook();
+    rmSync(castPath('Book Two'));
+    rmSync(statePath('Book Two'));
+    writeFileSync(join(bookDir('Book Two'), '.audiobook', 'manuscript-edits.json'), '{}');
+    expect(await sweepQuietly()).toBe(0);
+    expect(onDisk()).toEqual(everything);
+  });
+
+  it('a book imported and never analysed does not stop the cleanup', async () => {
+    hiddenBook();
+    setUnconfirmed('Book Two');
+    rmSync(castPath('Book Two'));
+    expect(await sweepQuietly()).toBe(8);
+    expect(onDisk()).toEqual([]);
   });
 
   it('index.ts awaits it before the server starts listening', () => {

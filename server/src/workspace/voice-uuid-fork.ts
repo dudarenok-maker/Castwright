@@ -84,22 +84,6 @@ export class RetryableForkError extends Error {
 
 const UNREADABLE = Symbol('unreadable');
 
-/* Read ANOTHER book's cast.json for a scan. A parse error or a non-ENOENT read
-   error (a truncated file, a transient EBUSY) on a book that is not the one being
-   separated must not fail the request, so it is reported as UNREADABLE and the
-   caller decides what that means. Never use this for the row's own book: its
-   read failing is a real failure and must keep throwing. */
-async function readOtherBookCast<T>(dir: string): Promise<T | null | typeof UNREADABLE> {
-  try {
-    /* #6665 -- no cast only when cast.json is missing at two looks. Callers read the books
-       together, so those with none share one wait. */
-    return await onRecheck(() => readJson<T>(castJsonPath(dir)));
-  } catch (e) {
-    console.warn(`[voice-uuid-fork] skipping unreadable cast.json in ${dir}: ${(e as Error).message}`);
-    return UNREADABLE;
-  }
-}
-
 /* The ONE read of a book's state.json in this module (the state-json lock guard
    pins its stateJsonPath( count per file). Throws like any state read; the scan of
    OTHER books catches it, the row's own book does not. */
@@ -200,7 +184,10 @@ export async function readHeldCast<T extends { characters?: unknown[] }>(
   return carried?.characters?.length ? { cast: carried, waiting: true } : { cast, waiting: false };
 }
 
-/* readHeldCast for ANOTHER book's scan: UNREADABLE rather than a throw, as readOtherBookCast. */
+/* readHeldCast for ANOTHER book's scan. A parse error or a non-ENOENT read error (a truncated
+   file, a transient EBUSY) on a book that is not the one being separated must not fail the
+   request, so it is reported as UNREADABLE and the caller decides what that means. Never use
+   this for the row's own book: its read failing is a real failure and must keep throwing. */
 async function readOtherBookRows(
   dir: string,
 ): Promise<{ rows: CastRow[]; waiting: boolean; absent: boolean } | typeof UNREADABLE> {
@@ -1304,16 +1291,29 @@ function listDirsOrNull(path: string): string[] | null {
    analysis restores the slots from the carryover), the reuse carryover's: the
    same either-or as readPriorCastForMerge (routes/analysis.ts), the only reader
    that restores a cast-shaped file into cast.json. No other file under
-   .audiobook/ holds voice slots (PR #4038 pass 4). UNREADABLE when either file
-   that decides cannot be read. */
+   .audiobook/ holds voice slots (PR #4038 pass 4). UNREADABLE when a file that
+   decides cannot be read, or when there are no rows and the book had characters
+   (#6696): deleting is final, so any doubt keeps. */
 async function readCastRowsForVariants(dir: string): Promise<NonNullable<VariantCastFile['characters']> | typeof UNREADABLE> {
-  const cast = await readOtherBookCast<VariantCastFile>(dir);
-  if (cast === UNREADABLE) return UNREADABLE;
-  if (cast?.characters?.length) return cast.characters;
+  const look = async (path: string) => (await readJson<VariantCastFile>(path))?.characters;
   try {
-    return (await readJson<VariantCastFile>(castReuseCarryoverJsonPath(dir)))?.characters ?? [];
+    /* #6665, #6696 -- no rows only when neither file has any at two looks. The books of a
+       series folder are read together, so they share one wait. */
+    const rows = await onRecheck(async () => {
+      const cast = await look(castJsonPath(dir));
+      if (cast?.length) return cast;
+      const carried = await look(castReuseCarryoverJsonPath(dir));
+      return carried?.length ? carried : null;
+    });
+    if (rows) return rows;
+    /* A confirmed cast, or (#6795) an analysed book showing no state.json either, is hidden.
+       A book never analysed has neither and names nothing. */
+    const { castConfirmed, noState } = await readBookIdentity(dir);
+    if (!castConfirmed && !(noState && wasAnalysed(dir))) return [];
+    console.warn(`[voice-uuid-fork] no characters found for a book that had them: ${dir}`);
+    return UNREADABLE;
   } catch (e) {
-    console.warn(`[voice-uuid-fork] skipping unreadable cast-reuse-carryover.json in ${dir}: ${(e as Error).message}`);
+    console.warn(`[voice-uuid-fork] skipping unreadable book in ${dir}: ${(e as Error).message}`);
     return UNREADABLE;
   }
 }
@@ -1327,7 +1327,8 @@ async function readCastRowsForVariants(dir: string): Promise<NonNullable<Variant
    set too, so a base whose key happens to end in `__<emotion>` is never taken for
    a variant. No marker, link or uuid comparison decides it: a file a row names is
    kept, unless the slot naming it is stale (#4040: its base was redesigned since,
-   variant-base-rev.ts). null when a library folder cannot be listed or a cast.json cannot be read:
+   variant-base-rev.ts). null when a library folder cannot be listed or a book's characters
+   cannot be accounted for (readCastRowsForVariants):
    the caller then deletes nothing (an orphan at worst, never a deleted take).
    Scans every book under BOOKS_ROOT, takes no lock, writes nothing. */
 export async function namedQwenVoices(): Promise<Set<string> | null> {
@@ -1349,7 +1350,7 @@ export async function namedQwenVoices(): Promise<Set<string> | null> {
       const titles = listDirsOrNull(join(BOOKS_ROOT, authorName, seriesName));
       if (!titles) return null;
       const bookDirs = titles.map((titleName) => join(BOOKS_ROOT, authorName, seriesName, titleName));
-      const casts = await Promise.all(bookDirs.map(readCastRowsForVariants)); // #6665: one shared wait
+      const casts = await Promise.all(bookDirs.map(readCastRowsForVariants)); // #6665: shared waits
       for (const [i, bookDir] of bookDirs.entries()) {
         const cast = casts[i];
         if (cast === UNREADABLE) return null;
