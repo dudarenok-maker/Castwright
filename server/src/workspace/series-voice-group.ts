@@ -14,7 +14,12 @@ import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { BOOKS_ROOT, castJsonPath } from './paths.js';
 import { listDirsStrict } from './scan-blind.js';
 import { notLinkedToPair, samePerson, type ChainOf } from './same-person.js';
-import { isDeclineSeparatedVoiceSync, readSplitFromSync } from './separated-voices.js';
+import {
+  isDeclineSeparatedVoiceSync,
+  lookAtDeclineRecords,
+  readSplitFromSync,
+  type DeclineCheck,
+} from './separated-voices.js';
 import { readJson } from './state-io.js';
 import { readBookId, readBookState, readHeldCast } from './voice-uuid-fork.js';
 
@@ -35,6 +40,8 @@ export interface GroupSource<T extends GroupRow> {
   bookId: string;
   /** `declinerUuidsOf` the source book and its series-mates, read once before the walk. */
   declinerUuids: ReadonlySet<string>;
+  /** `lookAtDeclineRecords` of the same rows; a source without one reads each record once. */
+  declined?: DeclineCheck;
 }
 
 /* PR #4109 review pass 3 -- the uuids a decline-marked row holds, in every cast read.
@@ -69,8 +76,14 @@ function keepsApart<T extends GroupRow>(source: GroupSource<T>, cand: T): boolea
      voice is kept apart here, never one merely first designed before Confirm (whose record is
      an OwnStamp), which unifies as on main. */
   const keptApart = (u: string | undefined): boolean =>
-    !!u && isDeclineSeparatedVoiceSync(u, source.declinerUuids.has(u));
+    !!u && (source.declined ?? isDeclineSeparatedVoiceSync)(u, source.declinerUuids.has(u));
   return source.row.voiceUuid !== cand.voiceUuid && (keptApart(source.row.voiceUuid) || keptApart(cand.voiceUuid));
+}
+
+/* The records `keepsApart` will ask about: only a row on another uuid than `row`'s reads one. */
+function lookAtDeclines(row: GroupRow, rows: GroupRow[]): Promise<DeclineCheck> {
+  const others = rows.map((r) => r.voiceUuid).filter((u) => u !== row.voiceUuid);
+  return lookAtDeclineRecords(others.length ? [...others, row.voiceUuid] : []);
 }
 
 /* Is either row marked "Not the same character" as the other? */
@@ -279,7 +292,8 @@ export type SplitTest = (cand: ChainRow, candBookId: string) => boolean;
 export async function splitChainTest(source: GroupSource<ChainRow>): Promise<SplitTest> {
   const { row, bookId } = source;
   const uuid = row.voiceUuid;
-  if (!uuid || !(row.declinedVoiceFrom?.length || isDeclineSeparatedVoiceSync(uuid, false))) return () => false;
+  if (!uuid || !(row.declinedVoiceFrom?.length || (source.declined ?? isDeclineSeparatedVoiceSync)(uuid, false)))
+    return () => false;
   let step: Awaited<ReturnType<typeof linkStepper>>;
   try {
     step = await linkStepper(await snapshotBooks());
@@ -367,10 +381,12 @@ export async function apartFromOrigin(
   if (!row || !bookId) return never;
 
   const books = oneBook ? [{ dir: originDir, bookId, rows: cast!.characters! }] : await snapshotBooks();
+  const rows = books.flatMap((b) => b.rows);
   const source: GroupSource<ChainRow> = {
     row,
     bookId,
-    declinerUuids: declinerUuidsOf(books.flatMap((b) => b.rows)),
+    declinerUuids: declinerUuidsOf(rows),
+    declined: await lookAtDeclines(row, rows),
   };
   const byDir = new Map(books.map((b) => [b.dir, b]));
   const step = await linkStepper(books);
@@ -411,10 +427,12 @@ export async function assignGroup(
   const home = books.find((b) => b.dir === pickedDir);
   const picked = home?.rows.find((r) => r.id === pickedId);
   if (!home?.bookId || !picked) throw new Error('The picked character is not among the books of its series.');
+  const rows = books.flatMap((b) => b.rows);
   const source: GroupSource<ChainRow> = {
     row: picked,
     bookId: home.bookId,
-    declinerUuids: declinerUuidsOf(books.flatMap((b) => b.rows)),
+    declinerUuids: declinerUuidsOf(rows),
+    declined: await lookAtDeclines(picked, rows),
   };
   /* #6283 — as the rebaseline reads it: a row with a voice of its own can rejoin. */
   const linkIdOf = (row: ChainRow, rows: ChainRow[]): string => voiceLinkId(asRejoining(row), rows);
@@ -440,7 +458,7 @@ export async function assignGroup(
       const own = cand.voiceUuid;
       if (!own || own === picked.voiceUuid) return false;
       if (declinesVoice(picked, { voiceUuid: own })) return false;
-      return isDeclineSeparatedVoiceSync(own, source.declinerUuids.has(own));
+      return source.declined!(own, source.declinerUuids.has(own));
     },
     /** No Qwen slot of its own, and its `matchedFrom` chain leads to the picked row. */
     borrows(cand: ChainRow): boolean {

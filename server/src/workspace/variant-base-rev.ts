@@ -109,10 +109,21 @@ export async function stampKeyVoiceId(key: string): Promise<void> {
 /* #6429 -- the keys a voice was copied from when its row moved, nearest first. While the
    record stands the voice at `key` is byte for byte the one a chapter rendered under any of
    them used; a design landing on `key` clears it. */
-export async function readCopiedFrom(key: string): Promise<string[]> {
-  const json = await readJson<Record<string, unknown>>(qwenVoiceSidecarPath(key)).catch(() => null);
+const copiedFromIn = (json: Record<string, unknown> | null): string[] => {
   const from = json?.copiedFrom;
   return Array.isArray(from) ? from.filter((k): k is string => typeof k === 'string') : [];
+};
+
+export async function readCopiedFrom(key: string): Promise<string[]> {
+  return copiedFromIn(await readJson<Record<string, unknown>>(qwenVoiceSidecarPath(key)).catch(() => null));
+}
+
+/* #6715 -- `readCopiedFrom` for a caller that writes on the answer: a missing record is looked
+   for twice. */
+export async function readCopiedFromOnRecheck(key: string): Promise<string[]> {
+  /* A record that cannot be read is not a missing one: no second look, and no names. */
+  const read = () => readJson<Record<string, unknown>>(qwenVoiceSidecarPath(key)).catch(() => ({}));
+  return copiedFromIn(await onRecheck(read));
 }
 
 /* When the copy from each of those keys was made. A record written without times has none. */

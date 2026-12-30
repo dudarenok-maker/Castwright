@@ -46,10 +46,13 @@ export async function resolveVoiceForCopy<T extends ReuseHydratable>(start: T): 
     seen.add(`${bookId}::${characterId}`);
     let rows: T[] | undefined;
     try {
-      const located = await findBookByBookId(bookId);
+      const located = await onRecheck(() => findBookByBookId(bookId)); // #6715
       if (!located) return { kind: (await findStatelessBookDirByBookId(bookId)) ? 'unreadable' : 'none' };
       const path = castJsonPath(located.bookDir);
-      rows = (await onRecheck(() => readJson<{ characters?: T[] }>(path)))?.characters; // #6677
+      const cast = await onRecheck(() => readJson<{ characters?: T[] }>(path)); // #6677
+      /* #6715 -- a confirmed book has a cast: missing at both looks is not "no voice". */
+      if (!cast && located.state.castConfirmed) return { kind: 'unreadable' };
+      rows = cast?.characters;
     } catch (e) {
       console.warn('[copy-voice] a linked book could not be read', e);
       return { kind: 'unreadable' };
