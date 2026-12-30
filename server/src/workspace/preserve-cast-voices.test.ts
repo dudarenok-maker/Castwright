@@ -19,6 +19,7 @@ import {
   preserveDesignedVoicesOnCastWrite,
   preserveNotLinkedToOnCastWrite,
   rejectForeignCloneKeys,
+  preserveSharedVoiceIdOnCastWrite,
 } from './preserve-cast-voices.js';
 
 type C = Record<string, unknown> & { id: string };
@@ -357,5 +358,52 @@ describe('preserveNotLinkedToOnCastWrite', () => {
   it('[P6] returns incoming untouched when there is no existing cast', () => {
     const incoming = [{ id: 'a', notLinkedTo: [{ bookId: 'b1', characterId: 'y' }] }];
     expect(preserveNotLinkedToOnCastWrite([], incoming)).toEqual(incoming);
+  });
+});
+
+describe('preserveSharedVoiceIdOnCastWrite — linkedVoice (#6608)', () => {
+  const MARK = {
+    from: { bookId: 'b0', characterId: 'wren' },
+    voiceUuid: 'u_wren',
+    ttsEngine: 'qwen' as const,
+    voiceStyle: 'warm, earnest',
+    slots: { qwen: { name: 'qwen-u_wren' }, kokoro: { name: 'af_heart' } },
+  };
+  type Row = { id: string } & Record<string, unknown>;
+  const wren = (extra: Record<string, unknown> = {}): Row => ({
+    id: 'wren',
+    overrideTtsVoices: { qwen: { name: 'qwen-u_wren' }, kokoro: { name: 'af_heart' } },
+    ...extra,
+  });
+  const save = (existing: Row[], incoming: Row) => preserveSharedVoiceIdOnCastWrite(existing, [incoming])[0];
+
+  it('restores the mark the client omitted', () => {
+    expect(save([wren({ linkedVoice: MARK })], wren()).linkedVoice).toEqual(MARK);
+  });
+
+  it.each([{ from: { bookId: 'b9', characterId: 'bob' } }, null, {}])(
+    'ignores a changed or cleared mark (%j)',
+    (value) => {
+      expect(save([wren({ linkedVoice: MARK })], wren({ linkedVoice: value })).linkedVoice).toEqual(MARK);
+    },
+  );
+
+  it('drops a mark sent for a row that has none', () => {
+    expect(save([wren()], wren({ linkedVoice: MARK }))).not.toHaveProperty('linkedVoice');
+  });
+
+  it.each([
+    ['beside other rows', [{ id: 'bob' }]],
+    ['and the cast on disk is empty', []],
+  ])('drops a mark sent on a new row %s', (_label, existing: Row[]) => {
+    const incoming = wren({ linkedVoice: MARK });
+    expect(save(existing, incoming)).not.toHaveProperty('linkedVoice');
+    expect(incoming.linkedVoice).toEqual(MARK);
+  });
+
+  it('leaves the two older fields of a new row as they were', () => {
+    const incoming = wren({ sharedVoiceId: 'wren', ownVoiceId: 'wren' });
+    expect(save([], incoming)).toEqual(incoming);
+    expect(save([{ id: 'bob' }], incoming)).toEqual(incoming);
   });
 });
