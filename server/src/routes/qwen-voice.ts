@@ -2168,9 +2168,11 @@ export async function separateVoiceLocked(
      that key was saving it across the copy (a first save: absent until its
      rename — a redesign renames over the old file, so its source is whole): then
      the step fails, retryably, before anything is written. A `.pt` only the recheck
-     saw counts as missing here: it may be that first save landing (#6677). */
+     saw counts as missing here: it may be that first save landing (#6677). Any
+     other file only the recheck saw counts too: it may be a redesign's, newer than
+     what was copied before it (#6859). */
   const newPt = qwenVoicePtPath(`qwen-${newUuid}`);
-  if (!copied.includes(newPt) || late.has(newPt)) {
+  if (!copied.includes(newPt) || late.size > 0) {
     const savesAfter = savesOf(oldKey);
     if (savesBefore.active > 0 || savesAfter.active > 0 || savesAfter.begun !== savesBefore.begun) {
       await removeFiles(copied);

@@ -47,7 +47,12 @@ const beforeLanding = vi.hoisted(() => ({ bookId: null as string | null, fn: nul
 const midLanding = vi.hoisted(() => ({ target: null as string | null, fn: null as (() => Promise<void>) | null }));
 /* Runs (and is awaited) once, inside a separation's copy of the named source file,
    before the copy: a write that begins and finishes in that window. */
-const duringCopy = vi.hoisted(() => ({ source: null as string | null, fn: null as (() => Promise<void>) | null }));
+const duringCopy = vi.hoisted(() => ({
+  source: null as string | null,
+  fn: null as (() => Promise<void>) | null,
+  /* Let this many copies of that source through first. */
+  skip: 0,
+}));
 /* #4040 — every watched path found absent around an rm or rename: the points a
    sidecar synth landing mid-swap could observe. */
 const watch = vi.hoisted(() => ({ paths: [] as string[], absent: [] as string[], withJson: false }));
@@ -73,7 +78,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     await check(`after rm of ${String(path)}`);
   };
   const copyFile = async (from: unknown, to: unknown, mode?: number) => {
-    if (duringCopy.fn && duringCopy.source && String(from).endsWith(duringCopy.source)) {
+    if (duringCopy.fn && duringCopy.source && String(from).endsWith(duringCopy.source) && duringCopy.skip-- <= 0) {
       const run = duringCopy.fn;
       duringCopy.fn = null;
       await run();
@@ -279,6 +284,7 @@ beforeEach(() => {
   midLanding.target = null;
   duringCopy.fn = null;
   duringCopy.source = null;
+  duringCopy.skip = 0;
   watch.paths = [];
   watch.absent = [];
   watch.withJson = false;
@@ -1210,6 +1216,46 @@ describe('pass 11, P11-3 / P11-2 (owner decision: the series mint copies before 
     const after = await decline('Book Two', 'Book One');
     expect(after.status, JSON.stringify(after.body)).toBe(200);
     expect(row('Book Two').voiceUuid).toBeTruthy();
+  });
+
+  /* #6859 -- the clip is missing at the first look and there at the second. */
+  const clipAtSecondLook = (during: () => Promise<void>) => {
+    reset();
+    writeBook('Book One', [{ ...legacy }]);
+    writeBook('Book Two', [{ ...legacy, ...linkTo('Book One') }]);
+    writeFileSync(pt('qwen-v_wren'), ORIG);
+    duringCopy.source = 'qwen-v_wren__master.wav';
+    duringCopy.skip = 1;
+    duringCopy.fn = during;
+  };
+  const redesigned = () => {
+    writeFileSync(pt('qwen-v_wren'), NEW_PT);
+    writeFileSync(join(qwenDir(), 'qwen-v_wren__master.wav'), NEW_PT);
+  };
+
+  it('#6859: a redesign that brings a clip during the second look copies nothing', async () => {
+    const { whileSaving } = await import('./qwen-voice.js');
+    clipAtSecondLook(() => whileSaving('qwen-v_wren', async () => redesigned()));
+    const twoBefore = row('Book Two');
+    const mid = await decline('Book Two', 'Book One');
+    expect(duringCopy.fn).toBeNull(); // the redesign ran
+    expect(mid.status, JSON.stringify(mid.body)).toBe(500);
+    expect(mid.body.error).toMatch(/try again/);
+    expect(row('Book Two')).toEqual(twoBefore);
+    expect(readdirSync(qwenDir()).sort()).toEqual(['qwen-v_wren.pt', 'qwen-v_wren__master.wav']);
+    const after = await decline('Book Two', 'Book One');
+    expect(after.status, JSON.stringify(after.body)).toBe(200);
+    const fresh = row('Book Two').voiceUuid;
+    expect(readFileSync(pt(`qwen-${fresh}`))).toEqual(NEW_PT);
+    expect(readFileSync(join(qwenDir(), `qwen-${fresh}__master.wav`))).toEqual(NEW_PT);
+  });
+
+  it('#6859: a clip seen only at the second look, with no save in flight, is still copied', async () => {
+    clipAtSecondLook(async () => writeFileSync(join(qwenDir(), 'qwen-v_wren__master.wav'), ORIG));
+    const dec = await decline('Book Two', 'Book One');
+    expect(duringCopy.fn).toBeNull();
+    expect(dec.status, JSON.stringify(dec.body)).toBe(200);
+    expect(readFileSync(join(qwenDir(), `qwen-${row('Book Two').voiceUuid}__master.wav`))).toEqual(ORIG);
   });
 
   /* #4040 — a landing renames over the old `.pt`, so only a FIRST landing has the

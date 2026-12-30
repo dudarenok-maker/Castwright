@@ -42,6 +42,11 @@ const fsFault = vi.hoisted(() => ({
   hiddenTimes: 1,
   /* Let this many looks at the hidden file through first. */
   skip: 0,
+  /* #6859 -- the next copy of a source ending so finds nothing; the next rm of one so fails. */
+  copyGone: '',
+  rmLocked: '',
+  /* The ids nanoid gives next, before it goes back to making its own. */
+  ids: [] as string[],
   hide(path: unknown): boolean {
     if (!this.hidden || !String(path).endsWith(this.hidden) || this.skip-- > 0) return false;
     if (--this.hiddenTimes <= 0) Object.assign(this, { hidden: '', hiddenTimes: 1 });
@@ -69,11 +74,26 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     await actual.rename(from as string, to as string);
     await check(`after rename onto ${String(to)}`);
   };
+  const copyFile = async (from: unknown, to: unknown, mode?: number) => {
+    if (fsFault.copyGone && String(from).endsWith(fsFault.copyGone)) {
+      fsFault.copyGone = '';
+      throw fail('ENOENT');
+    }
+    return actual.copyFile(from as string, to as string, mode);
+  };
   const rm = async (path: unknown, opts?: Parameters<typeof actual.rm>[1]) => {
+    if (fsFault.rmLocked && String(path).endsWith(fsFault.rmLocked)) {
+      fsFault.rmLocked = '';
+      throw fail('EBUSY');
+    }
     await actual.rm(path as string, opts);
     await check(`after rm of ${String(path)}`);
   };
-  return { ...actual, default: { ...actual, rename, rm, stat }, rename, rm, stat };
+  return { ...actual, default: { ...actual, rename, rm, stat, copyFile }, rename, rm, stat, copyFile };
+});
+vi.mock('nanoid', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('nanoid')>();
+  return { ...actual, nanoid: (size?: number) => fsFault.ids.shift() ?? actual.nanoid(size) };
 });
 /* #5426 — passthrough wrapper so a DELETE test can make one directory listing
    throw (an EPERM on a book folder the usage scan cannot see into).
@@ -5491,6 +5511,56 @@ describe('POST /api/voice-library/promote (Task 11)', () => {
     expect(res.status).toBe(201);
     expect(res.body.engines.qwen.status).toBe('stale');
     expect(voiceFilesOf()).toEqual(before); // nothing unproven was copied
+  });
+
+  /* #6859 -- the source's .json goes away between the look that found it and its copy. */
+  async function promoteLosingJson(uuid: string) {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    writeFileSync(qwenVoice.qwenVoicePtPath(`qwen-${uuid}`), 'PT');
+    writeFileSync(paths.qwenVoiceSidecarPath(`qwen-${uuid}`), JSON.stringify({ instruct: 'x' }));
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', `book-${uuid}`, [
+      { id: 'char-h', name: 'H', voiceUuid: uuid, voiceStyle: 'x' },
+    ]);
+    const send = () =>
+      request(app)
+        .post('/api/voice-library/promote')
+        .send({ bookId: `book-${uuid}`, characterId: 'char-h', name: 'H' });
+    fsFault.copyGone = `qwen-${uuid}.json`;
+    return send;
+  }
+
+  it('a refused save leaves no new file, and a second try saves (#6859)', async () => {
+    const send = await promoteLosingJson('gone-1');
+    const before = voiceFilesOf();
+    const res = await send();
+    expect(res.status).toBe(500);
+    expect(fsFault.copyGone).toBe(''); // the fault fired
+    expect(voiceFilesOf()).toEqual(before);
+    expect((await send()).status).toBe(201);
+  });
+
+  it('a refused save leaves a file that was there before as it was (#6859)', async () => {
+    const send = await promoteLosingJson('gone-2');
+    fsFault.ids = ['taken'];
+    writeFileSync(paths.qwenVoiceSidecarPath('qwen-taken'), 'OLD');
+    const before = voiceFilesOf();
+    expect((await send()).status).toBe(500);
+    expect(fsFault.ids).toEqual([]); // the request used that id
+    expect(voiceFilesOf()).toEqual(before);
+    expect(readFileSync(paths.qwenVoiceSidecarPath('qwen-taken'), 'utf8')).toBe('OLD');
+  });
+
+  it('a clean-up that fails is logged and the answer stands (#6859)', async () => {
+    const send = await promoteLosingJson('gone-3');
+    fsFault.ids = ['stuck'];
+    fsFault.rmLocked = 'qwen-stuck.pt';
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const res = await send();
+    expect(res.status).toBe(500);
+    expect(res.body.error).toBe('mock ENOENT'); // the copy's failure, not the clean-up's
+    expect(fsFault.rmLocked).toBe(''); // the fault fired
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not remove'), expect.anything());
+    warn.mockRestore();
   });
 
   it('#F10b: the promoted copy names its own key in its json voiceId', async () => {

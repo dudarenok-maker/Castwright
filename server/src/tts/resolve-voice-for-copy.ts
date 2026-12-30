@@ -1,8 +1,9 @@
 /* #6243: the voice a cast row renders with, for a route that is about to copy it. The render's resolver
    (hydrate-reused-voice.ts) answers null for "a clone", "could not be read" and "no voice" alike. */
 
+import { existsSync } from 'node:fs';
 import { normaliseCastCharacter } from '../routes/voices.js';
-import { castJsonPath } from '../workspace/paths.js';
+import { castJsonPath, stateJsonPath } from '../workspace/paths.js';
 import { onRecheck } from '../workspace/rename-optional.js';
 import { findBookByBookId, findStatelessBookDirByBookId } from '../workspace/scan.js';
 import { readJson } from '../workspace/state-io.js';
@@ -14,7 +15,7 @@ import type { CastCharacter } from './synthesise-chapter.js';
 export type VoiceForCopy<T> =
   | { kind: 'voice'; row: T; noFile?: boolean } // noFile: nothing was there to check, so copy nothing
   | { kind: 'cloned'; own: boolean } // own: on the row itself, not at the end of its link
-  | { kind: 'unreadable' }
+  | { kind: 'unreadable'; linked?: boolean } // linked: the row itself was read, its link could not be
   | { kind: 'none' };
 
 const MAX_HOPS = 8;
@@ -36,7 +37,7 @@ export async function resolveVoiceForCopy<T extends ReuseHydratable>(start: T): 
         noFile = true;
       },
     });
-    if (unreadable) return { kind: 'unreadable' };
+    if (unreadable) return { kind: 'unreadable', linked: hop > 0 };
     if (characterHasClonedSlot(copy)) return { kind: 'cloned', own: hop === 0 };
     const slot = row.overrideTtsVoices?.qwen;
     if (slot?.name || slot?.libraryUuid) return { kind: 'voice', row, noFile };
@@ -47,11 +48,15 @@ export async function resolveVoiceForCopy<T extends ReuseHydratable>(start: T): 
     let rows: T[] | undefined;
     try {
       const located = await onRecheck(() => findBookByBookId(bookId)); // #6715
-      if (!located) return { kind: (await findStatelessBookDirByBookId(bookId)) ? 'unreadable' : 'none' };
+      if (!located) {
+        const stateless = await findStatelessBookDirByBookId(bookId);
+        /* #6859 -- a state file that is there but does not parse is damage, not a hidden file. */
+        return stateless ? { kind: 'unreadable', linked: !existsSync(stateJsonPath(stateless)) } : { kind: 'none' };
+      }
       const path = castJsonPath(located.bookDir);
       const cast = await onRecheck(() => readJson<{ characters?: T[] }>(path)); // #6677
       /* #6715 -- a confirmed book has a cast: missing at both looks is not "no voice". */
-      if (!cast && located.state.castConfirmed) return { kind: 'unreadable' };
+      if (!cast && located.state.castConfirmed) return { kind: 'unreadable', linked: true };
       rows = cast?.characters;
     } catch (e) {
       console.warn('[copy-voice] a linked book could not be read', e);

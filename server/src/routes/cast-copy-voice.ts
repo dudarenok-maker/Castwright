@@ -103,7 +103,10 @@ castCopyVoiceRouter.post(
 
           const from = await resolveVoiceForCopy(src);
           const own = await resolveVoiceForCopy(target);
-          if (from.kind === 'unreadable' || own.kind === 'unreadable') return refuse(503, UNREADABLE);
+          /* #6859 -- a target whose link alone could not be followed is asked about below. */
+          if (from.kind === 'unreadable' || (own.kind === 'unreadable' && !own.linked)) {
+            return refuse(503, UNREADABLE);
+          }
           if (from.kind === 'cloned') {
             return refuse(
               409,
@@ -156,7 +159,11 @@ castCopyVoiceRouter.post(
               'wrong_language',
             );
           }
-          const hasVoice = (own.kind === 'voice' && !sameVoice) || !!libraryVoiceForEngine(target, 'coqui');
+          /* #6859 -- "cannot tell" asks, as a voice would: only `replace` may drop the link. */
+          const hasVoice =
+            own.kind === 'unreadable' ||
+            (own.kind === 'voice' && !sameVoice) ||
+            !!libraryVoiceForEngine(target, 'coqui');
           if (hasVoice && b.replace !== true) {
             return refuse(409, `${target.name} already has a designed voice.`, 'voice_exists');
           }

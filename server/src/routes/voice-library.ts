@@ -9,7 +9,7 @@
    (workspace/voice-library.ts), respond. No business logic lives here. */
 
 import { Router } from 'express';
-import { existsSync } from 'node:fs';
+import { existsSync, constants as fsConstants } from 'node:fs';
 import { mkdir, copyFile, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -1198,12 +1198,30 @@ voiceLibraryRouter.post('/promote', async (req: Request, res: Response) => {
 
     let qwenStatus: VoiceLibraryEngineStatus;
     if (hasPt) {
-      await copyFile(qwenVoicePtPath(sourceKey), qwenVoicePtPath(targetKey));
-      // #6677 -- OneDrive can hide it for a moment
-      const hasManifest = await onRecheck(async () => existsSync(qwenVoiceSidecarPath(sourceKey)));
-      if (hasManifest) {
-        await copyFile(qwenVoiceSidecarPath(sourceKey), qwenVoiceSidecarPath(targetKey));
-        await stampKeyVoiceId(targetKey).catch(() => {});
+      /* #6859 -- a copy that fails takes with it the files this request made, and only those:
+         COPYFILE_EXCL never writes over one that was there. */
+      const made: string[] = [];
+      const copyNew = async (from: string, to: string): Promise<void> => {
+        await copyFile(from, to, fsConstants.COPYFILE_EXCL);
+        made.push(to);
+      };
+      try {
+        await copyNew(qwenVoicePtPath(sourceKey), qwenVoicePtPath(targetKey));
+        // #6677 -- OneDrive can hide it for a moment
+        const hasManifest = await onRecheck(async () => existsSync(qwenVoiceSidecarPath(sourceKey)));
+        if (hasManifest) {
+          await copyNew(qwenVoiceSidecarPath(sourceKey), qwenVoiceSidecarPath(targetKey));
+          await stampKeyVoiceId(targetKey).catch(() => {});
+        }
+      } catch (e) {
+        await Promise.all(
+          made.map((f) =>
+            rm(f, { force: true }).catch((err) =>
+              console.warn('[voice-library] promote: could not remove a copied file', err),
+            ),
+          ),
+        );
+        throw e;
       }
       qwenStatus = { status: 'ready', baseModel: currentQwenBaseModel() };
     } else {
