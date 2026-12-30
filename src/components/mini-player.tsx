@@ -700,7 +700,7 @@ export function MiniPlayer({
                 CH {String(chapter.id).padStart(2, '0')} · {stripChapterPrefix(chapter.title)}
               </p>
               <p className="text-[11px] text-canvas/60 truncate">
-                {error ? <span className="text-rose-300">{error}</span> : 'Preview'}
+                {error ? <span className="mini-player-alert-text text-rose-300">{error}</span> : 'Preview'}
               </p>
             </div>
           </div>
@@ -959,7 +959,7 @@ export function MiniPlayer({
                         setSleepTimer(sleepCancel());
                         setSleepMenuOpen(false);
                       }}
-                      className="flex items-center w-full text-left px-3 py-1.5 min-h-[44px] fine-pointer:min-h-0 text-xs hover:bg-canvas/10 text-rose-300 border-t border-canvas/10 mt-1 pt-1.5"
+                      className="flex items-center w-full text-left px-3 py-1.5 min-h-[44px] fine-pointer:min-h-0 text-xs hover:bg-canvas/10 text-rose-300 mini-player-alert-text border-t border-canvas/10 mt-1 pt-1.5"
                     >
                       Cancel timer
                     </button>

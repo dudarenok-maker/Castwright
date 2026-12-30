@@ -37,9 +37,9 @@ const KIND_LABEL: Record<TimelineEntry['eventKind'], string> = {
 };
 
 const KIND_TONE: Record<TimelineEntry['eventKind'], string> = {
-  accepted: 'text-emerald-700 dark:text-emerald-300',
-  rejected: 'text-rose-700 dark:text-rose-300',
-  'rolled-back': 'text-amber-700 dark:text-amber-300',
+  accepted: 'text-emerald-700',
+  rejected: 'text-rose-700',
+  'rolled-back': 'text-amber-700',
 };
 
 function KindIcon({ kind }: { kind: TimelineEntry['eventKind'] }) {
@@ -83,21 +83,21 @@ export function RevisionTimelineModal({
       }}
     >
       <div
-        className="mt-16 max-h-[80vh] w-[min(640px,90vw)] overflow-y-auto scrollbar-thin rounded-xl bg-white p-6 shadow-2xl dark:bg-slate-900"
+        className="mt-16 max-h-[80vh] w-[min(640px,90vw)] overflow-y-auto scrollbar-thin rounded-xl bg-white p-6 shadow-2xl"
         style={{ ['--scrollbar-thin-radius' as string]: '12px' } as React.CSSProperties}
       >
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+            <h2 className="text-lg font-semibold text-ink">
               Revision history
             </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
+            <p className="text-sm text-ink/60">
               {chapterTitle ? `Chapter — ${chapterTitle}` : 'All chapters'}
             </p>
           </div>
           <button
             type="button"
-            className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            className="rounded p-1 text-ink/60 hover:bg-ink/5 hover:text-ink"
             onClick={onClose}
             aria-label="Close revision history"
             data-testid="revision-timeline-close"
@@ -108,7 +108,7 @@ export function RevisionTimelineModal({
 
         {entries.length === 0 ? (
           <p
-            className="rounded-md bg-slate-50 p-4 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+            className="rounded-md bg-ink/5 p-4 text-sm text-ink/70"
             data-testid="revision-timeline-empty"
           >
             No accept or reject decisions recorded yet. Decisions appear here
@@ -125,15 +125,15 @@ export function RevisionTimelineModal({
                   className={[
                     'flex items-start gap-3 rounded-md border p-3',
                     isStale
-                      ? 'border-slate-200 bg-slate-50/50 text-slate-500 line-through dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-400'
-                      : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900',
+                      ? 'border-ink/10 bg-ink/3 text-ink/60 line-through'
+                      : 'border-ink/10 bg-white',
                   ].join(' ')}
                   data-testid={`revision-timeline-entry-${e.id}`}
                 >
                   <span
                     className={[
                       'mt-0.5 inline-flex h-7 w-7 flex-none items-center justify-center rounded-full',
-                      isStale ? 'bg-slate-200 text-slate-500 dark:bg-slate-700' : 'bg-slate-100 dark:bg-slate-800',
+                      isStale ? 'bg-ink/10 text-ink/60' : 'bg-ink/5',
                       isStale ? '' : KIND_TONE[e.eventKind],
                     ].join(' ')}
                   >
@@ -145,17 +145,17 @@ export function RevisionTimelineModal({
                         {KIND_LABEL[e.eventKind]}
                       </span>
                       {character && (
-                        <span className="text-sm text-slate-700 dark:text-slate-300">
+                        <span className="text-sm text-ink/80">
                           — {character.name}
                         </span>
                       )}
                       {chapterId == null && (
-                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                        <span className="text-xs text-ink/60">
                           (chapter {e.chapterId})
                         </span>
                       )}
                     </div>
-                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    <p className="mt-0.5 text-xs text-ink/60">
                       {formatTimestamp(e.timestamp)}
                     </p>
                   </div>
@@ -165,7 +165,7 @@ export function RevisionTimelineModal({
           </ol>
         )}
 
-        <div className="mt-4 text-xs text-slate-500 dark:text-slate-400">
+        <div className="mt-4 text-xs text-ink/60">
           Read-only in this release. Multi-step rollback ships in a later
           version — for now, decisions are committed via Accept / Reject in
           the A/B player.

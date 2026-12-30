@@ -545,7 +545,7 @@ export function AnalyzerEndpointsSection() {
           </FieldRow>
           {saveError && <p data-testid="endpoint-save-error" className="text-xs text-rose-700">{saveError}</p>}
           <div className="flex items-center gap-3">
-            <button type="button" data-testid="endpoint-save" onClick={() => void save()} className="px-4 py-2 rounded-xl bg-ink text-white text-sm min-h-[44px] fine-pointer:min-h-0">Save endpoint</button>
+            <button type="button" data-testid="endpoint-save" onClick={() => void save()} className="px-4 py-2 rounded-xl bg-ink text-canvas text-sm min-h-[44px] fine-pointer:min-h-0">Save endpoint</button>
             <button type="button" data-testid="endpoint-cancel" onClick={() => setEditing(undefined)} className="px-4 py-2 rounded-xl border border-ink/15 text-sm min-h-[44px] fine-pointer:min-h-0">Cancel</button>
           </div>
         </div>
