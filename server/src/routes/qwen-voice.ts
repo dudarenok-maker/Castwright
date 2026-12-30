@@ -814,7 +814,8 @@ async function voiceUuidHeldByAnother(
   if (!uuid) return false;
   if (rows.some((o) => o.id !== row.id && o.voiceUuid === uuid)) return true;
   const scan = await scanVoiceHolders(bookDir, row, holdsUuid(uuid));
-  return scan.heldElsewhere || !!scan.unreadableMayHold;
+  /* #6795, #6836 -- a lost cast may hold it, and a waiting book's row does. */
+  return scan.heldElsewhere || scan.heldWaiting || !!scan.lostCast || !!scan.unreadableMayHold;
 }
 
 /* A slot marked as a clone that has lost its library id. */
@@ -1393,7 +1394,7 @@ async function moveOwnVoiceHolders(
     if (!confirmed && (opts.leaving || opts.minted)) return undefined;
     const { scan, plan } = await planGroups(writer, opts.leaving);
     if (!confirmed) {
-      if (!plan.own) await refuseOnMissed(writer, key, scan);
+      await refuseOnMissed(writer, key, scan);
       return undefined;
     }
     let groups: VoiceGroup[] = plan.holders;
@@ -1748,7 +1749,8 @@ async function staysOnFile(row: MarkedCharacter, scan: VoiceScan, bookDir: strin
    (clearSplitFrom): a book the scan could not see, brought back later, would join her otherwise.
    Never a refusal: the isolation writes only this book. */
 async function mustIsolateUnconfirmed(row: MarkedCharacter, scan: VoiceScan, bookDir: string): Promise<boolean> {
-  if (scan.heldElsewhere || scan.followers.length > 0) return true;
+  /* #6836 -- a waiting row on the file, a follower too: nothing moves it from here. */
+  if (scan.heldElsewhere || scan.followers.length > 0 || scan.waitingOnVoice) return true;
   /* #6621, #6597 -- no group move runs before Confirm, so she leaves the file here. */
   if ((await staysOnFile(row, scan, bookDir)).size > 0) return true;
   if (!scan.unreadableMayHold) return false;

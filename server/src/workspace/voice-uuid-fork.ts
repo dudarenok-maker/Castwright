@@ -390,7 +390,11 @@ export interface VoiceScan {
   followers: LinkFollower[];
   /** A row in another readable book that is NOT a follower holds X's voice. */
   heldElsewhere: boolean;
-  /** Readable bookIds with a row on X's voice that is NOT a follower. */
+  /** #6836 -- a row in a waiting book holds X's voice, a follower of X's included. */
+  waitingOnVoice: boolean;
+  /** #6836 -- the same, for a row that does not follow X by link. */
+  heldWaiting: boolean;
+  /** Readable and waiting bookIds with a row on X's voice that is NOT a follower. */
   holderBookIds: Set<string>;
   /** Folders of the other books that could not be read (anything could be in them). */
   unreadableDirs: string[];
@@ -471,6 +475,23 @@ export async function scanVoiceHolders(
       if (b.bookId) holderBookIds.add(b.bookId);
     }
   }
+  /* #6836 -- a waiting book's rows hold the voice too. Its followers are told by a second walk
+     with those books among the others: they stay out of `followers`, whose writer writes
+     cast.json. */
+  const waitingOnVoice = waiting.some((b) => b.rows.some(holds));
+  const followedWaiting = new Set(
+    (waitingOnVoice ? await chainFollowers(selfDir, character, holds, [...books, ...waiting], declined) : []).map((f) =>
+      rowKey(f.dir, f.characterId),
+    ),
+  );
+  let heldWaiting = false;
+  for (const b of waiting) {
+    for (const y of b.rows) {
+      if (!holds(y) || followedWaiting.has(rowKey(b.dir, y.id))) continue;
+      heldWaiting = true;
+      if (b.bookId) holderBookIds.add(b.bookId);
+    }
+  }
   endMoveGuard();
   const lostBook = lost.find((b) => sameSeries(b.series));
   const lostCast = lostBook && bookLabel(lostBook.dir, (await readBookState(lostBook.dir).catch(() => null))?.title);
@@ -480,6 +501,8 @@ export async function scanVoiceHolders(
     waiting,
     followers,
     heldElsewhere,
+    waitingOnVoice,
+    heldWaiting,
     holderBookIds,
     unreadableDirs,
     unreadableBookIds,
@@ -514,7 +537,8 @@ export async function voiceFileRenderedOutside(
   }
   if (scan.unreadableMayHold) return true;
   const selfDir = resolve(bookDir);
-  const books = [{ dir: selfDir, bookId: await readBookId(selfDir), rows }, ...scan.books];
+  /* #6836 -- a waiting book's rows render the file too. */
+  const books = [{ dir: selfDir, bookId: await readBookId(selfDir), rows }, ...scan.books, ...scan.waiting];
   const mine = new Set<string>();
   for (const book of books) {
     for (const id of (book.bookId && writes.get(book.bookId)) || []) {
@@ -1145,7 +1169,7 @@ export function mustSeparateOnDecline(row: MarkedRow, scan: VoiceScan, fromBookI
   const alreadySeparated =
     !!row.declinedVoiceFrom?.includes(fromBookId) && !row.declinedVoiceUuids?.includes(row.voiceUuid);
   if (alreadySeparated) return false;
-  return scan.heldElsewhere || scan.unreadableDirs.length > 0;
+  return scan.heldElsewhere || scan.heldWaiting || scan.unreadableDirs.length > 0;
 }
 
 /* A row declined before the decline route separated it, still on the voice it
@@ -1165,7 +1189,7 @@ export function mustSeparateOnDesign(row: MarkedRow, scan: VoiceScan): boolean {
   if (!declined.length) return false;
   if (!row.voiceUuid) return true;
   if (row.declinedVoiceUuids?.includes(row.voiceUuid)) {
-    return scan.heldElsewhere || scan.unreadableDirs.length > 0;
+    return scan.heldElsewhere || scan.heldWaiting || scan.unreadableDirs.length > 0;
   }
   return declined.some((id) => scan.holderBookIds.has(id));
 }
