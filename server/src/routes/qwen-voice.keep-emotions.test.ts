@@ -61,6 +61,8 @@ let qwenVoicePtPath: (name: string) => string;
 const fetchMock = vi.fn();
 /** Runs while the sidecar renders. */
 let duringRender: (() => void) | undefined;
+/** Runs once, after a design landed and before its emotion is written on her row. */
+let afterLanding: (() => Promise<unknown>) | undefined;
 
 const bookDir = (t: string) => join(workspaceRoot, 'books', AUTHOR, SERIES, t);
 const bookId = (t: string) => makeBookId(AUTHOR, SERIES, t);
@@ -174,6 +176,7 @@ beforeEach(() => {
     rmSync(join(workspaceRoot, dir), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   duringRender = undefined;
+  afterLanding = undefined;
   Object.assign(fault, { op: '', code: 'ENOENT', left: 0, then: undefined });
   fetchMock.mockReset();
   fetchMock.mockImplementation(async (url: unknown, init?: { body?: string }) => {
@@ -185,6 +188,11 @@ beforeEach(() => {
       arrayBuffer: async () => new Uint8Array(24_000 * 2 * 0.3).buffer,
       json: async () => ({}),
     };
+    if (String(url).includes('/qwen/evict-voice') && afterLanding) {
+      const run = afterLanding;
+      afterLanding = undefined;
+      await run();
+    }
     if (String(url).includes('/qwen/design-voice')) writePt(JSON.parse(init!.body!).voiceId, 'NEW-VOICE');
     if (!String(url).includes('/qwen/mint-variant')) return audio;
     const { baseVoiceId, variantVoiceId, emotionInstruct } = JSON.parse(init!.body!);
@@ -547,5 +555,64 @@ describe('a uuid that is only left over, and the persona of a voice of her own (
     start(SLOTS[slot]);
     const res = await request(app).get(`/api/books/${bookId('Book Two')}/cast/wren/designed-persona`);
     expect(res.body).toEqual({ instruct: 'a bright voice' });
+  });
+});
+
+/* "Don't reuse" pressed between the landing of an emotion and the write of it on her row: she moves,
+   and the new emotion is copied along with the others. */
+describe('"Don\'t reuse" while an emotion is being saved (#6867)', () => {
+  const byButton = () => design('Book Two', { emotion: 'sad' });
+  const byFullCast = () =>
+    request(app)
+      .post(`/api/books/${bookId('Book Two')}/cast/design`)
+      .send({ scope: 'variants', variantTasks: [{ characterId: 'wren', emotions: ['sad'] }], modelKey: QWEN_KEY });
+
+  it.each([
+    ['one emotion', byButton, 1],
+    ['"Design full cast"', byFullCast, 1],
+    ['one emotion, in a standalone book', byButton, 0],
+  ])('%s: she keeps the new emotion on her new voice', async (_label, press, series) => {
+    writeBook('Book One', 1, [withEmotions('k', ['angry'])]);
+    writeBook('Book Two', 2, [HERS['a saved voice']()]);
+    if (series) writeBook('Book Three', 3, [withEmotions('k', ['angry'], linkTo('Book Two'))]);
+    if (!series) {
+      const path = join(bookDir('Book Two'), '.audiobook', 'state.json');
+      writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), isStandalone: true }));
+    }
+    const before = readRows('Book One');
+    let declined = 0;
+    afterLanding = async () => {
+      declined = (await decline('Book Two', 'Book One')).status;
+    };
+
+    const res = await press();
+
+    expect(declined).toBe(200);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(`qwen-${readRow('Book Two').voiceUuid}`).not.toBe('qwen-k');
+    expect(await plays('Book Two')).toBe('K-VOICE');
+    expect(await plays('Book Two', 'angry')).toBe('ANGRY K-VOICE');
+    expect(await plays('Book Two', 'sad')).toBe('SAD K-VOICE');
+    if (series) {
+      expect(readRow('Book Three').voiceUuid).toBe(readRow('Book Two').voiceUuid);
+      expect(await plays('Book Three', 'sad')).toBe('SAD K-VOICE');
+    }
+    expect(readRows('Book One')).toEqual(before);
+  });
+
+  it.each([
+    ['another voice', 'qwen-x', 'X-VOICE'],
+    ['another take of the emotion', 'qwen-x__sad', 'SAD X-VOICE'],
+  ])('a row given %s meanwhile does not take it', async (_label, file, bytes) => {
+    writePt('qwen-x', 'K-VOICE');
+    writePt('qwen-x__sad', 'SAD K-VOICE');
+    writePt(file, bytes);
+    writeBook('Book One', 1, [withEmotions('k', ['angry'])]);
+    writeBook('Book Two', 2, [HERS['a saved voice']()]);
+    afterLanding = async () => writeFileSync(castPath('Book Two'), JSON.stringify({ characters: [designed('x')] }));
+
+    await design('Book Two', { emotion: 'sad' });
+
+    expect(readRow('Book Two')).toEqual(designed('x'));
   });
 });

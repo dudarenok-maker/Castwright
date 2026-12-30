@@ -486,8 +486,11 @@ async function writeEmotionVariant(
          by storage key, so a legacy row (no uuid) and a separated one never trade
          slots either (P10-2): render re-derives `<row's key>__<emotion>`. */
       if (qwenStorageKey(c, c.id) === baseVoiceId) return addVariant(c, baseVoiceId);
-      /* #4037 — a mint re-keyed this row after the variant landed on the legacy key. */
-      const followed = variantOnMintedKey(c, baseVoiceId, emotion, variantVoiceId);
+      /* #6867 -- "Don't reuse" moved this row after the variant landed, and copied it along.
+         #4037 — a mint re-keyed this row after the variant landed on the legacy key. */
+      const followed =
+        variantCopiedAlong(c, baseVoiceId, emotion, variantVoiceId) ??
+        variantOnMintedKey(c, baseVoiceId, emotion, variantVoiceId);
       return followed ? addVariant(c, qwenStorageKey(c, c.id), followed) : c;
     });
     if (residualSkip) {
@@ -521,17 +524,31 @@ async function writeEmotionVariant(
     if (characterHasClonedSlot(freshCharacter)) return 'skippedClone';
     if (await hasOwnMyVoiceQwenSlot(freshCharacter)) return 'skippedMyVoice'; // #4948
     const baseVoiceId = qwenStorageKey(freshCharacter, characterId);
-    /* #4037 — moved since the variant landed: by a mint (the take follows it) or by
-       anything else (not this row's). */
+    /* #4037 — moved since the variant landed: by a mint (the take follows it), by "Don't reuse"
+       (#6867 -- it copied the take along), or by anything else (not this row's). */
     const followed =
       baseVoiceId === landedBase
         ? variantVoiceId
-        : variantOnMintedKey(freshCharacter, landedBase, emotion, variantVoiceId);
+        : (variantCopiedAlong(freshCharacter, landedBase, emotion, variantVoiceId) ??
+          variantOnMintedKey(freshCharacter, landedBase, emotion, variantVoiceId));
     if (!followed) return 'notFound';
     fresh.characters[idx] = addVariant(freshCharacter, baseVoiceId, followed);
     await writeJsonAtomic(castJsonPath(bookDir), fresh);
     return 'applied';
   });
+}
+
+/* #6867 -- the name of the variant on the row's own key, when that key holds a copy of both the voice
+   it landed on and the variant itself: the row moved after the landing (`separateVoiceLocked`), and
+   only the entry is missing. Null for any other row. */
+function variantCopiedAlong(c: CastCharacter, landedBase: string, emotion: string, variantVoiceId: string): string | null {
+  const key = qwenStorageKey(c, c.id);
+  const dest = `${key}__${emotion}`;
+  const copied = (from: string, to: string): boolean => {
+    const sha = shaOnRecheck(qwenVoicePtPath(from));
+    return sha !== null && sha === shaOnRecheck(qwenVoicePtPath(to));
+  };
+  return copied(landedBase, key) && copied(variantVoiceId, dest) ? dest : null;
 }
 
 /* #4037 — a variant landed on the legacy key `landedBase` (`qwen-<voiceId>`), and a
