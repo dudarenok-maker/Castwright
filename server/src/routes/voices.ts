@@ -1110,8 +1110,9 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
 
 /* #4948 -- the row of `bookDir` a PUT /override starts at: the character the request names (#6604;
    with scope `book` that is its voice id). Without one that is there: the first row whose link id
-   is the voice id. None: the write has no origin. #6609 -- `voiceBefore`: the Qwen voice the page
-   opened that character with, null for none; only the page knows it once she has another one. */
+   is the voice id. None: the write has no origin. #6609 -- `voiceBefore`: the Qwen voice that
+   character had before the first change that has not reached the series, null for none; only the
+   page knows it. */
 async function overrideOrigin(
   bookDir: string,
   voiceId: string,
