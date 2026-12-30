@@ -517,7 +517,7 @@ On the five chapters that fit in one call (541 units), after the structure engin
 
 - An exact id stands.
 - A member is named by a **whole** id, name or alias (a leading article aside: `waiter` for `The Waiter`), or by **part** of a personal name of theirs: all the words in one form, at least one of which is not a title, relation or role.
-- A form is no personal name, so it matches whole only, when it says whose somebody is (`Sam Brace's Wife`, `James' wife`, `Friend of Harriet`), starts with an article, or ends in a relation, role or title (`Mr Collins Father`). A middle initial S is not a possessive.
+- A form is no personal name, so it matches whole only, when it says whose somebody is (`Sam Brace's Wife`, `James' wife`, `Friend of Harriet`), starts with an article, or ends in a relation, role or title (`Mr Collins Father`). For a member written in Cyrillic, a Russian role or title at the end counts only behind another listed word or an adjective (`Военный врач`), so `Иван Князь` is named by `иван`; a Russian relation at the end always counts (`Петров-сын`). A middle initial S is not a possessive.
 - The one name behind a title needs a title: `weston` is not `Mr. Weston`, while `mr-weston` is.
 - The word lists cover English words, some French, German, Italian and Spanish titles, and, for members written in Cyrillic, Russian titles, ranks, relations, roles and words for a person. A word outside the lists still names the one member whose name holds it, though another person may be meant.
 - German, French and Spanish keep that older behaviour for ranks, relations and roles (`hauptmann`, `mutter`, `capitaine`): lists for them were tried in #6593 and refused real names (`Der König`, `Le Capitaine`, `Nina Weber`, `Franz König`).

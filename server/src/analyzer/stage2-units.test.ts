@@ -1715,6 +1715,46 @@ describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
     expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
   });
 
+  /* #6593: a Russian name that ends in a listed word, behind an adjective or ending in a
+     relation, is a description. */
+  it.each([
+    ['больной', 'Больной ребёнок'],
+    ['bolnoy', 'Больной ребёнок'],
+    ['военный', 'Военный врач'],
+    ['voennyy', 'Военный врач'],
+    ['пожилая', 'Пожилая женщина'],
+    ['высокий', 'Высокий мужчина'],
+    ['петров', 'Петров-сын'],
+    ['petrov', 'Петров-сын'],
+    ['петин', 'Петин друг'],
+    ['ильин', 'Ильин отец'],
+    ['koroleva', 'Анна Королёва'], // Latin letters cannot tell the surname from a queen
+    ['королева', 'Королева Анна'],
+  ])('leaves %j, which describes the member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['bolnoy', 'bolnoy-rebenok', 'Больной ребёнок'],
+    ['petrov', 'petrov-syn', 'Петров-сын'],
+  ])('leaves %j, though the member %j spells it in the id', (who, id, name) => {
+    expect(speakerOf(who, [person(id, name)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['королёва', 'Анна Королёва'],
+    ['королёва', 'Капитан Королёва'],
+    ['кузина', 'Анна Кузина'],
+    ['kuzina', 'Анна Кузина'],
+  ])('reads the surname %j as the one Russian member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
+  });
+
+  it('counts a member as written in Cyrillic when only an alias is', () => {
+    const cast = [person('kapitan-orlov', 'The Stranger', 'Капитан Орлов')];
+    expect(speakerOf('kapitan', cast)).toEqual(['kapitan', 1]);
+  });
+
   it('compares tag evidence with the resolved id', () => {
     const who = (i: number) => (i % 2 ? 'claypole' : 'harriet');
     const units = short.units.map((unit, i) => ({

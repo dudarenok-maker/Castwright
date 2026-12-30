@@ -737,8 +737,13 @@ const russian = (words: string) => {
   const cyrillic = words.split(' ');
   return { cyrillic: new Set(cyrillic), latin: new Set(cyrillic.map(romanise)) };
 };
+/* `королёва`, written with its `ё`, is the surname and not the queen. */
 const isRussian = (list: ReturnType<typeof russian>, word: string, latin: boolean): boolean =>
-  list.cyrillic.has(word.replaceAll('ё', 'е')) || (latin && list.latin.has(word));
+  list.cyrillic.has(word === 'королёва' ? word : word.replaceAll('ё', 'е')) ||
+  (latin && list.latin.has(word));
+/* An adjective's ending, in Cyrillic or romanised (`Больной ребёнок`, `bolnoy-rebenok`). A
+   bare `-ий` also ends first names (`Василий`). */
+const RU_ADJECTIVE_RE = /(?:ый|ой|ая|яя|[шщжчк]ий|yy|oy|aya|yaya|(?:sh|zh|ch|k)iy)$/;
 
 /* Titles that stand before a surname, as `HONORIFICS`. */
 const RU_HONORIFICS = russian(
@@ -772,7 +777,7 @@ const RU_GENERIC_WORDS = russian(
     'пассажир сторож дворник няня гувернантка колдун ведьма ведун жрец воин рыцарь вождь ' +
     'старейшина губернатор мэр посол сынок маменька папенька мамаша папаша родитель ребенок ' +
     'малыш братец сестрица дед дедушка бабушка баба дядя дядюшка тетя тетушка тетка кузен ' +
-    'кузина мужчина женщина человек старик старуха старушка старичок парень девушка девочка ' +
+    'мужчина женщина человек старик старуха старушка старичок парень девушка девочка ' +
     'мальчик мальчишка девчонка юноша дама господа незнакомец незнакомка гость гостья ' +
     'прохожий голос рассказчик неизвестный неизвестная старый старая молодой молодая ' +
     'маленький маленькая старший старшая младший младшая бедный бедная первый второй третий ' +
@@ -828,10 +833,14 @@ function namesForm(
      ends in a relation, a role or a title. */
   if (relational || ARTICLES.has(form[0])) return false;
   /* A surname can be a Russian title word (`Иван Князь`), so such a last word makes a
-     description only behind another generic word (`Старший лейтенант`). */
+     description only if it is a relation (`Петров-сын`) or stands behind another generic
+     word or an adjective (`Старший лейтенант`, `Военный врач`). */
   const last = form.at(-1) ?? '';
-  if (isCommonWord(last) || (isGeneric(last, cyrillic) && isGeneric(form[0], cyrillic)))
-    return false;
+  const describes =
+    isRussian(RU_RELATIONS, last, cyrillic) ||
+    isGeneric(form[0], cyrillic) ||
+    (cyrillic && RU_ADJECTIVE_RE.test(form[0]));
+  if (isCommonWord(last) || (isGeneric(last, cyrillic) && describes)) return false;
   /* A reply word is generic if it is so itself, or the form's word it stands for is. */
   const generic = (word: string): boolean =>
     isGeneric(word, cyrillic) ||
