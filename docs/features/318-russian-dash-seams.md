@@ -68,7 +68,9 @@ In the full stage-2 format the model often returns `— Идём, — сказа
 - Narration goes to the narrator, with its dash. Speech keeps the model's speaker and is then checked against its tag as usual, also when the model gave the whole line to the narrator.
 - `emotion`, `instruct` and `vocalization` stay on the speech. A scene break stays on the first piece. The chapter's sentences are numbered anew.
 
-**The step after it keeps the narration too.** When all chapters are done, `recoverTaggedNarratorLines` gives lines that were left on the narrator to a speaker named beside them. It took every narrator sentence with a dash in front for speech, so in `— Что там? — Вера прищурилась.` before `Игнат ответил не сразу.` the piece `— Вера прищурилась.` went to Игнат. Both jobs now call it through `recoverNarratorLines`: in Russian, a sentence that the parser reads as narration inside a dash line is not taken, whether the server cut it off or the model returned it alone. The chapter's structure is read again for this and nothing is stored, so a chapter resumed from the cache comes out as in a fresh run. With the engine off, under the floor, with wrapped lines, or outside dash lines the step works as before.
+**The step after it keeps the narration too.** When all chapters are done, `recoverTaggedNarratorLines` gives lines that were left on the narrator to a speaker named beside them. It took every narrator sentence with a dash in front for speech, so in `— Что там? — Вера прищурилась.` before `Игнат ответил не сразу.` the piece `— Вера прищурилась.` went to Игнат. Both jobs now call it through `recoverNarratorLines`: in Russian, a sentence that the parser reads as narration inside a dash line is not taken, whether the server cut it off or the model returned it alone. The chapter's structure is read again for this and nothing is stored, so a chapter resumed from the cache comes out as in a fresh run. With the engine off, under the floor, with wrapped lines, or outside dash lines this narration rule changes nothing.
+
+**And it takes the line after a tag only in the tag's own paragraph (#6888, Russian and Spanish).** The step also takes the sentence after a tag, for speech that the tag interrupts (`— Идём, — сказала Вера. — Скорее!`). It took the first line of the next paragraph too, which is a new speaker's turn. `recoverNarratorLines` now reads from the chapter text where each sentence stands. A blank line between the two ends the paragraph, and so does a single line break, unless the chapter's lines break inside its paragraphs. In such a chapter, and where a sentence's place is not found, the sentence is taken as before. This holds with the engine off and nothing is stored. The sentence before a tag is taken as before, also across a paragraph break. French and German are unchanged.
 
 **A dialogue that a character retells stays whole**, from the first retold piece to the end of the line. A real tag in front of it is still cut. A narration piece is taken for retold when one of these is true:
 
@@ -85,8 +87,8 @@ In the full stage-2 format the model often returns `— Идём, — сказа
 | Now | 344 of 348 (98.9%) | 347 of 371 (93.5%) | 28 of 28 |
 | Pieces cut away | 205 | 111 | 26 |
 | Wrong cuts, by reading each one the short reply has on a character | 1 (0.5%) | 1 (0.9%) | 0 |
-| Pieces the parser reads as speech, moved to the narrator | 1, better | 0 | not counted |
-| Speech pieces with another speaker than before, that one included | 1, better | 1, better | not counted |
+| Pieces the parser reads as speech, moved to the narrator | 2, better | 0 | not counted |
+| Speech pieces with another speaker than before, those included | 2, better | 1, better | not counted |
 | Dash-line sentences that counted as both | 223 | 203 | 30 |
 | Of these only touching the span beside them, no longer marked as both | 19 | 68 | 0 |
 | Left whole and marked | 0 | 26 | 4 |
@@ -96,7 +98,8 @@ In the full stage-2 format the model often returns `— Идём, — сказа
 - Of the 24 real pieces still missing in the set-aside books, 20 are in one passage under the floor (75.9% aligned).
 - The 26 left whole are all in that same passage. In the two sections, 4 sentences and the rest of a fifth hold the 10 pieces left.
 - Of the sentences that only touch the span beside them, some are still marked for another reason, such as speech without a tag. The rule filled the speech of 1 sentence that the model gave to the narrator, with the speaker the short reply has too. No other speaker changed.
-- The recovery step takes 4 sentences in the 60 passages. The short reply agrees with 1. In the other 3, all in one passage, it has the narrator: lines of a storyteller who speaks as "I". The fix above changes none of the figures: no passage has a line in which the step took narration from a dash line.
+- The recovery step takes 1 sentence in the 60 passages, and the short reply agrees. Before #6888 it took 3 more, all in one passage and all the first line of a new paragraph: lines of a storyteller who speaks as "I", which the short reply has on the narrator.
+- The saved Spanish replies (297, for 60 passages of 10 public-domain books) leave no line that the step takes, before or after. As a test, every sentence was put on the narrator. The step then took 10 sentences from the next paragraph after a tag, 8 of them from another speaker than the reply's, and takes none now. It still takes the same 2 sentences on the tag's own line, and 1 whose place is not found. In the same test, all 20 sentences taken only from before a tag across a line break belonged to another speaker than the reply's.
 - Both wrong cuts are places where the parser reads speech behind a dash as narration.
 
 ## Measurements
@@ -193,6 +196,7 @@ A second check on the set-aside books: 336 cuts that the old rule did not make, 
 - `server/src/analyzer/dialogue-structure/paragraph-recovery.test.ts`: turns ending in `!`, `?`, `…` and `?..`, and lines that must stay whole.
 - `server/src/routes/analysis.ru-lumped-lines.test.ts`: full replies with speech and tag in one sentence: where they are cut, ids and fields, what stays whole, sentences that only touch their tag, narration kept by the recovery step, six other languages, and a chapter through `attributeChapterStage2`.
 - `server/src/routes/analysis.ru-recovered-lines.jobs.test.ts`: both jobs from the reply to the finished script, and a run resumed from the cache.
+- `server/src/routes/analysis.recovered-next-paragraph.test.ts`: the line after a tag in Russian and Spanish: the next paragraph, the next chapter, repeated texts, wrapped lines, engine off, and other languages.
 - `server/src/analyzer/attribution-eval/run-eval.test.ts` and `scripts/tests/paragraph-degradation-ab.inner.test.mts`: the two tools that pair the reply with the stored sentences.
 - `server/src/analyzer/dialogue-structure/parser.test.ts`: the older Russian cases. Two of them changed their expected spans.
 - `src/lib/api.mock-import-notice.test.ts`: the mock import counts turns beside a voice cue.

@@ -285,7 +285,7 @@ import { usesStraightSingleQuotes } from '../analyzer/dialogue-structure/straigh
 import { buildNameIndex } from '../analyzer/dialogue-structure/name-matcher.js';
 import { parseChapterStructure, type ParseChapterOptions } from '../analyzer/dialogue-structure/parser.js';
 import { resolveWindows, type WindowRoster } from '../analyzer/dialogue-structure/windows.js';
-import { alignSentences } from '../analyzer/dialogue-structure/aligner.js';
+import { alignSentences, locateSentenceRanges } from '../analyzer/dialogue-structure/aligner.js';
 import { crossExamine } from '../analyzer/dialogue-structure/cross-examine.js';
 import { narrationInDashLines, splitLumpedDashLines } from '../analyzer/dialogue-structure/split-lumped.js';
 import { annotateSceneBreaks } from '../analyzer/scene-breaks.js';
@@ -3747,12 +3747,53 @@ export function runStructureEngine(args: {
   return { examined, body, wrapped, paras, alignment, rosterIds };
 }
 
+/** Whether the sentence at an index stands in a later paragraph of its chapter than the
+    sentence before it (#6888). A blank line is a paragraph end; a single line break is one
+    too, unless the chapter's lines break inside its paragraphs. A sentence whose place is
+    not found proves nothing. Read from the chapter text, one chapter when first asked, so
+    nothing is stored and a resumed chapter comes out like a fresh one. */
+function paragraphStarts(
+  sentences: SentenceOutput[],
+  chapters: Array<{ id: number; body: string }>,
+  conventions: LanguageConventions,
+): (index: number) => boolean {
+  const read = new Map<number, Set<number>>();
+  const startsIn = (chapterId: number): Set<number> => {
+    const starts = new Set<number>();
+    const chapter = chapters.find((c) => c.id === chapterId);
+    if (!chapter) return starts;
+    const { body, wrapped } = structureText(chapter.body, conventions);
+    const at = sentences.flatMap((s, i) => (s.chapterId === chapterId ? [i] : []));
+    const ranges = locateSentenceRanges(
+      at.map((i) => sentences[i]),
+      body,
+      conventions.dialogueOpen !== null,
+    );
+    const paragraphEnd = wrapped ? /\n\s*\n/ : /\n/;
+    for (let n = 1; n < at.length; n++) {
+      const before = ranges[n - 1];
+      const own = ranges[n];
+      if (before && own && paragraphEnd.test(body.slice(before.end, own.start))) starts.add(at[n]);
+    }
+    return starts;
+  };
+  return (index) => {
+    const { chapterId } = sentences[index];
+    const starts = read.get(chapterId) ?? startsIn(chapterId);
+    read.set(chapterId, starts);
+    return starts.has(index);
+  };
+}
+
 /** The lines that stage 2 left on the narrator go to the speaker named beside them
     (`recoverTaggedNarratorLines`), for both jobs.
 
     #6841 — in Russian narration inside a line opens with a dash as speech does, so what the
     chapter's structure reads as narration is kept. It is read here again and not marked on
-    the sentence, so a chapter resumed from the cache comes out like a fresh one. */
+    the sentence, so a chapter resumed from the cache comes out like a fresh one.
+
+    #6888 — in Russian and Spanish the line after a tag is taken only in the tag's own
+    paragraph (`paragraphStarts`). */
 export function recoverNarratorLines(args: {
   sentences: SentenceOutput[];
   characters: CharacterOutput[];
@@ -3761,8 +3802,14 @@ export function recoverNarratorLines(args: {
   constraints: DedupConstraints;
 }): ReturnType<typeof recoverTaggedNarratorLines<SentenceOutput>> {
   const { sentences, characters, language } = args;
-  const recovered = recoverTaggedNarratorLines(sentences, characters, language);
   const conventions = conventionsFor(language);
+  const startsNewParagraph =
+    conventions?.language === 'ru' || conventions?.language === 'es'
+      ? paragraphStarts(sentences, args.chapters, conventions)
+      : undefined;
+  const recover = (isNarration?: (index: number) => boolean) =>
+    recoverTaggedNarratorLines(sentences, characters, language, isNarration, startsNewParagraph);
+  const recovered = recover();
   if (
     recovered.flipped === 0 ||
     conventions?.language !== 'ru' ||
@@ -3790,7 +3837,7 @@ export function recoverNarratorLines(args: {
       narration.add(at[i]);
     }
   }
-  return recoverTaggedNarratorLines(sentences, characters, language, (i) => narration.has(i));
+  return recover((i) => narration.has(i));
 }
 
 type UsageReport = Parameters<NonNullable<StageCall['onUsage']>>[0];

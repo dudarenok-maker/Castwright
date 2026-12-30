@@ -118,12 +118,15 @@ export function taggedSpeakerIds(
     mutated), the number flipped, and a per-id breakdown.
     English uses the preceding-only strategy; es/ru use a guarded adjacency rule.
     `isNarration` names the sentences (by index) that are proven narration: with the
-    adjacency rule they are never flipped, though they open with a dash (#6841). */
+    adjacency rule they are never flipped, though they open with a dash (#6841).
+    `startsNewParagraph` says that the sentence at an index is proven to stand in a later
+    paragraph than the one before it: it is then not taken as the speech after a tag (#6888). */
 export function recoverTaggedNarratorLines<T extends Sentence>(
   sentences: T[],
   roster: RosterChar[],
   language: string = 'en',
   isNarration: (index: number) => boolean = () => false,
+  startsNewParagraph: (index: number) => boolean = () => false,
 ): { sentences: T[]; flipped: number; byId: Map<string, number> } {
   const g = grammarFor(language);
   if (!g) return { sentences, flipped: 0, byId: new Map() }; // unmapped → no-op
@@ -188,7 +191,7 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
     const prev = out[i - 1];
     const next = out[i + 1];
     if (qualifies(prev, i - 1, chapterId)) flipQ(prev, id);
-    if (qualifies(next, i + 1, chapterId)) {
+    if (qualifies(next, i + 1, chapterId) && !startsNewParagraph(i + 1)) {
       const after = out[i + 2];
       const afterIsTag = !!after && after.chapterId === chapterId && verbBeat.test(after.text);
       if (!afterIsTag) flipQ(next, id);
