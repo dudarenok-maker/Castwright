@@ -149,7 +149,8 @@ describe('LibraryGrid Add-book tile', () => {
     // mirrors present
     expect(circle.className).toContain('group-active:bg-peach');
     expect(circle.className).toContain('group-active:border-peach');
-    expect(circle.className).toContain('group-active:text-white');
+    expect(circle.className).toContain('group-active:text-on-peach');
+    expect(circle.className).toContain('group-hover:text-on-peach');
     // resting appearance intact
     expect(circle.className).toContain('bg-white');
     expect(circle.className).toContain('border-ink/10');

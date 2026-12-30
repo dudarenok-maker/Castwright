@@ -7177,6 +7177,30 @@ describe('Layout — a rejected profile-drawer merge re-reads the cast (plan 291
     expect(getBookStateMock.mock.calls.length).toBeGreaterThan(reads);
   });
 
+  it('sends no drawer merge while a queued save cannot be sent (#5609)', async () => {
+    getBookStateMock.mockImplementation(async (id: string) => bookStateFor(id, null));
+    const unsent: Middleware = () => (next) => (action) =>
+      (action as { type?: string }).type === 'persistence/flushBook'
+        ? Promise.resolve({ failedSlices: ['manuscript'] })
+        : next(action);
+    const store = makeStore([unsent]);
+    openAt(store, 'A');
+    renderLayoutAt(store, 'A');
+    await waitFor(() => expect(store.getState().manuscript.bookId).toBe('A'));
+    mergeCharactersMock.mockClear();
+    const reads = getBookStateMock.mock.calls.length;
+    act(() => {
+      store.dispatch(uiActions.setOpenProfileId('eliza'));
+    });
+    fireEvent.click(await screen.findByTestId('mock-profile-merge'));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(mergeCharactersMock).not.toHaveBeenCalled();
+    expect(getBookStateMock.mock.calls.length).toBe(reads);
+    expect(store.getState().ui.stage).toMatchObject({ openProfileId: 'eliza' });
+  });
+
   /* R55 (PR #4103 pass 5) — the server refuses a merge while an analysis runs (one started
      from another device, or seen by a stale tab). It takes the refused cast PUT's path: the
      read-only toast, the era latched so the cast reads as read-only, and no crash. */

@@ -273,7 +273,7 @@ export function ReassignLinesModal({ source, onClose }: Props) {
           )}
           <div className="flex justify-end gap-2">
             <button onClick={() => setConfirming(false)} className="px-4 py-2 rounded-full text-sm font-semibold bg-ink/6 hover:bg-ink/10 min-h-[44px] fine-pointer:min-h-0">Cancel</button>
-            <button onClick={apply} disabled={editsLocked} title={editsLocked ? RESTRUCTURING_REASON : undefined} className="px-4 py-2 rounded-full text-sm font-semibold bg-magenta text-white hover:bg-magenta/90 disabled:opacity-40 min-h-[44px] fine-pointer:min-h-0">Confirm</button>
+            <button onClick={apply} disabled={editsLocked} title={editsLocked ? RESTRUCTURING_REASON : undefined} className="px-4 py-2 rounded-full text-sm font-semibold bg-magenta text-canvas hover:bg-magenta/90 disabled:opacity-40 min-h-[44px] fine-pointer:min-h-0">Confirm</button>
           </div>
         </div>
       </>
@@ -398,7 +398,7 @@ export function ReassignLinesModal({ source, onClose }: Props) {
                 disabled={!canApply || editsLocked}
                 title={editsLocked ? RESTRUCTURING_REASON : undefined}
                 onClick={() => setConfirming(true)}
-                className="px-4 py-2 rounded-full text-sm font-semibold bg-magenta text-white hover:bg-magenta/90 disabled:opacity-40 min-h-[44px] fine-pointer:min-h-0"
+                className="px-4 py-2 rounded-full text-sm font-semibold bg-magenta text-canvas hover:bg-magenta/90 disabled:opacity-40 min-h-[44px] fine-pointer:min-h-0"
               >
                 Reassign {selectedCount} lines
               </button>

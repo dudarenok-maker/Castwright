@@ -69,6 +69,9 @@ async function designPending(bookId: string, c: ReuseHydratable): Promise<boolea
   }
 }
 
+/** #6821 — is there a voice file for this key? "Cannot tell" counts as yes. */
+export const voiceFileThere = async (key: string): Promise<boolean> => !(await voiceFileGone(key));
+
 /** Hydrate every reused character in a cast against the workspace, sharing one
     memoised loader across the batch. Characters that already own a bespoke
     voice (or aren't reuses) pass through untouched.
@@ -86,9 +89,9 @@ export async function hydrateCastReusedVoices<T extends ReuseHydratable>(
     characters.map(async (c) => {
       /* Only a linked row with no qwen slot can be moved; spare the others the disk. */
       if (!c.matchedFrom || c.overrideTtsVoices?.qwen) return hydrateCharacterVoice(c, load);
-      const ownsUuid = !!c.voiceUuid && !(await voiceFileGone(`qwen-${c.voiceUuid}`));
+      const ownsUuid = !!c.voiceUuid && (await voiceFileThere(`qwen-${c.voiceUuid}`));
       if (!ownsUuid && savingBookId && (await designPending(savingBookId, c))) return c;
-      return hydrateCharacterVoice(c, load, ownsUuid);
+      return hydrateCharacterVoice(c, load, ownsUuid, voiceFileThere);
     }),
   );
 }

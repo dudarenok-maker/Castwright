@@ -109,7 +109,7 @@ export function CharacterRegenerateModal({ character, chapters, onClose, onConfi
                           key={ch.id}
                           className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold tabular-nums ${
                             isPreview
-                              ? 'bg-peach text-ink'
+                              ? 'bg-peach text-on-peach'
                               : 'bg-ink/4 text-ink/70 border border-ink/10'
                           }`}
                           title={stripChapterPrefix(ch.title)}

@@ -41,8 +41,8 @@ import { readStateJsonWithRecovery } from './state-migrate.js';
 import { voiceLinkId } from './borrowed-voice-link.js';
 import { declinesVoice } from '../store/declined-voice.js';
 import { scoreOne, type CharacterMatchInput, type LibraryVoice } from '../routes/voice-match.js';
-import { resolveReusedVoiceFields, type CastLoader } from '../tts/hydrate-reused-voice.js';
-import { createWorkspaceCastLoader } from '../tts/hydrate-reused-voice-workspace.js';
+import { resolveReusedVoiceFields, withEmotionsOnKey, type CastLoader } from '../tts/hydrate-reused-voice.js';
+import { createWorkspaceCastLoader, voiceFileThere } from '../tts/hydrate-reused-voice-workspace.js';
 import type { TtsEngine } from '../tts/index.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
 import { markLinkedCloneSlots } from '../tts/mark-linked-clone-slots.js';
@@ -496,9 +496,11 @@ export async function linkSeriesReuseAtAnalysis(
       );
       if (resolved) {
         c.ttsEngine = c.ttsEngine ?? resolved.ttsEngine ?? null;
-        c.overrideTtsVoices = { ...resolved.overrideTtsVoices, ...(c.overrideTtsVoices ?? {}) };
         c.voiceStyle = c.voiceStyle ?? resolved.voiceStyle;
         c.voiceUuid = c.voiceUuid ?? resolved.voiceUuid;
+        const slots = { ...resolved.overrideTtsVoices, ...(c.overrideTtsVoices ?? {}) };
+        /* #6821 -- the uuid can be the matched row's own, and the slot from further up its links. */
+        c.overrideTtsVoices = await withEmotionsOnKey(slots, resolved, c, voiceFileThere);
       }
     }
 

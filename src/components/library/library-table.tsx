@@ -336,7 +336,7 @@ function BookRow({
             {titleColumn}
             {book.pinned && <IconStar className="w-3 h-3 text-ink/55" />}
             {active && (
-              <span className="px-1.5 py-0.5 rounded-full bg-peach text-ink text-[9px] font-bold uppercase tracking-wider">
+              <span className="px-1.5 py-0.5 rounded-full bg-peach text-on-peach text-[9px] font-bold uppercase tracking-wider">
                 Open
               </span>
             )}
