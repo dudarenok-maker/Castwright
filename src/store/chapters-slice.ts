@@ -11,6 +11,7 @@
 
 import { createSlice, createAction, type PayloadAction } from '@reduxjs/toolkit';
 import { formatDuration } from '../lib/time';
+import { castActions } from './cast-slice';
 import type { components as ApiComponents } from '../lib/api-types';
 
 /* Plan 286 (OD29) — what finalize did with A/B review state (Task 7). */
@@ -255,11 +256,15 @@ export const chaptersSlice = createSlice({
     /** #6724 — replaces some chapters' render maps with a fresh book-state read;
         a chapter the read has no map for loses its old one. The read's render
         stamp goes with them (the "reassigned" mark compares it with the change
-        log), but replaces a later one only for `mayGoBack` chapters. */
+        log), but replaces a later one only for `mayGoBack` chapters.
+        #5609 — a done row also takes the read's speakers: a render can hold a
+        line moved to a character the row did not name. A row queued or
+        rendering again keeps its names until that render is read. */
     setChapterRenderedStamps: (
       s,
       a: PayloadAction<{
         chapterIds: number[];
+        chapterCharacters?: Record<number, string[]>;
         renderedSpeakersByChapter?: Record<number, Record<number, string>>;
         renderedTextByChapter?: Record<number, Record<number, string>>;
         renderedInstructByChapter?: Record<number, Record<number, string>>;
@@ -277,6 +282,9 @@ export const chaptersSlice = createSlice({
           (a.payload.mayGoBack?.includes(id) || renderedAt > (ch.audioRenderedAt ?? ''))
         )
           ch.audioRenderedAt = renderedAt;
+        const cast = a.payload.chapterCharacters?.[id];
+        if (ch?.state === 'done' && cast?.length)
+          ch.characters = Object.fromEntries(cast.map((k) => [k, 'done' as const]));
         const speakers = a.payload.renderedSpeakersByChapter?.[id];
         if (speakers) s.renderedSpeakersByChapter[id] = speakers;
         else delete s.renderedSpeakersByChapter[id];
@@ -1061,6 +1069,20 @@ export const chaptersSlice = createSlice({
       s.activeStreams = a.payload ? { [a.payload.streamKey]: a.payload } : {};
     },
 
+  },
+  extraReducers: (builder) => {
+    /* #5609 — the merge gives the source's lines to the target, so the rows
+       name the target where they named the source. */
+    builder.addCase(castActions.applyMerge, (s, a) => {
+      const { sourceId, targetId } = a.payload;
+      for (const { characters } of s.chapters) {
+        const from = characters?.[sourceId];
+        if (!from || sourceId === targetId) continue;
+        const into = characters[targetId];
+        if (!into || into === 'skipped') characters[targetId] = from;
+        delete characters[sourceId];
+      }
+    });
   },
 });
 

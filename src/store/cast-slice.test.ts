@@ -552,6 +552,8 @@ describe('castSlice — applyMerge (manual character merge response)', () => {
             scenes: 3,
           } as Character,
         ],
+        sourceId: 'wren',
+        targetId: 'wren-sparrow',
       }),
     );
     expect(next.characters.map((c) => c.id)).toEqual(['wren-sparrow', 'marlow']);
@@ -575,6 +577,8 @@ describe('castSlice — applyMerge (manual character merge response)', () => {
       start,
       castActions.applyMerge({
         characters: undefined as unknown as Character[],
+        sourceId: 'x',
+        targetId: 'wren',
       }),
     );
     expect(next.characters).toEqual(start.characters);
@@ -1846,7 +1850,11 @@ describe('castSlice — applyMerge (srv-13 preservation)', () => {
     // Server merge response: authoritative roster but no voice fields, sparse aliases.
     const next = castSlice.reducer(
       start,
-      castActions.applyMerge({ characters: [makeChar('wren', { aliases: ['Soph'] })] }),
+      castActions.applyMerge({
+        characters: [makeChar('wren', { aliases: ['Soph'] })],
+        sourceId: 'x',
+        targetId: 'wren',
+      }),
     );
     const wren = next.characters[0];
     expect(wren.voiceId).toBe('wren');
@@ -2346,7 +2354,7 @@ describe('castSlice — a row that borrows a linked book\'s voice (#6259)', () =
   });
 
   it.each([
-    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')], sourceId: 'x', targetId: 'bob' })],
     ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
     ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
   ])('%s keeps the mark and the uuid with the voice', (_name, action) => {
@@ -2455,7 +2463,7 @@ describe('castSlice — the shared-voice mark (#6283)', () => {
   });
 
   it.each([
-    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')], sourceId: 'x', targetId: 'bob' })],
     ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
     ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
   ])('%s keeps ownVoiceId with the voice id', (_name, action) => {
@@ -2476,7 +2484,7 @@ describe('castSlice — the shared-voice mark (#6283)', () => {
   });
 
   it.each([
-    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')], sourceId: 'x', targetId: 'bob' })],
     ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
     ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
     ['a chapter snapshot', castActions.mergeCharacters([makeChar('bob')])],

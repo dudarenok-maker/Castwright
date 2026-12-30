@@ -1474,7 +1474,7 @@ export async function mockGetBookState(
       : MOCK_BOOK_STATES.get(bookId) ?? null;
   const withRevisions = stored
     ? {
-        ...stored,
+        ...mockWithSpeakers(stored),
         ...(hasMockRevisions(bookId) ? { revisions: getMockRevisions(bookId) } : {}),
         sliceRevisions: mockSliceRevisions(bookId, stored),
       }
@@ -1966,7 +1966,36 @@ function mockMarkRendered(bookId: string, chapterId: number): void {
   MOCK_BOOK_STATES.set(bookId, { ...prev, completedSlugs: [...prev.completedSlugs, slug] });
 }
 
-function mockStreamGeneration({
+/* The requested chapters of the mock's own copy of the book, as queued rows. */
+function mockStoredRows(
+  bookId: string,
+  chapterIds: number[] | undefined,
+): ReturnType<NonNullable<StreamArgs['getChapters']>> {
+  return (MOCK_BOOK_STATES.get(bookId)?.state.chapters ?? [])
+    .filter((c) => !c.excluded && chapterIds?.includes(c.id))
+    .map((c) => ({
+      id: c.id,
+      title: c.title,
+      duration: c.duration,
+      state: 'queued' as const,
+      progress: 0,
+      characters: {},
+    }));
+}
+
+/* The server takes who speaks in each chapter from the saved manuscript. */
+function mockWithSpeakers(res: BookStateResponse): BookStateResponse {
+  const sentences = res.manuscriptEdits?.sentences;
+  if (!sentences?.length) return res;
+  const byChapter: Record<number, string[]> = {};
+  for (const s of sentences) {
+    const ids = (byChapter[s.chapterId] ??= []);
+    if (!ids.includes(s.characterId)) ids.push(s.characterId);
+  }
+  return { ...res, chapterCharacters: byChapter };
+}
+
+export function mockStreamGeneration({
   bookId,
   chapterIds,
   review,
@@ -2033,11 +2062,18 @@ function mockStreamGeneration({
   let ownRows: ReturnType<NonNullable<StreamArgs['getChapters']>> = [];
 
   const tick = () => {
-    const away = holdsBook?.() === false && ownRows.length > 0;
-    const chapters = away ? ownRows : (getChapters?.() ?? []);
+    const elsewhere = holdsBook?.() === false;
+    /* A stream opened while another book is open has seen no rows of its own. */
+    if (elsewhere && ownRows.length === 0) ownRows = mockStoredRows(bookId, chapterIds);
+    const away = elsewhere && ownRows.length > 0;
+    const rows = away ? ownRows : (getChapters?.() ?? []);
     if (holdsBook?.()) {
-      ownRows = chapters.filter((c) => chapterIds?.includes(c.id)).map((c) => ({ ...c }));
+      ownRows = rows.filter((c) => chapterIds?.includes(c.id)).map((c) => ({ ...c }));
     }
+    /* The server renders only what was asked for. With more than one worker the
+       mock stands in for the other streams too, so it takes any queued row. */
+    const chapters =
+      targetK === 1 && chapterIds?.length ? rows.filter((c) => chapterIds.includes(c.id)) : rows;
     const inFlight = chapters.filter((c) => c.state === 'in_progress');
     const queued = chapters.filter((c) => c.state === 'queued');
 

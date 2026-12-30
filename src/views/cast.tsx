@@ -1354,7 +1354,11 @@ export function CastView({
        return, so it falls back to dropping the source locally (still unpersisted). */
     if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
     dispatch(
-      castActions.applyMerge({ characters: merged ?? characters.filter((c) => c.id !== sourceId) }),
+      castActions.applyMerge({
+        characters: merged ?? characters.filter((c) => c.id !== sourceId),
+        sourceId,
+        targetId,
+      }),
     );
   }
 

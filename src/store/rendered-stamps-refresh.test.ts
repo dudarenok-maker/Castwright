@@ -357,3 +357,75 @@ describe('rendered stamps refresh — the render time (#6724)', () => {
     expect(renderedAt(store, 2)).toBe(CLIENT);
   });
 });
+
+/* #5609 — a row's names say who Fix audio and Regenerate offer the chapter to. */
+describe('rendered stamps refresh: who speaks in a finished chapter (#5609)', () => {
+  const rows = () => {
+    const store = makeStore();
+    store.dispatch(
+      chaptersActions.hydrateFromBookState({
+        bookId: 'book-a',
+        chapters: [
+          { id: 1, slug: 'one', title: 'One', duration: '1:00' },
+          { id: 2, slug: 'two', title: 'Two', duration: '1:00' },
+        ] as never,
+        completedSlugs: [],
+        characters: [],
+        chapterCharacters: { 1: ['amy'], 2: ['amy'] },
+      }),
+    );
+    return store;
+  };
+  const names = (store: ReturnType<typeof makeStore>, id: number) =>
+    store.getState().chapters.chapters.find((c) => c.id === id)!.characters;
+  const finished = chaptersActions.applyGenerationTick({
+    type: 'chapter_complete',
+    chapterId: 1,
+  } as never);
+
+  it('adds a speaker the render holds that the row did not name', async () => {
+    getBookState.mockResolvedValue({ chapterCharacters: { 1: ['amy', 'wren'], 2: ['wren'] } });
+    const store = rows();
+    store.dispatch(finished);
+    await flush();
+
+    expect(names(store, 1)).toEqual({ amy: 'done', wren: 'done' });
+    /* Only the chapter whose audio changed. */
+    expect(names(store, 2)).toEqual({ amy: 'queued' });
+  });
+
+  it('drops a name that no longer speaks in the chapter', async () => {
+    getBookState.mockResolvedValue({ chapterCharacters: { 1: ['wren'] } });
+    const store = rows();
+    store.dispatch(finished);
+    await flush();
+
+    expect(names(store, 1)).toEqual({ wren: 'done' });
+  });
+
+  it('keeps the names when the read has none for the chapter', async () => {
+    getBookState.mockResolvedValue({ chapterCharacters: {} });
+    const store = rows();
+    store.dispatch(finished);
+    await flush();
+
+    expect(names(store, 1)).toEqual({ amy: 'done' });
+  });
+
+  /* The answer lands after the chapter was asked for again. */
+  it.each(['in_progress', 'queued'] as const)('leaves a row that is %s as it is', async (state) => {
+    let answer!: (v: unknown) => void;
+    getBookState.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const store = rows();
+    store.dispatch(finished);
+    store.dispatch(
+      chaptersActions.setChapters(
+        store.getState().chapters.chapters.map((c) => ({ ...c, state })),
+      ),
+    );
+    answer({ chapterCharacters: { 1: ['wren'] } });
+    await flush();
+
+    expect(names(store, 1)).toEqual({ amy: 'done' });
+  });
+});

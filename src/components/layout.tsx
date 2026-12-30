@@ -2966,7 +2966,7 @@ export function Layout() {
                         throw err;
                       }
                       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
-                      dispatch(castActions.applyMerge({ characters: res.characters }));
+                      dispatch(castActions.applyMerge({ characters: res.characters, sourceId, targetId }));
                       /* Source character has just disappeared from the cast — drop the
                drawer so React doesn't try to render a profile for a missing
                id on the next pass. */

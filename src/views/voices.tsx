@@ -1027,7 +1027,13 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
     try {
       const res = await api.mergeCharacters({ bookId, sourceId: source.id, targetId: target.id });
       if (selectHoldsBook(store.getState(), bookId)) // #3519
-        dispatch(castActions.applyMerge({ characters: res.characters }));
+        dispatch(
+          castActions.applyMerge({
+            characters: res.characters,
+            sourceId: source.id,
+            targetId: target.id,
+          }),
+        );
       setSelectedVoiceIds([]);
       dispatch(
         notificationsActions.pushToast({

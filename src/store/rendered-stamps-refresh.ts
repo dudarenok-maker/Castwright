@@ -1,7 +1,7 @@
 /* #6724 — the "edited" and "reassigned since render" maps come from the book-state read, so a
    chapter whose audio changes while the book is open (re-record, QA repair,
-   generation, Reject, restore) has its three maps and its render stamp read
-   again here. Best-effort: a failed read leaves them as they were until the next
+   generation, Reject, restore) has its three maps, its render stamp and its
+   speaker names read again here. Best-effort: a failed read leaves them as they were until the next
    read for the book lands, or a reload. */
 
 import { createAction, type Middleware } from '@reduxjs/toolkit';
@@ -49,6 +49,7 @@ export const renderedStampsRefreshMiddleware: Middleware = (store) => {
           chaptersActions.setChapterRenderedStamps({
             chapterIds,
             mayGoBack: chapterIds.filter((id) => applied.get(id)),
+            chapterCharacters: res.chapterCharacters,
             renderedSpeakersByChapter: res.renderedSpeakersByChapter,
             renderedTextByChapter: res.renderedTextByChapter,
             renderedInstructByChapter: res.renderedInstructByChapter,
