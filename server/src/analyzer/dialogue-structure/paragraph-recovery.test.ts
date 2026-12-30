@@ -132,6 +132,86 @@ describe('paragraph-recovery — splitEvidencedInteriorTurns (on by default, con
     );
   });
 
+  /* Every paragraph with every one of its spans. */
+  const readingOf = (body: string, cast: typeof esCast) => {
+    const paras = parseChapterStructure(body, cast);
+    expect(paras.at(-1)!.end).toBe(body.length);
+    expect(splitEvidencedInteriorTurns(body, cast)).toHaveLength(body.length);
+    return paras.map((p) => [
+      p.kind,
+      ...p.spans.map((s) => `${s.kind}: ${body.slice(s.start, s.end).trim()}`),
+    ]);
+  };
+  const castOf = (lang: string) => (lang === 'es' ? esCast : frCast);
+
+  it.each([
+    [
+      'es',
+      'Ana miró. —Nieve —dijo Ana. Luego calló.',
+      [['narration', 'narration: Ana miró.'], ['dialogue', 'speech: Nieve', 'tag: —dijo Ana.'], ['narration', 'narration: Luego calló.']],
+    ],
+    [
+      'es',
+      'Ana miró. —¡Vamos! —dijo Ana. Y salió sin decir palabra.',
+      [['narration', 'narration: Ana miró.'], ['dialogue', 'speech: ¡Vamos!', 'tag: —dijo Ana.'], ['narration', 'narration: Y salió sin decir palabra.']],
+    ],
+    [
+      'fr',
+      'Anne regarda. — De la neige ! dit Anne. Puis elle se tut.',
+      [['narration', 'narration: Anne regarda.'], ['dialogue', 'speech: De la neige !', 'tag: dit Anne.'], ['narration', 'narration: Puis elle se tut.']],
+    ],
+    [
+      'fr',
+      'Anne regarda. — Allons ! — dit Anne. Et elle sortit sans un mot.',
+      [['narration', 'narration: Anne regarda.'], ['dialogue', 'speech: Allons !', 'tag: — dit Anne.'], ['narration', 'narration: Et elle sortit sans un mot.']],
+    ],
+  ])('keeps the words behind a recovered %s turn as narration (#6804): %s', (lang, body, reading) => {
+    expect(readingOf(body, castOf(lang))).toEqual(reading);
+  });
+
+  it.each([
+    [
+      'Ana miró. —¿Nieve? —preguntó Ana—. Es tarde.',
+      [['narration', 'narration: Ana miró.'], ['dialogue', 'speech: ¿Nieve?', 'tag: —preguntó Ana—.', 'speech: Es tarde.']],
+    ],
+    [
+      'Ana miró. —Nieve —dijo Ana. —Vamos —dijo Luis.',
+      [['narration', 'narration: Ana miró.'], ['dialogue', 'speech: Nieve', 'tag: —dijo Ana.'], ['dialogue', 'speech: Vamos', 'tag: —dijo Luis.']],
+    ],
+  ])('adds no break behind a closed tag or before a dash (#6804): %s', (body, reading) => {
+    expect(readingOf(body, esCast)).toEqual(reading);
+  });
+
+  it.each([
+    ['fr', 'Il entra. « Es-tu prêt ? demanda-t-il. — Oui, monsieur. — Alors partons, dit Luc. »', 'Es-tu prêt ?'],
+    ['es', 'Ana calló. «Nadie vendrá. —Nada —dijo Luis». Fin.', 'Nadie vendrá.'],
+  ])('breaks no %s line inside «…» (#6804): %s', (lang, body, spoken) => {
+    const cast = castOf(lang);
+    expect(splitEvidencedInteriorTurns(body, cast)).toBe(body);
+    expect(parseChapterStructure(body, cast)).toEqual(
+      parseChapterStructure(body, cast, { recoverMidParagraphTurns: false }),
+    );
+    expect(readingOf(body, cast).flat().filter((s) => s.startsWith('speech:')).join(' ')).toContain(spoken);
+  });
+
+  it('still recovers a turn behind a closed «…» (#6804)', () => {
+    expect(readingOf('Ana leyó «Fin». —Nieve —dijo Ana.', esCast)).toEqual([
+      ['narration', 'narration: Ana leyó «Fin».'],
+      ['dialogue', 'speech: Nieve', 'tag: —dijo Ana.'],
+    ]);
+  });
+
+  it.each([
+    ['ru', 'Он вошёл. «Никто. — Снег, — сказал Антон. Всё.»', 'Он вошёл. «Никто.\n— Снег, — сказал Антон. Всё.»'],
+    ['de', 'Anna sah auf. «Niemand. —Nein, —sagte Anna. Ende.»', 'Anna sah auf. «Niemand. —Nein, —sagte Anna. Ende.»'],
+  ])('leaves %s recovery as it was (#6804): %s', (lang, body, out) => {
+    const cast = buildNameIndex(
+      [{ id: 'a', name: lang === 'ru' ? 'Антон' : 'Anna' }],
+      conventionsFor(lang)!,
+    );
+    expect(splitEvidencedInteriorTurns(body, cast)).toBe(out);
+  });
+
   it('does NOT split a narration tail prefixed by a dash (no tag → no evidence)', () => {
     const body = 'Выну… — Толик отличался запасливостью, выработанной за долгие годы.';
     const out = splitEvidencedInteriorTurns(body, idx);

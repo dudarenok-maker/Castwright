@@ -1,7 +1,7 @@
 import type { LanguageConventions, ParagraphEvidence, SpanEvidence } from './types.js';
 import type { NameIndex } from './name-matcher.js';
 import { findIntroducerName, findRosterName, findSubjectName } from './name-matcher.js';
-import { splitEvidencedInteriorTurns } from './paragraph-recovery.js';
+import { splitEvidencedInteriorTurns, type InlineTagClause } from './paragraph-recovery.js';
 import { hasStem } from './verb-stems.js';
 import { AUDIO_TAG_RUN } from '../../parsers/audio-tags.js';
 import { ruDialoguePieces } from './ru-dash-seams.js';
@@ -128,19 +128,21 @@ function mayCloseTag(cut: Cut, text: string, tagStart: number): boolean {
   return cut.dash === undefined || /\p{L}/u.test(text.slice(tagStart, cut.dash));
 }
 
-/** #6804 — the text of each tag clause inlineTagCuts finds, for paragraph recovery: from
-    a tag cut to the cut that resumes speech, or to the end of `text`. */
-function inlineTagClauses(text: string, lang: string): string[] {
-  const clauses: string[] = [];
+/** #6804 — each tag clause inlineTagCuts finds, for paragraph recovery: from a tag cut to
+    the cut that resumes speech, or to the end of `text`. `unclosedEnd` is that resuming
+    cut where no dash closes the tag and it ends at a sentence end, else null. */
+function inlineTagClauses(text: string, lang: string): InlineTagClause[] {
+  const clauses: InlineTagClause[] = [];
   let from: number | null = null;
   for (const cut of inlineTagCuts(text, lang).sort((a, b) => a.at - b.at)) {
     if (cut.to === 'tag') from ??= cut.at;
     else if (from !== null && mayCloseTag(cut, text, from)) {
-      clauses.push(text.slice(from, cut.at));
+      const sentenceEnd = cut.dash === undefined && /[.…]/u.test(text[cut.at - 1]);
+      clauses.push({ text: text.slice(from, cut.at), unclosedEnd: sentenceEnd ? cut.at : null });
       from = null;
     }
   }
-  if (from !== null) clauses.push(text.slice(from));
+  if (from !== null) clauses.push({ text: text.slice(from), unclosedEnd: null });
   return clauses;
 }
 

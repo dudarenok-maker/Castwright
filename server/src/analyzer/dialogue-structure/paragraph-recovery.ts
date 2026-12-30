@@ -31,6 +31,16 @@ import { AUDIO_TAG_RUN } from '../../parsers/audio-tags.js';
    clause is evidence under the same name-or-first-person bar, and the words in front
    of it never are.
 
+   #6804, es and fr — two limits on the breaks:
+
+     • the parser reads all that stands behind an unclosed tag as speech, so where the tag
+       of a recovered turn ends at a sentence end (`.` or `…`) and no dash follows, a
+       second break goes there and the words behind stay narration. A tag that ends in a
+       comma or `;` gets none, because French speech goes on there (“— Non, dit Paul, je
+       reste.”);
+     • a dash between a `«` and its `»` on the same line gets no break, so no turn is cut
+       out of a quotation. The second break above is not held to this.
+
    TRADEOFF, explicit: evidence requires a SPEAKER ANCHOR, so a genuine turn
    whose tag is only a bare third-person pronoun (“. — Нет, — ответил он.”) is
    NOT recovered — the ambiguity (could be narration: «он покачал головой») is
@@ -68,6 +78,30 @@ const RU_TAG_OPEN = new RegExp(String.raw`([,!?…]|\.{3}|[!?]\.\.)\s*${DASH}\s*
 /** #6593, #6804 — languages where a dash behind `!` `?` `…` may open the turn's own tag. */
 const TAG_DASH_LANGUAGES = new Set(['ru', 'es', 'fr']);
 
+/** #6804 — languages of the two limits on breaks (unclosed tag, `«…»`). */
+const BREAK_LIMIT_LANGUAGES = new Set(['es', 'fr']);
+
+/** A text that opens with a dash, behind any importer tags. */
+const OPENS_WITH_DASH = new RegExp(String.raw`^\s*${AUDIO_TAG_RUN}${DASH}`, 'u');
+
+/** A tag clause the parser finds inside a turn. `unclosedEnd` is the offset in the turn
+    behind a tag that no dash closes and a sentence end stops, else null. */
+export interface InlineTagClause {
+  text: string;
+  unclosedEnd: number | null;
+}
+
+/** The `[open, close]` offsets of each closed `«…»` on a line. */
+function guillemetPairs(line: string): [number, number][] {
+  const open: number[] = [];
+  const pairs: [number, number][] = [];
+  for (const m of line.matchAll(/[«»]/gu)) {
+    if (m[0] === '«') open.push(m.index);
+    else if (open.length) pairs.push([open.pop()!, m.index]);
+  }
+  return pairs;
+}
+
 /** Terminal punctuation that ends a clause/segment (a tag runs to the next one). */
 const CLAUSE_END = /[.!?…]\s*/u;
 
@@ -104,13 +138,14 @@ function hasTurnEvidence(segment: string, index: NameIndex): boolean {
 
 /** Insert a line break before each evidenced mid-paragraph dash turn in a
     narration-open line. Returns the transformed body (paras joined by '\n').
+    A second break may follow a recovered turn's unclosed tag (es, fr; see above).
     Pure; never mutates the input. `inlineTagClauses` returns the tag clauses of a turn
     that the parser finds inside a line; it is passed in because parser.ts imports
     this file. */
 export function splitEvidencedInteriorTurns(
   body: string,
   index: NameIndex,
-  inlineTagClauses: (turn: string) => string[] = () => [],
+  inlineTagClauses: (turn: string) => InlineTagClause[] = () => [],
 ): string {
   const conv = index.conventions;
   if (!conv.dialogueOpen) return body; // only dash-dialogue languages
@@ -138,27 +173,40 @@ export function splitEvidencedInteriorTurns(
           /^\p{Ll}/u.test(line.slice(start)),
       });
     }
+    const limited = BREAK_LIMIT_LANGUAGES.has(conv.language);
+    const quoted = limited ? guillemetPairs(line) : [];
     const cuts: number[] = [];
     for (let i = 0; i < candidates.length; i++) {
+      const { dash, start } = candidates[i];
+      if (quoted.some(([open, close]) => open < dash && dash < close)) continue;
       /* #6593 — in «— Снег! — сказал Антон» the second dash opens the tag, not a turn. */
       let next = i + 1;
       while (next < candidates.length && candidates[next].mayBeTag) next++;
       const segEnd = next < candidates.length ? candidates[next].start : line.length;
       const seg = line.slice(candidates[i].start, segEnd);
       /* The next turn's own dash is left off: it would read as this tag's closing dash. */
-      const turn = line.slice(candidates[i].start, candidates[next]?.dash ?? line.length);
+      const turn = line.slice(start, candidates[next]?.dash ?? line.length);
+      const clauses = inlineTagClauses(turn);
       if (
         !hasTurnEvidence(seg, index) &&
-        !inlineTagClauses(turn).some((clause) => namesSpeaker(clause.trim(), index))
+        !clauses.some((clause) => namesSpeaker(clause.text.trim(), index))
       )
         continue;
-      cuts.push(candidates[i].dash);
+      cuts.push(dash);
+      const tagEnd = limited ? clauses.find((c) => c.unclosedEnd !== null)?.unclosedEnd : null;
+      /* Only behind a turn that does get its break: one with no space before its dash stays
+         part of the narration line. */
+      if (tagEnd != null && /\s/u.test(line[dash - 1] ?? '')) {
+        const behind = line.slice(start + tagEnd);
+        /* `cuts` holds the offset a break goes in front of, here one past the space. */
+        if (behind.trim() && !OPENS_WITH_DASH.test(behind)) cuts.push(start + tagEnd + 1);
+      }
       i = next - 1;
     }
     if (cuts.length === 0) { out.push(line); continue; }
     changed = true;
     /* LENGTH-PRESERVING split: replace the single whitespace char immediately
-       before each evidenced dash with '\n' (1:1), and NOTHING else. This keeps
+       before each cut with '\n' (1:1), and NOTHING else. This keeps
        the body the SAME LENGTH and every span offset UNCHANGED, so recovery can
        run by default without the aligner/model seeing shifted offsets even when
        the whole pipeline is fed the original body. A dash with no whitespace
