@@ -45,7 +45,13 @@ import {
 } from '../store/persistence-middleware';
 import { selectHoldsBook, selectIsOpenBook, stageNamesBook } from '../store/open-book';
 import { selectEditsGated, selectHeldBookId, selectLoadedBook } from '../store/loaded-book-slice';
-import { handleCastIdentityBusy, rehydrateCastAfterAnalysis, selectCastReadOnly } from '../store/cast-gate';
+import {
+  handleCastIdentityBusy,
+  rehydrateCastAfterAnalysis,
+  selectCastReadOnly,
+  mergeKeepingSaves,
+  SAVE_FAILED_BEFORE_MERGE,
+} from '../store/cast-gate';
 import { CastEditsPausedStatus } from './cast-edits-paused-banner';
 import { chapterHoldsAudio } from '../store/chapter-holds-audio';
 import { selectUndesignedQwenCharacters } from '../store/voice-readiness-selectors';
@@ -614,7 +620,10 @@ export function Layout() {
       return;
     }
     const target = stageToHash(stage).slice(1);
-    const current = location.pathname + location.search;
+    /* #5609 — the address bar, not `location`: a navigation is a transition, so while the new
+       view's code loads `location` still names the old view, and a click back to that view
+       would look like nothing to do. A memory router (tests) has no hash. */
+    const current = window.location.hash.slice(1) || location.pathname + location.search;
     if (current !== target) navigate(target, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage]);
@@ -2953,10 +2962,30 @@ export function Layout() {
               onMerge={
                 bookId
                   ? async (sourceId, targetId) => {
-                      let res;
                       try {
-                        res = await api.mergeCharacters({ bookId, sourceId, targetId });
+                        await dispatch(
+                          mergeKeepingSaves(
+                            bookId,
+                            () => api.mergeCharacters({ bookId, sourceId, targetId }),
+                            (res) => {
+                              dispatch(
+                                castActions.applyMerge({
+                                  characters: res.characters,
+                                  sourceId,
+                                  targetId,
+                                }),
+                              );
+                              /* Source character has just disappeared from the cast — drop
+                                 the drawer so React doesn't try to render a profile for a
+                                 missing id on the next pass. */
+                              dispatch(uiActions.setOpenProfileId(null));
+                            },
+                          ),
+                        );
                       } catch (err) {
+                        /* #5609 — nothing was sent: the drawer shows why, and the kept
+                           save stays. */
+                        if ((err as Error).message === SAVE_FAILED_BEFORE_MERGE) throw err;
                         /* Plan 291 (C3) — a failed merge may have finished its
                            other writes: re-read the cast. R55 — a merge refused
                            while an analysis runs takes the read-only path instead. */
@@ -2965,12 +2994,6 @@ export function Layout() {
                         }
                         throw err;
                       }
-                      if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
-                      dispatch(castActions.applyMerge({ characters: res.characters }));
-                      /* Source character has just disappeared from the cast — drop the
-               drawer so React doesn't try to render a profile for a missing
-               id on the next pass. */
-                      dispatch(uiActions.setOpenProfileId(null));
                     }
                   : undefined
               }

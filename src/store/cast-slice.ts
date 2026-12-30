@@ -661,7 +661,11 @@ export const castSlice = createSlice({
        it walks manuscript-edits.json + the analysis cache to recompute
        lines / scenes; doing the merge in the reducer would risk drift
        against the persisted state. */
-    applyMerge: (s, a: PayloadAction<{ characters: Character[] }>) => {
+    applyMerge: (
+      s,
+      /* #5609 — the ids also rename the speaker in the chapter rows (chapters slice). */
+      a: PayloadAction<{ characters: Character[]; sourceId: string; targetId: string }>,
+    ) => {
       const { characters } = a.payload;
       if (!characters) return;
       /* Preserve voice-design + reuse fields on each surviving character —

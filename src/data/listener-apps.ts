@@ -26,7 +26,8 @@ export const SUPPORTED_APPS: ListenerApp[] = [
     id: 'bookplayer',
     name: 'BookPlayer',
     glyph: 'BP',
-    gradient: ['#F79A83', '#A43C6C'],
+    /* Peach darkened until the white glyph reads on the tile (#6806). */
+    gradient: ['#B26F5E', '#A43C6C'],
     platforms: ['iOS'],
     tagline: 'Lightweight iOS player.',
     description:

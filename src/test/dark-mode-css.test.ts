@@ -128,7 +128,8 @@ describe('dark-mode CSS overrides (styles.css)', () => {
     /* Amber hover fills and text alphas, each its own selector. */
     { selector: '.hover\\:bg-amber-100:hover', label: 'hover amber-100 (dismiss, ffmpeg buttons)', value: 'rgba(245, 158, 11, 0.18)' },
     { selector: '.hover\\:bg-amber-200:hover', label: 'hover amber-200 (amber pills)', value: 'rgba(245, 158, 11, 0.22)' },
-    { selector: '.text-amber-600\\/70', label: 'amber-600 /70 (TTS notice dismiss)', value: '#fbbf24' },
+    { selector: '.text-amber-700\\/70', label: 'amber-700 /70 (TTS notice dismiss)', value: '#fbbf24' },
+    { selector: '.text-green-700', label: 'green-700 trend mark (admin)', value: '#4ade80' },
     { selector: '.text-amber-700\\/60', label: 'amber-700 /60 (prosody hint dismiss)', value: '#fbbf24' },
     { selector: '.text-amber-700\\/80', label: 'amber-700 /80 (status popover diagnosis)', value: '#fbbf24' },
     { selector: '.text-amber-800\\/90', label: 'amber-800 /90 (stall and drift banner body)', value: '#fbbf24' },
@@ -225,7 +226,7 @@ describe('dark-mode CSS overrides (styles.css)', () => {
    non-test .ts/.tsx under src/ for such classes, behind any variant prefix.
 
    Not covered: `text-white` / `text-black`, whose failures are on fills that turn
-   LIGHT in the dark theme (`bg-ink` has its own check below), and theme tokens
+   LIGHT in the dark theme (`bg-ink`, `bg-magenta` and `bg-purple-deep` have their own check below), and theme tokens
    (`text-ink`), which flip by themselves.
 
    A new hit needs a theme token or a dark rule. Allowlist it only if it measures
@@ -241,9 +242,6 @@ const PALETTE_TEXT =
 
 /* Keyed by class (fine wherever it is used) or by `file class`. */
 const NO_DARK_RULE_NEEDED: Record<string, string> = {
-  'text-amber-600': '5.3:1 on the dark card',
-  'text-green-600': '5.3:1 on the dark card',
-  'text-rose-500': '4.55:1 on the dark card',
   'components/mini-player.tsx text-amber-300': 'ruled by .mini-player-issue-button',
   'components/setup/step-voice.tsx text-sky-800': 'on bg-sky-100, which stays light',
   'components/stale-audio-banner.tsx text-amber-50': 'on bg-amber-900, dark in the dark theme',
@@ -289,30 +287,117 @@ describe('palette text classes in the dark theme', () => {
   });
 });
 
-/* `--ink` turns cream in the dark theme, so white on a `bg-ink` fill vanishes
-   there (about 1.1:1); `text-canvas` flips with it. This reads one string literal
-   at a time, so it does not see white set on a child element. Fills fainter than
-   /40 stay dark enough in the dark theme. */
+/* `--ink`, `--magenta` and `--purple-deep` turn light in the dark theme, so
+   white on a fill of one fades there (ink about 1.1:1, the others under 2.5:1);
+   `text-canvas` flips with the fill. This reads one string literal at a time, so
+   it does not see white set on a child element. Fills fainter than /40 are not
+   matched: they stay dark enough over the dark page, but over a coloured surface
+   they lighten it, so an overlay there takes `bg-black`. */
 const STRING_LITERAL = /"[^"\n]*"|'[^'\n]*'|`[^`]*`/g;
-const INK_FILL = /(?<![\w-])bg-ink(?:-soft|-mute)?(?:\/(?:[4-9]\d|100))?(?![\w/-])/;
+const solidFill = (tokens: string) =>
+  new RegExp(`(?<![\\w-])bg-(?:${tokens})(?:\\/(?:[4-9]\\d|100))?(?![\\w/-])`);
+const INK_TOKENS = 'ink(?:-soft|-mute)?';
+const INK_FILL = solidFill(INK_TOKENS);
+const FLIPPING_FILL = solidFill(`${INK_TOKENS}|magenta|purple-deep`);
 const WHITE_INK = /(?<![\w-])(?:text|fill|stroke)-white(?![\w-])/;
-const whiteOnInk = (source: string) =>
-  (source.match(STRING_LITERAL) ?? []).filter((s) => INK_FILL.test(s) && WHITE_INK.test(s));
+const whiteOnFlippingFill = (source: string) =>
+  (source.match(STRING_LITERAL) ?? []).filter((s) => FLIPPING_FILL.test(s) && WHITE_INK.test(s));
 
-describe('white text on an ink fill', () => {
+describe('white text on an ink, magenta or purple fill', () => {
   it('matches the pair however the classes are prefixed or faded', () => {
     expect(
-      whiteOnInk(
+      whiteOnFlippingFill(
         `"bg-ink text-white" 'hover:bg-ink/60 text-white/70' \`x \${y} disabled:bg-ink-soft fill-white\``,
       ),
     ).toHaveLength(3);
-    expect(whiteOnInk(`"bg-ink text-canvas" "bg-ink/10 text-white" "bg-magenta text-white"`)).toEqual(
-      [],
-    );
+    expect(whiteOnFlippingFill(`"bg-ink text-canvas" "bg-ink/10 text-white"`)).toEqual([]);
+  });
+
+  it.each([
+    ['solid', '"bg-magenta text-white"'],
+    ['faded to /90', '"bg-magenta/90 text-white"'],
+    ['behind hover:', '"hover:bg-magenta text-white"'],
+    ['purple', '"bg-purple-deep text-white"'],
+  ])('catches white on a magenta or purple fill: %s', (_, source) => {
+    expect(whiteOnFlippingFill(source)).toHaveLength(1);
+  });
+
+  it.each(['"bg-magenta/10 text-white"', '"bg-magenta text-canvas"'])('allows %s', (source) => {
+    expect(whiteOnFlippingFill(source)).toEqual([]);
   });
 
   it('appears nowhere under src/', () => {
-    const hits = sources.flatMap(([file, source]) => whiteOnInk(source).map((s) => `${file} ${s}`));
+    const hits = sources.flatMap(([file, source]) =>
+      whiteOnFlippingFill(source).map((s) => `${file} ${s}`),
+    );
+    expect(hits).toEqual([]);
+  });
+});
+
+/* `--peach` is the same on both themes, but `--ink` turns cream on the dark one
+   and white is 2.1:1 on it, so text on a solid peach fill takes `--on-peach`.
+   Fills at /40 or fainter let the page through and keep the theme's ink. This
+   does not see a colour set on a child element. */
+const SOLID_PEACH = /(?<![\w-])((?:[\w-]+:)*)bg-peach(?:\/(?:4[1-9]|[5-9]\d|100))?(?![\w/-])/g;
+const INK_OR_WHITE =
+  /(?<![\w:-])((?:[\w-]+:)*)(?:text|fill|stroke)-(?:white|ink(?:-soft|-mute)?)(?![\w-])/g;
+
+/* One candidate class list per quoted string, and per template literal: its
+   fixed text joined with each quoted branch in turn, so that the two branches
+   of a ternary are never read as one. */
+function classLists(source: string) {
+  const quoted = /"[^"\n]*"|'[^'\n]*'/g;
+  return (source.match(STRING_LITERAL) ?? []).flatMap((literal) => {
+    if (!literal.startsWith('`')) return [literal];
+    const fixed = literal.replace(/\$\{[^{}]*\}/g, ' ');
+    return [fixed, ...(literal.match(quoted) ?? []).map((branch) => `${fixed} ${branch}`)];
+  });
+}
+
+/* Unprefixed ink is allowed where peach only appears behind variants that each
+   set their own `text-on-peach` (the Add-book tile rests on white). */
+function inkOrWhiteOnPeach(classes: string) {
+  const fills = [...classes.matchAll(SOLID_PEACH)].map((m) => m[1]);
+  if (fills.length === 0) return false;
+  /* Whole class names: `hover:` must not be found inside `group-hover:`. */
+  const names = classes.split(/[\s"'`]+/);
+  const restingInkIsReplaced = fills.every(
+    (variant) => variant !== '' && names.includes(`${variant}text-on-peach`),
+  );
+  return [...classes.matchAll(INK_OR_WHITE)].some(
+    ([, variant]) => variant !== '' || !restingInkIsReplaced,
+  );
+}
+const inkOrWhiteOnPeachIn = (source: string) => classLists(source).filter(inkOrWhiteOnPeach);
+
+describe('ink or white text on a solid peach fill', () => {
+  it.each([
+    ['ink', '"bg-peach text-ink"'],
+    ['white', '"bg-peach text-white"'],
+    ['faded to /90', '"bg-peach/90 text-ink"'],
+    ['behind hover:', '"hover:bg-peach text-ink"'],
+    ['white behind group-hover:', '"text-ink group-hover:bg-peach group-hover:text-white"'],
+    ['one branch of a template', "`px-2 ${on ? 'bg-peach text-ink' : 'bg-ink/4'}`"],
+    ['ink outside the branch', "`text-ink ${on ? 'bg-peach' : ''}`"],
+    ['on-peach only behind a longer variant', '"text-ink hover:bg-peach group-hover:text-on-peach"'],
+  ])('catches it: %s', (_, source) => {
+    expect(inkOrWhiteOnPeachIn(source).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    '"bg-peach text-on-peach hover:bg-peach/90"',
+    '"bg-peach/40 text-ink"',
+    '"bg-peach/15 text-ink"',
+    '"text-ink group-hover:bg-peach group-hover:text-on-peach"',
+    "`px-2 ${on ? 'bg-peach text-on-peach' : 'bg-ink/4 text-ink'}`",
+  ])('allows %s', (source) => {
+    expect(inkOrWhiteOnPeachIn(source)).toEqual([]);
+  });
+
+  it('appears nowhere under src/', () => {
+    const hits = sources.flatMap(([file, source]) =>
+      inkOrWhiteOnPeachIn(source).map((s) => `${file} ${s}`),
+    );
     expect(hits).toEqual([]);
   });
 });
@@ -361,5 +446,13 @@ describe('the `dark:` variant', () => {
       darkVariants(source).map((s) => `${file} ${s}`),
     );
     expect(hits).toEqual([]);
+  });
+});
+
+/* #6806 — selected text sits on peach, which does not follow the theme. */
+describe('selected text', () => {
+  it('is drawn in the on-peach colour', () => {
+    const [rule] = rules.filter((r) => r.selectors.includes('::selection'));
+    expect(rule.declarations).toContainEqual({ name: 'color', value: 'var(--on-peach)' });
   });
 });

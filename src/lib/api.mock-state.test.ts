@@ -14,6 +14,7 @@ import {
   mockReparseBook,
   mockReplaceManuscript,
   mockLinkPriorCharacter,
+  mockStreamGeneration,
   _resetMockBookStates,
 } from './api';
 import type { Character } from './types';
@@ -253,5 +254,68 @@ describe('mockLinkPriorCharacter voiceId echo (#3842)', () => {
     ] as unknown as Character[];
     await mockPutBookState('book-x', { slice: 'cast', patch: { characters } });
     expect((await link('c')).voiceId).toBe('v_halloran_solway');
+  });
+});
+
+/* #5609 — the mock behaves like the server's read and generation route. */
+describe('mock generation and the book read (#5609)', () => {
+  afterEach(() => vi.useRealTimers());
+
+  type Args = Parameters<typeof mockStreamGeneration>[0];
+  /* Applies the ticks to the page's rows, as the store does while it holds the book. */
+  const renderedBy = (args: Partial<Args>): number[] => {
+    const done: number[] = [];
+    const cancel = mockStreamGeneration({
+      bookId: 'cc',
+      modelKey: 'kokoro-v1',
+      onTick: (ev) => {
+        if (ev.type === 'idle') return;
+        if (ev.type === 'chapter_complete') done.push(ev.chapterId as number);
+        if (args.holdsBook?.() === false) return;
+        const r = args.getChapters!().find((c) => c.id === ev.chapterId);
+        if (r) Object.assign(r, { progress: ev.progress, state: ev.type === 'chapter_complete' ? 'done' : 'in_progress' });
+      },
+      ...args,
+    } as Args);
+    vi.advanceTimersByTime(300_000);
+    cancel();
+    return done;
+  };
+  const row = (id: number) =>
+    ({
+      id,
+      title: `Chapter ${id}`,
+      duration: '01:00',
+      state: 'queued',
+      progress: 0,
+      characters: {},
+    }) as never;
+
+  it('renders only the chapters it was asked for', () => {
+    vi.useFakeTimers();
+    const rows = [row(1), row(2), row(3)];
+    expect(renderedBy({ chapterIds: [2], getChapters: () => rows })).toEqual([2]);
+  });
+
+  it('renders a requested chapter of a book the page never showed', () => {
+    vi.useFakeTimers();
+    const elsewhere = [row(7)];
+    expect(
+      renderedBy({ chapterIds: [2], getChapters: () => elsewhere, holdsBook: () => false }),
+    ).toEqual([2]);
+  });
+
+  it('answers who speaks in each chapter from the saved manuscript', async () => {
+    await mockPutBookState('cc', {
+      slice: 'manuscript',
+      patch: {
+        sentences: [
+          { id: 1, chapterId: 1, characterId: 'greene', text: 'a' },
+          { id: 2, chapterId: 1, characterId: 'eliza_cc', text: 'b' },
+          { id: 3, chapterId: 1, characterId: 'greene', text: 'c' },
+        ],
+      },
+    } as never);
+    expect((await mockGetBookState('cc'))!.chapterCharacters).toEqual({ 1: ['greene', 'eliza_cc'] });
   });
 });

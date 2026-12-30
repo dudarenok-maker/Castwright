@@ -1399,6 +1399,17 @@ recite:
 106. **A time limit answered by its timer alone, so an answer that came during a hold-up reads as "none"** (PR #6833, #6509:
      four port probes). Checkable: hold the loop past the limit with a real answer waiting, and expect that answer.
 
+107. **A sweep or guard keyed on class names, while the same colour is also set
+    by an inline style, on a child element, or as a faint fill over something
+    that is not the page** (PR #6826, #6806: white on inline peach and a cream
+    play icon passed both). Checkable: search the colour's hex and every fill
+    fraction, and measure what is drawn.
+
+108. **A browser test that seeds a store slice before the page's own read
+    replaces that slice** (PR #6826: the log entry was wiped by the book read,
+    green in CI only through retries). Checkable: slow the page's timers and
+    run it without retries; wait for the read before the dispatch.
+
 ### Keeping the catalogue current
 
 A catalogue written once is a snapshot that decays, and the next new shape

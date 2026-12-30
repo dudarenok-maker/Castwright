@@ -2,7 +2,7 @@
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, fireEvent, within, waitFor } from '@testing-library/react';
-import { configureStore } from '@reduxjs/toolkit';
+import { configureStore, type Middleware } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { castSlice } from '../store/cast-slice';
 import { analysisSlice, analysisActions } from '../store/analysis-slice';
@@ -1159,7 +1159,7 @@ describe('LibraryView merge-cast-duplicates affordance (plan 98)', () => {
     ttsVoice: { provider: 'gemini', name: 'Charon', description: 'Informative' },
   });
 
-  function makeMergeStore(stageBookId: string = 'b1') {
+  function makeMergeStore(stageBookId: string = 'b1', extra: Middleware[] = []) {
     const store = configureStore({
       reducer: {
         loadedBook: heldBook(stageBookId),
@@ -1169,6 +1169,7 @@ describe('LibraryView merge-cast-duplicates affordance (plan 98)', () => {
         voices: voicesSlice.reducer,
         notifications: notificationsSlice.reducer,
       },
+      middleware: (gDM) => gDM().concat(...extra),
     });
     store.dispatch(castSlice.actions.setCharacters(charactersB1));
     store.dispatch(uiSlice.actions.openBook({ id: stageBookId, status: 'cast_pending' }));
@@ -1307,6 +1308,32 @@ describe('LibraryView merge-cast-duplicates affordance (plan 98)', () => {
     });
     /* Pill collapses on success — Selected label is gone. */
     expect(screen.queryByText(/^Selected$/)).toBeNull();
+  });
+
+  it('sends no merge while a queued save cannot be sent (#5609)', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const unsent: Middleware = () => (next) => (action) =>
+      (action as { type?: string }).type === 'persistence/flushBook'
+        ? Promise.resolve({ failedSlices: ['manuscript'] })
+        : next(action);
+    getBookState.mockClear();
+    const store = makeMergeStore('b1', [unsent]);
+    render(
+      <Provider store={store}>
+        <LibraryView library={libraryB1} />
+      </Provider>,
+    );
+    selectCard('Wren');
+    selectCard('Wren Sparrow');
+    fireEvent.click(screen.getByRole('button', { name: 'Merge into Wren Sparrow' }));
+    await waitFor(() =>
+      expect(store.getState().notifications.toasts.map((t) => t.message)).toEqual([
+        expect.stringMatching(/weren.t merged/),
+      ]),
+    );
+    expect(mergeCharactersMock).not.toHaveBeenCalled();
+    expect(getBookState).not.toHaveBeenCalled();
+    err.mockRestore();
   });
 
   it('a rejected merge or accept re-hydrates the cast', async () => {

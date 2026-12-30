@@ -4,6 +4,7 @@
 
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import { carryMergedAwayKeys } from '../lib/restructure-tombstones';
+import { castActions } from './cast-slice';
 import type {
   Sentence,
   UploadResponse,
@@ -691,6 +692,16 @@ export const manuscriptSlice = createSlice({
       if (bulkUndoConflicts(s, [`${a.payload.chapterId}:${a.payload.sentenceId}`]))
         s.lastBulkReassign = null;
     },
+  },
+  extraReducers: (builder) => {
+    /* #5609 — a character merge gives the source's lines to the target on the server. Every
+       save sends all the sentences, so the page renames them too, in the undo slot as well. */
+    builder.addCase(castActions.applyMerge, (s, a) => {
+      const { sourceId, targetId } = a.payload;
+      for (const sent of s.sentences) if (sent.characterId === sourceId) sent.characterId = targetId;
+      for (const m of s.lastBulkReassign?.moves ?? [])
+        if (m.prevCharacterId === sourceId) m.prevCharacterId = targetId;
+    });
   },
 });
 

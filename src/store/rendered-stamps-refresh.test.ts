@@ -16,7 +16,7 @@ vi.mock('../lib/api', () => ({
 
 import { chaptersActions, chaptersSlice } from './chapters-slice';
 import { loadedBookSlice } from './loaded-book-slice';
-import { manuscriptActions } from './manuscript-slice';
+import { manuscriptActions, manuscriptSlice } from './manuscript-slice';
 import { uiSlice } from './ui-slice';
 import { renderedStampsRefreshMiddleware } from './rendered-stamps-refresh';
 import { rejectRevisionOp } from './revisions-thunks';
@@ -33,6 +33,7 @@ function makeStore() {
   const store = configureStore({
     reducer: combineReducers({
       chapters: chaptersSlice.reducer,
+      manuscript: manuscriptSlice.reducer,
       loadedBook: loadedBookSlice.reducer,
       ui: uiSlice.reducer,
     }),
@@ -355,5 +356,231 @@ describe('rendered stamps refresh — the render time (#6724)', () => {
 
     expect(renderedAt(store, 1)).toBe(OLD);
     expect(renderedAt(store, 2)).toBe(CLIENT);
+  });
+});
+
+/* #5609 — a row's names say who Fix audio and Regenerate offer the chapter to. */
+describe('rendered stamps refresh: who speaks in a finished chapter (#5609)', () => {
+  const rows = () => {
+    const store = makeStore();
+    store.dispatch(
+      chaptersActions.hydrateFromBookState({
+        bookId: 'book-a',
+        chapters: [
+          { id: 1, slug: 'one', title: 'One', duration: '1:00' },
+          { id: 2, slug: 'two', title: 'Two', duration: '1:00' },
+        ] as never,
+        completedSlugs: [],
+        characters: [],
+        chapterCharacters: { 1: ['amy'], 2: ['amy'] },
+      }),
+    );
+    return store;
+  };
+  const names = (store: ReturnType<typeof makeStore>, id: number) =>
+    store.getState().chapters.chapters.find((c) => c.id === id)!.characters;
+  const finished = chaptersActions.applyGenerationTick({
+    type: 'chapter_complete',
+    chapterId: 1,
+  } as never);
+
+  it('adds a speaker the render holds that the row did not name', async () => {
+    getBookState.mockResolvedValue({ chapterCharacters: { 1: ['amy', 'wren'], 2: ['wren'] } });
+    const store = rows();
+    store.dispatch(finished);
+    await flush();
+
+    expect(names(store, 1)).toEqual({ amy: 'done', wren: 'done' });
+    /* Only the chapter whose audio changed. */
+    expect(names(store, 2)).toEqual({ amy: 'queued' });
+  });
+
+  it('drops a name that no longer speaks in the chapter', async () => {
+    getBookState.mockResolvedValue({ chapterCharacters: { 1: ['wren'] } });
+    const store = rows();
+    store.dispatch(finished);
+    await flush();
+
+    expect(names(store, 1)).toEqual({ wren: 'done' });
+  });
+
+  it('keeps the names when the read has none for the chapter', async () => {
+    getBookState.mockResolvedValue({ chapterCharacters: {} });
+    const store = rows();
+    store.dispatch(finished);
+    await flush();
+
+    expect(names(store, 1)).toEqual({ amy: 'done' });
+  });
+
+  /* The answer lands after the chapter was asked for again. */
+  it.each(['in_progress', 'queued'] as const)('leaves a row that is %s as it is', async (state) => {
+    let answer!: (v: unknown) => void;
+    getBookState.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const store = rows();
+    store.dispatch(finished);
+    store.dispatch(
+      chaptersActions.setChapters(
+        store.getState().chapters.chapters.map((c) => ({ ...c, state })),
+      ),
+    );
+    answer({ chapterCharacters: { 1: ['wren'] } });
+    await flush();
+
+    expect(names(store, 1)).toEqual({ amy: 'done' });
+  });
+});
+
+/* #5609 — the server takes a chapter's speakers from the current sentences on every read,
+   so a line moved without a render changes the names a reload shows. */
+describe('speaker names follow the lines a user moves (#5609)', () => {
+  const rows = (aliases?: Record<string, string>) => {
+    const store = makeStore();
+    store.dispatch(
+      manuscriptActions.hydrateFromBookState({
+        state: { bookId: 'book-a', manuscriptId: 'm1', title: 'A' } as never,
+        sentences: [
+          { chapterId: 1, id: 1, text: 'a', characterId: 'amy' },
+          { chapterId: 1, id: 2, text: 'b', characterId: 'amy' },
+          { chapterId: 2, id: 1, text: 'cd', characterId: 'amy' },
+          { chapterId: 3, id: 1, text: 'd', characterId: 'amy' },
+        ] as never,
+      }),
+    );
+    store.dispatch(
+      chaptersActions.hydrateFromBookState({
+        bookId: 'book-a',
+        chapters: [
+          { id: 1, slug: 'one', title: 'One', duration: '1:00' },
+          { id: 2, slug: 'two', title: 'Two', duration: '1:00' },
+          { id: 3, slug: 'three', title: 'Three', duration: '1:00' },
+        ] as never,
+        completedSlugs: ['one', 'two'],
+        characters: [],
+        chapterCharacters: { 1: ['amy'], 2: ['amy'], 3: ['amy'] },
+        characterIdAliases: aliases,
+      }),
+    );
+    return store;
+  };
+  const names = (store: ReturnType<typeof makeStore>) =>
+    store.getState().chapters.chapters.map((c) => Object.keys(c.characters));
+  const move = (chapterId: number, characterId: string) =>
+    manuscriptActions.setSentenceCharacter({ chapterId, sentenceId: 1, characterId });
+
+  it('renames a rendered chapter, and only the one whose speakers changed', () => {
+    const store = rows();
+    store.dispatch(move(1, 'wren'));
+    expect(names(store)).toEqual([['wren', 'amy'], ['amy'], ['amy']]);
+    store.dispatch(move(2, 'wren'));
+    expect(names(store)).toEqual([['wren', 'amy'], ['wren'], ['amy']]);
+  });
+
+  it('leaves a chapter that is queued as it is', () => {
+    const store = rows();
+    store.dispatch(move(3, 'wren'));
+    expect(names(store)).toEqual([['amy'], ['amy'], ['amy']]);
+  });
+
+  it('follows a bulk reassignment and its undo', () => {
+    const store = rows();
+    store.dispatch(
+      manuscriptActions.setSentencesCharacterBulk({
+        keys: [{ chapterId: 2, sentenceId: 1 }],
+        characterId: 'wren',
+        targetLabel: 'Wren',
+      }),
+    );
+    expect(names(store)[1]).toEqual(['wren']);
+    store.dispatch(manuscriptActions.undoBulkReassign());
+    expect(names(store)[1]).toEqual(['amy']);
+  });
+
+  it('names the cast row a drifted id belongs to', () => {
+    const store = rows({ 'wren-old': 'wren' });
+    store.dispatch(move(2, 'wren-old'));
+    expect(names(store)[1]).toEqual(['wren']);
+  });
+
+  it('leaves the rows alone when they are another book', () => {
+    const store = rows();
+    store.dispatch(
+      chaptersActions.hydrateFromBookState({
+        bookId: 'book-b',
+        chapters: [{ id: 2, slug: 'two', title: 'Two', duration: '1:00' }] as never,
+        completedSlugs: ['two'],
+        characters: [],
+        chapterCharacters: { 2: ['zed'] },
+      }),
+    );
+    store.dispatch(move(2, 'wren'));
+    expect(names(store)).toEqual([['zed']]);
+  });
+
+  it.each(['after the read went out', 'before the chapter completes'])(
+    'keeps a moved line\'s speaker when the read is older than an edit made %s',
+    async (when) => {
+      let answer!: (v: unknown) => void;
+      getBookState.mockReturnValueOnce(new Promise((r) => (answer = r)));
+      const store = rows();
+      const finished = chaptersActions.applyGenerationTick({
+        type: 'chapter_complete',
+        chapterId: 1,
+      } as never);
+      if (when === 'before the chapter completes') store.dispatch(move(1, 'wren'));
+      store.dispatch(finished);
+      if (when === 'after the read went out') store.dispatch(move(1, 'wren'));
+      answer({ chapterCharacters: { 1: ['amy'] } });
+      await flush();
+
+      expect(names(store)[0]).toEqual(['wren', 'amy']);
+    },
+  );
+
+  const toWren = (sentenceId: number) =>
+    manuscriptActions.setSentenceCharacter({ chapterId: 1, sentenceId, characterId: 'wren' });
+  it.each([
+    {
+      edit: 'a reassignment of several lines',
+      before: [],
+      action: manuscriptActions.setSentencesCharacter({
+        chapterId: 2,
+        sentenceIds: [1],
+        characterId: 'wren',
+      }),
+      chapter: 1,
+      expected: ['wren'],
+    },
+    {
+      edit: 'a split line',
+      before: [],
+      action: manuscriptActions.splitSentence({
+        chapterId: 2,
+        sentenceId: 1,
+        offsets: [1],
+        characterIds: ['amy', 'wren'],
+      }),
+      chapter: 1,
+      expected: ['amy', 'wren'],
+    },
+    {
+      edit: 'merged sentences',
+      before: [toWren(2)],
+      action: manuscriptActions.mergeSentences({ chapterId: 1, sentenceIds: [1, 2] }),
+      chapter: 0,
+      expected: ['amy'],
+    },
+    {
+      edit: 'a line made the title',
+      before: [toWren(1)],
+      action: manuscriptActions.promoteSentenceToTitle({ chapterId: 1, sentenceId: 1 }),
+      chapter: 0,
+      expected: ['amy'],
+    },
+  ])('follows $edit', ({ before, action, chapter, expected }) => {
+    const store = rows();
+    for (const earlier of before) store.dispatch(earlier);
+    store.dispatch(action);
+    expect(names(store)[chapter]).toEqual(expected);
   });
 });

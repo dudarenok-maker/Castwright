@@ -51,7 +51,12 @@ import { castDesignActions } from '../store/cast-design-slice';
 import { notificationsActions } from '../store/notifications-slice';
 import { bookMetaActions, selectProsodyEnabled } from '../store/book-meta-slice';
 import { distinctDriftChapterCount } from '../store/revisions-slice';
-import { handleCastIdentityBusy, rehydrateCastAfterAnalysis } from '../store/cast-gate';
+import {
+  handleCastIdentityBusy,
+  rehydrateCastAfterAnalysis,
+  mergeKeepingSaves,
+  SAVE_FAILED_BEFORE_MERGE,
+} from '../store/cast-gate';
 import { copyVoiceFlow } from '../store/copy-voice-flow';
 import { assignPresetFlow, cardRefusal } from '../store/assign-preset-flow';
 import { useSamplePlayback } from '../lib/use-sample-playback';
@@ -878,6 +883,8 @@ export function CastView({
      maintained in local state so accept/dismiss updates remove the card immediately
      without a round-trip. */
   const [mergeSuggestions, setMergeSuggestions] = useState<MergeSuggestion[]>([]);
+  /* One accept at a time: a second click would be refused and read as a failed merge. */
+  const [mergeBusy, setMergeBusy] = useState(false);
   useEffect(() => {
     if (!bookId) return;
     let alive = true;
@@ -1324,37 +1331,52 @@ export function CastView({
      the card without merging. */
   async function handleMergeSuggestion(sourceId: string, targetId: string) {
     /* R57 — the server refuses an accept while an analysis runs (R55). */
-    if (!bookId || readOnly) return;
-    let merged: Character[] | undefined;
+    if (!bookId || readOnly || mergeBusy) return;
+    setMergeBusy(true);
     try {
-      merged = (await api.acceptMergeSuggestion(bookId, sourceId, targetId))?.characters;
+      /* The accept route already saved the fold: mirror its merged cast with the
+         unpersisted `applyMerge`, as the manual merge does (#4031 M7). A persisted
+         `setCharacters` from the pre-request roster sent a stale whole-slice PUT that
+         lacked the merge's aliases and `notLinkedTo` union. Mock mode has no cast to
+         return, so it falls back to dropping the source locally (still unpersisted). */
+      await dispatch(
+        mergeKeepingSaves(
+          bookId,
+          () => api.acceptMergeSuggestion(bookId, sourceId, targetId),
+          (res) =>
+            dispatch(
+              castActions.applyMerge({
+                characters: res?.characters ?? characters.filter((c) => c.id !== sourceId),
+                sourceId,
+                targetId,
+              }),
+            ),
+        ),
+      );
     } catch (err) {
       /* R55 — refused while an analysis runs: the read-only path, and keep the card. */
       if (dispatch(handleCastIdentityBusy(bookId, err))) return;
       /* Plan 291 (C3) — a failed accept may have finished its other writes:
          re-read the cast, and keep the card. */
       console.error('[cast] merge-suggestion accept failed', err);
+      /* #5609 — a queued save that cannot be sent stops the accept before the request. */
+      const unsent = (err as Error).message === SAVE_FAILED_BEFORE_MERGE;
       dispatch(
         notificationsActions.pushToast({
           kind: 'error',
-          message: 'Couldn’t merge those characters. Try again.',
+          message: unsent
+            ? SAVE_FAILED_BEFORE_MERGE
+            : 'Couldn’t merge those characters. Try again.',
           dedupeKey: `merge-suggestion-error:${bookId}:${sourceId}:${targetId}`,
         }),
       );
-      void dispatch(rehydrateCastAfterAnalysis(bookId));
+      if (!unsent) void dispatch(rehydrateCastAfterAnalysis(bookId));
       return;
+    } finally {
+      setMergeBusy(false);
     }
     setMergeSuggestions((prev) =>
       prev.filter((s) => !(s.sourceId === sourceId && s.targetId === targetId)),
-    );
-    /* The accept route already saved the fold: mirror its merged cast with the
-       unpersisted `applyMerge`, as the manual merge does (#4031 M7). A persisted
-       `setCharacters` from the pre-request roster sent a stale whole-slice PUT that
-       lacked the merge's aliases and `notLinkedTo` union. Mock mode has no cast to
-       return, so it falls back to dropping the source locally (still unpersisted). */
-    if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
-    dispatch(
-      castActions.applyMerge({ characters: merged ?? characters.filter((c) => c.id !== sourceId) }),
     );
   }
 
@@ -1438,7 +1460,7 @@ export function CastView({
           data-testid="tap-assign-banner"
           className="lg:col-span-full sticky top-16 z-30 mx-auto w-full max-w-[1500px] -mb-2"
         >
-          <div className="m-2 sm:m-4 rounded-2xl bg-magenta text-white shadow-float px-4 py-3 flex items-center gap-3">
+          <div className="m-2 sm:m-4 rounded-2xl bg-magenta text-canvas shadow-float px-4 py-3 flex items-center gap-3">
             <span className="text-sm font-semibold flex-1 min-w-0 truncate">
               Assigning{' '}
               <span className="underline decoration-white/40 underline-offset-2">
@@ -1449,7 +1471,7 @@ export function CastView({
             <button
               type="button"
               onClick={() => setAssigningVoice(null)}
-              className="shrink-0 min-h-[44px] px-3 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold"
+              className="shrink-0 min-h-[44px] px-3 rounded-full bg-ink/15 hover:bg-ink/25 text-canvas text-xs font-semibold"
             >
               Cancel
             </button>
@@ -1491,7 +1513,7 @@ export function CastView({
                           ? 'bg-ink/5 text-ink/40 cursor-not-allowed'
                           : designRunningHere
                             ? 'bg-ink/6 text-ink/70 hover:bg-ink/10'
-                            : 'bg-magenta text-white hover:bg-magenta/90'
+                            : 'bg-magenta text-canvas hover:bg-magenta/90'
                       }`}
                       title={
                         designRunningElsewhere
@@ -1885,6 +1907,7 @@ export function CastView({
                   targetName={targetName}
                   onMerge={() => handleMergeSuggestion(s.sourceId, s.targetId)}
                   mergeDisabled={readOnly}
+                  mergeBusy={mergeBusy}
                   onDismiss={() => handleDismissSuggestion(s.sourceId, s.targetId)}
                 />
               );
@@ -1995,19 +2018,24 @@ export function CastView({
                 }}
                 className={`w-full grid grid-cols-[40px_1.9fr_1fr_1.6fr_0.5fr_1fr_1fr_110px] gap-x-3 px-6 py-4 items-center text-left text-sm hover:bg-ink/2 transition-colors cursor-pointer ${i < filtered.length - 1 ? 'border-b border-ink/5' : ''} ${isDropTarget ? 'drop-active' : ''} ${selectedCharIds.includes(c.id) ? 'bg-peach/4' : ''}`}
               >
-                <span
+                <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     toggleSelect(c.id);
                   }}
-                  className="grid place-items-center"
+                  aria-label={
+                    selectedCharIds.includes(c.id) ? `Deselect ${c.name}` : `Select ${c.name}`
+                  }
+                  aria-pressed={selectedCharIds.includes(c.id)}
+                  className="w-full grid place-items-center cursor-[inherit] coarse-pointer:w-11 coarse-pointer:h-11 coarse-pointer:-mx-0.5 coarse-pointer:-my-3"
                 >
                   <span
                     className={`w-5 h-5 rounded-md grid place-items-center transition-colors ${selectedCharIds.includes(c.id) ? 'bg-peach' : 'bg-white border border-ink/20 hover:border-ink/40'}`}
                   >
-                    {selectedCharIds.includes(c.id) && <IconCheck className="w-3 h-3 text-white" />}
+                    {selectedCharIds.includes(c.id) && <IconCheck className="w-3 h-3 text-on-peach" />}
                   </span>
-                </span>
+                </button>
                 <span className="flex items-center gap-3 min-w-0">
                   <Avatar name={c.name} color={c.color as CharColor} size={36} />
                   <span className="min-w-0">
@@ -2126,7 +2154,7 @@ export function CastView({
                       row?.loading
                         ? 'bg-magenta/10 text-magenta cursor-wait'
                         : isPlayingThis
-                          ? 'bg-magenta text-white hover:bg-magenta/90'
+                          ? 'bg-magenta text-canvas hover:bg-magenta/90'
                           : 'bg-ink/6 text-ink/80 hover:bg-magenta/15 hover:text-magenta'
                     }`}
                   >
@@ -2214,7 +2242,7 @@ export function CastView({
                     <span
                       className={`w-6 h-6 rounded-md grid place-items-center transition-colors ${selected ? 'bg-peach' : 'bg-white border border-ink/20'}`}
                     >
-                      {selected && <IconCheck className="w-3.5 h-3.5 text-white" />}
+                      {selected && <IconCheck className="w-3.5 h-3.5 text-on-peach" />}
                     </span>
                   </button>
                   <Avatar name={c.name} color={c.color as CharColor} size={44} />
@@ -2327,7 +2355,7 @@ export function CastView({
                       row?.loading
                         ? 'bg-magenta/10 text-magenta cursor-wait'
                         : isPlayingThis
-                          ? 'bg-magenta text-white hover:bg-magenta/90'
+                          ? 'bg-magenta text-canvas hover:bg-magenta/90'
                           : 'bg-ink/6 text-ink/80 hover:bg-magenta/15 hover:text-magenta'
                     }`}
                   >

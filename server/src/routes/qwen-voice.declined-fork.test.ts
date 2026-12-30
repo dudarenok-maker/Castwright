@@ -348,6 +348,9 @@ describe('#3992 — emotion variants stay off the earlier book', () => {
     seedVariant({ declinedVoiceFrom: undefined });
     const row = { ...readRow('Book Two'), matchedFrom: { bookId: bookOneId, characterId: 'wren', bookTitle: 'Book One', confidence: 1 } };
     writeFileSync(castPath('Book Two'), JSON.stringify({ characters: [row] }));
+    /* #6821 -- the link gives her a voice only when Book One's row has its slot. */
+    const one = { ...readRow('Book One'), overrideTtsVoices: { qwen: { name: 'qwen-u_shared' } } };
+    writeFileSync(castPath('Book One'), JSON.stringify({ characters: [one] }));
 
     const res = await design(() => bookTwoId, { emotion: 'angry' });
     expect(res.status).toBe(200);
