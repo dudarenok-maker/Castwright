@@ -23,16 +23,39 @@ const sentences = (texts: string[], chapterId = 1): SentenceOutput[] =>
 
 const LANGUAGES = {
   ru: {
+    language: 'ru',
     name: 'Вера',
     tag: '— Идём, — сказала Вера.',
     next: '— Я остался дома.',
     on: '— Скорее!',
   },
   es: {
+    language: 'es',
     name: 'Vera',
     tag: '—Vamos —dijo Vera.',
     next: '—Yo me quedé en casa.',
     on: '—¡Deprisa!',
+  },
+  'fr, dashes': {
+    language: 'fr',
+    name: 'Vera',
+    tag: '— Viens, dit Vera.',
+    next: '— Je suis resté chez moi.',
+    on: '— Vite !',
+  },
+  'fr, guillemets': {
+    language: 'fr',
+    name: 'Vera',
+    tag: '« Viens », dit Vera.',
+    next: '« Je suis resté chez moi. »',
+    on: '« Vite ! »',
+  },
+  de: {
+    language: 'de',
+    name: 'Vera',
+    tag: '„Komm“, sagte Vera.',
+    next: '„Ich blieb zu Hause.“',
+    on: '„Schnell!“',
   },
 };
 
@@ -47,7 +70,7 @@ const speakers = (language: string, name: string, texts: string[], body: string)
 
 afterEach(() => vi.unstubAllEnvs());
 
-describe.each(Object.entries(LANGUAGES))('%s', (language, { name, tag, next, on }) => {
+describe.each(Object.entries(LANGUAGES))('%s', (_, { language, name, tag, next, on }) => {
   const taken = (texts: string[], body: string) => speakers(language, name, texts, body)[1];
 
   it.each([
@@ -128,13 +151,6 @@ describe('a chapter whose lines break inside its paragraphs', () => {
   it('does not take it over a blank line', () => {
     expect(taken(next, '\n\n')).toBe('narrator');
   });
-});
-
-it.each([
-  ['fr', '— Viens, dit Vera.', '— Je suis resté.'],
-  ['de', '„Komm“, sagte Vera.', '„Ich blieb.“'],
-])('%s takes the next paragraph as before', (language, tag, next) => {
-  expect(speakers(language, 'Vera', [tag, next], `${tag}\n\n${next}`)[1]).toBe('vera');
 });
 
 it('en takes the line before the tag only, as before', () => {

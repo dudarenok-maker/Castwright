@@ -3792,8 +3792,8 @@ function paragraphStarts(
     chapter's structure reads as narration is kept. It is read here again and not marked on
     the sentence, so a chapter resumed from the cache comes out like a fresh one.
 
-    #6888 — in Russian and Spanish the line after a tag is taken only in the tag's own
-    paragraph (`paragraphStarts`). */
+    #6888 — the line after a tag is taken only in the tag's own paragraph (`paragraphStarts`),
+    in every language whose tags take it ('adjacent'). */
 export function recoverNarratorLines(args: {
   sentences: SentenceOutput[];
   characters: CharacterOutput[];
@@ -3803,10 +3803,10 @@ export function recoverNarratorLines(args: {
 }): ReturnType<typeof recoverTaggedNarratorLines<SentenceOutput>> {
   const { sentences, characters, language } = args;
   const conventions = conventionsFor(language);
-  const startsNewParagraph =
-    conventions?.language === 'ru' || conventions?.language === 'es'
-      ? paragraphStarts(sentences, args.chapters, conventions)
-      : undefined;
+  /* Asked only by the 'adjacent' rule, so a chapter of another language is never read. */
+  const startsNewParagraph = conventions
+    ? paragraphStarts(sentences, args.chapters, conventions)
+    : undefined;
   const recover = (isNarration?: (index: number) => boolean) =>
     recoverTaggedNarratorLines(sentences, characters, language, isNarration, startsNewParagraph);
   const recovered = recover();
