@@ -12,6 +12,8 @@ import { chaptersSlice } from '../store/chapters-slice';
 import { changeLogSlice } from '../store/change-log-slice';
 import { queueSlice } from '../store/queue-slice';
 import { notificationsSlice } from '../store/notifications-slice';
+import { loadedBookSlice } from '../store/loaded-book-slice';
+import { manuscriptActions } from '../store/manuscript-slice';
 import { StaleAudioBanner } from './stale-audio-banner';
 import type { Character } from '../lib/types';
 
@@ -36,6 +38,7 @@ function makeStore() {
       changeLog: changeLogSlice.reducer,
       queue: queueSlice.reducer,
       notifications: notificationsSlice.reducer,
+      loadedBook: loadedBookSlice.reducer,
     },
   });
 }
@@ -158,6 +161,24 @@ describe('StaleAudioBanner', () => {
     expect(state.changeLog.events.some((e) => e.type === 'regenerate')).toBe(false);
   });
 
+  it('is shown only over the book it is about', () => {
+    sharedStore.dispatch(manuscriptActions.resetForBook('b1'));
+    sharedStore.dispatch(
+      uiSlice.actions.setStaleAudio({
+        characterId: 'halloran',
+        characterName: 'Halloran',
+        chapterIds: [1],
+        bookId: 'b1',
+      }),
+    );
+    const first = renderBanner();
+    expect(screen.getByTestId('stale-audio-banner')).toBeInTheDocument();
+    first.unmount();
+    sharedStore.dispatch(manuscriptActions.resetForBook('b2'));
+    renderBanner();
+    expect(screen.queryByTestId('stale-audio-banner')).not.toBeInTheDocument();
+  });
+
   describe('after her voice was deleted (#6857)', () => {
     const lose = () =>
       sharedStore.dispatch(
@@ -173,7 +194,7 @@ describe('StaleAudioBanner', () => {
       lose();
       renderBanner();
       expect(screen.getByTestId('stale-audio-banner')).toHaveTextContent(
-        'Halloran no longer has a voice. 2 chapters still play the deleted one. Choose another voice before you make them again.',
+        'Halloran no longer has a voice. Choose another one before you remake the 2 finished chapters Halloran speaks in.',
       );
       expect(screen.queryByRole('button', { name: /Regenerate/i })).not.toBeInTheDocument();
       expect(screen.getByLabelText('Dismiss stale-audio banner')).toBeInTheDocument();

@@ -17,7 +17,11 @@ import { IconRefresh, IconClose } from '../lib/icons';
 
 export function StaleAudioBanner() {
   const dispatch = useAppDispatch();
-  const stale = useAppSelector((s) => s.ui.staleAudio);
+  /* Character and chapter ids mean nothing in another book. */
+  const stale = useAppSelector((s) => {
+    const about = s.ui.staleAudio?.bookId;
+    return about && about !== s.loadedBook?.loadedBookId ? null : s.ui.staleAudio;
+  });
   /* #6857 — after a delete from My voices, until she has another voice (a link can lend her one).
      Rendering without one would replace the last audio in the deleted voice with a stand-in. */
   const voiceless = useAppSelector((s) => {
@@ -47,9 +51,10 @@ export function StaleAudioBanner() {
       <p className="text-sm text-amber-900 flex-1">
         {voiceless ? (
           <>
-            <span className="font-semibold">{stale.characterName}</span> no longer has a voice. {n}{' '}
-            {n === 1 ? 'chapter still plays' : 'chapters still play'} the deleted one. Choose
-            another voice before you make {n === 1 ? 'it' : 'them'} again.
+            <span className="font-semibold">{stale.characterName}</span> no longer has a voice.
+            Choose another one before you remake the{' '}
+            {n === 1 ? 'finished chapter' : `${n} finished chapters`} {stale.characterName} speaks
+            in.
           </>
         ) : (
           <>

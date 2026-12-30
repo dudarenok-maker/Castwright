@@ -26,7 +26,7 @@ import { voicesSlice } from './voices-slice';
 import { fetchVoiceLibrary, voiceLibrarySlice } from './voice-library-slice';
 import { notificationsSlice } from './notifications-slice';
 import { manuscriptSlice, manuscriptActions } from './manuscript-slice';
-import { loadedBookSlice } from './loaded-book-slice';
+import { loadedBookActions, loadedBookSlice, selectEditsGated } from './loaded-book-slice';
 import { changeLogSlice } from './change-log-slice';
 import { bookMetaSlice } from './book-meta-slice';
 import type { Character, Chapter } from '../lib/types';
@@ -229,6 +229,7 @@ describe('deleteLibraryVoiceFlow', () => {
       characterName: 'Wren',
       chapterIds: [1],
       lostVoice: true,
+      bookId: 'b1',
     });
     expect(getVoices).toHaveBeenCalledWith({ currentBookId: 'b1', engine: 'qwen' });
     expect(putBookState).not.toHaveBeenCalled();
@@ -290,6 +291,118 @@ describe('deleteLibraryVoiceFlow', () => {
     await expect(run(store, 'd-1')).resolves.toEqual({ kind: 'deleted' });
     expect(logged).toHaveBeenCalled();
     expect(rows(store)).toEqual([wren, other]);
+  });
+
+  it('calls no audio stale when the lost slot is not the one she is rendered with', async () => {
+    const onKokoro = { ...wren, ttsEngine: undefined };
+    getBookState.mockResolvedValue({
+      cast: { characters: [{ ...cleared, ttsEngine: undefined }, other] },
+    });
+    const store = makeStore();
+    store.dispatch(uiSlice.actions.setTtsModelKey('kokoro-v1'));
+    store.dispatch(castActions.hydrateCharacters([onKokoro, other]));
+    await run(store, 'd-1');
+    expect(rows(store)[0]).not.toHaveProperty('voiceUuid');
+    expect(store.getState().ui.staleAudio).toBeNull();
+  });
+
+  describe('until the rows of the held book were read', () => {
+    const edit = (store: Store) =>
+      store.dispatch(castActions.updateCharacter({ ...rows(store)[1], color: 'peach' } as never));
+    const flush = (store: Store) => store.dispatch(flushBookPersistence('b1') as never);
+    const marks = (store: Store) => store.getState().bookMeta.needsFullRead?.b1 ?? 0;
+    const goBack = (store: Store) =>
+      store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'complete' }));
+
+    beforeEach(() => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+
+    it('never saves the deleted voice back when the yes and the read both lost their answer', async () => {
+      deleteVoiceLibrary.mockRejectedValue(new TypeError('Failed to fetch'));
+      getBookState.mockRejectedValue(new TypeError('Failed to fetch'));
+      const store = makeStore();
+      await expect(run(store, 'd-1')).resolves.toMatchObject({ kind: 'failed', sent: true });
+      expect(marks(store)).toBe(1);
+
+      goBack(store);
+      expect(selectEditsGated(store.getState())).toBe(true);
+      edit(store);
+      await flush(store);
+      expect(putBookState).not.toHaveBeenCalled();
+
+      /* The full read that Layout makes for the mark. */
+      store.dispatch(
+        manuscriptActions.hydrateFromBookState({
+          state: { bookId: 'b1', manuscriptId: 'm1', title: 'One' } as never,
+          sentences: null,
+        }),
+      );
+      store.dispatch(castActions.hydrateCharacters([cleared, other]));
+      expect(selectEditsGated(store.getState())).toBe(false);
+      edit(store);
+      await flush(store);
+      expect(putBookState).toHaveBeenCalledOnce();
+      expect(JSON.stringify(putBookState.mock.calls)).not.toContain('lib-1');
+    });
+
+    it('holds the cast while the yes is out, and lets go when the rows are read', async () => {
+      let answer!: (v: unknown) => void;
+      deleteVoiceLibrary.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const store = makeStore();
+      const running = run(store, 'd-1');
+      await vi.waitFor(() => expect(deleteVoiceLibrary).toHaveBeenCalled());
+      edit(store);
+      await flush(store);
+      expect(putBookState).not.toHaveBeenCalled();
+
+      answer({ deleted: true });
+      await running;
+      expect(selectEditsGated(store.getState())).toBe(false);
+      expect(marks(store)).toBe(0);
+    });
+
+    it('stays held after a failed yes even when the read came back: the delete may still land', async () => {
+      deleteVoiceLibrary.mockRejectedValue(new TypeError('Failed to fetch'));
+      const store = makeStore();
+      await run(store, 'd-1');
+      expect(selectEditsGated(store.getState())).toBe(true);
+      expect(marks(store)).toBe(1);
+    });
+
+    it('is held when a voice turns out to be gone and the read fails', async () => {
+      deleteVoiceLibrary.mockRejectedValue(Object.assign(new Error('gone'), { code: 'not_found' }));
+      getBookState.mockRejectedValue(new Error('offline'));
+      const store = makeStore();
+      await expect(run(store)).resolves.toEqual({ kind: 'deleted' });
+      expect(selectEditsGated(store.getState())).toBe(true);
+      expect(marks(store)).toBe(1);
+    });
+
+    it('lets go when the list has changed, but not of an earlier hold', async () => {
+      deleteVoiceLibrary.mockResolvedValue({ usage, usageDigest: 'd-2', listChanged: true });
+      const store = makeStore();
+      await run(store, 'd-1');
+      expect(selectEditsGated(store.getState())).toBe(false);
+
+      deleteVoiceLibrary.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      await run(store, 'd-2');
+      await run(store, 'd-2');
+      expect(selectEditsGated(store.getState())).toBe(true);
+    });
+
+    it('drops a cast save that was still waiting to be sent again', async () => {
+      const store = makeStore();
+      store.dispatch(castActions.setCharacters([wren, other]));
+      store.dispatch(loadedBookActions.holdCast('b1'));
+      await flush(store);
+      expect(putBookState).not.toHaveBeenCalled();
+      expect(store.getState().notifications.toasts).toHaveLength(1);
+      store.dispatch(loadedBookActions.releaseCast('b1'));
+      await flush(store);
+      expect(putBookState).not.toHaveBeenCalled();
+    });
   });
 
   it('saves the unsaved cast changes before the request', async () => {

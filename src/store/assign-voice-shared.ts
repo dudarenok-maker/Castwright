@@ -63,7 +63,8 @@ export function markRenderedChaptersStale(
       getState().chapters?.chapters ?? [],
     );
     if (chapterIds.length > 0) {
-      dispatch(uiActions.setStaleAudio({ characterId, characterName, chapterIds, ...opts }));
+      const bookId = getState().loadedBook?.loadedBookId ?? undefined;
+      dispatch(uiActions.setStaleAudio({ characterId, characterName, chapterIds, bookId, ...opts }));
     }
   };
 }

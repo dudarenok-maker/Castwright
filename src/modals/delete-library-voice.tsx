@@ -33,8 +33,9 @@ interface Line {
 }
 
 /* Grouped by book in the order of the answer; a character listed twice in a book is shown
-   once, with every note, so that there are as many lines as characters. Two folders can hold one book id (a copied book), so the names
-   count too: every title and name in the answer is shown. */
+   once, with every note, so that there are as many lines as characters. Two folders can hold
+   one book id (a copied book), so the names count too: every title and name in the answer is
+   shown. */
 function byBook(usage: VoiceLibraryUsageEntry[]) {
   const books = new Map<string, { title: string; lines: Map<string, Line> }>();
   for (const u of usage) {
@@ -98,8 +99,20 @@ export function DeleteLibraryVoiceDialog({ entry, onClose }: Props) {
   /* `remove` sets `waiting`, so no answer is ever on screen without it. */
   useEffect(() => {
     if (busy) return;
-    const timer = setTimeout(() => setWaiting(false), SEEN_MS);
-    return () => clearTimeout(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    /* A page in a hidden tab shows nobody a list: the second starts when it is visible. */
+    const count = () => {
+      clearTimeout(timer);
+      if (document.visibilityState === 'visible') {
+        timer = setTimeout(() => setWaiting(false), SEEN_MS);
+      }
+    };
+    count();
+    document.addEventListener('visibilitychange', count);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', count);
+    };
   }, [busy, earlyPresses]);
 
   /* Nothing closes the window while a request runs: its answer is shown. */
@@ -154,8 +167,9 @@ export function DeleteLibraryVoiceDialog({ entry, onClose }: Props) {
   }
 
   const copies = entries.filter((e) => e.clonedFrom === entry.voiceUuid).map((e) => e.name);
-  /* A saved copy has no recording of its own, so deleting it takes none. */
-  const hasRecording = entry.provenance === 'cloned' && !entry.clonedFrom;
+  /* A saved copy has no recording of its own, and Revoke has already erased one. */
+  const hasRecording =
+    entry.provenance === 'cloned' && !entry.clonedFrom && !entry.consent?.revokedAt;
 
   let body: ReactNode;
   if (incomplete) {
@@ -210,6 +224,9 @@ export function DeleteLibraryVoiceDialog({ entry, onClose }: Props) {
             The recording and the voice built from it are deleted too.
             {copies.length > 0 && ` So are its copies: ${copies.join(', ')}.`}
           </p>
+        )}
+        {!hasRecording && copies.length > 0 && (
+          <p>Its copies are deleted too: {copies.join(', ')}.</p>
         )}
         <p className="font-medium">This can&apos;t be undone.</p>
       </>
@@ -283,7 +300,9 @@ export function DeleteLibraryVoiceDialog({ entry, onClose }: Props) {
               aria-disabled={waiting || undefined}
               onClick={() => (waiting ? setEarlyPresses((n) => n + 1) : void remove())}
               className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-red-600 text-white text-sm font-semibold min-h-[44px] fine-pointer:min-h-0 ${
-                waiting ? 'opacity-50 cursor-not-allowed' : 'hover:bg-red-700'
+                waiting
+                  ? 'aria-disabled:opacity-50 aria-disabled:cursor-not-allowed'
+                  : 'hover:bg-red-700'
               }`}
             >
               {busy && <IconSpinner className="w-4 h-4" />}

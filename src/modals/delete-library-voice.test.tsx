@@ -332,6 +332,35 @@ describe('the second press of a double press', () => {
     expect(deleteVoiceLibrary).toHaveBeenCalledTimes(1);
   });
 
+  it('counts the second only while the page is visible', async () => {
+    const visible = vi.spyOn(document, 'visibilityState', 'get');
+    const show = (state: DocumentVisibilityState) => {
+      visible.mockReturnValue(state);
+      act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    };
+    try {
+      deleteVoiceLibrary.mockResolvedValueOnce(list);
+      await mount(designed);
+      openDelete();
+      await wait(1000);
+      visible.mockReturnValue('hidden');
+      await pressNow();
+      await wait(3000);
+      show('visible');
+      await wait(900);
+      show('hidden');
+      await wait(3000);
+      show('visible');
+      await wait(900);
+      await pressNow();
+      expect(deleteVoiceLibrary).toHaveBeenCalledTimes(1);
+      await press();
+      expect(deleteVoiceLibrary).toHaveBeenCalledTimes(2);
+    } finally {
+      visible.mockRestore();
+    }
+  });
+
   it('on the card does not delete a voice nobody uses', async () => {
     await mount(designed);
     openDelete();
@@ -543,6 +572,19 @@ describe('what the first step names', () => {
     openDelete('lib-1');
     expect(dialog()).not.toHaveTextContent('recording');
     expect(dialog()).not.toHaveTextContent('copies');
+  });
+
+  it('names no recording for a revoked clone: Revoke has erased it', async () => {
+    await mount(revoked);
+    openDelete('lib-gone');
+    expect(dialog()).not.toHaveTextContent('recording');
+  });
+
+  it('still names the copies of a revoked clone', async () => {
+    await mount(revoked, { ...copy('lib-c1', 'Gran soft'), clonedFrom: 'lib-gone' });
+    openDelete('lib-gone');
+    expect(dialog()).not.toHaveTextContent('recording');
+    expect(dialog()).toHaveTextContent('Its copies are deleted too: Gran soft.');
   });
 
   it('does not say a saved copy takes a recording with it', async () => {
