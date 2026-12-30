@@ -2854,6 +2854,11 @@ export interface paths {
          *     of `<book-title-slug>.portable.zip`. The bytes are
          *     byte-deterministic across runs for a fixed input (MANIFEST
          *     `exportedAt` aside).
+         *
+         *     The server also keeps a copy in the book's `exports/` folder. When
+         *     the cast was confirmed but the bundle has no `cast.json`, the
+         *     download is still served, no copy is written (an earlier one stays
+         *     as it was) and `X-Backup-Missing-Cast` is set.
          */
         get: operations["exportPortableBook"];
         put?: never;
@@ -7156,6 +7161,43 @@ export interface components {
              *     disk and cannot set, change or clear it; re-analysis keeps it.
              */
             sharedVoiceId?: string;
+            /**
+             * @description Written by the server only: which voice values on this row came
+             *     through the link in `matchedFrom` (plan 317, #6608). A value that
+             *     differs from it is the character's own. Ignored in a request.
+             */
+            readonly linkedVoice?: {
+                from: {
+                    bookId: string;
+                    characterId: string;
+                };
+                voiceUuid?: string;
+                /** @enum {string} */
+                ttsEngine?: "coqui" | "gemini" | "piper" | "kokoro" | "qwen";
+                voiceStyle?: string;
+                slots?: {
+                    coqui?: {
+                        name?: string;
+                        libraryUuid?: string;
+                    };
+                    piper?: {
+                        name?: string;
+                        libraryUuid?: string;
+                    };
+                    kokoro?: {
+                        name?: string;
+                        libraryUuid?: string;
+                    };
+                    gemini?: {
+                        name?: string;
+                        libraryUuid?: string;
+                    };
+                    qwen?: {
+                        name?: string;
+                        libraryUuid?: string;
+                    };
+                };
+            };
             tone?: {
                 warmth?: number;
                 pace?: number;
@@ -14334,6 +14376,8 @@ export interface operations {
                 headers: {
                     /** @description attachment; filename="<slug>.portable.zip" */
                     "Content-Disposition"?: string;
+                    /** @description Present only when the bundle lacks a confirmed cast. Says whether an earlier copy was on disk and was kept. */
+                    "X-Backup-Missing-Cast"?: "older-copy-kept" | "no-older-copy";
                     [name: string]: unknown;
                 };
                 content: {

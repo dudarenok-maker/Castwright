@@ -86,6 +86,8 @@ import {
   type SentenceRemap,
 } from './restructure.js';
 import { writeJsonAtomic } from './state-io.js';
+import { onRecheck } from './rename-optional.js';
+import { readStateJsonOnRecheck } from './state-migrate.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
 import type { BookStateJson } from './scan.js';
 
@@ -216,7 +218,9 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
       if (!journal) return discard('journal unreadable');
 
       // b. state.json
-      const state = await readBookStateOrThrow(bookDir);
+      /* #6714 -- both reads below look twice: one missed file discards the
+         journal for good, and a backup then ships the old edits. */
+      const state = await readBookStateOrThrow(bookDir, readStateJsonOnRecheck);
       if (!state) return 'none';
 
       // c. did the restructured state land, and is it still that state?
@@ -226,7 +230,10 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
       if (!landed) return discard('state.json did not land or chapters changed');
 
       // d. are the edits still the pre-restructure ones?
-      const editsRead = await readEditsForHintsCheck(bookDir);
+      const editsRead = (await onRecheck(async () => {
+        const read = await readEditsForHintsCheck(bookDir);
+        return read.kind === 'absent' ? null : read;
+      })) ?? { kind: 'absent' as const };
       if (editsRead.kind !== 'ok' || editsRead.sha256 !== journal.editsSha256) {
         return discard('edits rewritten or replaced since');
       }
