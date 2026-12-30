@@ -65,17 +65,20 @@ export function PrimaryButton({
 
 type CheckboxAccent = 'magenta' | 'peach' | 'ink';
 
-const CHECKBOX_ACCENT_CLASSES: Record<CheckboxAccent, { checked: string; unchecked: string }> = {
+const CHECKBOX_ACCENT_CLASSES: Record<CheckboxAccent, { checked: string; unchecked: string; mark: string }> = {
   magenta: {
     checked: 'border-magenta bg-magenta',
+    mark: 'text-white',
     unchecked: 'border-ink/25 peer-hover:border-magenta/50 peer-focus-visible:ring-magenta/30',
   },
   peach: {
     checked: 'border-peach bg-peach',
+    mark: 'text-white',
     unchecked: 'border-ink/25 peer-hover:border-peach/50 peer-focus-visible:ring-peach/30',
   },
   ink: {
     checked: 'border-ink bg-ink',
+    mark: 'text-canvas',
     unchecked: 'border-ink/25 peer-hover:border-ink/50 peer-focus-visible:ring-ink/30',
   },
 };
@@ -150,7 +153,7 @@ export function Checkbox({
           checked ? accentClasses.checked : accentClasses.unchecked
         }`}
       >
-        {checked && <IconCheck className="h-3.5 w-3.5 text-white" strokeWidth={3} />}
+        {checked && <IconCheck className={`h-3.5 w-3.5 ${accentClasses.mark}`} strokeWidth={3} />}
       </span>
     </span>
   );
