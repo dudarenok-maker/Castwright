@@ -5,6 +5,7 @@ import { manuscriptSlice, manuscriptActions, type ManuscriptState } from './manu
 import { isChapterReassignedSinceRender } from '../lib/stale-chapters';
 import type { Sentence } from '../lib/types';
 import { start } from './manuscript-slice.test-helpers';
+import { castActions } from './cast-slice';
 
 const sentences = (
   xs: Array<Partial<Sentence> & { id: number; text: string; characterId: string }>,
@@ -1626,5 +1627,28 @@ describe('applyChapterRestructure carries mergedAwayKeys where sentence ids are 
     expect(
       run(['1:2', '2:3', '9:1'], [r(1, 1, 1, 1), r(1, 3, 1, 2), r(2, 1, 2, 1), r(2, 2, 2, 2)]),
     ).toEqual(['2:3']);
+  });
+});
+
+/* #5609 — the server gives the source's lines to the target; the page's next save sends
+   every sentence, so a line it still holds under the source id would write that id back. */
+describe('manuscriptSlice — a character merge renames the speaker of each line (#5609)', () => {
+  const line = (id: number, characterId: string) =>
+    ({ chapterId: 1, id, text: `s${id}`, characterId }) as Sentence;
+
+  it('gives the source lines to the target, in the lines and in the bulk undo', () => {
+    const next = manuscriptSlice.reducer(
+      {
+        ...manuscriptSlice.getInitialState(),
+        sentences: [line(1, 'eliza'), line(2, 'narrator'), line(3, 'marcus')],
+        lastBulkReassign: {
+          targetLabel: 'Marcus',
+          moves: [{ chapterId: 1, sentenceId: 3, prevCharacterId: 'eliza' }],
+        },
+      },
+      castActions.applyMerge({ characters: [], sourceId: 'eliza', targetId: 'halloran' }),
+    );
+    expect(next.sentences.map((s) => s.characterId)).toEqual(['halloran', 'narrator', 'marcus']);
+    expect(next.lastBulkReassign!.moves[0].prevCharacterId).toBe('halloran');
   });
 });

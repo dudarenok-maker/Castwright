@@ -31,6 +31,7 @@ import { changeLogActions } from './change-log-slice';
 import { notificationsActions } from './notifications-slice';
 import { retryQueueEntry } from './queue-thunks';
 import { queueActions } from './queue-slice';
+import { bookMetaActions } from './book-meta-slice';
 import { refreshChapterAfterPendingTake } from './chapter-take-refresh';
 import { isTakeDetailsPending } from '../lib/take-details-pending';
 import type { ActiveStreamSnapshot, ChaptersState } from './chapters-slice';
@@ -339,6 +340,7 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
          store, not over any view's props, so generation continues after the
          Generate view unmounts. */
       getChapters: () => store.getState().chapters.chapters,
+      holdsBook: () => selectHoldsChapterRows(store.getState(), bookId),
       /* Each stream binds its own composite key so a tick is always
          attributable to the right (book, chapter) even with several streams
          running. */
@@ -385,6 +387,13 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
         handle.replayPending.delete(ev.chapterId) &&
         store.getState().chapters.chapters.find((c) => c.id === ev.chapterId)?.state === 'done';
       dispatch(chaptersActions.applyGenerationTick(replayed ? { ...ev, replayed } : ev));
+    } else if (
+      ev.type === 'chapter_complete' ||
+      (ev.type === 'chapter_failed' && isTakeDetailsPending(ev))
+    ) {
+      /* #5609 — a read of this book under way may predate the render, and this
+         tick cannot be applied: mark it, so the loader reads again. */
+      dispatch(bookMetaActions.markNeedsFullRead({ bookId: handle.bookId }));
     }
     handleTickFor(key, ev);
   };

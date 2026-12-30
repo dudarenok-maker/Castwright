@@ -90,7 +90,7 @@ const TONES: Record<ModelControlState, Tone> = {
     pill: 'bg-white/70 text-ink/60 border border-ink/10',
     dot: 'bg-ink/30',
     pulse: false,
-    button: 'bg-peach text-ink hover:bg-peach/90',
+    button: 'bg-peach text-on-peach hover:bg-peach/90',
   },
   loading: {
     pill: 'bg-amber-50 text-amber-700 border border-amber-200',
