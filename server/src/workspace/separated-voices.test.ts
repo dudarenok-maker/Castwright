@@ -8,13 +8,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const statFault = vi.hoisted(() => ({ code: null as string | null }));
+const readFault = vi.hoisted(() => ({ once: false }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const stat = (async (...args: Parameters<typeof actual.stat>) => {
     if (statFault.code) throw Object.assign(new Error('injected stat failure'), { code: statFault.code });
     return actual.stat(...args);
   }) as typeof actual.stat;
-  return { ...actual, stat, default: { ...actual, stat } };
+  /* #6677 -- the next read does not see the record. */
+  const readFile = (async (...args: Parameters<typeof actual.readFile>) => {
+    if (readFault.once) {
+      readFault.once = false;
+      throw Object.assign(new Error('injected read failure'), { code: 'ENOENT' });
+    }
+    return actual.readFile(...args);
+  }) as typeof actual.readFile;
+  return { ...actual, stat, readFile, default: { ...actual, stat, readFile } };
 });
 
 let workspaceRoot: string;
@@ -113,6 +122,16 @@ describe('separated-voices', () => {
 
     await mod.recordSeparatedVoice('uAlready');
     expect(await mod.markDeclineSeparatedVoice('uAlready')).toBeUndefined();
+  });
+
+  it('#6677: a record hidden for one look is flagged, not overwritten', async () => {
+    const own = { bookId: 'b1', editEpoch: 'e1' };
+    await mod.recordSeparatedVoice('uHidden', own);
+    readFault.once = true;
+    await mod.markDeclineSeparatedVoice('uHidden');
+    expect(readFault.once).toBe(false); // the fault fired
+    expect(await mod.isOwnSeparatedVoice('uHidden', own)).toBe(true);
+    expect(mod.isDeclineSeparatedVoiceSync('uHidden', false)).toBe(true);
   });
 
   it('#4104: an unconfirmed record for a book with no bookId is an unnamed stamp, not a "Don\'t reuse" one', async () => {
