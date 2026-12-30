@@ -59,6 +59,7 @@ const SPEECH_OPENERS = words(
   'а но да или либо что чтобы кто это этот эта эти то тот та те так такой такая такие как словно будто если раз потому поэтому значит ведь вот ну все всё вся весь там где куда когда пока хотя хоть даже нет можно надо нужно который которая которое которые иначе лучше зато',
 );
 const RELATIVE_RE = /^\s*(?:(?:в|во|о|об|на|с|со|из|от|к|ко|за|у|по|для|до|над|под)\s+)?(?:что|чего|чему|чем|кто|кого|кому|кем|ком|котор\p{L}+|где|куда|откуда|когда|пока|как|сколько|чей|чья|чьё|чьи|если)(?!\p{L})/iu;
+const WHICH_RE = /^(?:\p{L}{1,3}\s+)?котор/iu;
 const TO_THE_LISTENER = words(
   'ты тебя тебе тобой тобою вы вас вам вами твой твоя твоё твое твои твоего твоей твоих твоим твою ваш ваша ваше ваши вашего вашей ваших вашим вашу',
 );
@@ -68,10 +69,13 @@ const PRONOUN_SUBJECTS = words('он она они я');
    the speech itself is the subject. */
 const HEARD = words('вырвалось раздалось послышалось прозвучало донеслось слышалось');
 
+const SUBJECT_REACH = 300;
+
 /** Whether the speech so far is a subject with a relative clause and no predicate (`Тот,
-    кто это придумал,`), so that a verb behind the dash is its own. */
+    кто это придумал,`), so that a verb behind the dash is its own. Only its end is read: a
+    damaged book can hold a chapter in one line. */
 function awaitsPredicate(speech: string): boolean {
-  const clauses = /[^.!?…]*$/u.exec(speech)![0].split(/[,;:—–]/u);
+  const clauses = /[^.!?…]*$/u.exec(speech.slice(-SUBJECT_REACH))![0].split(/[,;:—–]/u);
   const head = clauses.slice(0, -1).join(' ').toLowerCase().match(/\p{L}+/gu) ?? [];
   if (!head.length || !RELATIVE_RE.test(clauses.at(-1)!)) return false;
   return !head.some(
@@ -99,7 +103,42 @@ const VERB_REACH = 9;
 
 /* Adverb phrases made of words that open a clause elsewhere. */
 const ADVERB_PHRASE_RE =
-  /^(?:как ни в ч[её]м не бывало|то и дело|то ли|как бы|так же|тут же|вс[её] (?:ещё|еще|так же|тем же|с тем же|с той же))(?!\p{L})/u;
+  /^(?:как ни в ч[её]м не бывало|как (?:всегда|обычно|прежде|можно|эхо)|что (?:было|есть) сил\p{L}*|то и дело|то ли|как бы|так же|тут же|вс[её] (?:ещё|еще|так же|тем же|с тем же|с той же))(?!\p{L})/u;
+
+/* What can open an adverb phrase in front of the author's verb (`даже не обернувшись,
+   сказал`), unless it stands directly before that verb (`как сказал лесник`). */
+const PHRASE_OPENERS = words('даже словно будто как так всё все вся весь чтобы');
+/* `как мне сказал лесник`: the speech quotes somebody. */
+const AS_SAID_RE = /^как(?:\s+(?:и|мне|тебе|ему|ей|нам|вам|им|уже|потом|тогда|раньше|вчера|сегодня|верно|правильно))*$/iu;
+/* Conjunctions a clause of the speech opens with, besides the relative ones. */
+const CLAUSE_OPENERS = words('раз потому поэтому хотя иначе зато');
+/* A name in one of these cases is no subject; the cast list decides where it can. */
+const OBLIQUE_NAME_RE = /(?:[уюые]|ом|ем|ами|ями)$/u;
+
+/** The index of a verb of saying with its subject right behind it (`сказала Вера`,
+    `ответил он`) in the first sentence of a piece, or -1. */
+function saidAt(sentence: string, toks: Word[], isSaying: (word: string) => boolean, index: NameIndex): number {
+  return toks.findIndex((verb, i) => {
+    const subject = toks[i + 1];
+    if (!subject || subject.end > sentence.length || isCapital(verb) || !isSaying(verb.lower)) return false;
+    if (!/^\s+$/u.test(sentence.slice(verb.end, subject.start))) return false;
+    const pronoun = PRONOUN_SUBJECTS.has(subject.lower);
+    if (!pronoun && !(isCapital(subject) && isNominative(subject, index))) return false;
+    const before = toks[i - 1]?.lower ?? '';
+    if (!isPast(verb.lower) && !PRESENT_3RD_RE.test(verb.lower) && subject.lower !== 'я') return false;
+    if ((SPEECH_OPENERS.has(before) && !/^(?:так|вс[её])$/u.test(before)) || PRONOUN_SUBJECTS.has(before) || /^(?:ты|вы|мы)$/u.test(before)) return false;
+    const clause = sentence.slice(sentence.lastIndexOf(',', verb.start) + 1, verb.start).trim();
+    if (/^как(?!\p{L})/u.test(clause)) return !AS_SAID_RE.test(clause);
+    return (
+      ADVERB_PHRASE_RE.test(clause) || !(RELATIVE_RE.test(clause) || CLAUSE_OPENERS.has(wordsOf(clause)[0]?.lower))
+    );
+  });
+}
+
+function isNominative(name: Word, index: NameIndex): boolean {
+  const inCast = index.stems.has(index.conventions.nameStemmer(name.lower));
+  return inCast ? namesCastMember(name, index) : !OBLIQUE_NAME_RE.test(name.lower);
+}
 
 /** The index of the author's verb among the words of a piece that opens in lower case.
     Behind `!` or `?` only the first word can show the piece to be speech that goes on. */
@@ -136,6 +175,22 @@ export function ruDialoguePieces(
       from: m.index + m[0].length,
     }));
 
+  const isSaying = (word: string) => isTagVerb(word) || hasStem(word, listedStems, index);
+
+  const saysNext = (toks: Word[], i: number) =>
+    toks[i] !== undefined && isPast(toks[i].lower) && isSaying(toks[i].lower);
+  /** `даже не обернувшись, сказал старик`: a verb of saying opens the clause behind the phrase. */
+  const phraseThenSaying = (sentence: string, toks: Word[]): boolean => {
+    if (!PHRASE_OPENERS.has(toks[0].lower)) return false;
+    const verb = toks.findIndex(
+      (w, k) =>
+        PRONOUN_SUBJECTS.has(w.lower) ||
+        isCapital(w) ||
+        (saysNext(toks, k) && /,\s*$/u.test(sentence.slice(0, w.start))),
+    );
+    return verb > 0 && saysNext(toks, verb);
+  };
+
   /** What the piece behind seam `i` is, read as the author's words; null keeps it speech. */
   const authorPiece = (i: number, capitals: boolean): RuPiece['names'] | null => {
     const seam = seams[i];
@@ -155,25 +210,32 @@ export function ruDialoguePieces(
       return verb ? 'describes' : null;
     }
 
-    /* `— спросил Егор, но … не до тебя, мол`: a verb of saying with its subject is the tag,
-       whoever is meant behind it. */
-    const saidBy =
-      isCapital(toks[1]) &&
-      /^\s+$/u.test(piece.slice(toks[0].end, toks[1].start)) &&
-      hasStem(toks[0].lower, speechVerbStems, index);
+    /* A verb of saying with its subject is the tag, whatever else the sentence holds
+       (`— даже не обернувшись, сказал Егор`, `— спросил Егор, но … не до тебя, мол`). */
+    const saidBy = saidAt(sentence, toks, isSaying, index) >= 0;
     if (!saidBy && toks.some((w) => w.start < sentence.length && TO_THE_LISTENER.has(w.lower))) return null;
+    /* `— Лодка, — о которой говорил лесник, — утонула` */
+    if (!saidBy && WHICH_RE.test(piece)) return null;
     /* The opening that has always named a speaker, wherever the piece holds its verb. */
-    const listed = CLASSIC_MARK_RE.test(text.slice(0, seam.at)) && hasStem(piece, listedStems, index);
+    const listed = CLASSIC_MARK_RE.test(text.slice(Math.max(0, seam.at - 9), seam.at)) && hasStem(piece, listedStems, index);
     const first = toks[0].lower;
-    const opensSpeech = SPEECH_OPENERS.has(first) && !(seam.sentenceEnd && LOOSE_OPENERS.has(first));
-    if (listed && !opensSpeech && hasStem(sentence, listedStems, index)) return 'listed';
+    const phrased = phraseThenSaying(sentence, toks);
+    const opensSpeech =
+      SPEECH_OPENERS.has(first) &&
+      !ADVERB_PHRASE_RE.test(piece) &&
+      !(seam.sentenceEnd && (LOOSE_OPENERS.has(first) || (/^т(?:от|а|е)$/u.test(first) && saysNext(toks, 1)))) &&
+      !phrased;
+    if (listed && (saidBy || !opensSpeech) && hasStem(sentence, listedStems, index)) return 'listed';
     /* The author hardly ever asks or cries out (`— Как? — уже ушли?`), except what somebody
        in the scene thinks, behind a colon. */
     if (/^[^.!?…:]*[?!]+[»"”’)\]]*\s*$/u.test(piece)) return null;
     if (introduces && toks.some((w) => isPast(w.lower) || isTagVerb(w.lower)))
       return listed ? 'listed' : 'describes';
     const verb = verbAt(piece, toks, /[!?]/u.test(seam.mark), isTagVerb);
+    if (saidBy) return namesItsSubject(piece, toks, 0, index) ? 'subject' : 'describes';
+    if (phrased) return 'describes';
     if (verb < 0 || first === 'и') return null;
+    if (beginsAgain(text.slice(Math.max(openLen, seam.at - SUBJECT_REACH), seam.at), toks)) return null;
     if (!seam.sentenceEnd) {
       const closed = next?.mark === ',';
       const neuter = /ло(?:сь)?$/u.test(toks[verb].lower) && !HEARD.has(toks[verb].lower);
@@ -190,19 +252,21 @@ export function ruDialoguePieces(
   };
 
   /** Who the piece behind seam `i` says is speaking, when it opens as a tag does: in lower
-      case, with a verb of saying after four words at most (`тихо и грустно сказала Элли`). */
+      case, with a verb of saying that has its subject behind it, or that stands after four
+      words at most (`тихо и грустно сказала соседка`). */
   const sayingClause = (i: number): 'pronoun' | 'name' | 'other' | null => {
     const seam = seams[i];
     const piece = text.slice(seam.from, seams[i + 1]?.at ?? text.length);
     if (!/^\p{Ll}/u.test(piece) || !authorPiece(i, false)) return null;
     const toks = wordsOf(piece);
-    const verb = verbAt(piece, toks, /[!?]/u.test(seam.mark), isTagVerb);
-    if (verb < 0 || verb > 4 || toks.slice(0, verb).some((w) => PRONOUN_SUBJECTS.has(w.lower))) return null;
-    const { lower } = toks[verb];
-    if (!isTagVerb(lower) && !hasStem(lower, listedStems, index)) return null;
+    const said = saidAt(/^[^.!?…]*/u.exec(piece)![0], toks, isSaying, index);
+    const verb = said >= 0 ? said : verbAt(piece, toks, /[!?]/u.test(seam.mark), isTagVerb);
+    if (verb < 0 || (said < 0 && verb > 4) || toks.slice(0, verb).some((w) => PRONOUN_SUBJECTS.has(w.lower))) return null;
+    if (!isSaying(toks[verb].lower)) return null;
     const subject = toks[verb + 1];
     if (subject && PRONOUN_SUBJECTS.has(subject.lower)) return 'pronoun';
-    return namesCastMember(subject, index) ? 'name' : 'other';
+    /* `сказала Вера`, `сказала тётя Вера` */
+    return toks.slice(verb + 1, verb + 3).some((w) => namesCastMember(w, index)) ? 'name' : 'other';
   };
 
   /** Whether the piece behind seam `i`, read as the author's, was speech after all, now that
@@ -213,7 +277,7 @@ export function ruDialoguePieces(
     if (!saying) return false;
     const toks = wordsOf(text.slice(seams[i].from, seams[i + 1].at));
     if (toks.length === 1) return true;
-    if (names !== 'listed') return saying !== 'other';
+    if (names !== 'listed' && !toks.some((w) => isTagVerb(w.lower))) return saying !== 'other';
     return saying === 'name' && !toks.some((w) => isCapital(w) || PRONOUN_SUBJECTS.has(w.lower));
   };
 
@@ -266,6 +330,13 @@ export function ruDialoguePieces(
   /* Turns run together in one line (a damaged book): `— Он уехал.` is then as well an
      answer, and only the pieces in lower case are the author's for sure. */
   return whole.undecided > 1 ? read(false).pieces : whole.pieces;
+}
+
+/** `Он… — он утонул`: the piece opens with all the words of the sentence broken off before it. */
+function beginsAgain(speech: string, toks: Word[]): boolean {
+  if (!/(?:,|…|\.\.)$/u.test(speech)) return false;
+  const broken = wordsOf(/[^.!?…]*$/u.exec(speech.replace(/[.…,]+$/u, ''))![0]);
+  return broken.length > 0 && broken.every((w, i) => w.lower === toks[i]?.lower);
 }
 
 /* What may follow the subject: nothing that could be the subject itself, with the name

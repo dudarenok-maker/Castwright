@@ -94,6 +94,59 @@ describe('ru dash lines — the author starts (#6593)', () => {
   });
 });
 
+describe('ru dash lines — a verb of saying with its subject is the tag (#6593)', () => {
+  it.each([
+    ['— Нет, — даже не взглянув на него, сказала Вера.', 'vera'],
+    ['— Нет! — даже не обернувшись, крикнул Игнат.', 'ignat'],
+    ['— Да, — словно извиняясь, сказал Игнат.', 'ignat'],
+    ['— Ничего, — как всегда спокойно ответил Игнат.', 'ignat'],
+    ['— Да, — как можно спокойнее ответил Игнат.', 'ignat'],
+    ['— Не знаю, — вся дрожа, прошептала Вера.', 'vera'],
+    ['— Да, — как эхо повторил Игнат.', 'ignat'],
+    ['— Пора, — чтобы не молчать, пробормотал Игнат.', 'ignat'],
+    ['— Пора, — так же тихо, но не глядя на лесника, сказала Вера.', 'vera'],
+    ['— Садитесь, — сухо сказала Вера, снова перейдя на «вы».', 'vera'],
+    ['— Да, — кивнул Игнат, словно говоря: ты прав.', 'ignat'],
+  ])('names its speaker: %s', (line, id) => {
+    expect(kinds(line)).toBe('SA');
+    expect(spansOf(line)[0].speaker).toEqual({ characterId: id, source: 'tag-name' });
+  });
+
+  it.each([
+    '— Пойдём, — сказал он, неожиданно перейдя на «ты».',
+    '— Нет, — даже не обернувшись, сказал старик.',
+    '— Нет, — как всегда спокойно ответил старик.',
+    '— Нет, — словно не слыша её, продолжал старик.',
+    '— Нет, — будто ничего не случилось, сказала мать.',
+    '— Он уехал, — так сказал он.',
+    '— Помоги! — что было сил закричал он.',
+    '— Готов? — тот кивнул.',
+  ])('also where nobody in the cast is named: %s', (line) => expect(kinds(line)).toBe('SA'));
+
+  it.each([
+    '— Лодка, — как сказал Игнат, — дырявая.',
+    '— Лодка, — как мне сказал Игнат, — дырявая.',
+    '— Лодка, — о которой вчера говорил Игнат, — утонула.',
+    '— Я ждала, — а он сказал Вере правду.',
+    '— Я ждала, — а потом сказал Игнату правду.',
+    '— Я ждала, — ты сказал Вера придёт.',
+    '— Спроси Игната, — тот сказал правду.',
+  ])('but not in a clause of the speech itself: %s', (line) => expect(kinds(line)).toMatch(/^S+$/));
+
+  it('leaves such a tag to the narrator in a conversation', () => {
+    const lines: [string, string][][] = [
+      [['— Готов?', 'vera'], ['— спросила Вера.', 'narrator']],
+      [['— Готов,', 'ignat'], ['— ответил Игнат.', 'narrator']],
+      [['— Опять без меня,', 'elli'], ['— даже не обернувшись, сказала Элли.', 'narrator']],
+      [['— Опять,', 'ignat'], ['— ответил Игнат.', 'narrator']],
+      [['— Идём,', 'vera'], ['— сказала Вера.', 'narrator']],
+    ];
+    const answers = lines.flat();
+    const body = lines.map((l) => l.map(([text]) => text).join(' ')).join('\n');
+    expect(examined(body, answers).map((s) => s.characterId)).toEqual(answers.map(([, id]) => id));
+  });
+});
+
 describe('ru dash lines — speech resumes inside the author piece (#6593)', () => {
   it.each([
     ['behind a comma', '— Лодка, — сказал он, — а весло где?', 'SAS'],
@@ -117,6 +170,8 @@ describe('ru dash lines — what stays speech (#6593)', () => {
     ['an address to somebody', '— Садись. — Ты опоздала на час.'],
     ['a pronoun and its verb', '— Это наш лесник, — он приехал вчера.'],
     ['a phrase as somebody put it', '— Лодка, — как сказал лесник, — дырявая.'],
+    ['a word begun again', '— Он… — он утонул.'],
+    ['two words begun again', '— Лодка… Я не… — я не увидела.'],
     ['a question', '— Садись. — Кто опоздал на час?'],
     ['turns run together in one line', '— Где Пётр? — Он уехал. — Куда? — В город. — Давно? — Вчера.'],
   ])('%s', (_, line) => expect(kinds(line)).toMatch(/^S+$/));
@@ -133,6 +188,8 @@ describe('ru dash lines — the tag behind a piece that looks like the author (#
     ['— Он… — ответил, — сказала Вера.', 'vera'],
     ['— Нет! — обрадовалась Вера, — сказала Элли.', 'elli'],
     ['— Я… — добавила соли, — сказала Элли.', 'elli'],
+    ['— Я… — забыла весло, — сказала тётя Вера.', 'vera'],
+    ['— Я… — забыла весло, — даже не обернувшись, сказала Элли.', 'elli'],
     ['— Там… — стояла лодка, — тихо и грустно сказала Элли.', 'elli'],
   ])('is still the tag, and what stood before it is speech: %s', (line, id) => {
     expect(kinds(line)).toBe('SA');
@@ -152,6 +209,7 @@ describe('ru dash lines — the tag behind a piece that looks like the author (#
   it.each([
     ['two clauses of the author', '— Снег! — просияла Вера, — сказала она и засмеялась.', 'SA'],
     ['a verb of saying the tables lack', '— Снег! — заверил её лесник, — говорили тихо.', 'SAS'],
+    ['speech behind a verb only the longer list holds', '— Когда я спросил, — продолжал Игнат, — ответила Вера, а не отец.', 'SAS'],
     ['speech behind a tag that names somebody', '— Вчера, — сказал Игнат, — говорила Вера другое.', 'SAS'],
     ['speech that opens with such a verb', '— Вера, — кивнул Игнат, — говорила другое.', 'SAS'],
     ['the same behind a verb no list holds', '— Вера, — поморщился он, — говорила другое.', 'SAS'],
@@ -184,6 +242,13 @@ describe('ru dash lines — an importer tag inside the line (#6593)', () => {
     expect(kinds(line)).toBe(want);
     expect(spansOf(line).map((s) => s.speaker)).toEqual(spansOf(bare).map((s) => s.speaker));
   });
+});
+
+it('reads a very long line in time that grows with its length (#6593)', () => {
+  const line = '— ' + 'Тот, кто пришёл, — молчал, лес шумел. '.repeat(3000);
+  const from = performance.now();
+  kinds(line);
+  expect(performance.now() - from).toBeLessThan(3000);
 });
 
 describe('ru dash lines — who speaks (#6593)', () => {
@@ -223,6 +288,7 @@ describe('ru dash lines — who speaks (#6593)', () => {
   it.each([
     ['— Снег! — просияла Вера. — Бегом!', 'vera'],
     ['— Снег, — удивился Игнат и выглянул в окно.', 'ignat'],
+    ['— Снег, — сообщила Вера.', 'vera'],
   ])('a verb with its subject right behind it names the speaker, weakly: %s', (line, id) => {
     for (const s of spansOf(line).filter((x) => x.kind === 'speech'))
       expect(s.speaker).toEqual({ characterId: id, source: 'tag-name', strength: 'weak' });

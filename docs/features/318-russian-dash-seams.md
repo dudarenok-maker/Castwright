@@ -25,7 +25,10 @@ A Russian line of dialogue puts speech and narration in one paragraph, with only
 `ruDialoguePieces` walks through a dash line and decides at each dash whether the text switches.
 
 1. Only a dash behind `, ; : . ! ? …` can switch (closing quotes may stand between). A dash behind a bare word never does.
-2. In speech, a lower-case piece is narration when a finite verb stands within 9 words. It stays speech when a clause opener (`а`, `но`, `что`, `если` and others) comes before the verb, or its first sentence has a second-person word. A second-person word does not count when the piece opens with a listed verb of saying and a capitalised word right behind it, its subject: `— Течёт? — спросил Егор, но лесник отмахнулся: не до тебя, мол.` Behind `!` and `?`, only a clause opener as the first word counts.
+2. In speech, a lower-case piece is narration when a finite verb stands within 9 words. It stays speech when a clause opener (`а`, `но`, `что`, `если` and others) comes before the verb, or its first sentence has a second-person word. Behind `!` and `?`, only a clause opener as the first word counts.
+   - **A verb of saying with its subject right behind it is the tag**, wherever it stands in the first sentence and whatever stands around it: `— Течёт? — спросил Егор, но лесник отмахнулся: не до тебя, мол.`, `— Идём, — даже не обернувшись, сказала Вера.` The subject is a pronoun or a capitalised word in the nominative. The verb does not count when a clause opener or another subject stands directly before it (`— Поздно, — как сказал Игнат, — и темно.`), or when it belongs to a relative or conjunction clause (`— Лодка, — о которой говорил он, — утонула.`).
+   - Phrases such as `как всегда`, `как можно тише`, `что было сил`, `даже не обернувшись,` open a tag, not a clause of the speech, when the author's verb follows. So does `тот`, `та` or `те` with a verb of saying or a listed action behind `!`, `?` or `…` (`— Готов? — тот кивнул.`).
+   - A piece that begins again with the words broken off before the dash stays speech: `— Он… — он утонул.`
 3. Behind a comma there is more doubt. A relative clause that still awaits its predicate stays speech. So does a piece with a neuter verb, or with a pronoun subject before the verb, unless a comma and dash close it.
 4. A capitalised piece is narration when it has a past-tense verb and no second-person word, and does not end in `?` or `!`.
 5. A piece that ends in a colon and dash, with a past-tense verb or a verb of saying, is narration that introduces speech.
@@ -33,9 +36,9 @@ A Russian line of dialogue puts speech and narration in one paragraph, with only
 7. A lower-case piece that is one sentence and ends in `?` or `!` stays speech (`— Как? — уже ушли?`), unless it holds a listed verb of saying or a colon.
 8. Speech that pauses at a dash can look like narration: `— Я… — забыла, — сказала Элли.` When the next piece opens in lower case with a verb of saying, the piece before it was speech after all, and the line's tag stays a tag. This holds when
    - the piece before it is a single word, or
-   - a cast name stands behind the verb, or a pronoun does and the piece before it names no cast member as its subject.
+   - a cast name stands behind the verb, at most one word further (`сказала тётя Вера`), or a pronoun does and the piece before it names no cast member as its subject.
 
-   A piece that has a listed verb of saying itself gives way only when it is a single word, or to a cast name when it has no pronoun or name of its own. Otherwise the dash goes back to speech, as in `— Вчера, — сказал Игнат, — говорила Вера другое.`
+   A piece that has a verb of saying itself, from either of the parser's two lists, gives way only when it is a single word, or to a cast name when it has no pronoun or name of its own. Otherwise the dash goes back to speech, as in `— Вчера, — сказал Игнат, — говорила Вера другое.`
 9. When two or more dashes behind a sentence end stay undecided in one line, several turns have run together. Capitalised pieces behind a full stop are then not cut.
 
 **Who speaks:**
@@ -65,7 +68,18 @@ The rules were written on 10 books. The other books were set aside before that a
 
 **Rules 7 and 8**, and rule 12 inside a line, were added after the review of the pull request. Both sets of books were scored again after that, with no change. Of the 15,971 dash lines in the 10 tuning books, 2 are cut differently: one better, one neither better nor worse (it is wrong both ways).
 
-**Tags read as speech.** The whole text of the set-aside books has 1,414 places where a common verb of saying follows a dash. The old parser read 18 of them as speech. After the review fixes it is 4. The exception in rule 2 for a verb of saying with its subject was added after looking at one of those 4, so this count is not an independent check of it. It changes none of the 15,971 dash lines in the tuning books, nor the tuning score.
+**Tags read as speech.** The whole text of the set-aside books has 1,414 places where a common verb of saying follows a dash. The old parser read 18 of them as speech. After the first review fixes it is 4. The count takes only tags whose verb stands right behind the dash, so it says nothing about a tag with words before the verb. The rule for a verb of saying with its subject (rule 2) was added later, after looking at one of those 4, so the count is not an independent check of it. The set-aside books have not been scored since that rule was added; their columns in the table show the score before it.
+
+**Tags the old parser started and this one reads as speech**, whatever their verb and wherever it stands. This count is on the 10 tuning books, with a stand-in cast: 6,155 places in 15,971 dash lines where the old parser starts a tag. Before the rule for a verb of saying with its subject, 22 of them were speech; now 17 are. All 22 were read by hand:
+
+| | Before | Now |
+|---|---|---|
+| Lost tag: words such as an adverb phrase stand before the verb | 5 | 0 |
+| Lost tag: the subject stands before the verb, behind a clause opener | 1 | 1 |
+| Lost tag: the book lacks a dash behind it, and rule 8 takes the tag for a pause | 1 | 1 |
+| No tag there: the speech, or the narration before it, goes on, and the old parser was wrong | 15 | 15 |
+
+The same change cuts or names 7 of the 15,971 lines differently, all 7 better. The tuning score did not change.
 
 Seven of the 8 wrong cuts are in one paragraph, where a character retells a dialogue.
 
@@ -97,6 +111,8 @@ A second check on the set-aside books: 336 cuts that the old rule did not make, 
 
 ## Known limits
 
+- Speech that pauses at a dash is cut as narration when no tag follows and the piece looks like the author's words: `— Я… — забыла весло.`, `— Стой! — кто-то пришёл.`, `— Когда я вернулся, — дом уже сгорел.` Nothing in the line tells the two apart.
+- A tag that opens with a clause opener and has no verb of saying with its subject behind it stays speech: `— Нет, — даже не взглянул на неё Игнат.`, `— Да, — это слово Вера произнесла шёпотом.`
 - `— Куда? — спросили вы.`, narration to the reader, stays speech. The tuning books have no such line to test a rule on.
 - **Narration that the model gave to a character stays with the character when its sentence keeps the dash.** In `— Снег. — Вера распахнула окно. — Бегом!`, with the middle sentence given to Вера as `— Вера распахнула окно.`, `cross-examine.ts` still takes it for a line of dialogue and marks it for review (`dash-line-keep-flag`). The prompt asks for the text word for word, dashes included, so this is a normal answer. The old parser did no better. How often it happens is what on-box row B115 measures.
 - Rule 8 needs a verb of saying in the tag. In `— Я… — забыла, — просияла Элли.` the tag is still read as speech. So is a tag whose speaker is not in the cast, when the pause before it has more than one word (`— Я… — забыла весло, — сказала соседка.`).
