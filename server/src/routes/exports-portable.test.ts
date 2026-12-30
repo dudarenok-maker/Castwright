@@ -32,16 +32,42 @@ const fsMock = vi.hoisted(() => ({
   writeFile: vi.fn(),
   /* #6396: runs before each read, so a test can act while the export is reading. */
   beforeRead: null as null | ((path: string) => Promise<void>),
+  /* #6714: the next `times` reads of a path ending in `name` miss it (OneDrive). */
+  hidden: { name: '', times: 0, skip: 0 },
+  /* The same for `stat`, counted apart. */
+  statHidden: { name: '', times: 0 },
+  hide(path: unknown): boolean {
+    const h = this.hidden;
+    if (!h.times || !String(path).endsWith(h.name)) return false;
+    if (h.skip) return !h.skip--;
+    h.times--;
+    return true;
+  },
 }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const existsSync = (path: Parameters<typeof actual.existsSync>[0]) =>
+    actual.existsSync(path) && !fsMock.hide(path);
+  return { ...actual, existsSync };
+});
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   fsMock.writeFile.mockImplementation(actual.writeFile as never);
   const readFile = async (...args: Parameters<typeof actual.readFile>) => {
+    if (fsMock.hide(args[0])) throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
     const bytes = await actual.readFile(...args);
     await fsMock.beforeRead?.(String(args[0]));
     return bytes;
   };
-  return { ...actual, writeFile: fsMock.writeFile, readFile };
+  const stat = (async (...args: Parameters<typeof actual.stat>) => {
+    const h = fsMock.statHidden;
+    if (h.times && String(args[0]).endsWith(h.name)) {
+      h.times--;
+      throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    }
+    return actual.stat(...args);
+  }) as typeof actual.stat;
+  return { ...actual, writeFile: fsMock.writeFile, readFile, stat };
 });
 
 /* #6396: runs after the export job is registered and before its body, where
@@ -126,6 +152,11 @@ afterAll(() => {
 });
 
 describe('GET /api/books/:bookId/export/portable', () => {
+  /* The book's cast is confirmed: without its file no local copy is written (#6714). */
+  const cast = (): string => join(bookDir, '.audiobook', 'cast.json');
+  beforeAll(() => writeFileSync(cast(), '{"characters":[{"id":"narrator"}]}'));
+  afterAll(() => rmSync(cast()));
+
   it('returns 200 with a zip body + attachment Content-Disposition', async () => {
     const res = await request(app)
       .get(`/api/books/${encodeURIComponent(bookId)}/export/portable`)
@@ -239,6 +270,7 @@ describe('GET /export/portable: sending a large bundle (#6396)', () => {
   let url: string;
 
   beforeAll(async () => {
+    writeFileSync(join(bookDir, '.audiobook', 'cast.json'), '{"characters":[{"id":"narrator"}]}');
     audioBefore = readFileSync(audio());
     writeFileSync(audio(), Buffer.alloc(3 * PIECE, 7));
     const watched = express();
@@ -259,6 +291,7 @@ describe('GET /export/portable: sending a large bundle (#6396)', () => {
   });
 
   afterAll(async () => {
+    rmSync(join(bookDir, '.audiobook', 'cast.json'));
     writeFileSync(audio(), audioBefore);
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
@@ -326,6 +359,8 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
   afterEach(() => {
     fsMock.beforeRead = null;
     jobMock.afterRegistration = null;
+    fsMock.hidden = { name: '', times: 0, skip: 0 };
+    rmSync(file('state.json.bak.1'), { force: true });
     for (const name of NAMES) rmSync(file(name), { force: true });
     writeFileSync(file('state.json'), stateBefore);
     vi.restoreAllMocks();
@@ -415,6 +450,112 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
     const edits = JSON.parse((await zipEntries(res.body)).get('manuscript-edits.json') ?? '{}');
     expect(edits.sentences?.[0]?.chapterId).toBe(2);
     expect(existsSync(file('restructure-edits-journal.json'))).toBe(false);
+  });
+
+  /* Look 0 is the export's own; look 1 is the replay's, which then does nothing. */
+  it.each([
+    [0, 200],
+    [1, 409],
+  ])('never packs stale edits when look %i misses the journal (#6714)', async (skip, status) => {
+    plantUnfinishedChapterChange();
+    fsMock.hidden = { name: 'restructure-edits-journal.json', times: 1, skip };
+    const res = await exportZip();
+    expect(fsMock.hidden.times).toBe(0); // the fault fired
+    expect(res.status).toBe(status);
+    if (status !== 200) return;
+    const edits = JSON.parse((await zipEntries(res.body)).get('manuscript-edits.json') ?? '{}');
+    expect(edits.sentences?.[0]?.chapterId).toBe(2);
+  });
+
+  it('packs the current state when it is missed, not the older backup of it (#6714)', async () => {
+    writeFileSync(file('state.json.bak.1'), stateBefore.replace(TITLE, 'Older Title'));
+    jobMock.afterRegistration = () => {
+      fsMock.hidden = { name: 'state.json', times: 2, skip: 0 };
+    };
+    const res = await exportZip();
+    expect(fsMock.hidden.times).toBe(0);
+    expect(JSON.parse((await zipEntries(res.body)).get('state.json') ?? '{}').title).toBe(TITLE);
+  });
+
+  describe('a confirmed cast that is not there (#6714)', () => {
+    const localDir = (): string => join(bookDir, 'exports');
+    const local = (): string => join(localDir(), 'portable-test-book.portable.zip');
+    const olderCopy = (): void => {
+      mkdirSync(localDir(), { recursive: true });
+      writeFileSync(local(), 'older copy');
+    };
+    beforeEach(() => rmSync(localDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+
+    it('still downloads, keeps the older copy and says so', async () => {
+      olderCopy();
+      const res = await exportZip();
+      expect(res.status).toBe(200);
+      expect(res.headers['x-backup-missing-cast']).toBe('older-copy-kept');
+      expect([...(await zipEntries(res.body)).keys()]).toEqual(
+        expect.arrayContaining(['state.json', 'manuscript.txt', 'audio/01-chapter-one.mp3']),
+      );
+      expect(readdirSync(localDir())).toEqual(['portable-test-book.portable.zip']);
+      expect(readFileSync(local(), 'utf8')).toBe('older copy');
+    });
+
+    it('is not satisfied by the other cast files', async () => {
+      olderCopy();
+      const others = [
+        'cast-id-history.json',
+        'cast-merges.json',
+        'cast-merge-suggestions.json',
+        'cast-reuse-carryover.json',
+      ];
+      for (const name of others) writeFileSync(file(name), '{}');
+      try {
+        const res = await exportZip();
+        expect(res.headers['x-backup-missing-cast']).toBe('older-copy-kept');
+        expect(readFileSync(local(), 'utf8')).toBe('older copy');
+      } finally {
+        for (const name of others) rmSync(file(name), { force: true });
+      }
+    });
+
+    it('writes no local copy when there was none', async () => {
+      const res = await exportZip();
+      expect(res.headers['x-backup-missing-cast']).toBe('no-older-copy');
+      expect(existsSync(local())).toBe(false);
+    });
+
+    it.each([
+      ['its cast file is there', true, true],
+      ['the cast is not confirmed', false, false],
+    ])('replaces the copy and sets no flag when %s', async (_why, hasCast, confirmed) => {
+      olderCopy();
+      if (hasCast) writeFileSync(file('cast.json'), castBytes('narrator'));
+      writeFileSync(
+        file('state.json'),
+        JSON.stringify({ ...JSON.parse(stateBefore), castConfirmed: confirmed }),
+      );
+      const res = await exportZip();
+      expect(res.headers['x-backup-missing-cast']).toBeUndefined();
+      expect(readFileSync(local())).toEqual(res.body);
+    });
+  });
+
+  it.each([
+    ['one look', 1, 200],
+    ['both looks', 2, 500],
+  ])('audio hidden from %s while it is sized (#6714)', async (_looks, times, status) => {
+    const local = join(bookDir, 'exports', 'portable-test-book.portable.zip');
+    mkdirSync(join(bookDir, 'exports'), { recursive: true });
+    writeFileSync(local, 'older copy');
+    writeFileSync(file('cast.json'), castBytes('narrator'));
+    fsMock.statHidden = { name: '01-chapter-one.mp3', times };
+    const res = await exportZip();
+    expect(fsMock.statHidden.times).toBe(0); // the fault fired
+    expect(res.status).toBe(status);
+    if (status === 500) {
+      expect(readFileSync(local, 'utf8')).toBe('older copy');
+    } else {
+      expect([...(await zipEntries(res.body)).keys()]).toContain('audio/01-chapter-one.mp3');
+      expect(readFileSync(local)).toEqual(res.body);
+    }
   });
 
   it('answers 409 when a chapter change is unfinished and another job holds the book', async () => {

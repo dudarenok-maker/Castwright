@@ -9,6 +9,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const writeFlag = vi.hoisted(() => ({ fail: false }));
+/* #6714 -- the next `times` reads of a path ending in `name` miss it (OneDrive). */
+const { fsFault } = vi.hoisted(() => ({ fsFault: { name: '', times: 0 } }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs/promises')>();
+  const readFile = (async (...args: Parameters<typeof real.readFile>) => {
+    if (fsFault.times && String(args[0]).endsWith(fsFault.name)) {
+      fsFault.times--;
+      throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    }
+    return real.readFile(...args);
+  }) as typeof real.readFile;
+  return { ...real, readFile };
+});
 vi.mock('../store/analysis-cache-rebuild.js', () => ({
   refreshCacheFromEdits: vi.fn(async () => 'rebuilt'),
 }));
@@ -152,6 +165,18 @@ describe('restructure edits journal replay (#4227)', () => {
     expect(existsSync(f.journalPath)).toBe(false);
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(refresh.mock.calls[0]![2]).toEqual({ mode: 'replace', carryNoText: f.entry.carryNoText });
+  });
+
+  it.each([
+    ['manuscript-edits.json', 1],
+    ['state.json', 2],
+  ])('J11 keeps the journal when %s is briefly missed (#6714). Red if: the second look is dropped', async (name, times) => {
+    const f = await fixture();
+    landState(f);
+    writeFileSync(`${f.statePath}.bak.1`, JSON.stringify(f.oldState));
+    Object.assign(fsFault, { name, times });
+    await expect(mod.replayRestructureEditsJournal(f.dir, 'test-book')).resolves.toBe('replayed');
+    expect(fsFault.times).toBe(0);
   });
 
   it('J2 carries the merged-away tombstones. Red if: the mergedAwayKeys carry is dropped from the rewrite', async () => {
