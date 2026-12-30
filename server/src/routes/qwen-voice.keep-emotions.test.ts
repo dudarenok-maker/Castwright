@@ -470,6 +470,29 @@ describe('a new base voice: the emotions of the old one go (#6867)', () => {
     expect(await plays('Book Two')).toBe('NEW-VOICE');
   });
 
+  it.each(['the design route', 'a preview and Keep'])('in a confirmed book whose old voice has no file, through %s', async (way) => {
+    writeJson('qwen-k', {});
+    rmSync(qwenVoicePtPath('qwen-k'));
+    writeBook('Book Two', 2, [withEmotions('k', ['angry'])]);
+
+    const res = await WAYS[way]();
+
+    expect(res.status, res.text).toBe(200);
+    expect(readRow('Book Two').voiceUuid).toBe('k');
+    for (const emotion of [undefined, 'angry']) expect(await plays('Book Two', emotion)).toBe('NEW-VOICE');
+  });
+
+  it.each(['the design route', 'a preview and Keep'])('a first voice is not marked as a new one, through %s', async (way) => {
+    rmSync(qwenVoicePtPath('qwen-k'));
+    rmSync(qwenVoicePtPath('qwen-k__angry'));
+    writeBook('Book Two', 2, [designed('k')]);
+
+    const res = await WAYS[way]();
+
+    expect(res.status, res.text).toBe(200);
+    expect(qwenFiles()).toEqual({ 'qwen-k.pt': 'NEW-VOICE' });
+  });
+
   it.each(Object.keys(WAYS))('through %s', async (way) => {
     start();
     const before = bookOne();

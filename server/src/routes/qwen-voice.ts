@@ -3163,6 +3163,14 @@ async function stampLandedVoiceId(staging: string, voiceId: string, voiceUuid: s
   await writeJsonAtomic(path, { ...json, voiceId, ...('voiceUuid' in json ? { voiceUuid: uuid } : {}) });
 }
 
+/* Would a base voice landing at `key` replace one? Yes too when only an emotion file of the old
+   one is left there: it must not play beside the new voice (#6867). One shared recheck. */
+const replacesVoice = (key: string): Promise<boolean> =>
+  onRecheck(async () => {
+    const names = [key, ...VARIANT_EMOTIONS.map((e) => `${key}__${e}`)];
+    return (await Promise.all(names.map((n) => existsNow(qwenVoicePtPath(n))))).some(Boolean);
+  });
+
 /* #4040 — the base at `baseKey` was redesigned: give it a fresh `rev`, which makes
    every emotion variant designed against the old base stale in every book on the
    key (variant-base-rev.ts). When that json cannot be written, each variant's own json is
@@ -3451,7 +3459,7 @@ async function landStagedDesign(
     const sharing = await firstDesignOf(row); // decided before the move creates the file
     /* #4040 — a base design over an existing base is a redesign (decided before the
        move, like `sharing`); a first design, a preview and a variant are not. */
-    const redesign = !p.emotion && !p.preview && (await exists(qwenVoicePtPath(base)));
+    const redesign = !p.emotion && !p.preview && (await replacesVoice(base));
     await whileSaving(voiceId, async () => {
       /* A variant (or its preview) records the base it was rendered against in its
          STAGED json, so the json is complete the moment the move lands it: a copy
@@ -4334,6 +4342,7 @@ qwenVoiceRouter.post(
       }
       /* Nothing at the real key yet: this promote writes its first real file. */
       const firstFile = !(await exists(qwenVoicePtPath(realVoiceId)));
+      const redesign = !firstFile || (await replacesVoice(realVoiceId));
       /* P11-2 — the real key is saving until its json and the mark of a redesign are written
          too: a copy made in between would pair the new voice with the old emotions (#6867). */
       await whileSaving(realVoiceId, async () => {
@@ -4353,9 +4362,9 @@ qwenVoiceRouter.post(
           console.error('[qwen-voice] could not record the promoted key in the voice json', e),
         );
         /* #4040 — a promote over an existing base is a redesign: a fresh `rev` makes
-           every variant designed against the old base stale. A first file has no
+           every variant designed against the old base stale. A first voice has no
            variants of its own to invalidate. */
-        if (!firstFile) await markBaseRedesigned(realVoiceId);
+        if (redesign) await markBaseRedesigned(realVoiceId);
         /* #6429 -- a design of its own: no longer the voice it was copied from. */
         await clearCopiedFrom(realVoiceId).catch((e) =>
           console.error('[qwen-voice] could not drop the copy record from a kept voice', e),
