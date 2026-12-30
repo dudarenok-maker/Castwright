@@ -141,8 +141,8 @@ Result: not run (it needs a `shadow` run).
 Start this only after every local bar holds. Numbering the units does not explain Run 1's bar 2 miss on Gemini (1.7 and 4.4 points over the control), so it may well fail again. The only Gemini calls with the numbered shape are the #6180 pilot's.
 
 1. Set the analyzer engine to Gemini. Do the schema probe (4.1) in `json` and then `schema` mode, with `analyzer.gemini.structuredOutput` set accordingly, applying rule 6 after each (into `probe-json/`, `probe-schema/`). The pass rule is 4.1's: numbers exactly 1..N.
-2. Delete every `*.shadow.json` from the live outbox, then `shadow` to the minimum sample (4.3) with `analyzer.gemini.structuredOutput` at its default `json`, then, after deleting every `*.shadow.json` again, to the same minimum with it at `schema`. `schema` mode needs its own shadow sample: the go bars are read per mode, never pooled across modes (aggregate each mode's runs on their own).
-3. `compact` on *The Coalfall Commission* and one chapter of an English book, with `analyzer.gemini.structuredOutput` at its default `json` and again at `schema` (4.4, `compact`).
+2. Delete every `*.shadow.json` from the live outbox, then `shadow` to the minimum sample (4.3) with `analyzer.gemini.structuredOutput` set to `json` (the default `auto` would send the short reply as `schema`), then, after deleting every `*.shadow.json` again, to the same minimum with it at `schema`. `schema` mode needs its own shadow sample: the go bars are read per mode, never pooled across modes (aggregate each mode's runs on their own).
+3. `compact` on *The Coalfall Commission* and one chapter of an English book, with `analyzer.gemini.structuredOutput` set to `json` and again to `schema` (4.4, `compact`).
 4. Record the same figures as the Group B row, plus any `RECITATION` block in either shape and the runner-retry count in `json` mode.
 
 Pass: the same go bars; no new block reason. Take the result to the owner either way.

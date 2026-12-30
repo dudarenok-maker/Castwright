@@ -443,6 +443,7 @@ One, Two and Three are linked upward, all named Wren, all on K. Bob in Four is o
 | 63 | there, on another file | design One | K, although the names are equal |
 | 64 | deleted; One has the own-voice mark, or no common name | design One | K |
 | 72 | linked to One, and re-voiced while One was not confirmed or could not be read, so One stays on K. Three has no link and went along | design Two, or Three | Two and Three on one voice, also once One is confirmed or repaired; One keeps K |
+| 73 | linked to One, who is on another file. Three is linked to Two, with the `voiceUuid` of K but no Qwen slot (between a design and its Save, or after her slot was cleared) | design Two | Two alone gets the new voice. Three has no voice to lose and is in no left-behind group; K stays as it was. When Two has a "Don't reuse" mark, or a voice of her own, a first design or Keep can be refused once |
 
 ### The pick, and My voices
 
@@ -584,6 +585,7 @@ One row in the on-box register (a GPU with Qwen):
 - Two rows left behind by the same departed character are one person and stay on one voice. A design of one changes both.
 - Two characters with different names who both name a third one are one person while that third row can be found (rule 2 of `samePerson`). Once it is deleted they are two people, although their links still name the same row, and a re-voice of one leaves the other. One link repairs it. This follows "the source is gone": a link to a row that is gone proves nothing.
 - A re-voice can leave out a row that only counted through the source's share mark (rule 4): the design made for the re-voice puts the source on her own link id and drops the mark, so at Approve nothing on disk ties the two any more. A second re-voice takes the row along. To close this, the design would have to record the group it was made for.
+- The re-voice window reads the links more simply than the server does. In rare states it does not name a row that a design changes: when a link has no `characterId`, or when two rows are one group only through a third row. Its table of shared states (`sharedFileStates` in `revoice-states.ts`) does not have these.
 - An explicit `explicit` flag on the series pick (second comment on the issue) is not needed: no page sends a Qwen pick for a series any more except the Save after a design. "All books" and the rebaseline are the explicit choices, and both write name and uuid together.
 
 ## Ship notes

@@ -20,6 +20,7 @@ import {
   ALL_STRUCTURED_OUTPUT_MODES,
   STAGE_GRAMMAR_SCHEMAS,
   capabilityRecordFor,
+  geminiStructuredModes,
   draft07,
   plannedTestRequestCount,
   type ModelCapabilityRecord,
@@ -53,7 +54,15 @@ export interface AnalyzerCatalogEntry {
   offeredReasoningLevels: ReasoningLevel[];
   /** `outcomeTestedAt` (5.4-D2): the date of the Test that recorded `outcome`, which after a merged
       record can be older than `capability.testedAt`. */
-  structuredOutput: { mode: StructuredOutputMode; dropped: string[]; label: string; outcome?: ProbeOutcome; outcomeTestedAt?: string };
+  structuredOutput: {
+    mode: StructuredOutputMode;
+    dropped: string[];
+    label: string;
+    outcome?: ProbeOutcome;
+    outcomeTestedAt?: string;
+    /** #6658 — the short stage-2 reply's mode, only when it is not `mode`, with its own verdict. */
+    shortReply?: { mode: StructuredOutputMode; label: string; outcome?: ProbeOutcome; outcomeTestedAt?: string };
+  };
   /** #3084 wave 5b — run-label parts from the saved custom payload ("+ custom params", "max output set by custom params"); [] when none. */
   requestControlLabelParts?: string[];
   /** `attempts` (N6): the most attempts one Test request can take on this model's transport,
@@ -308,8 +317,10 @@ function toEntry(
   const sel = { engine: ctx.engine, model: raw.model, endpoint: ctx.endpoint, record: capability };
   /* P7: label from the record filed under the level a run of this model sends. */
   const level = resolveReasoningSetting(ctx.settings, sel);
+  const shortMode = ctx.kind === 'gemini' ? geminiStructuredModes(raw.id).shortReplyMode : ctx.mode;
   const planDeps = {
     configuredMode: ctx.mode,
+    shortReplyMode: shortMode,
     offeredModes: ALL_STRUCTURED_OUTPUT_MODES,
     reasoningSelection: () => sel,
     configuredReasoning: () => level,
@@ -322,15 +333,25 @@ function toEntry(
   /* `off` mode is the Test's control request, which the ladder never files as an `off`
      entry unless `off` was a tested mode: a passing control IS an accepted `off`. An
      explicit entry wins. */
-  const outcome = capability?.structuredOutput[ctx.mode]?.[level] ?? (ctx.mode === 'off' && capability?.control.ok ? 'accepted' : undefined);
-  /* 5.4-D2 — the date of the Test that recorded THIS verdict (A2), not the record's newest date. The
-     implicit `off` accept is the control, which every Test re-runs, so it takes `testedAt`. */
-  const explicitOutcome = capability?.structuredOutput[ctx.mode]?.[level];
-  const outcomeTestedAt = !capability || !outcome
-    ? undefined
-    : explicitOutcome
-      ? verdictTestedAtFor(capability, { setting: 'structuredOutput', structuredOutput: ctx.mode, reasoning: level })
-      : capability.testedAt;
+  const verdict = (mode: StructuredOutputMode): { outcome?: ProbeOutcome; outcomeTestedAt?: string } => {
+    const explicit = capability?.structuredOutput[mode]?.[level];
+    const outcome = explicit ?? (mode === 'off' && capability?.control.ok ? 'accepted' : undefined);
+    if (!capability || !outcome) return outcome ? { outcome } : {};
+    /* 5.4-D2 — the date of the Test that recorded THIS verdict (A2), not the record's newest date. The
+       implicit `off` accept is the control, which every Test re-runs, so it takes `testedAt`. */
+    return {
+      outcome,
+      outcomeTestedAt: explicit
+        ? verdictTestedAtFor(capability, { setting: 'structuredOutput', structuredOutput: mode, reasoning: level })
+        : capability.testedAt,
+    };
+  };
+  const shortReply =
+    shortMode !== ctx.mode
+      ? /* The short reply's schema drops no keyword, so it is never "partial". */
+        { mode: shortMode, label: structuredOutputLabel(shortMode, [], capability, level), ...verdict(shortMode) }
+      : undefined;
+  const modeLabel = structuredOutputLabel(ctx.mode, dropped, capability, level);
   return {
     id: raw.id,
     label: raw.displayName ?? raw.model,
@@ -343,9 +364,10 @@ function toEntry(
     structuredOutput: {
       mode: ctx.mode,
       dropped,
-      label: structuredOutputLabel(ctx.mode, dropped, capability, level),
-      ...(outcome ? { outcome } : {}),
-      ...(outcomeTestedAt ? { outcomeTestedAt } : {}),
+      /* The run label names what a run sends: a refused short-reply mode is sent as `mode`. */
+      label: shortReply && shortReply.outcome !== 'rejected' ? `${modeLabel} (short replies: ${shortReply.label})` : modeLabel,
+      ...verdict(ctx.mode),
+      ...(shortReply ? { shortReply } : {}),
     },
     requestControlLabelParts: requestControlsLabelParts(
       ctx.kind === 'endpoint' ? 'openai' : ctx.kind,
@@ -388,8 +410,10 @@ async function geminiGroup(refresh: boolean, deps: CatalogDeps, settings: UserSe
     })),
   );
   if (!listing.ok) return { ...base, status: 'fallback', error: listing.error, models: [] };
-  const mode = configValue<StructuredOutputMode>('analyzer.gemini.structuredOutput');
-  return { ...base, status: 'ok', models: listing.models.map((m) => toEntry(m, { kind: 'gemini', engine: 'gemini', mode, serverUrl: 'gemini', settings })) };
+  const models = listing.models.map((m) =>
+    toEntry(m, { kind: 'gemini', engine: 'gemini', mode: geminiStructuredModes(m.id).mode, serverUrl: 'gemini', settings }),
+  );
+  return { ...base, status: 'ok', models };
 }
 
 async function endpointGroup(
