@@ -68,7 +68,17 @@ In the full stage-2 format the model often returns `— Идём, — сказа
 - Narration goes to the narrator, with its dash. Speech keeps the model's speaker and is then checked against its tag as usual, also when the model gave the whole line to the narrator.
 - `emotion`, `instruct` and `vocalization` stay on the speech. A scene break stays on the first piece. The chapter's sentences are numbered anew.
 
-**The step after it keeps the narration too.** When all chapters are done, `recoverTaggedNarratorLines` gives lines that were left on the narrator to a speaker named beside them. It took every narrator sentence with a dash in front for speech, so in `— Что там? — Вера прищурилась.` before `Игнат ответил не сразу.` the piece `— Вера прищурилась.` went to Игнат. Both jobs now call it through `recoverNarratorLines`: in Russian, a sentence that the parser reads as narration inside a dash line is not taken, whether the server cut it off or the model returned it alone. The chapter's structure is read again for this and nothing is stored, so a chapter resumed from the cache comes out as in a fresh run. With the engine off, under the floor, with wrapped lines, or outside dash lines the step works as before.
+**The step after it keeps the narration too.** When all chapters are done, `recoverTaggedNarratorLines` gives lines that were left on the narrator to a speaker named beside them. It took every narrator sentence with a dash in front for speech, so in `— Что там? — Вера прищурилась.` before `Игнат ответил не сразу.` the piece `— Вера прищурилась.` went to Игнат. Both jobs now call it through `recoverNarratorLines`: in Russian, a sentence that the parser reads as narration inside a dash line is not taken, whether the server cut it off or the model returned it alone. The chapter's structure is read again for this and nothing is stored, so a chapter resumed from the cache comes out as in a fresh run. A sentence is known for narration in two ways:
+
+1. **By its words.** The chapter has them, and only as narration inside dash lines. This needs no place in the chapter, so it also holds under the 80% floor. Without it one long piece that the chapter repeats (`— сказала Вера, улыбаясь.`) could be placed on the wrong copy when the cut chapter was read again, which put the chapter under the floor and lost all its narration.
+2. **By its place.** The chapter has the words as speech too, and the sentence stands on the narration. This needs a chapter at or above the floor.
+
+**Where the step still works as before #6841:**
+
+- with the engine off, and in a chapter with line breaks inside its paragraphs;
+- under the floor, for words that the chapter has as speech too;
+- when the sentence is not exactly the chapter's text. If the chapter has `— Вера прищурилась и подняла свой фонарь.` and the model returned it without `свой`, the sentence still goes to the speaker named beside it;
+- outside dash lines.
 
 **A dialogue that a character retells stays whole**, from the first retold piece to the end of the line. A real tag in front of it is still cut. A narration piece is taken for retold when one of these is true:
 

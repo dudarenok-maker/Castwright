@@ -287,7 +287,11 @@ import { parseChapterStructure, type ParseChapterOptions } from '../analyzer/dia
 import { resolveWindows, type WindowRoster } from '../analyzer/dialogue-structure/windows.js';
 import { alignSentences } from '../analyzer/dialogue-structure/aligner.js';
 import { crossExamine } from '../analyzer/dialogue-structure/cross-examine.js';
-import { narrationInDashLines, splitLumpedDashLines } from '../analyzer/dialogue-structure/split-lumped.js';
+import {
+  narrationInDashLines,
+  onlyDashLineNarration,
+  splitLumpedDashLines,
+} from '../analyzer/dialogue-structure/split-lumped.js';
 import { annotateSceneBreaks } from '../analyzer/scene-breaks.js';
 import { escalateFlaggedWindows } from '../analyzer/dialogue-structure/escalation.js';
 import type { DecisionBucket, EngineReport, LanguageConventions } from '../analyzer/dialogue-structure/types.js';
@@ -3752,7 +3756,9 @@ export function runStructureEngine(args: {
 
     #6841 — in Russian narration inside a line opens with a dash as speech does, so what the
     chapter's structure reads as narration is kept. It is read here again and not marked on
-    the sentence, so a chapter resumed from the cache comes out like a fresh one. */
+    the sentence, so a chapter resumed from the cache comes out like a fresh one. Words that
+    the chapter has only as such narration are kept also under the alignment floor; words that
+    it has as speech too are kept only where the reply lines up well enough to place them. */
 export function recoverNarratorLines(args: {
   sentences: SentenceOutput[];
   characters: CharacterOutput[];
@@ -3785,7 +3791,13 @@ export function recoverNarratorLines(args: {
       conventions,
       splitLumped: false,
     });
-    if (read.wrapped || read.examined.report.flagOnly) continue;
+    if (read.wrapped) continue;
+    const isOnlyNarration = onlyDashLineNarration(read.paras, read.body, conventions);
+    for (const i of at) {
+      const taken = recovered.sentences[i].characterId !== sentences[i].characterId;
+      if (taken && isOnlyNarration(sentences[i].text)) narration.add(i);
+    }
+    if (read.examined.report.flagOnly) continue;
     for (const i of narrationInDashLines(read.alignment, read.paras, read.body, conventions)) {
       narration.add(at[i]);
     }
