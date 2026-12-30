@@ -6,7 +6,7 @@ owner: null
 
 # 318: Russian dash lines are cut where speech and narration meet (#6593)
 
-> Status: active. The parser part is built and measured, and the short-format comparison is done (2026-12-30: on for the local model, plan [308](308-stage2-format-matrix.md#russian-on-the-local-model-2026-12-30-6593)). Still to come: an analysis of a real Russian book (on-box row B115).
+> Status: active. The parser part is built and measured, and the short-format comparison is done (2026-12-30: on for the local model, plan [308](308-stage2-format-matrix.md#russian-on-the-local-model-2026-12-30-6593)). A real Russian book was analysed on 2026-12-30 (on-box row B115, since removed from the register; see "Real-book acceptance").
 > Issue: [#6593](https://github.com/dudarenok-maker/Castwright/issues/6593). Follow-up of plans [298](298-stage2-compact-output.md) and [308](308-stage2-format-matrix.md). Engine: plan [247](247-dialogue-structure-attribution.md).
 > Key files, all under `server/src/`: `analyzer/dialogue-structure/ru-dash-seams.ts` (new), `parser.ts`, `paragraph-recovery.ts` and `legibility.ts` in the same folder, `parsers/audio-tags.ts`, `analyzer/stage2-coverage.ts`
 > URL surface: none (book analysis)
@@ -119,7 +119,7 @@ A second check on the set-aside books: 336 cuts that the old rule did not make, 
 - Behind a comma, `как всегда` and `как обычно` open a tag even when the verb is not one of saying, so speech that goes on is cut: `— Он не пришёл, — как обычно забыл.`
 - Narration that opens with the word the speech broke off at is read as speech: `— Я… — я запнулся. — Я не знаю.`
 - `— Куда? — спросили вы.`, narration to the reader, stays speech. The tuning books have no such line to test a rule on.
-- **Narration that the model gave to a character stays with the character when its sentence keeps the dash.** In `— Снег. — Вера распахнула окно. — Бегом!`, with the middle sentence given to Вера as `— Вера распахнула окно.`, `cross-examine.ts` still takes it for a line of dialogue and marks it for review (`dash-line-keep-flag`). The prompt asks for the text word for word, dashes included, so this is a normal answer. The old parser did no better. How often it happens is what on-box row B115 measures.
+- **Narration that the model gave to a character stays with the character when its sentence keeps the dash.** In `— Снег. — Вера распахнула окно. — Бегом!`, with the middle sentence given to Вера as `— Вера распахнула окно.`, `cross-examine.ts` still takes it for a line of dialogue and marks it for review (`dash-line-keep-flag`). The prompt asks for the text word for word, dashes included, so this is a normal answer. The old parser did no better. With the short stage-2 format the server cuts the text and always keeps the dash, so there "keeps its dash" is always so. On a real book it happened to 1 of 235 narration pieces in the short format (see "Real-book acceptance").
 - Rule 8 needs a verb of saying in the tag. In `— Я… — забыла, — просияла Элли.` the tag is still read as speech. So is a tag whose speaker is not in the cast, when the pause before it has more than one word (`— Я… — забыла весло, — сказала соседка.`).
 - A narration piece without a finite verb is read as speech, and the pieces after it can then go wrong too.
 - A `чтобы` or `не` clause before the verb, behind a comma, stays speech.
@@ -129,6 +129,7 @@ A second check on the set-aside books: 336 cuts that the old rule did not make, 
 - A female name that does not decline and ends in a consonant (`Элис`), as the object of a masculine verb, can be taken for the speaker, but only weakly.
 - Narration that goes on behind a comma and dash after other narration can be read as speech, and a quoted thought around a tag as narration.
 - Where a book has many turns run together in one paragraph, the parser holds back.
+- In the full stage-2 format, which also redoes a rejected short reply, narration inside one sentence with the speech stays in the character's voice, tags included ([#6841](https://github.com/dudarenok-maker/Castwright/issues/6841)).
 - By the code, rule 13's gap also exists in Spanish and French ([#6804](https://github.com/dudarenok-maker/Castwright/issues/6804)).
 
 ## Test plan
@@ -148,7 +149,9 @@ All test sentences are invented.
 1. Analyse a Russian book with dash dialogue again.
 2. On the Manuscript page, look at lines such as `— …, — сказал он и сел. — …` → both outer parts are on the same character. The middle part is on the narrator, unless the model gave it to a character and kept its dash (the first known limit); then it is on that character, marked for review.
 
-### Real-book acceptance (on-box row B115)
+### Real-book acceptance (on-box row B115, since removed from the register)
+
+**Run on 2026-12-30** ([observations](../testing/onbox-2026-12-30/6593-russian-book.md)): a present-day Russian novel, 3 chapters, `qwen38-cw-iq3-80k`, short format, server `66d353210`. The analysis finished. In the 12 sections answered in the short format 234 of 235 narration pieces inside dialogue lines were on the narrator; the other one was on a character with its dash kept (0.4%, so the first known limit does not need work on this book). In the 2 sections redone in full it was 2 of 38 ([#6841](https://github.com/dudarenok-maker/Castwright/issues/6841)). Speech was all on one character in 255 of 255 lines. Of 110 lines with a tag naming a cast member, none had its speech on another character. The steps that were run:
 
 1. On a scratch copy of the workspace, with the structure engine on and `allowCloudFallback` off, analyse at least 3 chapters of a present-day Russian novel with dash dialogue. Record the model, the build and the number of chapters. Never write down the title, author or path.
 2. Take all dash lines in which the parser finds narration, or 100 at random when there are more. For each, look at the stored sentences and count:

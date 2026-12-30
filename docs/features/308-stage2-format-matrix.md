@@ -246,7 +246,7 @@ The knob keeps its three values. `compact` means "short where the table allows i
 - The fixes were found on the first half's replies, so only the second half was unseen by them.
 - The readers are models, tested in English and German only.
 - The `halfway` command could not be used at the time, because it also wanted Gemini results; it now leaves out a pair that was not measured. The undecided first half was read from `report`, and the rest was run.
-- These are passages, not whole books. A whole Russian book is still on-box row B115.
+- These are passages, not whole books. One whole-book check was run afterwards (on-box row B115, since removed from the register; see "App leg").
 
 ## App leg
 
@@ -276,6 +276,8 @@ A failure of 1 to 3 on a language takes that language out of the table, corrects
 | gemini | fr | 4 | 0 | yes |
 
 The local runs used build `57997501d`; the last splitter fixes came after it. Gemini Spanish and French ran again on the final splitter (`de6a866ea`). The progress counter was read from the server's event stream, not from the screen. It ended at the total, except in an English chapter of two sentences, where the last figure sent was 1 of 2. In German it went back once on each engine, when the rejected chunk was sent again in the full format. It was not recorded for Chinese, because the test script stopped on an extra heading after the analysis had finished; the Chinese text was compared afterwards.
+
+**Result for `ru`, 2026-12-30.** Run after Russian was switched on, on the local model, on 3 chapters (87,557 characters) of a present-day Russian novel, not a public-domain passage, and with the default format only ([observations](../testing/onbox-2026-12-30/6593-russian-book.md)). Check 1: the analysis finished; with no `full` run, the chapter counts were not compared. Check 2: 14 short calls, 2 rejected and redone in full (1 `unknown-speaker`, 1 `shifted`); every source sentence is stored once and in order, with no `[tag]`; the stored text is identical to the book except one word in chapter 5, in a section redone in full. Check 3: the counter reached its total (620 of 620) in the event stream; the screen was not watched.
 
 ## Tasks
 
