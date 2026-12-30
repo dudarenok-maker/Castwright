@@ -2202,6 +2202,8 @@ async function isolateForKeep(
   if (after && !after.voiceUuid && (!confirmed || row.voiceUuid)) {
     await inBook(() => mintBookVoiceUuid(bookDir, characterId, true));
     after = await readRow();
+    /* #6665 -- the mint found no row: Keep would write the file from before ids in place. */
+    if (!after?.voiceUuid) throw new CharacterGoneError(`Character "${characterId}" not found.`);
   }
   if (!after) throw new CharacterGoneError(`Character "${characterId}" not found.`); // #6665
   const next = previewVoiceIdFor(qwenStorageKey(after, characterId), bookId, characterId);
@@ -2581,7 +2583,7 @@ async function mintBookVoiceUuid(bookDir: string, characterId: string, recordSep
   const apart = await apartFromOrigin({ bookDir, characterId }, true); // #6604
   const stranger = await strangerToOrigin({ bookDir, characterId }); // #6597
   return withCastLock(bookDir, async () => {
-    const freshCast = await readJson<CastFile>(castJsonPath(bookDir));
+    const freshCast = await readCast(bookDir); // #6665
     const freshChar = freshCast?.characters?.find((c) => c.id === characterId);
     if (!freshCast || !freshChar) return undefined;
     if (freshChar.voiceUuid) return freshChar.voiceUuid;

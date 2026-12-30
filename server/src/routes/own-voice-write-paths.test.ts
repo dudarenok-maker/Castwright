@@ -5056,6 +5056,16 @@ describe('the writer\'s own cast.json hidden from each look in turn (#6665)', ()
         unconfirmed('Book Two');
       },
     },
+    'an old voice with no uuid, borrowed in an unconfirmed book': {
+      writer: ['Book Two', 'wren'],
+      others: [['Book Two', SPARROW]],
+      make: () => {
+        const old = { voiceUuid: undefined, overrideTtsVoices: { qwen: { name: 'qwen-wren' } } };
+        books([], [wren(old), sparrow(old)]);
+        writePt('qwen-wren', 'WREN-VOICE');
+        unconfirmed('Book Two');
+      },
+    },
   };
   const speaks = ([book, id]: At): string => {
     const r = readRow(book, id);
@@ -5091,7 +5101,11 @@ describe('the writer\'s own cast.json hidden from each look in turn (#6665)', ()
           for (const other of others) {
             if (speaks(other) !== 'WREN-VOICE') lost.push(`look ${skip}: ${other.join(' ')} (${res.status})`);
           }
-          if (!reached) break;
+          if (!reached) {
+            /* Nothing was hidden, so a refusal here would pass every check above by writing nothing. */
+            expect(res.status, JSON.stringify(res.body)).toBe(200);
+            break;
+          }
         }
       } finally {
         warn.mockRestore();
@@ -5100,6 +5114,43 @@ describe('the writer\'s own cast.json hidden from each look in turn (#6665)', ()
       expect(lost).toEqual([]);
     },
   );
+
+  /* Review pass 9. Alone on her voice, so nothing isolates her before the mint: a Keep that answers
+     200 must have given her an id first, whichever look at her row found nothing. */
+  it.each([1, 2])('Keep never writes a voice from before ids in place (%i looks hidden)', async (looks) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const old = { voiceUuid: undefined, overrideTtsVoices: { qwen: { name: 'qwen-wren' } } };
+    const own = (path: string, body: Row) => post('Book Two', `wren/${path}`, { modelKey: QWEN_KEY, sampleVoiceId: 'wren', ...body });
+    const inPlace: string[] = [];
+    try {
+      for (let skip = 0; ; skip++) {
+        expect(skip).toBeLessThan(80);
+        for (const d of ['books', 'voices', 'voice-library']) {
+          rmSync(join(workspaceRoot, d), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        }
+        books([], [wren(old)]);
+        writePt('qwen-wren', 'WREN-VOICE');
+        unconfirmed('Book Two');
+        const preview = await own('design-voice', { preview: true });
+        expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+        Object.assign(hide, { file: join('Book Two', '.audiobook', 'cast.json'), skip, looks });
+        const res = await own('promote-voice', { previewVoiceId: preview.body.voiceId });
+        const reached = hide.looks < looks;
+        Object.assign(hide, { file: '', skip: 0 });
+        if (res.status === 200 && (!readRow('Book Two', 'wren').voiceUuid || readPt('qwen-wren') !== 'WREN-VOICE'))
+          inPlace.push(`look ${skip}`);
+        if (!reached) {
+          expect(res.status, JSON.stringify(res.body)).toBe(200);
+          break;
+        }
+      }
+    } finally {
+      warn.mockRestore();
+      error.mockRestore();
+    }
+    expect(inPlace).toEqual([]);
+  });
 
   /* Reads of the writer's row that the shapes above do not put between a hide and a lost voice. */
   const ownHidden = async (path: string, body: Row, from: string, looks = 2) => {
