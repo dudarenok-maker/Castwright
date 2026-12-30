@@ -442,7 +442,7 @@ describe('speaker names follow the lines a user moves (#5609)', () => {
         sentences: [
           { chapterId: 1, id: 1, text: 'a', characterId: 'amy' },
           { chapterId: 1, id: 2, text: 'b', characterId: 'amy' },
-          { chapterId: 2, id: 1, text: 'c', characterId: 'amy' },
+          { chapterId: 2, id: 1, text: 'cd', characterId: 'amy' },
           { chapterId: 3, id: 1, text: 'd', characterId: 'amy' },
         ] as never,
       }),
@@ -536,4 +536,51 @@ describe('speaker names follow the lines a user moves (#5609)', () => {
       expect(names(store)[0]).toEqual(['wren', 'amy']);
     },
   );
+
+  const toWren = (sentenceId: number) =>
+    manuscriptActions.setSentenceCharacter({ chapterId: 1, sentenceId, characterId: 'wren' });
+  it.each([
+    {
+      edit: 'a reassignment of several lines',
+      before: [],
+      action: manuscriptActions.setSentencesCharacter({
+        chapterId: 2,
+        sentenceIds: [1],
+        characterId: 'wren',
+      }),
+      chapter: 1,
+      expected: ['wren'],
+    },
+    {
+      edit: 'a split line',
+      before: [],
+      action: manuscriptActions.splitSentence({
+        chapterId: 2,
+        sentenceId: 1,
+        offsets: [1],
+        characterIds: ['amy', 'wren'],
+      }),
+      chapter: 1,
+      expected: ['amy', 'wren'],
+    },
+    {
+      edit: 'merged sentences',
+      before: [toWren(2)],
+      action: manuscriptActions.mergeSentences({ chapterId: 1, sentenceIds: [1, 2] }),
+      chapter: 0,
+      expected: ['amy'],
+    },
+    {
+      edit: 'a line made the title',
+      before: [toWren(1)],
+      action: manuscriptActions.promoteSentenceToTitle({ chapterId: 1, sentenceId: 1 }),
+      chapter: 0,
+      expected: ['amy'],
+    },
+  ])('follows $edit', ({ before, action, chapter, expected }) => {
+    const store = rows();
+    for (const earlier of before) store.dispatch(earlier);
+    store.dispatch(action);
+    expect(names(store)[chapter]).toEqual(expected);
+  });
 });

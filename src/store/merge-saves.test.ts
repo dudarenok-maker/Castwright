@@ -34,12 +34,14 @@ const line = (id: number, characterId: string): Line => ({
   characterId,
 });
 
+const amy = { id: 'amy', name: 'Amy', role: '', color: 'narrator' };
+
 function setup() {
   const sentences = [line(1, 'amy'), line(2, 'wren'), line(3, 'amy')];
   const disk = createBookStateDisk();
   disk.seed('b', {
     state: { title: 'The Northern Star' },
-    cast: { characters: [] },
+    cast: { characters: [amy] },
     manuscript: { sentences: structuredClone(sentences) },
   });
   const onDisk = () => disk.books.get('b')!.manuscript!.sentences as Line[];
@@ -72,6 +74,7 @@ function setup() {
       sentences: structuredClone(sentences) as never,
     }),
   );
+  dispatch(castActions.hydrateCharacters([amy] as never));
   /* The server's merge route moves the source's lines to the target. */
   const mergeOnDisk = () =>
     disk.write('b', 'manuscript', {
@@ -104,6 +107,7 @@ function setup() {
     send,
     merge,
     move,
+    recolour: () => dispatch(castActions.updateCharacter({ ...amy, color: 'peach' } as never)),
     onDisk,
     mergeOnDisk,
     speakers: () => onDisk().map((s) => s.characterId),
@@ -192,5 +196,48 @@ describe('mergeKeepingSaves (#5609)', () => {
 
     expect(t.disk.log.map((p) => p.outcome)).not.toContain('ok');
     expect(t.speakers()[0]).toBe('zed');
+  });
+
+  it('leaves the cast revision alone, so a re-sent cast save keeps another tab\'s change', async () => {
+    const t = setup();
+    await t.merge(async () => {
+      t.mergeOnDisk();
+      t.disk.write('b', 'cast', { characters: [{ ...amy, name: 'Amy from another tab' }] });
+      return { characters: [amy] as never[] };
+    });
+    await advance(0);
+    t.disk.failNext(1);
+    t.recolour();
+    await advance(10_000);
+
+    expect(t.disk.log.map((p) => p.outcome)).not.toContain('ok');
+    expect(t.disk.books.get('b')!.cast!.characters).toEqual([
+      expect.objectContaining({ name: 'Amy from another tab' }),
+    ]);
+  });
+
+  it('learns the revision when the book answers with its keys in another order', async () => {
+    const t = setup();
+    getBookState.mockImplementation(async () => ({
+      manuscriptEdits: {
+        sentences: t.onDisk().map(({ characterId, text, id, chapterId }) => ({
+          characterId,
+          text,
+          id,
+          chapterId,
+        })),
+      },
+      sliceRevisions: t.disk.revisions('b'),
+    }));
+    await t.merge();
+    await advance(0);
+    t.disk.failNext(1);
+    t.move(3);
+    await advance(10_000);
+
+    expect(sent(t)).toEqual([
+      [false, '503'],
+      [true, 'ok'],
+    ]);
   });
 });

@@ -883,6 +883,8 @@ export function CastView({
      maintained in local state so accept/dismiss updates remove the card immediately
      without a round-trip. */
   const [mergeSuggestions, setMergeSuggestions] = useState<MergeSuggestion[]>([]);
+  /* One accept at a time: a second click would be refused and read as a failed merge. */
+  const [mergeBusy, setMergeBusy] = useState(false);
   useEffect(() => {
     if (!bookId) return;
     let alive = true;
@@ -1329,7 +1331,8 @@ export function CastView({
      the card without merging. */
   async function handleMergeSuggestion(sourceId: string, targetId: string) {
     /* R57 — the server refuses an accept while an analysis runs (R55). */
-    if (!bookId || readOnly) return;
+    if (!bookId || readOnly || mergeBusy) return;
+    setMergeBusy(true);
     try {
       /* The accept route already saved the fold: mirror its merged cast with the
          unpersisted `applyMerge`, as the manual merge does (#4031 M7). A persisted
@@ -1369,6 +1372,8 @@ export function CastView({
       );
       if (!unsent) void dispatch(rehydrateCastAfterAnalysis(bookId));
       return;
+    } finally {
+      setMergeBusy(false);
     }
     setMergeSuggestions((prev) =>
       prev.filter((s) => !(s.sourceId === sourceId && s.targetId === targetId)),
@@ -1902,6 +1907,7 @@ export function CastView({
                   targetName={targetName}
                   onMerge={() => handleMergeSuggestion(s.sourceId, s.targetId)}
                   mergeDisabled={readOnly}
+                  mergeBusy={mergeBusy}
                   onDismiss={() => handleDismissSuggestion(s.sourceId, s.targetId)}
                 />
               );

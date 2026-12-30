@@ -2,7 +2,7 @@
 
 **What's new in 1.19.0**
 
-- **Fix audio and Regenerate now offer a chapter to the right characters as soon as it is generated.** After you moved lines to another character, or merged two, you had to reload the page first. Opening another screen while one is still loading no longer jumps back. (#5609)
+- **Fix audio and Regenerate now offer a chapter to the right characters as soon as it is generated.** After you moved lines to another character, or merged two, you had to reload the page first. Opening another screen while one is still loading no longer jumps back, and clicking a suggested merge twice no longer says it failed. (#5609)
 - **Buttons, icons, labels and warnings are easier to read, above all in the dark theme.** (#6806, #6801)
 - **The buttons on a voice card now work from the keyboard.** Pressing Enter or Space on one, such as “Assign” or “Generate fresh”, opened the character’s profile instead. You can also tick voices to compare, pick characters in the Cast list, and choose a manuscript file, without a mouse. On a phone or tablet, those tick boxes are easier to tap. (#6840)
 - **The revision history window and the “Your cast” label now follow the app's theme, not your computer's.** With Castwright dark and the computer light, the window's title could not be seen. A few other faint messages, and some buttons whose label had disappeared, are readable in the dark theme too. (#6455)

@@ -4303,6 +4303,76 @@ describe('CastView — a rejected merge-suggestion accept re-reads the cast (pla
     err.mockRestore();
   });
 
+  it.each(['succeeds', 'fails'])(
+    'sends one accept for two clicks, and offers Merge again when it %s',
+    async (outcome) => {
+    const { manuscriptSlice } = await import('../store/manuscript-slice');
+    const { loadedBookSlice } = await import('../store/loaded-book-slice');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(api.listMergeSuggestions).mockResolvedValueOnce([
+      { sourceId: 'marrow', targetId: 'narrator', reason: 'alias' } as never,
+    ]);
+    vi.mocked(api.acceptMergeSuggestion).mockClear();
+    vi.mocked(api.getBookState).mockClear();
+    let finish!: () => void;
+    vi.mocked(api.acceptMergeSuggestion).mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          finish = () =>
+            outcome === 'succeeds'
+              ? resolve({ characters: [narrator] } as never)
+              : reject(new Error('retirement failed'));
+        }),
+    );
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        castDesign: castDesignSlice.reducer,
+        manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
+        notifications: notificationsSlice.reducer,
+      },
+    });
+    store.dispatch(uiSlice.actions.openBook({ id: 'b_current', status: 'voices_pending' }));
+    store.dispatch(manuscriptSlice.actions.resetForBook('b_current'));
+    store.dispatch(castSlice.actions.hydrateCharacters([narrator, marrow]));
+    render(
+      <Provider store={store}>
+        <CastView
+          characters={[narrator, marrow]}
+          setCharacters={() => {}}
+          library={library}
+          title="The Northern Star"
+          onOpenProfile={() => {}}
+          onShowMatchDetail={() => {}}
+          driftEvents={[]}
+          onShowDrift={() => {}}
+          onContinueToManuscript={() => {}}
+        />
+      </Provider>,
+    );
+    const merge = await screen.findByTestId('merge-suggestion-merge');
+    fireEvent.click(merge);
+    fireEvent.click(merge);
+    expect(api.acceptMergeSuggestion).toHaveBeenCalledTimes(1);
+    expect(merge).toBeDisabled();
+    expect(store.getState().notifications.toasts).toEqual([]);
+
+    await act(async () => {
+      finish();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    if (outcome === 'succeeds') {
+      expect(screen.queryByTestId('merge-suggestion-merge')).toBeNull();
+      expect(store.getState().notifications.toasts).toEqual([]);
+    } else {
+      expect(screen.getByTestId('merge-suggestion-merge')).toBeEnabled();
+    }
+    err.mockRestore();
+    },
+  );
+
   it('sends no accept while a queued save cannot be sent (#5609)', async () => {
     const { manuscriptSlice } = await import('../store/manuscript-slice');
     const { loadedBookSlice } = await import('../store/loaded-book-slice');
