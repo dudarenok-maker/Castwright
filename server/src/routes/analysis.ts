@@ -159,6 +159,7 @@ import {
   dropSupersededTargetsNoLongerLive,
   refuseRetirementsOfLiveIds,
   loadCastIdHistoryWithStatus,
+  type CastIdHistoryReadResult,
   toMatchHistory,
   followableHistory,
   CastIdHistoryUnreadableError,
@@ -238,6 +239,7 @@ import {
 } from '../store/dropped-quotes.js';
 import { configValue } from '../config/resolver.js';
 import { PriorCastUnreadableError } from '../workspace/prior-cast-error.js';
+import { ABSENT_RECHECK_MS } from '../workspace/rename-optional.js';
 import {
   AnalysisPersistError,
   SavedEditsUnreadableError,
@@ -1595,6 +1597,19 @@ async function snapshotPlannedRoster(a: {
   return { characters, plan, idMap: s.idMap, ledgers, ...(unsentPatch ? { unsentPatch } : {}) };
 }
 
+/* #6862 -- the merge history the plan is made from. Without it a merged character's lines go to a
+   new row with no voice, so a busy or hidden file gets a second look and one still busy ends the
+   run. A damaged one still plans as `degraded`. */
+async function historyForPlan(bookDir: string): Promise<CastIdHistoryReadResult> {
+  let read = await loadCastIdHistoryWithStatus(bookDir);
+  if (read.busy || read.status === 'absent') {
+    await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
+    read = await loadCastIdHistoryWithStatus(bookDir);
+  }
+  if (read.busy) throw new PriorCastUnreadableError('unreadable');
+  return read;
+}
+
 /* ── Plan 291 (#4031): a job's one cast-identity decision, shared by the main job
    (Phase 0b, or a cache-hit resume) and the subset job's flow (a) finalise. Called
    with the raw stage-1 roster BEFORE Phase 1 sees a roster, so no take is ever made
@@ -1624,7 +1639,7 @@ async function planRunCastIdentity(a: {
   const currentBookId = record.bookId ?? undefined;
   const history = toMatchHistory(
     bookDir
-      ? await loadCastIdHistoryWithStatus(bookDir)
+      ? await historyForPlan(bookDir)
       : { status: 'absent', history: { schema: 1, supersededBy: {} } },
   );
   let openSuggestions: StoredSuggestion[] = [];

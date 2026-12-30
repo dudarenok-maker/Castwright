@@ -475,15 +475,16 @@ describe('reparse handler — reuse/voice carryover (srv-13)', () => {
     expect(readFileSync(carryoverPath(), 'utf8')).toBe(original);
   });
 
-  it('a cast.json hidden for one look still leaves its voices waiting (#6862)', async () => {
+  it.each([1, 2])('a cast.json hidden for %i look(s) never loses its voices (#6862)', async (hidden) => {
     const old = JSON.stringify({ characters: [{ id: 'wren', voiceId: 'v_old' }] });
     writeFileSync(carryoverPath(), old);
-    writeFileSync(castPath(), JSON.stringify({ characters: [{ id: 'wren', name: 'Wren', voiceId: 'v_now' }] }));
+    const cast = JSON.stringify({ characters: [{ id: 'wren', name: 'Wren', voiceId: 'v_now' }] });
+    writeFileSync(castPath(), cast);
     const real = await vi.importActual<typeof import('../workspace/state-io.js')>('../workspace/state-io.js');
     const { readJson } = await import('../workspace/state-io.js');
     let looks = 0;
     const spy = vi.mocked(readJson).mockImplementation(async (p) =>
-      p === castPath() && ++looks === 1 ? null : real.readJson(p),
+      p === castPath() && ++looks <= hidden ? null : real.readJson(p),
     );
     try {
       expect((await request(app).post(`/api/books/${bookId}/reparse`)).status).toBe(200);
@@ -491,7 +492,18 @@ describe('reparse handler — reuse/voice carryover (srv-13)', () => {
       spy.mockImplementation(real.readJson);
     }
     expect(looks).toBe(2);
-    expect(JSON.parse(readFileSync(carryoverPath(), 'utf8')).characters).toMatchObject([{ id: 'wren', voiceId: 'v_now' }]);
+    if (hidden === 1) {
+      expect(JSON.parse(readFileSync(carryoverPath(), 'utf8')).characters).toMatchObject([{ id: 'wren', voiceId: 'v_now' }]);
+    } else {
+      expect(readFileSync(castPath(), 'utf8')).toBe(cast); // saved nowhere else, so not deleted
+      expect(readFileSync(carryoverPath(), 'utf8')).toBe(old);
+    }
+  });
+
+  it('a cast.json that holds only `null` is damaged, not absent: it is deleted', async () => {
+    writeFileSync(castPath(), 'null');
+    expect((await request(app).post(`/api/books/${bookId}/reparse`)).status).toBe(200);
+    expect(existsSync(castPath())).toBe(false);
   });
 
   it('keeps designed voices across reparse -> reparse (#4039)', async () => {

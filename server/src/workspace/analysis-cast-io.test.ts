@@ -105,6 +105,7 @@ import {
   writePlanSnapshot,
 } from './analysis-cast-io.js';
 import { LockAcquisitionTimeoutError } from './file-lock.js';
+import { beginRunEpoch, runWithRunEpoch } from '../store/analysis-run-epoch.js';
 import { withBookLock } from './book-lock.js';
 import { castJsonPath, castReuseCarryoverJsonPath, manuscriptEditsJsonPath } from './paths.js';
 import { castIdHistoryPath, loadCastIdHistoryWithStatus } from '../store/cast-id-history.js';
@@ -1294,6 +1295,38 @@ describe('fix round 1 (#4031 Task 8 review)', () => {
       ['olga', 'U2'],
       ['dina', undefined],
     ]);
+  });
+
+  it.each([
+    ['writePlanSnapshot', writePlanSnapshot],
+    ['persistPlannedCast', persistPlannedCast],
+  ])('%s: a cast.json absent at both looks is believed only by a run that has seen no rows', async (_name, write) => {
+    const args = (): ReturnType<typeof persistArgs> =>
+      persistArgs({ plan: planOf(fresh('dina')), roster: roster(row('dina', 'Dina')), sentences: sentences('dina') });
+    writeCast([row('alice', 'Alice', { voiceUuid: 'U1' })]);
+    await runWithRunEpoch(beginRunEpoch('m-6862'), async () => {
+      await readPriorCastLockFree(bookDir);
+      rmSync(castJsonPath(bookDir));
+      await expect(write(args())).rejects.toMatchObject({ name: 'PriorCastUnreadableError', reason: 'unreadable' });
+    });
+    expect(existsSync(castJsonPath(bookDir))).toBe(false);
+    // A first analysis: a run of its own that finds no cast, or an empty one, writes one.
+    writeCast([]);
+    await runWithRunEpoch(beginRunEpoch('m-6862'), async () => {
+      await readPriorCastLockFree(bookDir);
+      rmSync(castJsonPath(bookDir));
+      await write(args());
+    });
+    expect(readCast().map((c) => c.id)).toEqual(['dina']);
+  });
+
+  it('a first analysis knows the rows its own snapshot wrote', async () => {
+    const args = persistArgs({ plan: planOf(fresh('dina')), roster: roster(row('dina', 'Dina')), sentences: sentences('dina') });
+    await runWithRunEpoch(beginRunEpoch('m-6862'), async () => {
+      await writePlanSnapshot(args);
+      rmSync(castJsonPath(bookDir));
+      await expect(persistPlannedCast(args)).rejects.toMatchObject({ reason: 'unreadable' });
+    });
   });
 
   it('Minor 1: an edits-write failure after cast.json landed still hands the caller the outcome', async () => {

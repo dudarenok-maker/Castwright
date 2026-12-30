@@ -1631,6 +1631,10 @@ describe('classifyAnalysisFailure - an unusable prior cast (#4031)', () => {
     const corrupt = classifyAnalysisFailure(new PriorCastUnreadableError('corrupt'), 'gemini');
     expect(transient.code).toBe('cast-unreadable');
     expect(corrupt.code).toBe('cast-unreadable');
+    /* #6862: a Start fresh has already cleared the old analysis by the second read of the cast. */
+    for (const f of [transient, corrupt]) {
+      expect(`${f.userMessage} ${f.remediation}`).not.toMatch(/before changing anything|nothing was changed/i);
+    }
     expect(transient.userMessage).toBe(PRIOR_CAST_UNREADABLE_MESSAGE);
     expect(corrupt.userMessage).toBe(PRIOR_CAST_CORRUPT_MESSAGE);
     expect(transient.userMessage).toMatch(/try again/i);

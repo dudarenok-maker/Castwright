@@ -271,6 +271,9 @@ export type CastIdHistoryStatus = 'ok' | 'absent' | 'degraded';
 export interface CastIdHistoryReadResult {
   status: CastIdHistoryStatus;
   history: CastIdHistory;
+  /** With `degraded`: the file could not be read at all (busy, locked), so a later look may
+   *  succeed. Absent for a damaged file. */
+  busy?: true;
 }
 
 /** The whole-file shape check, extracted so `stampRecordedAtSeqIfAbsent` can
@@ -367,6 +370,7 @@ export async function loadCastIdHistoryWithStatus(
   bookDir: string,
 ): Promise<CastIdHistoryReadResult> {
   const path = castIdHistoryPath(bookDir);
+  let busy = false;
   try {
     const raw = await readJson<CastIdHistory>(path);
     if (raw === null) {
@@ -380,11 +384,12 @@ export async function loadCastIdHistoryWithStatus(
       `[cast-id-history] ${path} exists but has an unexpected shape — id-history protection disabled until it is fixed or removed.`,
     );
   } catch (err) {
+    busy = !(err instanceof SyntaxError);
     console.warn(
       `[cast-id-history] ${path} is unreadable (${(err as Error)?.message ?? err}) — id-history protection disabled until it is fixed or removed.`,
     );
   }
-  return { status: 'degraded', history: { schema: 1, supersededBy: {} } };
+  return { status: 'degraded', history: { schema: 1, supersededBy: {} }, ...(busy ? { busy } : {}) };
 }
 
 /** R53 (PR #4103 pass 4, owner ruling 2026-11-12) — the one place that keeps a catch-all

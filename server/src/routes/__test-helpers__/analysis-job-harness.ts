@@ -52,6 +52,7 @@ import {
   saveAnalysisCache,
   type AnalysisCache,
 } from '../../store/analysis-cache.js';
+import { beginRunEpoch } from '../../store/analysis-run-epoch.js';
 import { putManuscript, removeManuscript, getManuscript } from '../../store/manuscripts.js';
 import * as historyStore from '../../store/cast-id-history.js';
 import * as stateIo from '../../workspace/state-io.js';
@@ -359,6 +360,7 @@ export function mkJob(
       warnings: new Map(),
     },
     lastDiskWriteAt: 0,
+    runEpoch: beginRunEpoch(manuscriptId), // as both routes do when they register a job
   } as unknown as AnalysisJob;
   return { job, events };
 }

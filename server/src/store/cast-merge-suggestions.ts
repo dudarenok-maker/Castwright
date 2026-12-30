@@ -27,6 +27,7 @@
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { castMergeSuggestionsJsonPath, castJsonPath } from '../workspace/paths.js';
 import { withCastLock } from '../workspace/cast-lock.js';
+import { onRecheck } from '../workspace/rename-optional.js';
 import {
   loadCastIdHistoryWithStatus,
   recordNotSamePerson,
@@ -68,10 +69,13 @@ function normalise(raw: unknown): StoredSuggestion | null {
 }
 
 /** Load the stored suggestions, one entry per unordered pair (the first one
-    in the file wins, so a pair keeps its direction). Empty when absent or
-    malformed. */
+    in the file wins, so a pair keeps its direction). Empty when absent (at two
+    looks, #6862: with the open questions hidden, the run-start name heal joins two
+    characters the user has not decided about, and one loses her voice) or malformed. */
 export async function loadStoredSuggestions(bookDir: string): Promise<StoredSuggestion[]> {
-  const existing = await readJson<{ suggestions?: unknown }>(castMergeSuggestionsJsonPath(bookDir));
+  const existing = await onRecheck(() =>
+    readJson<{ suggestions?: unknown }>(castMergeSuggestionsJsonPath(bookDir)),
+  );
   if (!existing || !Array.isArray(existing.suggestions)) return [];
   const seen = new Set<string>();
   const out: StoredSuggestion[] = [];

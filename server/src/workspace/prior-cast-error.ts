@@ -10,22 +10,23 @@
      (no `characters` array) - a retry can never fix it, so the copy promises none.
    `savedVoices` (#6862, so far only with `unreadable`): the busy file was not cast.json but
    the one the voices wait in after a Re-parse, so the copy names the voices.
-   All messages are fixed and path-free: they reach a client over SSE. */
+   All messages are fixed and path-free: they reach a client over SSE. None says "before
+   changing anything" (#6862): a Start fresh has already cleared the old analysis when the cast
+   is read the second time, and `unreadable` is also found mid-run. What always holds is that
+   the file itself was left alone. */
 
 export type PriorCastUnreadableReason = 'unreadable' | 'corrupt';
 
 export const PRIOR_CAST_UNREADABLE_MESSAGE =
-  'The cast could not be read right now, so the re-analysis was stopped before changing anything. Try again.';
+  'The cast could not be read right now, so the analysis stopped and left the cast file as it was. Try again.';
 export const PRIOR_CAST_CORRUPT_MESSAGE =
-  "This book's cast file is damaged, so the re-analysis was stopped before changing anything. Re-parse the book or restore its cast from a backup, then analyse again.";
+  "This book's cast file is damaged, so the analysis stopped and left that file as it was. Re-parse the book or restore its cast from a backup, then analyse again.";
 
 export const PRIOR_CAST_UNREADABLE_REMEDIATION =
-  "Wait a few seconds (something else may have the book's cast file open), then run the analysis again. Nothing was changed.";
+  "Wait a few seconds (something else may have the book's files open), then run the analysis again.";
 export const PRIOR_CAST_CORRUPT_REMEDIATION =
-  'Re-parse the book, or restore its cast from a backup, then run the analysis again. Nothing was changed.';
+  'Re-parse the book, or restore its cast from a backup, then run the analysis again.';
 
-/* Not "before changing anything": a Start fresh has already cleared the old analysis when the
-   file is read the second time. The voices are untouched either way. */
 export const PRIOR_VOICES_UNREADABLE_MESSAGE =
   "This book's saved voices could not be read right now, so the analysis was stopped. The voices are still saved. Try again.";
 export const PRIOR_VOICES_UNREADABLE_REMEDIATION =

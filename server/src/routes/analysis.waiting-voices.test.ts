@@ -16,14 +16,15 @@ const WORKSPACE = vi.hoisted(() => {
 });
 afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
-/* Read number `nth` of the file called `name` fails with `code`; every other read is real. */
-const fault = vi.hoisted(() => ({ name: '', nth: 0, code: '', reads: 0 }));
+/* Read number `nth` of the file called `name`, and the `span - 1` after it, fail with `code`;
+   every other read is real. */
+const fault = vi.hoisted(() => ({ name: '', nth: 0, span: 1, code: '', reads: 0 }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const readFile = async (...a: Parameters<typeof actual.readFile>) => {
     if (fault.name && String(a[0]).endsWith(fault.name)) {
       fault.reads += 1;
-      if (fault.reads === fault.nth) {
+      if (fault.reads >= fault.nth && fault.reads < fault.nth + fault.span) {
         throw Object.assign(new Error(`${fault.code}: injected, open '${String(a[0])}'`), { code: fault.code });
       }
     }
@@ -33,17 +34,21 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 });
 
 import {
+  FRESH_ID,
   NARR,
   cleanupBook,
   mkBook,
   readCast,
+  readEdits,
   resetHarness,
   runJob,
   setPhase0Hook,
   type HarnessBook,
   type Row,
+  type Sent,
 } from './__test-helpers__/analysis-job-harness.js';
 import {
+  PRIOR_CAST_UNREADABLE_MESSAGE,
   PRIOR_VOICES_UNREADABLE_MESSAGE,
   PRIOR_VOICES_UNREADABLE_REMEDIATION,
 } from '../workspace/prior-cast-error.js';
@@ -78,6 +83,7 @@ vi.mock('../analyzer/select-analyzer.js', async (importOriginal) => {
 
 const CAST = 'cast.json';
 const WAITING = 'cast-reuse-carryover.json';
+const HISTORY = 'cast-id-history.json';
 
 const voiced = (id: string, name: string): Row => ({
   id,
@@ -103,8 +109,22 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
     writeFileSync(path(b, WAITING), JSON.stringify({ characters: VOICES }));
     return b;
   };
-  const failRead = (name: string, nth: number, code: string): void => {
-    Object.assign(fault, { name, nth, code, reads: 0 });
+  const failRead = (name: string, nth: number, code: string, span = 1): void => {
+    Object.assign(fault, { name, nth, span, code, reads: 0 });
+  };
+  /** A finished run kept every voice and gave Wren's lines to her row; any other stopped as
+      `cast-unreadable`, and the next run is whole. */
+  const expectNothingLost = async (b: HarnessBook, events: Sent[]): Promise<void> => {
+    setPhase0Hook(undefined);
+    failRead('', 0, '');
+    const error = events.find((e) => e.kind === 'error');
+    if (error) {
+      expect(error.code).toBe('cast-unreadable');
+      expect(events.some((e) => e.kind === 'result')).toBe(false);
+      expect((await runJob(kind)(b)).some((e) => e.kind === 'result')).toBe(true);
+    }
+    expectEveryVoice(b);
+    expect(readEdits(b.bookDir).filter((s) => s.characterId === 'w2').length).toBeGreaterThan(0);
   };
   const expectEveryVoice = (b: HarnessBook): void => {
     const cast = readCast(b.bookDir);
@@ -175,5 +195,107 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
     expect(events.some((e) => e.kind === 'result')).toBe(true);
     expectEveryVoice(b);
     expect(fault.reads).toBeGreaterThan(nth);
+  });
+
+  /* Absent at both looks (`span` 2) in a run that already read the rows: nothing deletes these
+     files while a job is registered, so that is a hidden file, never "no voices". */
+  it('waiting voices the run has read, then hidden: the run stops before it writes a cast', async () => {
+    const b = reparsed();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    failRead(WAITING, 2, 'ENOENT', 2);
+    const events = await runJob(kind)(b);
+    expect(events.filter((e) => e.kind === 'error')).toMatchObject([
+      { code: 'cast-unreadable', message: PRIOR_VOICES_UNREADABLE_MESSAGE },
+    ]);
+    expect(existsSync(path(b, CAST))).toBe(false);
+    await expectNothingLost(b, events);
+  });
+
+  it.each([
+    ['no waiting file', undefined],
+    ['older voices waiting', [{ id: 'w2', name: 'Wren', voiceId: 'v_old' }]],
+  ])('a cast.json the run has read, then hidden at the second run-start read (%s): the run stops', async (_name, waiting) => {
+    const b = mkBook([NARR, ...VOICES]);
+    books.push(b);
+    if (waiting) writeFileSync(path(b, WAITING), JSON.stringify({ characters: waiting }));
+    const before = readFileSync(path(b, CAST));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    failRead(CAST, 2, 'ENOENT', 2);
+    const events = await runJob(kind)(b);
+    expect(events.filter((e) => e.kind === 'error')).toMatchObject([
+      { code: 'cast-unreadable', message: PRIOR_CAST_UNREADABLE_MESSAGE },
+    ]);
+    expect(readFileSync(path(b, CAST)).equals(before)).toBe(true);
+    await expectNothingLost(b, events);
+  });
+
+  /* Hidden from Phase 0 on, so at the plan snapshot. The final persist's read is covered in
+     analysis-cast-io.test.ts. */
+  it('the cast.json this run wrote, then hidden at the plan snapshot: the run stops', async () => {
+    const b = reparsed();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    setPhase0Hook(() => failRead(CAST, 1, 'ENOENT', 1000));
+    const events = await runJob(kind)(b);
+    expect(events.filter((e) => e.kind === 'error')).toMatchObject([{ code: 'cast-unreadable' }]);
+    await expectNothingLost(b, events);
+  });
+
+  it('a first analysis, with neither file, still finishes', async () => {
+    const b = reparsed();
+    rmSync(path(b, WAITING));
+    const events = await runJob(kind)(b);
+    expect(events.filter((e) => e.kind === 'error')).toEqual([]);
+    expect(events.some((e) => e.kind === 'result')).toBe(true);
+    expect(readCast(b.bookDir).length).toBeGreaterThan(0);
+  });
+
+  it('merge suggestions hidden for one look: two same-named characters stay two', async () => {
+    const twins = [voiced('w2', 'Wren'), voiced('w3', 'Wren')];
+    const b = mkBook([NARR, ...twins]);
+    books.push(b);
+    const open = { a: 'w2', b: 'w3', sourceId: 'w3', targetId: 'w2', reason: 'same name', origin: 'plan' };
+    writeFileSync(path(b, 'cast-merge-suggestions.json'), JSON.stringify({ suggestions: [open] }));
+    failRead('cast-merge-suggestions.json', 1, 'ENOENT');
+    const events = await runJob(kind)(b);
+    expect(events.some((e) => e.kind === 'result')).toBe(true);
+    const cast = readCast(b.bookDir);
+    for (const v of twins) expect(cast.find((c) => c.id === v.id)).toMatchObject(v);
+  });
+
+  /* The Phase-0 hook arms the fault: the next read of the history is the planner's.
+     "Wren Ashby" was merged into Olga. The history is the only record of it, so a run that takes
+     it for "none" gives her lines to a new row without a voice. */
+  const merged = (): HarnessBook => {
+    const b = mkBook([NARR, voiced('olga', 'Olga')], { [FRESH_ID]: 'olga' });
+    books.push(b);
+    return b;
+  };
+  const expectLinesOnOlga = (b: HarnessBook): void => {
+    expect(readCast(b.bookDir).some((c) => c.id === FRESH_ID)).toBe(false);
+    expect(readEdits(b.bookDir).filter((s) => s.characterId === 'olga').length).toBeGreaterThan(0);
+  };
+  it.each(['EBUSY', 'ENOENT'])('the merge history fails one look at planning (%s): the lines stay with the kept character', async (code) => {
+    const b = merged();
+    setPhase0Hook(() => failRead(HISTORY, 1, code));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const events = await runJob(kind)(b);
+    expect(fault.reads).toBeGreaterThan(1);
+    expect(events.some((e) => e.kind === 'result')).toBe(true);
+    expectLinesOnOlga(b);
+  });
+
+  it('the merge history is busy at both looks at planning: the run stops, and the next one is whole', async () => {
+    const b = merged();
+    const before = readFileSync(path(b, CAST));
+    setPhase0Hook(() => failRead(HISTORY, 1, 'EBUSY', 2));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const events = await runJob(kind)(b);
+    expect(events.filter((e) => e.kind === 'error')).toMatchObject([{ code: 'cast-unreadable' }]);
+    expect(readFileSync(path(b, CAST)).equals(before)).toBe(true);
+    setPhase0Hook(undefined);
+    failRead('', 0, '');
+    expect((await runJob(kind)(b)).some((e) => e.kind === 'result')).toBe(true);
+    expectLinesOnOlga(b);
   });
 });
