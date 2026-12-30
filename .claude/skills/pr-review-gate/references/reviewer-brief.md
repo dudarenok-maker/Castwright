@@ -1396,6 +1396,9 @@ recite:
     Checkable: when a change starts to write by a group, run the pairs the user
     keeps apart, and the pairs with only a weak tie, through that write.
 
+106. **A time limit answered by its timer alone, so an answer that came during a hold-up reads as "none"** (PR #6833, #6509:
+     four port probes). Checkable: hold the loop past the limit with a real answer waiting, and expect that answer.
+
 ### Keeping the catalogue current
 
 A catalogue written once is a snapshot that decays, and the next new shape

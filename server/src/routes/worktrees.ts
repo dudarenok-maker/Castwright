@@ -65,7 +65,7 @@ export function parseEnvLocal(text: string): Record<string, string> {
   return out;
 }
 
-function probePort(port: number, timeoutMs = 500): Promise<boolean> {
+export function probePort(port: number, timeoutMs = 500): Promise<boolean> {
   return new Promise((resolve) => {
     const sock = net.connect({ port, host: '127.0.0.1' });
     const done = (ok: boolean) => {
@@ -74,7 +74,8 @@ function probePort(port: number, timeoutMs = 500): Promise<boolean> {
     };
     sock.once('connect', () => done(true));
     sock.once('error', () => done(false));
-    sock.setTimeout(timeoutMs, () => done(false));
+    // One more loop turn, so a finished connect counts on a held-up process (#6509).
+    sock.setTimeout(timeoutMs, () => setImmediate(done, false));
   });
 }
 
