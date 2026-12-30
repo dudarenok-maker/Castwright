@@ -1,5 +1,5 @@
 ---
-status: draft
+status: active
 shipped: null
 owner: dudarenok-maker
 issue: 6391
@@ -7,7 +7,7 @@ issue: 6391
 
 # 317 — A linked character takes the voice of the one she is linked to
 
-> Status: draft (design only)
+> Status: active. Tasks 1 and 8b (#6597) are built; the other tasks are design only.
 > Key files: `server/src/workspace/voice-uuid-fork.ts`, `server/src/workspace/same-person.ts` (new), `server/src/workspace/linked-voice.ts` (new), `server/src/workspace/voice-follow.ts` (new), `server/src/routes/cast-link-prior.ts`, `cast-copy-voice.ts`, `voices.ts`, `voice-library.ts`, `book-state.ts`, `src/modals/profile-drawer.tsx`, `src/store/cast-slice.ts`
 > URL surface: the cast page and the character drawer
 > OpenAPI ops: `POST /api/books/{bookId}/cast/link-prior`, `POST .../cast/{characterId}/copy-voice`, `PUT /api/voices/{voiceId}/override`, `POST` and `DELETE /api/voice-library/{voiceUuid}/assign`, the two merge routes
@@ -85,12 +85,13 @@ Before a design, a Keep or an emotion version writes file K, #6429 already moves
 
 | The walk ends at | Means |
 |---|---|
-| a row with a slot on K | not left behind: she changes with that row (decision 5) |
-| a row with a slot on another file | **left behind**. The source moved; names do not matter |
+| a row with a slot on K | the walk goes on up. If it ends on K (no link above), she is not left behind: she changes with that row (decision 5). If it finds that row left behind, she is left behind with her |
+| a row with a slot on another file | **left behind**. The source moved; names do not matter. (A link with a `bookId` and no `characterId` is the exception: not left behind) |
 | nothing: the book, cast or row is gone, a loop, or the last row has no slot and no link | the source is gone. See "The source is gone" |
 | a book that cannot be read | not decided, so not left behind: as on main. The design is refused by the existing check wherever main refuses it |
+| a row with the own-voice mark, or one that shares K on purpose (below) | not left behind: she heads a group of her own, and the rows that follow her go with it |
 
-**The source is gone (decision 8).** There is no link left to walk, so look at the other rows on K. She is **not** left behind if one of them, in her series, is the **same person** (part 4: name, alias, or the same id with the same link id), has no own-voice mark, and is not left behind herself. Otherwise she is left behind.
+**The source is gone (decision 8).** There is no link left to walk, so look at the other rows on K. The question is asked for the topmost row of the walk that has a slot on K; the rows below her change as she does. She is **not** left behind if one of them, in her series, is the **same person** by `sameByNameOrRow` (`same-person.ts`: a name or alias, or the same id with the same link id, and neither marked "Not the same character"), has no own-voice mark, and is not left behind herself. Otherwise she is left behind.
 
 - A source that moved to another voice is never confused with this: she still exists, and the walk finds her on her file.
 - **"Waiting for analysis" is not "gone".** The rows of such a book are in `cast-reuse-carryover.json`. The scan reads them, as `readCastRowsForVariants` already does (`voice-uuid-fork.ts:649`), so the link is walked as usual.
@@ -104,32 +105,39 @@ What cannot be told apart, and what happens then:
 | Two is gone; One is in another series | – | Three keeps K |
 | Two moved to another voice, Three could not follow, and Two was deleted **after that** | the case of decision 8, byte for byte | Three changes with One. This is the one state in which a voice is replaced that part 1 protected before. If the user had kept Three ("Only this book"), she has the mark and stays |
 
+**The re-voice window is not a departure (#6776, derived from #6601 and #4948).** A design from the window beside a book that cannot be read moves X, who is on a My voice, and the rows that follow her to a new uuid. X's slot names the My voice until Approve, so the move records `designUuid` on that slot. While it equals X's `voiceUuid` and a follower is on that file, she is not left behind. An assignment drops the field, so a My voice assigned with no window design after it protects the follower as the table says.
+
 A left-behind row is treated like a row with an own-voice mark:
 
 - She and the rows that follow her on K are one group. **Rows left behind by the same departed character are one group too**, so Wren in Three and Wren in Four do not end on two copies. The copy's record (`groupRoot`) then names the departed row (`bookId|characterId`).
 - Z writes K: the group moves to one copy first. She sounds as before.
 - She writes K herself: the group moves off K first, if anybody else is on it. Z sounds as before.
 - In such a group no row is the root: each keeps its `voiceId` and its link.
-- A row with a **cloned** Qwen slot is never one. A clone is not copied.
+- A row with a **cloned** Qwen slot is never one. A clone is not copied. Nor is a row whose Qwen slot is a My voice (it has a `libraryUuid`).
 
 **One exception: a row that shares K on purpose.** Her `sharedVoiceId` equals her `voiceId`, and the character with that id has a slot on K. She changes together with that character (#6283), even if she also has a link to somebody on another file. The character with that id must really be on K: when X, Y and Y2 were once re-voiced together and X then leaves, Y and Y2 still carry the mark, and they were left behind.
+
+"Changes together" also holds when that character was left behind herself: the two are then one group, and so is a row on K that the sharing row is linked to, or that is the same person as she is. A re-voice writes the mark on every row whose id is not the link id, so an ordinary library has these rows. Of several rows with that id on K, the one up her own link chain counts, then one in her book, then one that was not left behind. When her links lead to a row on K with the own-voice mark, she stays with that row, as on main.
+
+**The same person without a link** (row 72). A re-voice can take Two and Three along and leave One behind, because One is not confirmed or cannot be read. Two is then left behind, as part 1 sees it, and Three, the same person with no link, is not. They stay one group: a row on K that is the same person, in one series, as a left-behind row is in her group. When the character who left still exists, only a common name or alias counts here, because an equal id proves nothing there (row 40a). The one exception is row 63: when the character who left was linked to a row still on K, those who followed her went with her, and the equal name does not bring them back.
 
 **This covers every way X can leave or vanish**, because it looks at where X is now, not at how she left. No route that moves X has to do anything for Y's safety.
 
 More changes in the same place:
 
-- **One test for all.** `planVoiceGroups` (`:427`) and `unmovableHolderBook` (`:522`) use the same "own mark or left behind". Today the second one asks only for the mark, so a left-behind row in a book without a `bookId` is overwritten. With this the design is refused with the existing sentence.
-- **A group of one.** `planVoiceGroups` gives up on a writer who is alone in her group, because `readRowForDesign` moves such a row when its link is only borrowed. It does not move a left-behind row, nor one whose own-voice mark names her own id. Those must count as a group.
-- **Rows without a `voiceUuid`.** A freshly minted key is not private: the mint has stamped it on every row with that link id. So `newKey` is only true when the row was **moved to a copy** (`newKey = !!movedFrom`), and after a mint the holders move off the minted key before the landing. The two refusals (`refuseIfSeriesUnreadable`, `refuseIfHolderUnmovable`) are not asked again on a minted key: they were asked on the old key before the render. A left-behind group without a uuid and with nobody else on the file is not moved; the mint gives it its uuid. Without that last rule, two designs of one link at the same time end on two voices (#4072).
+- **One test for all.** `planVoiceGroups` (`:427`) and `unmovableHolderBook` (`:522`) use the same "own mark or left behind". Before this plan the second one asked only for the mark, so a left-behind row in a book without a `bookId` was overwritten. With this the design is refused with the existing sentence.
+- **A group of one.** `planVoiceGroups` gives up on a writer who is alone in her group, because `readRowForDesign` moves such a row when its link is only borrowed. It does not move a left-behind row, nor one whose own-voice mark names her own id. Those count as a group. A marked row alone with no `voiceUuid` counts only when somebody else is on the file.
+- **Rows without a `voiceUuid`.** A freshly minted key is not private: the mint has stamped it on every row with that link id. So `newKey` is only true when the design had already moved the row off its key before the landing (`newKey = !!movedFrom`), and after a mint on a row that was not moved the holders move off the minted key before the landing. The two refusals (`refuseIfSeriesUnreadable`, `refuseIfHolderUnmovable`) are not asked again on a minted key: they were asked on the old key before the render. A left-behind group without a uuid and with nobody else on the file is not moved; the mint gives it its uuid. Without that last rule, two designs of one link at the same time end on two voices (#4072).
 - **Rows waiting in the carryover** (#6597). A group move writes the file the rows are in now: `cast.json`, or the carryover while there is no cast. It chooses under the cast lock. A starting analysis reads the carryover under the same lock and writes it into `cast.json` at once (`materialisePriorAtRunStart`), so no move is lost.
-- **Ask again inside the lock.** `land` plans the groups once more. If there is a group now that was not there before, it answers `DesignVoiceChangedError` and nothing is written.
+- **A book that is not confirmed** (#6621, #6597). No group moves before Confirm. The designed row leaves K for a file of her own when anybody else needs K, inside her own book. The rows of that book on K that are the same person go with her. Everybody else stays on K, so no file is copied for them: somebody else, a row marked "Not the same character", a row with a voice of her own and those who follow it, and, when the designed row has the own-voice mark herself, every row that is not on her link id.
+- **Ask again inside the lock.** `land`, and Keep of a preview under its cast lock, plan the groups once more (`refuseIfGroupAppeared`). If a group is still held on the file, they answer `DesignVoiceChangedError` and nothing is written; after a refused Keep the preview waits for another one. `land` does not ask for a preview or a `newKey`, and neither asks when there is no file at the key: there is no voice to lose. In an unconfirmed book the question is the isolation's own (`mustIsolateUnconfirmed`): does somebody who does not change with her use the file? Asking for the groups there refused designs that the isolation had just made safe, some of them every time.
 - **A link that is removed.** A row with no link is not "left behind". Where a link is removed and the voice stays (cast save, `clearStaleLink`), set the own-voice mark: `voiceId = voiceId ?? id`, `ownVoiceId = voiceId`. One function, `dropLink(row)`, does it and deletes `linkedVoice`, so the mark cannot come back to life with a later link. This is task 4 and not task 1: it separates rows that change together on main.
 
 Moved members keep their lent values lent (`carryLent`, part 2). X can always leave K, also when a series book cannot be read.
 
 `copiedFor` and `groupRoot` stay: they find a group move that stopped half way.
 
-**Prototype.** All of part 1 except `dropLink`, about 130 lines in `voice-uuid-fork.ts` and `qwen-voice.ts`, run through the real design route. 39 cases ran on main too: 26 end differently from this plan there. With the prototype all of them come out as planned, except the removed link, which needs `dropLink`. A 40th case, a group that appears between the scan and the landing, is stopped by the plan inside the lock and loses the voice without it. Row 64 was not run. 1827 existing tests in 38 files around designs, links, copies and "Don't reuse" ran with it: 1826 pass. The one that fails (`own-voice-write-paths.test.ts:1613`) counts the library scans of a design. The plan inside the lock makes that 2 instead of 1. Tasks 8b and 3 and parts 2 and 3 have no prototype; the two cases of task 3 were only shown to fail on main's code path. It is not committed; the cases are listed under task 1.
+**Prototype.** All of part 1 except `dropLink`, about 130 lines in `voice-uuid-fork.ts` and `qwen-voice.ts`, run through the real design route. 39 cases ran on main too: 26 end differently from this plan there. With the prototype all of them come out as planned, except the removed link, which needs `dropLink`. A 40th case, a group that appears between the scan and the landing, is stopped by the plan inside the lock and loses the voice without it. Row 64 was not run. 1827 existing tests in 38 files around designs, links, copies and "Don't reuse" ran with it: 1826 pass. The one that fails (`own-voice-write-paths.test.ts:1613`) counts the library scans of a design. The plan inside the lock makes that 2 instead of 1. (3 since the review of PR #6799: a row with no link and no mark can be in a left-behind group too, so every design asks.) Tasks 8b and 3 and parts 2 and 3 have no prototype; the two cases of task 3 were only shown to fail on main's code path. It is not committed; the cases are listed under task 1.
 
 ### 2. The mark
 
@@ -264,23 +272,27 @@ A pick leaves the designed slot on the row, so the last-voice question of part 5
 
 **Deleting a My voice (decision 10).** The check before the delete (`scanLibraryVoiceUsage`, `voice-library-usage.ts:53-105`) skips books that are not confirmed, and looks only at `libraryUuid`. A row that plays the file through `voiceUuid` is not seen. Then the file is deleted without a question. Both the check and the clearing after it have to cover every book with a cast, and rows whose `voiceUuid` is the entry's and whose Qwen slot has no other `libraryUuid`. The list in the answer shows them all.
 
-**A link id is not a shared identity.** The series rebaseline finds Wren's group by the write key (`inGroup`, `series-voice-group.ts:75`: equal link ids are enough). When Wren's `voiceId` is `bob`, Bob is in her group. He gets her voice, and a later design of Wren replaces what he plays. "All books" has the same rule in `assignGroup.membership` (`:249-256`). Both use one function from now on, `samePerson` in the new file `same-person.ts`. (A file of its own: `voice-uuid-fork.ts` needs it too, and `series-voice-group.ts` already imports that one.)
+**A link id is not a shared identity.** Before this plan the series rebaseline found Wren's group by the write key (`inGroup` in `series-voice-group.ts`: equal link ids were enough). When Wren's `voiceId` was `bob`, Bob was in her group. He got her voice, and a later design of Wren replaced what he played. "All books" had the same rule in `assignGroup.membership`. Both use one function now, `samePerson` in the new file `same-person.ts`. (A file of its own: `voice-uuid-fork.ts` needs it too, and `series-voice-group.ts` already imports that one.) The re-voice window has the same rule in `src/lib/same-person.ts`.
 
 Two rows are the **same person** when neither is marked "Not the same character" and one of these holds:
 
 | | |
 |---|---|
 | 1 | a common name or alias (never for the narrator and the two "unknown" rows), as today |
-| 2 | one is in the other's link chain (`matchedFrom` with a book and a character id), or their chains meet: both lead to the same third character (owner decision, 2026-12-29, PR #6738). For the second half, neither the two nor the third is the narrator or an "unknown" row, no two of the rows it joins are marked "Not the same character", and a link to a book or voice a row declined with "Don't reuse" does not count |
+| 2 | one is in the other's link chain (`matchedFrom` with a book and a character id), or their chains meet: both lead to the same third character (owner decision, 2026-12-29, PR #6738). For the second half, none of the rows it joins, the two, the third and those between, is the narrator or an "unknown" row, no two of them are marked "Not the same character", and a link to a book or voice a row declined with "Don't reuse" does not count. A chain ends at a book that cannot be read |
 | 3 | equal link ids **and** the same character id: the same row in another book |
 | 4 | equal link ids, and they share on purpose: each of the two has `sharedVoiceId` equal to `voiceId`, or is the character with that id |
 | 5 | equal link ids, and the other row has the own-voice mark and its link id is the re-voiced character's **own id**: Sparrow once left a share with Wren (#6283), and a rebaseline puts her back |
 
 Equal link ids alone are not enough any more. That is decision 7. "Don't reuse" keeps rows apart as today: `declineApart` stays outside of this function. One change for the rebaseline: "Not the same character" now also counts for rows with equal link ids, as it does in "All books" today.
 
-**The key the group gets.** Take the topmost character of her link chain (herself when she has no link). The key is that character's link id, as today. If a row **outside** the group has the same link id, the key is that character's own id instead. So Wren with `voiceId: bob` gets `wren` when Bob is outside, and `bob` stays when Bob is in the group (rows 55 and 56). If the file the group would end on is also played by a row outside it, the group gets a copy first (what #6592 lands for a borrowed uuid; use that, do not add a second way).
+**The key the group gets** (`seriesGroupKey`, `series-voice-group.ts`). The key is the **source's** link id, as today. If a row **outside** the group has that link id, the key is the own id of the topmost character of the source's link chain (herself when she has no link) instead. So Wren with `voiceId: bob` gets `wren` when Bob is outside, and `bob` stays when Bob is in the group (rows 55 and 56). When the topmost character's own id **is** the link id, both answers are that id, so an outsider stays on the same link id and only the file rule below keeps her voice apart.
 
-**A design does not give her voice to Bob either.** Wren carries `voiceId: bob`, and Bob in another book has no voice. Two places write him: the save after the design (`single-design.ts:189-199`, `cast-design.ts:804`, by `voiceId ?? id`) and the sharing of a first design (`shareFirstDesign`, `qwen-voice.ts:2652`, by link id). When the link id names somebody who is not the same person, the save writes her row only, by her own id, and `shareFirstDesign` passes over rows that are not the same person.
+**A file that a row outside the group renders** is not shared with the group. (The check reads the rows in `cast.json`; a row that waits for its analysis is not seen.) The rebaseline takes a copy first (#6592's way). "All books" (`sharedIdentity`, `assign-series-all.ts`) keeps the picked row's uuid only when the picked row does not borrow it, it is not a "Don't reuse" or My voices uuid, and no row the write leaves alone renders its file; otherwise the group gets a new uuid. A row that already plays the library voice and keeps a designed Qwen slot gets a copy of her file (`copyKeptDesigns`) when the group's uuid is new, or when it is the picked row's and her file is another one: one file per uuid.
+
+**The mint of a first uuid follows the same rule (#6776).** It stamps another row on the link id only when that row is the same person (`strangerToOrigin`). That holds for the walk over the series, for the row's own book, for a mint that takes the uuid of one made at the same time, and for a book whose cast is not confirmed.
+
+**A design does not give her voice to Bob either.** Wren carries `voiceId: bob`, and Bob in another book has no voice. Two places write him: the save after the design (`single-design.ts:189-199`, `cast-design.ts:804`, by `voiceId ?? id`) and the sharing of a first design (`shareFirstDesign`, `qwen-voice.ts:2652`, by link id). When the link id names somebody who is not the same person, the save writes her row only, by her own id, and `shareFirstDesign` passes over rows that are not the same person. *The `shareFirstDesign` half is built, with #6597: without it a design of Wren and then one of Bob wrote the same file, and her voice was lost. The save is still design.*
 
 **Same character again.** `takeFromLink` as for any target: lent values become that character's present ones, own values stay. The way back from a voice of her own is Auto.
 
@@ -390,7 +402,7 @@ Y is on K with X. Z is on K without a link.
 | 33 | reparse, "Replace manuscript" or "Start fresh", and her book is then analysed without her | design Z | K |
 | 34 | link cleared by an analysis (`clearStaleLink`) | design Z | K |
 | 35 | folded into another row by an analysis | design Z | K |
-| 36 | `cast-reject-orphan` ends the alias her link used | design Z | K |
+| 36 | `cast-reject-orphan` ends the alias her link used, and the row behind it is not the same person as Y by name or id | design Z | K |
 | 37 | a bundle overwrites her book, with another cast | design Z | K |
 | 38 | merged into M by the user | design Z | M's voice; K if M has none |
 | 39 | any of 32 to 38 | design **Y** | the new voice; Z and X unchanged |
@@ -403,7 +415,7 @@ Row 33 is found through the carryover: while X waits there on K, Y still follows
 
 ### The rebaseline and Bob
 
-Wren's `voiceId` is `bob` in each state. After the rebaseline of Wren, design her once more. Bob's row and Bob's file are byte for byte the same each time.
+Wren's `voiceId` is `bob` in states 51 to 56. In row 57 she has her own id as link id, and Sparrow's link id is Wren's. After the rebaseline of Wren, design her once more. Bob's row and Bob's file are byte for byte the same each time.
 
 | # | State | Told apart by |
 |---|---|---|
@@ -430,6 +442,8 @@ One, Two and Three are linked upward, all named Wren, all on K. Bob in Four is o
 | 62 | deleted, and One is on another file | design Bob | K |
 | 63 | there, on another file | design One | K, although the names are equal |
 | 64 | deleted; One has the own-voice mark, or no common name | design One | K |
+| 72 | linked to One, and re-voiced while One was not confirmed or could not be read, so One stays on K. Three has no link and went along | design Two, or Three | Two and Three on one voice, also once One is confirmed or repaired; One keeps K |
+| 73 | linked to One, who is on another file. Three is linked to Two, with the `voiceUuid` of K but no Qwen slot (between a design and its Save, or after her slot was cleared) | design Two | Two alone gets the new voice. Three still plays K, but a row without a slot is in no left-behind group, so a design of somebody else on K reaches her, as before; K stays as it was. While One is still on K, and Two has a "Don't reuse" mark or a voice of her own, a first design or Keep can be refused once |
 
 ### The pick, and My voices
 
@@ -478,10 +492,10 @@ Test first, one commit each. Start after #6592 is on main. Each task turns its o
 
 | # | Task | Files | Done when |
 |---|---|---|---|
-| 1 | **Protection.** Part 1 without `dropLink`. First the failing test of #6597. `samePerson` is written here, because "the source is gone" needs it | `voice-uuid-fork.ts`, `qwen-voice.ts`, `same-person.ts` (new) | Rows 32 to 37, 39, 40a to 40c, 42, 44, 47, 59 to 64, from casts written by hand: X on another file, on a My voice, without a slot but with the old uuid, without anything; row gone; cast gone; book gone; Y alone and with Y2; Y not confirmed; two rows of one departed character end on **one** copy; an emotion version; a kept row whose mark names her own id; X, Y and Y2 re-voiced together before X leaves; a row that shares with Z on purpose and changes with Z; a row with a cloned slot is left alone; a new group between the scan and the landing. #6597: a kept row and a left-behind row in the carryover, and an analysis afterwards that finds the moved voice. Counter-tests: X still on K and designed changes Y with no copy, and the other way round; row 31; same-id rows without a uuid end on one uuid, also when two books are designed at once (#4072). The existing tests pass unchanged, except the scan count at `own-voice-write-paths.test.ts:1613` (1 becomes 2) and the type of `VoiceScan` in `voice-uuid-fork.test.ts` if it gets a field. No new entry in `madge-cycles-allowlist.json` |
-| 8b | **Who is one person.** `samePerson` in `inGroup` and in `assignGroup.membership`; the key the group gets | `series-voice-group.ts`, `voice-override-linked.ts`, `assign-series-books.ts` | Rows 51 to 57, one test per row through the rebaseline with the request the modal sends (`name: 'qwen-<uuid>'`, empty `failed`) and one through "All books", each followed by a design of Wren. `voice-override-linked.test.ts:223` ("still propagates by shared voiceId across differently-named rows") says the opposite of decision 7: turn it round |
+| 1 | **Protection.** Part 1 without `dropLink`. First the failing test of #6597. `samePerson` is written here, because "the source is gone" needs it | `voice-uuid-fork.ts`, `qwen-voice.ts`, `same-person.ts` (new) | Rows 32 to 37, 39, 40a to 40c, 42, 44, 47, 59 to 64 and 72, from casts written by hand: X on another file, on a My voice, without a slot but with the old uuid, without anything; row gone; cast gone; book gone; Y alone and with Y2; Y not confirmed; two rows of one departed character end on **one** copy; an emotion version; a kept row whose mark names her own id; X, Y and Y2 re-voiced together before X leaves; a row that shares with Z on purpose and changes with Z; a row with a cloned slot is left alone; a new group between the scan and the landing. #6597: a kept row and a left-behind row in the carryover, and an analysis afterwards that finds the moved voice. Counter-tests: X still on K and designed changes Y with no copy, and the other way round; row 31; same-id rows without a uuid end on one uuid, also when two books are designed at once (#4072). The existing tests pass unchanged, except the scan count at `own-voice-write-paths.test.ts:1613` (1 becomes 3) and the type of `VoiceScan` in `voice-uuid-fork.test.ts` (it got fields). No new entry in `madge-cycles-allowlist.json` |
+| 8b | **Who is one person.** `samePerson` in `inGroup` and in `assignGroup.membership`; the key the group gets | `series-voice-group.ts`, `voice-override-linked.ts`, `assign-series-all.ts`, `voice-library.ts` | Rows 51 to 57, one test per row through the rebaseline with the request the modal sends (`name: 'qwen-<uuid>'`, empty `failed`) and one through "All books", each followed by a design of Wren. `voice-override-linked.test.ts:223` ("still propagates by shared voiceId across differently-named rows") says the opposite of decision 7: turn it round. So does `voice-library.test.ts`, `the same person > by shared voice id` |
 | 2 | **The mark: pure functions and the places it must survive.** No route uses it | `linked-voice.ts` (new), `handoff/schemas.ts`, `merge-analysis-cast.ts`, `preserve-cast-voices.ts`, `openapi.yaml`, `api-types.ts`, `cast-slice.ts` | Rows 1 to 12 on plain rows. A row with a mark comes unchanged through a PUT with a forged or missing mark, a re-analysis and a reparse. The analyzer grammar has neither `linkedVoice` nor `byHand` |
-| 3 | **A write names the row.** The page: Pick and Auto on a linked row send `scope: 'book'` and her character id; Save does when she has a voice of her own. The server: the save after a design and `shareFirstDesign` leave a Bob alone who is not the same person | `profile-drawer.tsx`; `single-design.ts`, `cast-design.ts`, `qwen-voice.ts` (`shareFirstDesign` only) | Component tests on the exact request for linked/not linked, own/lent, `voiceId` of somebody else with and without `sharedVoiceId`. Through the routes: Bob and the fourth row unchanged in rows 19 to 21, **with a Bob who has no voice**, for a first design and a redesign, one by one and "Design full cast"; row 58. A first design still reaches a same-id row in another book |
+| 3 | **A write names the row.** The page: Pick and Auto on a linked row send `scope: 'book'` and her character id; Save does when she has a voice of her own. The server: the save after a design and `shareFirstDesign` leave a Bob alone who is not the same person. **Built with #6597: the `shareFirstDesign` half**, with its tests in `qwen-voice.revoice-window.test.ts` ("the first design of a voice"); the rest is open. To settle here: a row that kept its own ids at a series write of another engine (#6798) also keeps its `voiceId`, so a later pick by voice id passes over it. That is a change: before #6798 the write put every row on the opened row's `voiceId`, so the pick reached it too, but the row lost its Qwen voice. Sharing only the `voiceId` would leave rows of one id on two files for the next design | `profile-drawer.tsx`; `single-design.ts`, `cast-design.ts`, `qwen-voice.ts` (`shareFirstDesign` only) | Component tests on the exact request for linked/not linked, own/lent, `voiceId` of somebody else with and without `sharedVoiceId`. Through the routes: Bob and the fourth row unchanged in rows 19 to 21, **with a Bob who has no voice**, for a first design and a redesign, one by one and "Design full cast"; row 58. A first design still reaches a same-id row in another book |
 | 11 | **Deleting a My voice asks** (decision 10) | `voice-library-usage.ts`, `voice-library.ts` | Rows 70 and 71; the clearing after a yes reaches the same rows as the list; a book in the middle of a move still refuses |
 | 4 | **Every writer keeps the mark.** Cast save, analysis link, `clearStaleLink`, `dropLink`, `carryLent` in the writers of `qwen-voice.ts` that move rows (`movedMember`, `separateVoiceLocked`, `carryStranded`, the uuid mints, `withRekeyedVariants`, `shareFirstDesign`, `persistSlot`), the generated persona, #6591, `borrowedVoice` from the mark; the guard test | `book-state.ts`, `cast-as-rendered.ts`, `series-reuse-link.ts`, `qwen-voice.ts`, `cast-design.ts` | Rows 15, 16, 18; a removed link, then a design of Z. "Don't reuse", a group move and a series mint keep lent values lent. A second save with nothing changed writes the same bytes. `myVoiceLinkOf`, `isLentMyVoiceSlot`, `copied`, `sameLink` are gone |
 | 5 | **Relink.** The route and the automatic match on `takeFromLink`; `byHand`; previews dropped; curated errors (`requestFailureMessageFs`); refused during an analysis of X's book | `cast-link-prior.ts`, `cast-add-from-roster.ts`, `book-state.ts`, `cast-slice.ts`, `series-reuse-link.ts`, `layout.tsx`, `api.ts` | Rows 1 to 14 and 49 (X) through the route. The old expectations at `cast-decline-voice-link.test.ts:921-990` and `cast-link-prior.test.ts:387-493` say the new rules |
@@ -515,7 +529,7 @@ PR 1, 3 and 4 change what a user sees or hears. Each brings its own lines in the
 |---|---|
 | `leftBehind` always false / true | 32 to 37 / the counter-tests of task 1 |
 | a key made by the mint counts as `newKey` again | 40a |
-| the scan reads only `cast.json` / the move writes only `cast.json` | 60 / #6597 |
+| the scan reads only `cast.json` / the move writes only `cast.json` | a source that waits on another file / #6597 |
 | "the source is gone" always means left behind / asks for the name even when the source is there | 59 / 63 |
 | the same-person row may itself be left behind | two rows of one departed character, both named Wren, and a design of Bob |
 | rows of one departed character are separate groups | the "one copy" test of task 1 |
@@ -529,7 +543,9 @@ PR 1, 3 and 4 change what a user sees or hears. Each brings its own lines in the
 | it looks at the uuid of the linked row and not at her slot | X cleared with her old uuid |
 | it stops at a linked row with no slot | Y2 → Y (nothing stored) → X on K |
 | the group of one is skipped again | 39 with Y alone |
-| the exception for `sharedVoiceId` is left out / holds without the character being on K | the #6283 cases `linked shared` in `own-voice-write-paths` / X, Y, Y2 re-voiced together, then X leaves |
+| a sharing row is not in the group of the one she shares with | re-voice, then the source leaves, then a design of either |
+| a row of the same name with no link is not in the group | 72 |
+| the exception for `sharedVoiceId` is left out / holds without the character being on K | a row that shares with Z on purpose changes with Z / X, Y, Y2 re-voiced together, then X leaves |
 | `dropLink` sets no own-voice mark | the removed link (task 4) |
 | `lentOf` ignores `from` / ignores the value | a changed link with an old mark / row 27 with a mark that names K |
 | `ownValue` clears the whole mark | row 26 |
@@ -567,8 +583,11 @@ One row in the on-box register (a GPU with Qwen):
 - A row that has **no** voice, carries only the same link id and has another name gets none from a rebaseline any more. Before, she got the series voice. She has nothing to lose, and one link brings the voice. (Decision 7 speaks of a row that has one.)
 - A row linked to a book that cannot be read, on a file only "Don't reuse" gave out: main does not refuse that design (`refuseIfSeriesUnreadable`, `qwen-voice.ts:878`), and she changes with it, as today.
 - Two rows left behind by the same departed character are one person and stay on one voice. A design of one changes both.
+- Two characters with different names who both name a third one are one person while that third row can be found (rule 2 of `samePerson`). Once it is deleted they are two people, although their links still name the same row, and a re-voice of one leaves the other. One link repairs it. This follows "the source is gone": a link to a row that is gone proves nothing.
+- A re-voice can leave out a row that only counted through the source's share mark (rule 4): the design made for the re-voice puts the source on her own link id and drops the mark, so at Approve nothing on disk ties the two any more. A second re-voice takes the row along. To close this, the design would have to record the group it was made for.
+- The re-voice window reads the links more simply than the server does. In rare states it does not name a row that a design changes: when a link has no `characterId`, or when two rows are one group only through a third row. Its table of shared states (`sharedFileStates` in `revoice-states.ts`) does not have these.
 - An explicit `explicit` flag on the series pick (second comment on the issue) is not needed: no page sends a Qwen pick for a series any more except the Save after a design. "All books" and the rebaseline are the explicit choices, and both write name and uuid together.
 
 ## Ship notes
 
-Not shipped yet.
+PR 1 (tasks 1 and 8b): merged with the PR that closes #6597.

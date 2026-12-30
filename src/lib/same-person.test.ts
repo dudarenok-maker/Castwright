@@ -75,6 +75,7 @@ describe('samePerson', () => {
       ['one declined the voice the third one plays', join({ declinedVoiceUuids: ['u'] }, { to: side('b0', { id: 'top', voiceUuid: 'u' }) })],
       ['a row between declined its link', join({}, { via: side('b3', { id: 'between', declinedVoiceFrom: ['b0'] }) })],
       ['one is an "unknown" row', join({ id: 'unknown-male' })],
+      ['a row between is an "unknown" one', join({}, { via: side('b3', { id: 'unknown-female' }) })],
       ['the third is the narrator', join({}, { to: side('b0', { id: 'narrator' }) })],
     ])('are not when %s', (_what, answer) => {
       expect(answer).toEqual([false, false]);
