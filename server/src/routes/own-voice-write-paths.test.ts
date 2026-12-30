@@ -1741,7 +1741,7 @@ describe('a design of the other character and a row that left her voice (#6429)'
     },
   );
 
-  it('holders in two other books each get a copy, from one scan of the library', async () => {
+  it('holders in two other books each get a copy, from two scans and one under the lock', async () => {
     const before = start();
     writeBook('Book Three', 3, [
       row('wren-sparrow', {
@@ -1754,7 +1754,8 @@ describe('a design of the other character and a row that left her voice (#6429)'
     ]);
     forkHook.scans = 0;
     expect((await wrenDesign(before.holder)).status).toBe(200);
-    expect(forkHook.scans).toBe(1);
+    /* Is she one of a group, who else is, and both again under the lock. */
+    expect(forkHook.scans).toBe(3);
     expectOwnCopy();
     expectOwnCopy(readRow('Book Three', 'wren-sparrow'));
   });
@@ -1974,7 +1975,9 @@ describe('a design of the other character and a row that left her voice (#6429)'
       } else {
         expect((await wrenDesign(before.holder)).status).toBe(200);
       }
-      expectOwnCopy();
+      /* Wren leaves the file, so the holder needs no copy. */
+      expect(sparrowRow()).toEqual(before.row);
+      expect(readPt(`${KEY}__angry`)).toBe('WREN-ANGRY');
       expect(readRow('Book Two', 'wren').voiceUuid).not.toBe(sparrowRow().voiceUuid);
       expect(readRow('Book Three', 'wren-later').voiceUuid).toBe('wren-uuid');
       expect(readPt(KEY)).toBe('WREN-VOICE');
@@ -2332,6 +2335,14 @@ describe('a Save of a My voices name and the entry it names (#6456)', () => {
     attestedBy: 'Della',
   };
   const badRow = () => designed('wren', 'lib-1');
+  /* "All books" picking `row` of Book One, with no other book in the series. */
+  const pickOf = (picked: Row) => ({
+    bookDir: bookDir('Book One'),
+    bookId: bookId('Book One'),
+    rows: [picked as never],
+    characterId: 'wren',
+    series: { seriesBooks: [], declineBooks: [], books: [] },
+  });
 
   async function entry(extra: Row = {}) {
     await writeEntry({
@@ -2440,10 +2451,11 @@ describe('a Save of a My voices name and the entry it names (#6456)', () => {
     const { sharedIdentity } = await import('./assign-series-all.js');
     const { recordSeparatedVoice, UNNAMED_OWN_STAMP } = await import('../workspace/separated-voices.js');
     await recordSeparatedVoice('sep-1', UNNAMED_OWN_STAMP);
+    const picked = designed('wren', 'sep-1');
+    writeBook('Book One', 1, [picked]);
     statFault.match = /separated[\\/]sep-1$/;
     statFault.skip = 0;
-    const picked = designed('wren', 'sep-1');
-    const identity = await sharedIdentity(picked as never, [picked as never]);
+    const identity = await sharedIdentity(pickOf(picked));
     expect(statFault.match).toBeUndefined();
     expect(identity.voiceUuid).not.toBe('sep-1');
   });
@@ -2451,8 +2463,9 @@ describe('a Save of a My voices name and the entry it names (#6456)', () => {
   it('the series’ shared uuid is never the entry’s, its folder hidden once (#6665)', async () => {
     await entry();
     const { sharedIdentity } = await import('./assign-series-all.js');
+    writeBook('Book One', 1, [badRow()]);
     entryFault.uuid = 'lib-1';
-    const identity = await sharedIdentity(badRow() as never, [badRow() as never]);
+    const identity = await sharedIdentity(pickOf(badRow()));
     expect(entryFault.uuid).toBe('');
     expect(identity.voiceUuid).not.toBe('lib-1');
   });
@@ -3915,29 +3928,16 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
 
   /* Each look, undone, loses a voice: the recheck there is what keeps it. */
   it.each([
-    ['readOtherBookCast', 1, 'the JSON design', 'Two'],
+    ['readOtherBookRows', 1, 'the JSON design', 'Two'],
     ['landStagedDesign', 0, 'the JSON design', 'Wren'],
     ['keptKey', 2, 'Keep', 'Wren'],
-    /* chainFollowers reads the followed book's rows for a link to a retired id. */
-    ['selfRows', 0, 'the JSON design', 'Three'],
-    ['selfRows', 0, 'Keep', 'Wren'],
   ] as const)(
     '%s (look %i), %s by %s: a cast.json hidden for one look costs nobody a voice (#6665)',
     async (from, skip, route, by) => {
       await start({ here: false, confirmed: true, marks: [], by: 'Two' });
-      if (from === 'selfRows') {
-        patch('Book Three', SPARROW, {
-          matchedFrom: { ...readRow('Book Three', SPARROW).matchedFrom, characterId: 'old-sparrow' },
-        });
-        writeFileSync(
-          join(bookDir('Book Two'), '.audiobook', 'cast-id-history.json'),
-          JSON.stringify({ schema: 1, supersededBy: { 'old-sparrow': SPARROW } }),
-        );
-      }
       const followers = () => ['Book Two', 'Book Three', 'Book Four'].map((t) => ptOf(readRow(t, SPARROW)));
       const before = followers();
-      const book = from === 'selfRows' ? 'Book Two' : '';
-      Object.assign(castFault, { from, book, skip, inScans: true });
+      Object.assign(castFault, { from, book: '', skip, inScans: true });
       await routes[route](...at(by, false));
       expect(castFault.from).toBe(''); // the fault fired
       if (by === 'Wren') expect(followers()).toEqual(before);
@@ -3947,6 +3947,25 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       }
     },
   );
+
+  /* chainFollowers reads the followed book's rows for a link to a retired id. Asked of the scan:
+     through the routes the left-behind groups (#6597) find her too. */
+  it('selfRows: a cast.json hidden for one look still finds the follower of a retired id (#6665)', async () => {
+    await start({ here: false, confirmed: true, marks: [], by: 'Two' });
+    patch('Book Three', SPARROW, {
+      matchedFrom: { ...readRow('Book Three', SPARROW).matchedFrom, characterId: 'old-sparrow' },
+    });
+    writeFileSync(
+      join(bookDir('Book Two'), '.audiobook', 'cast-id-history.json'),
+      JSON.stringify({ schema: 1, supersededBy: { 'old-sparrow': SPARROW } }),
+    );
+    const { scanVoiceHolders } = await import('../workspace/voice-uuid-fork.js');
+    const sparrow = readRow('Book Two', SPARROW) as { id: string };
+    Object.assign(castFault, { from: 'selfRows', book: 'Book Two', skip: 0, inScans: true });
+    const scan = await scanVoiceHolders(bookDir('Book Two'), sparrow, () => true);
+    expect(castFault.from).toBe(''); // the fault fired
+    expect(scan.followers.map((f) => f.bookId)).toContain(bookId('Book Three'));
+  });
 
   /* Missing at both looks of the scan and back afterwards: what the scan read decides, so the
      write is refused rather than a later read finding nothing wrong. */

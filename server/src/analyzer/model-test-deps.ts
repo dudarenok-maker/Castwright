@@ -19,7 +19,7 @@ import { resolveCapacity, resolveGeminiMaxOutputTokens } from './capacity.js';
 import { payloadOutputCap, resolveExtraParamsSetting } from './runner/extra-params.js';
 import { resolveNumPredict } from './ollama-settings.js';
 import { ollamaModelDigest } from './ollama-digest.js';
-import { ALL_STRUCTURED_OUTPUT_MODES, configuredReasoningFor, reasoningSelectionFor, type ModelTestDeps } from './capabilities.js';
+import { ALL_STRUCTURED_OUTPUT_MODES, configuredReasoningFor, geminiStructuredModes, reasoningSelectionFor, type ModelTestDeps } from './capabilities.js';
 import type { StructuredOutputMode } from './runner/transport.js';
 
 export class GeminiKeyMissingForTestError extends Error {
@@ -69,11 +69,13 @@ export function modelTestDepsFor(modelId: string, settings: UserSettings): Model
   if (engine === 'gemini') {
     const apiKey = getResolvedGeminiApiKey();
     if (!apiKey) throw new GeminiKeyMissingForTestError();
+    const { mode, shortReplyMode } = geminiStructuredModes(modelId);
     return {
       ...offered,
       transport: new GeminiTransport({ apiKey, model: modelId }),
       serverUrl: 'gemini',
-      configuredMode: configValue<StructuredOutputMode>('analyzer.gemini.structuredOutput'),
+      configuredMode: mode,
+      shortReplyMode,
       adaptSchema: adaptSchemaForGemini,
       /* W2's Auto cap (the listed outputTokenLimit, 8192 without a list); prepare() warms the list. */
       probeLimits: withPayloadCap('gemini', extraParams, () => ({

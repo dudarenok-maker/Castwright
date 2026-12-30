@@ -200,8 +200,9 @@ export function mergeSeriesCast(
     }
     return out;
   };
-  const chains = new Map(nodes.map((n) => [n, chainUp(n)]));
-  const chainOf = (n: Node) => chains.get(n)!;
+  /* By character, so that `asDesigned` finds the chain of the row it was made from. */
+  const chains = new Map(nodes.map((n) => [n.c, chainUp(n)]));
+  const chainOf = (n: Node) => chains.get(n.c)!;
   const same = (a: Node, b: Node) => samePerson(a, b, chainOf);
   /* A row speaks through a voice of its own, or through a link that leads to one. */
   const hasVoice = (n: Node) => hasSlot(n.c) || chainOf(n).some((x) => hasSlot(x.c));
@@ -219,16 +220,12 @@ export function mergeSeriesCast(
     n.borrows ? { ...n, linkId: n.row.id, row: { ...n.row, voiceUuid: undefined } } : n;
   const apart = (from: Node, to: Node) => markedDifferent(from, to) || declineApart(from, to, 'row');
 
-  /* Would an approve that starts at `from`, with a new design or without, write `to`? As the
-     server decides it, for which an equal link id is still enough (#6597 ends that; then this is
-     `same` alone). */
+  /* Would an approve that starts at `from`, with a new design or without, write `to`? */
   const reaches = (from: Node, to: Node) => {
     /* The design of `from` moves such a row off their one voice, and off its link too. */
     const moved = !!to.row.voiceUuid && to.row.voiceUuid === from.row.voiceUuid;
     return [from, asDesigned(from)].some(
-      (f) =>
-        !apart(f, to) &&
-        (f.linkId === to.linkId || (moved && f.linkId === asDesigned(to).linkId) || same(from, to)),
+      (f) => !apart(f, to) && (same(f, to) || (moved && same(f, asDesigned(to)))),
     );
   };
 
@@ -245,9 +242,32 @@ export function mergeSeriesCast(
     );
   };
 
+  /* #6597 -- the row that left `n` behind on the file of `uuid`: up her link chain, or that of the
+     character she shares with on purpose, one who has a voice on another file. Nobody left a row
+     that does not play the file itself: one with no voice, or on a My voice. A row with a voice of
+     her own ends the walk, and a book that is not here tells nothing. The window's design of a row
+     on a My voice is not leaving (`designUuid`, which the types do not list). */
+  const leftBy = (n: Node, uuid: string): Node | undefined => {
+    if (!hasSlot(n.row) || n.row.overrideTtsVoices?.qwen?.libraryUuid) return undefined;
+    const { sharedVoiceId, voiceId, id } = n.row;
+    const shares = !!sharedVoiceId && sharedVoiceId === voiceId && sharedVoiceId !== id;
+    const host = shares
+      ? nodes.find((x) => x.row.id === sharedVoiceId && hasSlot(x.row) && x.row.voiceUuid === uuid)
+      : undefined;
+    for (const x of chainOf(host ?? n)) {
+      const slot = x.row.overrideTtsVoices?.qwen as { libraryUuid?: string; designUuid?: string } | undefined;
+      if (!hasSlot(x.row)) continue;
+      if (slot?.designUuid === uuid) return undefined;
+      if (x.row.voiceUuid !== uuid || slot?.libraryUuid) return x;
+      if (x.row.ownVoiceId && x.row.ownVoiceId === x.row.voiceId) return undefined;
+    }
+    return undefined;
+  };
+
   /* Would a new design for `n` change what `to` plays? With a uuid it writes that uuid's file,
-     for everybody on it: no mark counts there, but a row that left the share is moved off first.
-     Without one the row gets a uuid together with the rows on its link id. A row that left the
+     for everybody on it: no mark counts there, but a row that left the share is moved off first, and
+     so is one who was left behind, unless `n` was left by the same character or is the same person.
+     Without one the row gets a uuid together with the same person's rows on its link id. A row that left the
      share and that `n` follows is one group with it, and gets the new voice too. When `n` itself
      left the share, it keeps the uuid of its own voice, for the rows linked to it. */
   const designChanges = (n: Node, to: Node): boolean => {
@@ -260,12 +280,14 @@ export function mergeSeriesCast(
     if (kept && to.c.voiceUuid === kept && chainOf(to).includes(n)) return true;
     const onUuid = from.row.voiceUuid;
     if (onUuid) {
-      return to.c.voiceUuid === onUuid && (oneGroup || !left || !hasSlot(to.row));
+      if (to.c.voiceUuid !== onUuid) return false;
+      if (oneGroup || !hasSlot(to.row)) return true;
+      return !left && (leftBy(n, onUuid) === leftBy(to, onUuid) || same(from, to));
     }
     if (voiceUuid) return false;
     if (goesAlong(n, to)) return true;
     if (to.linkId !== from.linkId) return false;
-    return oneGroup || (!to.borrows && !apart(from, to));
+    return oneGroup || (!to.borrows && !apart(from, to) && same(from, to));
   };
   /* `changed`, with the rows that have no voice of their own and speak through a changed one. */
   const withFollowers = (changed: Set<Node>): Set<Node> => {

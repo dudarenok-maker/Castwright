@@ -3,6 +3,7 @@
 
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { nanoid } from 'nanoid';
 import type { TtsEngine } from '../tts/index.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
@@ -14,11 +15,17 @@ import {
   voiceLinkId,
   type BorrowableRow,
 } from '../workspace/borrowed-voice-link.js';
-import { castJsonPath, separatedVoicePath } from '../workspace/paths.js';
-import { existsOnRecheck } from '../workspace/rename-optional.js';
+import { qwenStorageKey } from '../tts/voice-mapping.js';
+import { castJsonPath } from '../workspace/paths.js';
+import { onRecheck } from '../workspace/rename-optional.js';
+import { isSeparatedVoice } from '../workspace/separated-voices.js';
+import { assignGroup, seriesGroupKey, sourceChain, type ChainRow } from '../workspace/series-voice-group.js';
 import { readJson, writeTextAtomic } from '../workspace/state-io.js';
 import { isLibraryVoiceUuidOnRecheck } from '../workspace/voice-library.js';
+import { voiceFileRenderedOutside } from '../workspace/voice-uuid-fork.js';
 import type { SeriesBooks } from './assign-series-books.js';
+import { mintVoiceCopy, VoiceFilesMissingError, type VoiceCopy } from './qwen-voice.js';
+import { onCopy } from './voice-override-linked.js';
 import { normaliseCastCharacter } from './voices.js';
 
 export const SERIES_CHANGED_MESSAGE =
@@ -29,9 +36,17 @@ type Row = BorrowableRow & {
   declinedVoiceUuids?: string[];
 };
 
+/** The one link id and uuid every written row takes. `kept`: the uuid is the picked row's own;
+    otherwise it is a fresh one. */
+export interface SharedIdentity {
+  voiceId: string;
+  voiceUuid: string;
+  kept: boolean;
+}
+
 /** Everything the plan decided on: a difference inside the locks means it is stale. */
-export const seriesFingerprint = (pickedRow: unknown, series: SeriesBooks): string =>
-  JSON.stringify([pickedRow, series.books]);
+export const seriesFingerprint = (pickedRow: unknown, series: SeriesBooks, to: SharedIdentity): string =>
+  JSON.stringify([pickedRow, series.books, to.voiceId, to.kept ? to.voiceUuid : null]);
 
 const hashOf = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
@@ -50,14 +65,96 @@ export const pickedRowChanged = (sent: string, digest: string): boolean =>
 export const writtenBooks = (series: SeriesBooks) =>
   series.books.filter((b) => b.entry.state === 'differs' || b.entry.state === 'same');
 
-/** The one link id and uuid every written row takes. A lent or separated uuid is not spread,
-    nor one that names a My voices entry (#6456). */
-export async function sharedIdentity(picked: Row, rows: Row[]): Promise<{ voiceId: string; voiceUuid: string }> {
-  const voiceId = voiceLinkId(asRejoining(picked), rows);
-  const lent = borrowsVoiceLink(asRejoining(picked), rows);
+/** The identity of "all": the rebaseline's key rule (`seriesGroupKey`, #6597), and the picked
+    row's uuid. A lent or separated uuid is not spread, nor one that names a My voices entry
+    (#6456), nor one whose file a row this write leaves alone renders (#6597). */
+export async function sharedIdentity(a: {
+  bookDir: string;
+  bookId: string;
+  /** The picked book's rows. */
+  rows: Row[];
+  characterId: string;
+  series: SeriesBooks;
+}): Promise<SharedIdentity> {
+  const picked = a.rows.find((r) => r.id === a.characterId)!;
+  const rows = a.rows as ChainRow[];
+  const chain = await sourceChain({ row: picked as ChainRow, bookId: a.bookId, bookDir: a.bookDir, rows });
+  const person = await assignGroup(chain.seriesBooks, resolve(a.bookDir), a.characterId, chain.chainOf);
+
+  /* The rows "all" writes: inside the group, also one the picked row's own "Don't reuse" mark
+     calls `apart`, as the write drops that mark. */
+  const writes = new Map<string, string[]>([[a.bookId, [a.characterId]]]);
+  for (const book of writtenBooks(a.series)) {
+    writes.set(
+      book.entry.bookId,
+      book.rows.filter((r) => r.state === 'same' || r.state === 'differs').map((r) => r.id),
+    );
+  }
+  const voiceId = seriesGroupKey<ChainRow>(chain.top.row, {
+    linkId: voiceLinkId(asRejoining(picked), a.rows),
+    books: chain.seriesBooks,
+    linkIdOf: (row, inRows) => voiceLinkId(asRejoining(row), inRows),
+    isMember: (row, bookId, inRows) =>
+      !!writes.get(bookId)?.includes(row.id) || person.membership(row, { dir: '', bookId, rows: inRows }) === 'in',
+  });
+
+  const lent = borrowsVoiceLink(asRejoining(picked), a.rows);
   const own = lent ? undefined : picked.voiceUuid;
-  const voiceUuid = own && !(await isLibraryVoiceUuidOnRecheck(own)) && !(await existsOnRecheck(separatedVoicePath(own))) ? own : nanoid();
-  return { voiceId, voiceUuid };
+  const kept =
+    !!own &&
+    !(await isLibraryVoiceUuidOnRecheck(own)) &&
+    !(await onRecheck(() => isSeparatedVoice(own))) && // #6665
+    !(await voiceFileRenderedOutside(a.bookDir, rows, picked as ChainRow, writes));
+  return { voiceId, voiceUuid: kept ? own : nanoid(), kept };
+}
+
+export interface KeptDesigns {
+  /** The identity to write: its uuid is the first copy's when a copy was made. */
+  to: SharedIdentity;
+  /** By book folder and character id: the copy a row's designed Qwen voice moves to. */
+  rows: Map<string, { fromKey: string; copy: VoiceCopy }>;
+  undo: () => Promise<void>;
+}
+
+/* #6597 -- a row that already plays the library voice keeps its designed Qwen slot. That file is
+   named after the row's uuid, so on another uuid it needs a copy (#6592). One file per uuid: rows
+   on the first file share the series uuid, a row on another file gets a uuid of its own. When the
+   picked row's uuid is kept, its own file is that first one and is not copied. A file that is gone
+   has nothing to take along. */
+export async function copyKeptDesigns(series: SeriesBooks, to: SharedIdentity): Promise<KeptDesigns> {
+  const bySource = new Map<string, VoiceCopy>();
+  const rows: KeptDesigns['rows'] = new Map();
+  const undo = async (): Promise<void> => {
+    for (const copy of bySource.values()) await copy.undo();
+  };
+  let voiceUuid = to.voiceUuid;
+  try {
+    for (const book of writtenBooks(series)) {
+      for (const r of book.rows) {
+        const stored = r.stored as Row;
+        const qwen = stored.overrideTtsVoices?.qwen;
+        if (r.state !== 'same' || !qwen?.name || qwen.libraryUuid) continue;
+        const fromKey = qwenStorageKey(stored, r.id);
+        if (to.kept && fromKey === `qwen-${to.voiceUuid}`) continue;
+        let copy = bySource.get(fromKey);
+        if (!copy) {
+          try {
+            copy = await mintVoiceCopy(fromKey, true, true);
+          } catch (e) {
+            if (e instanceof VoiceFilesMissingError) continue;
+            throw e;
+          }
+          if (!to.kept && bySource.size === 0) voiceUuid = copy.voiceUuid;
+          bySource.set(fromKey, copy);
+        }
+        rows.set(`${book.bookDir}|${r.id}`, { fromKey, copy });
+      }
+    }
+  } catch (e) {
+    await undo();
+    throw e;
+  }
+  return { to: { ...to, voiceUuid }, rows, undo };
 }
 
 /** `row` on the shared voice, marked as #6283's series rebaseline marks it. */
@@ -99,7 +196,7 @@ export interface CastWrite {
 /** The new cast of every other written book, from a read made inside its lock. */
 export async function seriesCastWrites<T extends Row>(
   series: SeriesBooks,
-  to: { voiceId: string; voiceUuid: string },
+  { to, rows: copies }: KeptDesigns,
   withVoice: (row: T, engine: TtsEngine) => T,
   withoutMarks: (row: T) => T,
 ): Promise<CastWrite[]> {
@@ -110,7 +207,20 @@ export async function seriesCastWrites<T extends Row>(
       const live = await withoutDeadSlots(cast.characters);
       const characters = cast.characters.map((stored, i) => {
         const planned = rows.find((r) => r.id === stored.id);
-        if (planned?.state === 'same') return onSharedVoice(withoutMarks(stored), to);
+        if (planned?.state === 'same') {
+          const next = onSharedVoice(withoutMarks(stored), to);
+          const moved = copies.get(`${bookDir}|${stored.id}`);
+          if (!moved) return next;
+          return {
+            ...next,
+            /* A row on another file than the first keeps to its own copy. */
+            voiceUuid: moved.copy.voiceUuid,
+            overrideTtsVoices: {
+              ...next.overrideTtsVoices,
+              qwen: onCopy(next.overrideTtsVoices!.qwen as Parameters<typeof onCopy>[0], moved),
+            },
+          };
+        }
         if (planned?.state !== 'differs') return stored;
         let base = normaliseCastCharacter(live[i] as unknown as CastCharacter) as unknown as T;
         /* #6243 — a borrowed link goes, as before any write of the row's own voice. */

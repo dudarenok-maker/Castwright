@@ -416,6 +416,11 @@ describe('envCleanupCandidateKeysFromFileContent — ambient-shadowing fix (#219
     }
   });
 
+  it('#6658 - a Gemini structured-output json line is a chosen mode; only an auto line is redundant', () => {
+    expect(envCleanupCandidateKeysFromFileContent('ANALYZER_GEMINI_STRUCTURED_OUTPUT=json\n')).toEqual([]);
+    expect(envCleanupCandidateKeysFromFileContent('ANALYZER_GEMINI_STRUCTURED_OUTPUT=auto\n')).toEqual(['analyzer.gemini.structuredOutput']);
+  });
+
   it('marks as candidate when file value equals default', () => {
     const fileContent = 'STAGE2_MIN_COVERAGE=0.6\n';
     const candidates = envCleanupCandidateKeysFromFileContent(fileContent);

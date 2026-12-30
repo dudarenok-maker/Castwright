@@ -3,6 +3,8 @@ import type { NameIndex } from './name-matcher.js';
 import { findIntroducerName, findRosterName, findSubjectName } from './name-matcher.js';
 import { splitEvidencedInteriorTurns } from './paragraph-recovery.js';
 import { hasStem } from './verb-stems.js';
+import { AUDIO_TAG_RUN } from '../../parsers/audio-tags.js';
+import { ruDialoguePieces } from './ru-dash-seams.js';
 import {
   holdsUnreadStraightSingle,
   mayHoldUnreadStraightSingle,
@@ -342,6 +344,7 @@ export function parseChapterStructure(
     this is what makes it safe to call unconditionally on every quote run. */
 function parseDialogueSpans(text: string, base: number, openLen: number, index: NameIndex): SpanEvidence[] {
   const conv = index.conventions;
+  if (conv.language === 'ru') return parseRuDialogueSpans(text, base, openLen, index);
   const spans: SpanEvidence[] = [];
   const cuts: Cut[] = [];
   for (const m of text.matchAll(TAG_OPEN)) cuts.push({ at: m.index! + m[1].length, to: 'tag' });
@@ -421,13 +424,42 @@ function parseDialogueSpans(text: string, base: number, openLen: number, index: 
   return spans;
 }
 
+/** #6593 — a Russian line. All its speech is one turn, unless its tags point at two people. Only
+    a tag the verb lists hold names a speaker as before; of the other pieces, one names its
+    subject, weakly, and only where no listed tag speaks for the line. */
+function parseRuDialogueSpans(text: string, base: number, openLen: number, index: NameIndex): SpanEvidence[] {
+  const pieces = ruDialoguePieces(text, openLen, index, (word) =>
+    embeddedQuoteWordStart(embeddedQuoteFinite('ru', [embeddedQuoteNorm(word)]), EMBEDDED_QUOTE_TAG_STEMS.ru),
+  );
+  const listed = pieces.filter((p) => p.names === 'listed');
+  const speakers = new Set(
+    listed.map((p) => findSubjectName(text.slice(p.start, p.end), index)?.id ?? null),
+  );
+  const spans = pieces.map(({ kind, start, end, names }, i): SpanEvidence & { weakTag?: boolean } => ({
+    ...(kind === 'speech' && i > 0 && (speakers.size < 2 || pieces[i - 1].names !== 'listed')
+      ? { sameTurn: true as const }
+      : {}),
+    kind,
+    start: base + start,
+    end: base + end,
+    ...(names === 'describes' || (names === 'subject' && listed.length) ? { noAnchor: true as const } : {}),
+    ...(names === 'subject' && !listed.length ? { weakTag: true } : {}),
+  }));
+  anchorSpansFromTags(spans, text, base, index);
+  return spans;
+}
+
+const TAGS_BEFORE_DASH_RE = new RegExp(`^(?:\\s*(?=\\[)${AUDIO_TAG_RUN})?`, 'iu');
+
 function parseDashParagraph(
   line: string,
   base: number,
   index: NameIndex,
   openLen: number,
 ): ParagraphEvidence {
-  const spans = parseDialogueSpans(line, base, openLen, index);
+  /* #6593 — cut off first, so that the line reads as it does without its tag. */
+  const tags = TAGS_BEFORE_DASH_RE.exec(line)![0].length;
+  const spans = parseDialogueSpans(line.slice(tags), base + tags, openLen - tags, index);
   return { start: base, end: base + line.length, kind: 'dialogue', spans };
 }
 

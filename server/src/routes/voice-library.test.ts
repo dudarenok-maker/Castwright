@@ -6635,8 +6635,12 @@ describe('POST /api/voice-library/:voiceUuid/assign — the same person across a
       return (await entries()).map((e) => e.bookId).sort();
     };
 
-    it('by shared voice id', async () => {
-      expect(await listed({ voiceId: 'v_m' }, [['other', stranger({ voiceId: 'v_m' })]])).toEqual(['other']);
+    it('not by an equal voice id alone', async () => {
+      expect(await listed({ voiceId: 'v_m' }, [['other', stranger({ voiceId: 'v_m' })]])).toEqual([]);
+    });
+    it('by a voice id both share on purpose', async () => {
+      const shared = { voiceId: 'v_m', sharedVoiceId: 'v_m' };
+      expect(await listed(shared, [['other', stranger(shared)]])).toEqual(['other']);
     });
     it('by alias', async () => {
       expect(await listed({}, [['other', stranger({ aliases: ['Marlow'] })]])).toEqual(['other']);

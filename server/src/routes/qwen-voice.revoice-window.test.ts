@@ -582,9 +582,7 @@ describe('a repaired book and the next re-voice (#6712)', () => {
   it.each(Object.keys(kinds).flatMap((kind) => [TWO, THREE].map((t) => [kind, t] as const)))(
     '%s, re-voiced again from %s',
     async (kind, from) => {
-      const { make, clone, apartFromThree } = kinds[kind];
-      /* Bob is left out from Book Three: it is still on his file there, and a design of it writes that. */
-      const apart = (kinds[kind].apart ?? []).filter(([, id]) => from !== THREE || id !== 'bob');
+      const { make, clone, apartFromThree, apart = [] } = kinds[kind];
       await make();
       const repair = repairable(THREE);
       const first = await design();
@@ -604,6 +602,82 @@ describe('a repaired book and the next re-voice (#6712)', () => {
       for (const [t, id, words] of apart) expect([t, id, heard(t, id)]).toEqual([t, id, words]);
     },
   );
+
+  /* #6597 -- Wren plays Bob's file and is marked "Not the same character" as him. The re-voice that
+     passed the broken book moved her off; once repaired, it is still on his file. */
+  const onBobs: Record<string, { wren: () => Row; rest: () => Row; bobIn: string }> = {
+    'with followers, a voice of her own': {
+      wren: () => on('u-bob', { voiceId: 'wren', ownVoiceId: 'wren' }),
+      rest: () => on('u-bob', { voiceId: 'wren' }),
+      bobIn: ZERO,
+    },
+    'with followers, a voice of her own beside her link to an earlier book': {
+      wren: () => on('u-bob', { voiceId: 'wren', ownVoiceId: 'wren', ...follows(ZERO) }),
+      rest: () => on('u-bob', { voiceId: 'wren' }),
+      bobIn: ZERO,
+    },
+    "with followers, a voice of her own under Bob's link id": {
+      wren: () => on('u-bob', { voiceId: 'bob', ownVoiceId: 'bob' }),
+      rest: () => on('u-bob', { voiceId: 'bob' }),
+      bobIn: ONE,
+    },
+    'with a borrowed link': {
+      wren: () => on('u-bob', { voiceId: 'bob' }),
+      rest: () => on('u-bob', { voiceId: 'bob' }),
+      bobIn: ONE,
+    },
+    'with followers, no mark of her own': {
+      wren: () => on('u-bob'),
+      rest: () => on('u-bob'),
+      bobIn: ZERO,
+    },
+  };
+  /* The books on disk, Book Three broken; answers its repair. */
+  const onBobsFile = (kind: string): (() => void) => {
+    const { wren: hers, rest, bobIn } = onBobs[kind];
+    const marked = { notLinkedTo: [{ bookId: bookId(bobIn), characterId: 'bob' }] };
+    withBob();
+    writeVoice('qwen-u-zero', 'ZERO-VOICE');
+    writeBook(ONE, [wren({ ...hers(), ...marked }), ...(bobIn === ONE ? [bob(BOB)] : [])]);
+    for (const t of [TWO, THREE]) writeBook(t, [wren({ ...rest(), ...follows(ONE), ...marked })]);
+    writeBook(ZERO, [wren(on('u-zero')), ...(bobIn === ZERO ? [bob(BOB)] : [])]);
+    return repairable(THREE);
+  };
+  const uses: Record<string, () => Promise<unknown>> = {
+    'the window': async () => {
+      const { words } = await revoice(THREE);
+      expect(sounds()).toEqual([words, words, words]);
+    },
+    'the drawer': async () => {
+      expect((await design({ moveOffUnreadable: false }, THREE)).status).toBe(200);
+      expect(heard(THREE)).toBe(`DESIGN-${renders}`);
+    },
+  };
+  it.each(Object.keys(onBobs).flatMap((kind) => Object.keys(uses).map((way) => [kind, way] as const)))("marked different from Bob, on his file, %s: a design from %s in the repaired book leaves his voice alone", async (kind, way) => {
+    const { bobIn } = onBobs[kind];
+    const repair = onBobsFile(kind);
+    await revoice(ONE);
+    expect(heard(bobIn, 'bob')).toBe('BOB-VOICE');
+    repair();
+    expect(heard(THREE)).toBe('BOB-VOICE');
+
+    await uses[way]();
+
+    expect(heard(bobIn, 'bob')).toBe('BOB-VOICE');
+  });
+
+  it.each(Object.keys(onBobs))('marked different from Bob, on his file, %s: a design of Bob leaves her as she sounds', async (kind) => {
+    const { bobIn } = onBobs[kind];
+    const repair = onBobsFile(kind);
+    const { words } = await revoice(ONE);
+    repair();
+
+    const made = await post(bobIn, 'bob/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'bob' });
+    expect([made.status, made.body.error]).toEqual([200, undefined]);
+
+    expect(heard(bobIn, 'bob')).toBe(`DESIGN-${renders}`);
+    expect(sounds()).toEqual([words, words, 'BOB-VOICE']);
+  });
 
   const dontReuse = Object.keys(kinds).filter((kind) => kinds[kind].declined);
   it.each(dontReuse.flatMap((kind) => ['still broken', 'repaired first'].map((when) => [kind, when] as const)))(
@@ -1519,4 +1593,216 @@ describe('the ways such a design can go wrong (#6601)', () => {
     expectKept(before);
     expect((await approve(res.body.voiceId)).body.unreadableBooks).toEqual([]);
   });
+});
+
+/* #6597 against #6601 -- Book Two was moved along by the window, so she is not "left behind"
+   while Book One's slot still names the My voice. An assignment with no window design after it
+   is the user's choice, and protects her. */
+describe('a follower the window moved along with a character on a My voice (#6597, #6776)', () => {
+  const assign = async (voiceUuid: string) => {
+    const res = await request(app)
+      .post(`/api/voice-library/${voiceUuid}/assign`)
+      .send({ bookId: bookId(ONE), characterId: 'wren', modelKey: QWEN_KEY });
+    expect(res.status).toBe(200);
+  };
+  const drawer = () => design({ moveOffUnreadable: false });
+  const stateJson = () => readFileSync(file(THREE, 'state.json'));
+  async function onMyVoice() {
+    await kinds['a My voices entry, assigned over a "Don\'t reuse" voice'].make();
+    const good = stateJson();
+    ways['a broken state.json'](THREE);
+    return () => writeFileSync(file(THREE, 'state.json'), good);
+  }
+
+  it('Regenerate twice, then Approve: both play the last design', async () => {
+    await onMyVoice();
+    const before = voiceFiles();
+    let name = '';
+    for (let i = 0; i < 3; i++) name = (await design()).body.voiceId;
+    expectKept(before);
+    const res = await approve(name);
+    expect([res.status, res.body.failed]).toEqual([207, []]);
+    expect([heard(ONE), heard(TWO)]).toEqual(['DESIGN-3', 'DESIGN-3']);
+  });
+
+  it('the window closed without Approve: a later design of the character still takes her along', async () => {
+    const repair = await onMyVoice();
+    await design();
+    await design();
+    expect([heard(ONE), heard(TWO)]).toEqual(['DESIGNED-ENTRY', 'DESIGN-2']);
+    repair();
+    expect((await drawer()).status).toBe(200);
+    expect([heard(ONE), heard(TWO)]).toEqual(['DESIGNED-ENTRY', 'DESIGN-3']);
+  });
+
+  it('a My voice assigned after the window: her next design leaves the follower as she was', async () => {
+    const repair = await onMyVoice();
+    const name = (await design()).body.voiceId;
+    await approve(name);
+    repair();
+    await entry('lib-2', 'designed');
+    await assign('lib-1');
+    const two = heard(TWO);
+    expect((await drawer()).status).toBe(200);
+    expect(heard(TWO)).toBe(two);
+    expect(heard(ONE)).toBe('DESIGNED-ENTRY');
+  });
+
+  it('a My voice assigned with no window design, beside a broken book: her file is not written', async () => {
+    series(on('u1'));
+    await entry('lib-1', 'designed');
+    await assign('lib-1');
+    ways['a broken state.json'](THREE);
+    const before = voiceFiles();
+    await drawer();
+    expectKept(before);
+    expect([heard(ONE), heard(TWO)]).toEqual(['DESIGNED-ENTRY', 'WREN-VOICE']);
+  });
+
+  it('a row that was itself left behind leaves a broken book with her follower, links kept', async () => {
+    writeVoice('qwen-u1', 'WREN-VOICE');
+    writeVoice('qwen-u0', 'ZERO-VOICE');
+    writeBook(ZERO, [wren(on('u0'))]);
+    writeBook(ONE, [wren(on('u1', follows(ZERO)))]);
+    writeBook(TWO, [wren(on('u1', follows(ONE)))]);
+    writeBook(THREE, [wren()]);
+    ways['a broken cast.json'](THREE);
+    const before = voiceFiles();
+    const res = await design();
+    expect([res.status, res.body.error]).toEqual([200, undefined]);
+    expectKept(before);
+    expect([heard(ZERO), heard(TWO)]).toEqual(['ZERO-VOICE', 'DESIGN-1']);
+    expect(readRow(ONE).matchedFrom).toEqual(follows(ZERO).matchedFrom);
+    expect(readRow(TWO).matchedFrom).toEqual(follows(ONE).matchedFrom);
+  });
+
+  it('a left-behind row whose design failed after the move is designed once the broken book is repaired', async () => {
+    writeVoice('qwen-u1', 'WREN-VOICE');
+    writeVoice('qwen-u0', 'ZERO-VOICE');
+    writeBook(ZERO, [wren(on('u0'))]);
+    writeBook(ONE, [wren(on('u1', follows(ZERO)))]);
+    writeBook(TWO, [bob(on('u1'))]);
+    writeBook(THREE, [wren()]);
+    const whole = readFileSync(file(THREE, 'cast.json'));
+    ways['a broken cast.json'](THREE);
+    renameFault.staged = true;
+    expect((await design()).status).not.toBe(200);
+    renameFault.staged = false;
+    expect(readRow(ONE).voiceUuid).not.toBe('u1');
+    writeFileSync(file(THREE, 'cast.json'), whole);
+
+    const res = await drawer();
+
+    expect([res.status, res.body.error]).toEqual([200, undefined]);
+    expect([heard(ONE), heard(TWO, 'bob')]).toEqual([`DESIGN-${renders}`, 'WREN-VOICE']);
+  });
+
+  it('a follower waiting to be analysed again is moved in the carryover with her group', async () => {
+    series(on('u1', { voiceId: 'wren', ownVoiceId: 'wren' }), on('u1', { voiceId: 'wren' }));
+    renameSync(file(TWO, 'cast.json'), file(TWO, 'cast-reuse-carryover.json'));
+    ways['a broken cast.json'](THREE);
+    const before = voiceFiles();
+    const res = await design();
+    expect([res.status, res.body.error]).toEqual([200, undefined]);
+    expectKept(before);
+    const waiting = JSON.parse(readFileSync(file(TWO, 'cast-reuse-carryover.json'), 'utf8'))
+      .characters[0];
+    expect(waiting.voiceUuid).toBe(readRow(ONE).voiceUuid);
+    expect(waiting.voiceUuid).not.toBe('u1');
+    expect(existsSync(file(TWO, 'cast.json'))).toBe(false);
+  });
+});
+
+/* Plan 317 rows 51 to 57, at the design route's own mint: an equal link id ties nobody. */
+describe("a design's mint and a row tied only by the link id (#6776)", () => {
+  const shared = { voiceId: 'choir', overrideTtsVoices: { qwen: { name: 'qwen-choir' } } };
+
+  it.each([
+    ['another book', TWO],
+    ['her own book', ONE],
+  ])('leaves Bob in %s on his voice', async (_where, book) => {
+    writeVoice('qwen-choir', 'CHOIR-VOICE');
+    writeBook(ONE, [wren(shared), ...(book === ONE ? [bob(shared)] : [])]);
+    if (book === TWO) writeBook(TWO, [bob(shared)]);
+    const res = await design({ moveOffUnreadable: false });
+    expect([res.status, res.body.error]).toEqual([200, undefined]);
+    expect(readRow(book, 'bob').voiceUuid).toBeUndefined();
+    expect(heard(book, 'bob')).toBe('CHOIR-VOICE');
+    expect(heard(ONE)).toBe('DESIGN-1');
+  });
+
+  it('leaves Bob on his voice in a book whose cast is not confirmed', async () => {
+    writeVoice('qwen-choir', 'CHOIR-VOICE');
+    writeBook(ONE, [wren(shared), bob(shared), wren({ ...shared, id: 'wren-2' })], { castConfirmed: false });
+    const res = await design({ moveOffUnreadable: false });
+    expect([res.status, res.body.error]).toEqual([200, undefined]);
+    expect([heard(ONE), heard(ONE, 'bob')]).toEqual(['DESIGN-1', 'CHOIR-VOICE']);
+    /* The same person's other row in the book goes along. */
+    expect(readRow(ONE, 'wren-2').voiceUuid).toBe(readRow(ONE).voiceUuid);
+  });
+
+  it('still takes the same character of another book along', async () => {
+    writeVoice('qwen-choir', 'CHOIR-VOICE');
+    writeBook(ONE, [wren(shared)]);
+    writeBook(TWO, [wren(shared)]);
+    expect((await design({ moveOffUnreadable: false })).status).toBe(200);
+    expect(heard(TWO)).toBe('DESIGN-1');
+  });
+
+  it('still takes a character of another name along whose link leads to her', async () => {
+    writeVoice('qwen-choir', 'CHOIR-VOICE');
+    writeBook(ONE, [wren(shared)]);
+    writeBook(TWO, [bob({ ...shared, ...follows(ONE) })]);
+    expect((await design({ moveOffUnreadable: false })).status).toBe(200);
+    expect(heard(TWO, 'bob')).toBe('DESIGN-1');
+  });
+
+  /* Nobody has a voice yet: the landing of the first design shares it, not the mint. */
+  describe('the first design of a voice', () => {
+    const designOf = async (t: string, id: string) => {
+      const res = await post(t, `${id}/design-voice`, { modelKey: QWEN_KEY, sampleVoiceId: id });
+      expect([res.status, res.body.error]).toEqual([200, undefined]);
+      return res.body.voiceId as string;
+    };
+
+    it.each([
+      ['Wren first, Bob in another book', TWO, 'wren'],
+      ['Wren first, Bob in her book', ONE, 'wren'],
+      ['Bob first, in another book', TWO, 'bob'],
+      ['Bob first, in her book', ONE, 'bob'],
+    ])('leaves the other one without a voice, whose own design then keeps it: %s', async (_what, bobIn, first) => {
+      writeBook(ONE, [wren({ voiceId: 'bob' }), ...(bobIn === ONE ? [bob()] : [])]);
+      if (bobIn === TWO) writeBook(TWO, [bob()]);
+      const at = { wren: ONE, bob: bobIn };
+      const [mine, theirs] = first === 'wren' ? (['wren', 'bob'] as const) : (['bob', 'wren'] as const);
+
+      const key = await designOf(at[mine], mine);
+      expect(readPt(key)).toBe('DESIGN-1');
+      const other = await designOf(at[theirs], theirs);
+      expect([other === key, readPt(key), readPt(other)]).toEqual([false, 'DESIGN-1', 'DESIGN-2']);
+    });
+
+    it.each([
+      ['the same character', () => wren({ voiceId: 'bob' }), 'wren'],
+      ['one with her name as an alias', () => bob({ aliases: ['Wren'] }), 'bob'],
+      ['one whose link leads to her', () => bob(follows(ONE)), 'bob'],
+    ])('is still shared with %s in another book', async (_who, row, id) => {
+      writeBook(ONE, [wren({ voiceId: 'bob' })]);
+      writeBook(TWO, [row()]);
+      const key = await designOf(ONE, 'wren');
+      expect(`qwen-${readRow(TWO, id).voiceUuid}`).toBe(key);
+    });
+  });
+});
+
+/* #6621 -- an unconfirmed book, a character with her own voice mark on a file that an unlinked
+   character of the same book also uses. */
+it('an unconfirmed book: a character with her own mark is designed, the other keeps her voice', async () => {
+  writeVoice('qwen-u1', 'WREN-VOICE');
+  writeBook(ONE, [wren(on('u1', { voiceId: 'wren', ownVoiceId: 'wren' })), bob(on('u1'))], {
+    castConfirmed: false,
+  });
+  const res = await design({ moveOffUnreadable: false });
+  expect([res.status, res.body.error]).toEqual([200, undefined]);
+  expect([heard(ONE), heard(ONE, 'bob')]).toEqual(['DESIGN-1', 'WREN-VOICE']);
 });
