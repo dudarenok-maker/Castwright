@@ -458,6 +458,8 @@ function ConfirmCharacterCard({
       aria-label={`Open profile for ${character.name}`}
       onClick={onOpenProfile}
       onKeyDown={(e) => {
+        /* #6840 — a key pressed on a button inside the card is that button's. */
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onOpenProfile();
@@ -687,7 +689,7 @@ function DecisionTile({
             <p className="text-sm font-semibold text-ink truncate">{title}</p>
             {active && !readonly && (
               <span className="w-4 h-4 rounded-full bg-peach grid place-items-center shrink-0">
-                <IconCheck className="w-2.5 h-2.5 text-white" />
+                <IconCheck className="w-2.5 h-2.5 text-on-peach" />
               </span>
             )}
           </div>

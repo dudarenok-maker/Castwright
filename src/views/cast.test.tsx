@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { act, render, screen, within, fireEvent, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { uiSlice } from '../store/ui-slice';
 import { castSlice } from '../store/cast-slice';
 import { analysisSlice, analysisActions } from '../store/analysis-slice';
@@ -5269,5 +5270,36 @@ describe('CastView — preset rows that share a voiceId (#6259)', () => {
       "This book's language can't use Kokoro voices. Pick a voice from another engine.",
     ]);
     expect(api.setVoiceOverride).not.toHaveBeenCalled();
+  });
+});
+
+/* #6840 — the desktop select box was a span with no tab stop. */
+describe('CastView desktop select box (#6840)', () => {
+  const boxInRow = () =>
+    within(screen.getByTestId('cast-row-narrator')).getByRole('button', {
+      name: /^(Select|Deselect) Narrator$/,
+    });
+
+  it.each([
+    ['Enter', '{Enter}'],
+    ['Space', ' '],
+  ])('toggles once on %s without opening the row', async (_, key) => {
+    const onOpenProfile = vi.fn();
+    renderView({ onOpenProfile });
+    const box = boxInRow();
+    expect(box).toHaveAttribute('aria-pressed', 'false');
+    box.focus();
+    await userEvent.keyboard(key);
+    expect(box).toHaveAttribute('aria-pressed', 'true');
+    expect(box).toHaveAccessibleName('Deselect Narrator');
+    await userEvent.keyboard(key);
+    expect(box).toHaveAttribute('aria-pressed', 'false');
+    expect(onOpenProfile).not.toHaveBeenCalled();
+  });
+
+  it('has a 44px target on touch devices', () => {
+    renderView();
+    expect(boxInRow().className).toContain('coarse-pointer:w-11');
+    expect(boxInRow().className).toContain('coarse-pointer:h-11');
   });
 });

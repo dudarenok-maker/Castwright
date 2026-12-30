@@ -283,7 +283,7 @@ function SettingsAccordionWithNav({
                   >
                     <span className="truncate">{s.label}</span>
                     {s.risk === 'high' && (
-                      <span className="shrink-0 text-rose-500 text-[10px]" aria-hidden="true">
+                      <span className="shrink-0 text-rose-600 text-[10px]" aria-hidden="true">
                         ⚠
                       </span>
                     )}

@@ -338,3 +338,14 @@ describe('ChangeLogView daily-section scroller', () => {
     expect(screen.getByTestId('changelog-section-scroll-earlier')).toBeInTheDocument();
   });
 });
+
+describe('ChangeLogView — entry icon (#6806)', () => {
+  it.each([
+    ['voice_tune', 'text-on-peach'],
+    ['voice_lock', 'text-white'],
+  ] as const)('draws the %s icon in %s', (type, ink) => {
+    render(<ChangeLogView events={[makeEvent({ id: 1, type, title: 'One entry' })]} />);
+    const row = screen.getByRole('heading', { name: 'One entry' }).closest('.grid')!;
+    expect(row.querySelector('span.rounded-full')).toHaveClass(ink);
+  });
+});

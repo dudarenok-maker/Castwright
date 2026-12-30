@@ -97,7 +97,7 @@ export function VoicePreviewButton({ voice, modelKey, text, ariaLabel, testId }:
           isLoading
             ? 'bg-magenta/10 text-magenta cursor-wait'
             : isPlayingThis
-              ? 'bg-magenta text-white hover:bg-magenta/90'
+              ? 'bg-magenta text-canvas hover:bg-magenta/90'
               : 'bg-magenta/10 text-magenta hover:bg-magenta/20'
         }`}
       >

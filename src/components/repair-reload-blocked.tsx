@@ -28,7 +28,7 @@ export function RepairReloadBlocked() {
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="min-h-[44px] fine-pointer:min-h-0 rounded-lg bg-magenta px-4 py-1.5 text-sm font-medium text-white"
+            className="min-h-[44px] fine-pointer:min-h-0 rounded-lg bg-magenta px-4 py-1.5 text-sm font-medium text-canvas"
           >
             Reload
           </button>
