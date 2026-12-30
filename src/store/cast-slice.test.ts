@@ -2508,7 +2508,7 @@ describe('castSlice — the linked-voice record (#6608)', () => {
     ).characters[0];
 
   it.each([
-    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')], sourceId: 'x', targetId: 'bob' })],
     ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
     ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
     ['a chapter snapshot', castActions.mergeCharacters([makeChar('bob')])],
