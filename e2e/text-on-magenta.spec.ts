@@ -2,9 +2,9 @@
  * theme, where the first two fills turn light. jsdom resolves no theme token,
  * so this measures computed colours in a real engine. */
 
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { waitForRouteReady } from './helpers';
-import { sample } from './contrast';
+import { sample, worstUnder } from './contrast';
 
 const AA = 4.5;
 
@@ -85,13 +85,178 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(button).toHaveClass(/(^| )bg-peach( |$)/);
 
     for (const contrast of ['normal', 'high'] as const) {
-      if (contrast === 'high') await html.evaluate((el) => el.setAttribute('data-contrast', 'high'));
+      if (contrast === 'high')
+        await html.evaluate((el) => el.setAttribute('data-contrast', 'high'));
       const text = await settled(page, button);
       const mark = await settled(page, tick);
-      console.log(`${theme} ${contrast} button=${JSON.stringify(text)} tick=${JSON.stringify(mark)}`);
+      console.log(
+        `${theme} ${contrast} button=${JSON.stringify(text)} tick=${JSON.stringify(mark)}`,
+      );
       expect.soft(text.ratio, `button text, ${contrast}`).toBeGreaterThanOrEqual(AA);
       expect.soft(mark.ratio, `row tick, ${contrast}`).toBeGreaterThanOrEqual(3);
       if (theme === 'light' && contrast === 'normal') expect.soft(text.fg).toBe(LIGHT_PEACH_TEXT);
     }
+  });
+}
+
+/* #6806 — what the class sweep missed: inline fills, fills on a parent or a
+ * child, and hover states. Every case is measured in all four modes. */
+async function openIn(context: BrowserContext, page: Page, theme: 'light' | 'dark', url: string) {
+  await context.addInitScript((theme) => {
+    window.localStorage.setItem(
+      'persist:ui',
+      JSON.stringify({ themeOverride: JSON.stringify(theme) }),
+    );
+  }, theme);
+  await page.goto(url);
+  await waitForRouteReady(page);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+}
+
+async function inBothContrasts(page: Page, measure: (contrast: string) => Promise<void>) {
+  const html = page.locator('html');
+  for (const contrast of ['normal', 'high']) {
+    if (contrast === 'high') await html.evaluate((el) => el.setAttribute('data-contrast', 'high'));
+    await measure(contrast);
+  }
+  await html.evaluate((el) => el.removeAttribute('data-contrast'));
+}
+
+/* Past a `transition-colors` or `transition-opacity` fade. */
+const faded = (page: Page) => page.waitForTimeout(500);
+
+function check(label: string, ratio: number, floor: number) {
+  console.log(`${label}: ${ratio}`);
+  expect.soft(ratio, label).toBeGreaterThanOrEqual(floor);
+}
+
+type Store = {
+  getState: () => { chapters: { chapters: { state: string }[] } };
+  dispatch: (action: { type: string; payload: unknown }) => void;
+};
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`#6806 — the swatch play icon and the assign Cancel button, ${theme}`, async ({
+    context,
+    page,
+  }) => {
+    test.slow();
+    await openIn(context, page, theme, '/#/books/ns/cast');
+    /* `button`, not the role: a voice card's accessible name starts the same. */
+    const swatches = page
+      .locator('button[aria-label^="Play sample for"]')
+      .filter({ visible: true });
+    await expect(swatches.first()).toBeVisible();
+    const shown = Math.min(5, await swatches.count());
+    await inBothContrasts(page, async (contrast) => {
+      for (let i = 0; i < shown; i++) {
+        await swatches.nth(i).hover();
+        const icon = swatches.nth(i).locator('svg.text-white');
+        await expect(icon.locator('..')).toHaveCSS('opacity', '1');
+        check(`${theme} ${contrast} swatch ${i}`, await worstUnder(icon), 3);
+      }
+    });
+
+    await page
+      .getByRole('button', { name: /^Assign .* to a character$/ })
+      .first()
+      .click();
+    const cancel = page.getByTestId('tap-assign-banner').getByRole('button', { name: 'Cancel' });
+    await inBothContrasts(page, async (contrast) => {
+      await page.mouse.move(0, 0);
+      await faded(page);
+      check(`${theme} ${contrast} cancel rest`, (await sample(cancel)).ratio, AA);
+      await cancel.hover();
+      await faded(page);
+      check(`${theme} ${contrast} cancel hover`, (await sample(cancel)).ratio, AA);
+    });
+  });
+
+  test(`#6806 — listen view badges, tiles and the failed word, ${theme}`, async ({
+    context,
+    page,
+  }) => {
+    await openIn(context, page, theme, '/#/books/sb/listen');
+    const badge = page.getByText('M4A', { exact: true }).first();
+    await expect(badge).toBeVisible();
+    const tile = page.getByTestId('listener-app-bookplayer').getByText('BP', { exact: true });
+    /* No mock chapter has failed, so fail the first one. */
+    await page.evaluate(() => {
+      const store = (window as unknown as { __store__: Store }).__store__;
+      const [first, ...rest] = store.getState().chapters.chapters;
+      store.dispatch({
+        type: 'chapters/setChapters',
+        payload: [{ ...first, state: 'failed', audioRenderedAt: undefined }, ...rest],
+      });
+    });
+    const failed = page
+      .getByText('Failed', { exact: true })
+      .and(page.locator('.tabular-nums > span'));
+    await expect(failed).toBeVisible();
+    await inBothContrasts(page, async (contrast) => {
+      check(`${theme} ${contrast} M4A badge`, (await sample(badge)).ratio, AA);
+      check(`${theme} ${contrast} BookPlayer tile`, await worstUnder(tile), AA);
+      await failed.hover();
+      await faded(page);
+      check(`${theme} ${contrast} failed on hovered row`, (await sample(failed)).ratio, AA);
+    });
+  });
+
+  test(`#6806 — the "Voice tuned" icon, ${theme}`, async ({ context, page }) => {
+    await openIn(context, page, theme, '/#/books/ns/log');
+    await page.evaluate(() => {
+      (window as unknown as { __store__: Store }).__store__.dispatch({
+        type: 'changeLog/appendLogEvent',
+        payload: {
+          id: 'tuned-6806',
+          type: 'voice_tune',
+          title: 'Tuned for 6806',
+          note: 'note',
+          ts: 'Just now',
+          date: 'today',
+          at: new Date().toISOString(),
+          actor: 'user',
+        },
+      });
+    });
+    const row = page
+      .getByText('Tuned for 6806')
+      .locator('xpath=ancestor::*[contains(@class,"grid")][1]');
+    const icon = row.locator('span.rounded-full').first();
+    await expect(icon).toBeVisible();
+    await inBothContrasts(page, async (contrast) => {
+      check(`${theme} ${contrast} voice tuned`, (await sample(icon)).ratio, 3);
+    });
+  });
+
+  test(`#6806 — the play icon on a rail card with no cover, ${theme}`, async ({
+    context,
+    page,
+  }) => {
+    await context.addInitScript(() => {
+      (window as unknown as { __SEED_CONTINUE__: unknown }).__SEED_CONTINUE__ = [
+        {
+          bookId: 'no-cover-6806',
+          title: 'No cover',
+          chapterId: 1,
+          currentSec: 10,
+          remainingSec: 600,
+          completionPct: 0.1,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ];
+    });
+    await openIn(context, page, theme, '/');
+    const card = page.getByRole('button', { name: 'Continue listening to No cover' });
+    const icon = card.locator('svg.text-white');
+    await expect(icon).toBeVisible();
+    await inBothContrasts(page, async (contrast) => {
+      await page.mouse.move(0, 0);
+      await faded(page);
+      check(`${theme} ${contrast} rail rest`, await worstUnder(icon), 3);
+      await card.hover();
+      await faded(page);
+      check(`${theme} ${contrast} rail hover`, await worstUnder(icon), 3);
+    });
   });
 }

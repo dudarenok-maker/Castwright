@@ -1449,7 +1449,7 @@ export function CastView({
             <button
               type="button"
               onClick={() => setAssigningVoice(null)}
-              className="shrink-0 min-h-[44px] px-3 rounded-full bg-white/15 hover:bg-white/25 text-canvas text-xs font-semibold"
+              className="shrink-0 min-h-[44px] px-3 rounded-full bg-ink/15 hover:bg-ink/25 text-canvas text-xs font-semibold"
             >
               Cancel
             </button>

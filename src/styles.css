@@ -724,7 +724,7 @@ body {
 }
 ::selection {
   background: var(--peach);
-  color: var(--ink);
+  color: var(--on-peach);
 }
 .font-mono,
 code,

@@ -19,6 +19,12 @@ describe('VoiceSwatch', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Play sample for Wren' }));
     expect(onSelect).toHaveBeenCalledWith('v1');
   });
+
+  it('#6806 — darkens the swatch behind its play icon on both themes', () => {
+    const { container } = render(<VoiceSwatch voice={voice} onSelect={() => {}} />);
+    /* `bg-ink` turns cream on the dark theme and lightens the swatch. */
+    expect(container.querySelector('svg.text-white')!.parentElement).toHaveClass('bg-black/35');
+  });
 });
 
 describe('PrimaryButton', () => {

@@ -2,7 +2,7 @@
 
 **What's new in 1.19.0**
 
-- **Buttons, labels and warnings are easier to read, above all in the dark theme.** (#6806, #6801)
+- **Buttons, icons, labels and warnings are easier to read, above all in the dark theme.** (#6806, #6801)
 - **The revision history window and the “Your cast” label now follow the app's theme, not your computer's.** With Castwright dark and the computer light, the window's title could not be seen. A few other faint messages, and some buttons whose label had disappeared, are readable in the dark theme too. (#6455)
 - **Re-recording a line you edited now clears the “edited” mark, and captions can be exported again.** After a re-record, a repair or a new generation the “edited” and “reassigned” marks catch up without reloading, and they come back if you reject the new take. Merging, splitting or reordering chapters no longer hides them until a reload. A re-record never changes who reads a line, so a reassigned line stays marked until you generate the chapter again. So does a chapter with a line that has no audio yet, such as one half of a split line, once you re-record anything in it. A chapter you fixed this way before this version stays marked; re-record the line or generate the chapter again. (#6724)
 - **Fewer lines go to the wrong character.** Castwright reads "he said" tags better, in English most of all: names with apostrophes, shared titles and "Tom, turning to Alice, said" are handled, and traditional Chinese tags are now read. More quoted Chinese terms stay with the narrator. Analyse a book again to get this. (#6700, #6701, #6705, #6713, #6717, #6718, #6720)

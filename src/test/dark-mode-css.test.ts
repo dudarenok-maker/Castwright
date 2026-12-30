@@ -290,8 +290,9 @@ describe('palette text classes in the dark theme', () => {
 /* `--ink`, `--magenta` and `--purple-deep` turn light in the dark theme, so
    white on a fill of one fades there (ink about 1.1:1, the others under 2.5:1);
    `text-canvas` flips with the fill. This reads one string literal at a time, so
-   it does not see white set on a child element. Fills fainter than /40 stay dark
-   enough in the dark theme. */
+   it does not see white set on a child element. Fills fainter than /40 are not
+   matched: they stay dark enough over the dark page, but over a coloured surface
+   they lighten it, so an overlay there takes `bg-black`. */
 const STRING_LITERAL = /"[^"\n]*"|'[^'\n]*'|`[^`]*`/g;
 const solidFill = (tokens: string) =>
   new RegExp(`(?<![\\w-])bg-(?:${tokens})(?:\\/(?:[4-9]\\d|100))?(?![\\w/-])`);
@@ -358,8 +359,10 @@ function classLists(source: string) {
 function inkOrWhiteOnPeach(classes: string) {
   const fills = [...classes.matchAll(SOLID_PEACH)].map((m) => m[1]);
   if (fills.length === 0) return false;
+  /* Whole class names: `hover:` must not be found inside `group-hover:`. */
+  const names = classes.split(/[\s"'`]+/);
   const restingInkIsReplaced = fills.every(
-    (variant) => variant !== '' && classes.includes(`${variant}text-on-peach`),
+    (variant) => variant !== '' && names.includes(`${variant}text-on-peach`),
   );
   return [...classes.matchAll(INK_OR_WHITE)].some(
     ([, variant]) => variant !== '' || !restingInkIsReplaced,
@@ -376,6 +379,7 @@ describe('ink or white text on a solid peach fill', () => {
     ['white behind group-hover:', '"text-ink group-hover:bg-peach group-hover:text-white"'],
     ['one branch of a template', "`px-2 ${on ? 'bg-peach text-ink' : 'bg-ink/4'}`"],
     ['ink outside the branch', "`text-ink ${on ? 'bg-peach' : ''}`"],
+    ['on-peach only behind a longer variant', '"text-ink hover:bg-peach group-hover:text-on-peach"'],
   ])('catches it: %s', (_, source) => {
     expect(inkOrWhiteOnPeachIn(source).length).toBeGreaterThan(0);
   });
@@ -442,5 +446,13 @@ describe('the `dark:` variant', () => {
       darkVariants(source).map((s) => `${file} ${s}`),
     );
     expect(hits).toEqual([]);
+  });
+});
+
+/* #6806 — selected text sits on peach, which does not follow the theme. */
+describe('selected text', () => {
+  it('is drawn in the on-peach colour', () => {
+    const [rule] = rules.filter((r) => r.selectors.includes('::selection'));
+    expect(rule.declarations).toContainEqual({ name: 'color', value: 'var(--on-peach)' });
   });
 });

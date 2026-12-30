@@ -30,11 +30,11 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
   const formatBadge = (
     {
       m4b: { color: '#A43C6C', label: 'M4B' },
-      m4a: { color: '#F79A83', label: 'M4A' },
+      m4a: { color: '#F79A83', label: 'M4A', ink: 'text-on-peach' },
       mp3: { color: '#6B6663', label: 'MP3' },
       zip: { color: '#7C5C8C', label: 'ZIP' },
       link: { color: '#3C194F', label: 'URL' },
-    } as Record<string, { color: string; label: string }>
+    } as Record<string, { color: string; label: string; ink?: string }>
   )[item.format] || { color: '#6B6663', label: item.format.toUpperCase() };
 
   const statusUI = {
@@ -78,7 +78,7 @@ export function ExportQueueRow({ item, onDownload, onCopyLink, onRetry, onRemove
     <div className="@container">
       <div className="relative grid grid-cols-[44px_1fr] @[784px]:grid-cols-[44px_1fr_120px_120px_140px_120px] items-start @[784px]:items-center gap-x-4 gap-y-1 @[784px]:gap-4 px-5 py-3 @[784px]:py-3.5 text-sm hover:bg-ink/2 transition-colors">
         <span
-          className="w-10 h-10 rounded-xl grid place-items-center text-white font-bold text-[10px] tracking-wider"
+          className={`w-10 h-10 rounded-xl grid place-items-center ${formatBadge.ink ?? 'text-white'} font-bold text-[10px] tracking-wider`}
           style={{ background: formatBadge.color }}
         >
           {formatBadge.label}

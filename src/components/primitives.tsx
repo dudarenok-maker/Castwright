@@ -302,7 +302,7 @@ export function VoiceSwatch({
           </svg>
           {onSelect && (
             <span
-              className={`absolute inset-0 grid place-items-center bg-ink/35 transition-opacity ${overlayVisible ? 'opacity-100' : 'opacity-0'}`}
+              className={`absolute inset-0 grid place-items-center bg-black/35 transition-opacity ${overlayVisible ? 'opacity-100' : 'opacity-0'}`}
             >
               {loading ? (
                 <IconSpinner className="w-5 h-5 text-white" />
