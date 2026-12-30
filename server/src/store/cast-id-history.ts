@@ -384,7 +384,8 @@ export async function loadCastIdHistoryWithStatus(
       `[cast-id-history] ${path} exists but has an unexpected shape — id-history protection disabled until it is fixed or removed.`,
     );
   } catch (err) {
-    busy = !(err instanceof SyntaxError);
+    // A folder in the file's place is damage: no later look can read it.
+    busy = !(err instanceof SyntaxError) && (err as NodeJS.ErrnoException)?.code !== 'EISDIR';
     console.warn(
       `[cast-id-history] ${path} is unreadable (${(err as Error)?.message ?? err}) — id-history protection disabled until it is fixed or removed.`,
     );
