@@ -30,6 +30,7 @@
 - **More spoken lines get the right speaker.** A line such as “said Tom's sister Mara” could move Mara's words to Tom. Castwright now keeps the speaker the model picked and marks the line for you to check. Analyse a book again to get this. (#6492)
 - **Re-voicing a series now separates a character from a voice she had borrowed, so designing her later leaves the lender's alone.** Characters that are re-voiced together still share one voice, even if one of them borrowed it. (#6585)
 - **Designing a voice no longer changes a linked character who was left on the old voice.** (#6597)
+- **An emotion for a character who speaks with a linked voice is now made from that voice.** Before, the design could stop with an error, or the character could switch to an old voice of hers. (#6821)
 - **Re-voicing a character in the whole series no longer changes somebody else who only shared her voice.** The same is true when you design a voice before you confirm the book's cast. (#6597)
 - **In Chinese books, spoken lines now stay with the person who says them.** A line could go to whoever spoke next. Analyse a book again to get this. (#6491)
 - **Analysis with a Gemini model gets fewer broken answers.** Castwright now asks for its short answers in a fixed shape, so fewer have to be asked for again. This is the new “auto” choice for Gemini structured output; a mode you set yourself is left as it is. (#6658)
