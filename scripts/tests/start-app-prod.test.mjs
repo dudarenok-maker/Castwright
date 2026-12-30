@@ -27,6 +27,7 @@ import {
   confirmOwnServerFromMarker,
   decideLaunchAction,
   defaultNormalizePathForCompare,
+  probePort,
 } from '../start-app-prod.mjs';
 
 test('prod default (certs present, no LAN_HTTPS) → https on :8443', () => {
@@ -265,6 +266,26 @@ async function closedPort() {
   await new Promise((r) => probe.close(r));
   return port;
 }
+
+// #6509 — a busy computer: the launcher is held up past the probe's time limit
+// right after connecting. The overdue timer runs before node reads the network,
+// so the probe must not answer "absent" from the timer alone. Each round starts
+// from setImmediate so the timer is always the next thing the loop reaches.
+test('probePort: a listening port is still reported when the event loop is blocked past the time limit', async (t) => {
+  const port = await listenSilently(t);
+  const answers = [];
+  for (let round = 0; round < 8; round += 1) {
+    await new Promise((r) => setImmediate(r));
+    const answer = probePort(port);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700);
+    answers.push(await answer);
+  }
+  assert.deepEqual(answers, Array(8).fill(true));
+});
+
+test('probePort: a closed port is reported closed', async () => {
+  assert.equal(await probePort(await closedPort()), false);
+});
 
 // scanForOwnServer is the identity-confirming primitive waitForOwnServer
 // uses internally for maxPorts>1, and main() also uses it directly for the

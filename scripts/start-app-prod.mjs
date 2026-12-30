@@ -173,7 +173,8 @@ function fail(msg) {
   process.exit(1);
 }
 
-function probePort(port) {
+/* Exported for scripts/tests/start-app-prod.test.mjs. */
+export function probePort(port) {
   return new Promise((resolveProbe) => {
     const sock = net.connect({ port, host: '127.0.0.1' });
     const done = (ok) => {
@@ -182,7 +183,9 @@ function probePort(port) {
     };
     sock.once('connect', () => done(true));
     sock.once('error', () => done(false));
-    sock.setTimeout(500, () => done(false));
+    // A process held up past the limit runs this timer before it reads the
+    // network, so give a finished connect one more loop turn to count (#6509).
+    sock.setTimeout(500, () => setImmediate(done, false));
   });
 }
 
