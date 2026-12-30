@@ -83,6 +83,8 @@ The same change cuts or names 7 of the 15,971 lines differently, all 7 better. T
 
 Seven of the 8 wrong cuts are in one paragraph, where a character retells a dialogue.
 
+**Tags lost against the old parser, set-aside books, final code.** Over their whole text (17,769 dash lines) the old parser starts 5,703 tags; the new one reads 42 of those places as speech. All 42 were read by hand: 29 are corrections (speech that goes on behind a dash, or a quoted title), 13 are real losses, 0.2%. Those have a tag that starts with an opener (`— Да? — и Игнат легко снял шапку.`), a verb with an object before its subject next to a second-person word or a relative clause (`— Смотри, куда идёшь, — напутствовал её сосед.` with a second sentence behind it), or a long paragraph with further quoted speech. The rules were not changed for them. The scores of both sets on the final code are those in the tables above.
+
 A second check on the set-aside books: 336 cuts that the old rule did not make, drawn at random (24 per book) from paragraphs outside the scored sample, were read by readers who were not told what the parser had decided. 3 were wrong. In two, narration that went on behind a comma and dash was taken for speech; in one, a quoted thought was given to the narrator.
 
 | Tuning book | Seams before | Seams now | Words on the wrong side, before | Now |
