@@ -346,8 +346,8 @@ describe('an emotion for a character who speaks through her link (#6821)', () =>
     expect(await plays('Book Two')).toBe('LIB-VOICE');
   });
 
-  it('is discarded when the linked character moved to a voice from My voices meanwhile', async () => {
-    await writeMyVoice();
+  it.each([false, true])('is discarded when the linked character moved to a voice from My voices meanwhile (entry readable: %s)', async (readable) => {
+    await writeMyVoice(readable);
     writeBook('Book One', 1, [designed('k')]);
     writeBook('Book Two', 2, [row({ ...linkTo('Book One'), voiceUuid: 'k' })]);
     const before = readRow('Book Two');

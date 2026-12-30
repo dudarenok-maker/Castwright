@@ -241,7 +241,8 @@ export async function hasOwnMyVoiceQwenSlot(c: CastCharacter): Promise<boolean> 
 
 /* #6821 -- the row with the voice the render gives it: a linked row with no Qwen slot speaks with
    its source's. Any other row is answered as it is, the same object. An emotion is made from that
-   voice, and is refused when it is one from My voices. */
+   voice, and is refused when it is one from My voices. Read as the render reads it: the result is
+   never saved (`storeLinkedVoice` reads its own). */
 async function withLinkedVoice(c: CastCharacter): Promise<CastCharacter> {
   return (await hydrateCastReusedVoices([c]))[0];
 }
@@ -905,8 +906,12 @@ async function storeLinkedVoice(bookDir: string, characterId: string, key: strin
     const cast = await readJson<CastFile>(castJsonPath(bookDir));
     const at = cast?.characters?.findIndex((c) => c.id === characterId) ?? -1;
     if (!cast || at < 0) throw new CharacterGoneError();
-    const next = await withLinkedVoice(cast.characters[at]);
-    if (qwenStorageKey(next, characterId) !== key || hasMyVoiceQwenSlot(next)) throw new DesignVoiceChangedError();
+    const [next] = await hydrateCastReusedVoices(
+      [cast.characters[at]],
+      createWorkspaceCastLoader({ failClosed: true }),
+    );
+    const voiced = !!next.overrideTtsVoices?.qwen && !hasMyVoiceQwenSlot(next);
+    if (!voiced || qwenStorageKey(next, characterId) !== key) throw new DesignVoiceChangedError();
     cast.characters[at] = next;
     await writeJsonAtomic(castJsonPath(bookDir), cast);
   });
