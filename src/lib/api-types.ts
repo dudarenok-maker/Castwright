@@ -7153,6 +7153,43 @@ export interface components {
              *     disk and cannot set, change or clear it; re-analysis keeps it.
              */
             sharedVoiceId?: string;
+            /**
+             * @description Written by the server only: which voice values on this row came
+             *     through the link in `matchedFrom` (plan 317, #6608). A value that
+             *     differs from it is the character's own. Ignored in a request.
+             */
+            readonly linkedVoice?: {
+                from: {
+                    bookId: string;
+                    characterId: string;
+                };
+                voiceUuid?: string;
+                /** @enum {string} */
+                ttsEngine?: "coqui" | "gemini" | "piper" | "kokoro" | "qwen";
+                voiceStyle?: string;
+                slots?: {
+                    coqui?: {
+                        name?: string;
+                        libraryUuid?: string;
+                    };
+                    piper?: {
+                        name?: string;
+                        libraryUuid?: string;
+                    };
+                    kokoro?: {
+                        name?: string;
+                        libraryUuid?: string;
+                    };
+                    gemini?: {
+                        name?: string;
+                        libraryUuid?: string;
+                    };
+                    qwen?: {
+                        name?: string;
+                        libraryUuid?: string;
+                    };
+                };
+            };
             tone?: {
                 warmth?: number;
                 pace?: number;
