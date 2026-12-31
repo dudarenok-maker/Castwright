@@ -385,7 +385,7 @@ export function AccountView() {
             group={acctGroup(
               'acct-backups',
               'Backups',
-              "Automatic snapshots of each book's state.json (cast, chapters, metadata) so an accidental edit or corrupt write can be rolled back. Snapshots live alongside the book in its workspace folder.",
+              "Automatic snapshots of each book's state.json (chapters, metadata) so an accidental edit or corrupt write can be rolled back. Snapshots live alongside the book in its workspace folder.",
             )}
             overriddenCount={0}
           >

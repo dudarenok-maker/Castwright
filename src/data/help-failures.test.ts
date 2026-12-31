@@ -10,7 +10,15 @@ describe('help content (fe-29)', () => {
       expect(e.userMessage.length).toBeGreaterThan(0);
       expect(e.remediation.length).toBeGreaterThan(0);
     }
-    expect(HELP_FAILURE_ENTRIES.length).toBe(32);
+    expect(HELP_FAILURE_ENTRIES.length).toBe(33);
+  });
+  /* #6868 -- "Restore from backup" (Account) brings back state.json only. The cast and the voices are in
+     the full backup, and this is the label of the library's import button. */
+  it.each(['saved-voices-damaged', 'cast-unreadable'])('the %s entry sends the user to the full backup', (code) => {
+    const entry = HELP_FAILURE_ENTRIES.find((e) => e.code === code)!;
+    expect(entry.remediation).toContain('full backup (.zip)');
+    expect(entry.remediation).toContain('"Import portable bundle" in the library');
+    expect(entry.remediation).not.toMatch(/restore/i);
   });
   it('the endpoint-missing entry is titled "cannot be used" and no longer says "yet" now that endpoints are selectable (#3084 PR 3b review pass 2, #3710 F2)', () => {
     const e = HELP_FAILURE_ENTRIES.find((x) => x.code === 'analyzer-endpoint-missing')!;

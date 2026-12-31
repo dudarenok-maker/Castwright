@@ -38,6 +38,7 @@ import {
 } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { ABSENT, UNREADABLE, readJsonWithStatus } from '../workspace/cast-fingerprint.js';
+import { setAsideDamagedSavedVoices } from '../workspace/saved-voices.js';
 import { onRecheck } from '../workspace/rename-optional.js';
 import {
   CAST_REVISION_FIELDS,
@@ -1913,8 +1914,8 @@ async function applyReparse(
         return;
       }
       const reuseRows = existingCast.characters
-        // A hand-edited row can be null or a scalar: skip it, never throw on it.
-        .filter((c) => typeof c?.id === 'string')
+        // A hand-edited row can be null or a scalar, or have an empty id: skip it, never throw on it.
+        .filter((c) => typeof c?.id === 'string' && c.id !== '')
         .map((c) => {
           const row: Record<string, unknown> = { id: c.id, name: c.name };
           if (c.aliases !== undefined) row.aliases = c.aliases;
@@ -1923,10 +1924,11 @@ async function applyReparse(
           }
           return row;
         });
+      /* An empty cast leaves the carryover as it is, like no cast (#6940). #6868 -- a damaged one
+         still holds voices: it is kept under another name when this cast replaces it. */
       if (reuseRows.length) {
+        await setAsideDamagedSavedVoices(bookDir, { orUnreadable: true });
         await writeJsonAtomic(carryoverPath, { characters: reuseRows });
-      } else {
-        await rm(carryoverPath, { force: true });
       }
       await rm(castJsonPath(bookDir), { force: true });
     }),
