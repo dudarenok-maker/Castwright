@@ -290,6 +290,8 @@ beforeAll(async () => {
   const { castDeclineVoiceLinkRouter } = await import('./cast-decline-voice-link.js');
   const { castCopyVoiceRouter } = await import('./cast-copy-voice.js');
   const { voiceLibraryRouter } = await import('./voice-library.js');
+  const { singleDesignRouter } = await import('./single-design.js');
+  const { castDesignRouter } = await import('./cast-design.js');
   ({ writeEntry } = await import('../workspace/voice-library.js'));
   ({ makeBookId, qwenVoicePtPath: ptPath, separatedVoicePath: recordPath } = await import('../workspace/paths.js'));
   separated = await import('../workspace/separated-voices.js');
@@ -297,6 +299,7 @@ beforeAll(async () => {
   app.use(express.json());
   for (const router of [qwenVoiceRouter, voiceOverrideLinkedRouter, castDeclineVoiceLinkRouter, castCopyVoiceRouter])
     app.use('/api/books', router);
+  for (const router of [singleDesignRouter, castDesignRouter]) app.use('/api/books', router);
   app.use('/api/voice-library', voiceLibraryRouter);
 });
 
@@ -1726,9 +1729,28 @@ describe("a design's mint and a row tied only by the link id (#6776)", () => {
     if (book === TWO) writeBook(TWO, [bob(shared)]);
     const res = await design({ moveOffUnreadable: false });
     expect([res.status, res.body.error]).toEqual([200, undefined]);
-    expect(readRow(book, 'bob').voiceUuid).toBeUndefined();
+    expect(readRow(book, 'bob')).toEqual(bob(shared));
     expect(heard(book, 'bob')).toBe('CHOIR-VOICE');
     expect(heard(ONE)).toBe('DESIGN-1');
+  });
+
+  /* #6609 -- the drawer's job also saves the design; that save writes her row only. The
+     full-cast job skips a row that has a voice, so only a first design goes through it. */
+  it.each([
+    ['another book', TWO],
+    ['her own book', ONE],
+  ])('leaves Bob in %s untouched through the single design job', async (_where, book) => {
+    writeVoice('qwen-choir', 'CHOIR-VOICE');
+    writeBook(ONE, [wren(shared), ...(book === ONE ? [bob(shared)] : [])]);
+    if (book === TWO) writeBook(TWO, [bob(shared)]);
+    const res = await post(ONE, 'wren/design-voice/stream', {
+      modelKey: QWEN_KEY,
+      persona: 'a bright voice',
+      sampleVoiceId: 'wren',
+    });
+    expect(res.text).toMatch(/"designed"/);
+    expect(readRow(book, 'bob')).toEqual(bob(shared));
+    expect(heard(book, 'bob')).toBe('CHOIR-VOICE');
   });
 
   it('leaves Bob on his voice in a book whose cast is not confirmed', async () => {
@@ -1780,6 +1802,26 @@ describe("a design's mint and a row tied only by the link id (#6776)", () => {
       expect(readPt(key)).toBe('DESIGN-1');
       const other = await designOf(at[theirs], theirs);
       expect([other === key, readPt(key), readPt(other)]).toEqual([false, 'DESIGN-1', 'DESIGN-2']);
+    });
+
+    /* #6609 -- the two jobs that save by voice id afterwards. */
+    it.each(
+      [
+        ['single design', 'wren/design-voice/stream', /"designed"/],
+        ['full-cast', 'design', /"character_designed"/],
+      ].flatMap(([job, path, done]) => [TWO, ONE].map((bobIn) => ({ job, path, done, bobIn }))),
+    )('$job leaves Bob in $bobIn as he was', async ({ path, done, bobIn }) => {
+      writeBook(ONE, [wren({ voiceId: 'bob' }), ...(bobIn === ONE ? [bob()] : [])]);
+      if (bobIn === TWO) writeBook(TWO, [bob()]);
+      const res = await post(ONE, path as string, {
+        modelKey: QWEN_KEY,
+        persona: 'a bright voice',
+        sampleVoiceId: 'wren',
+        characterIds: ['wren'],
+      });
+      expect(res.text).toMatch(done as RegExp);
+      expect(readRow(bobIn, 'bob')).toEqual(bob());
+      expect(heard(ONE)).toBe('DESIGN-1');
     });
 
     it.each([
