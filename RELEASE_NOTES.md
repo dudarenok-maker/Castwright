@@ -127,7 +127,7 @@
 - **Captions now export for chapters that have voice tags such as [sighs], and the tags no longer appear in them.** Chapters with a double space or a line break inside a sentence export too. (#6722)
 - **On a graphics card with little memory, a long chapter that uses both Qwen voice sizes no longer stops for about three minutes to restart the voice engine.** It restarts it between two lines, which takes a minute or two, and keeps what it already made. (#6728)
 - **Designing or saving a character's Qwen voice no longer changes another character, just because one of them once borrowed the other's voice.** The same character in your other books still changes along. (#6609)
-- **A new design you keep for a character who uses one of your voices now stays.** Before, **Save changes** quietly went back to the old voice. If the old one is a cloned voice, the new design takes over when you save. The voice itself stays in My voices. **Save changes** now also shows when it is working or has to wait, and tells you when a voice could not be saved. (#6886)
+- **A new design you keep for a character who uses one of your voices now stays.** Before, **Save changes** quietly went back to the old voice. Now the new design takes over as soon as you keep it, over a cloned voice too. The old voice itself stays in My voices. **Save changes** also waits while a voice is being assigned or saved to My voices, and says so. (#6886)
 - **Copying a voice, including saving it to My voices, no longer leaves out some of its files when another program hides one for a moment.** (#6677)
 - **On a busy computer, the launcher no longer takes a running Castwright for a stopped one, and a second voice engine is no longer started over one already running.** (#6509)
 

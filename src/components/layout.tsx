@@ -4,7 +4,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router';
 import { DelayedSpinner } from './delayed-spinner';
 import { BuildStamp } from './build-stamp';
 import { useAppDispatch, useAppSelector, useAppSelectorShallow, type RootState } from '../store';
-import { uiActions, uiSelectors } from '../store/ui-slice';
+import { uiActions } from '../store/ui-slice';
 import { castActions } from '../store/cast-slice';
 import { declineMatchFlow } from '../store/decline-match-flow';
 import { resetBookSlices } from '../store/reset-book-slices';
@@ -3149,16 +3149,12 @@ export function Layout() {
               }
               onClose={() => dispatch(uiActions.setOpenProfileId(null))}
               onSave={(updated, meta) => {
-                /* #6886 — a Save that waited lands on the cast as it is now. */
-                const now = store.getState();
-                const prior = now.cast.characters.find((c) => c.id === updated.id);
+                const prior = profileCharacter;
                 dispatch(
                   castActions.setCharacters(
-                    now.cast.characters.map((c) => (c.id === updated.id ? updated : c)),
+                    characters.map((c) => (c.id === updated.id ? updated : c)),
                   ),
                 );
-                /* The rest is about the open page, which can show another book by now. */
-                if (bookId && stageNamesBook(now.ui.stage, { bookId, manuscriptId: '' }) !== true) return;
                 /* Only log a tune event when the drawer actually saved a tuned
                voice — the drawer also fires onSave from the "Discard"-less
                identity edits via the same path, and we don't want to spam
@@ -3195,7 +3191,7 @@ export function Layout() {
                     JSON.stringify(prior.overrideTtsVoices ?? {}) !==
                       JSON.stringify(updated.overrideTtsVoices ?? {});
                   if (voiceChanged) {
-                    const affectedChapters = renderedChaptersForCharacter(updated.id, now.chapters.chapters);
+                    const affectedChapters = renderedChaptersForCharacter(updated.id, chapters);
                     if (affectedChapters.length > 0) {
                       dispatch(
                         uiActions.setStaleAudio({
@@ -3208,7 +3204,7 @@ export function Layout() {
                     }
                   }
                 }
-                if (uiSelectors.profileId(now) === updated.id) dispatch(uiActions.setOpenProfileId(null));
+                dispatch(uiActions.setOpenProfileId(null));
               }}
               onLock={(character) => {
                 /* Idempotent: clicking Lock when already locked is a no-op for

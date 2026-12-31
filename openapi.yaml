@@ -2561,7 +2561,9 @@ paths:
       description: |
         Moves the staged preview design onto the character's stable voice id
         (`server/src/routes/qwen-voice.ts`). Refused with a 409 while an
-        analysis (main or subset) is running for the book (#5181).
+        analysis (main or subset) is running for the book (#5181). A cloned
+        voice assigned to the character gives way to the design in the same
+        step, on Coqui too, and stays in My voices (#6886).
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
         - { in: path, name: characterId, required: true, schema: { type: string } }
@@ -2576,6 +2578,9 @@ paths:
                 previewVoiceId: { type: string }
                 sampleVoiceId: { type: string }
                 modelKey: { type: string }
+                replacesClone:
+                  type: string
+                  description: "#6886 — the My voices id of the clone that the page shows on the character. Absent when it shows none."
       responses:
         '200':
           description: The promoted voice and its audition URL
@@ -2594,8 +2599,9 @@ paths:
           description: Book or character not found
         '409':
           description: |
-            An analysis (main or subset) is running for the book (#5181), or
-            no staged preview voice exists to promote.
+            An analysis (main or subset) is running for the book (#5181), no
+            staged preview voice exists to promote, or the character holds
+            another cloned voice than `replacesClone` names (#6886).
           content:
             application/json:
               schema:

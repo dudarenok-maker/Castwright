@@ -156,13 +156,19 @@ async function design(t: string, id: string, path: (typeof PATHS)[number] = 'sin
       : await post(t, 'design', { characterIds: [id] });
   expect(res.text).toMatch(path === 'single design' ? /"designed"/ : /"character_designed"/);
 }
+async function preview(t: string, id: string): Promise<string> {
+  const staged = await post(t, `${id}/design-voice`, { persona: 'a dark voice', sampleVoiceId: id, preview: true });
+  expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+  return staged.body.voiceId;
+}
+/** `replacesClone`: the clone the page shows on the row. */
+const promote = (t: string, id: string, previewVoiceId: string, replacesClone?: string) =>
+  post(t, `${id}/promote-voice`, { previewVoiceId, sampleVoiceId: id, replacesClone });
 /** Design and compare, then Keep. */
-async function keep(t: string, id: string) {
-  const preview = await post(t, `${id}/design-voice`, { persona: 'a dark voice', sampleVoiceId: id, preview: true });
-  expect(preview.status, JSON.stringify(preview.body)).toBe(200);
-  const kept = await post(t, `${id}/promote-voice`, { previewVoiceId: preview.body.voiceId, sampleVoiceId: id });
+async function keep(t: string, id: string, replacesClone?: string) {
+  const kept = await promote(t, id, await preview(t, id), replacesClone);
   expect(kept.status, JSON.stringify(kept.body)).toBe(200);
-  return kept.body as { voiceId: string; voiceUuid: string };
+  return kept.body as { voiceId: string; voiceUuid: string; castVoices: Row[] };
 }
 /** The request the drawer's Save sends (profile-drawer.test.tsx, "Save names the character"). */
 async function save(t: string, id: string, voiceBefore: Row | null, name?: string, status = 204) {
@@ -641,16 +647,15 @@ describe('a Save that finishes what an earlier one did not', () => {
 });
 
 /* #6886 -- what the drawer sends after a Keep over a My voice (profile-drawer.test.tsx, "a voice
-   chosen with Keep"): its cast save, right away or, over a clone, after the unassign. */
+   chosen with Keep"): its cast save. A clone gives way in the Keep itself. */
 describe('Keep over a My voice', () => {
-  /** The autosave: the rows as the page got them, with one changed. `drop`: the unassigned entry. */
-  async function castSave(t: string, id: string, kept: { voiceId: string; voiceUuid?: string }, drop?: string) {
+  /** The autosave: the rows as the page got them, with one changed. */
+  async function castSave(t: string, id: string, kept: { voiceId: string; voiceUuid?: string }) {
     const read = await request(app).get(`/api/books/${bookId(t)}/state`);
     const characters = (read.body.cast.characters as Row[]).map((c) => {
       if (c.id !== id) return c;
-      const slots = Object.entries(c.overrideTtsVoices as Row).filter(([, slot]) => slot.libraryUuid !== drop);
       const borrowedVoice = c.borrowedVoice && { ...c.borrowedVoice, overrideTtsVoices: {} };
-      return { ...c, borrowedVoice, voiceUuid: kept.voiceUuid ?? c.voiceUuid, overrideTtsVoices: { ...Object.fromEntries(slots), qwen: { name: kept.voiceId } } };
+      return { ...c, borrowedVoice, voiceUuid: kept.voiceUuid ?? c.voiceUuid, overrideTtsVoices: { ...c.overrideTtsVoices, qwen: { name: kept.voiceId } } };
     });
     return request(app).put(`/api/books/${bookId(t)}/state`).send({ slice: 'cast', patch: { characters } });
   }
@@ -689,23 +694,160 @@ describe('Keep over a My voice', () => {
     expect([played(ONE, 'bob'), played(TWO, 'wren')]).toEqual([NEW, NEW]);
   });
 
-  it('a clone of her own: Save takes it off before the two writes', async () => {
-    const slots = { ...onLibrary('lib-1').overrideTtsVoices, coqui: { name: 'xtts-lib-1', libraryUuid: 'lib-1', provenance: 'cloned' } };
-    slots.qwen.provenance = 'cloned';
-    await start('cloned', { ttsEngine: 'qwen', overrideTtsVoices: slots });
-    const kept = await keep(TWO, 'wren');
-    expect((await castSave(TWO, 'wren', kept, 'lib-1')).status).toBe(409);
-    expect(played(TWO, 'wren')).toBe('LIBRARY-VOICE');
+  describe('a clone of her own', () => {
+    const clone = (engine: string | undefined = 'qwen', extra: Row = {}): Row => ({
+      ttsEngine: engine,
+      overrideTtsVoices: {
+        qwen: { name: 'qwen-lib-1', libraryUuid: 'lib-1', provenance: 'cloned' },
+        coqui: { name: 'xtts-lib-1', libraryUuid: 'lib-1', provenance: 'cloned' },
+      },
+      ...extra,
+    });
+    const page = async (t: string) =>
+      (await request(app).get(`/api/books/${bookId(t)}/state`)).body.cast.characters as Row[];
+    const autosave = (t: string, characters: Row[]) =>
+      request(app).put(`/api/books/${bookId(t)}/state`).send({ slice: 'cast', patch: { characters } });
 
-    const off = await request(app).delete('/api/voice-library/lib-1/assign').query({ bookId: bookId(TWO), characterId: 'wren' });
-    expect(off.body).toEqual({ cleared: ['qwen', 'coqui'] });
-    await save(TWO, 'wren', { libraryUuid: 'lib-1' }, kept.voiceId);
-    expect(readRow(TWO, 'wren')).toMatchObject({ ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: kept.voiceId } } });
-    const page = await request(app).get(`/api/books/${bookId(TWO)}/state`);
-    expect((await request(app).put(`/api/books/${bookId(TWO)}/state`).send({ slice: 'cast', patch: page.body.cast })).status).toBe(200);
-    expect(readRow(TWO, 'wren').overrideTtsVoices).toEqual({ qwen: { name: kept.voiceId } });
-    expect(played(TWO, 'wren')).toBe(NEW);
-    expect(readPt('qwen-lib-1')).toBe('LIBRARY-VOICE');
+    it('gives way in the Keep, and the saves after it work', async () => {
+      await start('cloned', clone());
+      const before = await page(TWO);
+      const kept = await keep(TWO, 'wren', 'lib-1');
+      const row = { ttsEngine: 'qwen', voiceUuid: kept.voiceUuid, overrideTtsVoices: { qwen: { name: kept.voiceId } } };
+      expect(readRow(TWO, 'wren')).toMatchObject(row);
+      expect(readRow(TWO, 'wren').overrideTtsVoices).toEqual(row.overrideTtsVoices);
+      expect(kept.castVoices.find((c) => c.id === 'wren')).toMatchObject(row);
+      expect(played(TWO, 'wren')).toBe(NEW);
+
+      /* A second tab still shows the clone: its save is refused, as before. */
+      expect((await autosave(TWO, before)).status).toBe(409);
+      expect((await autosave(TWO, await page(TWO))).status).toBe(200);
+      await save(TWO, 'wren', { libraryUuid: 'lib-1' });
+      expect(readRow(TWO, 'wren').overrideTtsVoices).toEqual(row.overrideTtsVoices);
+      expect(played(TWO, 'wren')).toBe(NEW);
+      expect(readPt('qwen-lib-1')).toBe('LIBRARY-VOICE');
+      expect((await request(app).get('/api/voice-library')).body.voices.map((v: Row) => v.voiceUuid)).toContain('lib-1');
+    });
+
+    /* Without the Coqui slot she would fall to a ready-made voice there. */
+    it.each([
+      ['coqui', 'qwen'],
+      [undefined, 'qwen'],
+      ['kokoro', 'kokoro'],
+    ])('on engine %s: she is on %s afterwards', async (engine, after) => {
+      await start('cloned', { ...clone(), ttsEngine: engine });
+      const kept = await keep(TWO, 'wren', 'lib-1');
+      expect(readRow(TWO, 'wren')).toMatchObject({ ttsEngine: after, overrideTtsVoices: { qwen: { name: kept.voiceId } } });
+      expect(readRow(TWO, 'wren').overrideTtsVoices.coqui).toBeUndefined();
+    });
+
+    it('another voice of hers on Coqui stays', async () => {
+      const coqui = { name: 'xtts-lib-9', libraryUuid: 'lib-9', provenance: 'cloned' };
+      const own = clone();
+      await start('cloned', { ...own, ttsEngine: 'coqui', overrideTtsVoices: { ...own.overrideTtsVoices, coqui } });
+      const kept = await keep(TWO, 'wren', 'lib-1');
+      expect(readRow(TWO, 'wren')).toMatchObject({ ttsEngine: 'coqui', overrideTtsVoices: { qwen: { name: kept.voiceId }, coqui } });
+    });
+
+    it.each([
+      ['the page shows no clone', clone(), undefined],
+      ['the page shows another one', clone(), 'lib-9'],
+      ['it was taken off meanwhile', {}, 'lib-1'],
+      ['a designed voice took its place meanwhile', on('u-old'), 'lib-1'],
+    ])('is refused before anything is written when %s', async (_label, row, named) => {
+      await start('cloned', row);
+      writePt('qwen-u-old', 'OLD-DESIGN');
+      const staged = await preview(TWO, 'wren');
+      const before = world();
+      const kept = await promote(TWO, 'wren', staged, named);
+      expect(kept.status).toBe(409);
+      expect(kept.body.error).toMatch(/"Wren" was changed elsewhere.*Reload/);
+      expect(world()).toEqual(before);
+    });
+
+    it('is refused when the row changes while the Keep waits for the book', async () => {
+      await start('cloned', clone('qwen', { voiceUuid: 'u-old' }));
+      writePt('qwen-u-old', 'OLD-DESIGN');
+      const staged = await preview(TWO, 'wren');
+      const { withBookOp } = await import('../workspace/book-op-lock.js');
+      let kept!: Promise<{ status: number }>;
+      let before!: ReturnType<typeof world>;
+      await withBookOp(bookId(TWO), async () => {
+        kept = promote(TWO, 'wren', staged, 'lib-1').then((res) => res);
+        /* Long enough to get past the first look at the row; the write waits for the book. */
+        await new Promise((done) => setTimeout(done, 1500));
+        const qwen = { name: 'qwen-lib-9', libraryUuid: 'lib-9', provenance: 'cloned' };
+        writeFileSync(file(TWO), JSON.stringify({ characters: [{ ...readRow(TWO, 'wren'), overrideTtsVoices: { qwen } }] }));
+        before = world();
+      });
+      expect((await kept).status).toBe(409);
+      expect(world()).toEqual(before);
+    });
+
+    it.each([
+      ['an older design', { voiceUuid: 'u-old' }],
+      ['no voice id of her own yet', {}],
+    ])('in an unconfirmed book a refused Keep changes nothing on her row: %s', async (_label, extra) => {
+      await start('cloned', clone('qwen', extra));
+      writeBook(TWO, [wren(clone('qwen', extra))], { castConfirmed: false });
+      writePt('qwen-u-old', 'OLD-DESIGN');
+      const staged = await preview(TWO, 'wren');
+      const before = world();
+      expect((await promote(TWO, 'wren', staged)).status).toBe(409);
+      expect(world()).toEqual(before);
+      expect((await promote(TWO, 'wren', staged, 'lib-1')).status).toBe(200);
+      expect(played(TWO, 'wren')).toBe(NEW);
+      expect(readRow(TWO, 'wren').overrideTtsVoices.qwen).toEqual({ name: `qwen-${readRow(TWO, 'wren').voiceUuid}` });
+    });
+
+    it.each([
+      ['no older design', {}],
+      ['an older design', { voiceUuid: 'u-old' }],
+    ])('keeps playing when the cast cannot be written, and the next Keep works: %s', async (_label, extra) => {
+      await start('cloned', clone('qwen', extra));
+      if ('voiceUuid' in extra) writePt('qwen-u-old', 'OLD-DESIGN');
+      const staged = await preview(TWO, 'wren');
+      const cast = bytes(TWO);
+      failing.write = file(TWO);
+      const kept = await promote(TWO, 'wren', staged, 'lib-1');
+      failing.write = '';
+      expect(kept.status).toBe(500);
+      expect(kept.body.error).toMatch(/could not be saved/);
+      expect(JSON.stringify(kept.body)).not.toContain('disk full');
+      expect(bytes(TWO)).toBe(cast);
+      expect(played(TWO, 'wren')).toBe('LIBRARY-VOICE');
+      expect((await promote(TWO, 'wren', staged, 'lib-1')).status).toBe(200);
+      expect(played(TWO, 'wren')).toBe(NEW);
+    });
+
+    it("a row that carries the clone's id as its own uuid: the file of the clone is not written", async () => {
+      await start('cloned', clone('qwen', { voiceUuid: 'lib-1' }));
+      await keep(TWO, 'wren', 'lib-1');
+      expect(played(TWO, 'wren')).toBe(NEW);
+      expect(readRow(TWO, 'wren').voiceUuid).not.toBe('lib-1');
+      expect(readPt('qwen-lib-1')).toBe('LIBRARY-VOICE');
+    });
+
+    it('others on the clone keep it, and the Save of the series is refused for them', async () => {
+      await start('cloned', clone());
+      writeBook(TWO, [wren(clone()), mara(clone())]);
+      writeBook(THREE, [wren(clone())]);
+      const others = [readRow(TWO, 'mara'), bytes(THREE)];
+      const kept = await keep(TWO, 'wren', 'lib-1');
+      await save(TWO, 'wren', { libraryUuid: 'lib-1' }, kept.voiceId, 409);
+      expect([readRow(TWO, 'mara'), bytes(THREE)]).toEqual(others);
+      expect(played(TWO, 'wren')).toBe(NEW);
+    });
+
+    it('a linked row still on the design she had before the clone keeps that, also after the Save (#6597)', async () => {
+      await start('cloned', {});
+      writePt('qwen-u-old', 'OLD-DESIGN');
+      writeBook(TWO, [wren(clone('qwen', { voiceUuid: 'u-old' }))]);
+      writeBook(THREE, [wren({ ...on('u-old'), ...follows(TWO, 'wren') })]);
+      const kept = await keep(TWO, 'wren', 'lib-1');
+      expect([played(TWO, 'wren'), played(THREE, 'wren')]).toEqual([NEW, 'OLD-DESIGN']);
+      await save(TWO, 'wren', { voiceUuid: 'u-old', libraryUuid: 'lib-1' }, kept.voiceId);
+      expect([played(TWO, 'wren'), played(THREE, 'wren')]).toEqual([NEW, 'OLD-DESIGN']);
+    });
   });
 });
 
