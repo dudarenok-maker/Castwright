@@ -33,7 +33,8 @@
 
 import type { Middleware, ThunkAction, UnknownAction } from '@reduxjs/toolkit';
 import { api } from '../lib/api';
-import { castActions, type CastApplyMeta } from './cast-slice';
+import { castActions, type CastApplyMeta, type CastState } from './cast-slice';
+import type { Character, MergeRevisions, StateSlice, TtsEngine } from '../lib/types';
 import { manuscriptActions, type ManuscriptState } from './manuscript-slice';
 import { selectHeldBookId } from './loaded-book-slice';
 import { selectHoldsBook } from './open-book';
@@ -47,6 +48,7 @@ import {
   releaseMergeSaves,
   noteDroppedMerge,
   learnSliceRevisions,
+  learnMergeRevisions,
   type BookFlushOutcome,
 } from './persistence-middleware';
 import { bookMetaActions } from './book-meta-slice';
@@ -212,10 +214,39 @@ const asSaved = (value: unknown) =>
       : v,
   );
 
-/* #5609 — the merge moved the manuscript revision, so a re-sent save would be refused.
-   Learned only when the book holds the page's own lines: otherwise another writer's
-   change is on disk, and the refusal protects it. */
-function learnMergedLines(bookId: string): GateThunk<Promise<void>> {
+/* What a save of these rows would leave on disk, for comparing the page's cast with a read of it:
+   without what a read works out (the line count, the other-book clone flag, a borrowed voice),
+   and with an empty value the same as none. */
+function castAsWritten(rows: Character[] = []) {
+  const own = rows.map((row) => {
+    const { lines: _lines, clonedElsewhereInSeries: _flag, borrowedVoice, ...rest } = row;
+    if (!borrowedVoice) return rest;
+    const out: Record<string, unknown> = { ...rest };
+    for (const key of ['ttsEngine', 'voiceUuid', 'voiceStyle'] as const) {
+      if (out[key] === borrowedVoice[key]) delete out[key];
+    }
+    const slots = Object.entries(rest.overrideTtsVoices ?? {}).filter(
+      ([engine, slot]) =>
+        asSaved(slot) !== asSaved(borrowedVoice.overrideTtsVoices?.[engine as TtsEngine]),
+    );
+    out.overrideTtsVoices = Object.fromEntries(slots);
+    return out;
+  });
+  return JSON.stringify(own, (_, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.entries(v)
+            .filter(([, x]) => x !== null && !(typeof x === 'object' && Object.keys(x as object).length === 0))
+            .sort(([a], [b]) => a.localeCompare(b)),
+        )
+      : v,
+  );
+}
+
+/* #5609, #6911 — the merge moved the manuscript and cast revisions, so a re-sent save would be
+   refused. A slice is learned only when the book holds the page's own: otherwise another
+   writer's change is on disk, and the refusal protects it. */
+function learnMergedSlices(bookId: string): GateThunk<Promise<void>> {
   return async (dispatch, getState) => {
     const readSeq = dispatch(beginFullRead(bookId)) as unknown as number;
     let res;
@@ -226,13 +257,18 @@ function learnMergedLines(bookId: string): GateThunk<Promise<void>> {
       return;
     }
     if (!res || !selectHoldsBook(getState(), bookId)) return;
-    const page = (getState() as unknown as { manuscript: ManuscriptState }).manuscript;
+    const { manuscript: page, cast } = getState() as unknown as {
+      manuscript: ManuscriptState;
+      cast: CastState;
+    };
+    const own: StateSlice[] = [];
     if (
-      asSaved(res.manuscriptEdits?.sentences) !== asSaved(page.sentences) ||
-      asSaved(res.manuscriptEdits?.mergedAwayKeys) !== asSaved(page.mergedAwayKeys)
+      asSaved(res.manuscriptEdits?.sentences) === asSaved(page.sentences) &&
+      asSaved(res.manuscriptEdits?.mergedAwayKeys) === asSaved(page.mergedAwayKeys)
     )
-      return;
-    dispatch(learnSliceRevisions(bookId, res.sliceRevisions, readSeq, ['manuscript']));
+      own.push('manuscript');
+    if (castAsWritten(res.cast?.characters) === castAsWritten(cast.characters)) own.push('cast');
+    dispatch(learnSliceRevisions(bookId, res.sliceRevisions, readSeq, own));
   };
 }
 
@@ -299,7 +335,8 @@ export function mergeKeepingSaves<R>(
       if (!selectHoldsBook(getState(), bookId)) return; // #3519
       apply(res);
       merged = true;
-      void dispatch(learnMergedLines(bookId));
+      dispatch(learnMergeRevisions(bookId, (res as { mergeRevisions?: MergeRevisions })?.mergeRevisions));
+      void dispatch(learnMergedSlices(bookId));
     } finally {
       clearTimeout(timer);
       unlockPage();

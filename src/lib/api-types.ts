@@ -8039,6 +8039,25 @@ export interface components {
             [key: string]: string;
         };
         /**
+         * @description #6911 — answered by `POST /cast/merge` and by the suggestion accept: the revisions of the
+         *     two slices a merge rewrites, from before and after its writes. A client whose token for a
+         *     field equals `before` may take `after` without reading the book, but only if it also
+         *     applies the merge to its own copy (the answered cast, and the new speaker on the
+         *     merged-away character's lines): with the old lines, its next save would write that
+         *     character back. Any other client keeps its own token, so its next conditional save is
+         *     still refused over a change it never read.
+         */
+        MergeRevisions: {
+            before: {
+                cast: components["schemas"]["SliceRevision"];
+                manuscript: components["schemas"]["SliceRevision"];
+            };
+            after: {
+                cast: components["schemas"]["SliceRevision"];
+                manuscript: components["schemas"]["SliceRevision"];
+            };
+        };
+        /**
          * @description Book-open hydrate composite. Canonical per-field shape is hand-modeled
          *     in `src/lib/types.ts:BookStateResponse`; this schema enumerates the
          *     top-level keys and references the component schemas that exist, keeping
@@ -11355,6 +11374,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         characters: components["schemas"]["Character"][];
+                        mergeRevisions: components["schemas"]["MergeRevisions"];
                     };
                 };
             };
