@@ -501,6 +501,24 @@ export const castEraClearedSince = (bookId: string, readSeq: number) => ({
   type: CAST_ERA_CLEARED_SINCE,
   payload: { bookId, readSeq },
 });
+/* #6866 — the merge is over: build and queue the saves held while it ran. `unsure`: it was
+   answered with an error and may have landed, so each carries the revision the page knew before
+   it, and the server refuses it if the merge did move the book. Returns true while a merge that
+   was given up on is unsettled (below). Not a reducer action. */
+const RELEASE_MERGE_SAVES = 'persistence/releaseMergeSaves';
+export const releaseMergeSaves = (bookId: string, unsure: boolean) => ({
+  type: RELEASE_MERGE_SAVES,
+  payload: { bookId, unsure },
+});
+/* #6866 — a merge request given up on can still land at any time. From then until a full read
+   issued after its answer, the page's cast and lines may be from before it, so their saves carry
+   the revision the page knows. A late refusal (`notMerged`) ends it at once. Not a reducer
+   action. */
+const DROPPED_MERGE = 'persistence/droppedMerge';
+export const noteDroppedMerge = (
+  bookId: string,
+  answer: 'unanswered' | 'mayHaveMerged' | 'notMerged',
+) => ({ type: DROPPED_MERGE, payload: { bookId, answer } });
 const LEARNED_SLICES: StateSlice[] = ['state', 'cast', 'manuscript', 'changeLog'];
 
 /* #4013 — the `state` fields drawn on a designed cover. */
@@ -539,6 +557,22 @@ export const persistenceMiddleware: Middleware = (store) => {
   /* Plan 291 — per book, the `clock` reading at which its era was last cleared. */
   const eraClearedAt = new Map<string, number>();
   let clock = 0;
+  /* #6866 — the cast and manuscript saves made while the book's characters are being merged.
+     Built at once they would hold the merged-away character, so each is built when the merge
+     is over, or when something else needs it sent. `early` is the build of the time, for a
+     book the slices no longer hold by then. */
+  type Held = {
+    bookId: string;
+    rule: (typeof PERSIST_RULES)[string];
+    early: unknown;
+    handler?: PersistFailureHandler;
+  };
+  const heldSaves = new Map<FlushKey, Held>();
+  /* #6866 — per book, the dropped merge requests still unanswered and the `clock` reading of the
+     latest answer that may have merged (`noteDroppedMerge`). */
+  const dropped = new Map<string, { open: number; since: number }>();
+  const mayPredateMerge = (bookId: string, slice: StateSlice) =>
+    dropped.has(bookId) && (slice === 'cast' || slice === 'manuscript');
 
   /* The token fields a unit's value carries: its own name on `state`, the
      build's defined fields on a whole-slice unit. An undefined value is not
@@ -595,6 +629,7 @@ export const persistenceMiddleware: Middleware = (store) => {
      debounce, kept saves first. A running flight carries what is queued on its
      next attempt or its follow-up. */
   const flushBookNow = (bookId: string, sendKeptCast = false) => {
+    releaseHeld(bookId);
     pumpKept(bookId, sendKeptCast);
     for (const slice of LEARNED_SLICES) {
       const key = flushKey(bookId, slice);
@@ -603,6 +638,59 @@ export const persistenceMiddleware: Middleware = (store) => {
       clearTimeout(timer);
       timers.delete(key);
       pump(bookId, slice);
+    }
+  };
+
+  /* Merge one build into the key's outbox and (re)start its debounce. */
+  const queue = (
+    bookId: string,
+    slice: StateSlice,
+    built: Record<string, unknown>,
+    handler?: PersistFailureHandler,
+    base?: SliceRevision,
+  ) => {
+    const key = flushKey(bookId, slice);
+    /* C1 — merge the build into the outbox, newest value per unit. A changed
+       unit is a live edit: it replaces the entry with no base. An unchanged
+       one keeps its entry, base included — `commitDraft` re-sends every field
+       typed since the last accepted save, and a notes commit must not strip a
+       kept title's base. `confirmCast` and `commitDraft` thereby combine (#3784). The
+       failure handler is sticky: a bulk reassignment still unsent owns the
+       unit's toast even when a plain edit rode along. */
+    const box = boxOf(key);
+    const units: [string, unknown][] = slice === 'state' ? Object.entries(built) : [[WHOLE, built]];
+    for (const [unit, value] of units) {
+      const prev = box.get(unit);
+      const same =
+        !!prev &&
+        (unit === WHOLE
+          ? Object.keys(built).every((f) => Object.is((prev.value as Record<string, unknown>)[f], built[f]))
+          : Object.is(prev.value, value));
+      box.set(unit, same ? { ...prev!, handler: handler ?? prev!.handler } : { value, base, handler: handler ?? prev?.handler });
+    }
+    /* C2 — a timer that fires sends the book's kept saves first, then this key;
+       while the key's flight runs it does nothing, and the flight's own end
+       sends what is queued. */
+    const prev = timers.get(key);
+    if (prev) clearTimeout(prev);
+    timers.set(
+      key,
+      setTimeout(() => {
+        pumpKept(bookId);
+        timers.delete(key);
+        pump(bookId, slice);
+      }, debounceMs(store.getState() as PersistableRootState)),
+    );
+  };
+  const releaseHeld = (bookId: string, unsure = false) => {
+    const now = store.getState() as PersistableRootState;
+    const holds = (selectHeldBookId(now) ?? bookIdFromState(now)) === bookId;
+    for (const [key, h] of heldSaves) {
+      if (h.bookId !== bookId) continue;
+      heldSaves.delete(key);
+      const built = holds ? h.rule.build(now, bookId) : h.early;
+      const base = unsure ? { ...known.get(key) } : undefined;
+      queue(bookId, h.rule.slice, built as Record<string, unknown>, h.handler, base);
     }
   };
 
@@ -647,9 +735,14 @@ export const persistenceMiddleware: Middleware = (store) => {
         ok = false;
         break;
       }
-      const sent = new Map(Array.from(box, ([u, e]) => [u, { value: e.value, based: !!e.base, handler: e.handler }]));
-      const base: SliceRevision = Object.assign({}, ...Array.from(box.values(), (e) => e.base));
+      const doubted = mayPredateMerge(bookId, slice);
+      const sent = new Map(Array.from(box, ([u, e]) => [u, { value: e.value, based: doubted || !!e.base, handler: e.handler }]));
       const knownAtSend = { ...known.get(key) };
+      const base: SliceRevision = Object.assign(
+        {},
+        doubted ? knownAtSend : undefined,
+        ...Array.from(box.values(), (e) => e.base),
+      );
       const patch =
         slice === 'state'
           ? Object.fromEntries(Array.from(sent).flatMap(([u, s]) => (s.value === undefined ? [] : [[u, s.value]])))
@@ -860,6 +953,23 @@ export const persistenceMiddleware: Middleware = (store) => {
       lastBookId = bookId;
     }
 
+    if (type === RELEASE_MERGE_SAVES) {
+      const { bookId: merged, unsure } = a.payload as { bookId: string; unsure: boolean };
+      releaseHeld(merged, unsure);
+      return dropped.has(merged);
+    }
+
+    if (type === DROPPED_MERGE) {
+      const { bookId: merged, answer } = a.payload as ReturnType<typeof noteDroppedMerge>['payload'];
+      const d = dropped.get(merged) ?? { open: 0, since: 0 };
+      if (answer === 'unanswered') d.open++;
+      else d.open--;
+      if (answer === 'mayHaveMerged') d.since = ++clock;
+      if (d.open === 0 && d.since === 0) dropped.delete(merged);
+      else dropped.set(merged, d);
+      return result;
+    }
+
     if (type === BEGIN_FULL_READ) return ++clock;
 
     if (type === KNOWN_REVISION) {
@@ -876,6 +986,7 @@ export const persistenceMiddleware: Middleware = (store) => {
     if (type === CAST_WRITTEN_SINCE) {
       const { bookId: readBook, readSeq } = a.payload as { bookId: string; readSeq: number };
       const key = flushKey(readBook, 'cast');
+      if (heldSaves.has(key)) return true;
       if ((outbox.get(key)?.size ?? 0) > 0 || timers.has(key) || flights.has(key)) return true;
       return Object.values(landedAt.get(key) ?? {}).some((tick) => tick > readSeq);
     }
@@ -896,6 +1007,10 @@ export const persistenceMiddleware: Middleware = (store) => {
          read was stamped. */
       for (const slice of only ?? LEARNED_SLICES) {
         const key = flushKey(readBook, slice);
+        /* #6866 — a save queued before this read was built from the rows it replaces. */
+        if (!only && mayPredateMerge(readBook, slice)) {
+          for (const e of outbox.get(key)?.values() ?? []) e.base ??= { ...known.get(key) };
+        }
         const la = landedAt.get(key) ?? {};
         const kn = { ...known.get(key) };
         for (const f of new Set([...Object.keys(kn), ...Object.keys(revisions?.[slice] ?? {})])) {
@@ -906,6 +1021,8 @@ export const persistenceMiddleware: Middleware = (store) => {
         }
         known.set(key, kn);
       }
+      const d = dropped.get(readBook);
+      if (!only && d && d.open === 0 && readSeq > d.since) dropped.delete(readBook);
       return result;
     }
 
@@ -1013,38 +1130,15 @@ export const persistenceMiddleware: Middleware = (store) => {
 
     const key = flushKey(bookId, rule.slice);
     const built = rule.build(after, bookId) as Record<string, unknown>;
-    /* C1 — merge the build into the outbox, newest value per unit. A changed
-       unit is a live edit: it replaces the entry with no base. An unchanged
-       one keeps its entry, base included — `commitDraft` re-sends every field
-       typed since the last accepted save, and a notes commit must not strip a
-       kept title's base. `confirmCast` and `commitDraft` thereby combine (#3784). The
-       failure handler is sticky: a bulk reassignment still unsent owns the
-       unit's toast even when a plain edit rode along. */
-    const box = boxOf(key);
     const handler = TOAST_ON_PERSIST_FAILURE[type];
-    const units: [string, unknown][] = rule.slice === 'state' ? Object.entries(built) : [[WHOLE, built]];
-    for (const [unit, value] of units) {
-      const prev = box.get(unit);
-      const same =
-        !!prev &&
-        (unit === WHOLE
-          ? Object.keys(built).every((f) => Object.is((prev.value as Record<string, unknown>)[f], built[f]))
-          : Object.is(prev.value, value));
-      box.set(unit, same ? { ...prev!, handler: handler ?? prev!.handler } : { value, handler: handler ?? prev?.handler });
+    if (
+      (rule.slice === 'cast' || rule.slice === 'manuscript') &&
+      after.ui.mergingBookId === bookId
+    ) {
+      heldSaves.set(key, { bookId, rule, early: built, handler: handler ?? heldSaves.get(key)?.handler });
+      return result;
     }
-    /* C2 — a timer that fires sends the book's kept saves first, then this key;
-       while the key's flight runs it does nothing, and the flight's own end
-       sends what is queued. */
-    const prev = timers.get(key);
-    if (prev) clearTimeout(prev);
-    timers.set(
-      key,
-      setTimeout(() => {
-        pumpKept(bookId);
-        timers.delete(key);
-        pump(bookId, rule.slice);
-      }, debounceMs(after)),
-    );
+    queue(bookId, rule.slice, built, handler);
     return result;
   };
 };
