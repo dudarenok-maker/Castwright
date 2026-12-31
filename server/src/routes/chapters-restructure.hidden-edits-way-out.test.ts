@@ -115,8 +115,11 @@ describe('a confirmed book with a cast and no lines (#6912)', () => {
 
     /* One pass is not enough: a run attributes nothing until every chapter has had its cast
        detected. The sentence asks for two. */
+    const { bookJobKinds } = await import('../workspace/book-jobs.js');
     for (const id of [1, 2, 3, 1, 2, 3]) {
       await request(app).post(`/api/manuscripts/${manuscriptId}/analysis/chapters`).send({ chapterIds: [id] });
+      /* The response ends before the run lets go of the book. */
+      await vi.waitFor(() => expect(bookJobKinds(bookId)).toEqual([]), { timeout: 30_000 });
     }
     const editsPath = join(dir, '.audiobook', 'manuscript-edits.json');
 

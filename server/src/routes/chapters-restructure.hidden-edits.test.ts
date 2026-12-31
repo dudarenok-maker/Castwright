@@ -29,6 +29,10 @@ const spy = vi.hoisted(() => ({
   castMisses: 0,
   /* The next write of the edits fails. */
   failWrite: false,
+  /* The next reads of the edits, in order: an error code, or null for a good read. */
+  script: [] as Array<'ENOENT' | 'EBUSY' | null>,
+  /* The next N reads of the analysis cache miss it. */
+  cacheMisses: 0,
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -36,7 +40,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...real,
     readFile: (async (...args: Parameters<typeof real.readFile>) => {
+      if (spy.cacheMisses > 0 && String(args[0]).endsWith('m_hidden_edits_test.json')) {
+        spy.cacheMisses--;
+        throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+      }
       if (String(args[0]).endsWith('manuscript-edits.json')) {
+        const fault = spy.script.shift();
+        if (fault) throw Object.assign(new Error(`mock ${fault}`), { code: fault });
         if (spy.locked) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
         spy.reads++;
         if (spy.hidden || spy.misses > 0 || (spy.hideFrom > 0 && spy.reads >= spy.hideFrom)) {
@@ -93,7 +103,7 @@ const MANUSCRIPT_ID = 'm_hidden_edits_test';
 /* The sentence as written, not imported: a change to it is a change to what the user reads. */
 const REFUSAL = {
   error:
-    "Castwright could not read this book's sentences, so nothing was changed. Try again in a moment. If this keeps happening, the file may be missing. If the book's manuscript view still shows its lines, change who speaks one of them to save the lines again, check your latest changes, then try again. If it shows no lines, open the Generate view and choose Re-analyse on every chapter, then go through them all once more (Retry where one shows an error), then try again.",
+    "Castwright could not read this book's sentences, so nothing was changed. Try again in a moment. If it keeps happening, reload the page and open the manuscript view. If it shows the lines, change who speaks one of them to save them all again, then check your latest changes. If it shows none, use Re-analyse (or Retry) on every chapter in the Generate view, twice.",
   code: 'sentences_unreadable',
 };
 
@@ -231,6 +241,8 @@ async function seedBook(): Promise<void> {
     onLock: null,
     castMisses: 0,
     failWrite: false,
+    script: [],
+    cacheMisses: 0,
   });
   rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
@@ -339,6 +351,12 @@ describe('a hide that starts or ends at any read (#6912)', () => {
         await seedKind(kind);
         await expectFullOrRefused(name, full, () => (spy.misses = n), `${n} missed reads`);
       }
+      /* A short hide that starts later: two reads missed, from any read on. */
+      for (let k = 2; k <= 8; k++) {
+        await seedKind(kind);
+        const script = [...Array<null>(k - 1).fill(null), 'ENOENT', 'ENOENT'] as const;
+        await expectFullOrRefused(name, full, () => (spy.script = [...script]), `reads ${k} and ${k + 1} missed`);
+      }
     },
     60_000,
   );
@@ -353,6 +371,21 @@ describe('a hide that starts or ends at any read (#6912)', () => {
     const res = await run('reorder');
     spy.hidden = false;
     expect(spy.castMisses).toBe(0);
+    expect([res.status, res.body]).toEqual([409, REFUSAL]);
+    expect(files()).toEqual(before);
+  });
+
+  /* Red when: the look at the analysis cache is a single one. */
+  it('an analysis cache missed once at the last check is still a sign', async () => {
+    /* Saved hints and unconfirmed: nothing but the cache can refuse here. */
+    await seedKind('saved hints');
+    const state = JSON.parse(readFileSync(inBook('state.json'), 'utf8')) as Record<string, unknown>;
+    writeFileSync(inBook('state.json'), JSON.stringify({ ...state, castConfirmed: false }));
+    const before = files();
+    spy.onLock = () => Object.assign(spy, { hidden: true, cacheMisses: 1 });
+    const res = await run('reorder');
+    spy.hidden = false;
+    expect(spy.cacheMisses).toBe(0);
     expect([res.status, res.body]).toEqual([409, REFUSAL]);
     expect(files()).toEqual(before);
   });
@@ -372,6 +405,97 @@ describe('a hide that starts or ends at any read (#6912)', () => {
     expect([res.status, res.body]).toEqual([409, REFUSAL]);
     expect(files()).toEqual(before);
   });
+});
+
+/* A never-restructured book whose lines are long enough for the sentence check. */
+const LONG = [
+  ['It began.', 'The harbour lights were burning low across the bay.', 'Fishing boats rocked gently against the old stone quay.'],
+  ['It began.', 'The lighthouse keeper climbed the spiral stairs slowly.', 'He trimmed the lamp wick before the storm arrived.'],
+  ['It began.', 'The storm broke over the cliffs before midnight came.', 'Waves hammered the jetty until the posts gave way.'],
+];
+async function seedLong({ titles, swapped }: { titles?: string[]; swapped?: boolean }): Promise<void> {
+  await seedBook();
+  const parsed = ['Chapter One', 'Chapter Two', 'Chapter Three'];
+  writeFileSync(
+    join(bookDir, 'manuscript.md'),
+    parsed.map((t, i) => `# ${t}\n\n${LONG[i]!.join('\n')}\n`).join('\n'),
+  );
+  seedState({
+    chapters: parsed.map((t, i) => ({ id: i + 1, uuid: `u-${i + 1}`, title: titles?.[i] ?? t, slug: `0${i + 1}-c` })),
+  });
+  /* `swapped`: chapters 1 and 2 hold each other's sentences. */
+  const held = swapped ? [LONG[1]!, LONG[0]!, LONG[2]!] : LONG;
+  const byChapter = held.map((lines, i) =>
+    lines.map((text, n) => ({ id: n + 1, chapterId: i + 1, characterId: 'narr', text })),
+  );
+  writeFileSync(editsPath(), JSON.stringify({ sentences: byChapter.flat() }));
+  await seedCache({ chapters: { 1: byChapter[0], 2: byChapter[1], 3: byChapter[2] } });
+  spy.reads = 0;
+}
+/* The titles no longer match the parse, so only the sentences can pair the book. */
+const CHANGED_TITLES = ['The Harbour', 'The Light', 'The Storm'];
+const HOLDS = [
+  ['held once', ['EBUSY']],
+  ['missed, then held', ['ENOENT', 'EBUSY']],
+] as const;
+/* An exclude toggle is never refused on a mismatch. */
+const REFUSING = NAMES.filter((n) => n !== 'exclude');
+
+async function expectMismatchRefused(name: keyof typeof OPS, hide: () => void): Promise<void> {
+  const before = files();
+  hide();
+  const res = await run(name);
+  Object.assign(spy, { misses: 0, script: [] });
+  expect([res.status, res.body.code]).toEqual([409, 'hints_out_of_sync']);
+  expect(files()).toEqual(before);
+}
+
+/* Red when: a verdict made without the file (missed or held) is kept once it can be read. */
+describe('a file held during the parse check (#6912)', () => {
+  it.each(NAMES.flatMap((name) => HOLDS.map(([how, script]) => [name, how, script] as const)))(
+    '%s on a sound book with changed titles, %s: works in full',
+    async (name, _how, script) => {
+      await seedLong({ titles: CHANGED_TITLES });
+      expect((await run(name)).status).toBe(200);
+      const full = await outcome();
+      await seedLong({ titles: CHANGED_TITLES });
+      spy.script = [...script];
+      const res = await run(name);
+      expect([res.status, res.body.code]).toEqual([200, undefined]);
+      expect(spy.script).toEqual([]);
+      expect(await outcome()).toEqual(full);
+    },
+  );
+
+  it.each(REFUSING.flatMap((name) => HOLDS.map(([how, script]) => [name, how, script] as const)))(
+    '%s on a mismatched book, %s: still refused',
+    async (name, _how, script) => {
+      await seedLong({ swapped: true });
+      await expectMismatchRefused(name, () => (spy.script = [...script]));
+    },
+  );
+
+  it('held at both checks and readable after: asks to try again, never "re-parse"', async () => {
+    await seedLong({ titles: CHANGED_TITLES });
+    const before = files();
+    spy.script = ['EBUSY', null, 'EBUSY'];
+    const res = await run('reorder');
+    spy.script = [];
+    expect([res.status, res.body]).toEqual([409, REFUSAL]);
+    expect(files()).toEqual(before);
+  });
+});
+
+/* Red when: the second check is dropped, or the old verdict is carried over to the file that
+   is back. The titles match, so only the sentences can refuse. */
+describe('a mismatched book after a short hide (#6912)', () => {
+  it.each(REFUSING.flatMap((name) => [2, 3, 4, 5].map((misses) => [name, misses] as const)))(
+    '%s: %i missed reads, still refused',
+    async (name, misses) => {
+      await seedLong({ swapped: true });
+      await expectMismatchRefused(name, () => (spy.misses = misses));
+    },
+  );
 });
 
 /* Red when: the pairing backstop runs before an unreadable file is reported as itself. */

@@ -283,7 +283,8 @@ async function prepareRestructure(
     today's rule (count/id plus the positional title check). `checked`: the
     sentence check ran, and the leaf re-checks that its inputs are unchanged. */
 type ParsePairing =
-  | { mode: 'main' }
+  /* `editsUnread`: the edits file was held or unreadable when the check read it (#6912). */
+  | { mode: 'main'; editsUnread?: true }
   | {
       mode: 'checked';
       paired: boolean;
@@ -314,13 +315,13 @@ async function readEditsOnRecheck(bookDir: string): Promise<EditsForCheck> {
 
 /** #6912 -- the check judged the book without its edits file. */
 const judgedWithoutEdits = (pairing: ParsePairing | null): boolean =>
-  pairing?.mode === 'checked' && pairing.editsKind === 'absent';
+  pairing?.mode === 'main' ? pairing.editsUnread === true : pairing?.editsKind === 'absent';
 
 /** #6912 -- the edits file is not there, yet the book has sentences. Fixed and path-free. */
 class SentencesHiddenError extends Error {
   constructor() {
     super(
-      "Castwright could not read this book's sentences, so nothing was changed. Try again in a moment. If this keeps happening, the file may be missing. If the book's manuscript view still shows its lines, change who speaks one of them to save the lines again, check your latest changes, then try again. If it shows no lines, open the Generate view and choose Re-analyse on every chapter, then go through them all once more (Retry where one shows an error), then try again.",
+      "Castwright could not read this book's sentences, so nothing was changed. Try again in a moment. If it keeps happening, reload the page and open the manuscript view. If it shows the lines, change who speaks one of them to save them all again, then check your latest changes. If it shows none, use Re-analyse (or Retry) on every chapter in the Generate view, twice.",
     );
     this.name = 'SentencesHiddenError';
   }
@@ -379,7 +380,7 @@ async function judgeParsePairing(bookDir: string, record: ManuscriptRecord): Pro
     state.chapters.every((c, i) => c.id === i + 1) && chapterHints.every((h, i) => h.id === i + 1);
   if (!pure || !positional || state.sentencesPredateChapters === true) return { mode: 'main' };
   const edits = await readEditsOnRecheck(bookDir);
-  if (edits.kind !== 'ok' && edits.kind !== 'absent') return { mode: 'main' };
+  if (edits.kind !== 'ok' && edits.kind !== 'absent') return { mode: 'main', editsUnread: true };
   const verdict = judgeHintsPairing({
     stateChapters: state.chapters,
     sentences: edits.kind === 'ok' ? sentencesOf(edits.value) : [],
@@ -904,7 +905,10 @@ async function applyRestructureClaimed(
     if (editsRead.kind === 'corrupt' || editsRead.kind === 'unreadable') throw editsRead.error;
     /* #6912 -- a file that came or went since the check was hidden: the backstop below would call
        that an out-of-date chapter list and tell the user to re-parse. */
-    if (pairing?.mode === 'checked' && judgedWithoutEdits(pairing) !== (editsRead.kind === 'absent')) {
+    if (
+      (pairing?.mode === 'main' && pairing.editsUnread) ||
+      (pairing?.mode === 'checked' && judgedWithoutEdits(pairing) !== (editsRead.kind === 'absent'))
+    ) {
       throw new SentencesHiddenError();
     }
 
