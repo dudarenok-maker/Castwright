@@ -353,18 +353,23 @@ function BookCard({
             `!effectiveCoverUrl || coverLoadFailed` (lines 387–392) hid
             both pieces the moment a cover image rendered. */}
         <div data-testid={`book-meta-strip-${book.bookId}`} className="mb-3">
-          {/* The keyboard way into the book. No 44 px size: the whole card is the touch target. */}
-          <button
-            type="button"
-            onKeyDown={keepSpaceForButton}
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpen();
-            }}
-            className="block max-w-full text-left text-sm font-semibold text-ink leading-snug truncate cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach"
-          >
-            {book.title}
-          </button>
+          {/* The keyboard way into the book. No 44 px size: the whole card is the touch target.
+              Plain text on a row no route can find: opening it can reach another book (#7017). */}
+          {lockedNote ? (
+            <p className="text-sm font-semibold text-ink leading-snug truncate">{book.title}</p>
+          ) : (
+            <button
+              type="button"
+              onKeyDown={keepSpaceForButton}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpen();
+              }}
+              className="block max-w-full text-left text-sm font-semibold text-ink leading-snug truncate cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach"
+            >
+              {book.title}
+            </button>
+          )}
           <p className="text-xs text-ink/60 leading-snug truncate">{seriesLine}</p>
           {/* Task 9 — the language badge (set) or "unset" affordance (missing).
               The affordance opens the settings modal in guard mode so the risk

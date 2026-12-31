@@ -296,8 +296,11 @@ function BookRow({
     return () => document.removeEventListener('mousedown', onDown);
   }, [menuOpen]);
 
-  /* The keyboard way into the book. No 44 px size: the whole row is the touch target. */
-  const titleButton = (
+  /* The keyboard way into the book. No 44 px size: the whole row is the touch target.
+     Plain text on a row no route can find: opening it can reach another book (#7017). */
+  const titleContent = lockedNote ? (
+    book.title
+  ) : (
     <button
       type="button"
       onKeyDown={keepSpaceForButton}
@@ -314,13 +317,13 @@ function BookRow({
      prefix to make the series position scannable down the column. Flex, so a
      long title wraps beside the number: a button cannot wrap as inline text. */
   const titleColumn = book.isStandalone ? (
-    <span className="font-semibold text-ink">{titleButton}</span>
+    <span className="font-semibold text-ink">{titleContent}</span>
   ) : (
     <span className="flex items-baseline font-semibold text-ink">
       {book.seriesPosition != null && (
         <span className="text-ink/60 tabular-nums mr-2">#{book.seriesPosition}</span>
       )}
-      {titleButton}
+      {titleContent}
     </span>
   );
 

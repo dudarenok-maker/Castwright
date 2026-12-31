@@ -314,6 +314,40 @@ describe('a row whose id came from its folder', () => {
   }
   const cardOf = (title: string) => screen.getAllByText(title)[0].closest('article')!;
 
+  it.each(['unreadable', 'complete', 'not_analysed'] as const)(
+    '%s: the title is plain text, so neither a click nor a key on it opens anything',
+    async (status) => {
+      const user = userEvent.setup();
+      const on = renderRows([rowOf({ status }), healthy]);
+      const rowNow = () => cardOf('Book');
+      const title = within(rowNow()).getByText('Book', { selector: 'p, button' });
+      expect(within(rowNow()).queryByRole('button', { name: 'Book' })).toBeNull();
+      await user.click(title);
+      await user.keyboard('{Enter}');
+      await user.keyboard(' ');
+      expect(on.onOpenBook).not.toHaveBeenCalled();
+      expect(title).not.toHaveFocus();
+      expect(title).not.toHaveClass('cursor-pointer');
+      /* The menu and its Delete stay reachable by keyboard. */
+      within(rowNow()).getByLabelText('Book options').focus();
+      await user.keyboard('{Enter}');
+      within(rowNow()).getByRole('button', { name: /Delete book/ }).focus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(on.onOpenBook).not.toHaveBeenCalled();
+    },
+  );
+
+  it('an ordinary row beside a locked one still opens from its title, by click and by Enter', async () => {
+    const user = userEvent.setup();
+    const on = renderRows([rowOf({ status: 'unreadable' }), healthy]);
+    const title = screen.getByRole('button', { name: 'Renamed' });
+    await user.click(title);
+    await user.keyboard('{Enter}');
+    expect(on.onOpenBook).toHaveBeenCalledTimes(2);
+    expect(on.onOpenBook).toHaveBeenLastCalledWith(healthy);
+  });
+
   it.each([
     ['unreadable', /can't read this book's details right now.*Reload.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],
     ['complete', /^Part of this book's details is missing.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],

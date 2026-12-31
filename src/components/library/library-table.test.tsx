@@ -593,6 +593,42 @@ describe('LibraryTable — a row whose id came from its folder', () => {
   ];
   const rowOf = (title: string) => screen.getByText(title).closest('tr')!;
 
+  it.each(['unreadable', 'complete', 'not_analysed'] as const)(
+    '%s: the title is plain text, so neither a click nor a key on it opens anything',
+    async (status) => {
+      const user = userEvent.setup();
+      const on = { onOpenBook: vi.fn(), onDeleteBook: vi.fn() };
+      renderTable({ authors: authorsWith({ status }), ...on });
+      const rowNow = () => rowOf('Book');
+      const title = within(rowNow()).getByText('Book');
+      expect(within(rowNow()).queryByRole('button', { name: 'Book' })).toBeNull();
+      await user.click(title);
+      await user.keyboard('{Enter}');
+      await user.keyboard(' ');
+      expect(on.onOpenBook).not.toHaveBeenCalled();
+      expect(title).not.toHaveFocus();
+      expect(title).not.toHaveClass('cursor-pointer');
+      /* The menu and its Delete stay reachable by keyboard. */
+      within(rowNow()).getByLabelText('Actions for Book').focus();
+      await user.keyboard('{Enter}');
+      within(rowNow()).getByRole('button', { name: /Delete book/ }).focus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(on.onOpenBook).not.toHaveBeenCalled();
+    },
+  );
+
+  it('an ordinary row beside a locked one still opens from its title, by click and by Enter', async () => {
+    const user = userEvent.setup();
+    const on = { onOpenBook: vi.fn(), onDeleteBook: vi.fn() };
+    renderTable({ authors: authorsWith({ status: 'unreadable' }), ...on });
+    const title = screen.getByRole('button', { name: 'Renamed' });
+    await user.click(title);
+    await user.keyboard('{Enter}');
+    expect(on.onOpenBook).toHaveBeenCalledTimes(2);
+    expect(on.onOpenBook).toHaveBeenLastCalledWith(healthy);
+  });
+
   it.each([
     ['unreadable', /can't read this book's details right now.*Reload.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],
     ['complete', /^Part of this book's details is missing.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],
