@@ -26,7 +26,7 @@
    a populated cache and clean up in afterAll. */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
@@ -567,17 +567,64 @@ describe('reparse handler — reuse/voice carryover (srv-13)', () => {
     expect(readFileSync(carryoverPath(), 'utf8')).toBe(original);
   });
 
-  it('clears the carryover when the parsed cast has zero characters (#4039)', async () => {
-    writeFileSync(
-      carryoverPath(),
-      JSON.stringify({ characters: [{ id: 'old', voiceState: 'reused' }] }),
-    );
-    writeFileSync(castPath(), JSON.stringify({ characters: [] }));
+  /* #6868 -- a damaged carryover still holds the voices: no re-parse deletes or replaces it. */
+  it.each([
+    ['no cast.json', null],
+    ['a damaged cast.json', '{not json'],
+    ['a cast with no characters', '{"characters":[]}'],
+  ])('leaves a damaged carryover where it is with %s (#6868)', async (_name, cast) => {
+    for (const damaged of ['{ broken', '{"characters":{}}']) {
+      writeFileSync(carryoverPath(), damaged);
+      if (cast !== null) writeFileSync(castPath(), cast);
+      expect((await request(app).post(`/api/books/${bookId}/reparse`)).status).toBe(200);
+      expect(existsSync(castPath())).toBe(false);
+      expect(readFileSync(carryoverPath(), 'utf8')).toBe(damaged);
+    }
+  });
+
+  it('keeps a damaged carryover under another name when the cast replaces it (#6868)', async () => {
+    writeFileSync(carryoverPath(), '{ broken');
+    writeFileSync(castPath(), JSON.stringify({ characters: [{ id: 'wren', name: 'Wren', voiceId: 'v_now' }] }));
+    expect((await request(app).post(`/api/books/${bookId}/reparse`)).status).toBe(200);
+    expect(JSON.parse(readFileSync(carryoverPath(), 'utf8')).characters).toMatchObject([{ id: 'wren', voiceId: 'v_now' }]);
+    const kept = readdirSync(join(bookDir, '.audiobook')).filter((f) => f.startsWith('cast-reuse-carryover.damaged-'));
+    expect(kept.map((f) => readFileSync(join(bookDir, '.audiobook', f), 'utf8'))).toEqual(['{ broken']);
+  });
+
+  /* #6940 -- an empty cast holds no voices to put in their place, like no cast at all. */
+  it.each(['[]', '[null]', '[{"id":"","voiceId":"v"}]'])('keeps the carryover when the parsed cast has no characters (%s, #6940)', async (rows) => {
+    const original = JSON.stringify({ characters: [{ id: 'old', voiceState: 'reused' }] });
+    writeFileSync(carryoverPath(), original);
+    writeFileSync(castPath(), `{"characters":${rows}}`);
 
     const res = await request(app).post(`/api/books/${bookId}/reparse`);
     expect(res.status).toBe(200);
 
-    expect(existsSync(carryoverPath())).toBe(false);
+    expect(existsSync(castPath())).toBe(false);
+    expect(readFileSync(carryoverPath(), 'utf8')).toBe(original);
+    const { readPriorCastForMerge } = await import('./analysis.js');
+    expect(await readPriorCastForMerge(bookDir)).toMatchObject({ source: 'carryover', rows: [{ id: 'old' }] });
+  });
+
+  /* Whether it is damaged cannot be told, so it is kept under another name too. */
+  it('never writes over a damaged carryover that is busy at that moment (#6868)', async () => {
+    writeFileSync(carryoverPath(), '{ busy');
+    writeFileSync(castPath(), JSON.stringify({ characters: [{ id: 'wren', name: 'Wren', voiceId: 'v_now' }] }));
+    const { readJson } = await import('../workspace/state-io.js');
+    const real = await vi.importActual<typeof import('../workspace/state-io.js')>('../workspace/state-io.js');
+    const spy = vi.mocked(readJson).mockImplementation(async (p) => {
+      if (p === carryoverPath()) throw Object.assign(new Error('EBUSY: injected'), { code: 'EBUSY' });
+      return real.readJson(p);
+    });
+    try {
+      expect((await request(app).post(`/api/books/${bookId}/reparse`)).status).toBe(200);
+    } finally {
+      spy.mockImplementation(real.readJson);
+    }
+    expect(JSON.parse(readFileSync(carryoverPath(), 'utf8')).characters).toMatchObject([{ id: 'wren' }]);
+    const dir = join(bookDir, '.audiobook');
+    const kept = readdirSync(dir).filter((f) => f.startsWith('cast-reuse-carryover.damaged-'));
+    expect(kept.map((f) => readFileSync(join(dir, f), 'utf8'))).toContain('{ busy');
   });
 
   it.each(['{"characters":{}}', '{"characters":"x"}', '{"other":1}'])(

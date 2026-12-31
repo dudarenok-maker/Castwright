@@ -340,6 +340,10 @@ export interface AnalyseOpts {
       "Accept smaller roster" button; clicking re-fires the request
       with this flag set, which bypasses the gate for that attempt. */
   allowStage1Shrink?: boolean;
+  /** #6868 — the user's "Analyse without the saved voices" after `saved-voices-damaged`.
+      Only the click that asks for it sends it, on one request: never an automatic
+      retry, a reconnect or a resume. */
+  analyseWithoutSavedVoices?: boolean;
   /** Subset route only (#3774): what is starting the run. The server keeps it on the
       job and reports it on `GET /analysis/state`, so a client that rebuilds its
       snapshot keeps the include-origin block. Absent = a re-analyse. */
@@ -1793,6 +1797,26 @@ export function mockAnalyseManuscript(
   return promise;
 }
 
+/* e2e seam (#6868): with `window.__castwrightMockDamagedVoices = []` the book's saved voices are
+   damaged. A run without the user's choice then ends as the server's does; one with it repairs the
+   book (the server keeps the file aside), and every start records the flag it was sent. */
+function mockRefuseDamagedVoices(opts: AnalyseOpts): void {
+  const seam = globalThis as unknown as { __castwrightMockDamagedVoices?: unknown[] };
+  const starts = seam.__castwrightMockDamagedVoices;
+  if (!starts) return;
+  const allowed = starts.includes(true);
+  starts.push(opts.analyseWithoutSavedVoices);
+  if (allowed || opts.analyseWithoutSavedVoices === true) return;
+  throw new AnalysisError(
+    "This book's saved voices are damaged, so the analysis stopped and left the damaged file as it was.",
+    'saved-voices-damaged',
+    undefined,
+    undefined,
+    undefined,
+    'If you have a full backup (.zip) of this book, choose "Import portable bundle" in the library: the book comes back beside this one, with the voices in the backup. Or choose "Analyse without the saved voices" on the analysis screen: the characters then get new voices, and the damaged file is kept.',
+  );
+}
+
 async function runMockAnalysis(
   manuscriptId: string,
   subs: Set<AnalyseOpts>,
@@ -1815,6 +1839,7 @@ async function runMockAnalysis(
     // Freeze on the analysing screen: never resolve, never advance.
     return new Promise<never>(() => {});
   }
+  for (const o of subs) mockRefuseDamagedVoices(o);
   const res = ANALYSIS_NORTHERN_STAR;
   let heartbeatEmitted = false;
   /* Roster frames: Phase 0 grows the cast in thirds (a third at 40% progress, two
@@ -3726,17 +3751,21 @@ async function realAnalyseManuscript(
     phase1Model,
     fresh,
     allowStage1Shrink,
+    analyseWithoutSavedVoices,
   } = opts;
   const hasBody =
     model !== undefined ||
     phase0Model !== undefined ||
     phase1Model !== undefined ||
     fresh !== undefined ||
-    allowStage1Shrink !== undefined;
+    allowStage1Shrink !== undefined ||
+    analyseWithoutSavedVoices !== undefined;
   const res = await fetch(`/api/manuscripts/${encodeURIComponent(manuscriptId)}/analysis`, {
     method: 'POST',
     headers: hasBody ? { 'Content-Type': 'application/json' } : undefined,
-    body: hasBody ? JSON.stringify({ model, phase0Model, phase1Model, fresh, allowStage1Shrink }) : undefined,
+    body: hasBody
+      ? JSON.stringify({ model, phase0Model, phase1Model, fresh, allowStage1Shrink, analyseWithoutSavedVoices })
+      : undefined,
     signal,
   });
   if (!res.ok) {
@@ -6709,6 +6738,7 @@ async function realRunAnalysisForChapters(
     onWarning,
     model,
     allowStage1Shrink,
+    analyseWithoutSavedVoices,
     origin,
   }: AnalyseOpts = {},
 ): Promise<AnalyseResponse> {
@@ -6717,7 +6747,7 @@ async function realRunAnalysisForChapters(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chapterIds, model, allowStage1Shrink, origin }),
+      body: JSON.stringify({ chapterIds, model, allowStage1Shrink, analyseWithoutSavedVoices, origin }),
       signal,
     },
   );
@@ -6874,9 +6904,10 @@ async function realRunAnalysisForChapters(
 async function mockRunAnalysisForChapters(
   _manuscriptId: string,
   _chapterIds: number[],
-  _opts: AnalyseOpts = {},
+  opts: AnalyseOpts = {},
 ): Promise<AnalyseResponse> {
   await wait(120);
+  mockRefuseDamagedVoices(opts);
   /* Mocks don't have a meaningful subset behaviour — return the canned
      analysis so callers can wire the call without crashing in dev. */
   return ANALYSIS_NORTHERN_STAR;
