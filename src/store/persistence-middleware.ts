@@ -454,7 +454,10 @@ export const dropRetainedSaves = (bookId: string, onFullRead = false) => ({
    `learnSliceRevisions` is ignored for a field a PUT has landed on since,
    because the read may predate that write (pass 7, C4). Restructure's post-restructure re-read
    also learns tokens, for the manuscript slice only, via `learnSliceRevisions(..., ['manuscript'])`
-   (#4227). Not reducer actions. */
+   (#4227). A merge teaches `cast` and `manuscript` twice: from its answer, a field whose known
+   token equals `before` (`learnMergeRevisions`), and from the read after it, a slice for which the
+   book on disk holds what the page holds (cast-gate.ts `learnMergedSlices`, #5609, #6911). Not
+   reducer actions. */
 const BEGIN_FULL_READ = 'persistence/beginFullRead';
 export const beginFullRead = (bookId: string) => ({ type: BEGIN_FULL_READ, payload: bookId });
 const LEARN_REVISIONS = 'persistence/learnRevisions';
@@ -564,8 +567,9 @@ export const persistenceMiddleware: Middleware = (store) => {
      transit, and `flushBookPersistence` can await it. Settles, never rejects. */
   const flights = new Map<FlushKey, Promise<{ slice: StateSlice; ok: boolean }>>();
   /* Plan 289 (D6, C4) — each key's last-known token per field, learned from the
-     fields a PUT 200 carried and from full reads (see `beginFullRead`). An
-     absent field is unknown: a failed send of it stays unconditional. */
+     fields a PUT 200 carried, from full and re-reads (see `beginFullRead`) and
+     from a merge (`learnMergeRevisions` and the read after it). An absent field
+     is unknown: a failed send of it stays unconditional. */
   const known = new Map<FlushKey, SliceRevision>();
   /* Per field, the `clock` reading of the latest PUT 200 that carried it; a full
      read stamped before that teaches nothing for the field. */

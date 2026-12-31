@@ -171,6 +171,7 @@ beforeAll(async () => {
   app.use(express.json());
   app.use('/api/books', castMergeRouter);
   app.use('/api/books', castMergeSuggestionsRouter);
+  app.use('/api/books', (await import('./book-state.js')).bookStateRouter);
 });
 
 afterAll(() => {
@@ -568,5 +569,28 @@ describe('POST merge-suggestions/accept — durable (#4031)', () => {
     expect(readSuggestionsFile().suggestions.map((s) => s.sourceId)).toEqual(['marlo']);
     // an accept is a merge, never a "not the same person" record
     expect(readHistory()?.notSamePerson ?? []).toEqual([]);
+  });
+
+  /* #6911 — every imported book has an `editEpoch`, and it is part of each revision. */
+  it('accept answers the GET /state revisions from before and after the merge', async () => {
+    reseed();
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const state = readFileSync(statePath, 'utf8');
+    writeFileSync(statePath, JSON.stringify({ ...JSON.parse(state), editEpoch: 'epoch-1' }));
+    const revisions = async () => {
+      const { cast, manuscript } = (await request(app).get(`/api/books/${bookId}/state`)).body
+        .sliceRevisions;
+      return { cast, manuscript };
+    };
+    try {
+      const before = await revisions();
+      const res = await request(app)
+        .post(`/api/books/${bookId}/cast/merge-suggestions/accept`)
+        .send({ sourceId: 'olya', targetId: 'olga' });
+      expect(res.status).toBe(200);
+      expect(res.body.mergeRevisions).toEqual({ before, after: await revisions() });
+    } finally {
+      writeFileSync(statePath, state);
+    }
   });
 });

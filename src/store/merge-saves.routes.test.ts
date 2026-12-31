@@ -197,6 +197,7 @@ async function open(bookId: string, autosaveDebounceMs: number) {
   return {
     merge,
     accept,
+    row: (id: string) => (store.getState() as any).cast.characters.find((c: any) => c.id === id),
     recolour: () => d(cast.castActions.updateCharacter({ ...marcus(), color: 'peach' })),
     emote: () =>
       d(ms.manuscriptActions.setSentenceEmotion({ chapterId: 1, sentenceId: 1, emotion: 'angry' })),
@@ -370,7 +371,9 @@ it('real routes: a merge that lands after the 60 s limit is not undone by the ne
   expect(arrived).toBe(true);
   await page.read(); // before the server merged
   answer.open();
-  await until(() => expect(b.disk().cast.map(([id]: string[]) => id)).toEqual(['amy', 'marcus', 'bob']));
+  await until(() =>
+    expect(b.disk().cast.map(([id]: string[]) => id)).toEqual(['amy', 'marcus', 'bob']),
+  );
   /* The page has the late answer once it asks for another read; without that, wait it out. */
   await until(() => expect(page.marks()).toBe(2));
   page.edit();
@@ -602,4 +605,58 @@ it('real routes: a change from elsewhere that the merge brought to the page does
     ['bob', 'teal', ''],
   ]);
   expect(page.toasts()).toBe(0);
+}, 30_000);
+
+it('real routes: an empty list another writer left does not block the next edit', async () => {
+  const b = await book();
+  const page = await open(b.bookId, 1);
+  /* The merge answer carries it to the page, which holds an empty list as none. */
+  b.write('cast', (j) => (j.characters.find((c: any) => c.id === 'bob').aliases = []));
+  const seen = failFirstSaves();
+  await page.merge();
+  await readIn(seen);
+  page.recolour();
+  await page.saved();
+
+  expect(b.disk()).toEqual({
+    lines: [
+      ['amy', ''],
+      ['marcus', ''],
+    ],
+    cast: kept.cast,
+  });
+  expect(page.toasts()).toBe(0);
+}, 30_000);
+
+/* #6259 — `bob` shows the voice of a linked book's row. */
+it('real routes: another writer pinning a borrowed engine on the row is not overwritten', async () => {
+  const source = await book();
+  source.write('cast', (j) =>
+    Object.assign(j.characters[0], {
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-src' } },
+    }),
+  );
+  const b = await book();
+  b.write('cast', (j) =>
+    Object.assign(j.characters[3], {
+      matchedFrom: { bookId: source.bookId, characterId: 'amy' },
+    }),
+  );
+  const page = await open(b.bookId, 1);
+  expect(page.row('bob').borrowedVoice?.ttsEngine).toBe('qwen');
+  const seen = failFirstSaves({ hold: true });
+  await page.merge();
+  b.write('cast', (j) => (j.characters.find((c: any) => c.id === 'bob').ttsEngine = 'qwen'));
+  seen.release(); // the read now answers with the row's own engine
+  await readIn(seen);
+  page.recolour();
+  await page.saved();
+
+  expect(b.disk().cast).toEqual([
+    ['amy', 'narrator', ''],
+    ['marcus', 'narrator', ''],
+    ['bob', 'narrator', ''],
+  ]);
+  expect(page.toasts()).toBeGreaterThan(0);
 }, 30_000);
