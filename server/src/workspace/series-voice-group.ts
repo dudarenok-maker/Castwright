@@ -622,14 +622,16 @@ async function writeStart(origin: WriteOrigin) {
 }
 
 /* #6597 -- the test a design's mint applies beside `apartFromOrigin`: is this row (as just read,
-   in `bookDir`) somebody else than the designing one (`samePerson`)? As there, everything async
-   is read here. */
+   in `bookDir`) a stranger by the plan 317 rule for a design, or somebody else than the designing
+   one (`samePerson`)? The rule goes first, so that a common name does not overrule a kept voice. As
+   there, everything async is read here. */
 export async function strangerToOrigin(origin: WriteOrigin): Promise<ApartTest> {
   const start = await writeStart(origin);
   if (!start) return () => false;
+  const stranger = await strangersTo(origin, { design: true });
   return (candidate, bookDir) => {
     const other = start.otherAt(candidate, bookDir);
-    return !!other && !samePerson(start.self, other, start.chainOf);
+    return !!other && (stranger(candidate, bookDir) || !samePerson(start.self, other, start.chainOf));
   };
 }
 

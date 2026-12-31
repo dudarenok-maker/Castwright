@@ -106,6 +106,7 @@ import {
   apartFromOrigin,
   declinerUuidsOf,
   strangerToOrigin,
+  strangersTo,
   type ApartTest,
   type WriteOrigin,
 } from '../workspace/series-voice-group.js';
@@ -444,6 +445,11 @@ async function writeEmotionVariant(
       /* #6821 -- a linked row with no slot speaks through its link, and gets the emotion through it
          too: a slot of its own would count before the link. */
       if (!c.overrideTtsVoices?.qwen && (c as BorrowableRow).matchedFrom?.bookId && !isOrigin(c, dir)) return c;
+      /* #6391 -- nor does another character's kept voice with no Qwen slot: an own-voice mark on her own
+         id is a head of her own by the plan 317 rule, and a slot here would be new to her. Told from
+         the row alone, as one with a slot has left the base before the take landed. */
+      const keptVoice = !(c as BorrowableRow).matchedFrom && c.voiceId === c.id && c.ownVoiceId === c.id && !!c.overrideTtsVoices;
+      if (keptVoice && !c.overrideTtsVoices?.qwen && !isOrigin(c, dir)) return c;
       /* #3992 — a variant anchored on one base cannot belong to a row with a
          different base (a declined, forked row still shares the voiceId). Compared
          by storage key, so a legacy row (no uuid) and a separated one never trade
@@ -3306,6 +3312,21 @@ async function isOrdinarySeriesVoice(c: CastCharacter | undefined): Promise<bool
   return !!c?.voiceUuid && !hasDeclineMarker(c) && !(await isSeparatedVoice(c.voiceUuid));
 }
 
+/* #4948, #6597 -- the two tests a first design is shared under: undefined when they cannot be told,
+   as the design has landed by then and nothing is shared. Asked before the design stores a slot on
+   its row, or the plan 317 rule would read that new voice as the row's own. */
+async function shareTests(bookDir: string, characterId: string): Promise<{ apart: ApartTest; stranger: ApartTest } | undefined> {
+  try {
+    return {
+      apart: await apartFromOrigin({ bookDir, characterId }),
+      stranger: await strangerToOrigin({ bookDir, characterId }),
+    };
+  } catch (e) {
+    console.error('[qwen-voice] could not share a first design with a linked book', e);
+    return undefined;
+  }
+}
+
 /* Under the landing's locks, after its file landed: stamp `share.uuid` (and, for a
    design the caller persists, the slot) onto the rows still on the never-designed
    key in the row's own book and in `others` (each locked, in the series, its cast
@@ -3323,6 +3344,7 @@ async function shareFirstDesign(
   voiceId: string,
   others: BookHandle[],
   writeCast: CastWriter,
+  tests: Awaited<ReturnType<typeof shareTests>>,
 ): Promise<void> {
   const series = p.seriesFilter;
   if (landed.voiceUuid !== share.uuid || !series) return;
@@ -3334,18 +3356,10 @@ async function shareFirstDesign(
   const legacyKey = `qwen-${share.linkId}`;
   if (await exists(qwenVoicePtPath(legacyKey))) return;
   /* #4948 -- nor with a row kept apart from this one, or one that borrows from such a row.
-     The design has landed: if that cannot be told, nothing is shared. */
-  let apart: ApartTest;
-  /* #6597 -- nor with somebody else on the link id (plan 317, decision 7): the next design of that
+     #6597 -- nor with somebody else on the link id (plan 317, decision 7): the next design of that
      row would write this one's file. */
-  let stranger: ApartTest;
-  try {
-    apart = await apartFromOrigin({ bookDir: p.bookDir, characterId: landed.id });
-    stranger = await strangerToOrigin({ bookDir: p.bookDir, characterId: landed.id });
-  } catch (e) {
-    console.error('[qwen-voice] could not share a first design with a linked book', e);
-    return;
-  }
+  if (!tests) return;
+  const { apart, stranger } = tests;
   const takes = (c: MarkedCharacter, otherBook: boolean): boolean => {
     const slot = c.overrideTtsVoices?.qwen as { name?: string; libraryUuid?: string } | undefined;
     if (c.voiceUuid || (c.voiceId ?? c.id) !== share.linkId || characterHasClonedSlot(c)) return false;
@@ -3412,7 +3426,8 @@ async function shareKeptDesign(
   if (!seriesFilter || !own.state.castConfirmed) return;
   const row = (await readJson<CastFile>(castJsonPath(own.bookDir)))?.characters?.find((c) => c.id === characterId);
   if (!row) return;
-  await shareFirstDesign({ bookDir: own.bookDir, bookId: own.bookId, seriesFilter }, first, row as MarkedCharacter, first.voiceId, others, writeCast);
+  const tests = await shareTests(own.bookDir, characterId);
+  await shareFirstDesign({ bookDir: own.bookDir, bookId: own.bookId, seriesFilter }, first, row as MarkedCharacter, first.voiceId, others, writeCast, tests);
 }
 
 /* #4028 — the final step: under the row's book-op and cast lock (the locks a
@@ -3510,18 +3525,22 @@ async function landStagedDesign(
         );
       }
     });
+    const tests = sharing ? await shareTests(p.bookDir, p.characterId) : undefined;
     if (p.persistSlot && !p.emotion && !p.preview && cast) {
       let slotted = false;
+      /* #6391 -- the slot never goes onto another character's kept voice on the same key. */
+      const stranger = await strangersTo({ bookDir: p.bookDir, characterId: p.characterId }, { design: true });
       const apart = await apartFromOrigin({ bookDir: p.bookDir, characterId: p.characterId }, true); // #6604
       const characters = cast.characters.map((c) => {
         if (c.overrideTtsVoices?.qwen || characterHasClonedSlot(c) || qwenStorageKey(c, c.id) !== base) return c;
         if (c.id !== p.characterId && (borrowsVoiceLink(c, cast.characters) || apart(c, p.bookDir))) return c; // #6243
+        if (stranger(c, p.bookDir)) return c;
         slotted = true;
         return { ...c, overrideTtsVoices: { ...c.overrideTtsVoices, qwen: { name: voiceId } } };
       });
       if (slotted) await writeCast(p.bookDir, { ...cast, characters });
     }
-    if (sharing) await shareFirstDesign({ ...p, seriesFilter: shareSeries }, sharing, row as MarkedCharacter, voiceId, others, writeCast);
+    if (sharing) await shareFirstDesign({ ...p, seriesFilter: shareSeries }, sharing, row as MarkedCharacter, voiceId, others, writeCast, tests);
     const landedAudition = audition(voiceId);
     await rm(voiceSampleFilePath(landedAudition), { force: true });
     await rename(voiceSampleFilePath(audition(staging)), voiceSampleFilePath(landedAudition)).catch(() => {});
