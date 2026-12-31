@@ -111,6 +111,23 @@ describe('DriftReportModal — auto-queueable severe drift (C1+C2)', () => {
     expect(dialog).toHaveAttribute('aria-modal', 'true');
   });
 
+  it('names its icon-only close button and gives it a 44px touch target', () => {
+    const onClose = vi.fn();
+    render(
+      <DriftReportModal
+        groupsByBook={[group([makeEvent({})])]}
+        onClose={onClose}
+        onRegenerateChapter={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+    const close = screen.getByRole('button', { name: 'Close' });
+    expect(close.className).toContain('min-h-[44px]');
+    expect(close.className).toContain('min-w-[44px]');
+    fireEvent.click(close);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('renders the Auto-regen now pill for severe + autoQueueable events when the handler is provided', () => {
     const onAutoQueueRegenerate = vi.fn();
     const onRegenerateChapter = vi.fn();
