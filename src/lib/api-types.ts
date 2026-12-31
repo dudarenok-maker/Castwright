@@ -7347,6 +7347,8 @@ export interface components {
                 characterId?: string;
                 bookTitle?: string;
                 confidence?: number;
+                /** @description The user made this link, or it was there before values were marked (plan 317): the automatic match leaves it alone. Set by the server; a cast save takes it from disk while the link is the same. */
+                byHand?: boolean;
             } | null;
         };
         /**

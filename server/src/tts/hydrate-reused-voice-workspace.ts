@@ -17,6 +17,7 @@ import { qwenStorageKey } from './voice-mapping.js';
 import { readJson } from '../workspace/state-io.js';
 import {
   hydrateCharacterVoice,
+  resolveReusedVoiceFields,
   type CastLoader,
   type ReuseHydratable,
 } from './hydrate-reused-voice.js';
@@ -69,6 +70,26 @@ async function designPending(bookId: string, c: ReuseHydratable): Promise<boolea
   }
 }
 
+/* Plan 317 — did this uuid come through the row's link: the linked row's, the one further up the
+   chain that a render takes, or the mark's? */
+async function lentUuid(c: ReuseHydratable, load: CastLoader): Promise<boolean> {
+  const { bookId, characterId } = c.matchedFrom ?? {};
+  if (!bookId || !characterId) return false;
+  /* Not the `LinkedVoice` type: linked-voice.ts reaches back to this file. */
+  const mark = (c as { linkedVoice?: { from?: ReuseHydratable['matchedFrom']; voiceUuid?: string } })
+    .linkedVoice;
+  if (
+    mark?.from?.bookId === bookId &&
+    mark.from.characterId === characterId &&
+    mark.voiceUuid === c.voiceUuid
+  ) {
+    return true;
+  }
+  const linked = (await load(bookId))?.find((r) => r.id === characterId);
+  if (linked?.voiceUuid === c.voiceUuid) return true;
+  return (await resolveReusedVoiceFields(c, load))?.voiceUuid === c.voiceUuid;
+}
+
 /** #6821 — is there a voice file for this key? "Cannot tell" counts as yes. */
 export const voiceFileThere = async (key: string): Promise<boolean> => !(await voiceFileGone(key));
 
@@ -79,7 +100,9 @@ export const voiceFileThere = async (key: string): Promise<boolean> => !(await v
     #6304 — a row with no slot can still have a voice of its own (designed, not
     yet Saved). Its uuid stands while a file exists for it. A caller that SAVES
     the result names its book: a row whose design is pending is then left as it
-    is, so that the save does not move it off the key the design will land on. */
+    is, so that the save does not move it off the key the design will land on.
+    So is a row whose own uuid has no file just now (plan 317): saving the linked
+    uuid over it would lose her voice for good. */
 export async function hydrateCastReusedVoices<T extends ReuseHydratable>(
   characters: T[],
   load: CastLoader = createWorkspaceCastLoader(),
@@ -90,7 +113,10 @@ export async function hydrateCastReusedVoices<T extends ReuseHydratable>(
       /* Only a linked row with no qwen slot can be moved; spare the others the disk. */
       if (!c.matchedFrom || c.overrideTtsVoices?.qwen) return hydrateCharacterVoice(c, load);
       const ownsUuid = !!c.voiceUuid && (await voiceFileThere(`qwen-${c.voiceUuid}`));
-      if (!ownsUuid && savingBookId && (await designPending(savingBookId, c))) return c;
+      if (!ownsUuid && savingBookId) {
+        if (await designPending(savingBookId, c)) return c;
+        if (c.voiceUuid && !(await lentUuid(c, load))) return c;
+      }
       return hydrateCharacterVoice(c, load, ownsUuid, voiceFileThere);
     }),
   );

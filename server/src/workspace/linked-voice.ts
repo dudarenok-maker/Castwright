@@ -202,6 +202,48 @@ export function takeFromLink<T extends Row>(
   return next as T;
 }
 
+/** The row a save writes, `filled`, with every value that was empty on `before` in the mark of its
+    present link. Never a clone. `lenderUuid`: the uuid of the character she is linked to. A row that
+    had another uuid, not the lender's or the mark's, and keeps it has a voice designed for her and
+    never saved: the Qwen slot put beside it is not lent. */
+export function markFilled<T extends Row>(before: Row, filled: T, lenderUuid?: string): T {
+  const { bookId, characterId } = filled.matchedFrom ?? {};
+  if (!bookId || !characterId) return filled;
+  const old = markOf(before);
+  const present =
+    old?.from.bookId === bookId && old.from.characterId === characterId ? old : undefined;
+  const mark: LinkedVoice = structuredClone(present ?? { from: { bookId, characterId } });
+  const held = normaliseCastCharacter(before);
+  const got = normaliseCastCharacter(filled);
+  const keptOwnUuid =
+    !!before.voiceUuid &&
+    before.voiceUuid === filled.voiceUuid &&
+    before.voiceUuid !== lenderUuid &&
+    before.voiceUuid !== present?.voiceUuid;
+  let added = false;
+  for (const engine of Object.keys(got.overrideTtsVoices ?? {}) as TtsEngine[]) {
+    const slot = got.overrideTtsVoices?.[engine];
+    if (hasVoice(held.overrideTtsVoices?.[engine]) || !hasVoice(slot)) continue;
+    if (hasClonedProvenance(got, engine)) continue;
+    if (engine === 'qwen') {
+      if (keptOwnUuid && !slot.libraryUuid) continue;
+      if (filled.voiceUuid) mark.voiceUuid = filled.voiceUuid;
+      else delete mark.voiceUuid;
+    }
+    (mark.slots ??= {})[engine] = slotMark(slot);
+    added = true;
+  }
+  if (!before.ttsEngine && filled.ttsEngine && !hasClonedProvenance(got, filled.ttsEngine)) {
+    mark.ttsEngine = filled.ttsEngine;
+    added = true;
+  }
+  if (!before.voiceStyle && filled.voiceStyle) {
+    mark.voiceStyle = filled.voiceStyle;
+    added = true;
+  }
+  return added ? { ...filled, linkedVoice: mark } : filled;
+}
+
 /** `next` with its mark moved along: what was lent on `before` and has another value on `next` stays
     lent. What was own on `before` stays own. */
 export function carryLent<T extends Row>(before: Row, next: T): T {

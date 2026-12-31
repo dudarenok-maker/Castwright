@@ -799,12 +799,17 @@ describe('POST /api/books/:bookId/cast/link-prior', () => {
       const [played] = await hydrateCastReusedVoices([onDisk]);
       expect(qwenStorageKey(played, played.id)).toBe('qwen-u1');
 
-      /* Four's own cast save writes that voice, not the leftover. */
+      /* Plan 317: a save cannot tell this leftover from a voice designed for Four and never saved,
+         so Four's own cast save writes her row as it is. The render still plays Three's voice. */
       const put = await request(putApp)
         .put(`/api/books/${laterBookId}/state`)
         .send({ slice: 'cast', patch: { characters: [onDisk] } });
       expect(put.status).toBe(200);
-      expect(savedRow('Later Book', 'hartwell-brennan-vale').voiceUuid).toBe('u1');
+      const after = savedRow('Later Book', 'hartwell-brennan-vale');
+      expect(after.voiceUuid).toBe(leftover);
+      expect(after.overrideTtsVoices).toBeUndefined();
+      const [still] = await hydrateCastReusedVoices([after]);
+      expect(qwenStorageKey(still, still.id)).toBe('qwen-u1');
     } finally {
       for (const dir of extra) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }

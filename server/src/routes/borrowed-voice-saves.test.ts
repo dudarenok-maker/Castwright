@@ -754,10 +754,10 @@ describe('a later save from the same tab keeps the voice an earlier save copied 
   });
 
   /* Another tab, or the earlier book, picks a voice on an engine this tab holds nothing for. */
-  const pick = async (S: string, engine: string, name: string) => {
+  const pick = async (S: string, engine: string, name: string, row: { characterId?: string } = {}) => {
     const res = await request(app)
       .put('/api/voices/eliza/override')
-      .send({ override: { engine, name }, scope: 'series', bookId: idOf(S, 'Later') });
+      .send({ override: { engine, name }, scope: 'series', bookId: idOf(S, 'Later'), ...row });
     expect(res.status).toBeLessThan(300);
     expect(saved(S).overrideTtsVoices[engine]).toEqual({ name });
   };
@@ -784,7 +784,9 @@ describe('a later save from the same tab keeps the voice an earlier save copied 
     const S = 'again-elsewhere-own-map';
     books(S, SOURCES['an old design with no uuid'], { overrideTtsVoices: { gemini: { name: 'Puck' } } });
     let rows = await rename(S, await openBook(S, 'Later'), 1);
-    await pick(S, 'coqui', 'Craig Gutsy');
+    /* Her Gemini pick makes her a row with a voice of her own, which a pick by voice id passes over
+       unless it names her, as the drawer does (#6604). */
+    await pick(S, 'coqui', 'Craig Gutsy', { characterId: 'eliza' });
     const picked = saved(S).overrideTtsVoices;
     for (const n of [2, 3]) {
       rows = await rename(S, rows, n);

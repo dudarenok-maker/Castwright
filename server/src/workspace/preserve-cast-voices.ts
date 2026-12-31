@@ -168,6 +168,7 @@ export function preserveSharedVoiceIdOnCastWrite<T extends { id: string }>(
     if (!old) {
       const unmarked = { ...(inc as Record<string, unknown>) };
       delete unmarked.linkedVoice;
+      withByHand(unmarked, undefined);
       return unmarked as T;
     }
     const merged = { ...(inc as Record<string, unknown>) };
@@ -184,8 +185,21 @@ export function preserveSharedVoiceIdOnCastWrite<T extends { id: string }>(
     if (old.ownVoiceId !== undefined && old.ownVoiceId === old.voiceId && sameLink(old, merged)) {
       merged.voiceId = old.voiceId;
     }
+    withByHand(merged, old);
     return merged as T;
   });
+}
+
+/* Plan 317 — `matchedFrom.byHand` comes from disk while the link is the same, absent included, and
+   a save that changes the link does not carry it over. */
+function withByHand(row: Record<string, unknown>, old: Record<string, unknown> | undefined): void {
+  const link = row.matchedFrom as { byHand?: boolean } | null | undefined;
+  if (!link) return;
+  const next = { ...link };
+  const stored = old?.matchedFrom as { byHand?: boolean } | null | undefined;
+  if (old && stored?.byHand && sameLink(old, row)) next.byHand = stored.byHand;
+  else delete next.byHand;
+  row.matchedFrom = next;
 }
 
 const sameLink = (a: Record<string, unknown>, b: Record<string, unknown>): boolean => {

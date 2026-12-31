@@ -170,7 +170,7 @@ import {
 import { snapshotInFlightAnalysis } from './analysis.js';
 import { createWorkspaceCastLoader, hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
 import { DEFAULT_NARRATOR_CREDIT } from '../export/narrator-credit.js';
-import type { ReuseHydratable } from '../tts/hydrate-reused-voice.js';
+import type { CastLoader, ReuseHydratable } from '../tts/hydrate-reused-voice.js';
 import { PRESERVED_VOICE_FIELDS } from '../store/merge-analysis-cast.js';
 import {
   CastVoiceConsentError,
@@ -195,6 +195,9 @@ import type { LoudnormSidecarJson } from '../tts/loudnorm.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { castAsRendered, castVoicesAfterWrite, dropBorrowedVoices } from '../tts/cast-as-rendered.js';
+import { keepOwnAndLent, markSaveFills } from './cast-save-marks.js';
+import { getCachedUserSettings } from '../workspace/user-settings.js';
+import { engineForModelKey } from '../tts/model-keys.js';
 import { findClonedVoiceIdsAmongMatches } from './voices.js';
 import {
   applyDroppedLinks,
@@ -238,17 +241,16 @@ const REPLACE_EXT_BY_FORMAT: Record<string, string> = {
    No-op for any character that already owns a qwen voice, isn't a reuse, or
    whose source can't be resolved. Tolerates a non-cast-shaped patch (returns it
    untouched) so the funnel stays generic. */
-async function denormaliseCastReusedVoices(patch: unknown, bookId: string): Promise<unknown> {
+async function denormaliseCastReusedVoices(
+  patch: unknown,
+  bookId: string,
+  load: CastLoader,
+): Promise<unknown> {
   if (!patch || typeof patch !== 'object' || !Array.isArray((patch as { characters?: unknown }).characters)) {
     return patch;
   }
   const cast = patch as { characters: ReuseHydratable[] };
-  /* A SAVE path (the spread voice is written into cast.json): fail closed on an unreadable manifest (#5811). */
-  const characters = await hydrateCastReusedVoices(
-    cast.characters,
-    createWorkspaceCastLoader({ failClosed: true }),
-    bookId,
-  );
+  const characters = await hydrateCastReusedVoices(cast.characters, load, bookId);
   return { ...cast, characters };
 }
 
@@ -1325,7 +1327,15 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           let toWrite: ReturnType<typeof stripDerivedCharacterFields>;
           try {
             const guarded = await preserveDesignedVoices(bookDir, patch);
-            const denormalised = await denormaliseCastReusedVoices(guarded, book.state.bookId);
+            /* A SAVE path (the spread voice is written into cast.json): fail closed on an
+               unreadable manifest (#5811). */
+            const load = createWorkspaceCastLoader({ failClosed: true });
+            const own = await keepOwnAndLent(guarded, existing, load);
+            const filled = await denormaliseCastReusedVoices(own, book.state.bookId, load);
+            const denormalised = await markSaveFills(own, filled, existing, load, {
+              engine: engineForModelKey(getCachedUserSettings().defaultTtsModelKey),
+              language: book.state.language ?? 'en',
+            });
             const removed = applyDroppedLinks(denormalised, existing, links, kept);
             toWrite = await dropStaleCastVariants(stripDerivedCharacterFields(removed));
           } catch (err) {

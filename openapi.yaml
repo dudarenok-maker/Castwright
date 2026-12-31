@@ -10931,6 +10931,11 @@ components:
               }
             bookTitle: { type: string }
             confidence: { type: number, minimum: 0, maximum: 1 }
+            byHand:
+              {
+                type: boolean,
+                description: 'The user made this link, or it was there before values were marked (plan 317): the automatic match leaves it alone. Set by the server; a cast save takes it from disk while the link is the same.',
+              }
 
     FailureCode:
       type: string

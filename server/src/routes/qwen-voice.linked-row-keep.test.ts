@@ -257,16 +257,21 @@ describe('#6304 — a voice designed for a linked row is not replaced by the ear
       .send({ previewVoiceId: preview, sampleVoiceId: 'v_wren', modelKey: QWEN_KEY });
     expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
     expect(await plays()).toBe('qwen-u1');
+    const left = row('Book Two').voiceUuid;
     await castSave();
-    expect(row('Book Two').voiceUuid).toBe('u1');
+    /* Plan 317: a uuid of her own with no file is written as it is; the render still borrows. */
+    expect(row('Book Two').voiceUuid).toBe(left);
+    expect(row('Book Two').overrideTtsVoices).toBeUndefined();
     expect(await plays()).toBe('qwen-u1');
   });
 
-  it('a leftover uuid with no voice file: the earlier book\'s uuid wins', async () => {
+  it('a leftover uuid with no voice file: the earlier book\'s voice plays, a save keeps the uuid', async () => {
     seed({ voiceUuid: 'u_left' });
     expect(await plays()).toBe('qwen-u1');
     await castSave();
-    expect(row('Book Two').voiceUuid).toBe('u1');
+    expect(row('Book Two').voiceUuid).toBe('u_left');
+    expect(row('Book Two').overrideTtsVoices).toBeUndefined();
+    expect(await plays()).toBe('qwen-u1');
   });
 
   it('a voices folder that cannot be opened does not cost a row its uuid', async () => {

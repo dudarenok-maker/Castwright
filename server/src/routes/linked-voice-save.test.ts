@@ -23,7 +23,7 @@ import {
 } from './__test-helpers__/own-voice-write-paths.js';
 import { describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 setupOwnVoiceApp();
@@ -967,9 +967,11 @@ describe('a cast save that removes the link', () => {
         books(bobDesigned(), linkedWren(kokoro('af_heart')));
         writeFileSync(join(bookDir(BOB), '.audiobook', 'cast.json'), '{ torn');
       },
+      {},
     ],
-    ['the voice cannot be copied', () => books(bobWithoutUuid(), linkedWren())],
-  ])('keeps the link and saves the rest when %s', async (_name, arrange) => {
+    /* The kept link gets its first mark, so it is set as made by hand. */
+    ['the voice cannot be copied', () => books(bobWithoutUuid(), linkedWren()), { byHand: true }],
+  ])('keeps the link and saves the rest when %s', async (_name, arrange, set) => {
     arrange();
     const before = readRow(WREN, 'wren');
     const page = await drawerRow();
@@ -977,7 +979,7 @@ describe('a cast save that removes the link', () => {
     const answer = await save(page);
 
     const after = readRow(WREN, 'wren');
-    expect(after.matchedFrom).toEqual(before.matchedFrom);
+    expect(after.matchedFrom).toEqual({ ...before.matchedFrom, ...set });
     expect(after.voiceId).toBe('bob');
     expect(after.gender).toBe('male');
     expect(answer.linkKept).toBe(true);
@@ -2071,5 +2073,286 @@ describe('step 6b: the other writes on a shared key', () => {
 
     expect(readRow(BOB, 'wren').overrideTtsVoices?.qwen?.variants?.angry).toBeDefined();
     expect(castBytes(WREN)).toBe(before);
+  });
+});
+
+/* Step 7: a cast save with an unchanged link records what came through it. */
+const lent = async (title: string, id = 'wren') => {
+  const { lentOf } = await import('../workspace/linked-voice.js');
+  return lentOf(readRow(title, id) as never);
+};
+const castText = (title: string) =>
+  readFileSync(join(bookDir(title), '.audiobook', 'cast.json'), 'utf8');
+/** A save from a page that holds what is on disk, with `extra` changed on Wren. */
+async function saveWren(extra: Row = {}) {
+  const res = await putCast(
+    WREN,
+    readRows(WREN).map((r) => (r.id === 'wren' ? { ...r, ...extra } : r)),
+  );
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+}
+const herRow = () => readRow(WREN, 'wren');
+
+/** Bob's qwen slot is the My voice, and he plays the Kokoro preset. */
+const myVoiceKokoroBob = () =>
+  row('bob', {
+    name: 'Bob',
+    ttsEngine: 'kokoro',
+    overrideTtsVoices: { ...libSlot.overrideTtsVoices, kokoro: { name: 'af_heart' } },
+  });
+const presetWren = (extra: Row = {}) =>
+  linkedWren({ overrideTtsVoices: { kokoro: { name: 'af_heart' } }, ...extra });
+
+const LIB_MARK = { name: 'qwen-lib-1', libraryUuid: 'lib-1' };
+const lentMyVoiceWren = (extra: Row = {}) =>
+  linkedWren({
+    ...libSlot,
+    voiceUuid: 'bob-uuid',
+    ...markOfBob({ voiceUuid: 'bob-uuid', slots: { qwen: LIB_MARK } }),
+    ...extra,
+  });
+
+describe('#6591: the lent My voice sent back by its name alone', () => {
+  const nameOnly = { qwen: { name: 'qwen-lib-1' }, kokoro: { name: 'bm_george' } };
+
+  it('row 16: after a Kokoro pick she plays it again, whole and lent', async () => {
+    await world({ bob: myVoiceBob, wren: lentMyVoiceWren, sound: 'LIB-VOICE' });
+    await saveWren({
+      ttsEngine: 'kokoro',
+      overrideTtsVoices: { ...libSlot.overrideTtsVoices, kokoro: { name: 'bm_george' } },
+    });
+    expect(await plays(WREN, 'wren')).toBe('bm_george');
+
+    await saveWren({ ttsEngine: 'qwen', overrideTtsVoices: nameOnly });
+
+    expect(await plays(WREN, 'wren')).toBe('LIB-VOICE');
+    expect(herRow().overrideTtsVoices.qwen).toEqual(libSlot.overrideTtsVoices.qwen);
+    expect((await lent(WREN)).slots).toContain('qwen');
+  });
+
+  it('with no slot left on disk it comes back from the linked row', async () => {
+    await world({
+      bob: myVoiceBob,
+      wren: () => lentMyVoiceWren({ overrideTtsVoices: undefined }),
+      sound: 'LIB-VOICE',
+    });
+
+    await saveWren({ ttsEngine: 'qwen', overrideTtsVoices: nameOnly });
+
+    expect(herRow().overrideTtsVoices.qwen).toEqual(libSlot.overrideTtsVoices.qwen);
+    expect((await lent(WREN)).slots).toContain('qwen');
+  });
+
+  it('another name is taken as it comes', async () => {
+    await world({ bob: myVoiceBob, wren: lentMyVoiceWren, sound: 'LIB-VOICE' });
+
+    await saveWren({ overrideTtsVoices: { qwen: { name: 'qwen-other' } } });
+
+    expect(herRow().overrideTtsVoices.qwen).toEqual({ name: 'qwen-other' });
+  });
+});
+
+describe('a save marks what it fills', () => {
+  const filledMark = () => ({
+    from: { bookId: bookId(BOB), characterId: 'bob' },
+    voiceUuid: 'bob-uuid',
+    ttsEngine: 'qwen',
+    voiceStyle: 'a bright voice',
+    slots: { qwen: { name: 'qwen-bob-uuid' } },
+  });
+
+  it('the first mark of an old link: every filled value, and the link is by hand', async () => {
+    books(bobDesigned(), linkedWren());
+
+    await saveWren();
+
+    expect(herRow().linkedVoice).toEqual(filledMark());
+    expect(herRow().matchedFrom.byHand).toBe(true);
+  });
+
+  it('a row that has a mark already takes the fill, and its link is not set by hand', async () => {
+    books(bobDesigned(), linkedWren(markOfBob({})));
+
+    await saveWren();
+
+    expect(herRow().linkedVoice).toEqual(filledMark());
+    expect(herRow().matchedFrom.byHand).toBeUndefined();
+  });
+
+  it('a save that changes the link marks nothing', async () => {
+    books(bobDesigned(), { ...row('wren', { name: 'Wren', voiceStyle: undefined }) });
+
+    await saveWren({ voiceId: 'bob', voiceState: 'reused', matchedFrom: from(BOB, 'bob') });
+
+    expect(herRow().overrideTtsVoices.qwen.name).toBe('qwen-bob-uuid');
+    expect(herRow().linkedVoice).toBeUndefined();
+    expect(herRow().matchedFrom.byHand).toBeUndefined();
+  });
+
+  it('an old row on the identical file gets its mark', async () => {
+    books(bobDesigned(), linkedWren(qwen('bob-uuid')));
+
+    await saveWren();
+
+    expect(herRow().linkedVoice.voiceUuid).toBe('bob-uuid');
+    expect((await lent(WREN)).slots).toEqual(['qwen']);
+    expect(herRow().matchedFrom.byHand).toBe(true);
+  });
+
+  it.each([
+    ['another designed file', bobDesigned, () => linkedWren(qwen('wren-uuid'))],
+    ['only an equal preset', () => row('bob', { name: 'Bob', ...kokoro('af_heart') }), () => linkedWren(kokoro('af_heart'))],
+    ['only an equal My voice', myVoiceBob, () => linkedWren(libSlot)],
+  ])('an old row on %s gets none', async (_name, bob, wren) => {
+    await world({ bob, wren, sound: '' });
+
+    await saveWren();
+
+    expect(herRow().linkedVoice).toBeUndefined();
+    expect(herRow().matchedFrom.byHand).toBeUndefined();
+  });
+
+  it.each([
+    ['the same ready-made voice, engine and persona filled', myVoiceKokoroBob, () => presetWren(), 'af_heart'],
+    ['one My voice, nothing stored', myVoiceBob, () => linkedWren(), 'LIB-VOICE'],
+  ])('%s: no mark, and a second save writes the same bytes', async (_name, bob, wren, sound) => {
+    await world({ bob, wren, sound });
+
+    await saveWren();
+
+    expect(herRow().voiceStyle).toBe('a bright voice');
+    expect(herRow().linkedVoice).toBeUndefined();
+    expect(herRow().matchedFrom.byHand).toBeUndefined();
+    expect(await plays(WREN, 'wren')).toBe(sound);
+    const bytes = castText(WREN);
+    await saveWren();
+    expect(castText(WREN)).toBe(bytes);
+  });
+
+  it('his designed voice filled beside the same preset: everything equal is lent', async () => {
+    books(kokoroBob(), presetWren({ ttsEngine: 'kokoro' }));
+
+    await saveWren();
+
+    expect(await lent(WREN)).toEqual({
+      slots: expect.arrayContaining(['qwen', 'kokoro']),
+      ttsEngine: true,
+      voiceStyle: true,
+    });
+    expect(herRow().matchedFrom.byHand).toBe(true);
+  });
+
+  it('her own unsaved voice is not marked by the slot the fill gives her', async () => {
+    books(bobDesigned(), linkedWren({ voiceUuid: 'wren-uuid', ttsEngine: 'qwen' }));
+
+    await saveWren();
+
+    expect((await lent(WREN)).slots).toEqual([]);
+    expect(await plays(WREN, 'wren')).toBe('WREN-VOICE');
+  });
+});
+
+describe('byHand is the server’s', () => {
+  it('a page that does not know the field cannot remove it', async () => {
+    books(bobDesigned(), linkedWren());
+    await saveWren();
+
+    await saveWren({ matchedFrom: from(BOB, 'bob') });
+
+    expect(herRow().matchedFrom.byHand).toBe(true);
+  });
+
+  it('a save that changes the link does not carry it over', async () => {
+    books(bobDesigned(), linkedWren({}, { byHand: true }), [designed('ann', 'bob-uuid')]);
+
+    await saveWren({ matchedFrom: from(BOB, 'ann', { byHand: true }) });
+
+    expect(herRow().matchedFrom.characterId).toBe('ann');
+    expect(herRow().matchedFrom.byHand).toBeUndefined();
+  });
+});
+
+describe('a locked row’s save makes what it changes her own', () => {
+  const marked = (voiceState: string) =>
+    linkedWren({
+      ...kokoro('af_heart'),
+      voiceStyle: 'a deep voice',
+      voiceState,
+      ...markOfBob({
+        ttsEngine: 'kokoro',
+        voiceStyle: 'a deep voice',
+        slots: { kokoro: { name: 'af_heart' } },
+      }),
+    });
+  const change = {
+    voiceStyle: 'a high voice',
+    overrideTtsVoices: { kokoro: { name: 'bm_george' } },
+  };
+
+  it('locked: the changed values leave the mark, also when changed back', async () => {
+    books(row('bob', { name: 'Bob' }), marked('locked'));
+
+    await saveWren(change);
+    await saveWren({ voiceStyle: 'a deep voice', ...kokoro('af_heart') });
+
+    expect(await lent(WREN)).toEqual({ slots: [], ttsEngine: true, voiceStyle: false });
+  });
+
+  it.each([
+    ['locked, and the value she has written back', 'locked', {}],
+    ['tuned, and changed and changed back', 'tuned', change],
+  ])('%s: nothing changes in the mark', async (_name, state, first) => {
+    books(row('bob', { name: 'Bob' }), marked(state));
+    const mark = herRow().linkedVoice;
+
+    await saveWren(first);
+    await saveWren({ voiceStyle: 'a deep voice', ...kokoro('af_heart') });
+
+    expect(herRow().linkedVoice).toEqual(mark);
+  });
+});
+
+describe('a save and a voice that was never saved', () => {
+  const unsaved = () => linkedWren({ voiceUuid: 'wren-uuid', ttsEngine: 'qwen' });
+  const ptPath = async () => (await import('../workspace/paths.js')).qwenVoicePtPath('qwen-wren-uuid');
+
+  it('point 6: her file is missing at the save and back afterwards: she plays her own', async () => {
+    books(bobDesigned(), unsaved());
+    const path = await ptPath();
+    renameSync(path, `${path}.away`);
+
+    await saveWren();
+
+    renameSync(`${path}.away`, path);
+    expect(herRow().voiceUuid).toBe('wren-uuid');
+    expect(herRow().overrideTtsVoices).toBeUndefined();
+    expect(herRow().linkedVoice).toBeUndefined();
+    expect(await plays(WREN, 'wren')).toBe('WREN-VOICE');
+  });
+
+  it('a missing uuid that is the mark’s is lent, and takes the linked voice', async () => {
+    books(bobDesigned(), linkedWren({ voiceUuid: 'gone-uuid', ...markOfBob({ voiceUuid: 'gone-uuid' }) }));
+
+    await saveWren();
+
+    expect(herRow().voiceUuid).toBe('bob-uuid');
+    expect(await plays(WREN, 'wren')).toBe('BOB-VOICE');
+  });
+});
+
+describe('a second save with nothing changed writes the same bytes', () => {
+  it.each([
+    ['linked', () => linkedWren()],
+    ['unlinked', () => row('wren', { name: 'Wren', ...qwen('wren-uuid') })],
+    ['locked', () => linkedWren({ voiceState: 'locked' })],
+    ['old and unmarked', () => linkedWren(qwen('wren-uuid'))],
+  ])('%s', async (_name, wren) => {
+    books(bobDesigned(), wren());
+    await saveWren();
+    const bytes = castText(WREN);
+
+    await saveWren();
+
+    expect(castText(WREN)).toBe(bytes);
   });
 });

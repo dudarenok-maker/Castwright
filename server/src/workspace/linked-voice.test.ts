@@ -6,6 +6,7 @@ import {
   dropLink,
   hasOwnVoiceMark,
   lentOf,
+  markFilled,
   oldLent,
   ownValue,
   takeFromLink,
@@ -534,5 +535,30 @@ describe('purity', () => {
     carryLent(row, moved);
     ownValue(row, 'qwen');
     expect(inputs).toEqual(copies);
+  });
+});
+
+describe('markFilled', () => {
+  const row = (extra: object = {}) => ({ id: 'wren', matchedFrom: WREN, ...extra });
+  const clone = { name: 'xtts-lib-9', libraryUuid: 'lib-9', provenance: 'cloned' as const };
+
+  it('marks the values that were empty, never a clone, and leaves the others', () => {
+    const before = row({ voiceStyle: 'hers' });
+    const filled = row({
+      voiceStyle: 'hers',
+      ttsEngine: 'coqui',
+      overrideTtsVoices: { coqui: clone, kokoro: { name: 'af_heart' } },
+    });
+
+    expect(markFilled(before as never, filled as never)).toEqual({
+      ...filled,
+      linkedVoice: { from: WREN, slots: { kokoro: { name: 'af_heart' } } },
+    });
+  });
+
+  it('gives no mark when nothing was filled', () => {
+    const same = row({ overrideTtsVoices: { qwen: A } });
+
+    expect(markFilled(same as never, same as never)).toBe(same);
   });
 });
