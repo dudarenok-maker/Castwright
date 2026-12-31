@@ -217,17 +217,19 @@ test('Space on a cast name assigns the waiting voice while a chapter is in the p
   await expect(page.getByTestId('cast-row-marcus')).toContainText('Kore');
 });
 
-/* The mock data has no drift for this book, so one event goes in through the store. */
+/* The mock data has no drift for this book, so one event goes in through the store. A revisions
+   poll replaces the book's drift whenever it lands, so the event goes back in each time. */
 async function addDrift(page: Page) {
-  /* The page's first revisions poll replaces the book's drift: add ours after it. */
-  await page.waitForFunction(
-    () =>
-      (window as unknown as { __store__: { getState: () => { revisions: { loaded: boolean } } } })
-        .__store__.getState().revisions.loaded,
-  );
   await page.evaluate(() => {
-    const { dispatch } = (window as unknown as { __store__: { dispatch: (a: unknown) => void } })
-      .__store__;
+    const { dispatch, getState, subscribe } = (
+      window as unknown as {
+        __store__: {
+          dispatch: (a: unknown) => void;
+          getState: () => { revisions: { drift: { id: string }[] } };
+          subscribe: (listener: () => void) => void;
+        };
+      }
+    ).__store__;
     const profile = { voiceId: 'v', gender: 'male', ageRange: 'adult', attributes: [] };
     const tone = { warmth: 50, pace: 50, authority: 50, emotion: 50 };
     const event = {
@@ -244,7 +246,12 @@ async function addDrift(page: Page) {
       snapshot: { ...profile, tone },
       current: { ...profile, tone, name: 'Marcus the Cook' },
     };
-    dispatch({ type: 'revisions/applyBackgroundPoll', payload: { bookId: 'ns', drift: [event] } });
+    const add = () => {
+      if (getState().revisions.drift.some((d) => d.id === event.id)) return;
+      dispatch({ type: 'revisions/applyBackgroundPoll', payload: { bookId: 'ns', drift: [event] } });
+    };
+    subscribe(add);
+    add();
   });
 }
 
@@ -285,6 +292,52 @@ for (const target of ['cast name', 'voice card name', 'drift badge']) {
     await expect(opened).toBeHidden();
   });
 }
+
+/* A drag, a right click and a tap leave focus on the button too, and only the tap clicks it. */
+for (const target of ['a character', 'nothing']) {
+  test(`after a voice card is dragged by its name onto ${target}, Space plays and pauses`, async ({
+    page,
+  }) => {
+    await openCast(page);
+    await page.getByRole('button', { name: 'This book', exact: true }).click();
+    await loadPlayer(page);
+    const name = page.locator('aside').getByRole('button', { name: 'Eliza Gray', exact: true });
+    const row = page.getByTestId('cast-row-marcus');
+    /* The row starts below the window, under the player: a drop there lands on nothing. */
+    await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await name.dragTo(target === 'a character' ? row : page.getByRole('banner'));
+    if (target === 'a character') await expect(row).toContainText('Kore');
+    else await expect(row).not.toContainText('Kore');
+    await spaceTogglesPlayback(page);
+    await expect(page.getByRole('dialog')).toBeHidden();
+  });
+}
+
+test('after a right click on a cast name, Space plays and pauses', async ({ page }) => {
+  await openCast(page);
+  await loadPlayer(page);
+  await page
+    .getByTestId('cast-row-marcus')
+    .getByRole('button', { name: 'Marcus the Cook', exact: true })
+    .click({ button: 'right' });
+  await spaceTogglesPlayback(page);
+  await expect(page.getByRole('dialog')).toBeHidden();
+});
+
+test.describe('touch', () => {
+  test.use({ hasTouch: true });
+
+  test('after a tap on a cast name, Space plays and pauses', async ({ page }) => {
+    await openCast(page);
+    await loadPlayer(page);
+    await page
+      .getByTestId('cast-row-marcus')
+      .getByRole('button', { name: 'Marcus the Cook', exact: true })
+      .tap();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await spaceTogglesPlayback(page);
+  });
+});
 
 test('Tab and Enter open a voice on the Voices page', async ({ page }) => {
   test.slow(); // many Tab presses

@@ -1235,7 +1235,7 @@ describe('VoiceCard — the name is the button (#6860)', () => {
     const name = screen.getByRole('button', { name: 'Marlow' });
     await userEvent.click(name);
     expect(onSelect).toHaveBeenCalledTimes(1);
-    expect(name).not.toHaveFocus();
+    await waitFor(() => expect(name).not.toHaveFocus());
   });
 
   it('keeps Space from the global play/pause shortcut', async () => {

@@ -5124,16 +5124,19 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     expect(name).toHaveFocus();
   });
 
-  it('an assign clicked with the mouse gets no focus back from the replace question', async () => {
+  it.each([
+    ['wide table', true],
+    ['card list', false],
+  ])('%s: an assign clicked with the mouse gets no focus back from the replace question', async (_, inTable) => {
     const user = userEvent.setup();
     vi.mocked(api.copyVoice).mockRejectedValueOnce(
       Object.assign(new Error('exists'), { code: 'voice_exists' }),
     );
     renderAssign();
     fireEvent.click(screen.getAllByRole('button', { name: /^Assign Eliza Gray to a character$/ })[0]);
-    const name = within(rowFor('Mr. Marrow')).getByRole('button', {
-      name: 'Assign Eliza Gray to Mr. Marrow',
-    });
+    const name = screen
+      .getAllByRole('button', { name: 'Assign Eliza Gray to Mr. Marrow' })
+      .find((b) => !!b.closest('[data-testid^="cast-row-"]') === inTable)!;
     await user.click(name);
     await user.click(await screen.findByRole('button', { name: 'Replace voice' }));
     expect(name).not.toHaveFocus();
@@ -5684,11 +5687,11 @@ describe('CastView keyboard open and assign', () => {
     const name = buttonIn(inTable, 'Mr. Marrow');
     await user.click(name);
     expect(onOpenProfile).toHaveBeenCalledTimes(1);
-    expect(name).not.toHaveFocus();
+    await waitFor(() => expect(name).not.toHaveFocus());
     const badge = buttonIn(inTable, '1 chapter with voice drift');
     await user.click(badge);
     expect(onShowDrift).toHaveBeenCalledTimes(1);
-    expect(badge).not.toHaveFocus();
+    await waitFor(() => expect(badge).not.toHaveFocus());
   });
 
   it('Enter on the row swatch only plays; a mouse click still opens the profile too', async () => {

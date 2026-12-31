@@ -3,7 +3,7 @@ import { IconStar, IconCheck, IconSearch } from '../lib/icons';
 import { VoiceSwatch, Pill } from './primitives';
 import type { Character, TtsModelKey, Voice } from '../lib/types';
 import { findCharacterForVoice } from '../lib/voice-character-link';
-import { blurAfterPointerClick, keepSpaceForButton } from '../lib/keybindings';
+import { blurAfterMouseDown, keepSpaceForButton } from '../lib/keybindings';
 import { engineForModelKey, modelKeyForEngineChoice } from '../lib/tts-models';
 import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector, type RootState } from '../store';
@@ -532,9 +532,9 @@ export function VoiceCard({
             <button
               type="button"
               onKeyDown={keepSpaceForButton}
+              onMouseDown={blurAfterMouseDown}
               onClick={(e) => {
                 e.stopPropagation();
-                blurAfterPointerClick(e);
                 activate!();
               }}
               className="text-sm font-bold text-ink truncate text-left cursor-[inherit] rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach"
