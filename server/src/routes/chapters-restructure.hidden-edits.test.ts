@@ -20,6 +20,15 @@ const spy = vi.hoisted(() => ({
   missUnderLock: false,
   /* Hidden from the moment the edits have been written (the cache rebuild). */
   hideAfterWrite: false,
+  /* Reads of the edits so far; from the `hideFrom`th on (0: never) they all miss. */
+  reads: 0,
+  hideFrom: 0,
+  /* Run once, the next time the state-json lock is taken. */
+  onLock: null as null | (() => void),
+  /* The next N looks at cast.json miss it. */
+  castMisses: 0,
+  /* The next write of the edits fails. */
+  failWrite: false,
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -29,13 +38,21 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     readFile: (async (...args: Parameters<typeof real.readFile>) => {
       if (String(args[0]).endsWith('manuscript-edits.json')) {
         if (spy.locked) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
-        if (spy.hidden || spy.misses > 0) {
+        spy.reads++;
+        if (spy.hidden || spy.misses > 0 || (spy.hideFrom > 0 && spy.reads >= spy.hideFrom)) {
           if (spy.misses > 0) spy.misses--;
           throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
         }
       }
       return real.readFile(...args);
     }) as typeof real.readFile,
+    stat: (async (...args: Parameters<typeof real.stat>) => {
+      if (spy.castMisses > 0 && String(args[0]).endsWith('cast.json')) {
+        spy.castMisses--;
+        throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+      }
+      return real.stat(...args);
+    }) as typeof real.stat,
   };
 });
 vi.mock('../workspace/file-lock.js', async (importOriginal) => {
@@ -48,6 +65,8 @@ vi.mock('../workspace/file-lock.js', async (importOriginal) => {
           spy.missUnderLock = false;
           spy.misses = 1;
         }
+        spy.onLock?.();
+        spy.onLock = null;
         return fn();
       })) as typeof real.withStateJsonLock,
   };
@@ -57,6 +76,10 @@ vi.mock('../workspace/state-io.js', async (importOriginal) => {
   return {
     ...real,
     writeJsonAtomic: (async (...args: Parameters<typeof real.writeJsonAtomic>) => {
+      if (spy.failWrite && String(args[0]).endsWith('manuscript-edits.json')) {
+        spy.failWrite = false;
+        throw new Error('mock write failure');
+      }
       await real.writeJsonAtomic(...args);
       if (spy.hideAfterWrite && String(args[0]).endsWith('manuscript-edits.json')) spy.hidden = true;
     }) as typeof real.writeJsonAtomic,
@@ -70,7 +93,7 @@ const MANUSCRIPT_ID = 'm_hidden_edits_test';
 /* The sentence as written, not imported: a change to it is a change to what the user reads. */
 const REFUSAL = {
   error:
-    "Castwright could not read this book's sentences, so nothing was changed. Try again in a moment. If this keeps happening, the file may be missing. If the book's manuscript view still shows its lines, change who speaks one of them to save the lines again, check your latest changes, then try again. If it shows no lines, run the analysis to the end, then try again.",
+    "Castwright could not read this book's sentences, so nothing was changed. Try again in a moment. If this keeps happening, the file may be missing. If the book's manuscript view still shows its lines, change who speaks one of them to save the lines again, check your latest changes, then try again. If it shows no lines, open the Generate view and choose Re-analyse on every chapter, then go through them all once more (Retry where one shows an error), then try again.",
   code: 'sentences_unreadable',
 };
 
@@ -113,10 +136,13 @@ function seedState(extra: Record<string, unknown> = {}): void {
       isStandalone: true,
       manuscriptFile: 'manuscript.md',
       castConfirmed: true,
+      /* Already migrated, so the library scan rewrites nothing and the snapshots compare. */
+      language: null,
+      schema: 1,
       chapters: [
-        { id: 1, title: 'Chapter One', slug: '01-chapter-one' },
-        { id: 2, title: 'Chapter Two', slug: '02-chapter-two' },
-        { id: 3, title: 'Chapter Three', slug: '03-chapter-three' },
+        { id: 1, uuid: 'u-1', title: 'Chapter One', slug: '01-chapter-one' },
+        { id: 2, uuid: 'u-2', title: 'Chapter Two', slug: '02-chapter-two' },
+        { id: 3, uuid: 'u-3', title: 'Chapter Three', slug: '03-chapter-three' },
       ],
       coverGradient: ['#000', '#fff'],
       createdAt: new Date().toISOString(),
@@ -193,8 +219,19 @@ afterAll(() => {
   delete process.env.WORKSPACE_DIR;
 });
 
-beforeEach(async () => {
-  Object.assign(spy, { hidden: false, locked: false, misses: 0, missUnderLock: false, hideAfterWrite: false });
+async function seedBook(): Promise<void> {
+  Object.assign(spy, {
+    hidden: false,
+    locked: false,
+    misses: 0,
+    missUnderLock: false,
+    hideAfterWrite: false,
+    reads: 0,
+    hideFrom: 0,
+    onLock: null,
+    castMisses: 0,
+    failWrite: false,
+  });
   rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
   writeFileSync(join(bookDir, 'manuscript.md'), MANUSCRIPT_BODY);
@@ -204,6 +241,149 @@ beforeEach(async () => {
   rmSync(cachePath, { force: true });
   const { removeManuscript } = await import('../store/manuscripts.js');
   removeManuscript(MANUSCRIPT_ID);
+}
+
+beforeEach(seedBook);
+
+const cacheTakes = async (): Promise<Record<number, typeof SENTENCES>> => {
+  const { loadAnalysisCache } = await import('../store/analysis-cache.js');
+  return (await loadAnalysisCache(MANUSCRIPT_ID)).chapters as Record<number, typeof SENTENCES>;
+};
+
+/* A confirmed book with a cast and takes, never restructured (its hints come from a parse) or
+   restructured once (its hints are saved). */
+type BookKind = 'parse' | 'saved hints';
+async function seedKind(kind: BookKind): Promise<void> {
+  await seedBook();
+  await seedCache({ chapters: takes() });
+  if (kind === 'saved hints') {
+    expect((await post('2/rename', { title: 'Chapter Two Renamed' })).status).toBe(200);
+    expect(existsSync(inBook('manuscript-hints.json'))).toBe(true);
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(MANUSCRIPT_ID);
+  }
+  spy.reads = 0;
+}
+const KINDS = ['parse', 'saved hints'] as const;
+const EVERY = KINDS.flatMap((kind) => NAMES.map((name) => [name, kind] as const));
+
+/* What a change leaves behind, without what differs from run to run (uuids, times). */
+const outcome = async () => ({
+  edits: readEdits(),
+  chapters: readState().chapters.map((c) => ({ id: c.id, title: c.title })),
+  cache: await cacheTakes(),
+});
+
+/* The change in full, or refused as unreadable with every file as it was. Never a 500, never
+   "re-parse", never a moved sentence or an emptied cache. */
+async function expectFullOrRefused(
+  name: keyof typeof OPS,
+  full: Awaited<ReturnType<typeof outcome>>,
+  hide: () => void,
+  label: string,
+): Promise<void> {
+  const before = files();
+  hide();
+  const res = await run(name);
+  Object.assign(spy, { misses: 0, hideFrom: 0 });
+  if (res.status === 200) {
+    expect(await outcome(), label).toEqual(full);
+  } else {
+    expect([res.status, res.body], label).toEqual([409, REFUSAL]);
+    expect(files(), label).toEqual(before);
+  }
+}
+
+async function cleanRun(name: keyof typeof OPS, kind: BookKind) {
+  await seedKind(kind);
+  expect((await run(name)).status).toBe(200);
+  return { reads: spy.reads, full: await outcome() };
+}
+
+/* Red when: a verdict judged on the missing file is reused once the file is back, or step 0's
+   second build is removed. */
+describe('a short hide on a book whose hints come from a parse (#6912)', () => {
+  it.each(NAMES.flatMap((name) => [2, 3, 4, 5].map((misses) => [name, misses] as const)))(
+    '%s: %i missed reads, the change works in full',
+    async (name, misses) => {
+      await seedCache({ chapters: takes() });
+      spy.misses = misses;
+      const res = await run(name);
+      spy.misses = 0;
+      expect([res.status, res.body.code]).toEqual([200, undefined]);
+      expectWhole();
+    },
+  );
+});
+
+/* Red when: the closure's own sign check, or its use of step 0's refusal, is removed. */
+describe('a hide that starts or ends at any read (#6912)', () => {
+  it.each(EVERY)(
+    '%s on a book with %s: hidden from any read on',
+    async (name, kind) => {
+      const { reads, full } = await cleanRun(name, kind);
+      expect(reads).toBeGreaterThan(1);
+      for (let k = 1; k <= reads; k++) {
+        await seedKind(kind);
+        await expectFullOrRefused(name, full, () => (spy.hideFrom = k), `from read ${k}`);
+      }
+    },
+    60_000,
+  );
+
+  it.each(EVERY)(
+    '%s on a book with %s: any number of reads missed',
+    async (name, kind) => {
+      const { full } = await cleanRun(name, kind);
+      for (let n = 1; n <= 10; n++) {
+        await seedKind(kind);
+        await expectFullOrRefused(name, full, () => (spy.misses = n), `${n} missed reads`);
+      }
+    },
+    60_000,
+  );
+
+  /* Red when: the look at cast.json is a single one. */
+  it('a cast.json missed once at the last check is still a sign', async () => {
+    /* Saved hints and no cache: nothing but cast.json can refuse here. */
+    await seedKind('saved hints');
+    rmSync(cachePath);
+    const before = files();
+    spy.onLock = () => Object.assign(spy, { hidden: true, castMisses: 1 });
+    const res = await run('reorder');
+    spy.hidden = false;
+    expect(spy.castMisses).toBe(0);
+    expect([res.status, res.body]).toEqual([409, REFUSAL]);
+    expect(files()).toEqual(before);
+  });
+
+  /* No sign: the check read the file and the change did not, or the other way round. Red when:
+     that is answered as an out-of-date chapter list, which tells the user to re-parse. */
+  it.each([
+    ['goes away', false],
+    ['comes back', true],
+  ] as const)('a file that %s under the lock is never answered "re-parse"', async (_name, hidden) => {
+    seedState({ castConfirmed: false });
+    const before = files();
+    spy.hidden = hidden;
+    spy.onLock = () => (spy.hidden = !hidden);
+    const res = await run('reorder');
+    spy.hidden = false;
+    expect([res.status, res.body]).toEqual([409, REFUSAL]);
+    expect(files()).toEqual(before);
+  });
+});
+
+/* Red when: the pairing backstop runs before an unreadable file is reported as itself. */
+describe('an edits file held after the pairing check (#6912)', () => {
+  it('is never answered "re-parse", and nothing is written', async () => {
+    const before = files();
+    spy.onLock = () => (spy.locked = true);
+    const res = await run('reorder');
+    spy.locked = false;
+    expect([res.status, res.body.code]).toEqual([500, undefined]);
+    expect(files()).toEqual(before);
+  });
 });
 
 describe('a chapter change over a hidden edits file (#6912)', () => {
@@ -352,6 +532,23 @@ describe('the analysis cache after a chapter change (#6912)', () => {
     const { loadAnalysisCache } = await import('../store/analysis-cache.js');
     const after = await loadAnalysisCache(MANUSCRIPT_ID);
     expect(Object.values(after.chapters).flat()).toHaveLength(6);
+  });
+});
+
+/* Red when: the replay reads the edits again instead of using what it wrote. */
+describe('finishing an interrupted chapter change (#6912)', () => {
+  it('keeps the takes when the file is hidden right after the replay writes it', async () => {
+    await seedCache({ chapters: takes() });
+    spy.failWrite = true;
+    expect((await run('reorder')).status).toBe(500);
+    expect(existsSync(inBook('restructure-edits-journal.json'))).toBe(true);
+    spy.hideAfterWrite = true;
+    const res = await run('rename');
+    Object.assign(spy, { hideAfterWrite: false, hidden: false });
+    expect(res.body).toEqual(REFUSAL);
+    const after = Object.values(await cacheTakes()).flat();
+    expect(after).toHaveLength(6);
+    expect(after).toEqual(expect.arrayContaining(readEdits().sentences));
   });
 });
 
