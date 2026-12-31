@@ -214,9 +214,11 @@ export default defineConfig(({ mode }) => {
             groups: [
               {
                 name: 'react',
-                test: /node_modules\/(?:react\/|react-dom\/|react-is|react-router|react-redux|scheduler|use-sync-external-store|@reduxjs\/toolkit|redux\/|redux-thunk|redux-persist|immer\/|reselect|hoist-non-react-statics)/,
+                test: /node_modules\/(?:react\/|react-dom\/|react-is|react-router|react-redux|scheduler|@reduxjs\/toolkit|redux\/|redux-thunk|redux-persist|immer\/|reselect|hoist-non-react-statics)/,
               },
-              { name: 'vendor', test: /node_modules\// },
+              // #6565: index.html preloads `vendor`, so a library that is only
+              // ever `await import()`ed stays out of it and gets its own chunk.
+              { name: 'vendor', test: /node_modules\/(?!html-to-image\/)/ },
             ],
           },
         },
