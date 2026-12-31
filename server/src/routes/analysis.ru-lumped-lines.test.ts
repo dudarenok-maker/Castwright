@@ -29,11 +29,16 @@ const sentencesOf = (answers: Answer[]): SentenceOutput[] =>
     ...extra,
   }));
 
+/** A chapter of these lines, one paragraph each. The tag that recovers the line before it
+    stands in that line's paragraph, as a line is not taken across a paragraph break (#6898). */
+const chapterOf = (lines: string[]) =>
+  lines.join('\n\n').replace(/\n\n(?=Игнат ответил|dijo Berrin)/g, ' ');
+
 /** The structure engine's result for a chapter of these lines. */
 function engine(lines: string[], answers: Answer[], language = 'ru', characters = CHARACTERS) {
   return runStructureEngine({
     sentences: sentencesOf(answers),
-    body: lines.join('\n\n'),
+    body: chapterOf(lines),
     stage1: stage1Of(characters),
     conventions: conventionsFor(language)!,
   });
@@ -428,7 +433,7 @@ describe('ru: narration stays with the narrator when tagged lines are recovered 
     recoverNarratorLines({
       sentences,
       characters,
-      chapters: [{ id: 1, body: lines.join('\n\n') }],
+      chapters: [{ id: 1, body: chapterOf(lines) }],
       language,
       constraints: EMPTY_DEDUP_CONSTRAINTS,
     }).sentences.map((s) => [s.characterId, s.text]);
@@ -614,8 +619,8 @@ describe('ru: narration stays with the narrator when tagged lines are recovered 
       sentences: [...sentencesOf(LEFT), ...second],
       characters: CHARACTERS,
       chapters: [
-        { id: 1, body: LEFT_LINES.join('\n\n') },
-        { id: 2, body: lines.join('\n\n') },
+        { id: 1, body: chapterOf(LEFT_LINES) },
+        { id: 2, body: chapterOf(lines) },
       ],
       language: 'ru',
       constraints: EMPTY_DEDUP_CONSTRAINTS,

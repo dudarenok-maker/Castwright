@@ -3806,8 +3806,9 @@ function paragraphStarts(
     the chapter has only as such narration are kept also under the alignment floor; words that
     it has as speech too are kept only where the reply lines up well enough to place them.
 
-    #6888 — the line after a tag is taken only in the tag's own paragraph (`paragraphStarts`),
-    or behind a tag that ends in a colon, in every language whose tags take it ('adjacent'). */
+    #6888, #6898 — a line beside a tag is taken only in the tag's own paragraph
+    (`paragraphStarts`), or behind a tag that ends in a colon, in every language whose tags
+    stand on either side of speech ('adjacent'). */
 export function recoverNarratorLines(args: {
   sentences: SentenceOutput[];
   characters: CharacterOutput[];
