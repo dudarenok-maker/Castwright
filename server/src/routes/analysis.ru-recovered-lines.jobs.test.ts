@@ -63,7 +63,7 @@ const SCRIPT: Array<[text: string, characterId: string]> = [
   /* #6898 — a colon's line, with the next speaker's tag in the paragraph after it. */
   ['Вера сказала:', 'narrator'],
   ['— Вёсла на месте.', 'narrator'],
-  ['— Нет, — ответил Игнат.', 'ignat'],
+  ['Игнат ответил и сел на вёсла.', 'narrator'],
 ];
 /* Everything else is a paragraph of its own. */
 const SAME_PARAGRAPH = ['Игнат ответил не сразу.', 'Игнат ответил тихо.', '— Скорее!'];
