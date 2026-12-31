@@ -45,7 +45,11 @@ import {
   withStateJsonLock,
 } from './file-lock.js';
 import { BOOKS_ROOT, STANDALONES_SERIES, ensureWorkspace, makeBookId, parseBookId, stateJsonPath } from './paths.js';
-import { readStateJsonWithRecovery, writeStateJsonAtomic } from './state-migrate.js';
+import {
+  readStateJsonWithRecovery,
+  StateFileHiddenError,
+  writeStateJsonAtomic,
+} from './state-migrate.js';
 import { renameWithRetry } from './atomic-rename.js';
 import { getManuscript, putManuscript } from '../store/manuscripts.js';
 import { withBookLock } from './book-lock.js';
@@ -260,6 +264,8 @@ export async function readBookStateOrThrow(
     return await read(stateJsonPath(dir));
   } catch (err) {
     if (err instanceof SyntaxError) return null;
+    /* #6856 -- its own path-free sentence; the caller answers it. */
+    if (err instanceof StateFileHiddenError) throw err;
     throw unreadableState(err);
   }
 }

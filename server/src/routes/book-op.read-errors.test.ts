@@ -31,6 +31,35 @@ const faulted = vi.hoisted(() => new Set<string>());
 /* Per-path scripted reads: each read of the path takes the next outcome; the
    LAST outcome sticks. `['ok', 'busy']` = "succeeds once, then throws EBUSY". */
 const scripted = vi.hoisted(() => new Map<string, Array<'ok' | 'busy'>>());
+/* A state.json that is locked from the moment its `state-json` lock is taken
+   (#6856): a chapter change opens the file itself under that lock. */
+const lockedUnderStateLock = vi.hoisted(() => ({ path: '', locked: false }));
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...actual,
+    readFile: (async (...args: Parameters<typeof actual.readFile>) => {
+      if (lockedUnderStateLock.locked && String(args[0]) === lockedUnderStateLock.path) {
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${String(args[0])}'`), {
+          code: 'EBUSY',
+        });
+      }
+      return actual.readFile(...args);
+    }) as typeof actual.readFile,
+  };
+});
+vi.mock('../workspace/file-lock.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/file-lock.js')>();
+  return {
+    ...actual,
+    withStateJsonLock: ((path, fn) =>
+      actual.withStateJsonLock(path, () => {
+        if (path === lockedUnderStateLock.path) lockedUnderStateLock.locked = true;
+        return fn();
+      })) as typeof actual.withStateJsonLock,
+  };
+});
 
 vi.mock('../workspace/state-migrate.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/state-migrate.js')>();
@@ -84,6 +113,7 @@ afterAll(() => {
 afterEach(() => {
   faulted.clear();
   scripted.clear();
+  Object.assign(lockedUnderStateLock, { path: '', locked: false });
   rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   bookOp.__bookDirIndexForTest().clear();
   bookOp.__duplicateBookIdsForTest().clear();
@@ -596,13 +626,14 @@ describe('(k) an in-lock state re-read that fails never puts a path in the body 
     const dir = seedBook('Zed', 'S', 'Book', 'zed__s__book');
     const { getOrHydrateManuscript } = await import('../store/manuscripts.js');
     expect(await getOrHydrateManuscript('m_Book')).toBeDefined();
-    /* prepareRestructure's peek, then book-op's resolve, then the in-lock read. */
-    scripted.set(paths.stateJsonPath(dir), ['ok', 'ok', 'busy']);
+    lockedUnderStateLock.path = paths.stateJsonPath(dir);
     const res = await request(app)
       .post('/api/books/zed__s__book/chapters/merge')
       .send({ chapterIds: [1] });
-    expect(res.status).toBe(500);
-    expect(res.body.error).toBe(curated());
+    expect(lockedUnderStateLock.locked).toBe(true);
+    expect(res.status).toBe(409);
+    const { StateFileHiddenError } = await import('../workspace/state-migrate.js');
+    expect(res.body).toEqual({ error: new StateFileHiddenError().message, code: 'state_unreadable' });
     expectNoPathLeak(res.body);
   });
 });

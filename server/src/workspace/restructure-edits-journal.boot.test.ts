@@ -8,6 +8,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const writeFlag = vi.hoisted(() => ({ failUnder: '' }));
+/* A scanner's lock on the journal: reading it fails EBUSY. */
+const journalLock = vi.hoisted(() => ({ on: false }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs/promises')>();
+  const readFile = (async (...args: Parameters<typeof real.readFile>) => {
+    if (journalLock.on && String(args[0]).endsWith('restructure-edits-journal.json')) {
+      throw Object.assign(new Error('mock EBUSY'), { code: 'EBUSY' });
+    }
+    return real.readFile(...args);
+  }) as typeof real.readFile;
+  return { ...real, readFile };
+});
 vi.mock('../store/analysis-cache-rebuild.js', () => ({
   refreshCacheFromEdits: vi.fn(async () => 'rebuilt'),
 }));
@@ -54,6 +66,7 @@ afterAll(() => {
 
 beforeEach(() => {
   writeFlag.failUnder = '';
+  journalLock.on = false;
   // each test sees only its own books
   rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
@@ -143,6 +156,59 @@ describe('replayAllRestructureEditsJournals (#4227)', () => {
     expect(readEdits(b)).toEqual({ sentences: b.result.sentences });
     expect(readEdits(b).sentences.some((s) => s.chapterId === 3)).toBe(false);
     expect(existsSync(b.journalPath)).toBe(false);
+  });
+
+  it('B1a hidden edits keep the journal for the next sweep (#6856). Red if: missing edits discard it', async () => {
+    const b = crashedBook();
+    const bytes = readFileSync(b.editsPath);
+    rmSync(b.editsPath);
+    const r = await mod.replayAllRestructureEditsJournals();
+    expect(r.skipped).toContain(b.bookId);
+    expect(r.discarded).not.toContain(b.bookId);
+    expect(existsSync(b.journalPath)).toBe(true);
+    writeFileSync(b.editsPath, bytes);
+    const again = await mod.replayAllRestructureEditsJournals();
+    expect(again.replayed).toContain(b.bookId);
+    expect(readEdits(b)).toEqual({ sentences: b.result.sentences });
+  });
+
+  it('B1b an analysis run still starts on a book whose edits are gone (#6856). Red if: its registration keeps the journal', async () => {
+    const b = crashedBook();
+    rmSync(b.editsPath);
+    const { runBookJob } = await import('./book-jobs.js');
+    const registered = await runBookJob(b.bookId, 'analysis', async () => 'ran');
+    expect(registered).not.toBe(locks.BOOK_GONE);
+    await expect((registered as { done: Promise<string> }).done).resolves.toBe('ran');
+    expect(existsSync(b.journalPath)).toBe(false);
+  });
+
+  it('B1c a locked journal is kept for the next sweep (#6856). Red if: a read error discards it', async () => {
+    const b = crashedBook();
+    const bytes = readFileSync(b.journalPath);
+    journalLock.on = true;
+    const r = await mod.replayAllRestructureEditsJournals();
+    expect(r.skipped).toContain(b.bookId);
+    expect(r.discarded).not.toContain(b.bookId);
+    expect(readFileSync(b.journalPath).equals(bytes)).toBe(true);
+    journalLock.on = false;
+    const again = await mod.replayAllRestructureEditsJournals();
+    expect(again.replayed).toContain(b.bookId);
+    expect(readEdits(b)).toEqual({ sentences: b.result.sentences });
+  });
+
+  it('B1d an analysis run is refused while the journal is locked, and keeps it (#6856). Red if: a lock discards it', async () => {
+    const b = crashedBook();
+    const bytes = readFileSync(b.journalPath);
+    journalLock.on = true;
+    const { runBookJob } = await import('./book-jobs.js');
+    await expect(runBookJob(b.bookId, 'analysis', async () => 'ran')).rejects.toThrow(
+      'could not be finished',
+    );
+    expect(readFileSync(b.journalPath).equals(bytes)).toBe(true);
+    journalLock.on = false;
+    const registered = await runBookJob(b.bookId, 'analysis', async () => 'ran');
+    await expect((registered as { done: Promise<string> }).done).resolves.toBe('ran');
+    expect(readEdits(b)).toEqual({ sentences: b.result.sentences });
   });
 
   it('B2 a held gate defers it. Red if: the beginRestructure check is deleted', async () => {

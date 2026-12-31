@@ -34,6 +34,8 @@ const fsMock = vi.hoisted(() => ({
   beforeRead: null as null | ((path: string) => Promise<void>),
   /* #6714: the next `times` reads of a path ending in `name` miss it (OneDrive). */
   hidden: { name: '', times: 0, skip: 0 },
+  /* A scanner's lock: every read of a path ending in this name fails EBUSY. */
+  locked: '',
   /* The same for `stat`, counted apart. */
   statHidden: { name: '', times: 0 },
   hide(path: unknown): boolean {
@@ -55,6 +57,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   fsMock.writeFile.mockImplementation(actual.writeFile as never);
   const readFile = async (...args: Parameters<typeof actual.readFile>) => {
     if (fsMock.hide(args[0])) throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    if (fsMock.locked && String(args[0]).endsWith(fsMock.locked)) {
+      throw Object.assign(new Error('mock EBUSY'), { code: 'EBUSY' });
+    }
     const bytes = await actual.readFile(...args);
     await fsMock.beforeRead?.(String(args[0]));
     return bytes;
@@ -345,6 +350,7 @@ describe('GET /export/portable: sending a large bundle (#6396)', () => {
 
 describe('GET /export/portable: cast and text corrections (#6396)', () => {
   const PENDING = "This book's last chapter change could not be finished. Try again in a moment.";
+  const STATE_HIDDEN = expect.stringContaining('open Edit details') as unknown as string;
   const castBytes = (id: string): string => JSON.stringify({ characters: [{ id }] });
   const editsBytes = (text: string): string =>
     JSON.stringify({ sentences: [{ id: 1, chapterId: 1, characterId: 'narrator', text }] });
@@ -360,6 +366,7 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
     fsMock.beforeRead = null;
     jobMock.afterRegistration = null;
     fsMock.hidden = { name: '', times: 0, skip: 0 };
+    fsMock.locked = '';
     rmSync(file('state.json.bak.1'), { force: true });
     for (const name of NAMES) rmSync(file(name), { force: true });
     writeFileSync(file('state.json'), stateBefore);
@@ -465,6 +472,147 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
     if (status !== 200) return;
     const edits = JSON.parse((await zipEntries(res.body)).get('manuscript-edits.json') ?? '{}');
     expect(edits.sentences?.[0]?.chapterId).toBe(2);
+  });
+
+  describe('a pending chapter change and a hidden file (#6856)', () => {
+    const journal = (): string => file('restructure-edits-journal.json');
+    const BOOK_FILES = ['state.json', 'manuscript-edits.json', 'restructure-edits-journal.json'];
+    const snapshotBook = (): string[] => BOOK_FILES.map((n) => readFileSync(file(n), 'utf8'));
+    const localDir = (): string => join(bookDir, 'exports');
+
+    beforeEach(() => {
+      plantUnfinishedChapterChange();
+      /* The older copy: the chapter list from before the change. */
+      writeFileSync(file('state.json.bak.1'), stateBefore.replace(TITLE, 'Older Title'));
+      rmSync(localDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+    afterEach(() => rmSync(localDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+
+    async function expectCorrectBackup(res: { status: number; body: Buffer }): Promise<void> {
+      expect(res.status).toBe(200);
+      const entries = await zipEntries(res.body);
+      const state = JSON.parse(entries.get('state.json') ?? '{}');
+      expect(state.title).toBe(TITLE);
+      expect(state.chapters[0].uuid).toBe('uuid-1');
+      expect(JSON.parse(entries.get('manuscript-edits.json') ?? '{}').sentences?.[0]?.chapterId).toBe(2);
+      expect(existsSync(journal())).toBe(false);
+    }
+
+    it.each(['state.json', 'manuscript-edits.json', 'restructure-edits-journal.json'])(
+      'packs a correct backup when %s is hidden for one look',
+      async (name) => {
+        jobMock.afterRegistration = () => {
+          fsMock.hidden = { name, times: 1, skip: 0 };
+        };
+        const res = await exportZip();
+        expect(fsMock.hidden.times).toBe(0);
+        await expectCorrectBackup(res);
+      },
+    );
+
+    it('packs a correct backup when the replay misses the edits once', async () => {
+      fsMock.beforeRead = async (path) => {
+        if (!path.endsWith('restructure-edits-journal.json')) return;
+        fsMock.beforeRead = null;
+        fsMock.hidden = { name: 'manuscript-edits.json', times: 1, skip: 0 };
+      };
+      const res = await exportZip();
+      expect(fsMock.hidden.times).toBe(0);
+      await expectCorrectBackup(res);
+    });
+
+    it('reads the state again after the replay, not the older copy it first fell back to', async () => {
+      jobMock.afterRegistration = () => {
+        fsMock.hidden = { name: 'state.json', times: Infinity, skip: 0 };
+      };
+      fsMock.beforeRead = async (path) => {
+        if (path.endsWith('restructure-edits-journal.json')) fsMock.hidden.times = 0;
+      };
+      await expectCorrectBackup(await exportZip());
+    });
+
+    it.each(['state.json', 'manuscript-edits.json'])(
+      'refuses, keeps the journal, then succeeds: %s hidden for the whole request',
+      async (name) => {
+        const before = snapshotBook();
+        fsMock.hidden = { name, times: Infinity, skip: 0 };
+        const res = await exportZip();
+        expect(res.status).toBe(409);
+        const message = name === 'state.json' ? STATE_HIDDEN : PENDING;
+        expect(res.body).toEqual({ error: 'restructure_pending', message });
+        fsMock.hidden = { name: '', times: 0, skip: 0 };
+        expect(snapshotBook()).toEqual(before);
+        expect(existsSync(localDir())).toBe(false);
+        await expectCorrectBackup(await exportZip());
+      },
+    );
+
+    it('keeps the journal when the state goes missing as the replay reads it', async () => {
+      const before = snapshotBook();
+      fsMock.beforeRead = async (path) => {
+        if (!path.endsWith('restructure-edits-journal.json')) return;
+        fsMock.beforeRead = null;
+        fsMock.hidden = { name: 'state.json', times: Infinity, skip: 0 };
+      };
+      const res = await exportZip();
+      expect(res.status).toBe(409);
+      fsMock.hidden = { name: '', times: 0, skip: 0 };
+      expect(snapshotBook()).toEqual(before);
+    });
+
+    it('refuses rather than pack the older state when it goes missing after the replay', async () => {
+      let replaying = false;
+      fsMock.beforeRead = async (path) => {
+        if (path.endsWith('restructure-edits-journal.json')) replaying = true;
+        if (!replaying || !path.endsWith('manuscript-edits.json')) return;
+        fsMock.beforeRead = null;
+        fsMock.hidden = { name: 'state.json', times: Infinity, skip: 0 };
+      };
+      const res = await exportZip();
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: 'restructure_pending', message: STATE_HIDDEN });
+      expect(existsSync(localDir())).toBe(false);
+    });
+
+    it('refuses when the edits are missed only after the replay, then succeeds', async () => {
+      /* The journal gone says the replay is over. */
+      fsMock.beforeRead = async (path) => {
+        if (!path.endsWith('state.json') || existsSync(journal())) return;
+        fsMock.beforeRead = null;
+        fsMock.hidden = { name: 'manuscript-edits.json', times: Infinity, skip: 0 };
+      };
+      const res = await exportZip();
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: 'restructure_pending', message: PENDING });
+      expect(existsSync(localDir())).toBe(false);
+      fsMock.hidden = { name: '', times: 0, skip: 0 };
+      await expectCorrectBackup(await exportZip());
+    });
+
+    it('refuses and keeps a journal that is locked, then succeeds', async () => {
+      const before = snapshotBook();
+      fsMock.locked = 'restructure-edits-journal.json';
+      const res = await exportZip();
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: 'restructure_pending', message: PENDING });
+      expect(existsSync(localDir())).toBe(false);
+      fsMock.locked = '';
+      expect(snapshotBook()).toEqual(before);
+      await expectCorrectBackup(await exportZip());
+    });
+
+    /* A stated limit: with the journal unseen nothing says a change is pending. */
+    it('cannot tell when the journal is hidden for the whole request, and keeps it', async () => {
+      const before = snapshotBook();
+      fsMock.hidden = { name: 'restructure-edits-journal.json', times: Infinity, skip: 0 };
+      const res = await exportZip();
+      expect(res.status).toBe(200);
+      const edits = JSON.parse((await zipEntries(res.body)).get('manuscript-edits.json') ?? '{}');
+      expect(edits.sentences?.[0]?.chapterId).toBe(1);
+      fsMock.hidden = { name: '', times: 0, skip: 0 };
+      expect(snapshotBook()).toEqual(before);
+    });
   });
 
   it('packs the current state when it is missed, not the older backup of it (#6714)', async () => {
