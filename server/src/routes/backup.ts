@@ -26,13 +26,19 @@ backupRouter.post('/:bookId/backups/now', async (req: Request, res: Response) =>
   const { retention } = getResolvedBackupConfig();
   /* #3711 — under the book's `book-op` lock, resolved UNDER it, so the snapshot
      reads the folder the book is in NOW (a rename queued ahead of it has landed). */
-  const file = await withBookOp(bookId, (found) =>
+  const taken = await withBookOp(bookId, async (found) => {
     /* No minIntervalMs → force a snapshot regardless of cadence. */
-    backupBook({ bookId, bookDir: found.bookDir }, { keep: retention, now: new Date() }),
-  );
-  if (file === BOOK_GONE) return res.status(404).json({ error: 'book not found' });
-  if (!file) return res.status(409).json({ error: 'no state.json to back up' });
-  res.json({ ok: true, file });
+    let unread: string | undefined;
+    const file = await backupBook(
+      { bookId, bookDir: found.bookDir },
+      { keep: retention, now: new Date(), onUnread: (sentence) => (unread = sentence) },
+    );
+    /* #6856 -- a file that is only hidden is not "no state.json". */
+    return { file, unread };
+  });
+  if (taken === BOOK_GONE) return res.status(404).json({ error: 'book not found' });
+  if (!taken.file) return res.status(409).json({ error: taken.unread ?? 'no state.json to back up' });
+  res.json({ ok: true, file: taken.file });
 });
 
 backupRouter.post('/:bookId/backups/restore', async (req: Request, res: Response) => {

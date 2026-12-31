@@ -29,8 +29,8 @@
 
 import { readFile } from 'node:fs/promises';
 import type { BookStateJson } from './scan.js';
-import { writeJsonAtomic, readJsonWithRecovery } from './state-io.js';
-import { onRecheck } from './rename-optional.js';
+import { writeJsonAtomic, readJsonWithRecovery, hasWriteInFlightMarker } from './state-io.js';
+import { existsOnRecheck, onRecheck } from './rename-optional.js';
 import { withStateJsonLock } from './file-lock.js';
 
 /** The shape writeStateJsonAtomic accepts. Identical to BookStateJson except
@@ -198,6 +198,53 @@ export async function readStateJsonOnRecheck(path: string): Promise<BookStateJso
   );
   return readStateJsonWithRecovery(path);
 }
+
+/** Main `state.json` only, asked twice: `null` when it cannot be read at both
+ *  looks. A corrupt main still recovers from the backups. */
+async function readMainStateJsonOnRecheck(path: string): Promise<BookStateJson | null> {
+  const text = await onRecheck(() => readFile(path, 'utf8').catch(() => null));
+  if (text === null) return null;
+  try {
+    return JSON.parse(text.startsWith('\ufeff') ? text.slice(1) : text) as BookStateJson;
+  } catch {
+    return readStateJsonWithRecovery(path);
+  }
+}
+
+/** `state.json` could not be read and only an older copy could answer. The
+ *  message is fixed and path-free. It must be true for a brief lock and for a
+ *  lost file, so it names the way out of the second: a save from Edit details. */
+export class StateFileHiddenError extends Error {
+  constructor() {
+    super(
+      "Castwright could not read one of this book's files. Try again in a moment. If this keeps happening, the file may be missing. To bring it back from the last saved copy, open Edit details from the book's menu in your library, change something (a tag, for example) and choose Save changes. Then check your latest changes and try again.",
+    );
+    this.name = 'StateFileHiddenError';
+  }
+}
+
+/** The state a caller may act on beside a pending or new chapter change (#6856):
+ *  the main file (asked twice), else the older copy only when main is absent
+ *  beside the marker of a cut-off write. Any other unreadable main throws
+ *  `StateFileHiddenError`; `null` means there is no state at all. */
+export async function readCurrentStateJson(path: string): Promise<BookStateJson | null> {
+  const main = await readMainStateJsonOnRecheck(path);
+  if (main) return main;
+  if (await existsOnRecheck(path)) throw new StateFileHiddenError();
+  /* Before the read: it waits out a live write, whose marker is then gone. */
+  const cutOff = hasWriteInFlightMarker(path);
+  const older = await readStateJsonWithRecovery(path);
+  if (older && !cutOff) throw new StateFileHiddenError();
+  return older;
+}
+
+/** The `StateFileHiddenError` sentence when that is what is wrong with this
+ *  `state.json`, else null. For a refusal decided elsewhere (#6856). */
+export const stateHiddenMessage = (path: string): Promise<string | null> =>
+  readCurrentStateJson(path).then(
+    () => null,
+    (e: unknown) => (e instanceof StateFileHiddenError ? e.message : null),
+  );
 
 /** The options of that read, shared with the one reader that must not go through
  *  `readStateJsonWithRecovery` itself (move-relist.ts's duplicate-bookId count,
