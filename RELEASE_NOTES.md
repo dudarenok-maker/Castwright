@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **A character’s profile that you close right after opening it now stays closed.** On a slow computer it could open again by itself. (#7025)
 - **Account now says which snapshots are from a different import of a book.** If you delete a book and import it again, the old snapshots are still listed. They are now marked, and restoring one asks you first. In that question the keyboard starts on Cancel, Escape closes it, and a double click does not answer it. (#7018)
 - **A voice you delete from My voices no longer comes back when a page you opened earlier saves the cast or a character.** The character stays without it, or keeps the voice and engine you gave it since, and your other changes in that save are kept. An engine chosen on the older page for that character may need choosing again. A cloned voice is the exception: the older page still has to be reloaded before it can save. While a book catches up after a delete, the page now says so, and tells you if the book can't be read. (#6891)
 - **Changing chapters no longer erases a book's sentences when their file is out of reach for a moment.** A virus scanner or sync program could hide it, and merging, reordering, excluding or renaming a chapter then saved an empty list over it. Castwright now changes nothing and asks you to try again. (#6912)

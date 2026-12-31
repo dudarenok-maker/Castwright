@@ -3,7 +3,7 @@
    something different from the current redux state. The Layout component
    owns the reverse direction (Redux→URL sync). */
 
-import { useCallback, useEffect, useMemo, useRef, useState, lazy, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, lazy, type ReactNode } from 'react';
 import {
   createHashRouter,
   Navigate,
@@ -133,7 +133,9 @@ const VALID_VIEWS: View[] = [
    changes, including after our own dispatch. */
 function useHydrateStage(derived: Stage, deps: ReadonlyArray<unknown>) {
   const dispatch = useAppDispatch();
-  useEffect(() => {
+  /* A layout effect (#7025): a click landing between the commit and a later
+     effect would be undone by this write of the older address. */
+  useLayoutEffect(() => {
     if (!stageEqual(store.getState().ui.stage, derived)) {
       dispatch(uiActions.hydrateFromUrl(derived));
     }
