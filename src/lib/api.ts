@@ -655,6 +655,9 @@ export interface VoiceOverrideScope {
   bookId?: string;
   /** The character of `bookId` the write starts at: more than one can be on the voice id (#6604). */
   characterId?: string;
+  /** Series scope (#6609): the Qwen voice that character had before the first change that has not
+      reached the series yet, null for none. */
+  voiceBefore?: { voiceUuid?: string; libraryUuid?: string } | null;
 }
 export interface StreamArgs {
   bookId: string;
@@ -2513,6 +2516,7 @@ async function realSetVoiceOverride(
   if (opts?.scope) body.scope = opts.scope;
   if (opts?.bookId) body.bookId = opts.bookId;
   if (opts?.characterId) body.characterId = opts.characterId;
+  if (opts?.voiceBefore !== undefined) body.voiceBefore = opts.voiceBefore;
   const res = await fetch(`/api/voices/${encodeURIComponent(voiceId)}/override`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
