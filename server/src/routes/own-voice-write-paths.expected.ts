@@ -1,4 +1,4 @@
-/* #6283 -- the outcome of each write path for each row shape in own-voice-write-paths.test.ts.
+/* #6283 -- the outcome of each write path for each row shape in own-voice-shared-voice-mark.test.ts.
    Each line is `status | row | holder (only when it changed) | shared voice file`. They are main's
    outcomes, except where the row's mark changes them on purpose:
    - a row with her own voice (`ownVoiceId`) is out of every write made by the shared id: a preset

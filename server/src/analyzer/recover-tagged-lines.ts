@@ -11,7 +11,9 @@
    `scripts/recover-missing-character.mjs`: for a `<Name> <speech-verb>` tag
    sentence (the narrator action beat), the IMMEDIATELY-PRECEDING sentence is the
    speaker's quote — if it's currently `narrator` and `<Name>` resolves
-   unambiguously to one rostered character, flip it to that character. It only
+   unambiguously to one rostered character, flip it to that character. Where the
+   tag may also follow speech or interrupt it (es, ru, fr, de), neither neighbour
+   is taken across a proven paragraph break, but for a line behind a colon. It only
    ever moves a line OFF narrator onto a real, prose-named speaker, so a
    correctly-attributed book is a no-op (the quote before `"…," Wren said` is
    already `wren`, not narrator).
@@ -20,7 +22,14 @@
    keep a 0-line speaker that the prose clearly tags (backstop for speakers whose
    quote isn't narrator-adjacent and so can't be flipped). Pure — no I/O. */
 
-import { grammarFor, tagRegexesFor, verbBeatRegexFor, isQuoteBearing } from './tag-grammar.js';
+import {
+  grammarFor,
+  tagRegexesFor,
+  tagScanRegexesFor,
+  verbBeatRegexFor,
+  isQuoteBearing,
+} from './tag-grammar.js';
+import { stripAudioTagsKeepingLines } from '../parsers/audio-tags.js';
 
 interface Sentence {
   id: number;
@@ -35,6 +44,9 @@ interface RosterChar {
 }
 
 const NARRATOR_ID = 'narrator';
+
+/* A colon at the end of a sentence, with nothing but marks behind it. */
+const LEADS_IN_RE = /:[\s"'«»“”„‘’‹›)\]*_]*$/u;
 
 /* Pronoun / article / generic openers that look like a name before a verb but
    aren't — kept in sync with roster-coverage.ts's intent (a tag name is only
@@ -89,7 +101,7 @@ function resolveNameToId(rawName: string, nameToId: Map<string, string | null>, 
 
 /** Ids of rostered characters the prose tags with a `<Name> <speech-verb>` beat
     somewhere in `sentences`. Used by the fold to keep a 0-line tagged speaker.
-    §4.3 — mapped languages (en/es/ru) are detected; unmapped languages return an
+    §4.3 — mapped languages (en/es/ru/fr/de) are detected; unmapped languages return an
     empty set. */
 export function taggedSpeakerIds(
   sentences: Sentence[],
@@ -116,11 +128,21 @@ export function taggedSpeakerIds(
 /** Flip narrator quotes that sit immediately before (or around) a `<Name> <speech-verb>`
     tag onto the resolved speaker. Returns a new sentence array (input not
     mutated), the number flipped, and a per-id breakdown.
-    English uses the preceding-only strategy; es/ru use a guarded adjacency rule. */
+    English uses the preceding-only strategy; es/ru/fr/de use a guarded adjacency rule.
+    `isNarration` names the sentences (by index) that are proven narration: with the
+    adjacency rule they are never flipped, though they open with a dash (#6841).
+    `startsNewParagraph` says that the sentence at an index is proven to stand in a later
+    paragraph than the one before it. The adjacency rule then does not take a line across that
+    break, neither the one after a tag (#6888) nor the one before it (#6898).
+    A tag that ends in a colon introduces the line in the next paragraph, which is taken, unless
+    another tag behind it in the sentence does not name the same speaker. A tag in a later
+    paragraph than the following line says nothing about that line. */
 export function recoverTaggedNarratorLines<T extends Sentence>(
   sentences: T[],
   roster: RosterChar[],
   language: string = 'en',
+  isNarration: (index: number) => boolean = () => false,
+  startsNewParagraph: (index: number) => boolean = () => false,
 ): { sentences: T[]; flipped: number; byId: Map<string, number> } {
   const g = grammarFor(language);
   if (!g) return { sentences, flipped: 0, byId: new Map() }; // unmapped → no-op
@@ -165,11 +187,18 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
     return { sentences: out, flipped, byId };
   }
 
-  // 'adjacent' (es/ru) — preceding-first; following only under the interrupted
-  // signature (S+1 not itself immediately followed by its own tag). Never flip S.
+  const scanRes = tagScanRegexesFor(g);
+  const tagsAnother = (text: string, id: string): boolean =>
+    scanRes.some((re) =>
+      [...text.matchAll(re)].some((m) => resolveNameToId(m[1], nameToId, stop) !== id),
+    );
+
+  // 'adjacent' (es/ru/fr/de) — preceding-first; following only under the interrupted
+  // signature (S+1 not itself followed by its own tag in the same paragraph). Never flip S.
   const verbBeat = verbBeatRegexFor(g);
-  const qualifies = (q: T | undefined, chapterId: number): boolean =>
+  const qualifies = (q: T | undefined, index: number, chapterId: number): boolean =>
     !!q &&
+    !isNarration(index) &&
     q.chapterId === chapterId &&
     q.characterId === NARRATOR_ID &&
     isQuoteBearing(q.text) &&
@@ -183,10 +212,18 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
     const chapterId = out[i].chapterId;
     const prev = out[i - 1];
     const next = out[i + 1];
-    if (qualifies(prev, chapterId)) flipQ(prev, id);
-    if (qualifies(next, chapterId)) {
+    if (qualifies(prev, i - 1, chapterId) && !startsNewParagraph(i)) flipQ(prev, id);
+    /* The colon is the last tag's: `When Vera asked, Anton said:` introduces Anton's line. */
+    const leadsIn =
+      LEADS_IN_RE.test(stripAudioTagsKeepingLines(out[i].text)) &&
+      !tagsAnother(out[i].text.slice(m.index + m[0].length), id);
+    if (qualifies(next, i + 1, chapterId) && (leadsIn || !startsNewParagraph(i + 1))) {
       const after = out[i + 2];
-      const afterIsTag = !!after && after.chapterId === chapterId && verbBeat.test(after.text);
+      const afterIsTag =
+        !!after &&
+        after.chapterId === chapterId &&
+        verbBeat.test(after.text) &&
+        !startsNewParagraph(i + 2);
       if (!afterIsTag) flipQ(next, id);
     }
   }

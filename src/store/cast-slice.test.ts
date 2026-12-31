@@ -2059,6 +2059,12 @@ describe('castSlice — forkCharacterVoiceUuid mirrors withForkedUuid (#4067)', 
     expect(c.overrideTtsVoices!.qwen!.variants).toBeUndefined();
   });
 
+  it('a row that already has the uuid is as the server left it: it keeps its variants (#6867)', () => {
+    const start = qwenRow({ name: 'qwen-u_fresh', variants: { angry: { name: 'qwen-u_fresh__angry' } } }, 'u_fresh');
+    const next = castSlice.reducer(start, castActions.forkCharacterVoiceUuid({ characterId: 'wren', voiceUuid: 'u_fresh' }));
+    expect(next).toEqual(start);
+  });
+
   it('a libraryUuid slot keeps its name; a row with no qwen slot just takes the uuid', () => {
     const lib = castSlice.reducer(
       qwenRow({ name: 'qwen-lib_1', libraryUuid: 'lib_1' }, 'u_shared'),

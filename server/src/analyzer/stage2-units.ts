@@ -133,7 +133,7 @@ function extend(unit: Range, piece: Range): void {
 
 /** The units of one paragraph. A paragraph with no word yields none; otherwise
     each of its non-whitespace characters ends up in exactly one unit. */
-function paragraphUnits(body: string, paragraph: ParagraphEvidence, lang: string): DraftUnit[] {
+export function paragraphUnits(body: string, paragraph: ParagraphEvidence, lang: string): DraftUnit[] {
   const units: DraftUnit[] = [];
   const speech: Array<Range & { first?: DraftUnit; last?: DraftUnit }> = [];
   const wordFree: Range[] = [];

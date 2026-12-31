@@ -58,7 +58,7 @@ import {
   designQwenVoiceForCharacter,
   hasDeclineMarker,
   persistEmotionVariant,
-  hasOwnMyVoiceQwenSlot,
+  hasMyVoiceQwenSlot,
   myVoiceVariantRefusal,
   readRowForDesign,
   resolveVariantPersona,
@@ -623,7 +623,7 @@ async function runDesignJob(
         continue;
       }
 
-      if (await hasOwnMyVoiceQwenSlot(character)) {
+      if (hasMyVoiceQwenSlot(character)) {
         failMyVoiceVariant(characterId, character);
         continue;
       }
