@@ -113,7 +113,8 @@ export function stampStateSchema<T extends BookStateJson>(state: T): T & { schem
  *  Three slots cover the realistic recovery window: the last completed
  *  write, the one before it, and one earlier — enough to undo a
  *  schema-migration bug or a torn OneDrive write without ballooning
- *  workspace size. Tune up only with a clear motivating incident. */
+ *  workspace size. Tune up only with a clear motivating incident. After a
+ *  chapter change slot 1 holds the new state instead (#6929). */
 export const STATE_BACKUP_KEEP = 3;
 
 /** Stamp + atomic-write state.json with rotating backups. Use at every
@@ -136,6 +137,26 @@ export async function writeStateJsonAtomic(path: string, state: BookStateJsonWri
       rotate: { keep: STATE_BACKUP_KEEP },
     },
   );
+}
+
+/** #6929 -- write the `state.json` just written to `.bak.1` as well. After a
+ *  chapter change the rotation leaves the OLD chapter list there, beside
+ *  sentences already in the new order. No rotation, and it never throws: a
+ *  change must go on without its copy. Call it under `withStateJsonLock`.
+ *  Answers whether the copy was written. */
+export async function saveMatchingStateCopy(
+  path: string,
+  state: BookStateJsonWrite,
+): Promise<boolean> {
+  try {
+    await writeJsonAtomic(`${path}.bak.1`, { ...state, schema: CURRENT_STATE_SCHEMA });
+    return true;
+  } catch (err) {
+    console.warn(
+      `[state-copy] could not save the matching state.json.bak.1 of book ${state.bookId}: ${(err as NodeJS.ErrnoException).code ?? 'unknown error'}`,
+    );
+    return false;
+  }
 }
 
 /** #3700 — the ONE locked read-modify-write of state.json for call sites that

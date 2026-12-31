@@ -10,6 +10,7 @@ import {
   readFileSync,
   readdirSync,
   existsSync,
+  cpSync,
 } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -35,6 +36,10 @@ const spy = vi.hoisted(() => ({
   hideStateUnderLock: false,
   /* state.json is hidden for as long as one `backupBook` call runs. */
   hideStateForBackup: false,
+  /* Called just after each write a stopped process could end on (#6929). */
+  moment: null as null | ((name: string) => void),
+  /* The next N renames that would put the matching copy in place fail. */
+  copyRenameFails: 0,
 }));
 vi.mock('../workspace/auto-backup.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../workspace/auto-backup.js')>();
@@ -84,7 +89,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       if (spy.journalUnlinkFail && String(args[0]).endsWith('restructure-edits-journal.json')) {
         throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
       }
-      return real.unlink(...args);
+      await real.unlink(...args);
+      if (String(args[0]).endsWith('restructure-edits-journal.json')) spy.moment?.('journal cleared');
     }),
   };
 });
@@ -96,7 +102,13 @@ vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
       if (spy.stateRenameFail && String(args[1]).endsWith('state.json')) {
         throw Object.assign(new Error('mock EPERM'), { code: 'EPERM' });
       }
-      return real.renameWithRetry(...args);
+      const isCopy = /state\.json\.bak\.1\.tmp-[^\\/]*$/.test(String(args[0]));
+      if (isCopy && spy.copyRenameFails) {
+        spy.copyRenameFails--;
+        throw Object.assign(new Error('mock EPERM'), { code: 'EPERM' });
+      }
+      await real.renameWithRetry(...args);
+      if (isCopy) spy.moment?.('copy written');
     }) as typeof real.renameWithRetry,
   };
 });
@@ -122,7 +134,8 @@ vi.mock('../workspace/state-io.js', async (importOriginal) => {
       if (spy.journalFail && path.endsWith('restructure-edits-journal.json')) {
         throw new Error('journal write boom');
       }
-      return real.writeJsonAtomic(...args);
+      await real.writeJsonAtomic(...args);
+      if (path.endsWith('manuscript-edits.json')) spy.moment?.('sentences written');
     }),
   };
 });
@@ -132,7 +145,8 @@ vi.mock('../workspace/state-migrate.js', async (importOriginal) => {
     ...real,
     writeStateJsonAtomic: vi.fn(async (...args: Parameters<typeof real.writeStateJsonAtomic>) => {
       spy.log.push('STATE');
-      return real.writeStateJsonAtomic(...args);
+      await real.writeStateJsonAtomic(...args);
+      spy.moment?.('state written');
     }),
   };
 });
@@ -248,6 +262,8 @@ beforeEach(async () => {
   spy.stateHidden = false;
   spy.hideStateUnderLock = false;
   spy.hideStateForBackup = false;
+  spy.moment = null;
+  spy.copyRenameFails = 0;
   for (const name of readdirSync(join(bookDir, '.audiobook'))) {
     if (name.startsWith('state.json.')) rmSync(join(bookDir, '.audiobook', name), { force: true });
   }
@@ -1050,18 +1066,18 @@ describe('a state.json that is gone for good (#6856)', () => {
   const backupNow = () => request(app).post(`/api/books/${bookId}/backups/now`);
   const exportBook = () => request(app).get(`/api/books/${bookId}/export/portable`);
 
-  async function worksAgain(): Promise<void> {
+  async function worksAgain(change = reorder, check = expectPaired): Promise<void> {
     expect((await saveDetails()).status).toBe(200);
     expect(existsSync(statePath())).toBe(true);
-    expect((await reorder()).status).toBe(200);
-    expectPaired();
+    expect((await change()).status).toBe(200);
+    check();
     expect((await exportBook()).status).toBe(200);
     expect((await backupNow()).status).toBe(200);
   }
 
   it('a chapter change names the way out, and saving the details is it', async () => {
     expect((await reorder()).status).toBe(200);
-    /* A later save, so `.bak.1` holds the list the sentences fit. */
+    /* A later save; since #6929 `.bak.1` already fits the sentences without it. */
     expect((await saveDetails()).status).toBe(200);
     loseState();
     const refused = await reorder();
@@ -1082,6 +1098,149 @@ describe('a state.json that is gone for good (#6856)', () => {
     const backup = await backupNow();
     expect(backup.status).toBe(409);
     expect(backup.body).toEqual({ error: WAY_OUT });
-    await worksAgain();
+    /* #6929 -- the copy holds the merged list: two chapters. */
+    await worksAgain(reorderTwo, () =>
+      expect(bodies(diskChapters(), readEdits().sentences)).toEqual([
+        'Gamma Gamma',
+        'Alpha Alpha Beta Beta',
+      ]),
+    );
+  });
+});
+
+/* #6929 -- after a chapter change `.bak.1` must hold the new chapter list, so that
+   bringing state.json back from it never puts sentences under the wrong chapter. */
+describe('the matching copy of state.json after a chapter change (#6929)', () => {
+  const stateDir = (): string => join(bookDir, '.audiobook');
+  const chapterList = (path: string): unknown =>
+    (JSON.parse(readFileSync(path, 'utf8')) as { chapters: unknown }).chapters;
+  /* Each chapter with the sentences filed under it: what a user would read. */
+  const pairs = () =>
+    (readState().chapters as unknown as Array<{ id: number; title: string; excluded?: boolean }>).map(
+      (c) => [
+        c.title,
+        Boolean(c.excluded),
+        (readEdits().sentences as unknown as Array<{ chapterId: number; text: string }>)
+          .filter((s) => s.chapterId === c.id)
+          .map((s) => s.text)
+          .join(' '),
+      ],
+    );
+  const restart = async (): Promise<void> => {
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(MANUSCRIPT_ID);
+  };
+  const saveDetails = () =>
+    request(app)
+      .put(`/api/books/${bookId}/state`)
+      .send({
+        slice: 'state',
+        patch: {
+          title: TITLE,
+          author: AUTHOR,
+          series: SERIES,
+          seriesPosition: null,
+          isStandalone: true,
+          tags: ['restored'],
+          language: null,
+        },
+      });
+  const replay = async (): Promise<void> => {
+    const { replayRestructureEditsJournal } = await import(
+      '../workspace/restructure-edits-journal.js'
+    );
+    await replayRestructureEditsJournal(bookDir, bookId);
+  };
+  const lose = async (): Promise<void> => {
+    rmSync(statePath());
+    expect((await saveDetails()).status).toBe(200);
+  };
+  const damage = async (): Promise<void> => {
+    writeFileSync(statePath(), '{ torn');
+    expect((await saveDetails()).status).toBe(200);
+  };
+  const ORDERS = {
+    '(a) lose, save, replay': [lose, replay],
+    '(b) replay, lose, save': [replay, lose],
+    '(c) damage, save, replay': [damage, replay],
+  };
+  const MOMENTS = ['state written', 'copy written', 'sentences written', 'journal cleared'];
+
+  /* Red when: the copy is written only after the sentences, or (order b) the replay writes none. */
+  it.each([
+    ['reorder', 'reorder', { order: [3, 1, 2] }],
+    ['merge', 'merge', { chapterIds: [1, 2] }],
+    ['split', 'split', { chapterId: 2, afterSentenceId: 1 }],
+    ['exclude', 'exclude', { chapterIds: [1], excluded: true }],
+    ['rename', '1/rename', { title: 'Opening' }],
+  ] as const)('%s: stopped at any point, chapters and sentences still match', async (_n, op, body) => {
+    const stopped = await mkdtemp(join(tmpdir(), 'audiobook-stopped-'));
+    const taken = new Map<string, string>();
+    const before = pairs();
+    let changing = false;
+    spy.moment = (name) => {
+      /* Only the change's own state write has its journal on disk. */
+      if (name === 'state written') changing ||= existsSync(journalPath());
+      if (!changing || taken.has(name)) return;
+      const to = join(stopped, String(taken.size));
+      cpSync(bookDir, to, { recursive: true });
+      taken.set(name, to);
+    };
+    try {
+      const res = await request(app).post(`/api/books/${bookId}/chapters/${op}`).send(body);
+      expect(res.status).toBe(200);
+      spy.moment = null;
+      expect([...taken.keys()].sort()).toEqual([...MOMENTS].sort());
+      const after = pairs();
+      expect(after).not.toEqual(before);
+
+      const wrong: string[] = [];
+      for (const [moment, copy] of taken) {
+        for (const [order, steps] of Object.entries(ORDERS)) {
+          rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          cpSync(copy, bookDir, { recursive: true });
+          rmSync(cachePath, { force: true });
+          await restart();
+          for (const step of steps) await step();
+          const now = JSON.stringify(pairs());
+          if (now !== JSON.stringify(before) && now !== JSON.stringify(after)) {
+            wrong.push(`${moment} ${order}: ${now}`);
+          }
+        }
+      }
+      expect(wrong).toEqual([]);
+    } finally {
+      rmSync(stopped, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
+  /* Red when: the copy rotates the slots, or differs from the new main file. */
+  it('a healthy change differs only in .bak.1, which equals the new state.json', async () => {
+    expect((await reorder()).status).toBe(200);
+    const first = readFileSync(statePath(), 'utf8');
+    expect((await reorder()).status).toBe(200);
+    expect(JSON.parse(readFileSync(`${statePath()}.bak.1`, 'utf8'))).toEqual(
+      JSON.parse(readFileSync(statePath(), 'utf8')),
+    );
+    expect(chapterList(`${statePath()}.bak.2`)).toEqual(
+      (JSON.parse(first) as { chapters: unknown }).chapters,
+    );
+    expect(readdirSync(stateDir()).filter((n) => n.includes('.tmp-'))).toEqual([]);
+  });
+
+  /* Red when: a failed copy stops the sentences or fails the request. */
+  it('a copy that fails once does not stop the change, and is logged once', async () => {
+    const warn = vi.spyOn(console, 'warn');
+    try {
+      spy.copyRenameFails = 1;
+      expect((await reorder()).status).toBe(200);
+      expect(spy.copyRenameFails).toBe(0);
+      expectPaired();
+      expect(existsSync(journalPath())).toBe(false);
+      const logged = warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('[state-copy]'));
+      expect(logged).toEqual([expect.stringContaining(bookId)]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

@@ -108,6 +108,7 @@ import {
 import { safeSegment } from '../util/safe-path.js';
 import {
   readCurrentStateJson,
+  saveMatchingStateCopy,
   StateFileHiddenError,
   writeStateJsonAtomic,
 } from '../workspace/state-migrate.js';
@@ -1126,7 +1127,8 @@ async function applyRestructureClaimed(
 
     // Write order: relabel journal -> manuscript-hints.json -> edits journal -> state.json
     // (rotating backup, stamped with `relabelJid` in the same atomic write) ->
-    // manuscript-edits.json -> edits journal cleared -> in-memory hints -> relabel cursor
+    // the same state again to `.bak.1` (#6929, best-effort) -> manuscript-edits.json ->
+    // edits journal cleared -> in-memory hints -> relabel cursor
     // `state-landed` and its roll-forward (the audio) -> analysis cache.
     // The relabel journal's rollback window is the journal plus the hints: a failed state write
     // restores the hints and removes the journal; once state.json has landed it only rolls forward.
@@ -1187,12 +1189,16 @@ async function applyRestructureClaimed(
           nonce: remapNonce,
         });
       }
-      await writeStateJsonAtomic(stateJsonPath(bookDir), {
+      const landed = {
         ...result.state,
         language: result.state.language ?? null,
         ...(relabelJournal ? { relabelJid: relabelJournal.jid } : {}),
-      });
+      };
+      await writeStateJsonAtomic(stateJsonPath(bookDir), landed);
       stateLanded = true;
+      /* #6929 -- before the sentences: a stop between the two must not leave `.bak.1` on the
+         old chapter list beside new sentences. */
+      await saveMatchingStateCopy(stateJsonPath(bookDir), landed);
     } catch (err) {
       /* The state write (or a write before it) failed: restore the hints, as today a failed state
          write answers having changed nothing the restructure wrote. The journal's own unlink takes

@@ -65,6 +65,9 @@
    children of #4227), and the registration of an analysis run (#3506 pass 3).
    Reads never replay a journal.
 
+   A replay that passes guard c also writes that state to `state.json.bak.1`
+   before it reads the sentences, as the route does (#6929).
+
    Lock order (CLAUDE.md): book-op -> restructure-gate -> book -> state-json. The
    caller already holds book-op and the gate; replay takes `book` (re-entrant)
    then `state-json`, under which it does plain file operations only.
@@ -97,7 +100,12 @@ import {
 } from './restructure.js';
 import { writeJsonAtomic } from './state-io.js';
 import { existsOnRecheck, onRecheck } from './rename-optional.js';
-import { readCurrentStateJson, StateFileHiddenError, stateHiddenMessage } from './state-migrate.js';
+import {
+  readCurrentStateJson,
+  saveMatchingStateCopy,
+  StateFileHiddenError,
+  stateHiddenMessage,
+} from './state-migrate.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
 import type { BookStateJson } from './scan.js';
 
@@ -260,6 +268,11 @@ export async function replayRestructureEditsJournal(
           (c, i) => c.id === journal.chapters[i]!.id && c.uuid === journal.chapters[i]!.uuid,
         );
       if (!matches) return discard('state.json did not land or chapters changed');
+      /* #6929 -- the stopped change may not have copied it; do so before the sentences move. */
+      await saveMatchingStateCopy(stateJsonPath(bookDir), {
+        ...state,
+        language: state.language ?? null,
+      });
 
       // d. are the edits still the pre-restructure ones?
       const editsRead = (await onRecheck(async () => {

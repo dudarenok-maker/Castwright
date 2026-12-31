@@ -165,7 +165,7 @@ const G1_ALLOWED = new Map<string, { writes: number; why: string }>([
     'workspace/restructure-edits-journal.ts',
     {
       writes: 2,
-      why: 'writes the restructure edits journal (restructureEditsJournalPath) and the replayed manuscript-edits.json — never state.json; its stateJsonPath( uses are the withStateJsonLock key and reads (an existence look, the refusal sentence); state.json is only read, never written.',
+      why: 'writes the restructure edits journal (restructureEditsJournalPath) and the replayed manuscript-edits.json — never state.json; its stateJsonPath( uses are the withStateJsonLock key, reads (an existence look, the refusal sentence) and the path of the matching .bak.1 copy (#6929); state.json is only read, never written.',
     },
   ],
   [
@@ -279,7 +279,8 @@ const G3_STATE_SITES: Record<string, number> = {
   'import/scan-import-folder.ts': 4,
   'routes/analysis.ts': 2,
   'routes/book-state.ts': 9,
-  'routes/chapters-restructure.ts': 2,
+  /* 3rd (#6929): the path of the matching `.bak.1` copy after the state write. */
+  'routes/chapters-restructure.ts': 3,
   'routes/exports-portable.ts': 1,
   'routes/generation.ts': 1,
   'routes/import.ts': 2,
@@ -299,8 +300,9 @@ const G3_STATE_SITES: Record<string, number> = {
   'workspace/library-cast-scan.ts': 1,
   'workspace/move-relist.ts': 2,
   /* 2nd and 3rd (#6856): the replay's is-it-really-gone look and the kept
-     journal's refusal sentence -- reads, not write sites. */
-  'workspace/restructure-edits-journal.ts': 3,
+     journal's refusal sentence -- reads, not write sites. 4th (#6929): the replay's
+     matching `.bak.1` copy of the state it just read -- never state.json itself. */
+  'workspace/restructure-edits-journal.ts': 4,
   'workspace/revisions-store.ts': 1,
   'workspace/scan.ts': 4,
   'workspace/series-cast-scan.ts': 2,
