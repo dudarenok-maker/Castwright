@@ -119,6 +119,7 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 
 ## 🛠️ Fixes
 
+- **Two first designs of one character, made at once in two books of a series, end on one voice (#6897).** A first design with no voice to copy gives the other books its `voiceUuid` only when it lands. A second design that took its uuid before that made its own, so the books kept two voices; one whose render was still running when the first landed was refused with a "voice changed" error. A series mint now stays findable until its design ends, and the share tells a running design about its new key.
 - **Chinese: a storyteller's phrase or a mentioned word is no longer speech (#6720).** `却说` / `话说` / `且说` before a day or a full name no longer count as a verb of saying, and a short quoted `…字` behind a word of thinking or mentioning (also with a pointing word between), what is written on paper, a letter, a cover, a stele or a sign (not a wall, a gate, cloth or a screen, where voices come from), or a clause-opening pointing word that is followed by `用得` / `用的` stays narration. The word kept with the narrator is read neither as a verb of saying nor as a cast name for the lines beside it. A word newly kept with the narrator still ends the tag of the line beside it, so a name behind it does not take that line. A verb of sound (`脱口`, `吼`, `嚷` and the like) anywhere in the sentence keeps it speech.
 
 
