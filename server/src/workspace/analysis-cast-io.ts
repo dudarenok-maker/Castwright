@@ -70,7 +70,10 @@ import {
   overlayPlanOntoCast,
   remapSentenceIds,
   rerouteDeletedTargets,
+  addedOnce,
+  genderCorrected,
   userOwnedFingerprint,
+  withWrittenGender,
 } from '../store/plan-overlay.js';
 import type {
   MatchHistory,
@@ -280,22 +283,27 @@ const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON
     changed by the user -> `added-once`; a row this write dropped -> `added-once`
     (never re-added); a row this write changed keeps `run-owned` (its `by` tag too) with the
     fingerprint of what was just written. A row this write leaves alone keeps its
-    entry. Returns a new ledger. */
+    entry. #6889: a gender this write changed is recorded on the entry, `added-once` or not.
+    Returns a new ledger. */
 export function refreshLedger(ledger: RunAddedLedger, before: Rows, after: Rows): RunAddedLedger {
   const out: RunAddedLedger = { ...ledger };
   const was = new Map(before.map((r) => [r.id, r]));
   const now = new Map(after.map((r) => [r.id, r]));
   for (const [id, entry] of Object.entries(ledger)) {
-    if (entry.state !== 'run-owned') continue;
     const prev = was.get(id);
     if (!prev) continue;
     const next = now.get(id);
-    if (!next || userOwnedFingerprint(prev) !== entry.fp) {
-      out[id] = { state: 'added-once' };
+    const e = next ? withWrittenGender(entry, prev, next) : entry;
+    if (e.state !== 'run-owned') {
+      out[id] = e;
+      continue;
+    }
+    if (!next || userOwnedFingerprint(prev) !== e.fp) {
+      out[id] = addedOnce(e);
       continue;
     }
     const fp = userOwnedFingerprint(next);
-    if (fp !== entry.fp) out[id] = { ...entry, fp };
+    if (fp !== e.fp) out[id] = { ...e, fp };
   }
   return out;
 }
@@ -436,7 +444,7 @@ export async function materialisePriorAtRunStart(a: {
       const opts = await readHealOpts(a.bookDir, a.runOwnedIds);
       const pruned = rows;
       const healed = await withCharacterAudio(a.bookDir, pruned, undefined, (hasAudio) =>
-        dedupePriorCastByName(pruned, a.bookId, { ...opts, hasAudio }),
+        dedupePriorCastByName(pruned, a.bookId, { ...opts, hasAudio, userGender: (c) => genderCorrected(a.ledger[c.id], c) }),
       );
       rows = healed.cast;
       questions = healed.questions;

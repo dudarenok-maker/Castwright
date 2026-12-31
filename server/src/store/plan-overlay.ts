@@ -63,6 +63,24 @@ export function userOwnedFingerprint(row: Record<string, unknown>): string {
   return createHash('sha256').update(JSON.stringify(canonical(owned))).digest('hex');
 }
 
+/** #6889 - `entry` made `added-once`; it keeps the gender the app wrote. */
+export function addedOnce(entry: LedgerEntry | undefined): LedgerEntry {
+  return entry?.gender === undefined ? { state: 'added-once' } : { state: 'added-once', gender: entry.gender };
+}
+
+/** #6889 - `entry` after the app itself wrote the row: a gender that write changed is recorded. */
+export function withWrittenGender(entry: LedgerEntry, before: object | undefined, after: object): LedgerEntry {
+  const was = (before as Rec | undefined)?.gender;
+  const { gender } = after as Rec;
+  return typeof gender === 'string' && gender !== was ? { ...entry, gender } : entry;
+}
+
+/** #6889 - the user changed the row's gender: it is not the one the app last wrote. */
+export function genderCorrected(entry: LedgerEntry | undefined, row: object): boolean {
+  const { gender } = row as Rec;
+  return entry?.gender !== undefined && !isAbsent(gender) && gender !== entry.gender;
+}
+
 type CrossBookDecline = { bookId: string; characterId: string; origin?: 'inherited' | 'user' };
 
 /** Cross-book entries only: a same-book entry (bare string, no `bookId`, or the
@@ -113,7 +131,7 @@ function sameVoice(a: Rec, b: Rec): boolean {
     Every other field keeps the first row's value. */
 function collapseInto(base: Rec, other: Rec): Rec {
   const out: Rec = { ...base };
-  if (takesKnownGender({ id: String(base.id), gender: base.gender }, other.gender, [], () => false)) out.gender = other.gender;
+  if (takesKnownGender({ id: String(base.id), gender: base.gender }, other.gender, [String(base.id), String(other.id)], () => false)) out.gender = other.gender;
   if (typeof base.lines === 'number' && typeof other.lines === 'number') out.lines = base.lines + other.lines;
   if (Array.isArray(base.scenes) || Array.isArray(other.scenes)) {
     const seen = new Set<string>();
@@ -295,9 +313,9 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
   otherLedger?: RunAddedLedger;
   /** #6889 - is there audio of this character (`readCharacterAudio`)? */
   hasAudio: (id: string) => boolean;
-  /** #6889 - persist only: each analyzer row before the dedup, with the gender the analyzer gave it
-      and the id of the row it was merged `into` (its own id when it was not). */
-  analysed?: ReadonlyArray<{ id: string; gender?: unknown; into: string }>;
+  /** #6889 - persist only: each analyzer row before the dedup, with the id of the row it was merged
+      `into` (its own id when it was not). */
+  analysed?: ReadonlyArray<{ id: string; into: string }>;
 }): {
   characters: Array<C | PriorRow>;
   ledger: RunAddedLedger;
@@ -376,7 +394,7 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
       if (t === null || t === c.id || !currentById.has(t)) {
         const landing = narratorLanding(c, d);
         if (!landing) {
-          if (ledger[c.id]?.state === 'run-owned') ledger[c.id] = { state: 'added-once' };
+          if (ledger[c.id]?.state === 'run-owned') ledger[c.id] = addedOnce(ledger[c.id]);
           gone(c.id);
           continue;
         }
@@ -418,13 +436,13 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
       if (nl.length > 0) out.notLinkedTo = nl;
       else delete out.notLinkedTo;
       added.push(out);
-      ledger[target] = { state: 'run-owned', fp: userOwnedFingerprint(out) };
+      ledger[target] = withWrittenGender({ state: 'run-owned', fp: userOwnedFingerprint(out) }, undefined, out);
       continue;
     }
     const cur = currentById.get(target) as Rec;
     const entry = ledger[target];
     if (entry?.state === 'run-owned' && userOwnedFingerprint(cur) !== entry.fp) {
-      ledger[target] = { state: 'added-once' };
+      ledger[target] = addedOnce(entry);
     }
     const untouched = untouchedRow(cur as PriorRow) && !NARRATOR_CHARACTER_IDS.includes(target);
     const out: Rec = { ...cur };
@@ -468,18 +486,15 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
     /* #6889 - the user corrected the gender of one of the merged rows: the entry that has the lines
        takes it, and so does every other of these rows that stays on disk, so the next run start can
        join them. Two different corrections are two people: nothing changes. */
-    const edited = members.flatMap((x) => {
-      const disk = currentById.get(x.id);
-      return disk && isRunRow(x.id) && !untouchedRow(disk) ? [{ disk, analysed: x.gender }] : [];
-    });
-    const corrected = new Set(
-      edited.filter((e) => !isAbsent(e.disk.gender) && e.disk.gender !== e.analysed).map((e) => e.disk.gender),
-    );
+    const onDisk = members.flatMap((x) => currentById.get(x.id) ?? []);
+    const corrected = new Set(onDisk.filter((r) => genderCorrected(input.ledger[r.id] ?? input.otherLedger?.[r.id], r)).map((r) => r.gender));
     if (corrected.size === 1 && !isNarratorId(target) && !ids.some(input.hasAudio)) {
       const [gender] = corrected;
       out.gender = gender;
-      for (const { disk } of edited) {
-        if (disk.id !== target && disk.gender !== gender) written.set(disk.id, { ...disk, gender });
+      for (const r of onDisk) {
+        if (r.id === target || r.gender === gender || !isRunRow(r.id) || untouchedRow(r)) continue;
+        written.set(r.id, { ...r, gender });
+        if (ledger[r.id]) ledger[r.id] = withWrittenGender(ledger[r.id], r, { gender });
       }
     }
     /* R47: a code-seeded default narrator name ("Narrator", or any language's
@@ -490,8 +505,10 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
     }
     out.aliases = addAliases(out.name, cur.aliases, [row.name, ...((row.aliases as unknown[]) ?? [])]);
     written.set(target, out);
-    const after = ledger[target];
-    if (after?.state === 'run-owned') ledger[target] = { ...after, fp: userOwnedFingerprint(out) };
+    if (ledger[target]) {
+      const after = withWrittenGender(ledger[target], cur, out);
+      ledger[target] = after.state === 'run-owned' ? { ...after, fp: userOwnedFingerprint(out) } : after;
+    }
   }
 
   const characters: Array<C | PriorRow> = [];
@@ -510,7 +527,7 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
         delete ledger[cur.id];
         continue;
       }
-      ledger[cur.id] = { state: 'added-once' };
+      ledger[cur.id] = addedOnce(entry);
     }
     characters.push(cur);
     carriedForward.push(typeof cur.name === 'string' ? { id: cur.id, name: cur.name } : { id: cur.id });

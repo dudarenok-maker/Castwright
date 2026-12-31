@@ -416,6 +416,27 @@ describe('dedupePriorCastByName — series links and a known gender (#6889)', ()
   });
 
   it.each([
+    ['', {}],
+    [' and a profile save made it `tuned`', { voiceState: 'tuned' }],
+  ])('no question points at the entry without link and voice, though it has the most lines%s', (_label, over) => {
+    const prior = [linked('p1', 'A', 'va', { voiceState: 'reused' }), linked('p2', 'B', 'vb', { voiceState: 'reused' }), row('p3', { lines: 9, ...over })];
+    const pairs = dedupePriorCastByName(prior, undefined, quiet).questions.map((q) => [q.sourceId, q.targetId]);
+    expect(pairs.filter((p) => p.includes('p3'))).toEqual([['p3', 'p1'], ['p3', 'p2']]);
+  });
+
+  it('a question points at the better voice first, then at more lines', () => {
+    const ask = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+      dedupePriorCastByName([linked('p1', 'A', 'va', a), linked('p2', 'B', 'vb', b)], undefined, quiet).questions[0].targetId;
+    expect(ask({ voiceState: 'locked' }, { lines: 9 })).toBe('p1');
+    expect(ask({}, { lines: 9 })).toBe('p2');
+  });
+
+  it.each([[true, 'neutral'], [false, 'male']])('a `neutral` of the entry that stays, set by the user: %s', (set, gender) => {
+    const prior = [row('p1', { gender: 'neutral', lines: 9 }), row('p2', { gender: 'male' })];
+    expect(dedupePriorCastByName(prior, undefined, { ...quiet, userGender: () => set }).cast[0]).toMatchObject({ id: 'p1', gender });
+  });
+
+  it.each([
     ['answered "not the same person"', {}, { notSamePerson: [{ a: 'pell-a', b: 'pell-b', at: '' }] }],
     ['marked as not linked', { notLinkedTo: ['pell-b'] }, {}],
     ['written by a run that is still open', {}, { skipIds: new Set(['pell-b']) }],

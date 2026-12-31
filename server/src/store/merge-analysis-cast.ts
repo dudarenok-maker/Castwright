@@ -171,6 +171,8 @@ export interface DedupeHealOpts {
   healDisabled?: boolean;
   /** #6889 - is there audio of this character? Absent: not known, so taken as yes. */
   hasAudio?: (id: string) => boolean;
+  /** #6889 - is this row's gender one the user set? Then a `neutral` stays. Absent: not known. */
+  userGender?: (row: CastRecord) => boolean;
 }
 const NO_HEAL_OPTS: DedupeHealOpts = { openSuggestions: [], notSamePerson: [], skipIds: new Set() };
 
@@ -255,6 +257,12 @@ export function dedupePriorCastByName<T extends CastRecord>(
   );
 
   const linesOf = (c: CastRecord): number => (typeof c.lines === 'number' ? c.lines : -1);
+  /* The survivor order: the better voice, then more lines. */
+  const outranks = (a: CastRecord, b: CastRecord): boolean => {
+    const byVoice = priorVoiceRank(a) - priorVoiceRank(b);
+    return byVoice > 0 || (byVoice === 0 && linesOf(a) > linesOf(b));
+  };
+  const hasVoice = (c: CastRecord): boolean => Boolean(c.matchedFrom || c.voiceId || hasBespokeVoice(c));
   const collapsible: T[][] = [];
   for (const named of groups.values()) {
     if (named.length < 2 || groupHoldsBothGenders(named)) continue;
@@ -268,7 +276,10 @@ export function dedupePriorCastByName<T extends CastRecord>(
           groupHasDismissal(pair, dismissed)
         )
           continue;
-        const [source, target] = linesOf(y) > linesOf(x) ? [x, y] : [y, x];
+        /* An accepted merge keeps the target's voice, so the one without a voice is the source,
+           also when a profile save made it `tuned`. */
+        const later = hasVoice(x) === hasVoice(y) ? outranks(y, x) : hasVoice(y);
+        const [source, target] = later ? [x, y] : [y, x];
         questions.push({
           sourceId: source.id,
           targetId: target.id,
@@ -290,9 +301,7 @@ export function dedupePriorCastByName<T extends CastRecord>(
   for (const group of collapsible) {
     let best = group[0];
     for (const row of group.slice(1)) {
-      const rr = priorVoiceRank(row);
-      const br = priorVoiceRank(best);
-      if (rr > br || (rr === br && linesOf(row) > linesOf(best))) best = row;
+      if (outranks(row, best)) best = row;
     }
 
     const survivorName =
@@ -339,7 +348,8 @@ export function dedupePriorCastByName<T extends CastRecord>(
       .sort((x, y) => priorVoiceRank(y) - priorVoiceRank(x));
     if (linked.length) giveSeriesVoice(survivor, linked[0], group.filter((c) => !linked.includes(c)));
     const known = group.find((c) => c.gender === 'male' || c.gender === 'female')?.gender;
-    if (takesKnownGender(best, known, group.map((c) => c.id), opts.hasAudio ?? (() => true))) survivor.gender = known;
+    const takes = takesKnownGender(best, known, group.map((c) => c.id), opts.hasAudio ?? (() => true));
+    if (takes && !opts.userGender?.(best)) survivor.gender = known;
     if (aliases) survivor.aliases = aliases;
     if (notLinkedTo) survivor.notLinkedTo = notLinkedTo;
     if (declinedVoiceFrom?.length) survivor.declinedVoiceFrom = declinedVoiceFrom;

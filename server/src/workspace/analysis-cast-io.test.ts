@@ -317,6 +317,17 @@ describe('materialisePriorAtRunStart', () => {
       }
     });
 
+    it.each([
+      ['the app wrote', 'neutral', 'male', 'male'],
+      ['the user set', 'female', 'neutral', 'female'],
+    ])('a `neutral` that %s: the ledger still tells the app\'s gender from the user\'s', async (_label, wrote, gender, written) => {
+      writeCast([row('ann-1', 'Ann Lee', { gender: 'neutral', lines: 9 }), row('ann-2', 'Ann Lee', { gender: 'male' })]);
+      const ledger: RunAddedLedger = { 'ann-1': { state: 'added-once', gender: wrote }, 'ann-2': { state: 'added-once', gender: 'male' } };
+      const out = await materialisePriorAtRunStart({ bookDir, bookId: BOOK_ID, ...base, ledger });
+      expect(readCast()).toMatchObject([{ id: 'ann-1', gender }]);
+      expect(out.ledger['ann-1']).toEqual({ state: 'added-once', gender: written });
+    });
+
     it('a question that is open already stays as it is', async () => {
       writeCast([linked('ann-1', 'A'), linked('ann-2', 'B')]);
       const open = sug('ann-1', 'ann-2');

@@ -183,6 +183,7 @@ import {
   remapSentenceIds,
   rerouteDeletedTargets,
   retargetPlanForMerge,
+  addedOnce,
   userOwnedFingerprint,
 } from '../store/plan-overlay.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
@@ -1215,7 +1216,7 @@ export function dedupAndPrepare(
   rewrites: Record<string, string>;
   suggestions: StoredSuggestion[];
   preDedupSentences: { id: number; chapterId: number; characterId: string }[];
-  preDedupRoster: { id: string; name: string; gender?: string }[];
+  preDedupRoster: { id: string; name: string }[];
   /** Plan 291 (#4031) - the dedup's `new`+`new` merges, for `rekeyPlanForMergedNew`. */
   mergedNew: MergedNewGroup[];
 } {
@@ -1225,7 +1226,7 @@ export function dedupAndPrepare(
     chapterId: s.chapterId,
     characterId: s.characterId,
   }));
-  const preDedupRoster = characters.map((c) => ({ id: c.id, name: c.name, gender: c.gender }));
+  const preDedupRoster = characters.map((c) => ({ id: c.id, name: c.name }));
 
   const dd = dedupeRosterByName(characters, sentences, { language, constraints });
   const rewrittenSentences = sentences.map((s) =>
@@ -1436,10 +1437,10 @@ export function subsetCompletedAddedOnce(out: {
   const written = persistWrittenIds(out);
   const res: RunAddedLedger = {};
   for (const [id, e] of Object.entries(out.ledger)) {
-    if (e.state === 'added-once' || written.has(id)) res[id] = { state: 'added-once' };
+    if (e.state === 'added-once' || written.has(id)) res[id] = addedOnce(e);
   }
   for (const [id, e] of Object.entries(out.mainLedger ?? {})) {
-    if (e.state === 'run-owned' && e.by === 'subset' && written.has(id)) res[id] = { state: 'added-once' };
+    if (e.state === 'run-owned' && e.by === 'subset' && written.has(id)) res[id] = addedOnce(e);
   }
   return res;
 }
@@ -1770,7 +1771,7 @@ function plannedPersistArgs(a: {
       ? []
       : [...planSuggestionsFor(plan, a.roster, a.prior), ...pruneSuggestionsToRoster(a.dd.suggestions, a.roster)],
     driftRefused,
-    analysed: a.dd.preDedupRoster.map((c) => ({ id: c.id, gender: c.gender, into: a.dd.rewrites[c.id] ?? c.id })),
+    analysed: a.dd.preDedupRoster.map((c) => ({ id: c.id, into: a.dd.rewrites[c.id] ?? c.id })),
     ...(a.ledgers.kind === 'main'
       ? { ledger: a.cache.addedRows ?? {}, runAddedPairs: a.cache.runAddedPairs ?? [] }
       : {
@@ -10147,16 +10148,16 @@ async function runMainAnalyzerJobBody(
            pass 3 P3-1): unchanged, it is already on disk, or a route (a merge)
            deleted it mid-run and it stays deleted. */
         const writtenIds = new Set((persisted?.characters ?? []).map((c) => c.id));
-        const addedOnce: Record<string, LedgerEntry> = {};
+        const sticky: Record<string, LedgerEntry> = {};
         for (const [k, e] of Object.entries(persisted?.ledger ?? {})) {
-          if (e.state === 'run-owned' ? writtenIds.has(k) : true) addedOnce[k] = { state: 'added-once' };
+          if (e.state === 'run-owned' ? writtenIds.has(k) : true) sticky[k] = addedOnce(e);
         }
-        cache.addedRows = Object.keys(addedOnce).length > 0 ? addedOnce : undefined;
+        cache.addedRows = Object.keys(sticky).length > 0 ? sticky : undefined;
         delete cache.runAddedPairs;
         await mutateAnalysisCache(manuscriptId, {
           fields: { takesPersisted: true, confirmReached: true },
           clearLedger: true,
-          ledger: ledgerDelta(ledgerBeforePersist, addedOnce, persisted ? persistWrittenIds(persisted) : undefined),
+          ledger: ledgerDelta(ledgerBeforePersist, sticky, persisted ? persistWrittenIds(persisted) : undefined),
           ...rerouteDeletedTakesPatch(persisted),
         });
       }

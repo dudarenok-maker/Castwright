@@ -14,9 +14,8 @@
 import { normaliseForMatch } from '../util/text-match.js';
 import { normaliseNameKey } from '../util/safe-id.js';
 import { NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
-import { FEMALE_BUCKET_ID, MALE_BUCKET_ID } from '../analyzer/fold-minor-cast.js';
 import { notLinkedToId } from './not-linked-to-scope.js';
-import { surnameTolerantMatch, unionNotLinkedTo } from './cast-name-match.js';
+import { isCatchAllId, surnameTolerantMatch, unionNotLinkedTo } from './cast-name-match.js';
 import type {
   FreshRow,
   JoinTier,
@@ -33,7 +32,6 @@ import type {
 const byId = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
 
 const isNarratorId = (id: string): boolean => NARRATOR_CHARACTER_IDS.includes(id);
-const isCatchAllId = (id: string): boolean => id === MALE_BUCKET_ID || id === FEMALE_BUCKET_ID;
 
 const nameOf = (row: object): string => {
   const name = (row as { name?: unknown }).name;

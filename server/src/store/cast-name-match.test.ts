@@ -58,6 +58,12 @@ describe('giveSeriesVoice (#6889)', () => {
     expect(given(over)).toEqual({ ...from, id: 'n', ...kept });
   });
 
+  it.each([['linkedVoice', true], ['sharedVoiceId', 's1'], ['ownVoiceId', 'o1']])('the mark %s goes with the voice', (mark, value) => {
+    const target: Record<string, unknown> = { id: 'n' };
+    giveSeriesVoice(target, { ...from, [mark]: value });
+    expect(target).toEqual({ ...from, id: 'n', [mark]: value });
+  });
+
   it.each([
     ['a voiceId', { voiceId: 'own' }],
     ['a voiceUuid', { voiceUuid: 'own' }],
@@ -90,6 +96,10 @@ describe('takesKnownGender (#6889)', () => {
 
   it('never the narrator', () => {
     expect(takesKnownGender({ id: 'narrator', gender: 'neutral' }, 'male', [], nobody)).toBe(false);
+  });
+
+  it.each(['unknown-male', 'unknown-female'])('not when %s is one of the merged entries: its gender is not known', (id) => {
+    expect(takesKnownGender({ id: 'n', gender: 'neutral' }, 'male', [id, 'n'], nobody)).toBe(false);
   });
 
   it.each(['n', 'o'])('not when there is audio of %s, one of the merged entries', (id) => {

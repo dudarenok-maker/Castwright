@@ -252,16 +252,20 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > - The run-start clean-up can keep the edited row and drop the linked one (every profile save writes
 >   `voiceState: 'tuned'`). The row that stays then takes the dropped row's link and voice, by the
 >   same `giveSeriesVoice` rule. A refusal on any unlinked row of the group stops it.
-> - A gender the user corrected on either row (the row on disk differs from what the analyzer said)
->   goes to the row that has the lines, and to the other edited row, so the next clean-up can join
->   the two. Two different corrections leave both rows as they are.
+> - A gender the user corrected on either row goes to the row that has the lines, and to the other
+>   one if that stays on disk, so the next clean-up can join the two. Two different corrections leave
+>   both rows as they are. Corrected means: the gender on disk is not the one the app last wrote,
+>   which the row's ledger entry records (`LedgerEntry.gender`, `genderCorrected`). What the analyzer
+>   says now does not count, because it can change by itself. A row without that record (no run added
+>   it, or an older version did) is not corrected.
 > A `neutral` and a known-gender row linked to different earlier entries were merged silently by the
 > run-start heal at the second analysis before #6853, dropping one voice. They now stay two entries,
 > both voices kept, with one merge suggestion until the user answers (owner decision, 2026-12-31).
 > This includes a link to an id that an earlier book has since merged away. The heal reads the links
 > too (#6889): rows linked to different earlier entries stay apart, and the heal adds the suggestion
 > when none is open and the pair is not answered. If the suggestions cannot be read, nothing is
-> merged and nothing is written to them.
+> merged and nothing is written to them. The question points at the row with a link or a voice, then
+> at the better voice, then at the one with more lines.
 > Known limit: while that question is open, an analysis that finds both again under new ids adds two
 > more entries with questions (2, 4, 6 entries with 1, 6, 15 questions). Merging the pair stops it.
 > Dismissing the question does not.
@@ -273,9 +277,12 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > of any of the merged rows (`takesKnownGender`), because the change would raise `Gender` drift on
 > the rendered chapters. Audio means any take in the book's `audio/` folder that names the character,
 > kept earlier takes included; what cannot be read counts as audio (`readCharacterAudio`). A gender
-> corrected between two runs follows the same rule. Never the narrator.
-> Known limit: `cast.json` does not say who set a gender, so the heal and a merge cannot tell a
-> `neutral` the user chose from the analyzer's, and replace both.
+> corrected between two runs follows the same rule. Never the narrator, and never from or to
+> `unknown-male` / `unknown-female`, which also hold people whose gender is not known.
+> Known limits: a merge the user makes replaces a `neutral` the user chose too. The heal keeps one
+> only when the row's ledger entry shows that the user set it. After a correction to `neutral` on
+> the second row, the next analysis can write the analyzer's gender on the row with the lines once
+> more; the heal after it joins the two as `neutral`.
 >
 > **Shipped fix** (subagent-driven TDD, 12 tasks, 3× adversarially reviewed spec +
 > opus whole-branch review): a finalization `dedupeRosterByName` pass — **Tier-1**

@@ -1273,8 +1273,15 @@ describe('cast-merge — single matcher (#4031 Task 13)', () => {
       expect((await merge(at.src, at.tgt)).status).toBe(200);
       expect(castRow(at.tgt)!.gender).toBe(expected);
     } finally {
-      if (who) rmSync(audio, { recursive: true, force: true });
+      if (who) rmSync(audio, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
+  });
+
+  it('#6889: a `neutral` target takes no gender from "Unknown male"', async () => {
+    const tgt = `g-tgt-${uniq()}`;
+    seedRows([row('unknown-male', { gender: 'male' }), row(tgt, { gender: 'neutral' })]);
+    expect((await merge('unknown-male', tgt)).status).toBe(200);
+    expect(castRow(tgt)!.gender).toBe('neutral');
   });
 
   it("a merge unions the source's declines but never a same-book one naming either row", async () => {

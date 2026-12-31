@@ -1,7 +1,11 @@
 /* Name/decline comparators shared by the cast merge and the single re-analysis
    matcher (#4031). A leaf: imports nothing from store/. */
 
+import { FEMALE_BUCKET_ID, MALE_BUCKET_ID } from '../analyzer/fold-minor-cast.js';
 import { NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
+
+/** The catch-all entries "Unknown male" and "Unknown female". */
+export const isCatchAllId = (id: string): boolean => id === MALE_BUCKET_ID || id === FEMALE_BUCKET_ID;
 
 /** Surname-tolerant name comparison for the name-fallback (#2536). Two
     normalised names match when identical (unchanged exact behaviour) OR one is
@@ -163,7 +167,8 @@ export function giveSeriesVoice(target: Rec, from: Rec, also: ReadonlyArray<Rec>
 }
 
 /** #6853 — `neutral` means the text did not say, so a known gender replaces it, but never on the
-    narrator and (#6889) not once there is audio of one of the merged entries `ids`. */
+    narrator and (#6889) not once there is audio of one of the merged entries `ids`. A catch-all
+    also holds people whose gender is not known, so its own gender is none. */
 export function takesKnownGender(
   row: { id: string; gender?: unknown },
   gender: unknown,
@@ -174,6 +179,7 @@ export function takesKnownGender(
     row.gender === 'neutral' &&
     (gender === 'male' || gender === 'female') &&
     !NARRATOR_CHARACTER_IDS.includes(row.id) &&
+    !ids.some(isCatchAllId) &&
     !ids.some(hasAudio)
   );
 }

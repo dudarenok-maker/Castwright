@@ -1380,6 +1380,15 @@ describe('#4031 main job: cache saves and rolls are additive (Task 19)', { timeo
       });
       expect(out).toEqual({ 'own-w': { state: 'added-once' }, 'own-del': { state: 'added-once' }, 'sub-w': { state: 'added-once' } });
     });
+    it('#6889: subsetCompletedAddedOnce keeps the gender each entry records', () => {
+      const out = subsetCompletedAddedOnce({
+        characters: [{ id: 'own' }, { id: 'sub' }],
+        carriedForward: [],
+        ledger: { own: { ...ro('1'), gender: 'male' } },
+        mainLedger: { sub: { ...ro('2', 'subset'), gender: 'female' } },
+      });
+      expect(out).toEqual({ own: { state: 'added-once', gender: 'male' }, sub: { state: 'added-once', gender: 'female' } });
+    });
     it('refreshLedger keeps the by tag when it refreshes a fingerprint', () => {
       const row = { id: 'x', name: 'X' };
       const next = { id: 'x', name: 'X', aliases: ['Ex'] };

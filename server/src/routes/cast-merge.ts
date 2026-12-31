@@ -34,7 +34,7 @@ import { loadCastMerges, saveCastMerges, appendManualEntry } from '../store/cast
 import { retireCharacterId, CastIdHistoryUnreadableError } from '../store/cast-id-history.js';
 import { removeSuggestionPairsLocked } from '../store/cast-merge-suggestions.js';
 import { clearNotLinkedEdgesForDroppedRejectionsLocked } from '../store/not-linked-edges.js';
-import { retargetPlanForMerge } from '../store/plan-overlay.js';
+import { retargetPlanForMerge, withWrittenGender } from '../store/plan-overlay.js';
 import { sliceRevision, type SliceRevision } from '../workspace/slice-revision.js';
 import { takesKnownGender, unionKeepingUserMarks } from '../store/cast-name-match.js';
 import { withCharacterAudio } from '../audio/character-audio.js';
@@ -193,6 +193,7 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
          - lines/scenes: recomputed below once we know the remapped sentence
            set. Stored on the merged Character at the end. */
     const merged: CharacterOutput = { ...target };
+    const genderBefore = { gender: target.gender };
 
     /* Aliases — keep target's, then source.name (the new alias), then
        anything source had already learned. Drop target.name itself (no point
@@ -440,6 +441,9 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
         remapCharacterIds: { [sourceId]: targetId },
         ledger: { [sourceId]: null },
         transform: (c) => {
+          /* #6889 - a gender this merge gave the target is the app's, not a correction. */
+          const entry = c.addedRows?.[targetId];
+          if (entry) c = { ...c, addedRows: { ...c.addedRows, [targetId]: withWrittenGender(entry, genderBefore, merged) } };
           if (!c.matchPlan) return c;
           if (!sourceIsBucket) return { ...c, matchPlan: retargetPlanForMerge(c.matchPlan, sourceId, targetId) };
           const decisions = Object.fromEntries(

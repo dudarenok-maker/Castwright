@@ -106,6 +106,9 @@ owner: null
      with that stored fingerprint:
      - a mismatch makes the row `added-once` (sticky, never deleted);
      - after the write, the fingerprint of what was just written is recorded.
+   - The entry also holds the gender the app last wrote on the row (#6889), kept through
+     `added-once`. Every app write that changes the gender records it, the merge route's included,
+     so a gender on disk that differs is the user's. An entry without it tells nothing.
    - The job's own rewrites (palette colour, linker stamps, aliases) therefore never read as user
      changes, and no field exclusion list is needed. Only server routes change disk mid-run
      (invariant 7), so a mismatch is a real user change, such as a route-given voice (A19).
@@ -611,7 +614,7 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
     have been edited, when a run added it and it holds no picked voice and no "Don't reuse" or
     "not the same person" mark for that entry (an engine, a lock or a persona the user set stays,
     #6889); the namesake row must be untouched or still hold the same link and voice on disk. A
-    gender the user corrected on one of the merged rows also reaches the row with the lines, while
+    gender the user corrected (it differs from the ledger's `gender`) on one of the merged rows also reaches the row with the lines, while
     there is no audio (#6889). No voice field is filled from a link the row does not end up with. Two rows
     that collapse into one keep the known gender too. Never the narrator.
   - At persist, `lines` / `scenes` are then recounted from the final sentences for every row,
@@ -705,7 +708,7 @@ export interface MatchInput {
   runToken: string; currentBookId?: string;
 }
 /** Rule-11 ledger. `fp` = fingerprint of the job's LAST write of the row; disk ≠ fp before a write → `added-once` (sticky). */
-export type LedgerEntry = { state: 'run-owned'; fp: string; by?: 'subset' } | { state: 'added-once' }; // by: R35b
+export type LedgerEntry = { state: 'run-owned'; fp: string; by?: 'subset' } | { state: 'added-once' }; // by: R35b; plus gender?: string (#6889)
 export type RunAddedLedger = Record<string, LedgerEntry>;
 export type PlannedRowInfo =
   | { kind: 'join'; priorId: string }
