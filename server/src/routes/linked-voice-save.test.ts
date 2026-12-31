@@ -1229,3 +1229,345 @@ describe('a design leaves the own-voice mark on a kept voice', () => {
     await expectAnalysisLeavesHer('af_heart');
   });
 });
+
+/* Step 5b: a pick or an Auto by voice id. Both books have a Wren with the id `wren`. */
+
+/** As the drawer sends it: the series, and the row it was opened on. */
+const byId = async (title: string, override: Row | null, extra: Row = {}) => {
+  const res = await request(app)
+    .put('/api/voices/wren/override')
+    .send({ override, scope: 'series', bookId: bookId(title), characterId: 'wren', ...extra });
+  expect([200, 204], JSON.stringify(res.body)).toContain(res.status);
+};
+
+const PICKS: Record<string, Row | null> = {
+  'a Kokoro pick': { engine: 'kokoro', name: 'am_adam' },
+  'a Coqui pick': { engine: 'coqui', name: 'Ana Florence' },
+  Auto: null,
+};
+
+const wrenRow = (extra: Row = {}): Row => row('wren', { name: 'Wren', voiceId: 'wren', ...extra });
+const kept = (extra: Row): Row => wrenRow({ ownVoiceId: 'wren', ...extra });
+
+const HERS: Record<string, { her: () => Row; sound: string }> = {
+  'a designed voice': { her: () => kept(qwen('wren-uuid')), sound: 'WREN-VOICE' },
+  'a My voice': { her: () => kept(libSlot), sound: 'LIB-VOICE' },
+  'a Kokoro voice': { her: () => kept(kokoro('af_heart')), sound: 'af_heart' },
+};
+
+async function namesakes(her: Row, other: Row, later?: Row) {
+  writePt('qwen-bob-uuid', 'BOB-VOICE');
+  writePt('qwen-wren-uuid', 'WREN-VOICE');
+  writePt('qwen-lib-1', 'LIB-VOICE');
+  await libraryEntry();
+  writeBook(BOB, 1, [other]);
+  writeBook(WREN, 2, [her]);
+  if (later) writeBook(LATER, 3, [later]);
+}
+
+/** A row linked to the Wren of `book`, with `values` of a voice, all of them lent. */
+const lentBy = (book: string, values: Row, extra: Row = {}): Row =>
+  wrenRow({
+    voiceState: 'reused',
+    matchedFrom: from(book, 'wren'),
+    ...values,
+    linkedVoice: {
+      from: { bookId: bookId(book), characterId: 'wren' },
+      voiceUuid: values.voiceUuid,
+      ttsEngine: values.ttsEngine,
+      slots: values.overrideTtsVoices,
+    },
+    ...extra,
+  });
+
+const otherRow = () => wrenRow(qwen('bob-uuid'));
+const picked = (override: Row | null) => (override ? { [override.engine]: { name: override.name } } : undefined);
+
+describe.each(Object.entries(PICKS))('%s by voice id', (_pick, override) => {
+  it.each(Object.entries(HERS))('row 78: started at the other, she keeps %s', async (_name, hers) => {
+    await namesakes(hers.her(), otherRow());
+    const before = readRow(WREN, 'wren');
+
+    await byId(BOB, override);
+
+    expect(readRow(WREN, 'wren')).toEqual(before);
+    expect(await plays(WREN, 'wren')).toBe(hers.sound);
+    expect(readRow(BOB, 'wren').overrideTtsVoices?.[override?.engine ?? 'qwen']).toEqual(
+      picked(override)?.[override!.engine],
+    );
+  });
+
+  it('row 78: started at her, the other keeps his and her follower goes along', async () => {
+    await namesakes(kept(qwen('wren-uuid')), otherRow(), lentBy(WREN, qwen('wren-uuid')));
+    const other = readRow(BOB, 'wren');
+
+    await byId(WREN, override);
+
+    expect(readRow(BOB, 'wren')).toEqual(other);
+    for (const title of [WREN, LATER]) {
+      expect(readRow(title, 'wren').overrideTtsVoices?.[override?.engine ?? 'qwen']).toEqual(
+        picked(override)?.[override!.engine],
+      );
+    }
+  });
+
+  it('leaves her follower byte for byte when it starts at the other', async () => {
+    await namesakes(kept(qwen('wren-uuid')), otherRow(), lentBy(WREN, qwen('wren-uuid')));
+    const follower = readFileSync(join(bookDir(LATER), '.audiobook', 'cast.json'), 'utf8');
+
+    await byId(BOB, override);
+
+    expect(readFileSync(join(bookDir(LATER), '.audiobook', 'cast.json'), 'utf8')).toBe(follower);
+    expect(await plays(LATER, 'wren')).toBe('WREN-VOICE');
+  });
+
+  it('leaves the other as he is when it starts at her follower', async () => {
+    await namesakes(kept(qwen('wren-uuid')), otherRow(), lentBy(WREN, qwen('wren-uuid')));
+    const other = readRow(BOB, 'wren');
+
+    await byId(LATER, override);
+
+    expect(readRow(BOB, 'wren')).toEqual(other);
+  });
+
+  it('leaves a linked row with a Kokoro voice of her own, beside a lent Qwen voice', async () => {
+    const hers = lentBy(BOB, qwen('bob-uuid'), {
+      ttsEngine: 'kokoro',
+      overrideTtsVoices: { kokoro: { name: 'af_heart' }, qwen: { name: 'qwen-bob-uuid' } },
+    });
+    hers.linkedVoice = {
+      from: hers.linkedVoice.from,
+      voiceUuid: 'bob-uuid',
+      slots: { qwen: { name: 'qwen-bob-uuid' } },
+    };
+    await namesakes(hers, otherRow());
+    const before = readRow(WREN, 'wren');
+
+    await byId(BOB, override);
+
+    expect(readRow(WREN, 'wren')).toEqual(before);
+    expect(await plays(WREN, 'wren')).toBe('af_heart');
+  });
+
+  it('writes a linked row without a mark as before', async () => {
+    await namesakes(
+      wrenRow({ matchedFrom: from(BOB, 'wren'), voiceState: 'reused', ...kokoro('af_heart') }),
+      otherRow(),
+    );
+
+    await byId(BOB, override);
+
+    expect(readRow(WREN, 'wren').overrideTtsVoices?.[override?.engine ?? 'kokoro']).toEqual(
+      picked(override)?.[override!.engine],
+    );
+  });
+
+  it('still reaches all three rows of an old cast with no own-voice mark', async () => {
+    const old = () => wrenRow({ voiceId: 'v_wren', ...kokoro('af_heart') });
+    await namesakes(old(), old(), old());
+
+    const res = await request(app)
+      .put('/api/voices/v_wren/override')
+      .send({ override, scope: 'series', bookId: bookId(BOB), characterId: 'wren' });
+
+    expect([200, 204]).toContain(res.status);
+    for (const title of [BOB, WREN, LATER]) {
+      expect(readRow(title, 'wren').overrideTtsVoices?.[override?.engine ?? 'kokoro']).toEqual(
+        picked(override)?.[override!.engine],
+      );
+    }
+  });
+
+  it('from a tab that names no row, passes over every kept voice', async () => {
+    await namesakes(
+      kept(qwen('wren-uuid')),
+      otherRow(),
+      lentBy(WREN, qwen('wren-uuid')),
+    );
+    const before = [readRow(WREN, 'wren'), readRow(LATER, 'wren')];
+
+    await byId(BOB, override, { characterId: undefined });
+
+    expect([readRow(WREN, 'wren'), readRow(LATER, 'wren')]).toEqual(before);
+    expect(readRow(BOB, 'wren').overrideTtsVoices?.[override?.engine ?? 'qwen']).toEqual(
+      picked(override)?.[override!.engine],
+    );
+  });
+
+  it('is not stopped by a clone on the other when it starts at the marked one', async () => {
+    const cloned = wrenRow({
+      ttsEngine: 'coqui',
+      overrideTtsVoices: {
+        coqui: { name: 'xtts-lib-9', libraryUuid: 'lib-9', provenance: 'cloned' },
+      },
+    });
+    await namesakes(kept(qwen('wren-uuid')), cloned);
+    const other = readRow(BOB, 'wren');
+
+    await byId(WREN, override);
+
+    expect(readRow(BOB, 'wren')).toEqual(other);
+    expect(readRow(WREN, 'wren').overrideTtsVoices?.[override?.engine ?? 'qwen']).toEqual(
+      picked(override)?.[override!.engine],
+    );
+  });
+});
+
+describe.each(['the other', 'her'])('row 78 after a design of %s', (designedOne) => {
+  describe.each(['a designed voice', 'a My voice'])('she kept %s', (name) => {
+    it.each(['a Kokoro pick', 'Auto'])('%s on the other leaves her', async (pick) => {
+      await namesakes(HERS[name].her(), otherRow());
+      await designOk(designedOne === 'her' ? WREN : BOB);
+      const before = readRow(WREN, 'wren');
+      const sound = await plays(WREN, 'wren');
+
+      await byId(BOB, PICKS[pick]);
+
+      expect(readRow(WREN, 'wren')).toEqual(before);
+      expect(await plays(WREN, 'wren')).toBe(sound);
+    });
+  });
+});
+
+describe('the rule for strangers', () => {
+  const X = WREN;
+  const Y = LATER;
+  type At = [string, string];
+
+  const link = (book: string, id: string): Row => ({ matchedFrom: from(book, id) });
+  /** A linked row whose `lent` values came from `book`'s row `id`. */
+  const marked = (book: string, id: string, values: Row, lent: Row): Row => ({
+    ...link(book, id),
+    ...values,
+    linkedVoice: { from: { bookId: bookId(book), characterId: id }, ...lent },
+  });
+  const allLent = (v: Row): Row => ({
+    voiceUuid: v.voiceUuid,
+    ttsEngine: v.ttsEngine,
+    slots: v.overrideTtsVoices,
+  });
+  const follows = (book: string, id: string, values: Row) =>
+    marked(book, id, values, allLent(values));
+
+  const bob = () => row('bob', { ...qwen('bob-uuid') });
+  const own = (id: string, values: Row) => row(id, { voiceId: id, ownVoiceId: id, ...values });
+
+  async function is(
+    at: At,
+    other: At,
+    design: boolean,
+    stranger: boolean,
+  ): Promise<void> {
+    const { strangersTo } = await import('../workspace/series-voice-group.js');
+    const test = await strangersTo({ bookDir: bookDir(at[0]), characterId: at[1] }, { design });
+    expect(
+      test(readRow(other[0], other[1]), bookDir(other[0])),
+      `from ${at.join(' ')} to ${other.join(' ')}, ${design ? 'design' : 'pick'}`,
+    ).toBe(stranger);
+  }
+
+  function write(...rowsByBook: [string, Row[]][]) {
+    for (const uuid of ['bob-uuid', 'wren-uuid']) writePt(`qwen-${uuid}`, uuid);
+    rowsByBook.forEach(([title, rows], i) => writeBook(title, i + 1, rows));
+  }
+
+  it.each([false, true])('a follower with a lent voice belongs to a kept one (design %s)', async (design) => {
+    const hers = qwen('wren-uuid');
+    write(
+      [BOB, [row('o', { ...qwen('bob-uuid') })]],
+      [X, [own('x', hers)]],
+      [Y, [row('y', follows(X, 'x', hers))]],
+    );
+    await is([BOB, 'o'], [X, 'x'], design, true);
+    await is([BOB, 'o'], [Y, 'y'], design, true);
+    await is([X, 'x'], [BOB, 'o'], design, true);
+    await is([Y, 'y'], [BOB, 'o'], design, true);
+    await is([X, 'x'], [Y, 'y'], design, false);
+    await is([Y, 'y'], [X, 'x'], design, false);
+  });
+
+  it.each([false, true])('Y2 and Y, with a voice of her own, belong together (design %s)', async (design) => {
+    const hers = qwen('wren-uuid');
+    write(
+      [BOB, [bob()]],
+      /* Y is linked to Bob and nothing of hers came from him. */
+      [X, [row('y', marked(BOB, 'bob', hers, {}))]],
+      [Y, [row('y2', follows(X, 'y', hers))]],
+    );
+    await is([X, 'y'], [Y, 'y2'], design, false);
+    await is([Y, 'y2'], [X, 'y'], design, false);
+    await is([X, 'y'], [BOB, 'bob'], design, true);
+    await is([Y, 'y2'], [BOB, 'bob'], design, true);
+    await is([BOB, 'bob'], [X, 'y'], design, true);
+    await is([BOB, 'bob'], [Y, 'y2'], design, true);
+  });
+
+  /** X has a Kokoro voice of her own and a Qwen voice Bob lent her, and plays `engine`; Y follows
+      her with what she plays. */
+  function gap(engine: 'kokoro' | 'qwen') {
+    const hers: Row = {
+      voiceUuid: 'bob-uuid',
+      ttsEngine: engine,
+      overrideTtsVoices: { kokoro: { name: 'af_heart' }, qwen: { name: 'qwen-bob-uuid' } },
+    };
+    const lent = { voiceUuid: 'bob-uuid', slots: { qwen: { name: 'qwen-bob-uuid' } } };
+    write(
+      [BOB, [bob()]],
+      [X, [row('x', marked(BOB, 'bob', hers, lent))]],
+      [Y, [row('y', follows(X, 'x', hers))]],
+    );
+  }
+
+  it('a filled gap, she playing her own voice', async () => {
+    gap('kokoro');
+    await is([BOB, 'bob'], [X, 'x'], false, true);
+    await is([X, 'x'], [BOB, 'bob'], false, true);
+    await is([BOB, 'bob'], [X, 'x'], true, false);
+    await is([X, 'x'], [BOB, 'bob'], true, true);
+    await is([Y, 'y'], [BOB, 'bob'], true, true);
+    await is([Y, 'y'], [X, 'x'], true, false);
+    await is([X, 'x'], [Y, 'y'], true, false);
+  });
+
+  it('a filled gap she plays: a design that starts at her reaches Bob', async () => {
+    gap('qwen');
+    await is([BOB, 'bob'], [X, 'x'], false, true);
+    await is([X, 'x'], [BOB, 'bob'], false, true);
+    await is([X, 'x'], [BOB, 'bob'], true, false);
+    await is([BOB, 'bob'], [X, 'x'], true, false);
+  });
+
+  it('a designed voice not saved yet is her own, unless it is the uuid of the link', async () => {
+    write(
+      [BOB, [bob()]],
+      [X, [row('x', marked(BOB, 'bob', { voiceUuid: 'wren-uuid' }, {}))]],
+      [Y, [row('y', marked(BOB, 'bob', { voiceUuid: 'bob-uuid' }, {}))]],
+    );
+    await is([BOB, 'bob'], [X, 'x'], false, true);
+    await is([BOB, 'bob'], [Y, 'y'], false, false);
+  });
+
+  it.each([false, true])('rows with no mark of either kind are not strangers (design %s)', async (design) => {
+    write(
+      [BOB, [bob()]],
+      [X, [row('x', { ...link(BOB, 'bob'), ...kokoro('af_heart') })]],
+      [Y, [row('y', { ...kokoro('af_bella') })]],
+    );
+    await is([BOB, 'bob'], [X, 'x'], design, false);
+    await is([X, 'x'], [BOB, 'bob'], design, false);
+    await is([BOB, 'bob'], [Y, 'y'], design, false);
+    await is([Y, 'y'], [BOB, 'bob'], design, false);
+  });
+
+  it('without a row to start at, every row under a kept voice is one', async () => {
+    const hers = qwen('wren-uuid');
+    write([BOB, [bob()]], [X, [own('x', hers)]], [Y, [row('y', follows(X, 'x', hers))]]);
+    const { strangersTo } = await import('../workspace/series-voice-group.js');
+    for (const origin of [undefined, { bookDir: bookDir(BOB), characterId: 'bob', guessed: true as const }]) {
+      const test = await strangersTo(origin, { design: false });
+      expect(test(readRow(X, 'x'), bookDir(X))).toBe(true);
+      expect(test(readRow(Y, 'y'), bookDir(Y))).toBe(true);
+      expect(test(readRow(BOB, 'bob'), bookDir(BOB))).toBe(false);
+    }
+  });
+});

@@ -88,7 +88,10 @@ export interface RenderContext {
 /** The engine whose stored voice a render plays for `row`, a row as a render sees it. None when it
     plays an automatic voice. A row with a clone on another engine is refused by the render; its
     engine is answered all the same. */
-function playingEngine(row: Row, { engine, language }: RenderContext): TtsEngine | undefined {
+export function playingEngine(
+  row: Row,
+  { engine, language }: Pick<RenderContext, 'engine' | 'language'>,
+): TtsEngine | undefined {
   const { overrideTtsVoices: slots } = normaliseCastCharacter(row);
   const eligible = resolveEligibleEngines(language, ALL_TTS_ENGINES);
   const foreign = isNonEnglish(language);
@@ -266,6 +269,28 @@ export function oldLent(row: Row, source: Row): LinkedVoice | undefined {
       : {}),
     slots,
   };
+}
+
+/** Does the row hold a voice that did not come through its link (plan 317, "a voice of her own")?
+    A linked row without a mark for its present link counts as holding none. `lenderUuid`: the uuid
+    of the row it is linked to, which a designed voice not saved yet may have come from. With `engine`,
+    only that engine's slot is asked. */
+export function holdsOwnVoice(row: Row, lenderUuid?: string, engine?: TtsEngine): boolean {
+  const mark = markOf(row);
+  const link = row.matchedFrom;
+  if (!mark || mark.from.bookId !== link?.bookId || mark.from.characterId !== link?.characterId) {
+    return false;
+  }
+  const lent = lentOf(row).slots;
+  const slots = normaliseCastCharacter(row).overrideTtsVoices ?? {};
+  const own = (e: TtsEngine) => hasVoice(slots[e]) && !lent.includes(e);
+  if (engine) return own(engine);
+  const unsaved =
+    !!row.voiceUuid &&
+    !hasVoice(slots.qwen) &&
+    row.voiceUuid !== mark.voiceUuid &&
+    row.voiceUuid !== lenderUuid;
+  return unsaved || (Object.keys(slots) as TtsEngine[]).some(own);
 }
 
 /** Is there any voice on the row: a slot of any engine, or a designed voice not saved yet? */

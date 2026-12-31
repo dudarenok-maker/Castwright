@@ -81,7 +81,13 @@ import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import type { BookStateJson } from '../workspace/scan.js';
 import { borrowsVoiceLink, voiceLinkId, hasSlot, withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
-import { apartFromOrigin, notWrittenWith, type ApartTest, type WriteOrigin } from '../workspace/series-voice-group.js';
+import {
+  apartFromOrigin,
+  notWrittenWith,
+  strangersTo,
+  type ApartTest,
+  type WriteOrigin,
+} from '../workspace/series-voice-group.js';
 import { collectRenderedQwenVoiceNames } from '../audio/segments-io.js';
 import { readCopiedFrom } from '../workspace/variant-base-rev.js';
 import { listVoiceSampleFiles, sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
@@ -807,10 +813,12 @@ export async function hasClonedSlotAmongMatches(
   /* #4948 -- the row the gated write starts at: a clone on a row kept apart from it
      (series-voice-group.ts) is not one the write reaches. */
   origin?: WriteOrigin,
+  /* Plan 317 -- the rows a write by voice id passes over (`strangersTo`). */
+  passOver: ApartTest = () => false,
 ): Promise<boolean> {
   const apart = await apartFromOrigin(origin, !seriesFilter && !!onlyBook);
   const cloned = (c: CastCharacter, bookDir: string): boolean =>
-    apart(c, bookDir) || (onlyOnVoiceUuid && c.voiceUuid !== onlyOnVoiceUuid)
+    apart(c, bookDir) || passOver(c, bookDir) || (onlyOnVoiceUuid && c.voiceUuid !== onlyOnVoiceUuid)
       ? false
       : otherThanEngine
         ? CLONE_ENGINE_LIST.some((e) => e !== otherThanEngine && hasClonedProvenance(c, e))
@@ -998,9 +1006,15 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
       /* #4948 -- the write starts at the open book's row, whatever the scope. */
       const originDir = onlyBookPath(onlyBook) ?? (bookId ? (await peekBook(bookId))?.bookDir : undefined);
       const origin = originDir ? await overrideOrigin(originDir, voiceId, scope === 'book' ? voiceId : body.characterId, body.voiceBefore) : undefined;
+      /* Plan 317 -- a pick of a ready-made voice or an Auto, by voice id, leaves a character
+         with a kept voice alone. A Qwen name is the Save of a design, not a pick. */
+      const passOver =
+        typeof onlyBook !== 'object' && (parsed === null || parsed.engine !== 'qwen')
+          ? await strangersTo(origin, { design: false })
+          : undefined;
       if (
         parsed === null &&
-        (await hasClonedSlotAmongMatches(voiceId, filter, undefined, onlyBook, undefined, origin))
+        (await hasClonedSlotAmongMatches(voiceId, filter, undefined, onlyBook, undefined, origin, passOver))
       ) {
         return {
           status: 409,
@@ -1017,7 +1031,7 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
          marker and stop rendering it. Fail loud instead. */
       if (
         parsed !== null &&
-        (await hasClonedSlotAmongMatches(voiceId, filter, parsed.engine, onlyBook, await separatedDesignedUuid(parsed), origin))
+        (await hasClonedSlotAmongMatches(voiceId, filter, parsed.engine, onlyBook, await separatedDesignedUuid(parsed), origin, passOver))
       ) {
         return {
           status: 409,
@@ -1029,7 +1043,7 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
           },
         };
       }
-      const { updated, skipped, leftOrigin } = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBook, undefined, origin);
+      const { updated, skipped, leftOrigin } = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBook, undefined, origin, passOver);
       /* #4948 -- an out-of-date drawer: its Save did not change the row it was made on, so say so. */
       if (leftOrigin) {
         return { status: 404, body: { error: `"${voiceId}" now has another voice in this book, so it was not changed.` } };
@@ -1402,6 +1416,8 @@ export async function applyOverrideToCastFiles(
      it, or a row on another voice when it is linked and had one. Omit: every match, as
      before. */
   origin?: WriteOrigin,
+  /* Plan 317 -- the strangers to the origin, for a write by voice id (`strangersTo`). */
+  passOver: ApartTest = () => false,
 ): Promise<{
   updated: number;
   skipped: Array<{ bookDir: string; characterId: string; reason: string }>;
@@ -1452,7 +1468,7 @@ export async function applyOverrideToCastFiles(
   const libraryName = await isLibraryVoiceUuidOnRecheck(designedUuid); // #6665
   const entry = libraryName ? await readEntry(designedUuid!) : null;
   const handedOn = entry && !isCloneEntry(entry) ? entry : undefined;
-  if (await hasClonedSlotAmongMatches(voiceId, seriesFilter, otherThanEngine, onlyBook, separatedUuid, origin)) {
+  if (await hasClonedSlotAmongMatches(voiceId, seriesFilter, otherThanEngine, onlyBook, separatedUuid, origin, passOver)) {
     return {
       updated: 0,
       skipped: [{
@@ -1469,7 +1485,7 @@ export async function applyOverrideToCastFiles(
     voiceId,
     seriesFilter,
     (original, dir, borrowed) => {
-      if (apart(original, dir) || leftAlone(original, dir)) return original;
+      if (apart(original, dir) || passOver(original, dir) || leftAlone(original, dir)) return original;
       const saved = !!origin && resolve(dir) === resolve(origin.bookDir) && original.id === origin.characterId;
       /* #4948 -- the drawer's Save of a My voices entry on a row that only follows a link: it has
          no voice to be left on, so it takes the slot. */
