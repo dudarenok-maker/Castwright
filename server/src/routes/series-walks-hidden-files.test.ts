@@ -99,9 +99,11 @@ beforeAll(async () => {
   groups = await import('../workspace/series-voice-group.js');
   walks = await import('../workspace/series-full-cast-scan.js');
   const { qwenVoiceRouter } = await import('./qwen-voice.js');
+  const { voicesRouter } = await import('./voices.js');
   app = express();
   app.use(express.json());
   app.use('/api/books', qwenVoiceRouter);
+  app.use('/api/voices', voicesRouter);
 });
 
 beforeEach(() => {
@@ -441,4 +443,56 @@ describe('the origin’s own cast, hidden for the whole request (#6715)', () => 
       expect(voiceFiles()).toEqual(files);
     });
   }
+});
+
+/* The series save of a voice (PUT /override) starts at the open book's row. With that row unread
+   nothing would be apart, and a row marked "Not the same character" would take the voice. */
+describe('the row a voice save starts at, hidden (#6735)', () => {
+  function seed() {
+    const twoId = paths.makeBookId(AUTHOR, SERIES, 'Two');
+    const kept = { kokoro: { name: 'bm_george' } };
+    const one = book('One', [
+      row('wren', {
+        voiceId: 'v_wren',
+        notLinkedTo: [{ bookId: twoId, characterId: 'wren' }],
+        overrideTtsVoices: kept,
+      }),
+    ]);
+    const two = book('Two', [row('wren', { voiceId: 'v_wren' })]);
+    const save = () =>
+      request(app)
+        .put('/api/voices/v_wren/override')
+        .send({ override: { engine: 'kokoro', name: 'af_heart' }, scope: 'series', bookId: two.bookId, characterId: 'wren' });
+    return { one, two, save, kept };
+  }
+
+  it('for one look: the other row keeps her voice', async () => {
+    const { one, two, save, kept } = seed();
+    Object.assign(hide, { file: two.castFile, from: 'overrideOrigin', looks: 1 });
+    const res = await save();
+    expect(hide.looks).toBe(0);
+    expect(res.status, JSON.stringify(res.body)).toBe(204);
+    expect(one.rows()[0].overrideTtsVoices).toEqual(kept);
+  });
+
+  it('at both looks: refused, and nothing is written', async () => {
+    const { one, two, save } = seed();
+    const before = [one.rows(), two.rows()];
+    Object.assign(hide, { file: two.castFile, from: 'overrideOrigin', looks: 2 });
+    const res = await save();
+    expect(hide.looks).toBe(0);
+    expect(res.status, JSON.stringify(res.body)).toBe(500);
+    expect(res.body.error).toContain('try again');
+    expect([one.rows(), two.rows()]).toEqual(before);
+  });
+
+  it('a book waiting for its analysis, with no cast, is not refused', async () => {
+    const { one, two, save, kept } = seed();
+    fs.rmSync(two.cast);
+    const state = JSON.parse(fs.readFileSync(two.statePath, 'utf8'));
+    fs.writeFileSync(two.statePath, JSON.stringify({ ...state, castConfirmed: false }));
+    const res = await save();
+    expect(res.status, JSON.stringify(res.body)).toBe(404); // as before: no row of it to write
+    expect(one.rows()[0].overrideTtsVoices).toEqual(kept);
+  });
 });
