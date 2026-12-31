@@ -186,6 +186,7 @@ import type { DesignLivenessResult } from '../tts/design-voice-core.js';
 import { httpStatusForSidecarError } from './sidecar-error-status.js';
 import { refuseIfScanBlind, ScanBlindError } from '../workspace/scan-blind.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
+import { answerBookInUse, bookInUseHandler } from './book-in-use.js';
 export { SidecarDesignError, evaluateDesignLiveness };
 export type { DesignLivenessResult };
 
@@ -4088,6 +4089,7 @@ qwenVoiceRouter.post(
       persona = await resolveVariantPersona(character, characterId, personaFromBody, emotion);
       if (emotion && !persona) await refuseIfNoBaseVoice(stored, character); // the persona may be the linked one's
     } catch (e) {
+      if (answerBookInUse(res, e)) return;
       if (e instanceof RetryableForkError) return res.status(500).json({ error: requestFailureMessageFs(e, e.message) });
       throw e;
     }
@@ -4174,6 +4176,7 @@ qwenVoiceRouter.post(
           },
         )));
     } catch (e) {
+      if (answerBookInUse(res, e)) return;
       if (e instanceof RetryableForkError) return res.status(500).json({ error: requestFailureMessageFs(e, e.message) });
       throw e;
     }
@@ -4243,6 +4246,7 @@ qwenVoiceRouter.post(
       return res.status(200).json({ voiceId, url, voiceUuid, castVoices });
     } catch (e) {
       if (e instanceof CharacterGoneError) return res.status(404).json({ error: e.message });
+      if (answerBookInUse(res, e)) return;
       /* #5426 — the uuid step's series mint walk and persistEmotionVariant's series
          re-check and fan-out (and the landing's re-check, for a caller passing
          refuseIfSeriesCloned) can each find a library folder they cannot list: a
@@ -4777,3 +4781,6 @@ qwenVoiceRouter.delete(
     return outcome;
   },
 );
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+qwenVoiceRouter.use(bookInUseHandler());

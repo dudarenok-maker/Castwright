@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 import type { SynthesizeInput, SynthesizeOutput, TtsProvider } from '../tts/index.js';
+import { held } from '../test-utils/held-state.js';
 
 vi.mock('undici', async (importOriginal) => {
   const actual = await importOriginal<typeof import('undici')>();
@@ -22,6 +23,12 @@ vi.mock('../gpu/gpu-load.js', () => ({
     code = 'GPU_BUSY';
   },
 }));
+
+vi.mock('../workspace/state-migrate.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/state-migrate.js')>();
+  const { heldRead } = await import('../test-utils/held-state.js');
+  return { ...actual, readStateJsonWithRecovery: heldRead(actual.readStateJsonWithRecovery) };
+});
 
 const AUTHOR = 'Della Renwick';
 const SERIES = 'The Hollow Tide';
@@ -160,6 +167,7 @@ beforeEach(() => {
     rmSync(join(workspaceRoot, dir), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   duringRender = undefined;
+  held.clear();
   fetchMock.mockReset();
   fetchMock.mockImplementation(async (url: unknown, init?: { body?: string }) => {
     const audio = {
@@ -348,6 +356,19 @@ describe('an emotion for a character who speaks through her link (#6821)', () =>
     if (!ttsEngine) expect(res.body.error).toContain('has a Coqui voice from My voices');
     expect(readRow('Book Two').ttsEngine).toBe(ttsEngine);
     expect(readRow('Book Two').overrideTtsVoices.coqui).toEqual(coqui);
+  });
+
+  it('is answered "in use" while the linked book is held (#6919)', async () => {
+    writeBook('Book One', 1, [designed('k')]);
+    writeBook('Book Two', 2, [row({ ...linkTo('Book One'), overrideTtsVoice: { engine: 'qwen', name: 'qwen-old' } })]);
+    const before = readRow('Book Two');
+    held.always.add(join(bookDir('Book One'), '.audiobook', 'state.json'));
+
+    const res = await angry('Book Two');
+
+    expect(res.status, JSON.stringify(res.body)).toBe(503);
+    expect(res.body.error).toContain('could not be read right now');
+    expect(readRow('Book Two')).toEqual(before);
   });
 
   it('on a Coqui voice from the catalogue, she still has the linked voice on Qwen: refused while that is missing', async () => {

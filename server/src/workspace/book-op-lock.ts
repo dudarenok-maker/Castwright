@@ -54,6 +54,7 @@ import { renameWithRetry } from './atomic-rename.js';
 import { getManuscript, putManuscript } from '../store/manuscripts.js';
 import { withBookLock } from './book-lock.js';
 import { backfillAudioModelKeysFromSegments, type BookStateJson } from './scan.js';
+import { BookStateUnreadableError } from './book-state-unreadable.js';
 import { registerUnaddressedDir, releaseUnaddressedDir, isUnaddressedDir } from './book-dir-key.js';
 
 /** Returned by `withBookOp*` / `runBookJob` when the book no longer exists. */
@@ -133,16 +134,7 @@ export class BookPartlyDeletedError extends Error {
   }
 }
 
-/** A book's state.json could not be READ (EBUSY / EPERM / EIO ...). That says
- *  nothing about whose book the folder holds, so it is never read as "not this
- *  book" or "id free": the operation fails instead. The raw error (whose message
- *  embeds the absolute path) goes to the log; this message carries no path. */
-export class BookStateUnreadableError extends Error {
-  constructor() {
-    super("The book's state file could not be read right now (it may be open in another program). Retry in a moment.");
-    this.name = 'BookStateUnreadableError';
-  }
-}
+export { BookStateUnreadableError };
 
 const IN_USE_CODES: ReadonlySet<string> = new Set(['EPERM', 'EBUSY', 'EACCES']);
 

@@ -30,6 +30,7 @@ import { findBookByBookId } from '../workspace/scan.js';
 import { peekBook } from '../workspace/book-op-lock.js';
 import { WORKSPACE_ROOT, dotAudiobook } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
+import { bookInUseHandler } from './book-in-use.js';
 
 /* Crockford-style base32: 0-9 + A-Z minus I, L, O, U.  No vowels, no easily-
    confused letters; uppercase only (the URL surface case-folds anyway).
@@ -216,3 +217,6 @@ sharePublicRouter.get('/share/:slug', async (req: Request, res: Response) => {
 export async function _resetShareLinks(): Promise<void> {
   await writeShareLinks({ links: {} });
 }
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+sharePublicRouter.use(bookInUseHandler());

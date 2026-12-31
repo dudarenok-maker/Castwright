@@ -12,6 +12,7 @@ import { listBackups, backupBook, restoreBackup, BackupRestoreError } from '../w
 import { getResolvedBackupConfig } from '../workspace/user-settings.js';
 import { BookTakesError, TakeRepairPendingError } from '../workspace/chapter-take.js';
 import { busySentence } from './book-state.js';
+import { bookInUseHandler } from './book-in-use.js';
 
 export const backupRouter = Router();
 
@@ -83,3 +84,6 @@ backupRouter.post('/:bookId/backups/restore', async (req: Request, res: Response
     throw err;
   }
 });
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+backupRouter.use(bookInUseHandler());

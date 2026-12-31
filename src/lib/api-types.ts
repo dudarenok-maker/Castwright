@@ -2693,6 +2693,13 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         put?: never;
@@ -9324,6 +9331,13 @@ export interface operations {
                     };
                 };
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     backupBookNow: {
@@ -9566,6 +9580,13 @@ export interface operations {
             };
             /** @description The requested `bookId` does not exist. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10635,6 +10656,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getCover: {
@@ -10659,6 +10687,13 @@ export interface operations {
             };
             /** @description Book has no cached cover */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10842,6 +10877,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     uploadCover: {
@@ -11019,6 +11061,13 @@ export interface operations {
                     };
                 };
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getListenProgress: {
@@ -11043,6 +11092,13 @@ export interface operations {
             };
             /** @description Book not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11330,6 +11386,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CastMergeSuggestionsResponse"];
                 };
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -11817,6 +11880,13 @@ export interface operations {
                         code?: "language_unset" | "clone_protected" | "gpu_busy";
                     };
                 };
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -12677,6 +12747,13 @@ export interface operations {
                     "application/json": components["schemas"]["ChapterAudio"];
                 };
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ message }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getChapterClip: {
@@ -12726,6 +12803,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ message }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getChapterAudioPrevious: {
@@ -12751,6 +12835,13 @@ export interface operations {
             };
             /** @description No preserved audio for this chapter */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ message }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12809,6 +12900,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ message }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getChapterAudioPreviousM4a: {
@@ -12839,6 +12937,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ message }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getChapterAudioPreviousOgg: {
@@ -12864,6 +12969,13 @@ export interface operations {
             };
             /** @description No preserved audio of this file type for this chapter */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ message }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14060,6 +14172,13 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionsResponse"];
                 };
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     acceptRevision: {
@@ -14282,6 +14401,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     createBookExport: {
@@ -14358,6 +14484,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     cancelBookExport: {
@@ -14418,6 +14551,13 @@ export interface operations {
             };
             /** @description Job id unknown or staging file missing */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14686,6 +14826,13 @@ export interface operations {
             };
             /** @description No M4B export ready for this book */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14990,6 +15137,13 @@ export interface operations {
             };
             /** @description Book not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16039,6 +16193,13 @@ export interface operations {
             };
             /** @description Book not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

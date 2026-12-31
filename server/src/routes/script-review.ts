@@ -65,6 +65,7 @@ import type { SentenceOutput, ScriptReviewOp } from '../handoff/schemas.js';
 import { configValue } from '../config/resolver.js';
 import { getOrHydrateManuscript } from '../store/manuscripts.js';
 import { buildStructureEvidence } from '../analyzer/dialogue-structure/evidence.js';
+import { bookInUseHandler } from './book-in-use.js';
 
 export const scriptReviewRouter = Router();
 
@@ -1201,3 +1202,6 @@ async function runScriptReviewJob(
   }
   for (const sub of job.subscribers) sub.res.end();
 }
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+scriptReviewRouter.use(bookInUseHandler());

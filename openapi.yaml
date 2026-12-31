@@ -499,6 +499,7 @@ paths:
           required: true
           schema: { type: string }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: Snapshots newest-first
           content:
@@ -736,6 +737,7 @@ paths:
           schema: { type: string, format: date-time }
           description: Index only — omit books whose `updatedAt` is at or before this ISO timestamp.
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: The sync-manifest index, or a per-book detail when `bookId` is supplied.
           content:
@@ -1582,6 +1584,7 @@ paths:
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: Candidate list (may be empty when no source has a match)
           content:
@@ -1607,6 +1610,7 @@ paths:
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: JPEG bytes
           content:
@@ -1717,6 +1721,7 @@ paths:
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: Cover metadata
           content:
@@ -1846,6 +1851,7 @@ paths:
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: The live or persisted analysis state
           content:
@@ -1884,6 +1890,7 @@ paths:
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: Listen-progress record, or null when no session has been recorded
           content:
@@ -2127,6 +2134,7 @@ paths:
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: Current suggestion list (may be empty)
           content:
@@ -2535,6 +2543,7 @@ paths:
                     is left as it is. Without it such a design answers 500 and names the book
                     (#6429). No effect on a variant or a preview.
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: The designed voice
           content:
@@ -3311,6 +3320,7 @@ paths:
         - { in: path, name: bookId, required: true, schema: { type: string } }
         - { in: path, name: chapterId, required: true, schema: { type: integer } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ message }`.' }
         '200':
           description: Chapter audio metadata
           content:
@@ -3345,6 +3355,7 @@ paths:
           schema: { type: number, exclusiveMinimum: 0, maximum: 60 }
           description: Clip length, in seconds. Must be > 0 and <= 60.
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ message }`.' }
         '200':
           description: Sliced MP3 byte stream
           content:
@@ -3373,6 +3384,7 @@ paths:
         - { in: path, name: bookId, required: true, schema: { type: string } }
         - { in: path, name: chapterId, required: true, schema: { type: integer } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ message }`.' }
         '200':
           description: Preserved chapter audio metadata
           content:
@@ -3410,6 +3422,7 @@ paths:
         - { in: path, name: bookId, required: true, schema: { type: string } }
         - { in: path, name: chapterId, required: true, schema: { type: integer } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ message }`.' }
         '200':
           description: Preserved chapter audio bytes
           content:
@@ -3431,6 +3444,7 @@ paths:
         - { in: path, name: bookId, required: true, schema: { type: string } }
         - { in: path, name: chapterId, required: true, schema: { type: integer } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ message }`.' }
         '200':
           description: Preserved chapter audio bytes
           content:
@@ -3452,6 +3466,7 @@ paths:
         - { in: path, name: bookId, required: true, schema: { type: string } }
         - { in: path, name: chapterId, required: true, schema: { type: integer } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ message }`.' }
         '200':
           description: Preserved chapter audio bytes
           content:
@@ -4542,6 +4557,7 @@ paths:
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: Outstanding revisions + drift events
           content:
@@ -4701,6 +4717,7 @@ paths:
           required: true
           schema: { type: string }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: OK
           content:
@@ -4722,6 +4739,7 @@ paths:
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: Export jobs for this book
           content:
@@ -4787,6 +4805,7 @@ paths:
         - { in: path, name: bookId, required: true, schema: { type: string } }
         - { in: path, name: exportId, required: true, schema: { type: string } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: Current job state
           content:
@@ -4824,6 +4843,7 @@ paths:
         - { in: path, name: bookId, required: true, schema: { type: string } }
         - { in: path, name: exportId, required: true, schema: { type: string } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: Archive bytes
           content:
@@ -5138,6 +5158,7 @@ paths:
       parameters:
         - { in: path, name: slug, required: true, schema: { type: string } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: M4B bytes
           content:
@@ -5426,6 +5447,7 @@ paths:
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: Book-open composite
           content:
@@ -6402,6 +6424,7 @@ paths:
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: Current ledger entries, plus any running job(s)
           content:
