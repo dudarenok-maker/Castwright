@@ -39,7 +39,9 @@ companionRouter.get('/apk', (req: Request, res: Response) => {
       );
       if (!res.headersSent) {
         clearFileHeaders(res, 500);
-        res.status(500).json({ error: requestFailureMessageFs(err, 'Could not send the companion app file.') });
+        res
+          .status(500)
+          .json({ error: requestFailureMessageFs(err, 'Could not send the companion app file.') });
       }
     },
   );
