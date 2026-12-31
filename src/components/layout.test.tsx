@@ -7931,3 +7931,60 @@ describe('Layout mounts the Whisper graphics card notice (#6319)', () => {
     expect(props).toContain('onWhisperInstallStarted={ttsLifecycle.refreshHealth}');
   });
 });
+
+/* #6891 — while the hold is on because of a delete, the cover says why. */
+describe('Layout — the wait after a delete from My voices', () => {
+  const REASON = 'Updating the cast after a voice was deleted…';
+  const UNREADABLE = "Couldn't load this book. Go back to the library and open it again.";
+  const readable = () =>
+    bookStateFor('b1', null, { cast: { characters: [{ id: 'eliza', name: 'Eliza', role: '', color: 'narrator', voiceUuid: 'lib-1' }] } });
+
+  async function openBook() {
+    getBookStateMock.mockResolvedValue(readable());
+    const store = makeStore([persistenceMiddleware]);
+    const open = () =>
+      act(() => { store.dispatch(uiActions.openBook({ id: 'b1', status: 'complete' })); });
+    open();
+    renderLayoutAt(store, 'b1');
+    await waitFor(() => expect(store.getState().cast.characters[0]?.voiceUuid).toBe('lib-1'));
+    const yes = () =>
+      store.dispatch(deleteLibraryVoiceFlow({ voiceUuid: 'lib-1', usageDigest: 'd-1' }) as never);
+    return { store, open, yes };
+  }
+
+  it('says why while a yes has no answer', async () => {
+    const { yes } = await openBook();
+    deleteVoiceLibraryMock.mockReturnValue(new Promise(() => {}));
+    act(() => { void yes(); });
+    const cover = await screen.findByTestId('book-loading');
+    expect(await within(cover).findByText(REASON)).toBeInTheDocument();
+    expect(within(cover).queryByText('Loading this book…')).toBeNull();
+  });
+
+  it.each([
+    /* api.getBookState answers a 404 with null. */
+    ['a 404', null],
+    /* An answer the page cannot use is not retried. */
+    ['an unusable answer', {}],
+  ])('says the book could not be read on %s, and going back to the library works', async (_name, answer) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { store, open, yes } = await openBook();
+    deleteVoiceLibraryMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    getBookStateMock.mockResolvedValue(answer);
+    await act(async () => { await yes(); });
+    const cover = await screen.findByTestId('book-loading');
+    expect(await within(cover).findByText(UNREADABLE)).toBeInTheDocument();
+    expect(within(cover).queryByText(REASON)).toBeNull();
+    const notices = () => store.getState().notifications.toasts.filter((t) => t.message === UNREADABLE);
+    expect(notices()).toHaveLength(1);
+
+    act(() => { store.dispatch(uiActions.goHome()); });
+    await waitFor(() => expect(notices()).toHaveLength(0));
+
+    /* Opened again: the book is read again. */
+    getBookStateMock.mockResolvedValue(bookStateFor('b1', null));
+    open();
+    await waitFor(() => expect(screen.queryByTestId('book-loading')).toBeNull());
+  });
+});
