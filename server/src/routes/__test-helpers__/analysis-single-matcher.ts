@@ -191,22 +191,27 @@ function editLinesOrEmpty(b: HarnessBook): Record<string, number> {
 
 /** A sibling book earlier in b's series, with the given confirmed cast; its dir is pushed onto
     `cleanup` for the caller's afterEach. */
-function mkSibling(b: HarnessBook, characters: Row[], cleanup: string[]): string {
+function mkSibling(
+  b: HarnessBook,
+  characters: Row[],
+  cleanup: string[],
+  { title = 'Book One', position = 1 }: { title?: string; position?: number } = {},
+): string {
   const seriesDir = dirname(b.bookDir);
   const series = basename(seriesDir);
-  const dir = join(seriesDir, 'Book One');
-  const sibId = makeBookId('Author', series, 'Book One');
+  const dir = join(seriesDir, title);
+  const sibId = makeBookId('Author', series, title);
   mkdirSync(join(dir, '.audiobook'), { recursive: true });
   writeFileSync(
     join(dir, '.audiobook', 'state.json'),
     JSON.stringify({
       bookId: sibId,
       manuscriptId: `sib-${sibId}`,
-      title: 'Book One',
+      title,
       author: 'Author',
       language: 'en',
       series,
-      seriesPosition: 1,
+      seriesPosition: position,
       isStandalone: false,
       manuscriptFile: 'manuscript.md',
       castConfirmed: true,

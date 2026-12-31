@@ -220,7 +220,7 @@ castMergeSuggestionsRouter.post(
         );
         /* #4031 M7 — the merged cast, as `POST /cast/merge` answers it: the client
            mirrors it (`applyMerge`) rather than saving its own pre-merge slice. */
-        return res.json({ characters: merged.characters });
+        return res.json({ characters: merged.characters, mergeRevisions: merged.mergeRevisions });
       });
     } catch (err) {
       if (!isLockAcquisitionTimeout(err)) throw err;

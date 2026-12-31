@@ -366,7 +366,7 @@ const CAST_JSON_DELETERS: ReadonlyMap<string, { count: number; carryover: string
     {
       count: 2,
       carryover:
-        'reparse/replace-manuscript: rewrites, removes, or (cast.json unparseable) keeps the carryover before deleting cast.json (#4039)',
+        'reparse/replace-manuscript: rewrites the carryover, or keeps it (cast.json unparseable, #4039, or without characters, #6940) before deleting cast.json',
     },
   ],
 ]);

@@ -2212,6 +2212,36 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
     expect(onSave).toHaveBeenCalledTimes(1);
   });
 
+  it('on Save, a voice the server says was deleted is told as such, and the save is kept (#6891)', async () => {
+    const gone = Object.assign(new Error('That voice was deleted, so it was not saved.'), {
+      code: 'voice_deleted',
+    });
+    const { store, onSave } = await saveWithSeriesWriteRejecting(gone);
+    await waitFor(() =>
+      expect(selectToasts(store.getState()).map((t) => t.message)).toEqual([
+        'The voice of Captain Halloran was deleted, so it was not saved.',
+      ]),
+    );
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it('on Save, a deleted voice with a failed cast save says it is not saved yet (#6891)', async () => {
+    bookSave.failed = true;
+    try {
+      const gone = Object.assign(new Error('That voice was deleted, so it was not saved.'), {
+        code: 'voice_deleted',
+      });
+      const { store } = await saveWithSeriesWriteRejecting(gone);
+      await waitFor(() =>
+        expect(selectToasts(store.getState()).map((t) => t.message)).toEqual([
+          "The voice of Captain Halloran isn't saved yet. Open the character again and click Save changes.",
+        ]),
+      );
+    } finally {
+      bookSave.failed = false;
+    }
+  });
+
   it('on Save, any other series-write failure shows a generic failure message', async () => {
     const { store, onSave } = await saveWithSeriesWriteRejecting(new Error('network down'));
     await waitFor(() =>

@@ -18,6 +18,8 @@ const hooks = vi.hoisted(() => ({
   /* The next read of this path fails (one look): no file, or `hideCode`. */
   hideOnce: null as string | null,
   hideCode: 'ENOENT',
+  /* Every rename from or onto this path fails. */
+  renameFault: null as string | null,
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -29,7 +31,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     }
     return actual.readFile(...a);
   };
-  return { ...actual, readFile, default: { ...actual, readFile } };
+  const rename = async (...a: Parameters<typeof actual.rename>) => {
+    if (hooks.renameFault && [a[0], a[1]].includes(hooks.renameFault)) {
+      throw Object.assign(new Error('injected rename fault'), { code: 'EINVAL' });
+    }
+    return actual.rename(...a);
+  };
+  return { ...actual, readFile, rename, default: { ...actual, readFile, rename } };
 });
 
 vi.mock('./cast-lock.js', async (importOriginal) => {
@@ -99,6 +107,7 @@ vi.mock('./book-lock.js', async (importOriginal) => {
 });
 
 import {
+  allowRunWithoutSavedVoices,
   materialisePriorAtRunStart,
   persistPlannedCast,
   PriorCastUnreadableError,
@@ -187,6 +196,7 @@ beforeEach(() => {
   hooks.libraryProvenance = null;
   hooks.hideOnce = null;
   hooks.hideCode = 'ENOENT';
+  hooks.renameFault = null;
   hooks.fingerprintFault = false;
   hooks.editsWriteFault = null;
   hooks.castDepth = 0;
@@ -1501,5 +1511,62 @@ describe('I1 (#4031 final review): a mid-run cast.json of the wrong shape is nev
     });
     expect(ids(readCast())).toEqual(['alice']);
     expect(out.ledger.alice?.state).toBe('run-owned');
+  });
+});
+
+describe('#6868 - the damaged file is kept aside by the final write only', () => {
+  const persist = (rows: Row[], chosen = true, driftRefused = false) =>
+    runWithRunEpoch(beginRunEpoch('m-6868'), async () => {
+      if (chosen) allowRunWithoutSavedVoices();
+      await persistPlannedCast({
+        bookDir,
+        bookId: BOOK_ID,
+        plan: planOf(...rows.map((r) => fresh(r.id))),
+        roster: roster(...rows),
+        sentences: sentences(...ids(rows)),
+        ledger: {},
+        runSuggestions: [],
+        runAddedPairs: [],
+        driftRefused,
+      });
+    });
+
+  it.each([false, true])('is renamed by a run without the choice over a written cast (drift refused: %s)', async (drift) => {
+    writeCast([row('alice', 'Alice')]);
+    writeFileSync(castReuseCarryoverJsonPath(bookDir), '{"characters":');
+    await persist([row('alice', 'Alice')], false, drift);
+    expect(existsSync(castReuseCarryoverJsonPath(bookDir))).toBe(false);
+  });
+
+  it('stays when the cast could not be written', async () => {
+    writeFileSync(castReuseCarryoverJsonPath(bookDir), '{"characters":');
+    hooks.renameFault = castJsonPath(bookDir);
+    await expect(persist([row('alice', 'Alice')])).rejects.toThrow('injected rename fault');
+    expect(readFileSync(castReuseCarryoverJsonPath(bookDir), 'utf8')).toBe('{"characters":');
+  });
+
+  it.each(['the rename fails', 'the file is busy'])('%s: that is logged, and the run still finishes', async (how) => {
+    writeCast([row('alice', 'Alice')]);
+    const waiting = castReuseCarryoverJsonPath(bookDir);
+    writeFileSync(waiting, '{"characters":');
+    if (how === 'the rename fails') hooks.renameFault = waiting;
+    else Object.assign(hooks, { hideOnce: waiting, hideCode: 'EBUSY' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await persist([row('alice', 'Alice')], false);
+      expect(warn.mock.calls.flat().join(' ')).toContain('could not be renamed yet');
+    } finally {
+      warn.mockRestore();
+    }
+    expect(readFileSync(waiting, 'utf8')).toBe('{"characters":');
+  });
+
+  it.each([
+    ['stays, so that the next run asks again, when the cast has no characters', [] as Row[], true],
+    ['is renamed when the cast has characters', [row('alice', 'Alice')], false],
+  ])('%s', async (_case, rows, stays) => {
+    writeFileSync(castReuseCarryoverJsonPath(bookDir), '{"characters":');
+    await persist(rows);
+    expect(existsSync(castReuseCarryoverJsonPath(bookDir))).toBe(stays);
   });
 });

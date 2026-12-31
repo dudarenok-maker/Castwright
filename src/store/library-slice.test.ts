@@ -11,6 +11,7 @@ import {
   LANGUAGE_LABELS,
   findSeriesBookIds,
 } from './library-slice';
+import { bookMetaActions } from './book-meta-slice';
 import type { LibraryBook, LibraryResponse } from '../lib/types';
 
 const book = (overrides: Partial<LibraryBook> & Pick<LibraryBook, 'bookId'>): LibraryBook => ({
@@ -270,7 +271,42 @@ describe('findSeriesBookIds', () => {
     expect(findSeriesBookIds(authors, 'unknown-book')).toEqual(['unknown-book']);
   });
 
+  /* #7017 */
+  it('takes the series of the healthy book, not of a damaged row with the same id', () => {
+    const twin = book({ bookId: 'book-A', idFromFolder: true });
+    const before = { name: 'Zed', series: [{ name: 'Old Shelf', books: [twin, book({ bookId: 'book-X' })] }] };
+    expect(findSeriesBookIds([before, ...authors], 'book-A')).toEqual(['book-A', 'book-B', 'book-C']);
+  });
+
   it('returns an empty array for a null bookId', () => {
     expect(findSeriesBookIds(authors, null)).toEqual([]);
+  });
+});
+
+/* #7017 — a damaged row's id is made from its folder name, and a healthy book can have it too. */
+describe('librarySlice — a damaged row and a healthy one with one id', () => {
+  const damaged = book({ bookId: 'b1', title: 'Book', status: 'unreadable', idFromFolder: true });
+  const healthy = book({ bookId: 'b1', title: 'Renamed', status: 'complete', idFromFolder: false });
+  const load = (...books: LibraryBook[]) => librarySlice.reducer(undefined, libraryActions.hydrate(responseWith(...books)));
+  const titles = (s: ReturnType<typeof load>) => s.authors[0].series[0].books.map((b) => b.title);
+
+  it.each([[[damaged, healthy]], [[healthy, damaged]]])('the by-id list holds only the healthy one; the library shows both', (rows) => {
+    const s = load(...rows);
+    expect(s.books.map((b) => b.title)).toEqual(['Renamed']);
+    expect(titles(s)).toHaveLength(2);
+  });
+
+  it('a damaged row with an id of its own stays in the by-id list', () => {
+    const other = book({ bookId: 'b2', idFromFolder: false });
+    expect(load(damaged, other).books.map((b) => b.bookId)).toEqual(['b1', 'b2']);
+  });
+
+  it('a new title or cover of the healthy book does not land on the damaged row', () => {
+    let s = load(damaged, healthy);
+    s = librarySlice.reducer(s, bookMetaActions.commitFieldsLanded({ bookId: 'b1', landed: { title: 'Renamed again' } } as never));
+    s = librarySlice.reducer(s, libraryActions.setCoverUrl('b1', '/cover?v=2'));
+    expect(titles(s)).toEqual(['Book', 'Renamed again']);
+    expect(s.authors[0].series[0].books.map((b) => b.coverImageUrl)).toEqual([undefined, '/cover?v=2']);
+    expect(s.books[0]).toMatchObject({ title: 'Renamed again', coverImageUrl: '/cover?v=2' });
   });
 });
