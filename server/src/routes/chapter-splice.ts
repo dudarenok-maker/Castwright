@@ -44,7 +44,7 @@ import { applyGainToPcm } from '../tts/gain-pcm.js';
 import { hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
 import { markLinkedCloneSlots } from '../tts/mark-linked-clone-slots.js';
 import { synthesiseChapter, type CastCharacter } from '../tts/synthesise-chapter.js';
-import { loadCastIdHistory } from '../store/cast-id-history.js';
+import { loadCastIdHistoryRechecked } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { resolveCharacterEngine } from '../tts/per-character-engine.js';
 import { nonEnglishEngineFor } from '../tts/clone-engines.js';
@@ -279,7 +279,7 @@ chapterSpliceRouter.post(
        further down) — not per segment. Never throws (see loadCastIdHistory's
        own doc comment). Passed through WHOLE (fix round 1), not just
        `.supersededBy`. */
-    const castIdHistory = await loadCastIdHistory(bookDir);
+    const { history: castIdHistory } = await loadCastIdHistoryRechecked(bookDir);
 
     /* Plan 286 (OD13) — the A/B review's displayed name, resolved through
        the cast resolver so a superseded characterId still shows the live

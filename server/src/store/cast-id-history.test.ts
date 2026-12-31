@@ -521,21 +521,19 @@ describe('cast id history', () => {
       expect((await loadCastIdHistory(dir)).supersededBy).toEqual({ 'old-eliza': 'eliza' });
     });
 
-    it('writes a history file (empty supersededBy, no displaced) for a book that never had one, even though nothing is dropped', async () => {
+    it('writes no history file for a book that never had one (#6862: it may only be hidden)', async () => {
+      expect(await dropSupersededIdsReclaimedByLiveCast(dir, ['unknown-male'])).toEqual([]);
       expect(existsSync(castIdHistoryPath(dir))).toBe(false);
-      const dropped = await dropSupersededIdsReclaimedByLiveCast(dir, ['unknown-male']);
-      expect(dropped).toEqual([]);
-      // The guard that skipped this write when nothing was dropped is gone
-      // (review item 3) — prove it by checking the file actually landed,
-      // not just that loadCastIdHistory's content looks the same either way.
-      expect(existsSync(castIdHistoryPath(dir))).toBe(true);
-      const history = await loadCastIdHistory(dir);
-      // #2128 — every write bumps seq and reconciles the (empty) marker maps,
-      // even one that drops nothing.
-      expect(history).toEqual({
+    });
+
+    it('still writes an existing history when nothing is dropped, so every write bumps seq (#2128)', async () => {
+      await rejectOrphanedId(dir, 'x'); // seq 1
+      expect(await dropSupersededIdsReclaimedByLiveCast(dir, ['unknown-male'])).toEqual([]);
+      expect(await loadCastIdHistory(dir)).toEqual({
         schema: 1,
         supersededBy: {},
-        seq: 1,
+        rejected: ['x'],
+        seq: 2,
         recordedAtSeq: {},
         recordedAtIso: {},
       });

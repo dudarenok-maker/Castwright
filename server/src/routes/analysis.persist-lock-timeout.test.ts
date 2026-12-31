@@ -62,7 +62,7 @@ import type { Response } from '../http.js';
    three more deliberate swallows outside that path, the interim snapshots
    the last describe in this file drives). There is no way to mock that
    function itself (it lives in the module under test), so the throw is aimed
-   at `loadCastIdHistoryWithStatus`, which it calls inside its own
+   at `loadCastIdHistoryRechecked`, which it calls inside its own
    `withCastLock`. That function is ALSO called once at the top of the persist,
    which is why the throw is armed rather than unconditional: the arming
    happens in `dropSupersededTargetsNoLongerLive`, the step immediately before
@@ -93,9 +93,9 @@ vi.mock('../store/cast-id-history.js', async (importOriginal) => {
       if (historyStep.reconcileThrow) historyStep.armed = true;
       return result;
     },
-    loadCastIdHistoryWithStatus: async (bookDir: string) => {
+    loadCastIdHistoryRechecked: async (bookDir: string) => {
       if (historyStep.armed) throw historyStep.reconcileThrow;
-      return actual.loadCastIdHistoryWithStatus(bookDir);
+      return actual.loadCastIdHistoryRechecked(bookDir);
     },
   };
 });

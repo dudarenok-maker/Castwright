@@ -292,11 +292,11 @@ export const FAILURE_REMEDIATIONS = {
   },
   'cast-unreadable': {
     /* #4031 - a re-analysis refused to start because the book's existing cast.json
-       could not be used as the prior cast. Nothing was written. The live message
-       and remediation are chosen by reason (transient vs damaged) in
-       `classifyAnalysisFailure`; this is the offline Help prose covering both. */
+       (or, #6862, the voices waiting after a Re-parse) could not be used as the prior
+       cast. The live message and remediation are chosen by reason (transient vs damaged)
+       in `classifyAnalysisFailure`; this is the offline Help prose covering both. */
     userMessage:
-      "The book's cast file could not be read, so the re-analysis was stopped before it changed anything.",
+      "The book's cast, or the voices saved for it, could not be read, so the re-analysis was stopped and left them as they were.",
     remediation:
       'If something else briefly had the file open, wait a few seconds and run the analysis again. If ' +
       'the file is damaged, re-parse the book or restore its cast from a backup first.',

@@ -91,7 +91,7 @@ const TITLES = {
   'voice-load-failed': 'A voice file could not be loaded',
   'cloned-voice-broken': "Cloned voice can't render as itself",
   'lock-contention': 'Something else had the book open',
-  'cast-unreadable': "The book's cast file couldn't be used",
+  'cast-unreadable': "The book's cast or saved voices couldn't be used",
   'saved-edits-unreadable': "The book's saved edits couldn't be read",
   'language-unset': "Book's language not set",
   auth: 'API key or access problem',

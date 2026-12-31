@@ -244,6 +244,36 @@ describe('POST /api/books/:bookId/cast/:characterId/reject-orphan-match', () => 
     ]);
   });
 
+  /* Without the stash, an undo has no alias to give back, and the alias stays under the rejection. */
+  it.each(['ENOENT', 'EBUSY'])('#6862: a history that fails one look (%s) still stashes the alias', async (code) => {
+    writeFileSync(
+      join(bookDir, '.audiobook', 'cast-id-history.json'),
+      JSON.stringify({ schema: 1, supersededBy: { mayrin: 'mairin' } }),
+    );
+    const stateIo = await import('../workspace/state-io.js');
+    const actual = await vi.importActual<typeof import('../workspace/state-io.js')>('../workspace/state-io.js');
+    let looks = 0;
+    vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
+      if (String(path).endsWith('cast-id-history.json') && (looks += 1) === 1) {
+        if (code === 'ENOENT') return null; // what the real read answers
+        throw Object.assign(new Error(`${code}: injected`), { code });
+      }
+      return actual.readJson(path);
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect((await callReject(bookId, 'mairin', { orphanedId: 'mayrin' })).status).toBe(200);
+    } finally {
+      vi.mocked(stateIo.readJson).mockImplementation(actual.readJson);
+      vi.mocked(console.warn).mockRestore();
+    }
+    expect(looks).toBeGreaterThan(0);
+    expect(readHistory()).toMatchObject({
+      supersededBy: {},
+      rejectedPairs: [{ from: 'mayrin', to: 'mairin', forgotSupersededTo: 'mairin' }],
+    });
+  });
+
   it('is idempotent — a second identical call does not duplicate the notLinkedTo entry or the rejectedPairs entry', async () => {
     await callReject(bookId, 'mairin', { orphanedId: 'mayrin' });
     const res2 = await callReject(bookId, 'mairin', { orphanedId: 'mayrin' });
@@ -325,6 +355,31 @@ describe('DELETE /api/books/:bookId/cast/:characterId/reject-orphan-match (undo,
     expect(res.body.wasRejected).toBe(false);
     // removedFrom is always present (never omitted) — empty for a no-op.
     expect(res.body.removedFrom).toEqual([]);
+  });
+
+  it.each(['ENOENT', 'EBUSY'])('#6862: a history that fails one look (%s) still undoes the rejection', async (code) => {
+    await callReject(bookId, 'mairin', { orphanedId: 'mayrin' });
+    const stateIo = await import('../workspace/state-io.js');
+    const actual = await vi.importActual<typeof import('../workspace/state-io.js')>('../workspace/state-io.js');
+    let looks = 0;
+    vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
+      if (String(path).endsWith('cast-id-history.json') && (looks += 1) === 1) {
+        if (code === 'ENOENT') return null; // what the real read answers
+        throw Object.assign(new Error(`${code}: injected`), { code });
+      }
+      return actual.readJson(path);
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await callUndoReject(bookId, 'mairin', { orphanedId: 'mayrin' });
+      expect(res.status).toBe(200);
+      expect(res.body.wasRejected).toBe(true);
+    } finally {
+      vi.mocked(stateIo.readJson).mockImplementation(actual.readJson);
+      vi.mocked(console.warn).mockRestore();
+    }
+    expect(looks).toBeGreaterThan(0);
+    expect(readHistory()?.rejectedPairs ?? []).toEqual([]);
   });
 
   it('removes the notLinkedTo edge and the rejectedPairs entry', async () => {

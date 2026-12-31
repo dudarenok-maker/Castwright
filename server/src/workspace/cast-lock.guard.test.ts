@@ -357,7 +357,7 @@ function collectRmSites(content: string): number[] {
    through a helper in another file. Review a new cast.json deleter by hand;
    do not read a green guard as proof there is none.
    book-state.ts has two sites in ONE reparse path: the early return for an
-   absent/unparseable cast.json (carryover kept), and the final delete after
+   unparseable cast.json (carryover kept), and the final delete after
    the carryover was rewritten or removed. */
 const CAST_JSON_DELETERS: ReadonlyMap<string, { count: number; carryover: string }> = new Map([
   /* No routes/analysis.ts entry: Start fresh keeps cast.json since plan 291 (#4031). */
@@ -366,7 +366,7 @@ const CAST_JSON_DELETERS: ReadonlyMap<string, { count: number; carryover: string
     {
       count: 2,
       carryover:
-        'reparse/replace-manuscript: rewrites, removes, or (cast.json absent or unparseable) keeps the carryover before deleting cast.json (#4039)',
+        'reparse/replace-manuscript: rewrites, removes, or (cast.json unparseable) keeps the carryover before deleting cast.json (#4039)',
     },
   ],
 ]);

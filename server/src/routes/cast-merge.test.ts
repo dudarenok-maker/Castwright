@@ -600,6 +600,33 @@ describe('cast-merge router', () => {
     expect((await loadCastIdHistory(bookDir)).supersededBy ?? {}).not.toHaveProperty(sourceId);
   });
 
+  it('#6862: an earlier merge survives a second one whose history reads are busy, then hidden', async () => {
+    const { castIdHistoryPath } = await import('../store/cast-id-history.js');
+    const stateIo = await import('../workspace/state-io.js');
+    const actual = await vi.importActual<typeof import('../workspace/state-io.js')>('../workspace/state-io.js');
+    const historyPath = castIdHistoryPath(bookDir);
+    rmSync(historyPath, { force: true });
+    const first = await mergeFreshPair();
+    expect(first.res.status).toBe(200);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const looks = ['EPERM', 'ENOENT'];
+    vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
+      const code = path === historyPath ? looks.shift() : undefined;
+      if (code === 'ENOENT') return null; // what the real read answers
+      if (code) throw Object.assign(new Error(`${code}: injected`), { code });
+      return actual.readJson(path);
+    });
+    try {
+      const second = await mergeFreshPair();
+      expect(second.res.status).toBe(200); // the retirement is skipped, as for a history busy at both looks
+    } finally {
+      vi.mocked(stateIo.readJson).mockImplementation(actual.readJson);
+      warnSpy.mockRestore();
+    }
+    expect(looks).toEqual([]);
+    expect(JSON.parse(readFileSync(historyPath, 'utf8')).supersededBy).toEqual({ [first.sourceId]: first.targetId });
+  });
+
   it('cast-merge round trip keeps phase', async () => {
     const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const sourceId = `phase-src-${unique}`;

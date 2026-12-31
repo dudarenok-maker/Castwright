@@ -12,6 +12,12 @@ vi.mock('node:fs', async (importOriginal) => {
   return { ...actual, readdirSync: vi.fn(actual.readdirSync) };
 });
 
+/* #6862 — passthrough, so a test can hide one file for one look. */
+vi.mock('./state-io.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./state-io.js')>();
+  return { ...actual, readJson: vi.fn(actual.readJson) };
+});
+
 /* #5426 — passthrough wrapper over the book-move counters so a test can raise the
    epoch (or the in-flight count) mid-walk without running a real move. */
 vi.mock('./book-op-lock.js', async (importOriginal) => {
@@ -358,6 +364,24 @@ describe('namedQwenVoices (#3992 P10-2, #4026)', () => {
     rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     expect(await namedQwenVoices()).toEqual(new Set());
     reset();
+  });
+  /* #6862 -- the startup sweep deletes the emotion files this set does not name. */
+  it('names the voices a Re-parse left waiting when their file is hidden for one look', async () => {
+    reset();
+    const dir = book('One', ONE_ID, []);
+    rmSync(join(dir, '.audiobook', 'cast.json'));
+    const waiting = join(dir, '.audiobook', 'cast-reuse-carryover.json');
+    writeFileSync(waiting, JSON.stringify({ characters: [{ id: 'c', voiceUuid: U, ...angry('x') }] }));
+    const real = await vi.importActual<typeof import('./state-io.js')>('./state-io.js');
+    const { readJson } = await import('./state-io.js');
+    let looks = 0;
+    vi.mocked(readJson).mockImplementation(async (p) => (p === waiting && ++looks === 1 ? null : real.readJson(p)));
+    try {
+      expect(await names()).toContain(`qwen-${U}__angry`);
+      expect(looks).toBe(2);
+    } finally {
+      vi.mocked(readJson).mockImplementation(real.readJson);
+    }
   });
   it('is null when a book cannot be read', async () => {
     reset();
