@@ -37,6 +37,7 @@ import { CoverPicker } from '../../modals/cover-picker';
 import { LibraryLanguageAffordance } from './library-language-affordance';
 import { computeCoverStyle } from '../../lib/cover-framing';
 import { safeImageSrc } from '../../lib/safe-url';
+import { keepSpaceForButton } from '../../lib/keybindings';
 import type { LibraryAuthor, LibraryBook, LibrarySeries } from '../../lib/types';
 import { STATUS_UI, cannotOpenNote, deleteAlsoLoses, libraryRowKey } from './library-status-ui';
 import { EmptyLibrary, LibrarySkeleton, NoFilterMatch } from './library-empty-states';
@@ -295,16 +296,34 @@ function BookRow({
     return () => document.removeEventListener('mousedown', onDown);
   }, [menuOpen]);
 
-  /* Title column copy: standalone → bare title; series → "#N  Title"
-     prefix to make the series position scannable down the column. */
-  const titleColumn = book.isStandalone ? (
-    <span className="font-semibold text-ink">{book.title}</span>
+  /* The keyboard way into the book. No 44 px size: the whole row is the touch target.
+     Plain text on a row no route can find: opening it can reach another book (#7017). */
+  const titleContent = lockedNote ? (
+    book.title
   ) : (
-    <span className="font-semibold text-ink">
+    <button
+      type="button"
+      onKeyDown={keepSpaceForButton}
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen();
+      }}
+      className="min-w-0 text-left font-semibold cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach"
+    >
+      {book.title}
+    </button>
+  );
+  /* Title column copy: standalone → bare title; series → "#N  Title"
+     prefix to make the series position scannable down the column. Flex, so a
+     long title wraps beside the number: a button cannot wrap as inline text. */
+  const titleColumn = book.isStandalone ? (
+    <span className="font-semibold text-ink">{titleContent}</span>
+  ) : (
+    <span className="flex items-baseline font-semibold text-ink">
       {book.seriesPosition != null && (
         <span className="text-ink/60 tabular-nums mr-2">#{book.seriesPosition}</span>
       )}
-      {book.title}
+      {titleContent}
     </span>
   );
 
