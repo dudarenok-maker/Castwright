@@ -283,10 +283,10 @@ describe('a row whose id came from its folder', () => {
   const cardOf = (title: string) => screen.getAllByText(title)[0].closest('article')!;
 
   it.each([
-    ['unreadable', /details are damaged.*full backup \(\.zip\)/],
-    ['complete', /details are damaged.*full backup \(\.zip\)/],
-    ['not_analysed', /no book details.*Add the manuscript as a new book/],
-  ] as const)('%s: a click opens nothing, the menu has only Delete, and the card says what to do', (status, note) => {
+    ['unreadable', /can't read this book's details right now.*Reload.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],
+    ['complete', /can't read this book's details right now.*Reload.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],
+    ['not_analysed', /no book details.*Add the manuscript as a new book/, /manuscript and anything else in this folder.*only copy/],
+  ] as const)('%s: a click opens nothing, the menu has only Delete, and the card says what to do', (status, note, loses) => {
     const on = renderRows([rowOf({ status }), healthy]);
     const card = cardOf('Book');
     fireEvent.click(card);
@@ -298,6 +298,7 @@ describe('a row whose id came from its folder', () => {
     fireEvent.click(within(card).getByLabelText('Book options'));
     expect(within(card).getAllByRole('button').map((b) => b.textContent!.trim())).toEqual(['', 'Delete book']);
     fireEvent.click(within(card).getByRole('button', { name: /Delete book/ }));
+    expect(within(screen.getByRole('dialog')).getByText(loses)).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Delete book/ }));
     expect(on.onDeleteBook).toHaveBeenCalledWith(expect.objectContaining({ title: 'Book', idFromFolder: true }));
   });
@@ -309,6 +310,9 @@ describe('a row whose id came from its folder', () => {
     for (const name of [/Edit details/, /Find cover image/, /Re-parse manuscript/, /Replace manuscript/, /Delete book/]) {
       expect(within(card).getByRole('button', { name })).toBeInTheDocument();
     }
+    fireEvent.click(within(card).getByRole('button', { name: /Delete book/ }));
+    expect(within(screen.getByRole('dialog')).queryByText(/in this folder/)).toBeNull();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Cancel/ }));
     fireEvent.click(card);
     expect(on.onOpenBook).toHaveBeenCalledWith(healthy);
     expect(screen.getAllByTestId('paused-badge-b1')).toHaveLength(1);

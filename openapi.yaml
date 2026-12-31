@@ -5613,9 +5613,17 @@ paths:
             folder the id was made from, and leaves alone a healthy book with the
             same id and everything kept under that id; `0` deletes only the book
             whose `state.json` names the id.
+        - in: query
+          name: folder
+          required: false
+          schema: { type: string }
+          description: |
+            #7017 — the row's `LibraryBook.folder`, only with `idFromFolder=1`: this
+            folder is deleted, or nothing is. It is compared with the folder names on
+            disk and never used as a path.
       responses:
         '204':
-          description: Book deleted (or already gone)
+          description: Book deleted (or already gone; with `folder`, a folder that is gone answers `book_changed`)
         '409':
           description: |
             `code` is one of: `book_busy` (a long job holds the book; stop it or
@@ -5624,10 +5632,10 @@ paths:
             library but some files were left behind; delete the leftover folder
             by hand), `book_changed` (a book with no readable state gained one
             while the delete waited, or the row asked for is gone and only the
-            other book with its id is left; reload and retry), or
-            `book_ambiguous` (more than one book answers to the id, and the
-            request does not say which, or cannot; `error` is a fixed, path-free
-            sentence).
+            other book with its id is left, or `folder` is no longer the folder of
+            such a row; reload and retry), or `book_ambiguous` (more than one book
+            answers to the id, and the request does not say which; `error` is a
+            fixed, path-free sentence).
           content:
             application/json:
               schema:
@@ -5639,7 +5647,7 @@ paths:
                     type: string
                     enum: [book_busy, book_folder_in_use, book_partly_deleted, book_changed, book_ambiguous]
         '400':
-          description: '`idFromFolder` is neither `0` nor `1`; nothing was deleted'
+          description: '`idFromFolder` is neither `0` nor `1`, or `folder` is repeated or sent without `idFromFolder=1`; nothing was deleted'
           content:
             application/json:
               schema:
@@ -8501,6 +8509,13 @@ components:
             path, so another row can have the same `bookId`. Pass it to
             `DELETE /api/books/{bookId}`. Always sent by the server; optional here
             only so existing fixtures need no change.
+        folder:
+          type: string
+          description: |
+            #7017 — only on a row with `idFromFolder` true: `Author/Series/Title` as
+            the folders are named on disk (`title` can come from the file instead).
+            Two such rows can have one `bookId`; pass it to
+            `DELETE /api/books/{bookId}` with `idFromFolder=1`.
         title: { type: string }
         author: { type: string }
         series: { type: string }

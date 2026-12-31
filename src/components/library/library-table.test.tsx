@@ -552,10 +552,10 @@ describe('LibraryTable — a row whose id came from its folder', () => {
   const rowOf = (title: string) => screen.getByText(title).closest('tr')!;
 
   it.each([
-    ['unreadable', /details are damaged.*full backup \(\.zip\)/],
-    ['complete', /details are damaged.*full backup \(\.zip\)/],
-    ['not_analysed', /no book details.*Add the manuscript as a new book/],
-  ] as const)('%s: a click opens nothing, the menu has only Delete, and the row says what to do', (status, note) => {
+    ['unreadable', /can't read this book's details right now.*Reload.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],
+    ['complete', /can't read this book's details right now.*Reload.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],
+    ['not_analysed', /no book details.*Add the manuscript as a new book/, /manuscript and anything else in this folder.*only copy/],
+  ] as const)('%s: a click opens nothing, the menu has only Delete, and the row says what to do', (status, note, loses) => {
     const onOpenBook = vi.fn();
     const onDeleteBook = vi.fn();
     renderTable({ authors: authorsWith({ status }), onOpenBook, onDeleteBook });
@@ -568,6 +568,7 @@ describe('LibraryTable — a row whose id came from its folder', () => {
     fireEvent.click(within(row).getByLabelText('Actions for Book'));
     expect(within(row).getAllByRole('button').map((b) => b.textContent!.trim())).toEqual(['', 'Delete book']);
     fireEvent.click(within(row).getByRole('button', { name: /Delete book/ }));
+    expect(within(screen.getByRole('dialog')).getByText(loses)).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Delete book/ }));
     expect(onDeleteBook).toHaveBeenCalledWith(expect.objectContaining({ title: 'Book', idFromFolder: true }));
   });
@@ -580,6 +581,9 @@ describe('LibraryTable — a row whose id came from its folder', () => {
     for (const name of [/Edit details/, /Find cover image/, /Re-parse manuscript/, /Replace manuscript/, /Delete book/]) {
       expect(within(row).getByRole('button', { name })).toBeInTheDocument();
     }
+    fireEvent.click(within(row).getByRole('button', { name: /Delete book/ }));
+    expect(within(screen.getByRole('dialog')).queryByText(/in this folder/)).toBeNull();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Cancel/ }));
     fireEvent.click(row);
     expect(onOpenBook).toHaveBeenCalledWith(healthy);
     expect(within(row).getByText('Open')).toBeInTheDocument();

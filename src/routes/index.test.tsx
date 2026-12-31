@@ -77,10 +77,12 @@ vi.mock('../views/setup', () => ({
     readiness,
     onRefetch,
     onFinish,
+    onTryDemoBook,
   }: {
     readiness: { blockers: { sidecar: { cause: string }; tts: { cause: string } } } | null;
     onRefetch: () => void;
     onFinish: () => void;
+    onTryDemoBook: () => void;
   }) => (
     <>
       <div data-testid="setup-causes">
@@ -91,6 +93,9 @@ vi.mock('../views/setup', () => ({
       </button>
       <button type="button" onClick={onFinish}>
         Finish setup
+      </button>
+      <button type="button" onClick={onTryDemoBook}>
+        Try the demo book
       </button>
     </>
   ),
@@ -122,8 +127,8 @@ vi.mock('../lib/api', () => ({
     getWorkspaceChangelog: () => workspaceChangelogMock(),
     reparseBook: (bookId: string) => reparseBookMock(bookId),
     getLibrary: () => getLibraryMock(),
-    deleteBook: (bookId: string, idFromFolder?: boolean) =>
-      idFromFolder === undefined ? deleteBookMock(bookId) : deleteBookMock(bookId, idFromFolder),
+    deleteBook: (...args: unknown[]) => deleteBookMock(...args.filter((a) => a !== undefined)),
+    loadSample: () => Promise.resolve({ bookId: 'b1' }),
     replaceManuscript: (bookId: string, file: File) => replaceManuscriptMock(bookId, file),
     putBookState: (bookId: string, req: unknown) => putBookStateMock(bookId, req),
     getWorkspaceInfo: () => getWorkspaceInfoMock(),
@@ -1722,6 +1727,41 @@ describe('BooksRoute — re-parse wipes stale redux state', () => {
       expect(store.getState().cast.characters).toHaveLength(0);
     });
 
+    it('the folder name of the row goes with the delete: two damaged rows can have one id', async () => {
+      const first = { ...damaged, folder: 'Della Renwick/Standalones/Book' };
+      const second = { ...damaged, title: 'Book!', folder: 'Della Renwick/Standalones/Book!' };
+      await deleteRow('Book!', [first, second], [first]);
+      expect(deleteBookMock.mock.calls).toEqual([['b1', true, 'Della Renwick/Standalones/Book!']]);
+    });
+
+    it('the demo book of an empty library opens the healthy book, not the damaged row with its id', async () => {
+      const store = makePopulatedStore();
+      store.dispatch(libraryActions.hydrate({ authors: [] }));
+      getWorkspaceInfoMock.mockResolvedValue({ root: '/tmp/audiobooks', source: 'env' });
+      getLibraryMock.mockResolvedValue({ authors: [] });
+      renderBooks(store);
+      const button = await screen.findByRole('button', { name: /sample/i });
+      getLibraryMock.mockResolvedValue(library([damaged, healthy]));
+      fireEvent.click(button);
+      await waitFor(() => expect(store.getState().ui.stage).toMatchObject({ kind: 'ready', bookId: 'b1', view: 'listen' }));
+    });
+
+    it('the demo book of the setup page opens the healthy book, not the damaged row with its id', async () => {
+      getLibraryMock.mockResolvedValue(library([damaged, healthy]));
+      const store = makeStore();
+      render(
+        <Provider store={store}>
+          <MemoryRouter initialEntries={['/setup']}>
+            <Routes>
+              <Route path="/setup" element={<SetupRoute />} />
+            </Routes>
+          </MemoryRouter>
+        </Provider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Try the demo book' }));
+      await waitFor(() => expect(store.getState().ui.stage).toMatchObject({ kind: 'ready', bookId: 'b1', view: 'listen' }));
+    });
+
     /* The result dialog opens the book by id, with the manuscript of the row it finds. */
     it.each([
       ['re-parse', /Re-parse manuscript/i, 'Manuscript re-parsed'],
@@ -2799,7 +2839,7 @@ describe('SetupRoute — re-reads readiness while the voice engine is starting (
 });
 
 describe('BooksRoute — the message after a portable import (#6396)', () => {
-  async function importAndReadToast(restored: string | undefined, listed = true) {
+  async function importAndReadToast(restored: string | undefined, listed = true, before: LibraryBook[] = []) {
     importPortableMock.mockReset();
     importPortableMock.mockResolvedValue({
       bookId: 'b1',
@@ -2810,7 +2850,7 @@ describe('BooksRoute — the message after a portable import (#6396)', () => {
     const book = makeBook({ title: 'Solway Bay' });
     getLibraryMock.mockResolvedValue({
       authors: listed
-        ? [{ name: 'Della Renwick', series: [{ name: 'Standalones', books: [book] }] }]
+        ? [{ name: 'Della Renwick', series: [{ name: 'Standalones', books: [...before, book] }] }]
         : [],
     });
     getWorkspaceInfoMock.mockResolvedValue({ root: '/tmp/audiobooks', source: 'env' });
@@ -2847,6 +2887,11 @@ describe('BooksRoute — the message after a portable import (#6396)', () => {
     ],
   ])('restored %s', async (restored, message) => {
     expect(await importAndReadToast(restored)).toBe(message);
+  });
+
+  it('names the imported book, not a damaged row with the same id (#7017)', async () => {
+    const damaged = makeBook({ title: 'Book', status: 'unreadable', idFromFolder: true });
+    expect(await importAndReadToast('complete', true, [damaged])).toBe('Imported: Solway Bay');
   });
 
   it('still says what is missing when the refreshed library does not list the book', async () => {

@@ -214,6 +214,19 @@ describe('UploadView — phone viewport (375×667, Wave 3)', () => {
   });
 });
 
+/* #7017 — a damaged row can have the id of a healthy, renamed book. */
+it('"Try the demo book" opens the healthy book, not the damaged row with its id', async () => {
+  const healthy: LibraryBook = { ...reuploadBook, bookId: 'castwright__standalones__the-coalfall-commission', idFromFolder: false };
+  const damaged: LibraryBook = { ...healthy, status: 'unreadable', idFromFolder: true };
+  vi.mocked(api.getLibrary).mockResolvedValueOnce({
+    authors: [{ name: 'A', series: [{ name: 'S', books: [damaged, healthy] }] }],
+  });
+  const store = makeStore();
+  renderUpload(store);
+  await userEvent.setup().click(screen.getByRole('button', { name: /try the demo book/i }));
+  await waitFor(() => expect(store.getState().ui.stage).toMatchObject({ kind: 'ready', bookId: healthy.bookId, view: 'listen' }));
+});
+
 describe('UploadView — first-time upload (existing path unchanged)', () => {
   it('on success, sets importCandidate (routes to ConfirmMetadata via the route adapter)', async () => {
     const store = makeStore();

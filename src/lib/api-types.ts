@@ -5406,6 +5406,13 @@ export interface components {
              *     only so existing fixtures need no change.
              */
             idFromFolder?: boolean;
+            /**
+             * @description #7017 — only on a row with `idFromFolder` true: `Author/Series/Title` as
+             *     the folders are named on disk (`title` can come from the file instead).
+             *     Two such rows can have one `bookId`; pass it to
+             *     `DELETE /api/books/{bookId}` with `idFromFolder=1`.
+             */
+            folder?: string;
             title: string;
             author: string;
             series: string;
@@ -15155,6 +15162,12 @@ export interface operations {
                  *     whose `state.json` names the id.
                  */
                 idFromFolder?: "0" | "1";
+                /**
+                 * @description #7017 — the row's `LibraryBook.folder`, only with `idFromFolder=1`: this
+                 *     folder is deleted, or nothing is. It is compared with the folder names on
+                 *     disk and never used as a path.
+                 */
+                folder?: string;
             };
             header?: never;
             path: {
@@ -15164,14 +15177,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Book deleted (or already gone) */
+            /** @description Book deleted (or already gone; with `folder`, a folder that is gone answers `book_changed`) */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description `idFromFolder` is neither `0` nor `1`; nothing was deleted */
+            /** @description `idFromFolder` is neither `0` nor `1`, or `folder` is repeated or sent without `idFromFolder=1`; nothing was deleted */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -15189,10 +15202,10 @@ export interface operations {
              *     library but some files were left behind; delete the leftover folder
              *     by hand), `book_changed` (a book with no readable state gained one
              *     while the delete waited, or the row asked for is gone and only the
-             *     other book with its id is left; reload and retry), or
-             *     `book_ambiguous` (more than one book answers to the id, and the
-             *     request does not say which, or cannot; `error` is a fixed, path-free
-             *     sentence).
+             *     other book with its id is left, or `folder` is no longer the folder of
+             *     such a row; reload and retry), or `book_ambiguous` (more than one book
+             *     answers to the id, and the request does not say which; `error` is a
+             *     fixed, path-free sentence).
              */
             409: {
                 headers: {

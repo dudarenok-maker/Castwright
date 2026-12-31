@@ -18,6 +18,15 @@ async function realApi(answer: Response) {
 }
 
 describe('api.deleteBook', () => {
+  it('sends the folder name of the row, escaped', async () => {
+    const { api, fetchMock } = await realApi(new Response(null, { status: 204 }));
+    await api.deleteBook('two__saga__book', true, 'Two & Co/Saga/Book #1?');
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/books/two__saga__book?idFromFolder=1&folder=Two%20%26%20Co%2FSaga%2FBook%20%231%3F',
+      { method: 'DELETE' },
+    );
+  });
+
   it.each([
     [true, '/api/books/two__saga__book?idFromFolder=1'],
     [false, '/api/books/two__saga__book?idFromFolder=0'],

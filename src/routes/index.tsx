@@ -164,7 +164,7 @@ export function BooksRoute() {
       }
       onDeleteBook={async (b) => {
         try {
-          await api.deleteBook(b.bookId, b.idFromFolder);
+          await api.deleteBook(b.bookId, b.idFromFolder, b.folder);
         } catch (err) {
           showError(`Couldn't delete "${b.title}"`, (err as Error).message, 'Delete');
           return;
@@ -417,7 +417,7 @@ export function BooksRoute() {
         if (refreshed) dispatch(libraryActions.hydrate(refreshed));
         const book = refreshed?.authors
           .flatMap((a) => a.series.flatMap((s) => s.books))
-          .find((b) => b.bookId === result.bookId);
+          .find((b) => b.bookId === result.bookId && !b.idFromFolder);
         if (book) {
           dispatch(
             uiActions.openBook({
@@ -444,7 +444,7 @@ export function BooksRoute() {
         if (refreshed) dispatch(libraryActions.hydrate(refreshed));
         const importedBook = refreshed?.authors
           .flatMap((a) => a.series.flatMap((s) => s.books))
-          .find((b) => b.bookId === result.bookId);
+          .find((b) => b.bookId === result.bookId && !b.idFromFolder);
         const imported = importedBook ? `Imported: ${importedBook.title}` : 'Bundle imported';
         /* #6396 — say what did not come back. An answer without `restored`
            (an older server) reads as `complete`. */
@@ -594,7 +594,7 @@ export function SetupRoute() {
       const result = await api.loadSample('the-coalfall-commission');
       const refreshed = await api.getLibrary().catch(() => null);
       if (refreshed) dispatch(libraryActions.hydrate(refreshed));
-      const book = refreshed?.authors.flatMap((a) => a.series.flatMap((s) => s.books)).find((b) => b.bookId === result.bookId);
+      const book = refreshed?.authors.flatMap((a) => a.series.flatMap((s) => s.books)).find((b) => b.bookId === result.bookId && !b.idFromFolder);
       if (book) dispatch(uiActions.openBook({ id: book.bookId, status: book.status, manuscriptId: book.manuscriptId }));
     } catch { /* non-fatal */ }
   };
@@ -818,7 +818,7 @@ function useBookNotFound(bookId: string, enabled: boolean): boolean {
 }
 
 /* `listed`: the library lists this book, so a 404 is not "gone" — the server also
-   404s a "Ready to analyse" or unreadable row, which has no state to open. */
+   404s a "Not set up" or unreadable row, which has no state to open. */
 function BookNotLoaded({ notFound = false, listed = false }: { notFound?: boolean; listed?: boolean }) {
   const navigate = useNavigate();
   if (notFound) {

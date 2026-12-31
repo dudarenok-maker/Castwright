@@ -2733,9 +2733,9 @@ bookStateRouter.post(
 const AMBIGUOUS_DELETE = {
   /** The caller did not say which row, and a healthy book and a folder-named one share the id. */
   row: 'Two books in your library have the same id, so Castwright cannot tell which one to delete. Nothing was deleted. Reload the page and try again.',
-  /** Several folder-named rows share the id: nothing in the request can tell them apart. */
+  /** Several folder-named rows share the id, and the request does not name a folder. */
   folder:
-    'Several damaged or unread books in your library have folder names that give the same id, so Castwright cannot tell which one to delete. Nothing was deleted. Rename one of the folders in your library folder, reload the page and try again.',
+    'Several damaged or unread books in your library have folder names that give the same id, so Castwright cannot tell which one to delete. Nothing was deleted. Reload the page and try again.',
 } as const;
 
 /* DELETE /api/books/:bookId — removes the book directory (Author/Series/Title/)
@@ -2747,11 +2747,17 @@ const AMBIGUOUS_DELETE = {
    its folder path, and a renamed healthy book keeps the id of its old path. The
    page repeats the row's `idFromFolder` as `?idFromFolder=1|0`, and only that
    row's folder is touched. A request without it (an older page) works as before
-   when one book answers to the id, and is refused when two do. */
+   when one book answers to the id, and is refused when two do. Two folder-named rows
+   can have one id as well, so with `1` the page also repeats the row's `folder`: that
+   folder goes, or, when it is no longer such a row, nothing does. */
 bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
   const target = req.query.idFromFolder;
   if (target !== undefined && target !== '0' && target !== '1') {
     return res.status(400).json({ error: 'idFromFolder must be 0 or 1.' });
+  }
+  const { folder } = req.query;
+  if (folder !== undefined && (typeof folder !== 'string' || target !== '1')) {
+    return res.status(400).json({ error: 'folder must be one name, sent with idFromFolder=1.' });
   }
   /* Plan 102 — prune any queue entries that target the just-deleted book.
      Same write transaction shape (read → mutate → atomic write) as the
@@ -2833,10 +2839,11 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
               );
         const kinds = bookJobKinds(req.params.bookId);
         if (kinds.length > 0 && owner !== 'yes') throw new BookBusyError(kinds);
-        const found = await findDirsByFolderId(req.params.bookId);
+        const sameId = await findDirsByFolderId(req.params.bookId);
+        const found = folder === undefined ? sameId : sameId.filter((d) => d.folder === folder);
         /* The row asked for is gone; the other book with its id was not asked for. */
         if (target === '0') return found.length > 0 ? ('changed' as const) : false;
-        if (found.length === 0 && owner === 'yes') return 'changed' as const;
+        if (found.length === 0 && (owner === 'yes' || folder !== undefined)) return 'changed' as const;
         if (found.length > 1) return 'ambiguous' as const;
         /* A state that parses but names no id is deleted only when its own row asks. */
         const statelessDir = found[0]?.readable && target === undefined ? undefined : found[0]?.dir;

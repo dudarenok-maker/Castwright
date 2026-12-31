@@ -6197,8 +6197,9 @@ async function realReplaceManuscript(bookId: string, file: File): Promise<Repars
 /** `idFromFolder` is the library row's own value: two rows can share a `bookId`,
  *  and the server deletes only the kind named here (#7017). A row that does not
  *  carry it sends nothing, and the server refuses if two books answer to the id. */
-async function realDeleteBook(bookId: string, idFromFolder?: boolean): Promise<void> {
-  const which = idFromFolder === undefined ? '' : `?idFromFolder=${idFromFolder ? '1' : '0'}`;
+async function realDeleteBook(bookId: string, idFromFolder?: boolean, folder?: string): Promise<void> {
+  let which = idFromFolder === undefined ? '' : `?idFromFolder=${idFromFolder ? '1' : '0'}`;
+  if (idFromFolder && folder !== undefined) which += `&folder=${encodeURIComponent(folder)}`;
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}${which}`, { method: 'DELETE' });
   if (!res.ok) {
     let detail = '';
@@ -6211,7 +6212,7 @@ async function realDeleteBook(bookId: string, idFromFolder?: boolean): Promise<v
   }
 }
 
-async function mockDeleteBook(_bookId: string, _idFromFolder?: boolean): Promise<void> {
+async function mockDeleteBook(_bookId: string, _idFromFolder?: boolean, _folder?: string): Promise<void> {
   await wait(80);
 }
 

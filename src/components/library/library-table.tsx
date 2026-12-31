@@ -38,7 +38,7 @@ import { LibraryLanguageAffordance } from './library-language-affordance';
 import { computeCoverStyle } from '../../lib/cover-framing';
 import { safeImageSrc } from '../../lib/safe-url';
 import type { LibraryAuthor, LibraryBook, LibrarySeries } from '../../lib/types';
-import { STATUS_UI, cannotOpenNote, libraryRowKey } from './library-status-ui';
+import { STATUS_UI, cannotOpenNote, deleteAlsoLoses, libraryRowKey } from './library-status-ui';
 import { EmptyLibrary, LibrarySkeleton, NoFilterMatch } from './library-empty-states';
 import { SeriesMemoryChip } from '../series-memory/series-memory-chip';
 
@@ -562,6 +562,7 @@ function BookRow({
             body={
               <div className="space-y-2">
                 <p>This removes the book directory from disk and discards any cached analysis.</p>
+                {deleteAlsoLoses(book) && <p>{deleteAlsoLoses(book)}</p>}
                 <p>This also permanently removes this book's listening history and stats.</p>
                 <p className="text-red-700/80 font-medium">Can't be undone.</p>
               </div>

@@ -7,7 +7,7 @@
    Real routers against a temp workspace, no fs mocks. */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,6 +37,7 @@ beforeAll(async () => {
   const { backupRouter } = await import('./backup.js');
   const { queueRouter } = await import('./queue.js');
   const { libraryRouter } = await import('./library.js');
+  const { portableExportRouter, portableImportRouter } = await import('./exports-portable.js');
   app = express();
   app.use(express.json({ limit: '20mb' }));
   app.use('/api', importRouter);
@@ -44,6 +45,8 @@ beforeAll(async () => {
   app.use('/api/books', backupRouter);
   app.use('/api/queue', queueRouter);
   app.use('/api/library', libraryRouter);
+  app.use('/api/books', portableExportRouter);
+  app.use('/api/import', portableImportRouter);
 });
 
 afterAll(async () => {
@@ -127,8 +130,11 @@ async function enqueue(bookId: string): Promise<void> {
 const queueIds = async () =>
   ((await request(app).get('/api/queue')).body.entries as Array<{ id: string }>).map((e) => e.id);
 
-const del = (id: string, idFromFolder?: string) =>
-  request(app).delete(`/api/books/${id}${idFromFolder === undefined ? '' : `?idFromFolder=${idFromFolder}`}`);
+const del = (id: string, idFromFolder?: string, folder?: string) =>
+  request(app)
+    .delete(`/api/books/${id}`)
+    .query({ ...(idFromFolder === undefined ? {} : { idFromFolder }), ...(folder === undefined ? {} : { folder }) });
+const folderOf = (title: string) => `${AUTHOR}/${SERIES}/${title}`;
 
 function expectNoPath(body: { error: string }): void {
   expect(body.error).not.toContain(workspaceRoot);
@@ -393,5 +399,166 @@ describe('re-parse and replace-manuscript when two rows have one id (#7017)', ()
   ] as const)('%s from an older page works when one book has the id', async (_name, send) => {
     const id = await importBook('Book');
     expect((await send(id)).status).toBe(200);
+  });
+});
+
+/* The page sends the row's folder name with the delete, so what goes is the folder that
+   was clicked, or nothing. */
+describe('DELETE names the folder of the row (#7017)', () => {
+  async function twoDamaged(): Promise<void> {
+    await importBook('Book');
+    await importBook('Book!');
+    damage('Book');
+    damage('Book!');
+  }
+
+  it('the library gives the folder name of such a row, relative and from the disk; other rows have none', async () => {
+    await twoDamaged();
+    await importBook('Other');
+    /* Readable, without an id: `title` comes from the file, not from the folder. */
+    const other = join(dirOf('Other'), '.audiobook', 'state.json');
+    const { bookId: _id, ...state } = JSON.parse(readFileSync(other, 'utf8'));
+    writeFileSync(other, JSON.stringify({ ...state, title: 'Another title' }));
+    await importBook('Healthy');
+    const listed = await rows();
+    expect(listed.map((b) => [b.title, b.folder]).sort()).toEqual([
+      ['Another title', folderOf('Other')],
+      ['Book!', folderOf('Book!')],
+      ['Book', folderOf('Book')],
+      ['Healthy', undefined],
+    ]);
+    const body = JSON.stringify((await request(app).get('/api/library')).body);
+    expect(body).not.toContain(JSON.stringify(workspaceRoot).slice(1, -1));
+    expect(body).not.toContain(workspaceRoot.replaceAll('\\', '/'));
+  });
+
+  it.each(['Book', 'Book!'])('two damaged folders with one id: only "%s" goes', async (title) => {
+    await twoDamaged();
+    const other = title === 'Book' ? 'Book!' : 'Book';
+    const before = bytesUnder(dirOf(other));
+    expect((await del(ROW_ID, '1', folderOf(title))).status).toBe(204);
+    expect(existsSync(dirOf(title))).toBe(false);
+    expect(bytesUnder(dirOf(other))).toEqual(before);
+  });
+
+  it('a folder renamed since the list was read is refused, and the other one stays', async () => {
+    await twoDamaged();
+    renameSync(dirOf('Book'), dirOf('Book old'));
+    const res = await del(ROW_ID, '1', folderOf('Book'));
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('book_changed');
+    expectNoPath(res.body);
+    expect(existsSync(dirOf('Book old'))).toBe(true);
+    expect(existsSync(dirOf('Book!'))).toBe(true);
+  });
+
+  it.each([true, false])('a healthy book that was only busy when the list was read is refused (damaged one beside it: %s)', async (beside) => {
+    await importBook('Book');
+    await importBook('Book!');
+    if (beside) damage('Book');
+    else rmSync(dirOf('Book'), { recursive: true, maxRetries: 5, retryDelay: 100 });
+    const res = await del(ROW_ID, '1', folderOf('Book!'));
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('book_changed');
+    expect(existsSync(dirOf('Book'))).toBe(beside);
+    expect(existsSync(dirOf('Book!'))).toBe(true);
+  });
+
+  it.each([
+    'Book',
+    '../../books/Two/Saga/Book',
+    'Two/Saga/../Saga/Book',
+    'Two\\Saga\\Book',
+    'two/saga/book',
+    '',
+  ])('the name is only compared: %j matches no folder', async (folder) => {
+    await importBook('Book');
+    damage('Book');
+    const res = await del(ROW_ID, '1', folder);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('book_changed');
+    expectNoPath(res.body);
+    expect(existsSync(dirOf('Book'))).toBe(true);
+  });
+
+  it('an absolute path matches no folder', async () => {
+    await importBook('Book');
+    damage('Book');
+    expect((await del(ROW_ID, '1', dirOf('Book'))).body.code).toBe('book_changed');
+    expect(existsSync(dirOf('Book'))).toBe(true);
+  });
+
+  it.each([
+    ['sent twice', '?idFromFolder=1&folder=a&folder=b'],
+    ['with the healthy row', `?idFromFolder=0&folder=${encodeURIComponent('Two/Saga/Book')}`],
+    ['with no row', `?folder=${encodeURIComponent('Two/Saga/Book')}`],
+  ])('a folder %s is a 400, and nothing is deleted', async (_name, query) => {
+    const { healthyDir, damagedDir } = await twoBooks();
+    expect((await request(app).delete(`/api/books/${ROW_ID}${query}`)).status).toBe(400);
+    expect(existsSync(healthyDir)).toBe(true);
+    expect(existsSync(damagedDir)).toBe(true);
+  });
+});
+
+describe('DELETE without the flag', () => {
+  it('leaves a book whose state.json is readable but names no id', async () => {
+    await importBook('Book');
+    const file = join(dirOf('Book'), '.audiobook', 'state.json');
+    const { bookId: _id, ...state } = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify(state));
+    const before = bytesUnder(dirOf('Book'));
+    await del(ROW_ID);
+    expect(bytesUnder(dirOf('Book'))).toEqual(before);
+    expect((await del(ROW_ID, '1', folderOf('Book'))).status).toBe(204);
+    expect(existsSync(dirOf('Book'))).toBe(false);
+  });
+});
+
+/* What the page tells the user to do about such a row must work. */
+describe('the advice on a book that cannot be opened', () => {
+  it('a full backup imports beside the damaged folder, as a book that works, and deleting the damaged row leaves it', async () => {
+    expect(await importBook('Book')).toBe(ROW_ID);
+    mkdirSync(join(dirOf('Book'), 'audio'), { recursive: true });
+    const bundle = await request(app)
+      .get(`/api/books/${ROW_ID}/export/portable`)
+      .buffer(true)
+      .parse((res, done) => {
+        const parts: Buffer[] = [];
+        res.on('data', (c: Buffer) => parts.push(c)).on('end', () => done(null, Buffer.concat(parts)));
+      });
+    expect(bundle.status).toBe(200);
+    damage('Book');
+    const before = bytesUnder(dirOf('Book'));
+
+    const res = await request(app).post('/api/import/portable').attach('file', bundle.body as Buffer, 'book.portable.zip');
+
+    expect(res.status).toBe(201);
+    expect(bytesUnder(dirOf('Book'))).toEqual(before);
+    const listed = await rows();
+    expect(listed.map((b) => [b.title, b.idFromFolder]).sort()).toEqual([
+      ['Book (imported)', false],
+      ['Book', true],
+    ]);
+    expect((await request(app).get(`/api/books/${res.body.bookId}/state`)).status).toBe(200);
+    expect((await del(ROW_ID, '1', folderOf('Book'))).status).toBe(204);
+    expect((await rows()).map((b) => b.title)).toEqual(['Book (imported)']);
+    expect((await request(app).get(`/api/books/${res.body.bookId}/state`)).status).toBe(200);
+  });
+
+  it('the manuscript of a folder without book details, added as a new book, is still there after the delete', async () => {
+    mkdirSync(dirOf('Book'), { recursive: true });
+    const text = Buffer.from('# One\r\n\r\nThe only copy.\r\n');
+    writeFileSync(join(dirOf('Book'), 'manuscript.md'), text);
+    const [row] = await rows();
+    expect(row).toMatchObject({ status: 'not_analysed', folder: folderOf('Book') });
+    const imp = await request(app).post('/api/import').attach('file', readFileSync(join(dirOf('Book'), 'manuscript.md')), 'manuscript.md');
+    expect(imp.status).toBe(200);
+    const made = await request(app).post('/api/books').send({
+      tempId: imp.body.tempId, author: AUTHOR, series: SERIES, title: 'Book (2)', seriesPosition: null, isStandalone: false,
+    });
+    expect(made.status).toBe(201);
+    expect((await del(row.bookId, '1', row.folder)).status).toBe(204);
+    expect(existsSync(dirOf('Book'))).toBe(false);
+    expect(readFileSync(join(dirOf('Book (2)'), 'manuscript.md')).equals(text)).toBe(true);
   });
 });

@@ -21,7 +21,7 @@ import { coverImageUrlFor, type CoverImageSource } from '../cover/cover-url.js';
 import { honouredEmptiedChapterIds } from './emptied-chapters-io.js';
 import { borrowsVoiceLink, voiceLinkId, type BorrowableRow } from './borrowed-voice-link.js';
 import { readJson } from './state-io.js';
-import { readStateJsonWithRecovery, updateStateJsonLocked } from './state-migrate.js';
+import { readStateJsonOnRecheck, readStateJsonWithRecovery, updateStateJsonLocked } from './state-migrate.js';
 import { ensureChapterUuids } from './chapter-uuid.js';
 import { withBookLock } from './book-lock.js';
 import { canonicalDirKey, isUnaddressedDir } from './book-dir-key.js';
@@ -458,6 +458,10 @@ export interface LibraryBook {
       from the folder path. A healthy book that was renamed can have the same id;
       `DELETE /api/books/:bookId` asks which of the two is meant. */
   idFromFolder: boolean;
+  /** #7017 — `idFromFolder` rows only: `Author/Series/Title` as the folders are named
+      on disk (`title` can come from the file). Two such rows can have one id; the
+      delete sends this back, and it is only ever compared with the same walk. */
+  folder?: string;
   title: string;
   author: string;
   series: string;
@@ -754,7 +758,11 @@ async function scanBook(
   let unreadable = false;
   if (hasState) {
     try {
-      state = await readStateJsonWithRecovery(stateJson);
+      state = await readStateJsonWithRecovery(stateJson).catch((e: unknown) => {
+        /* #7017 — damaged stays damaged; a file another program holds may be free again. */
+        if (e instanceof SyntaxError) throw e;
+        return readStateJsonOnRecheck(stateJson);
+      });
     } catch {
       unreadable = true;
     }
@@ -949,6 +957,7 @@ async function scanBook(
   return {
     bookId,
     idFromFolder,
+    ...(idFromFolder ? { folder: folderName(author, series, title) } : {}),
     title: state?.title ?? title,
     author: state?.author ?? author,
     series: state?.series ?? series,
@@ -1051,16 +1060,20 @@ export async function findBookByBookId(bookId: string): Promise<{
   return findBookBy((state) => state.bookId === bookId);
 }
 
+const folderName = (author: string, series: string, title: string): string =>
+  `${author}/${series}/${title}`;
+
 /** #7017 — every folder whose library row has `bookId` because the id was made from
     the folder path (`LibraryBook.idFromFolder`): an unreadable state, no state, or
     (`readable`) a state that names no bookId. Read-only. Walks
     the SAME real directory listing the scan does and only compares the derived id
-    with the caller's, so the caller's string never becomes a path segment. */
+    with the caller's, so the caller's string never becomes a path segment.
+    `folder` is the row's `LibraryBook.folder`. */
 export async function findDirsByFolderId(
   bookId: string,
-): Promise<Array<{ dir: string; readable: boolean }>> {
+): Promise<Array<{ dir: string; folder: string; readable: boolean }>> {
   ensureWorkspace();
-  const out: Array<{ dir: string; readable: boolean }> = [];
+  const out: Array<{ dir: string; folder: string; readable: boolean }> = [];
   for (const authorName of listDirs(BOOKS_ROOT)) {
     for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
@@ -1075,7 +1088,9 @@ export async function findDirsByFolderId(
         const hasState = existsSync(stateJson) || existsSync(`${stateJson}.bak.1`);
         if (!hasState && !findManuscriptFile(dir)) continue;
         const state = hasState ? await readStateJsonWithRecovery(stateJson).catch(() => null) : null;
-        if (state?.bookId == null) out.push({ dir, readable: state !== null });
+        if (state?.bookId == null) {
+          out.push({ dir, folder: folderName(authorName, seriesName, titleName), readable: state !== null });
+        }
       }
     }
   }

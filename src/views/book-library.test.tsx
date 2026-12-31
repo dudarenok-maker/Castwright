@@ -1165,12 +1165,12 @@ describe('applyLibraryFilters', () => {
     expect(out[0].series[0].seriesMemory).toEqual(summary);
   });
 
-  it('counts a voices_pending book under the in_progress filter', () => {
+  it.each(['voices_pending', 'not_analysed'] as const)('counts a %s book under the in_progress filter', (status) => {
     const authors: LibraryAuthor[] = [
       {
         name: 'Marin Vale',
         series: [
-          { name: 'Standalones', books: [makeLibBook({ bookId: 'tw', title: 'The Tidewatcher', status: 'voices_pending' })] },
+          { name: 'Standalones', books: [makeLibBook({ bookId: 'tw', title: 'The Tidewatcher', status })] },
         ],
       },
     ];
