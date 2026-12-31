@@ -119,6 +119,12 @@ describe('paragraph-recovery — splitEvidencedInteriorTurns (on by default, con
     expect(paras.map((p) => p.kind)).toEqual(['narration']);
   });
 
+  /* A dash behind a full stop opens a turn, never the tag of the turn in front of it. */
+  it('leaves a Spanish turn with a full stop before its tag dash as it was (#6804)', () => {
+    const body = 'Ana miró. —Voy. —dijo Ana. Luego calló.';
+    expect(parseChapterStructure(body, esCast).map((p) => p.kind)).toEqual(['narration']);
+  });
+
   it.each([
     ['ru', 'Дверь скрипнула. — Снег — сказал Антон. Потом тишина.'],
     ['de', 'Anna sah auf. —Schnee —sagte Anna. Dann schwieg sie.'],
