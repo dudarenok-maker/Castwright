@@ -2213,7 +2213,7 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
     const { store, onSave } = await saveWithSeriesWriteRejecting(gone);
     await waitFor(() =>
       expect(selectToasts(store.getState()).map((t) => t.message)).toEqual([
-        'The voice of Captain Halloran was deleted, so it was not saved. Your other changes were saved.',
+        'The voice of Captain Halloran was deleted, so it was not saved.',
       ]),
     );
     expect(onSave).toHaveBeenCalledTimes(1);

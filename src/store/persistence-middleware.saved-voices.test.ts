@@ -139,6 +139,16 @@ describe('persistenceMiddleware — a cast save that lost a deleted voice (#6891
       { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro } },
     ],
     [
+      'an engine picked since, with the voice on Auto, stood',
+      { ttsEngine: null, overrideTtsVoices: { qwen: lib } },
+      { ttsEngine: 'coqui', overrideTtsVoices: {} },
+    ],
+    [
+      '"Default" and a new voice given since stood over Kokoro',
+      { ttsEngine: 'kokoro', overrideTtsVoices: { qwen: lib, kokoro } },
+      { overrideTtsVoices: { qwen: { ...lib, name: 'qwen-lib-2', libraryUuid: 'lib-2' }, kokoro } },
+    ],
+    [
       'the slot held here gave way',
       { ttsEngine: 'kokoro', overrideTtsVoices: { qwen: lib, kokoro } },
       { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'am_adam' } } },

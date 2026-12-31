@@ -2531,7 +2531,7 @@ export function ProfileDrawer({
                       dispatch(
                         notificationsActions.pushToast({
                           kind: 'error',
-                          message: `The voice of ${character.name} was deleted, so it was not saved. Your other changes were saved.`,
+                          message: `The voice of ${character.name} was deleted, so it was not saved.`,
                           dedupeKey: `series-voice-override-${character.id}`,
                         }),
                       );

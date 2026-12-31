@@ -387,9 +387,53 @@ describe('a voice given after the delete survives a save from the old page', () 
     expect(await saveBobOnly(old)).toMatchObject(given);
   });
 
+  it('an engine picked since, with the voice on Auto', async () => {
+    const old = await oldPageOfADeletedVoice();
+    const other = (await page()).map((c) =>
+      c.id === 'wren' ? { ...c, ttsEngine: 'coqui' } : c,
+    ) as Row[];
+    expect((await save(...other)).body).not.toHaveProperty('error');
+    expect(disk().find((c) => c.id === 'wren')!.ttsEngine).toBe('coqui');
+    const asOld = old.map((c) => (c.id === 'wren' ? { ...c, ttsEngine: null } : c)) as Row[];
+    expect((await saveBobOnly(asOld)).ttsEngine).toBe('coqui');
+  });
+
+  it('"Default" and a new voice, the old page holding Kokoro', async () => {
+    await writeEntry('lib-1');
+    writePt('qwen-lib-1');
+    const kokoro = { name: 'af_heart' };
+    writeCast(
+      row('wren', { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro } }),
+      row('bob'),
+    );
+    await assign('wren');
+    const old = await page();
+    expect(old.find((c) => c.id === 'wren')!.ttsEngine).toBe('kokoro');
+    await deleteVoice();
+    await writeEntry('lib-2');
+    writePt('qwen-lib-2');
+    await assign('wren', 'lib-2');
+    writeCast(...disk().map((c) => (c.id === 'wren' ? { ...c, ttsEngine: undefined } : c)));
+    const wren = await saveBobOnly(old);
+    expect(wren.ttsEngine).toBeUndefined();
+    expect(wren.overrideTtsVoices?.qwen?.libraryUuid).toBe('lib-2');
+  });
+
+  it('saves an engine picked in the old page on the second try', async () => {
+    const old = await oldPageOfADeletedVoice();
+    const picked = (rows: Row[]) =>
+      rows.map((c) => (c.id === 'wren' ? { ...c, ttsEngine: 'coqui' } : c)) as Row[];
+    expect((await save(...picked(old))).status).toBe(200);
+    expect(disk().find((c) => c.id === 'wren')!.ttsEngine).toBe('qwen');
+    expect((await save(...picked(await page()))).status).toBe(200);
+    expect(disk().find((c) => c.id === 'wren')!.ttsEngine).toBe('coqui');
+  });
+
   it('keeps a Kokoro voice picked in the old page itself', async () => {
     const old = await oldPageOfADeletedVoice();
     const picked = { kokoro: { name: 'af_bella' } };
+    /* The picker writes it to disk before the page saves. */
+    expect((await override('kokoro', 'af_bella')).body).not.toHaveProperty('error');
     const res = await save(
       ...old.map((c) =>
         c.id === 'wren'
@@ -639,18 +683,18 @@ describe('which engine and slot a row that lost a voice ends up with', () => {
   const map = (keys: (keyof typeof V)[]) => Object.fromEntries(keys.map((k) => [ENGINE[k], V[k]]));
 
   const cells: Cell[] = [
-    // nothing given since: no stored slot, so only a page engine that was dropped gives way
+    // the row is on disk: the stored engine stands, a stored none included
     [undefined, [], undefined, ['lib'], undefined, []],
-    [undefined, [], null, ['lib'], null, []],
+    [undefined, [], null, ['lib'], undefined, []],
     [undefined, [], 'qwen', ['lib'], undefined, []],
-    [undefined, [], 'kokoro', ['lib'], 'kokoro', []],
+    [undefined, [], 'kokoro', ['lib'], undefined, []],
     [null, [], 'qwen', ['lib'], null, []],
     ['qwen', [], 'qwen', ['lib'], 'qwen', []],
-    ['qwen', [], null, ['lib'], null, []],
-    ['qwen', [], 'kokoro', ['lib'], 'kokoro', []],
+    ['qwen', [], null, ['lib'], 'qwen', []],
+    ['qwen', [], 'kokoro', ['lib'], 'qwen', []],
     ['kokoro', [], 'qwen', ['lib'], 'kokoro', []],
-    ['kokoro', [], null, ['lib'], null, []],
-    // the stored engine has a stored slot: it stands
+    ['kokoro', [], null, ['lib'], 'kokoro', []],
+    // stored slots stand too
     ['kokoro', ['K2'], 'qwen', ['lib'], 'kokoro', ['K2']],
     ['kokoro', ['K2'], null, ['lib'], 'kokoro', ['K2']],
     ['kokoro', ['K2'], undefined, ['lib'], 'kokoro', ['K2']],
@@ -661,14 +705,14 @@ describe('which engine and slot a row that lost a voice ends up with', () => {
     ['qwen', ['Q'], 'qwen', ['lib'], 'qwen', ['Q']],
     ['qwen', ['Q'], null, ['lib'], 'qwen', ['Q']],
     ['qwen', ['Q'], 'kokoro', ['lib', 'K'], 'qwen', ['Q', 'K']],
-    // a stored slot of another engine stays; the engine without a stored slot does not pull
-    ['qwen', ['K2'], null, ['lib'], null, ['K2']],
-    ['qwen', ['K2'], 'kokoro', ['lib', 'K'], 'kokoro', ['K2']],
-    [null, ['K2'], 'kokoro', ['lib', 'K'], 'kokoro', ['K2']],
-    [undefined, ['K2'], null, ['lib'], null, ['K2']],
-    ['coqui', ['Q'], 'kokoro', ['lib'], 'kokoro', ['Q']],
+    // a stored slot of another engine stays
+    ['qwen', ['K2'], null, ['lib'], 'qwen', ['K2']],
+    ['qwen', ['K2'], 'kokoro', ['lib', 'K'], 'qwen', ['K2']],
+    [null, ['K2'], 'kokoro', ['lib', 'K'], null, ['K2']],
+    [undefined, ['K2'], null, ['lib'], undefined, ['K2']],
+    ['coqui', ['Q'], 'kokoro', ['lib'], 'coqui', ['Q']],
     // the page's own slot, one disk does not have, is added
-    ['qwen', [], 'kokoro', ['lib', 'K'], 'kokoro', ['K']],
+    ['qwen', [], 'kokoro', ['lib', 'K'], 'qwen', ['K']],
     // both clone engines of the deleted voice
     ['kokoro', ['K2'], 'coqui', ['lib', 'X'], 'kokoro', ['K2']],
     [undefined, [], 'coqui', ['lib', 'X'], undefined, []],

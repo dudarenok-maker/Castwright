@@ -211,8 +211,8 @@ export async function voiceIsGone(uuid: string): Promise<boolean> {
     a `libraryUuid` slot the stored row does not have, not cloned, whose voice is gone; and a
     `voiceUuid` the stored row does not have, whose voice is gone, with the name-only Qwen slot
     that would render from it. On a row that dropped one the page is out of date, so every stored
-    slot wins over the page's (a voice given since), and the stored engine wins when it has a
-    stored slot or the page's engine is the dropped one. The client says what was not saved
+    slot wins over the page's (a voice given since), and so does the stored engine, a stored
+    none included. A new row keeps the page's engine. The client says what was not saved
     (`rowsThatLostSettings`). Runs before `rejectForeignCloneKeys`, which would refuse the whole save.
     Looks a file up only for a row one of the two can apply to. */
 export async function dropDeletedVoicesOnCastWrite<T extends { id: string }>(
@@ -261,10 +261,8 @@ export async function dropDeletedVoicesOnCastWrite<T extends { id: string }>(
         const kept = { ...slots, ...oldSlots };
         for (const engine of dropped) if (oldSlots?.[engine] === undefined) delete kept[engine];
         next.overrideTtsVoices = kept;
-        /* The stored engine stands when it has a stored voice, or the page's is the deleted one. */
-        const hasVoice = oldSlots?.[old?.ttsEngine as string] !== undefined;
-        if (old && (hasVoice || dropped.includes(row.ttsEngine as CloneEngine)))
-          next.ttsEngine = old.ttsEngine;
+        /* The stored engine too, a stored none (Default) included. */
+        if (old) next.ttsEngine = old.ttsEngine;
       }
       return next as T;
     }),
