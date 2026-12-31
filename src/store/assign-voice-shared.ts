@@ -17,6 +17,9 @@ import { nextVoicesStamp } from './voices-stamp';
 export const SAVE_FAILED_BEFORE_ASSIGN =
   "Couldn't save your latest cast changes, so the voice wasn't assigned. Try again.";
 
+export const SAVE_FAILED_BEFORE_KEEP =
+  "Couldn't save your latest cast changes, so the voice wasn't kept. Try again.";
+
 /** A save still queued would land after the assign and undo part of it.
     False when the queued cast save failed. */
 export function saveCastBeforeAssign(
