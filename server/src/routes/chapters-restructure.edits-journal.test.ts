@@ -33,7 +33,24 @@ const spy = vi.hoisted(() => ({
   stateHidden: false,
   /* ... from the next time the state-json lock is taken. */
   hideStateUnderLock: false,
+  /* state.json is hidden for as long as one `backupBook` call runs. */
+  hideStateForBackup: false,
 }));
+vi.mock('../workspace/auto-backup.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../workspace/auto-backup.js')>();
+  return {
+    ...real,
+    backupBook: (async (...args) => {
+      if (!spy.hideStateForBackup) return real.backupBook(...args);
+      spy.stateHidden = true;
+      try {
+        return await real.backupBook(...args);
+      } finally {
+        spy.stateHidden = false;
+      }
+    }) as typeof real.backupBook,
+  };
+});
 /* #3506 pass 2 -- an unlink of the journal that fails (EBUSY), as on a Windows box
    with the file held open, so the route's best-effort clear leaves it behind. */
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -230,6 +247,7 @@ beforeEach(async () => {
   spy.stateRenameFail = false;
   spy.stateHidden = false;
   spy.hideStateUnderLock = false;
+  spy.hideStateForBackup = false;
   for (const name of readdirSync(join(bookDir, '.audiobook'))) {
     if (name.startsWith('state.json.')) rmSync(join(bookDir, '.audiobook', name), { force: true });
   }
@@ -945,6 +963,25 @@ describe('a chapter change with a state.json it cannot read (#6856)', () => {
     expect((await reorder()).status).toBe(200);
     expectPaired();
   });
+});
+
+describe('back up now over a state.json hidden only while it looks (#6856)', () => {
+  /* Red when: the reason is asked for again after the hide has ended. */
+  it.each(['pending journal, older copy', 'no older copy'] as const)(
+    '%s: says the file could not be read, then works',
+    async (book) => {
+      if (book === 'no older copy') rmSync(`${statePath()}.bak.1`, { force: true });
+      else await parkThenRestart();
+      expect(existsSync(`${statePath()}.bak.1`)).toBe(book !== 'no older copy');
+      const backupNow = () => request(app).post(`/api/books/${bookId}/backups/now`);
+      spy.hideStateForBackup = true;
+      const refused = await backupNow();
+      spy.hideStateForBackup = false;
+      expect(refused.status).toBe(409);
+      expect(refused.body).toEqual({ error: WAY_OUT });
+      expect((await backupNow()).status).toBe(200);
+    },
+  );
 });
 
 describe('a refused change writes no take id (#6856)', () => {

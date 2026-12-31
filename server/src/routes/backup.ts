@@ -11,8 +11,6 @@ import { BOOK_GONE, BookBusyError, bookJobKinds, withBookOp } from '../workspace
 import { listBackups, backupBook, restoreBackup, BackupRestoreError } from '../workspace/auto-backup.js';
 import { getResolvedBackupConfig } from '../workspace/user-settings.js';
 import { BookTakesError, TakeRepairPendingError } from '../workspace/chapter-take.js';
-import { stateJsonPath } from '../workspace/paths.js';
-import { stateHiddenMessage } from '../workspace/state-migrate.js';
 import { busySentence } from './book-state.js';
 
 export const backupRouter = Router();
@@ -30,12 +28,16 @@ backupRouter.post('/:bookId/backups/now', async (req: Request, res: Response) =>
      reads the folder the book is in NOW (a rename queued ahead of it has landed). */
   const taken = await withBookOp(bookId, async (found) => {
     /* No minIntervalMs → force a snapshot regardless of cadence. */
-    const file = await backupBook({ bookId, bookDir: found.bookDir }, { keep: retention, now: new Date() });
+    let unread: string | undefined;
+    const file = await backupBook(
+      { bookId, bookDir: found.bookDir },
+      { keep: retention, now: new Date(), onUnread: (sentence) => (unread = sentence) },
+    );
     /* #6856 -- a file that is only hidden is not "no state.json". */
-    return { file, hidden: file ? null : await stateHiddenMessage(stateJsonPath(found.bookDir)) };
+    return { file, unread };
   });
   if (taken === BOOK_GONE) return res.status(404).json({ error: 'book not found' });
-  if (!taken.file) return res.status(409).json({ error: taken.hidden ?? 'no state.json to back up' });
+  if (!taken.file) return res.status(409).json({ error: taken.unread ?? 'no state.json to back up' });
   res.json({ ok: true, file: taken.file });
 });
 

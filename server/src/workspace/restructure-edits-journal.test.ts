@@ -11,6 +11,19 @@ import { join } from 'node:path';
 const writeFlag = vi.hoisted(() => ({ fail: false }));
 /* #6714 -- the next `times` reads of a path ending in `name` miss it (OneDrive). */
 const { fsFault } = vi.hoisted(() => ({ fsFault: { name: '', times: 0, code: 'ENOENT' } }));
+/* The next `times` existence looks at a path ending in `name` find nothing, by either call. */
+const { lookFault } = vi.hoisted(() => ({ lookFault: { name: '', times: 0 } }));
+const missesLook = (path: unknown): boolean => {
+  if (!lookFault.times || !String(path).endsWith(lookFault.name)) return false;
+  lookFault.times--;
+  return true;
+};
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs')>();
+  const existsSync = (path: Parameters<typeof real.existsSync>[0]) =>
+    !missesLook(path) && real.existsSync(path);
+  return { ...real, existsSync };
+});
 vi.mock('node:fs/promises', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs/promises')>();
   const readFile = (async (...args: Parameters<typeof real.readFile>) => {
@@ -20,7 +33,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     }
     return real.readFile(...args);
   }) as typeof real.readFile;
-  return { ...real, readFile };
+  const stat = (async (...args: Parameters<typeof real.stat>) => {
+    if (missesLook(args[0])) throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    return real.stat(...args);
+  }) as typeof real.stat;
+  return { ...real, readFile, stat };
 });
 vi.mock('../store/analysis-cache-rebuild.js', () => ({
   refreshCacheFromEdits: vi.fn(async () => 'rebuilt'),
@@ -411,6 +428,19 @@ describe('restructure edits journal replay (#4227)', () => {
       expect(existsSync(f.journalPath)).toBe(true);
     },
   );
+
+  it('J24 an analysis registration keeps the journal when the edits come back between its two existence looks (#6856). Red if: it looks once', async () => {
+    const f = await fixture();
+    landState(f);
+    Object.assign(fsFault, { name: 'manuscript-edits.json', times: 2 });
+    Object.assign(lookFault, { name: 'manuscript-edits.json', times: 1 });
+    expect(
+      await mod.replayRestructureEditsJournal(f.dir, 'test-book', { discardMissing: true }),
+    ).toBe('kept');
+    expect(fsFault.times).toBe(0);
+    expect(lookFault.times).toBe(0);
+    expect(existsSync(f.journalPath)).toBe(true);
+  });
 
   it('J10 write and clear helpers. Red if: the schema stamp is dropped or clear throws on ENOENT', async () => {
     const f = await fixture();

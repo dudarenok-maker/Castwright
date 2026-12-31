@@ -315,7 +315,7 @@ export async function replayRestructureEditsJournal(
 
 /** The book's pending journal could not be consumed. Path-free. The export and
     the chapter changes answer it as a 409 `restructure_pending`; the analysis
-    routes answer their generic sentence, so there it reaches only the log. */
+    routes send its sentence in their `error` frame. */
 export class PendingRestructureJournalError extends Error {
   constructor(message = "This book's last chapter change could not be finished. Try again in a moment.") {
     super(message);

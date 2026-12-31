@@ -277,8 +277,6 @@ const G3_STATE_SITES: Record<string, number> = {
   'audio/render-integrity/aggregate.ts': 1,
   'import/scan-import-folder.ts': 4,
   'routes/analysis.ts': 2,
-  /* #6856 -- "back up now" asks why there was nothing to back up -- a read. */
-  'routes/backup.ts': 1,
   'routes/book-state.ts': 9,
   'routes/chapters-restructure.ts': 2,
   'routes/exports-portable.ts': 1,
