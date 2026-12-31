@@ -21,6 +21,13 @@ class _PromptItem:
     ref_code: Any
 
 
+# #428 — the safe loader matches a class by module + name, so the stand-in takes
+# the real one's.
+_PROMPT_MODULE = "qwen_tts.inference.qwen3_tts_model"
+_PromptItem.__module__ = _PROMPT_MODULE
+_PromptItem.__name__ = _PromptItem.__qualname__ = "VoiceClonePromptItem"
+
+
 class _Stop(Exception):
     pass
 
@@ -47,7 +54,13 @@ def test_instruct_smoke_loads_a_prompt_saved_on_an_absent_card_onto_its_device(
 
     qwen_tts = types.ModuleType("qwen_tts")
     qwen_tts.Qwen3TTSModel = _FakeModel  # type: ignore[attr-defined]
+    qwen_tts.__path__ = []  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "qwen_tts", qwen_tts)
+    for name in ("qwen_tts.inference", _PROMPT_MODULE):
+        module = types.ModuleType(name)
+        module.__path__ = []  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, name, module)
+    sys.modules[_PROMPT_MODULE].VoiceClonePromptItem = _PromptItem  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "soundfile", types.ModuleType("soundfile"))
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)  # past the SKIP gate
