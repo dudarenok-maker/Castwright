@@ -73,7 +73,8 @@ export async function runBookJob<T, R extends BookJobKind | undefined = undefine
     async (book) => {
       const live = bookJobKinds(bookId);
       if (refuseIfLive && live.includes(refuseIfLive)) return { busy: live };
-      if (kind === 'analysis') await consumeRestructureEditsJournal(book);
+      /* #6856 -- the way out of a kept journal: a run writes new edits. */
+      if (kind === 'analysis') await consumeRestructureEditsJournal(book, { discardMissing: true });
       return {
         release: __addBookJobToken(bookId, kind),
         lease: { bookId, bookDir: book.bookDir, state: book.state } satisfies BookJobLease,
