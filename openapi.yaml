@@ -2202,11 +2202,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [characters]
+                required: [characters, mergeRevisions]
                 properties:
                   characters:
                     type: array
                     items: { $ref: '#/components/schemas/Character' }
+                  mergeRevisions: { $ref: '#/components/schemas/MergeRevisions' }
         '400':
           description: Missing or equal sourceId/targetId
         '404':
@@ -11869,6 +11870,30 @@ components:
       type: object
       description: Plan 289 — field name -> opaque revision token. Clients echo it back unchanged.
       additionalProperties: { type: string }
+    MergeRevisions:
+      type: object
+      description: |
+        #6911 — answered by `POST /cast/merge` and by the suggestion accept: the revisions of the
+        two slices a merge rewrites, from before and after its writes. A client whose token for a
+        field equals `before` may take `after` without reading the book, but only if it also
+        applies the merge to its own copy (the answered cast, and the new speaker on the
+        merged-away character's lines): with the old lines, its next save would write that
+        character back. Any other client keeps its own token, so its next conditional save is
+        still refused over a change it never read.
+      required: [before, after]
+      properties:
+        before:
+          type: object
+          required: [cast, manuscript]
+          properties:
+            cast: { $ref: '#/components/schemas/SliceRevision' }
+            manuscript: { $ref: '#/components/schemas/SliceRevision' }
+        after:
+          type: object
+          required: [cast, manuscript]
+          properties:
+            cast: { $ref: '#/components/schemas/SliceRevision' }
+            manuscript: { $ref: '#/components/schemas/SliceRevision' }
     BookStateResponse:
       type: object
       description: |
