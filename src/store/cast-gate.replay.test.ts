@@ -11,7 +11,7 @@
    The frames are live-view rosters: they carry no voice and no lock. The
    voiced, locked prior below is therefore TEST-SEEDED, not read from the
    fixture; it mirrors `LEAD_WREN` in
-   server/src/routes/analysis.single-matcher.test.ts (the prior the server
+   server/src/routes/analysis.single-matcher-main-identity.test.ts (the prior the server
    joins by name to the fixture's `w2` / "Wren" row, alias "Wren Ashby"). That is
    the hazard the gate exists for: before it, a voiceless live roster could be
    saved over the user's voiced, locked prior. */

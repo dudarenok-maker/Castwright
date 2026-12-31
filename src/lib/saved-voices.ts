@@ -46,6 +46,12 @@ export function withSavedVoices(
   return changed ? rows : now;
 }
 
+/** #6886 — the cloned Qwen voice assigned to the row itself, not lent by its link. */
+export function ownClone(row: Character | undefined) {
+  const slot = row?.borrowedVoice?.overrideTtsVoices?.qwen ? undefined : row?.overrideTtsVoices?.qwen;
+  return slot?.provenance === 'cloned' ? slot : undefined;
+}
+
 /** The row with its own voice alone: no value that `borrowedVoice` still names. For a write that
     makes what it sends the row's own. A dropped field stays as `undefined`, so that spreading the
     result over the row clears it there too. */
