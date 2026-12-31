@@ -28,9 +28,8 @@ import {
   tagScanRegexesFor,
   verbBeatRegexFor,
   isQuoteBearing,
+  blankAddressees,
   speakerTags,
-  type SpeakerTag,
-  type TagGrammar,
 } from './tag-grammar.js';
 import { stripAudioTagsKeepingLines } from '../parsers/audio-tags.js';
 
@@ -102,27 +101,6 @@ function resolveNameToId(rawName: string, nameToId: Map<string, string | null>, 
   return nameToId.get(key) ?? null;
 }
 
-/** The first tag of one order that can name a speaker. */
-function firstSpeakerTag(
-  g: TagGrammar,
-  tagRe: RegExp,
-  text: string,
-  castNames: readonly string[],
-  idOf: (name: string) => string | null,
-): SpeakerTag | null {
-  for (const tag of speakerTags(g, tagRe, text, castNames)) {
-    if (tag.behind === undefined) return tag;
-    const spokenTo = idOf(tag.behind);
-    const id = idOf(tag.name);
-    if (id && id !== spokenTo && (spokenTo || tag.overStranger)) return tag;
-  }
-  return null;
-}
-
-function castNamesOf(roster: RosterChar[]): string[] {
-  return roster.flatMap((c) => [c.name, ...(c.aliases ?? [])]).filter(Boolean);
-}
-
 /** Ids of rostered characters the prose tags with a `<Name> <speech-verb>` beat
     somewhere in `sentences`. Used by the fold to keep a 0-line tagged speaker.
     §4.3 — mapped languages (en/es/ru/fr/de) are detected; unmapped languages return an
@@ -137,13 +115,11 @@ export function taggedSpeakerIds(
   const stop = stopwordsFor(g.stopwords);
   const nameToId = buildNameToId(roster, stop);
   const tagRes = tagRegexesFor(g);
-  const castNames = castNamesOf(roster);
-  const idOf = (name: string) => resolveNameToId(name, nameToId, stop);
+  const personOf = (name: string) => resolveNameToId(name, nameToId, stop);
   const ids = new Set<string>();
   for (const s of sentences) {
-    for (const tagRe of tagRes) {
-      const tag = firstSpeakerTag(g, tagRe, s.text, castNames, idOf);
-      const id = tag && idOf(tag.name);
+    for (const m of speakerTags(tagRes, s.text, blankAddressees(g, s.text, personOf))) {
+      const id = personOf(m[1]);
       if (id) ids.add(id);
     }
   }
@@ -179,15 +155,9 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
   let flipped = 0;
 
   // helper local to recoverTaggedNarratorLines:
-  const castNames = castNamesOf(roster);
-  const idOf = (name: string) => resolveNameToId(name, nameToId, stop);
-  const firstTagMatch = (text: string): SpeakerTag | null => {
-    for (const tagRe of tagRes) {
-      const tag = firstSpeakerTag(g, tagRe, text, castNames, idOf);
-      if (tag) return tag;
-    }
-    return null;
-  };
+  const personOf = (name: string) => resolveNameToId(name, nameToId, stop);
+  const firstTagMatch = (text: string): RegExpExecArray | undefined =>
+    speakerTags(tagRes, text, blankAddressees(g, text, personOf))[0];
 
   const flipQ = (q: T, id: string) => {
     if (q.characterId !== NARRATOR_ID || q.characterId === id) return;
@@ -205,7 +175,7 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
     for (let i = 1; i < out.length; i++) {
       const m = firstTagMatch(out[i].text);
       if (!m) continue;
-      const id = idOf(m.name);
+      const id = resolveNameToId(m[1], nameToId, stop);
       if (!id) continue;
       const prev = out[i - 1];
       if (prev.chapterId !== out[i].chapterId) continue;
@@ -234,7 +204,7 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
   for (let i = 0; i < out.length; i++) {
     const m = firstTagMatch(out[i].text);
     if (!m) continue;
-    const id = idOf(m.name);
+    const id = resolveNameToId(m[1], nameToId, stop);
     if (!id) continue;
     const chapterId = out[i].chapterId;
     const prev = out[i - 1];
@@ -243,7 +213,7 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
     /* The colon is the last tag's: `When Vera asked, Anton said:` introduces Anton's line. */
     const leadsIn =
       LEADS_IN_RE.test(stripAudioTagsKeepingLines(out[i].text)) &&
-      !tagsAnother(out[i].text.slice(m.end), id);
+      !tagsAnother(out[i].text.slice(m.index + m[0].length), id);
     if (qualifies(next, i + 1, chapterId) && (leadsIn || !startsNewParagraph(i + 1))) {
       const after = out[i + 2];
       const afterIsTag =
