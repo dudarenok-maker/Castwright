@@ -196,14 +196,19 @@ describe('replayAllRestructureEditsJournals (#4227)', () => {
     expect(readEdits(b)).toEqual({ sentences: b.result.sentences });
   });
 
-  it('B1d an analysis run still starts on a book whose journal is locked (#6856). Red if: its registration keeps the journal', async () => {
+  it('B1d an analysis run is refused while the journal is locked, and keeps it (#6856). Red if: a lock discards it', async () => {
     const b = crashedBook();
+    const bytes = readFileSync(b.journalPath);
     journalLock.on = true;
     const { runBookJob } = await import('./book-jobs.js');
+    await expect(runBookJob(b.bookId, 'analysis', async () => 'ran')).rejects.toThrow(
+      'could not be finished',
+    );
+    expect(readFileSync(b.journalPath).equals(bytes)).toBe(true);
+    journalLock.on = false;
     const registered = await runBookJob(b.bookId, 'analysis', async () => 'ran');
-    expect(registered).not.toBe(locks.BOOK_GONE);
     await expect((registered as { done: Promise<string> }).done).resolves.toBe('ran');
-    expect(existsSync(b.journalPath)).toBe(false);
+    expect(readEdits(b)).toEqual({ sentences: b.result.sentences });
   });
 
   it('B2 a held gate defers it. Red if: the beginRestructure check is deleted', async () => {
