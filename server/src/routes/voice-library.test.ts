@@ -1751,7 +1751,7 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
       expect(res.status).toBe(409);
       expect(res.body).toEqual({
         error:
-          'The saved voices of "Book Three" are damaged, so this voice was not deleted. Restore that book from a backup, or analyse it without the saved voices, then try once more.',
+          'The saved voices of "Book Three" are damaged, so this voice was not deleted. Analyse that book without the saved voices, or delete it if you have imported a full backup (.zip) of it, then try once more.',
         code: 'scan_blind',
       });
       expect(files.map((f) => readFileSync(f, 'utf8'))).toEqual(before);

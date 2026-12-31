@@ -129,12 +129,13 @@ function mayRunWithoutSavedVoices(): boolean {
   return !!run && withoutSavedVoices.has(run) && rowsSeenIn.get(run) !== 'carryover';
 }
 
-/* Such a run keeps the damaged file under another name once its final cast is on disk, and not
-   before: a run that wrote no cast leaves the file where it was, so the next one asks again. A
-   failure is logged only: beside a cast with characters no reader looks at the file, and a
-   Re-parse keeps it too. */
+/* The run that finishes a cast with characters keeps a damaged file under another name, once that
+   cast is on disk and not before: without a cast the next run asks again. Any run does it, also one
+   without the choice: the run the choice was made for may have stopped after its first cast write,
+   and nobody is asked beside a cast with characters. A failure is logged only: no reader looks at
+   the file there, the next run tries again, and a Re-parse keeps it too. */
 async function keepDamagedVoicesAside(bookDir: string, written: Rows): Promise<void> {
-  if (written.length === 0 || !mayRunWithoutSavedVoices()) return;
+  if (written.length === 0) return;
   try {
     await setAsideDamagedSavedVoices(bookDir);
   } catch (err) {
@@ -789,11 +790,11 @@ export async function persistPlannedCast(a: {
       if (a.driftRefused && recreated) {
         await writeJsonAtomic(castJsonPath(a.bookDir), { characters: finalChars });
       }
+      if (!a.driftRefused && !sameJson(finalChars, current)) {
+        await writeJsonAtomic(castJsonPath(a.bookDir), { characters: finalChars });
+      }
+      await keepDamagedVoicesAside(a.bookDir, finalChars);
       if (!a.driftRefused) {
-        if (!sameJson(finalChars, current)) {
-          await writeJsonAtomic(castJsonPath(a.bookDir), { characters: finalChars });
-        }
-        await keepDamagedVoicesAside(a.bookDir, finalChars);
         const live = new Set([...current.map((r) => r.id), ...finalChars.map((r) => r.id)]);
         const seen = new Set<string>();
         const candidates: Retirement[] = [];

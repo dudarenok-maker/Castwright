@@ -12,6 +12,14 @@ describe('help content (fe-29)', () => {
     }
     expect(HELP_FAILURE_ENTRIES.length).toBe(33);
   });
+  /* #6868 -- "Restore from backup" (Account) brings back state.json only. The voices are in the
+     full backup, and this is the label of the library's import button. */
+  it('the damaged saved voices entry sends the user to the full backup', () => {
+    const entry = HELP_FAILURE_ENTRIES.find((e) => e.code === 'saved-voices-damaged')!;
+    expect(entry.remediation).toContain('full backup (.zip)');
+    expect(entry.remediation).toContain('"Import portable bundle" in the library');
+    expect(entry.remediation).not.toMatch(/restore/i);
+  });
   it('the endpoint-missing entry is titled "cannot be used" and no longer says "yet" now that endpoints are selectable (#3084 PR 3b review pass 2, #3710 F2)', () => {
     const e = HELP_FAILURE_ENTRIES.find((x) => x.code === 'analyzer-endpoint-missing')!;
     for (const text of [e.title, e.userMessage, e.remediation]) {

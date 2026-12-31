@@ -1,14 +1,24 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   SavedVoicesDamagedError,
-  hasDamagedSavedVoices,
   readSavedVoices,
   savedVoicesDamaged,
   setAsideDamagedSavedVoices,
 } from './saved-voices.js';
+
+/* While set, every read of the waiting file fails with it. */
+const busy = vi.hoisted(() => ({ code: '' }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const readFile = async (...a: Parameters<typeof actual.readFile>) => {
+    if (busy.code) throw Object.assign(new Error(`${busy.code}: injected`), { code: busy.code });
+    return actual.readFile(...a);
+  };
+  return { ...actual, readFile, default: { ...actual, readFile } };
+});
 
 const FILE = 'cast-reuse-carryover.json';
 
@@ -63,17 +73,18 @@ describe('the waiting file on disk (#6868)', () => {
     dir = mkdtempSync(join(tmpdir(), 'saved-voices-'));
     mkdirSync(join(dir, '.audiobook'));
   });
-  afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  afterEach(() => {
+    busy.code = '';
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
 
   it('reads a good file, a missing one as null, and throws for a damaged one', async () => {
     expect(await readSavedVoices(dir)).toBeNull();
-    expect(await hasDamagedSavedVoices(dir)).toBe(false);
     writeFileSync(at(), '\ufeff{"characters":[{"id":"w"}]}');
     expect(await readSavedVoices(dir)).toEqual({ characters: [{ id: 'w' }] });
     for (const bytes of ['', '{ broken', 'null', '{"characters":{}}']) {
       writeFileSync(at(), bytes);
       await expect(readSavedVoices(dir), bytes).rejects.toBeInstanceOf(SavedVoicesDamagedError);
-      expect(await hasDamagedSavedVoices(dir), bytes).toBe(true);
     }
   });
 
@@ -87,6 +98,18 @@ describe('the waiting file on disk (#6868)', () => {
     expect(kept).toHaveLength(5);
     for (const name of kept) expect(name).toMatch(/^cast-reuse-carryover\.damaged-\d{8}T\d{6}Z-[0-9a-f]{8}\.json$/);
     expect(kept.map((name) => readFileSync(at(name), 'utf8')).sort()).toEqual(all);
+  });
+
+  /* Nobody can say whether a busy file is damaged, so it never counts as "not damaged". */
+  it('a busy file: an error, or kept under another name for a caller that replaces it', async () => {
+    writeFileSync(at(), '{ broken');
+    busy.code = 'EBUSY';
+    await expect(setAsideDamagedSavedVoices(dir)).rejects.toThrow('EBUSY');
+    expect(readdirSync(join(dir, '.audiobook'))).toEqual([FILE]);
+    expect(await setAsideDamagedSavedVoices(dir, { orUnreadable: true })).toBe(true);
+    const [name] = readdirSync(join(dir, '.audiobook'));
+    expect(name).toMatch(/^cast-reuse-carryover\.damaged-/);
+    expect(readFileSync(at(name), 'utf8')).toBe('{ broken');
   });
 
   it('leaves a good file and a missing one alone', async () => {

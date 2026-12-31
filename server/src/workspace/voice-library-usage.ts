@@ -54,7 +54,7 @@ const UNREADABLE = {
   missing: (t: string) =>
     `The cast of "${t}" is missing, so this voice was not deleted. Try again in a moment. If it stays missing, re-parse that book or restore its cast from a backup.`,
   waiting: (t: string) =>
-    `The saved voices of "${t}" are damaged, so this voice was not deleted. Restore that book from a backup, or analyse it without the saved voices, then try once more.`,
+    `The saved voices of "${t}" are damaged, so this voice was not deleted. Analyse that book without the saved voices, or delete it if you have imported a full backup (.zip) of it, then try once more.`,
   state: (t: string) =>
     `The details of "${t}" are damaged, so this voice was not deleted. Restore that book from a backup, then try again.`,
 };

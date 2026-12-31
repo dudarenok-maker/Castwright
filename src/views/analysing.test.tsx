@@ -4453,6 +4453,34 @@ describe('AnalysingView — damaged saved voices (#6868)', () => {
     await waitFor(() => expect(sent()).toBe(true));
   });
 
+  /* The click waits for the analyzer; the run that starts then is another manuscript's. */
+  it('the choice is not sent for another manuscript', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    getOllamaHealthSpy.mockResolvedValue({ status: 'unreachable', url: '(test)', error: 'down' });
+    const { store, rerender } = renderHalted();
+    await click(screen.getByRole('button', { name: NAME }));
+    expect(capturedOpts).toBeUndefined();
+    await act(async () => {
+      rerender(
+        <Provider store={store}>
+          <AnalysingView manuscriptId="m2" title="t" wordCount={2440} onComplete={() => {}} />
+        </Provider>,
+      );
+    });
+    getOllamaHealthSpy.mockResolvedValue({
+      status: 'reachable',
+      url: '(test)',
+      models: ['qwen3.5:4b'],
+      expectedModel: 'qwen3.5:4b',
+      modelPulled: true,
+      resident: ['qwen3.5:4b'],
+      modelResident: true,
+    });
+    await click(screen.getByText('Retry'));
+    await waitFor(() => expect(capturedOpts).toBeDefined());
+    expect(sent()).toBeUndefined();
+  });
+
   it.each([
     ['another book', { manuscriptId: 'm9' }],
     ['busy voices', { haltCode: 'cast-unreadable' }],

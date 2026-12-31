@@ -1810,7 +1810,7 @@ function mockRefuseDamagedVoices(opts: AnalyseOpts): void {
     undefined,
     undefined,
     undefined,
-    'Restore the book from a backup, then run the analysis again. Or choose "Analyse without the saved voices" on the analysis screen: the characters then get new voices, and the damaged file is kept.',
+    'If you have a full backup (.zip) of this book, choose "Import portable bundle" in the library: the book comes back beside this one, with the voices in the backup. Or choose "Analyse without the saved voices" on the analysis screen: the characters then get new voices, and the damaged file is kept.',
   );
 }
 

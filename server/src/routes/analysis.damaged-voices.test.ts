@@ -47,6 +47,7 @@ import {
   runJob,
   sel,
   setPhase0Hook,
+  setPhase1Hook,
   type HarnessBook,
   type RunOpts,
   type Sent,
@@ -201,6 +202,20 @@ describe.each(['main', 'subset'] as const)('#6868 - damaged saved voices (%s job
     expect(kept(b)).toHaveLength(1);
   });
 
+  /* The cast is written before the long attribution phase, so most stopped runs stop after it. */
+  it('a run stopped in attribution: the next run finishes without asking, and keeps the file', async () => {
+    const b = waiting('{ broken');
+    setPhase1Hook(() => Promise.reject(new Error('stopped')));
+    expect(finished(await choose(b))).toBe(false);
+    setPhase1Hook(undefined);
+    expect(readCast(b.bookDir).length).toBeGreaterThan(0);
+    expect(readFileSync(path(b, WAITING), 'utf8')).toBe('{ broken');
+
+    expect(finished(await run(b))).toBe(true);
+    expect(existsSync(path(b, WAITING))).toBe(false);
+    expect(kept(b).map((f) => readFileSync(path(b, f), 'utf8'))).toEqual(['{ broken']);
+  });
+
   it('the choice does not cover a busy file: the run stops with the busy message', async () => {
     const b = waiting('{ broken');
     waitingReads.code = 'EBUSY';
@@ -232,13 +247,13 @@ describe.each(['main', 'subset'] as const)('#6868 - damaged saved voices (%s job
     expect(finished(await run(b))).toBe(true);
   });
 
-  it('a damaged waiting file beside a cast with characters is left alone', async () => {
+  it('a damaged waiting file beside a cast with characters is no reason to ask, and is kept under another name', async () => {
     const b = mkBook([{ id: 'w2', name: 'Wren', voiceId: 'v_w2' }]);
     books.push(b);
     writeFileSync(path(b, WAITING), '{ broken');
     expect(finished(await run(b))).toBe(true);
     expect(readCast(b.bookDir).find((c) => c.id === 'w2')).toMatchObject({ voiceId: 'v_w2' });
-    expect(readFileSync(path(b, WAITING), 'utf8')).toBe('{ broken');
+    expect(kept(b).map((f) => readFileSync(path(b, f), 'utf8'))).toEqual(['{ broken']);
   });
 });
 

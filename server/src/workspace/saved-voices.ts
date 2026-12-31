@@ -77,18 +77,20 @@ export async function readSavedVoices<T extends { characters?: unknown[] }>(
   return value as T;
 }
 
-/** Whether the waiting file is there, readable and damaged. */
-export const hasDamagedSavedVoices = (bookDir: string): Promise<boolean> =>
-  readSavedVoices(bookDir, false).then(
-    () => false,
-    (e) => e instanceof SavedVoicesDamagedError,
-  );
-
 /** Keep a damaged waiting file beside the book's other files under a name of its own, which
-    nothing reads and no later one takes. A file that is not damaged stays where it is.
-    CALLER HOLDS THE CAST LOCK. */
-export async function setAsideDamagedSavedVoices(bookDir: string): Promise<boolean> {
-  if (!(await hasDamagedSavedVoices(bookDir))) return false;
+    nothing reads and no later one takes. A good file stays where it is. One that cannot be read
+    may be damaged: that throws, or with `orUnreadable`, for a caller about to write or delete at
+    that path, it is kept aside too. CALLER HOLDS THE CAST LOCK. */
+export async function setAsideDamagedSavedVoices(
+  bookDir: string,
+  { orUnreadable = false } = {},
+): Promise<boolean> {
+  try {
+    await readSavedVoices(bookDir);
+    return false;
+  } catch (e) {
+    if (!orUnreadable && !(e instanceof SavedVoicesDamagedError)) throw e;
+  }
   const path = castReuseCarryoverJsonPath(bookDir);
   const stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
   let kept: string;
