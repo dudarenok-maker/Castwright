@@ -543,7 +543,7 @@ export async function writePlanSnapshot<C extends { id: string }>(a: {
       resolve: makeResolve(current, historyRead),
       historyStatus: history.status,
       ledger: a.ledger,
-      knownRunIds: new Set(Object.keys(a.mainLedger ?? {})),
+      otherLedger: a.mainLedger,
       currentBookId: a.bookId,
       mode: 'snapshot',
     });
@@ -739,7 +739,7 @@ export async function persistPlannedCast(a: {
       resolve,
       historyStatus: history.status,
       ledger: a.ledger,
-      knownRunIds: new Set(Object.keys(a.mainLedger ?? {})),
+      otherLedger: a.mainLedger,
       currentBookId: a.bookId,
       mode: 'persist',
     });

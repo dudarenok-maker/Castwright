@@ -271,8 +271,9 @@ function countRawStateWrites(
    joining move-relist.ts with 1 -- the same read, not a write site. #5552 then added a
    second `stateJsonPath` site in move-relist.ts (the duplicate-bookId holder count:
    a lock-free, write-free recovering read). #6714 then joined routes/exports-portable.ts
-   with 1 -- the backup's second look at state.json, a read. #6735 then joined
-   tts/resolve-voice-for-copy.ts with 1 (does a stateless book's state file exist)
+   with 1 -- the backup's second look at state.json, a read. #7017 then took scan.ts
+   3 -> 4: findDirsByFolderId reads the state itself, not through scanBook. #6735 then
+   joined tts/resolve-voice-for-copy.ts with 1 (does a stateless book's state file exist)
    and took routes/voices.ts 4 -> 5 (overrideOrigin asks whether a book with no
    cast was confirmed) -- reads, no write site. Asserted BOTH
    ways; aliasing one file's import reddens that exact file (M5). */
@@ -305,7 +306,7 @@ const G3_STATE_SITES: Record<string, number> = {
      journal's refusal sentence -- reads, not write sites. */
   'workspace/restructure-edits-journal.ts': 3,
   'workspace/revisions-store.ts': 1,
-  'workspace/scan.ts': 3,
+  'workspace/scan.ts': 4,
   'workspace/series-cast-scan.ts': 2,
   /* #4948 — 2: the Assign picker's strict series walk reads each book's state.json. A read. */
   'workspace/series-full-cast-scan.ts': 2,

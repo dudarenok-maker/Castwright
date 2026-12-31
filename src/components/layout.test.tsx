@@ -106,7 +106,7 @@ vi.mock('../lib/api', async (importOriginal) => {
       ],
       restoreBookBackup: (...args: unknown[]) => restoreBookBackupMock(...args),
       /* Library -> Delete (the #3784 pass-12 delete cases). */
-      deleteBook: (...args: unknown[]) => deleteBookMock(...args),
+      deleteBook: (bookId: unknown) => deleteBookMock(bookId),
       /* Cold-boot analysis state probe — return null so the analysing-pill
          rehydration short-circuits. */
       getAnalysisState: (...args: unknown[]) => getAnalysisStateMock(...args),

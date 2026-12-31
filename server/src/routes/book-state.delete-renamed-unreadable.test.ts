@@ -253,4 +253,18 @@ describe('deleting a renamed book from its unreadable row (#5695)', () => {
     expect(isRepaired(X)).toBe(true);
     expect(forgetSpy).not.toHaveBeenCalledWith(X);
   });
+
+  /* #7017 — a healthy book may own the row's own id: when that cannot be settled, what is kept under it stays. */
+  it("keeps the row id's own gate and export rows when its owner cannot be settled", async () => {
+    const dir = scaffoldRenamed();
+    await registerRepaired(Y, null);
+    breakState(dir);
+    peekFailure.next = new Error('unreadable verdict');
+
+    const del = await request(app).delete(`/api/books/${Y}?idFromFolder=1`);
+    expect(del.status).toBe(204);
+    expect(existsSync(dir)).toBe(false);
+    expect(isRepaired(Y)).toBe(true);
+    expect(forgetSpy).not.toHaveBeenCalledWith(Y);
+  });
 });

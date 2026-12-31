@@ -234,7 +234,7 @@ export function UploadView() {
     if (refreshed) dispatch(libraryActions.hydrate(refreshed));
     const book = refreshed?.authors
       .flatMap((a) => a.series.flatMap((s) => s.books))
-      .find((b) => b.bookId === result.bookId);
+      .find((b) => b.bookId === result.bookId && !b.idFromFolder);
     if (book) {
       dispatch(
         uiActions.openBook({
