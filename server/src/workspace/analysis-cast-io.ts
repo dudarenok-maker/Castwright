@@ -160,8 +160,9 @@ export async function readPriorCastLockFree(bookDir: string): Promise<PriorCastS
    book's open merge suggestions and its "not the same person" dismissals. An
    unreadable suggestions file switches the heal OFF for the run (logged
    server-side only - the error text can carry the workspace path): a heal must
-   never merge across a decision it cannot read. A degraded history read yields
-   no dismissals ("undetermined", not evidence) rather than refusing every heal.
+   never merge across a decision it cannot read. So does a history that is busy at
+   both looks (#6862). A damaged one yields no dismissals ("undetermined", not
+   evidence) rather than refusing every heal.
    Called INSIDE the cast lock by `materialisePriorAtRunStart`, the run start of
    both analysis jobs. */
 export async function readHealOpts(
@@ -179,7 +180,12 @@ export async function readHealOpts(
     return { openSuggestions: [], notSamePerson: [], skipIds, healDisabled: true };
   }
   const history = await loadCastIdHistoryRechecked(bookDir);
-  return { openSuggestions, notSamePerson: toMatchHistory(history).notSamePerson, skipIds };
+  return {
+    openSuggestions,
+    notSamePerson: toMatchHistory(history).notSamePerson,
+    skipIds,
+    healDisabled: history.busy,
+  };
 }
 
 /* #4031 - "has the user declined this pair?" for the dedup suggestions, read off

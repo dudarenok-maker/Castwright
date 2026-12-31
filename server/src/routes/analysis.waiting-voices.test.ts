@@ -279,6 +279,28 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
     for (const v of twins) expect(cast.find((c) => c.id === v.id)).toMatchObject(v);
   });
 
+  /* No links between the two rows, so only the history says that they are not the same person. */
+  it('a merge history that stays busy: two same-named characters the user kept apart stay two', async () => {
+    const twins = [voiced('w2', 'Wren'), voiced('w3', 'Wren')];
+    const b = mkBook([NARR, ...twins]);
+    books.push(b);
+    const kept = { a: 'w2', b: 'w3', at: '2026-11-01T00:00:00.000Z' };
+    writeFileSync(path(b, HISTORY), JSON.stringify({ schema: 1, supersededBy: {}, notSamePerson: [kept] }));
+    const expectTwins = (): void => {
+      const cast = readCast(b.bookDir);
+      for (const v of twins) expect(cast.find((c) => c.id === v.id)).toMatchObject(v);
+    };
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    failRead(HISTORY, 1, 'EBUSY', Infinity);
+    const events = await runFenced(b);
+    expect(events.filter((e) => e.kind === 'error')).toMatchObject([{ code: 'cast-unreadable' }]);
+    expectTwins();
+    failRead('', 0, '');
+    expect((await runFenced(b)).some((e) => e.kind === 'result')).toBe(true);
+    expectTwins();
+  });
+
   /* The Phase-0 hook arms the fault: the next read of the history is the planner's.
      "Wren Ashby" was merged into Olga. The history is the only record of it, so a run that takes
      it for "none" gives her lines to a new row without a voice. */
