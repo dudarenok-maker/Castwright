@@ -161,7 +161,10 @@ export const HELP_TOPICS: HelpTopic[] = [
       'that voice until you re-cast those characters and generate the chapters again, and a ' +
       'regenerated chapter keeps its previous take, in the old voice, for A/B review until you ' +
       'accept the new one. Audiobooks you have already exported or synced, share clips and ' +
-      'downloads on your phone keep the voice too.',
+      'downloads on your phone keep the voice too. To delete a voice, press Delete on its card: ' +
+      'if any character uses it, Castwright lists them with their books before anything is ' +
+      'deleted. Revoke erases a clone’s recording and voice but keeps the card; Delete removes ' +
+      'the voice from My voices as well.',
   },
   {
     id: 'vocalizations',

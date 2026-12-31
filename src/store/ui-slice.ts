@@ -109,6 +109,10 @@ export interface UiState {
     characterId: string;
     characterName: string;
     chapterIds: number[];
+    /** #6857 — the voice she is rendered with was deleted from My voices. */
+    lostVoice?: boolean;
+    /** The book the slices held: the banner is shown only over it. */
+    bookId?: string;
   } | null;
   /** Plan 55 — when truthy, the revision-history modal is mounted. The
       value carries `chapterId` (null = cross-chapter view) so the modal
