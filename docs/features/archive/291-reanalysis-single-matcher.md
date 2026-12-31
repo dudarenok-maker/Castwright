@@ -1780,7 +1780,7 @@ Each test asserts cast.json, per-character line counts, history and suggestions.
   - `cast-name-match.ts`
   - `merge-analysis-cast.ts` (the heal)
   - `roster-dedup.ts`
-  - `plan-overlay.ts` (**0**)
+  - `plan-overlay.ts` (0; since #6889 2, one check on rows already merged: which take the user's gender)
   - `analysis-cast-io.ts` (0)
   - `routes/analysis.ts` (only the quote normalisation at `:713`, `:726` plus listed non-identity
     occurrences)

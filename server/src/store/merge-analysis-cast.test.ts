@@ -431,6 +431,12 @@ describe('dedupePriorCastByName — series links and a known gender (#6889)', ()
     }
   });
 
+  it.each([['a link', {}], ['a link and a voiceId', { voiceId: 'v' }]])('a question points at an entry with only %s, not at a tuned one with neither', (_label, over) => {
+    const prior = [row('p1', { ...link('A'), ...over }), row('p2', { ...link('B'), ...over }), row('p3', { lines: 9, voiceState: 'tuned' })];
+    const pairs = dedupePriorCastByName(prior, undefined, quiet).questions.map((q) => [q.sourceId, q.targetId]);
+    expect(pairs.filter((p) => p.includes('p3'))).toEqual([['p3', 'p1'], ['p3', 'p2']]);
+  });
+
   it('a question points at the better voice first, then at more lines', () => {
     const ask = (a: Record<string, unknown>, b: Record<string, unknown>) =>
       dedupePriorCastByName([linked('p1', 'A', 'va', a), linked('p2', 'B', 'vb', b)], undefined, quiet).questions[0].targetId;
