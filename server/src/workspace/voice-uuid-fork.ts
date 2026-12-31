@@ -1284,6 +1284,21 @@ export async function legacyKeyHolderBookIds(
   return [...new Set(books.filter((b) => b.bookId && inScope(b) && b.rows.some(holds)).map((b) => b.bookId as string))];
 }
 
+/* #6901 -- the OTHER books of a series with a voice id on a row of `linkId`, and their rows.
+   Planning only, as legacyKeyHolderBookIds: the mint locks them and decides on a fresh read. */
+export async function voiceUuidHolderBooks(
+  bookDir: string,
+  linkId: string,
+  series: { author: string; series: string },
+): Promise<Array<{ bookId: string; dir: string; rows: CastRow[] }>> {
+  const { books } = await loadOtherBooks(resolve(bookDir));
+  return books.flatMap(({ bookId, dir, rows, series: of }) => {
+    const held = rows.filter((c) => c.voiceUuid && (c.voiceId ?? c.id) === linkId);
+    const inSeries = of?.author === series.author && of?.series === series.series;
+    return bookId && inSeries && held.length ? [{ bookId, dir, rows: held }] : [];
+  });
+}
+
 interface MarkedRow {
   voiceUuid?: string | null;
   declinedVoiceFrom?: string[] | null;
