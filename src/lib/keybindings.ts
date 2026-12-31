@@ -55,6 +55,14 @@ export function keepSpaceForButton(e: {
   if (normalizeKeyEvent(e.nativeEvent) === 'Space') e.stopPropagation();
 }
 
+/** Call from such a button's `onClick`: a mouse or touch click (`detail` > 0) also leaves focus
+    on it, and Space is still the global shortcut's then, so let go of it. A keyboard press
+    (`detail` 0) keeps the focus. `:focus-visible` cannot tell the two apart: Chromium turns it
+    on with the next key pressed. */
+export function blurAfterPointerClick(e: { detail: number; currentTarget: HTMLElement }): void {
+  if (e.detail > 0) e.currentTarget.blur();
+}
+
 /** Human label for a normalised token, for the rebind UI. */
 export function formatKeyLabel(key: string): string {
   if (key === 'Space') return 'Space';

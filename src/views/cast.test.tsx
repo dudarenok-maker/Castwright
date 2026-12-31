@@ -5124,6 +5124,21 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     expect(name).toHaveFocus();
   });
 
+  it('an assign clicked with the mouse gets no focus back from the replace question', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.copyVoice).mockRejectedValueOnce(
+      Object.assign(new Error('exists'), { code: 'voice_exists' }),
+    );
+    renderAssign();
+    fireEvent.click(screen.getAllByRole('button', { name: /^Assign Eliza Gray to a character$/ })[0]);
+    const name = within(rowFor('Mr. Marrow')).getByRole('button', {
+      name: 'Assign Eliza Gray to Mr. Marrow',
+    });
+    await user.click(name);
+    await user.click(await screen.findByRole('button', { name: 'Replace voice' }));
+    expect(name).not.toHaveFocus();
+  });
+
   it('a drop after an assign from the name leaves the focus alone', async () => {
     const user = userEvent.setup();
     renderAssign();
@@ -5661,6 +5676,19 @@ describe('CastView keyboard open and assign', () => {
     await user.keyboard(' ');
     expect(playPause).not.toHaveBeenCalled();
     expect(onShowDrift).toHaveBeenCalledTimes(1);
+  });
+
+  /* A click leaves focus on a button, and a focused name or badge keeps Space from the player. */
+  it.each(lists)('%s: a mouse click lets go of the name and the badge', async (_, inTable) => {
+    const { onOpenProfile, onShowDrift, user } = renderKeyboard();
+    const name = buttonIn(inTable, 'Mr. Marrow');
+    await user.click(name);
+    expect(onOpenProfile).toHaveBeenCalledTimes(1);
+    expect(name).not.toHaveFocus();
+    const badge = buttonIn(inTable, '1 chapter with voice drift');
+    await user.click(badge);
+    expect(onShowDrift).toHaveBeenCalledTimes(1);
+    expect(badge).not.toHaveFocus();
   });
 
   it('Enter on the row swatch only plays; a mouse click still opens the profile too', async () => {

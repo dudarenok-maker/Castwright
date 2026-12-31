@@ -155,6 +155,15 @@ test('closing the replace-voice question puts the focus back on the name', async
 /* With a chapter in the player, Space is the window's play/pause shortcut. No mock book has both
    chapters and a full cast, so the chapter goes in through the store. */
 async function loadPlayer(page: Page) {
+  /* The book's own load replaces the chapters: add ours after it. */
+  await page.waitForFunction(
+    () =>
+      (
+        window as unknown as {
+          __store__: { getState: () => { loadedBook: { loadedBookId: string | null } } };
+        }
+      ).__store__.getState().loadedBook.loadedBookId === 'ns',
+  );
   await page.evaluate(() => {
     const { dispatch } = (window as unknown as { __store__: { dispatch: (a: unknown) => void } })
       .__store__;
@@ -179,7 +188,8 @@ for (const target of ['cast name', 'voice card name']) {
       name: target === 'cast name' ? 'Marcus the Cook' : 'Eliza Gray',
       exact: true,
     });
-    await tabTo(page, name);
+    /* The rows come before the voice cards: back is the short way to them. */
+    await tabTo(page, name, target === 'cast name' ? 'Shift+Tab' : 'Tab');
     await page.keyboard.press('Space');
     const who = target === 'cast name' ? 'Marcus the Cook' : 'Eliza Gray';
     await expect(page.getByRole('dialog', { name: `${who} profile` })).toBeVisible();
@@ -206,6 +216,75 @@ test('Space on a cast name assigns the waiting voice while a chapter is in the p
   await expect(page.getByTestId('tap-assign-banner')).toBeHidden();
   await expect(page.getByTestId('cast-row-marcus')).toContainText('Kore');
 });
+
+/* The mock data has no drift for this book, so one event goes in through the store. */
+async function addDrift(page: Page) {
+  /* The page's first revisions poll replaces the book's drift: add ours after it. */
+  await page.waitForFunction(
+    () =>
+      (window as unknown as { __store__: { getState: () => { revisions: { loaded: boolean } } } })
+        .__store__.getState().revisions.loaded,
+  );
+  await page.evaluate(() => {
+    const { dispatch } = (window as unknown as { __store__: { dispatch: (a: unknown) => void } })
+      .__store__;
+    const profile = { voiceId: 'v', gender: 'male', ageRange: 'adult', attributes: [] };
+    const tone = { warmth: 50, pace: 50, authority: 50, emotion: 50 };
+    const event = {
+      id: 'drift:ns:1:marcus:register',
+      bookId: 'ns',
+      characterId: 'marcus',
+      chapterId: 1,
+      chapterTitle: 'One',
+      severity: 'mild',
+      factor: 'register',
+      factorLabel: 'Vocabulary register',
+      description: 'Drift.',
+      metrics: { current: 1, expected: 2, unit: 'informality' },
+      snapshot: { ...profile, tone },
+      current: { ...profile, tone, name: 'Marcus the Cook' },
+    };
+    dispatch({ type: 'revisions/applyBackgroundPoll', payload: { bookId: 'ns', drift: [event] } });
+  });
+}
+
+/* A click leaves the focus on the button in Chromium and Firefox. Space is still the player's
+   then, as on a click anywhere else: only a button reached by keyboard keeps it. */
+async function spaceTogglesPlayback(page: Page) {
+  const transport = page.getByRole('button', { name: /^(Play|Pause)$/ });
+  const first = (await transport.getAttribute('aria-label'))!;
+  const second = first === 'Play' ? 'Pause' : 'Play';
+  for (const label of [second, first]) {
+    await page.keyboard.press('Space');
+    await expect(transport).toHaveAttribute('aria-label', label);
+  }
+}
+
+for (const target of ['cast name', 'voice card name', 'drift badge']) {
+  test(`after a mouse click on a ${target}, Space still plays and pauses`, async ({ page }) => {
+    await openCast(page);
+    if (target === 'voice card name') {
+      await page.getByRole('button', { name: 'This book', exact: true }).click();
+    }
+    await loadPlayer(page);
+    if (target === 'drift badge') await addDrift(page);
+    const clicked =
+      target === 'cast name'
+        ? page.getByTestId('cast-row-marcus').getByRole('button', { name: 'Marcus the Cook', exact: true })
+        : target === 'voice card name'
+          ? page.locator('aside').getByRole('button', { name: 'Eliza Gray', exact: true })
+          : page.getByTestId('cast-row-marcus').getByRole('button', { name: /with voice drift/ });
+    await clicked.click();
+    const opened = page.getByRole('dialog');
+    await expect(opened).toBeVisible();
+    /* With what the click opened still up, and again once it is closed. */
+    await spaceTogglesPlayback(page);
+    await page.mouse.click(5, 200); // the backdrop
+    await expect(opened).toBeHidden();
+    await spaceTogglesPlayback(page);
+    await expect(opened).toBeHidden();
+  });
+}
 
 test('Tab and Enter open a voice on the Voices page', async ({ page }) => {
   test.slow(); // many Tab presses

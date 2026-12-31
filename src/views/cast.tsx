@@ -88,7 +88,7 @@ import { QwenStatusNotice } from '../components/qwen-status-notice';
 import { DesignScopePicker } from '../components/design-scope-picker';
 import { MergeSuggestionCard } from '../components/merge-suggestion-card';
 import { api } from '../lib/api';
-import { keepSpaceForButton } from '../lib/keybindings';
+import { blurAfterPointerClick, keepSpaceForButton } from '../lib/keybindings';
 import type { MergeSuggestion } from '../lib/api';
 import type { CastDesignScope } from '../store/cast-design-slice';
 import { buildVariantTasks, variantWorkCounts } from '../lib/variant-tasks';
@@ -2073,7 +2073,9 @@ export function CastView({
                         onKeyDown={keepSpaceForButton}
                         onClick={(e) => {
                           e.stopPropagation();
-                          assignOrOpen(c.id, e.currentTarget);
+                          blurAfterPointerClick(e);
+                          /* A mouse click hands over no button: nothing to give the focus back to. */
+                          assignOrOpen(c.id, e.detail > 0 ? null : e.currentTarget);
                         }}
                         aria-label={assignLabel(c.name)}
                         className="font-semibold text-ink truncate text-left cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach"
@@ -2088,6 +2090,7 @@ export function CastView({
                           onKeyDown={keepSpaceForButton}
                           onClick={(e) => {
                             e.stopPropagation();
+                            blurAfterPointerClick(e);
                             onShowDrift(c.id);
                           }}
                           className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-bold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach"
@@ -2294,7 +2297,9 @@ export function CastView({
                         onKeyDown={keepSpaceForButton}
                         onClick={(e) => {
                           e.stopPropagation();
-                          assignOrOpen(c.id, e.currentTarget);
+                          blurAfterPointerClick(e);
+                          /* A mouse click hands over no button: nothing to give the focus back to. */
+                          assignOrOpen(c.id, e.detail > 0 ? null : e.currentTarget);
                         }}
                         aria-label={assignLabel(c.name)}
                         className="font-semibold text-ink truncate text-left cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach"
@@ -2309,6 +2314,7 @@ export function CastView({
                           onKeyDown={keepSpaceForButton}
                           onClick={(e) => {
                             e.stopPropagation();
+                            blurAfterPointerClick(e);
                             onShowDrift(c.id);
                           }}
                           className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-bold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach"
