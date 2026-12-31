@@ -30,7 +30,7 @@ import type {
   StateSlice,
 } from '../lib/types';
 import { api } from '../lib/api';
-import { withSavedVoices } from '../lib/saved-voices';
+import { rowsThatLostSettings, withSavedVoices } from '../lib/saved-voices';
 import { libraryActions } from './library-slice';
 import { notificationsActions } from './notifications-slice';
 import { bookMetaActions, type EditableBookMeta, type EditableBookMetaField } from './book-meta-slice';
@@ -731,7 +731,17 @@ export const persistenceMiddleware: Middleware = (store) => {
   const applySavedVoices = (bookId: string, patch: unknown, saved?: CastVoice[]) => {
     const s = store.getState() as PersistableRootState;
     const sent = (patch as { characters?: Character[] } | undefined)?.characters;
-    if (!saved || !sent || (selectHeldBookId(s) ?? bookIdFromState(s)) !== bookId) return;
+    if (!saved || !sent) return;
+    for (const row of rowsThatLostSettings(sent, saved)) {
+      store.dispatch(
+        notificationsActions.pushToast({
+          kind: 'warn',
+          message: `This page was out of date, so some voice settings for ${row.name} were not saved. Check the voice ${row.name} has now.`,
+          dedupeKey: `book-persist-voice:${bookId}:${row.id}`,
+        }),
+      );
+    }
+    if ((selectHeldBookId(s) ?? bookIdFromState(s)) !== bookId) return;
     const next = withSavedVoices(s.cast.characters, sent, saved);
     if (next !== s.cast.characters) store.dispatch(castActions.hydrateCharacters(next));
   };

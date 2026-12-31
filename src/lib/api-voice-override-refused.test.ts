@@ -118,3 +118,21 @@ describe('api.setVoiceOverride — the voice she had before (#6609)', () => {
     });
   });
 });
+
+describe('api.setVoiceOverride — a deleted voice (#6891)', () => {
+  it("marks the 404 and gives the server's sentence", async () => {
+    const error = 'That voice was deleted, so it was not saved.';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ error, code: 'voice_deleted' }), { status: 404 }),
+        ),
+      ),
+    );
+    const err = await api
+      .setVoiceOverride('wren', { engine: 'qwen', name: 'qwen-lib-1' })
+      .catch((e: Error) => e);
+    expect(err).toMatchObject({ code: 'voice_deleted', message: error });
+  });
+});
