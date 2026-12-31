@@ -116,11 +116,14 @@ export function taggedSpeakerIds(
 /** Flip narrator quotes that sit immediately before (or around) a `<Name> <speech-verb>`
     tag onto the resolved speaker. Returns a new sentence array (input not
     mutated), the number flipped, and a per-id breakdown.
-    English uses the preceding-only strategy; es/ru use a guarded adjacency rule. */
+    English uses the preceding-only strategy; es/ru use a guarded adjacency rule.
+    `isNarration` names the sentences (by index) that are proven narration: with the
+    adjacency rule they are never flipped, though they open with a dash (#6841). */
 export function recoverTaggedNarratorLines<T extends Sentence>(
   sentences: T[],
   roster: RosterChar[],
   language: string = 'en',
+  isNarration: (index: number) => boolean = () => false,
 ): { sentences: T[]; flipped: number; byId: Map<string, number> } {
   const g = grammarFor(language);
   if (!g) return { sentences, flipped: 0, byId: new Map() }; // unmapped → no-op
@@ -168,8 +171,9 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
   // 'adjacent' (es/ru) — preceding-first; following only under the interrupted
   // signature (S+1 not itself immediately followed by its own tag). Never flip S.
   const verbBeat = verbBeatRegexFor(g);
-  const qualifies = (q: T | undefined, chapterId: number): boolean =>
+  const qualifies = (q: T | undefined, index: number, chapterId: number): boolean =>
     !!q &&
+    !isNarration(index) &&
     q.chapterId === chapterId &&
     q.characterId === NARRATOR_ID &&
     isQuoteBearing(q.text) &&
@@ -183,8 +187,8 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
     const chapterId = out[i].chapterId;
     const prev = out[i - 1];
     const next = out[i + 1];
-    if (qualifies(prev, chapterId)) flipQ(prev, id);
-    if (qualifies(next, chapterId)) {
+    if (qualifies(prev, i - 1, chapterId)) flipQ(prev, id);
+    if (qualifies(next, i + 1, chapterId)) {
       const after = out[i + 2];
       const afterIsTag = !!after && after.chapterId === chapterId && verbBeat.test(after.text);
       if (!afterIsTag) flipQ(next, id);

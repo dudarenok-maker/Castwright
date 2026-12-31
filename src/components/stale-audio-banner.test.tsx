@@ -12,6 +12,8 @@ import { chaptersSlice } from '../store/chapters-slice';
 import { changeLogSlice } from '../store/change-log-slice';
 import { queueSlice } from '../store/queue-slice';
 import { notificationsSlice } from '../store/notifications-slice';
+import { loadedBookSlice } from '../store/loaded-book-slice';
+import { manuscriptActions } from '../store/manuscript-slice';
 import { StaleAudioBanner } from './stale-audio-banner';
 import type { Character } from '../lib/types';
 
@@ -36,6 +38,7 @@ function makeStore() {
       changeLog: changeLogSlice.reducer,
       queue: queueSlice.reducer,
       notifications: notificationsSlice.reducer,
+      loadedBook: loadedBookSlice.reducer,
     },
   });
 }
@@ -156,6 +159,58 @@ describe('StaleAudioBanner', () => {
     expect(state.ui.regenCharacterCtx).toEqual({ characterId: 'halloran' });
     expect(state.ui.staleAudio).toBeNull();
     expect(state.changeLog.events.some((e) => e.type === 'regenerate')).toBe(false);
+  });
+
+  it('is shown only over the book it is about', () => {
+    sharedStore.dispatch(manuscriptActions.resetForBook('b1'));
+    sharedStore.dispatch(
+      uiSlice.actions.setStaleAudio({
+        characterId: 'halloran',
+        characterName: 'Halloran',
+        chapterIds: [1],
+        bookId: 'b1',
+      }),
+    );
+    const first = renderBanner();
+    expect(screen.getByTestId('stale-audio-banner')).toBeInTheDocument();
+    first.unmount();
+    sharedStore.dispatch(manuscriptActions.resetForBook('b2'));
+    renderBanner();
+    expect(screen.queryByTestId('stale-audio-banner')).not.toBeInTheDocument();
+  });
+
+  describe('after her voice was deleted (#6857)', () => {
+    const lose = () =>
+      sharedStore.dispatch(
+        uiSlice.actions.setStaleAudio({
+          characterId: 'halloran',
+          characterName: 'Halloran',
+          chapterIds: [1, 2],
+          lostVoice: true,
+        }),
+      );
+
+    it('asks for another voice, and does not offer to render without one', () => {
+      lose();
+      renderBanner();
+      expect(screen.getByTestId('stale-audio-banner')).toHaveTextContent(
+        'Halloran no longer has a voice. Choose another one before you remake the 2 finished chapters Halloran speaks in.',
+      );
+      expect(screen.queryByRole('button', { name: /Regenerate/i })).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Dismiss stale-audio banner')).toBeInTheDocument();
+    });
+
+    it('offers it again once there is a voice', () => {
+      sharedStore.dispatch(
+        castSlice.actions.setCharacters([
+          { ...halloran, ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-new' } } },
+        ]),
+      );
+      lose();
+      renderBanner();
+      expect(screen.getByTestId('stale-audio-banner')).toHaveTextContent('Audio is stale for');
+      expect(screen.getByRole('button', { name: /Regenerate/i })).toBeInTheDocument();
+    });
   });
 
   it('Dismiss clears the slice flag without dispatching regenerate', () => {

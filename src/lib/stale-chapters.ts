@@ -181,6 +181,7 @@ export function useMarkCharacterStaleIfRendered(): (character: {
   /* Optional-chained so a partial test store (no chapters slice) is a safe
      no-op rather than a render-time crash. */
   const chapters = useAppSelectorShallow((s) => s.chapters?.chapters);
+  const bookId = useAppSelectorShallow((s) => s.loadedBook?.loadedBookId) ?? undefined;
   return (character) => {
     const chapterIds = renderedChaptersForCharacter(character.id, chapters ?? []);
     if (chapterIds.length > 0) {
@@ -189,6 +190,7 @@ export function useMarkCharacterStaleIfRendered(): (character: {
           characterId: character.id,
           characterName: character.name,
           chapterIds,
+          bookId,
         }),
       );
     }
