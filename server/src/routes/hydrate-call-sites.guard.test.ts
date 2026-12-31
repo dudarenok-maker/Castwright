@@ -101,13 +101,17 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
   });
 
   /* The first call is `withLinkedVoice` (#6821), which saves nothing. */
-  it('qwen-voice.ts: storing the linked voice (#6821) and removing a borrowed variant (#6259) hydrate through the FAIL-CLOSED loader', () => {
+  it('qwen-voice.ts: storing the linked voice (#6821), "Don\'t reuse" (#6391) and removing a borrowed variant (#6259) hydrate through the FAIL-CLOSED loader', () => {
     const src = readFileSync(join(__dirname, 'qwen-voice.ts'), 'utf8');
     expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([
       ['[c]'],
       ['[cast.characters[at]]', 'createWorkspaceCastLoader({ failClosed: true })'],
+      ['[row]', 'noting'],
       ['[cast.characters[at]]', 'createWorkspaceCastLoader({ failClosed: true })'],
     ]);
+    /* `noting` only records which book gave no rows. */
+    expect(src).toContain('const failClosed = createWorkspaceCastLoader({ failClosed: true });');
+    expect(src).toContain('const rows = await failClosed(bookId);');
   });
 
   it('series-cast.ts: one FAIL-CLOSED loader for all the books, which mostly share a source (#6259)', () => {

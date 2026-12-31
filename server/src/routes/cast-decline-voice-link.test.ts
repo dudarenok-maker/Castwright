@@ -1104,3 +1104,70 @@ describe('a RetryableForkError reaches the client unchanged', () => {
     expect(res.body.error).toBe(MOVED);
   });
 });
+
+/* Plan 317, step 10: a row with nothing stored speaks through its link, so "Don't reuse" reads the
+   linked book, in the plan and again in the locked step. */
+describe('a voice the row only has through its link', () => {
+  const seedLent = () => {
+    book('Book One', [wren({ voiceUuid: 'u_shared', ...slot('u_shared', ['angry']) })]);
+    book('Book Two', [wren({ voiceState: 'reused', ...linkTo('Book One') })]);
+    /* A follower that holds the lent uuid: it is written before the row itself. */
+    book('Book Three', [wren({ voiceUuid: 'u_shared', ...linkTo('Book Two') })]);
+    writeFamily();
+  };
+  const casts = () => TITLES.slice(0, 3).map((t) => readFileSync(castFile(t), 'utf8'));
+
+  it('a linked book that cannot be read: a retry sentence, and every cast as before', async () => {
+    seedLent();
+    writeFileSync(castFile('Book One'), '{"characters":[');
+    const before = casts();
+    const res = await decline(twoId, 'wren', { fromBookId: oneId });
+    expect(res.status).toBe(500);
+    expect(res.body.error).toMatch(/try again\.$/);
+    expect(JSON.stringify(res.body)).not.toContain(root);
+    expect(casts()).toEqual(before);
+    expect(voiceFiles()).toEqual(Object.keys(FAMILY).sort());
+  });
+
+  it('a linked book whose state.json cannot be read refuses the same way', async () => {
+    seedLent();
+    writeFileSync(join(dirOf('Book One'), '.audiobook', 'state.json'), '{"bookId":');
+    const before = casts();
+    const res = await decline(twoId, 'wren', { fromBookId: oneId });
+    expect(res.status).toBe(500);
+    expect(res.body.error).toMatch(/try again\.$/);
+    expect(casts()).toEqual(before);
+  });
+
+  it('a linked book that was deleted does not block the decline', async () => {
+    seedLent();
+    rmSync(dirOf('Book One'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    expect((await decline(twoId, 'wren', { fromBookId: oneId })).status).toBe(200);
+    expect(readRows('Book Two')[0].matchedFrom).toBeUndefined();
+  });
+
+  it('a failed write of the last cast rolls everything back', async () => {
+    seedLent();
+    const before = casts();
+    failWriteIn.text = 'Book Two';
+    const res = await decline(twoId, 'wren', { fromBookId: oneId });
+    expect(res.status).toBe(500);
+    failWriteIn.text = null;
+    expect(readRows('Book Three')[0].voiceUuid).toBe('u_shared');
+    expect(casts().slice(0, 2)).toEqual(before.slice(0, 2));
+    expect(voiceFiles()).toEqual(Object.keys(FAMILY).sort());
+    expect((await decline(twoId, 'wren', { fromBookId: oneId })).status).toBe(200);
+  });
+
+  it('a linked character that changes voice between the plan and the locks fails the step', async () => {
+    seedLent();
+    book('Book Three', []);
+    beforeLocks.fn = () => book('Book One', [wren({ voiceUuid: 'u_other', ...slot('u_other') })]);
+    const before = readFileSync(castFile('Book Two'), 'utf8');
+    const res = await decline(twoId, 'wren', { fromBookId: oneId });
+    expect(res.status).toBe(500);
+    expect(res.body.error).toMatch(/try again\.$/);
+    expect(readFileSync(castFile('Book Two'), 'utf8')).toBe(before);
+    expect(voiceFiles()).toEqual(Object.keys(FAMILY).sort());
+  });
+});

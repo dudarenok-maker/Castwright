@@ -780,7 +780,8 @@ describe('voice-override-linked racing a "Don\'t reuse" decline (#4109 pass 4)',
     const two = readRow('Book Two');
     expect(two.declinedVoiceFrom).toEqual([bookOneId]);
     expect(two.voiceUuid).not.toBe('u_one');
-    expect(two.overrideTtsVoices?.qwen).toBeUndefined();
+    /* Plan 317: she played Book One's voice through the link, so she keeps it, as her own. */
+    expect(two.overrideTtsVoices?.qwen).toEqual({ name: `qwen-${two.voiceUuid}` });
     expect(res.body.updated.map((u: { bookId: string }) => u.bookId)).not.toContain(bookTwoId);
   });
 

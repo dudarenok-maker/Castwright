@@ -74,7 +74,7 @@ import {
   withoutQwenSlot,
   withoutVoiceLink,
 } from '../workspace/borrowed-voice-link.js';
-import { carryLent } from '../workspace/linked-voice.js';
+import { carryLent, dropLink } from '../workspace/linked-voice.js';
 import {
   clearSplitFrom,
   isDeclineSeparatedVoiceSync,
@@ -127,7 +127,7 @@ import {
   hydrateCastReusedVoices,
   voiceFileThere,
 } from '../tts/hydrate-reused-voice-workspace.js';
-import { emotionsOnKey, type ReuseHydratable } from '../tts/hydrate-reused-voice.js';
+import { emotionsOnKey, type CastLoader, type ReuseHydratable } from '../tts/hydrate-reused-voice.js';
 import { characterHasClonedSlot, hasClonedProvenance, libraryVoiceForEngine } from '../tts/clone-engines.js';
 import { declinesVoice } from '../store/declined-voice.js';
 import {
@@ -1846,6 +1846,38 @@ export function withDeclineMark(row: MarkedCharacter, fromBookId: string | undef
   return fromBookId ? withOwnVoice(next) : next;
 }
 
+/* Plan 317 -- the row "Don't reuse" is about, filled through the link it declines, so that a voice
+   she only had there is stored on her and then moves as a stored one does. A clone is not filled in
+   (the resolver refuses it). A linked book that is there but cannot be read refuses the step: her
+   voice is in it. A deleted one gives her nothing to keep. */
+async function filledThroughLink(row: MarkedCharacter, fromBookId: string): Promise<MarkedCharacter> {
+  if (row.matchedFrom?.bookId !== fromBookId) return row;
+  const failClosed = createWorkspaceCastLoader({ failClosed: true });
+  const unread: string[] = [];
+  const noting: CastLoader = async (bookId) => {
+    const rows = await failClosed(bookId);
+    if (!rows) unread.push(bookId);
+    return rows;
+  };
+  const [filled] = await hydrateCastReusedVoices([row], noting);
+  for (const bookId of unread) {
+    if ((await findBookByBookId(bookId)) || (await findStatelessBookDirByBookId(bookId))) {
+      throw new RetryableForkError('The book this character is linked to could not be read, so nothing was changed; try again.');
+    }
+  }
+  return filled;
+}
+
+/* Plan 317 -- after "Don't reuse", a designed voice is kept apart by the record of its new file. A
+   My voice or a ready-made voice has none, so the row gets the own-voice mark under its own id. */
+function withKeptMark(row: MarkedCharacter, fromBookId: string | undefined): MarkedCharacter {
+  if (!fromBookId || row.matchedFrom) return row;
+  const slots = normaliseCastCharacter(row).overrideTtsVoices ?? {};
+  if (slots.qwen && !slots.qwen.libraryUuid) return row;
+  const kept = Object.values(slots).some((v) => (v?.name || v?.libraryUuid) && v.provenance !== 'cloned');
+  return kept ? dropLink(row) : row;
+}
+
 /* #3992 — the books a separation must hold: the row's own and those of its
    followers, the whole chain that leads down to it (they move with it). Lock-free and read-only; the locked step re-scans
    and fails when the set it finds is not covered. Throws CharacterGoneError for a
@@ -1856,10 +1888,11 @@ export async function separationPlan(
   bookDir: string,
   characterId: string,
   fromBookId?: string,
-): Promise<{ bookIds: string[]; followers: LinkFollower[]; stranded: LinkFollower[] }> {
+): Promise<{ bookIds: string[]; followers: LinkFollower[]; stranded: LinkFollower[]; key: string }> {
   const cast = await readJson<CastFile>(castJsonPath(bookDir));
-  const x = cast?.characters?.find((c) => c.id === characterId) as MarkedCharacter | undefined;
-  if (!x) throw new CharacterGoneError();
+  const stored = cast?.characters?.find((c) => c.id === characterId) as MarkedCharacter | undefined;
+  if (!stored) throw new CharacterGoneError();
+  const x = fromBookId ? await filledThroughLink(stored, fromBookId) : stored;
   const xBookId = await readBookId(bookDir);
   if (!xBookId) throw new Error('Cannot separate a voice in a book that has no bookId.');
   const scan = await scanVoiceHolders(bookDir, x, voiceHeldBy(x), fromBookId);
@@ -1868,6 +1901,7 @@ export async function separationPlan(
     bookIds: [...new Set([xBookId, ...scan.followers.map((f) => f.bookId), ...stranded.map((f) => f.bookId)])],
     followers: scan.followers,
     stranded,
+    key: qwenStorageKey(x, x.id),
   };
 }
 
@@ -2038,7 +2072,8 @@ export async function separateVoiceLocked(
   lockedDirs: string[],
   planned: LinkFollower[],
   writeCast: CastWriter,
-  decline?: { fromBookId: string; plannedStranded?: LinkFollower[] },
+  /** `plannedKey`: the voice key the plan saw, the link's voice filled in. */
+  decline?: { fromBookId: string; plannedStranded?: LinkFollower[]; plannedKey?: string },
   /** F8 (review pass 1) — a design in a book whose cast is not confirmed: separate
       the row whenever another book's row holds its key, and record no declined uuid. */
   unconfirmed?: boolean,
@@ -2049,7 +2084,14 @@ export async function separateVoiceLocked(
   const fresh = await readJson<CastFile>(castJsonPath(bookDir));
   const idx = fresh?.characters?.findIndex((c) => c.id === characterId) ?? -1;
   if (!fresh || idx === -1) throw new CharacterGoneError();
-  const x = fresh.characters[idx] as MarkedCharacter;
+  const stored = fresh.characters[idx] as MarkedCharacter;
+  const x = decline ? await filledThroughLink(stored, decline.fromBookId) : stored;
+  /* A link already gone (a second press) reads no other book, so there is nothing to compare. */
+  const linked = stored.matchedFrom?.bookId === decline?.fromBookId;
+  if (linked && decline?.plannedKey !== undefined && qwenStorageKey(x, x.id) !== decline.plannedKey) {
+    throw new RetryableForkError('A book in this series changed while the voice was being separated; try again.');
+  }
+  fresh.characters[idx] = x;
   const holds = voiceHeldBy(x);
   /* #6712 -- a record that cannot be read fails the design: her voice may be split. */
   const split = unconfirmed ? readSplitFromSync(x.voiceUuid, true) : [];
@@ -2085,7 +2127,7 @@ export async function separateVoiceLocked(
     /* Before the design is written: a failure in between leaves her on the same voice. */
     if (x.voiceUuid && split.length) await clearSplitFrom(x.voiceUuid);
     const carried = stranded.length ? await carryStranded(stranded, x, writeCast) : [];
-    const marked = withDeclineMark(x, decline?.fromBookId, undefined);
+    const marked = withKeptMark(withDeclineMark(x, decline?.fromBookId, undefined), decline?.fromBookId);
     /* PR #4007 pass 13 — a decline that needed no separation leaves the row on a
        uuid no other book's row holds but its followers: the decliner's own voice,
        recorded like a separation's (separated-voices.ts) before the marker lands. A
@@ -2093,7 +2135,7 @@ export async function separateVoiceLocked(
        uuid already recorded as an OwnStamp (a design before Confirm) gets the decline
        flag, so the rebaseline keeps it apart as a "Don't reuse" voice. */
     const undoRecord = decline && x.voiceUuid ? await markDeclineSeparatedVoice(x.voiceUuid) : undefined;
-    if (JSON.stringify(marked) !== JSON.stringify(x)) {
+    if (JSON.stringify(marked) !== JSON.stringify(stored)) {
       fresh.characters[idx] = marked;
       try {
         await writeCast(bookDir, fresh);
@@ -2216,11 +2258,12 @@ export async function separateVoiceLocked(
       if (ownBookId) moved.push({ bookId: ownBookId, characterId: c.id });
       if (c.id !== characterId) movedSameBook.push(c.id);
     }
-    fresh.characters[idx] = withDeclineMark(
+    const declined = withDeclineMark(
       fresh.characters[idx] as MarkedCharacter,
       decline?.fromBookId,
       unconfirmed ? undefined : oldUuid,
     );
+    fresh.characters[idx] = withKeptMark(declined, decline?.fromBookId);
     await writeCast(bookDir, fresh);
   } catch (e) {
     /* Put every follower already written back (still inside the locks, so nothing
