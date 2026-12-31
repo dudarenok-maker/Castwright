@@ -1,6 +1,7 @@
 /* #6857 — delete a My voice. The server decides and writes; this flow saves what is queued,
-   asks, and brings the open book's cast up to date from disk, so that a page that was already
-   open cannot write the deleted voice back. It never saves a row. */
+   asks, and brings the open book's cast up to date from disk, holding cast saves meanwhile (a
+   save that gets past the hold: the server drops a deleted voice that was not cloned, and
+   refuses the whole save with a 409 for a cloned one). It never saves a row. */
 
 import type { SerializedError } from '@reduxjs/toolkit';
 import { api, type VoiceLibraryUsageEntry } from '../lib/api';
@@ -41,8 +42,10 @@ export function deleteLibraryVoiceFlow(args: {
       return { kind: 'failed', message: SAVE_FAILED_BEFORE_DELETE, sent: false };
     }
 
-    /* From the yes until the rows are known to be without the voice, no cast of this book is
-       saved: also when the user goes back to it while the request runs. */
+    /* Holds this page's cast saves from the yes until the rows are known to be without the voice.
+       A full read lifts the hold, also while a yes is out or the server is still working, so an
+       edit can get past it: the server then drops a deleted voice that was not cloned, and
+       refuses the whole save with a 409 for a cloned one. */
     const heldBefore = !!held && selectCastHeld(getState(), held);
     if (held && usageDigest) dispatch(loadedBookActions.holdCast(held));
 

@@ -17,12 +17,16 @@
 
 import {
   CLONE_ENGINE_LIST,
+  cloneStorageKey,
   hasClonedProvenance,
   isCloneEngine,
   manifestSlotFor,
   type CloneEngine,
 } from '../tts/clone-engines.js';
 import type { TtsEngine } from '../tts/index.js';
+import { qwenVoicePtPath, xttsVoiceLatentsPath } from './paths.js';
+import { existsAnyOnRecheck } from './rename-optional.js';
+import { entryDir } from './voice-library.js';
 
 /** A cast write this module REFUSED on consent grounds — as opposed to one
     that failed. GATE 2 (owner-directed): the #1899 refusal used to throw a
@@ -181,6 +185,88 @@ export function preserveSharedVoiceIdOnCastWrite<T extends { id: string }>(
     }
     return merged as T;
   });
+}
+
+/* #6891 — longer than the usual recheck: a wrong "gone" here takes a voice off the row for good,
+   and a file has been measured out of sight for 75 ms. The suite shortens it in test-setup.ts. */
+const DELETED_VOICE_RECHECK_MS: number =
+  (globalThis as { castwrightDeletedVoiceRecheckMs?: number }).castwrightDeletedVoiceRecheckMs ?? 150;
+
+/* #6891 — gone means no My voices entry folder and no voice file, each absent on two looks. Any
+   other stat error, or an id no path can be built from, is doubt, and doubt keeps the row. */
+export async function voiceIsGone(uuid: string): Promise<boolean> {
+  try {
+    const paths = [
+      entryDir(uuid),
+      qwenVoicePtPath(cloneStorageKey('qwen', uuid)),
+      xttsVoiceLatentsPath(cloneStorageKey('coqui', uuid)),
+    ];
+    return !(await existsAnyOnRecheck(paths, DELETED_VOICE_RECHECK_MS));
+  } catch {
+    return false;
+  }
+}
+
+/** #6891 — a page opened before a My voice was deleted still sends the link. Dropped here:
+    a `libraryUuid` slot the stored row does not have, not cloned, whose voice is gone; and a
+    `voiceUuid` the stored row does not have, whose voice is gone, with the name-only Qwen slot
+    that would render from it. On a row that dropped one the page is out of date, so every stored
+    slot wins over the page's (a voice given since), and so does the stored engine, a stored
+    none included. A new row keeps the page's engine. The client says what was not saved
+    (`rowsThatLostSettings`). Runs before `rejectForeignCloneKeys`, which would refuse the whole save.
+    Looks a file up only for a row one of the two can apply to. */
+export async function dropDeletedVoicesOnCastWrite<T extends { id: string }>(
+  existing: ReadonlyArray<{ id: string } & Record<string, unknown>>,
+  incoming: T[],
+): Promise<T[]> {
+  type Slot = { libraryUuid?: unknown; provenance?: unknown };
+  const byId = new Map(existing.map((c) => [c.id, c]));
+  const looked = new Map<string, Promise<boolean>>();
+  const gone = (uuid: string): Promise<boolean> => {
+    let answer = looked.get(uuid);
+    if (!answer) looked.set(uuid, (answer = voiceIsGone(uuid)));
+    return answer;
+  };
+
+  /* The rows look at the same time, so they share one wait. */
+  return Promise.all(
+    incoming.map(async (inc) => {
+      const row = inc as Record<string, unknown>;
+      const old = byId.get(inc.id);
+      const oldSlots = old?.overrideTtsVoices as Record<string, Slot | undefined> | undefined;
+      const slots = row.overrideTtsVoices as Record<string, Slot | undefined> | undefined;
+      const dropUuid =
+        !!old &&
+        old.voiceUuid === undefined &&
+        typeof row.voiceUuid === 'string' &&
+        row.voiceUuid !== '' &&
+        (await gone(row.voiceUuid));
+
+      const dropped: CloneEngine[] = [];
+      for (const engine of CLONE_ENGINE_LIST) {
+        const slot = slots?.[engine];
+        if (!slot || typeof slot !== 'object') continue;
+        const lib = slot.libraryUuid;
+        if (typeof lib === 'string' && lib !== '') {
+          if (slot.provenance === 'cloned' || oldSlots?.[engine]?.libraryUuid === lib) continue;
+          if (await gone(lib)) dropped.push(engine);
+        } else if (engine === 'qwen' && dropUuid) dropped.push(engine);
+      }
+      if (!dropUuid && dropped.length === 0) return inc;
+
+      const next = { ...row };
+      if (dropUuid) delete next.voiceUuid;
+      if (dropped.length > 0) {
+        /* The page is out of date: a voice given since the delete is one it does not have. */
+        const kept = { ...slots, ...oldSlots };
+        for (const engine of dropped) if (oldSlots?.[engine] === undefined) delete kept[engine];
+        next.overrideTtsVoices = kept;
+        /* The stored engine too, a stored none (Default) included. */
+        if (old) next.ttsEngine = old.ttsEngine;
+      }
+      return next as T;
+    }),
+  );
 }
 
 /** [#1899] — reject a client-supplied clone-capable engine slot that would
