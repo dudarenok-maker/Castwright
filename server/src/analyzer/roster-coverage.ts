@@ -30,7 +30,7 @@
    env-override + injected-`call` shape of stage2-coverage.ts. */
 
 import { safeId } from '../util/safe-id.js';
-import { grammarFor, tagScanRegexesFor } from './tag-grammar.js';
+import { grammarFor, speakerTags, tagScanRegexesFor } from './tag-grammar.js';
 import { normaliseBookLanguage } from '../tts/language.js';
 
 export interface RosterCoverageThresholds {
@@ -241,7 +241,8 @@ export function validateRosterCoverage(
   const g = grammarFor(language);
   if (!g) return { ok: true, missingSpeakers: [], issues: [] }; // unmapped → gated
   const t = resolveThresholds(thresholds);
-  const roster = rosterTokenSet(rosterNames);
+  const castNames = [...rosterNames];
+  const roster = rosterTokenSet(castNames);
   const ignore = ignoredNames();
   const langStops = langStopwords(g); // language sentence-opener stopwords (es/ru/fr/de)
   const tagRes = tagScanRegexesFor(g);
@@ -255,11 +256,13 @@ export function validateRosterCoverage(
   const seenSpans = new Set<number>(); // R2-1: count each source span once
 
   for (const tagRe of tagRes) {
-    for (let m = tagRe.exec(body); m; m = tagRe.exec(body)) {
-      const nameIdx = m.index + m[0].indexOf(m[1]);
+    for (const tag of speakerTags(g, tagRe, body, castNames)) {
+      // Behind the person spoken to, an unknown word may be their surname: no guess.
+      if (tag.behind !== undefined) continue;
+      const nameIdx = body.lastIndexOf(tag.name, tag.end - tag.name.length);
       if (seenSpans.has(nameIdx)) continue; // matched by another order already
       seenSpans.add(nameIdx);
-      const rawName = stripPossessive(m[1]);
+      const rawName = stripPossessive(tag.name);
       const key = rawName.toLowerCase();
       // Disguise notation ("Marlow-as-Lady-Renna") — the underlying character is
       // already cast; the prose alias isn’t a new speaker.
@@ -271,15 +274,15 @@ export function validateRosterCoverage(
       // sentence-openers via langStops (finding J). en → langStops empty.
       if (isStopword(key) || isStopword(root) || langStops.has(key) || ignore.has(key)) continue;
       if (roster.has(key)) continue;
-      const start = Math.max(0, m.index - t.quoteProximityChars);
-      const end = Math.min(body.length, m.index + m[0].length + t.quoteProximityChars);
+      const start = Math.max(0, tag.start - t.quoteProximityChars);
+      const end = Math.min(body.length, tag.end + t.quoteProximityChars);
       const adjacent = tagIsQuoteAdjacent(
         body,
         start,
         end,
         quoteChars,
         quoteChars === QUOTE_CHARS_WIDE,
-        m.index,
+        tag.start,
       );
       const prev = candidates.get(key);
       if (prev) {
@@ -289,7 +292,7 @@ export function validateRosterCoverage(
         candidates.set(key, {
           name: rawName,
           tagCount: 1,
-          sampleTag: m[0].trim(),
+          sampleTag: body.slice(tag.start, tag.end).trim(),
           quoteAdjacent: adjacent,
         });
       }
@@ -391,7 +394,9 @@ export function validateAttributionCoverage(
   const g = grammarFor(language);
   if (!g) return { ok: true, halfStateSpeakers: [], issues: [] }; // unmapped → gated
   const t = resolveThresholds(thresholds);
-  const tokenToId = rosterTokenToId(roster);
+  const cast = [...roster];
+  const castNames = cast.flatMap((c) => [c.name, ...(c.aliases ?? [])]);
+  const tokenToId = rosterTokenToId(cast);
   const ignore = ignoredNames();
   const langStops = langStopwords(g);
   const tagRes = tagScanRegexesFor(g);
@@ -416,11 +421,16 @@ export function validateAttributionCoverage(
   const seenSpans = new Set<number>(); // R2-1
 
   for (const tagRe of tagRes) {
-    for (let m = tagRe.exec(body); m; m = tagRe.exec(body)) {
-      const nameIdx = m.index + m[0].indexOf(m[1]);
+    for (const tag of speakerTags(g, tagRe, body, castNames)) {
+      if (tag.behind !== undefined) {
+        const spokenTo = tokenToId.get(tag.behind.toLowerCase());
+        const id = tokenToId.get(tag.name.toLowerCase());
+        if (!spokenTo || !id || id === spokenTo) continue;
+      }
+      const nameIdx = body.lastIndexOf(tag.name, tag.end - tag.name.length);
       if (seenSpans.has(nameIdx)) continue;
       seenSpans.add(nameIdx);
-      const rawName = stripPossessive(m[1]);
+      const rawName = stripPossessive(tag.name);
       const key = rawName.toLowerCase();
       if (key.includes('-as-')) continue;
       const root = key.split(/[‘’]/)[0];
@@ -428,15 +438,15 @@ export function validateAttributionCoverage(
       const id = tokenToId.get(key);
       if (!id) continue; // not a rostered speaker — that’s validateRosterCoverage's job
       if (id === 'narrator' || id.startsWith('unknown-')) continue; // buckets never flag
-      const start = Math.max(0, m.index - t.quoteProximityChars);
-      const end = Math.min(body.length, m.index + m[0].length + t.quoteProximityChars);
+      const start = Math.max(0, tag.start - t.quoteProximityChars);
+      const end = Math.min(body.length, tag.end + t.quoteProximityChars);
       const adjacent = tagIsQuoteAdjacent(
         body,
         start,
         end,
         quoteChars,
         quoteChars === QUOTE_CHARS_WIDE,
-        m.index,
+        tag.start,
       );
       const prev = candidates.get(id);
       if (prev) {
@@ -447,7 +457,7 @@ export function validateAttributionCoverage(
           id,
           name: rawName,
           tagCount: 1,
-          sampleTag: m[0].trim(),
+          sampleTag: body.slice(tag.start, tag.end).trim(),
           quoteAdjacent: adjacent,
         });
       }

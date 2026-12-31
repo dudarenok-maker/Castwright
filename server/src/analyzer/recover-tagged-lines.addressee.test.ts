@@ -1,0 +1,134 @@
+/* #6902 — the person spoken to is not the speaker. */
+
+import { describe, it, expect } from 'vitest';
+import { recoverTaggedNarratorLines, taggedSpeakerIds } from './recover-tagged-lines.js';
+import { validateAttributionCoverage, validateRosterCoverage } from './roster-coverage.js';
+
+const cast = [
+  { id: 'vera', name: 'Vera Holm' },
+  { id: 'tomas', name: 'Tomás' },
+  { id: 'anton', name: 'Anton' },
+  { id: 'berger', name: 'Berger' },
+  { id: 'pedro', name: 'Pedro' },
+  { id: 'stolz', name: 'Stolz' },
+];
+
+/** Who gets the line behind a tag that ends in a colon. */
+function lineAfter(language: string, tag: string, roster = cast): string {
+  const sentences = [
+    { id: 1, chapterId: 1, characterId: 'narrator', text: tag },
+    { id: 2, chapterId: 1, characterId: 'narrator', text: language === 'de' ? '„Nein.“' : '—No.' },
+  ];
+  return recoverTaggedNarratorLines(sentences, roster, language).sentences[1].characterId;
+}
+
+describe('Spanish: the person spoken to is not the speaker', () => {
+  it.each([
+    'Entonces, dijo a Vera:',
+    'Entonces, dijo al viejo Tomás:',
+    'Entonces, dijo para Vera:',
+    'Entonces, dijo hacia Vera:',
+    'Entonces, dijo con Vera:',
+    'Entonces, dijo de Vera:',
+    'Entonces, dijo a la señora Vera:',
+    'Entonces, dijo a don Pedro:',
+    'Entonces, dijo a Don Pedro:',
+    'Entonces, dijo A Vera:',
+    'Entonces, dijo a Vera Holm:',
+    'Entonces, dijo el de Vera:',
+    'Entonces, dijo la madre de Vera:',
+  ])('%s', (tag) => {
+    expect(lineAfter('es', tag)).toBe('narrator');
+  });
+
+  it.each([
+    ['dijo Tomás a Vera:', 'tomas'],
+    ['—dijo Tomás a Vera Holm:', 'tomas'],
+    ['—dijo a Vera Tomás:', 'tomas'],
+    ['—dijo a Vera Holm Tomás:', 'tomas'],
+    ['A Vera dijo Tomás:', 'tomas'],
+    ['A Vera Holm dijo Tomás:', 'tomas'],
+    ['—dijo el viejo Tomás:', 'tomas'],
+    ['—dijo con esfuerzo Tomás:', 'tomas'],
+  ])('%s', (tag, id) => {
+    expect(lineAfter('es', tag)).toBe(id);
+  });
+
+  it('keeps a surname that starts with the word', () => {
+    const roster = [{ id: 'cruz', name: 'Juan de la Cruz' }];
+    expect(lineAfter('es', 'Juan de la Cruz dijo:', roster)).toBe('cruz');
+  });
+});
+
+describe('German: the person spoken to is not the speaker', () => {
+  it.each([
+    ...['zu', 'an', 'gegen', 'mit', 'von', 'über', 'nach'].map((w) => `Leise, sagte er ${w} Vera:`),
+    'Leise, sagte er zum alten Anton:',
+    'Leise, sagte er zur Vera:',
+    'Leise, sagte er vom Anton:',
+    'Leise, sagte sie leise zu Vera:',
+    'Leise, sagte er zu Herrn Berger:',
+    'Leise, sagte er zu Frau Vera:',
+    'Leise, sagte er zu Vera Holm:',
+    'Zu Vera sagte er:',
+    'Leise, sagte er mit Stolz:',
+  ])('%s', (tag) => {
+    expect(lineAfter('de', tag)).toBe('narrator');
+  });
+
+  it.each([
+    ['Anton sagte zu Vera:', 'anton'],
+    ['Leise, sagte Anton zu Vera:', 'anton'],
+    ['Zu Vera sagte Anton:', 'anton'],
+    ['Zu Vera Holm sagte Anton:', 'anton'],
+    ['Zu Herrn Berger sagte Anton:', 'anton'],
+    ['Leise, sagte er zu Vera, und Anton rief:', 'anton'],
+    ['Leise, sagte der alte Anton:', 'anton'],
+    ['Leise, sagte Frau Vera:', 'vera'],
+    ['Herr von Berger sagte:', 'berger'],
+    ['Leise, sagte von Berger:', 'berger'],
+  ])('%s', (tag, id) => {
+    expect(lineAfter('de', tag)).toBe(id);
+  });
+});
+
+it('German: a conjunction that the cast holds as a name is not the speaker', () => {
+  expect(lineAfter('de', 'Und fragte leise:', [{ id: 'und', name: 'Und' }])).toBe('narrator');
+});
+
+describe('French: the person spoken to is not the speaker', () => {
+  it.each(['Puis, dit à Vera:', 'Puis, dit au vieux Anton:'])('%s', (tag) => {
+    expect(lineAfter('fr', tag)).toBe('narrator');
+  });
+
+  it('still finds the speaker', () => {
+    expect(lineAfter('fr', 'À Vera dit Anton:')).toBe('anton');
+  });
+});
+
+describe('a character who is only spoken to', () => {
+  const sentences = [
+    { id: 1, chapterId: 1, characterId: 'narrator', text: 'Entonces, dijo a Vera:' },
+    { id: 2, chapterId: 1, characterId: 'narrator', text: 'A Vera dijo que sí.' },
+  ];
+
+  it('is not kept by the fold', () => {
+    expect([...taggedSpeakerIds(sentences, cast, 'es')]).toEqual([]);
+  });
+
+  it('is not added by the roster check, nor is a possible surname', () => {
+    const body = '—No. Entonces, dijo a Vera:\n—Sí. Entonces, dijo a Vera Holm:';
+    expect(validateRosterCoverage(body, [], undefined, 'es').missingSpeakers).toEqual([]);
+  });
+
+  it('is not flagged as a speaker without lines', () => {
+    const body = '—No. Entonces, dijo a Vera:';
+    expect(validateAttributionCoverage(body, cast, [], undefined, 'es').halfStateSpeakers).toEqual([]);
+  });
+
+  it('leaves the real speaker to both roster checks', () => {
+    const body = 'Zu Vera sagte Anton: „Nein.“';
+    expect(validateRosterCoverage(body, [], undefined, 'de').missingSpeakers.map((s) => s.name)).toEqual(['Anton']);
+    expect(validateAttributionCoverage(body, cast, [], undefined, 'de').halfStateSpeakers.map((s) => s.id)).toEqual(['anton']);
+  });
+});

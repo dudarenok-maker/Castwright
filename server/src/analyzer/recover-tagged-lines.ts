@@ -28,6 +28,9 @@ import {
   tagScanRegexesFor,
   verbBeatRegexFor,
   isQuoteBearing,
+  speakerTags,
+  type SpeakerTag,
+  type TagGrammar,
 } from './tag-grammar.js';
 import { stripAudioTagsKeepingLines } from '../parsers/audio-tags.js';
 
@@ -99,6 +102,27 @@ function resolveNameToId(rawName: string, nameToId: Map<string, string | null>, 
   return nameToId.get(key) ?? null;
 }
 
+/** The first tag of one order that can name a speaker. */
+function firstSpeakerTag(
+  g: TagGrammar,
+  tagRe: RegExp,
+  text: string,
+  castNames: readonly string[],
+  idOf: (name: string) => string | null,
+): SpeakerTag | null {
+  for (const tag of speakerTags(g, tagRe, text, castNames)) {
+    if (tag.behind === undefined) return tag;
+    const spokenTo = idOf(tag.behind);
+    const id = idOf(tag.name);
+    if (spokenTo && id && id !== spokenTo) return tag;
+  }
+  return null;
+}
+
+function castNamesOf(roster: RosterChar[]): string[] {
+  return roster.flatMap((c) => [c.name, ...(c.aliases ?? [])]).filter(Boolean);
+}
+
 /** Ids of rostered characters the prose tags with a `<Name> <speech-verb>` beat
     somewhere in `sentences`. Used by the fold to keep a 0-line tagged speaker.
     §4.3 — mapped languages (en/es/ru/fr/de) are detected; unmapped languages return an
@@ -113,12 +137,13 @@ export function taggedSpeakerIds(
   const stop = stopwordsFor(g.stopwords);
   const nameToId = buildNameToId(roster, stop);
   const tagRes = tagRegexesFor(g);
+  const castNames = castNamesOf(roster);
+  const idOf = (name: string) => resolveNameToId(name, nameToId, stop);
   const ids = new Set<string>();
   for (const s of sentences) {
     for (const tagRe of tagRes) {
-      const m = tagRe.exec(s.text);
-      if (!m) continue;
-      const id = resolveNameToId(m[1], nameToId, stop);
+      const tag = firstSpeakerTag(g, tagRe, s.text, castNames, idOf);
+      const id = tag && idOf(tag.name);
       if (id) ids.add(id);
     }
   }
@@ -154,10 +179,12 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
   let flipped = 0;
 
   // helper local to recoverTaggedNarratorLines:
-  const firstTagMatch = (text: string): RegExpExecArray | null => {
+  const castNames = castNamesOf(roster);
+  const idOf = (name: string) => resolveNameToId(name, nameToId, stop);
+  const firstTagMatch = (text: string): SpeakerTag | null => {
     for (const tagRe of tagRes) {
-      const m = tagRe.exec(text);
-      if (m) return m;
+      const tag = firstSpeakerTag(g, tagRe, text, castNames, idOf);
+      if (tag) return tag;
     }
     return null;
   };
@@ -178,7 +205,7 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
     for (let i = 1; i < out.length; i++) {
       const m = firstTagMatch(out[i].text);
       if (!m) continue;
-      const id = resolveNameToId(m[1], nameToId, stop);
+      const id = idOf(m.name);
       if (!id) continue;
       const prev = out[i - 1];
       if (prev.chapterId !== out[i].chapterId) continue;
@@ -207,7 +234,7 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
   for (let i = 0; i < out.length; i++) {
     const m = firstTagMatch(out[i].text);
     if (!m) continue;
-    const id = resolveNameToId(m[1], nameToId, stop);
+    const id = idOf(m.name);
     if (!id) continue;
     const chapterId = out[i].chapterId;
     const prev = out[i - 1];
@@ -216,7 +243,7 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
     /* The colon is the last tag's: `When Vera asked, Anton said:` introduces Anton's line. */
     const leadsIn =
       LEADS_IN_RE.test(stripAudioTagsKeepingLines(out[i].text)) &&
-      !tagsAnother(out[i].text.slice(m.index + m[0].length), id);
+      !tagsAnother(out[i].text.slice(m.end), id);
     if (qualifies(next, i + 1, chapterId) && (leadsIn || !startsNewParagraph(i + 1))) {
       const after = out[i + 2];
       const afterIsTag =

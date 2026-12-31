@@ -25,6 +25,16 @@ export interface TagGrammar {
   stopwords?: readonly string[];
   /** Capitalized honorifics to skip before the name in verb-name order (de). */
   titles?: readonly string[];
+  /** Words for "to", "with", "of": the name behind one is not the speaker (#6902).
+      A closed list, matched whatever the capitals. */
+  addresseeWords?: readonly string[];
+  /** Articles, possessives and forms of address that may stand between such a word
+      and the name. Closed, so that `con voz ronca Tom` still names Tom. */
+  betweenWords?: readonly string[];
+  /** The addressee word that is also part of surnames (`de la Cruz`, `von Berg`). */
+  nameParticle?: string;
+  /** A title or the verb right before the particle makes it part of the name. */
+  particleAfterTitleOrVerb?: boolean;
 }
 
 // Curated, inclusion-biased (a missing verb silently drops a real speaker; an
@@ -76,7 +86,7 @@ const FR_STOPWORDS = [
 ] as const;
 const DE_STOPWORDS = [
   'er', 'sie', 'es', 'ich', 'du', 'wir', 'ihr', 'das', 'dies', 'wer', 'was',
-  'dann', 'da', 'als', 'doch', 'aber', 'also', 'hier', 'dort', 'schließlich', 'plötzlich',
+  'dann', 'da', 'als', 'und', 'doch', 'aber', 'also', 'hier', 'dort', 'schließlich', 'plötzlich',
 ] as const;
 /* German honorifics: capitalized, so the lowercase role-token skip in the verb-name
    regex won't skip them — list them explicitly to capture the following surname. */
@@ -84,6 +94,30 @@ const DE_TITLES = [
   'Herr', 'Frau', 'Fräulein', 'Dr', 'Doktor', 'Professor', 'Prof', 'Graf',
   'Gräfin', 'Baron', 'Baronin', 'König', 'Königin', 'Prinz', 'Prinzessin',
   'Meister', 'Hauptmann',
+] as const;
+
+const ES_ADDRESSEE_WORDS = ['a', 'al', 'para', 'hacia', 'con', 'de', 'del'] as const;
+const ES_BETWEEN_WORDS = [
+  'el', 'la', 'los', 'las', 'un', 'una', 'su', 'sus', 'mi', 'mis', 'tu', 'tus', 'nuestro', 'nuestra',
+  'don', 'doña', 'señor', 'señora', 'señorita', 'sr', 'sra', 'srta', 'tío', 'tía', 'padre', 'madre',
+  'hermano', 'hermana', 'fray', 'sor', 'doctor', 'doctora', 'capitán', 'viejo', 'vieja', 'joven',
+  'pequeño', 'pequeña', 'pobre', 'buen', 'buena', 'querido', 'querida',
+] as const;
+const DE_ADDRESSEE_WORDS = [
+  'zu', 'zum', 'zur', 'an', 'gegen', 'mit', 'von', 'vom', 'über', 'nach',
+] as const;
+const DE_BETWEEN_WORDS = [
+  ...DE_TITLES, 'Herrn', 'Onkel', 'Tante',
+  'der', 'die', 'den', 'dem', 'einen', 'einem', 'einer', 'eine', 'meinen', 'meinem', 'meiner',
+  'seinen', 'seinem', 'seiner', 'ihren', 'ihrem', 'ihrer', 'unseren', 'unserem', 'unserer',
+  'alten', 'alte', 'jungen', 'junge', 'kleinen', 'kleine', 'armen', 'arme', 'guten', 'gute',
+  'lieben', 'liebe',
+] as const;
+const FR_ADDRESSEE_WORDS = ['à', 'au', 'aux'] as const;
+const FR_BETWEEN_WORDS = [
+  'le', 'la', 'les', 'son', 'sa', 'ses', 'mon', 'ma', 'mes', 'un', 'une', 'monsieur', 'madame',
+  'mademoiselle', 'm', 'mme', 'mlle', 'père', 'mère', 'vieux', 'vieil', 'vieille', 'jeune', 'petit',
+  'petite', 'pauvre', 'docteur', 'capitaine',
 ] as const;
 
 // English name token — the historical makeTagRegex character class, except that a hyphen
@@ -101,10 +135,10 @@ const UNI_NAME = "\\p{Lu}(?:[\\p{L}’']|-(?=\\p{L}))+";
    scanning for CJK languages. */
 const TAG_GRAMMARS: Record<string, TagGrammar> = {
   en: { verbs: DIALOGUE_VERBS, orders: ['name-verb'], nameCapture: EN_NAME, flipStrategy: 'preceding' },
-  es: { verbs: ES_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: ES_STOPWORDS },
+  es: { verbs: ES_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: ES_STOPWORDS, addresseeWords: ES_ADDRESSEE_WORDS, betweenWords: ES_BETWEEN_WORDS, nameParticle: 'de' },
   ru: { verbs: RU_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: RU_STOPWORDS },
-  fr: { verbs: FR_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: FR_STOPWORDS },
-  de: { verbs: DE_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: DE_STOPWORDS, titles: DE_TITLES },
+  fr: { verbs: FR_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: FR_STOPWORDS, addresseeWords: FR_ADDRESSEE_WORDS, betweenWords: FR_BETWEEN_WORDS },
+  de: { verbs: DE_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: DE_STOPWORDS, titles: [...DE_TITLES, 'Herrn'], addresseeWords: DE_ADDRESSEE_WORDS, betweenWords: DE_BETWEEN_WORDS, nameParticle: 'von', particleAfterTitleOrVerb: true },
 };
 
 /** Grammar row for a book language, or null when unmapped (caller stays gated). */
@@ -129,15 +163,17 @@ function buildOrderRegex(g: TagGrammar, order: 'name-verb' | 'verb-name'): RegEx
     // BOTH ends (e.g. trailing \b after Cyrillic "сказал") — use lookarounds (R2-8).
     return new RegExp(`(?<!\\p{L})(${g.nameCapture})\\s+(?:${verbs})(?!\\p{L})`, 'u');
   }
-  // verb-name: beat + verb + up to two lowercase role tokens + optional
-  // capitalized title (de) + the name.
+  // verb-name: beat + verb + the name behind it.
+  return new RegExp(`${VERB_BEAT}(?:${verbs})\\s+${nameBehindVerb(g)}`, 'u');
+}
+
+/* What stands behind the verb: up to two lowercase role tokens + optional
+   capitalized title (de) + the name. */
+function nameBehindVerb(g: TagGrammar): string {
   const titleSkip = g.titles?.length
     ? `(?:(?:${g.titles.join('|')})\\.?\\s+)?`
     : '';
-  return new RegExp(
-    `${VERB_BEAT}(?:${verbs})\\s+(?:\\p{Ll}[\\p{L}''-]*\\s+){0,2}${titleSkip}(${g.nameCapture})`,
-    'u',
-  );
+  return `(?:\\p{Ll}[\\p{L}''-]*\\s+){0,2}${titleSkip}(${g.nameCapture})`;
 }
 
 /** One regex PER order (finding A: array, not alternation). Name = group 1 each.
@@ -156,6 +192,99 @@ export function tagScanRegexesFor(g: TagGrammar): RegExp[] {
     // can't produce a duplicate-flag SyntaxError (P-3). Preserves u when present.
     return new RegExp(re.source, re.flags.replace(/[gm]/g, '') + 'gm');
   });
+}
+
+/** A name that a tag gives to its verb. */
+export interface SpeakerTag {
+  name: string;
+  /** Span of the tag in the scanned text. */
+  start: number;
+  end: number;
+  /** Set where the name stands behind the person spoken to (`dijo a Vera Tomás`):
+      that person's name. `name` is the speaker only if it is another character;
+      otherwise it is the second word of the same name. */
+  behind?: string;
+}
+
+/* If the name at `index` stands behind a word for "to": the first name behind that word
+   (the person spoken to; `name` itself when nothing stands between). Otherwise null. */
+function addresseeAt(
+  g: TagGrammar,
+  text: string,
+  index: number,
+  name: string,
+  castNames: readonly string[],
+): string | null {
+  if (!g.addresseeWords) return null;
+  const has = (list: readonly string[] | undefined, word: string) =>
+    !!list?.some((w) => w.toLowerCase() === word.toLowerCase());
+  const lastWord = /(?<![\p{L}’'-])(\p{L}[\p{L}’'-]*)(\.?)\s+$/u;
+  let before = text.slice(Math.max(0, index - 120), index);
+  let head = name;
+  for (let m = lastWord.exec(before); m; m = lastWord.exec(before)) {
+    const [, word, dot] = m;
+    const between = has(g.betweenWords, word);
+    if (dot && !between) return null; // a sentence ends here
+    if (has(g.addresseeWords, word)) {
+      if (word.toLowerCase() !== g.nameParticle) return head;
+      const phrase = text
+        .slice(index - (before.length - m.index), index + name.length)
+        .toLowerCase()
+        .replace(/\s+/g, ' ');
+      if (castNames.some((c) => ` ${c.toLowerCase()} `.includes(` ${phrase} `))) return null;
+      const prior = lastWord.exec(before.slice(0, m.index))?.[1];
+      const inName = !!prior && (has(g.titles, prior) || has(g.verbs, prior));
+      return g.particleAfterTitleOrVerb && inName ? null : head;
+    }
+    if (!between) {
+      if (!/^\p{Lu}/u.test(word) || has(g.verbs, word)) return null;
+      head = word;
+    }
+    before = before.slice(0, m.index);
+  }
+  return null;
+}
+
+/** The tags of ONE order regex in `text`, without the names of persons spoken to.
+    Where an order finds such a person, the speaker may still stand behind them:
+    `Zu Vera sagte Anton`, `dijo a Vera Tomás`. */
+export function* speakerTags(
+  g: TagGrammar,
+  orderRe: RegExp,
+  text: string,
+  castNames: readonly string[] = [],
+): Generator<SpeakerTag> {
+  const all = new RegExp(orderRe.source, orderRe.flags.includes('g') ? orderRe.flags : `${orderRe.flags}g`);
+  for (const m of text.matchAll(all)) {
+    const name = m[1];
+    const start = m.index;
+    const end = start + m[0].length;
+    const at = start + m[0].indexOf(name);
+    const head = addresseeAt(g, text, at, name, castNames);
+    if (head === null) {
+      yield { name, start, end };
+      continue;
+    }
+    if (head !== name) yield { name, start, end, behind: head };
+    if (at + name.length === end) {
+      // verb, then name: further capitalised words
+      let spokenTo = g.betweenWords?.some((w) => w.toLowerCase() === head.toLowerCase()) ? '' : head;
+      const more = new RegExp(`\\s+(${g.nameCapture})`, 'uy');
+      more.lastIndex = end;
+      for (let n = more.exec(text); n; n = more.exec(text)) {
+        if (spokenTo) yield { name: n[1], start, end: more.lastIndex, behind: spokenTo };
+        else spokenTo = n[1];
+      }
+    } else {
+      // name, then verb: the name behind the verb
+      const after = new RegExp(`\\s+${nameBehindVerb(g)}`, 'uy');
+      after.lastIndex = end;
+      const n = after.exec(text);
+      if (n && addresseeAt(g, text, after.lastIndex - n[1].length, n[1], castNames) === null) {
+        yield { name: n[1], start, end: after.lastIndex };
+      }
+    }
+  }
 }
 
 /** "This text carries a dialogue verb on a beat" — name NOT required; used to
