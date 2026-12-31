@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { configureStore, type Middleware } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
-import { act, render, screen, within, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, within, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { uiSlice } from '../store/ui-slice';
 import { castSlice } from '../store/cast-slice';
@@ -22,6 +22,7 @@ import { localWriter, noWriter } from '../test/persona-writers';
 import { voicesSlice } from '../store/voices-slice';
 import { notificationsSlice } from '../store/notifications-slice';
 import { CastView } from './cast';
+import { useKeyBinding } from '../lib/keybindings';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { api } from '../lib/api';
 import type { Character, Voice, TtsModelKey, Sentence, DriftEvent, TtsEngine } from '../lib/types';
@@ -303,7 +304,7 @@ describe('CastView VoiceSwatch sample playback', () => {
     renderView({ onOpenProfile });
     const row = rowFor('Mr. Marrow');
     const swatch = row.querySelector('button[aria-label^="Play sample"]') as HTMLButtonElement;
-    fireEvent.click(swatch);
+    fireEvent.click(swatch, { detail: 1 }); // a mouse click; a key press is 0
     /* The row's onClick is the click target for opening the drawer;
        the swatch click bubbles up so a single click does both things. */
     expect(onOpenProfile).toHaveBeenCalledWith('marrow');
@@ -4965,6 +4966,7 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     voice: Voice = card(),
     modelKey: TtsModelKey = 'qwen3-tts-0.6b',
     target: Character = marrow,
+    onOpenProfile: (id: string | null) => void = () => {},
   ) {
     const store = configureStore({
       reducer: {
@@ -4998,7 +5000,7 @@ describe('CastView — Assign copies the voice (#6243)', () => {
           setCharacters={setCharacters}
           library={[voice]}
           title="The Northern Star"
-          onOpenProfile={() => {}}
+          onOpenProfile={onOpenProfile}
           onShowMatchDetail={() => {}}
           driftEvents={[]}
           onShowDrift={() => {}}
@@ -5083,6 +5085,75 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Keep current voice' }));
     expect(screen.queryByRole('dialog', { name: /^Replace/ })).toBeNull();
     expect(api.copyVoice).toHaveBeenCalledTimes(1);
+  });
+
+  /* #6860 — the same assign, started from the character's name button (wide table). */
+  async function nameAssign(user: ReturnType<typeof userEvent.setup>) {
+    vi.mocked(api.copyVoice).mockRejectedValueOnce(
+      Object.assign(new Error('exists'), { code: 'voice_exists' }),
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: /^Assign Eliza Gray to a character$/ })[0]);
+    const name = within(rowFor('Mr. Marrow')).getByRole('button', {
+      name: 'Assign Eliza Gray to Mr. Marrow',
+    });
+    name.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('dialog', { name: /^Replace/ });
+    return name;
+  }
+
+  it('a second Enter on the name does not open the profile over the replace question', async () => {
+    const onOpenProfile = vi.fn();
+    const user = userEvent.setup();
+    renderAssign(card(), 'qwen3-tts-0.6b', marrow, onOpenProfile);
+    const name = await nameAssign(user);
+    expect(name).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(onOpenProfile).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Keep current voice' }));
+    name.focus();
+    await user.keyboard('{Enter}');
+    expect(onOpenProfile).toHaveBeenCalledWith('marrow');
+  });
+
+  it('Replace voice puts the focus back on the name', async () => {
+    const user = userEvent.setup();
+    renderAssign();
+    const name = await nameAssign(user);
+    await user.click(screen.getByRole('button', { name: 'Replace voice' }));
+    expect(name).toHaveFocus();
+  });
+
+  it.each([
+    ['wide table', true],
+    ['card list', false],
+  ])('%s: an assign clicked with the mouse gets no focus back from the replace question', async (_, inTable) => {
+    const user = userEvent.setup();
+    vi.mocked(api.copyVoice).mockRejectedValueOnce(
+      Object.assign(new Error('exists'), { code: 'voice_exists' }),
+    );
+    renderAssign();
+    fireEvent.click(screen.getAllByRole('button', { name: /^Assign Eliza Gray to a character$/ })[0]);
+    const name = screen
+      .getAllByRole('button', { name: 'Assign Eliza Gray to Mr. Marrow' })
+      .find((b) => !!b.closest('[data-testid^="cast-row-"]') === inTable)!;
+    await user.click(name);
+    await user.click(await screen.findByRole('button', { name: 'Replace voice' }));
+    expect(name).not.toHaveFocus();
+  });
+
+  it('a drop after an assign from the name leaves the focus alone', async () => {
+    const user = userEvent.setup();
+    renderAssign();
+    const name = await nameAssign(user);
+    await user.click(screen.getByRole('button', { name: 'Keep current voice' }));
+    name.blur();
+    vi.mocked(api.copyVoice).mockRejectedValueOnce(
+      Object.assign(new Error('exists'), { code: 'voice_exists' }),
+    );
+    await dragAssign();
+    await user.click(screen.getByRole('button', { name: 'Keep current voice' }));
+    expect(name).not.toHaveFocus();
   });
 
   it('the replace question is dropped once the page shows another book', async () => {
@@ -5476,5 +5547,164 @@ describe('CastView desktop select box (#6840)', () => {
     renderView();
     expect(boxInRow().className).toContain('coarse-pointer:w-11');
     expect(boxInRow().className).toContain('coarse-pointer:h-11');
+  });
+});
+
+/* #6860 — the name and the drift badge are native buttons in both lists. jsdom renders the
+   wide table and the phone cards together; only a table row carries `cast-row-<id>`. */
+describe('CastView keyboard open and assign', () => {
+  const lists = [
+    ['wide table', true],
+    ['card list', false],
+  ] as const;
+
+  function buttonIn(inTable: boolean, name: string): HTMLElement {
+    const found = screen
+      .queryAllByRole('button', { name })
+      .filter((b) => !!b.closest('[data-testid^="cast-row-"]') === inTable);
+    expect(found).toHaveLength(1);
+    return found[0];
+  }
+
+  function renderKeyboard() {
+    const onOpenProfile = vi.fn();
+    const onShowDrift = vi.fn();
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        castDesign: castDesignSlice.reducer,
+        loadedBook: heldBook('b_current'),
+      },
+      preloadedState: {
+        ui: {
+          ...uiSlice.getInitialState(),
+          ttsModelKey: 'coqui-xtts-v2' as TtsModelKey,
+          stage: {
+            kind: 'ready' as const,
+            bookId: 'b_current',
+            view: 'cast' as const,
+            currentChapterId: 1,
+            openProfileId: null,
+          },
+        },
+        cast: { ...castSlice.getInitialState(), characters: [narrator, marrow] },
+      },
+    });
+    render(
+      <Provider store={store}>
+        <CastView
+          characters={[narrator, marrow]}
+          setCharacters={() => {}}
+          library={library.map((v) => ({
+            ...v,
+            ttsVoice: { ...v.ttsVoice!, name: 'Damien Black' },
+          }))}
+          title="The Northern Star"
+          onOpenProfile={onOpenProfile}
+          onShowMatchDetail={() => {}}
+          driftEvents={[{ id: 'd1', characterId: 'marrow', chapterId: 2 } as DriftEvent]}
+          onShowDrift={onShowDrift}
+          onContinueToManuscript={() => {}}
+        />
+      </Provider>,
+    );
+    return { onOpenProfile, onShowDrift, user: userEvent.setup() };
+  }
+
+  const startAssign = () =>
+    fireEvent.click(screen.getAllByRole('button', { name: 'Assign Narrator to a character' })[0]);
+
+  it.each(lists)('%s: the name is a button that opens the profile once', async (_, inTable) => {
+    const { onOpenProfile, user } = renderKeyboard();
+    const name = buttonIn(inTable, 'Mr. Marrow');
+    name.focus();
+    await user.keyboard('{Enter}');
+    expect(onOpenProfile).toHaveBeenCalledTimes(1);
+    expect(onOpenProfile).toHaveBeenCalledWith('marrow');
+  });
+
+  it.each(lists)('%s: with a voice waiting, the name assigns and keeps focus', async (_, inTable) => {
+    vi.mocked(api.setVoiceOverride).mockClear();
+    const { onOpenProfile, user } = renderKeyboard();
+    startAssign();
+    const name = buttonIn(inTable, 'Assign Narrator to Mr. Marrow');
+    name.focus();
+    await user.keyboard('{Enter}');
+    expect(api.setVoiceOverride).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.setVoiceOverride).mock.calls[0][0]).toBe('marrow');
+    expect(onOpenProfile).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('tap-assign-banner')).toBeNull();
+    expect(name).toHaveFocus();
+    expect(name).not.toHaveAttribute('aria-label');
+  });
+
+  it.each(lists)('%s: Space on the name opens, not the play/pause shortcut', async (_, inTable) => {
+    const playPause = vi.fn();
+    renderHook(() => useKeyBinding('Space', playPause));
+    const { onOpenProfile, user } = renderKeyboard();
+    buttonIn(inTable, 'Mr. Marrow').focus();
+    await user.keyboard(' ');
+    expect(playPause).not.toHaveBeenCalled();
+    expect(onOpenProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(lists)('%s: Space on the name assigns the waiting voice', async (_, inTable) => {
+    vi.mocked(api.setVoiceOverride).mockClear();
+    const playPause = vi.fn();
+    renderHook(() => useKeyBinding('Space', playPause));
+    const { user } = renderKeyboard();
+    startAssign();
+    buttonIn(inTable, 'Assign Narrator to Mr. Marrow').focus();
+    await user.keyboard(' ');
+    expect(playPause).not.toHaveBeenCalled();
+    expect(api.setVoiceOverride).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(lists)('%s: the drift badge is a button that only shows drift', async (_, inTable) => {
+    const { onOpenProfile, onShowDrift, user } = renderKeyboard();
+    const badge = buttonIn(inTable, '1 chapter with voice drift');
+    badge.focus();
+    await user.keyboard('{Enter}');
+    expect(onShowDrift).toHaveBeenCalledTimes(1);
+    expect(onShowDrift).toHaveBeenCalledWith('marrow');
+    expect(onOpenProfile).not.toHaveBeenCalled();
+  });
+
+  it.each(lists)('%s: Space on the drift badge shows drift, not play/pause', async (_, inTable) => {
+    const playPause = vi.fn();
+    renderHook(() => useKeyBinding('Space', playPause));
+    const { onShowDrift, user } = renderKeyboard();
+    buttonIn(inTable, '1 chapter with voice drift').focus();
+    await user.keyboard(' ');
+    expect(playPause).not.toHaveBeenCalled();
+    expect(onShowDrift).toHaveBeenCalledTimes(1);
+  });
+
+  /* A click leaves focus on a button, and a focused name or badge keeps Space from the player. */
+  it.each(lists)('%s: a mouse click lets go of the name and the badge', async (_, inTable) => {
+    const { onOpenProfile, onShowDrift, user } = renderKeyboard();
+    const name = buttonIn(inTable, 'Mr. Marrow');
+    await user.click(name);
+    expect(onOpenProfile).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(name).not.toHaveFocus());
+    const badge = buttonIn(inTable, '1 chapter with voice drift');
+    await user.click(badge);
+    expect(onShowDrift).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(badge).not.toHaveFocus());
+  });
+
+  it('Enter on the row swatch only plays; a mouse click still opens the profile too', async () => {
+    const { onOpenProfile, user } = renderKeyboard();
+    const swatch = within(rowFor('Narrator')).getByRole('button', {
+      name: 'Play sample for Narrator',
+    });
+    vi.mocked(playSampleWithAutoLoad).mockClear();
+    swatch.focus();
+    await user.keyboard('{Enter}');
+    expect(playSampleWithAutoLoad).toHaveBeenCalledTimes(1);
+    expect(onOpenProfile).not.toHaveBeenCalled();
+    await user.click(swatch);
+    expect(onOpenProfile).toHaveBeenCalledWith('narrator');
   });
 });
