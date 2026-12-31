@@ -175,6 +175,7 @@ export type FailureCode =
   | 'cloned-voice-broken'
   | 'lock-contention'
   | 'cast-unreadable'
+  | 'saved-voices-damaged'
   | 'saved-edits-unreadable'
   | 'language-unset'
   | 'auth'
@@ -1225,6 +1226,8 @@ export function classifyAnalysisFailure(
      sentence, so it is safe as `userMessage`; NO `detail` (the raw cause stays in the
      server log). Remediation is run-level, picked by reason. */
   if (err instanceof PriorCastUnreadableError) {
+    /* #6868 - a code of its own: the analysis screen offers its button for this one only. */
+    if (err.savedVoices && err.reason === 'corrupt') return withCopy('saved-voices-damaged', err.message);
     return withCopy(
       'cast-unreadable',
       err.message,

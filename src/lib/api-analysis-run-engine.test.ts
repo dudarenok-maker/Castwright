@@ -59,6 +59,18 @@ describe('analysisEngine / analysisGpu reach onPhase over the real SSE wire', ()
     expect(JSON.parse(fetchMock.mock.calls[1][1].body as string).origin).toBeUndefined();
   });
 
+  it('sends "Analyse without the saved voices" on both routes, and only when asked (#6868)', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([RESULT_FRAME]));
+    vi.stubGlobal('fetch', fetchMock);
+    const { api } = await import('./api');
+    await api.analyseManuscript('m1', { analyseWithoutSavedVoices: true });
+    await api.runAnalysisForChapters('m1', [1], { analyseWithoutSavedVoices: true });
+    await api.analyseManuscript('m1', { fresh: true });
+    await api.runAnalysisForChapters('m1', [1], {});
+    const bodies = (fetchMock.mock.calls as unknown as Array<[string, { body: string }]>).map(([, init]) => JSON.parse(init.body));
+    expect(bodies.map((b) => b.analyseWithoutSavedVoices)).toEqual([true, true, undefined, undefined]);
+  });
+
   it('an unrecognised engine value is dropped, not trusted', async () => {
     const { api } = await import('./api');
     fetchMock.mockResolvedValueOnce(
