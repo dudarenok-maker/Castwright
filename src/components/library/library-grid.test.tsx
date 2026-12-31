@@ -26,7 +26,10 @@ const makeBook = (bookId: string, title: string): LibraryBook => ({
 
 function renderGrid(
   authors: LibraryAuthor[],
-  over: { onEditBook?: (b: LibraryBook, p: EditBookMetaPatch) => Promise<void> } = {},
+  over: {
+    onEditBook?: (b: LibraryBook, p: EditBookMetaPatch) => Promise<void>;
+    onOpenBook?: (b: LibraryBook) => void;
+  } = {},
 ) {
   const store = configureStore({
     reducer: { account: accountSlice.reducer, library: librarySlice.reducer },
@@ -47,7 +50,7 @@ function renderGrid(
         isLibraryEmpty={false}
         authors={authors}
         activeBookId={null}
-        onOpenBook={vi.fn()}
+        onOpenBook={over.onOpenBook ?? vi.fn()}
         onDeleteBook={vi.fn()}
         onReparseBook={vi.fn()}
         onReplaceManuscript={vi.fn()}
@@ -220,4 +223,20 @@ describe('LibraryGrid — unusable cover URL (#5968)', () => {
       expect(screen.getByRole('heading', { name: 'One' })).toBeInTheDocument();
     },
   );
+});
+
+describe('LibraryGrid — the title is a button (#6860)', () => {
+  it('opens the book exactly once from a click on the title', () => {
+    const onOpenBook = vi.fn();
+    renderGrid(authorsWith(undefined), { onOpenBook });
+    fireEvent.click(screen.getByRole('button', { name: 'One' }));
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
+  });
+
+  it('still opens the book from a click elsewhere on the card', () => {
+    const onOpenBook = vi.fn();
+    renderGrid(authorsWith(undefined), { onOpenBook });
+    fireEvent.click(screen.getByText('Chapters'));
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
+  });
 });

@@ -345,7 +345,17 @@ function BookCard({
             `!effectiveCoverUrl || coverLoadFailed` (lines 387–392) hid
             both pieces the moment a cover image rendered. */}
         <div data-testid={`book-meta-strip-${book.bookId}`} className="mb-3">
-          <p className="text-sm font-semibold text-ink leading-snug truncate">{book.title}</p>
+          {/* The keyboard way into the book. No 44 px size: the whole card is the touch target. */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpen();
+            }}
+            className="block max-w-full text-left text-sm font-semibold text-ink leading-snug truncate cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach"
+          >
+            {book.title}
+          </button>
           <p className="text-xs text-ink/60 leading-snug truncate">{seriesLine}</p>
           {/* Task 9 — the language badge (set) or "unset" affordance (missing).
               The affordance opens the settings modal in guard mode so the risk

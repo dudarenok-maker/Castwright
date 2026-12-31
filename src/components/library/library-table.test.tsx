@@ -511,3 +511,32 @@ describe('LibraryTable — unusable cover URL (#5968)', () => {
     },
   );
 });
+
+describe('LibraryTable — the title is a button (#6860)', () => {
+  const authors: LibraryAuthor[] = [
+    {
+      name: 'Author One',
+      series: [{ name: 'Series Alpha', books: [makeBook({ bookId: 'a1', title: 'Alpha One' })] }],
+    },
+  ];
+
+  it('opens the book exactly once from a click on the title', () => {
+    const onOpenBook = vi.fn();
+    renderTable({ authors, onOpenBook });
+    fireEvent.click(screen.getByRole('button', { name: 'Alpha One' }));
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
+  });
+
+  it('still opens the book from a click elsewhere on the row', () => {
+    const onOpenBook = vi.fn();
+    renderTable({ authors, onOpenBook });
+    fireEvent.click(screen.getByText('today'));
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the series number outside the button', () => {
+    renderTable({ authors });
+    expect(screen.getByRole('button', { name: 'Alpha One' })).toHaveTextContent(/^Alpha One$/);
+    expect(screen.getByText('#1').closest('button')).toBeNull();
+  });
+});
